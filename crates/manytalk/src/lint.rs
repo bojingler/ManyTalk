@@ -60,7 +60,7 @@ use mt_compiler::convert::{TextEdit, apply_edits};
 use mt_compiler::plans::{PlanCheck, PlanFinding, plan_findings};
 use mt_syntax::Span;
 use mt_syntax::ast::Literal;
-use mt_syntax::tonel::{MethodDef, TonelPackage, read_corpus};
+use mt_syntax::tonel::{MethodDef, TonelPackage, read_roots};
 
 use crate::packages::{position, source_files};
 use crate::session::primitive_effects;
@@ -68,6 +68,7 @@ use crate::session::primitive_effects;
 /// Help of `manytalk lint`.
 pub const LINT_USAGE: &str = "\
 Usage: manytalk lint <corpus-dir> [--fix]
+       manytalk lint --project <dir> [--kernel <dir>] [--fix]
 
 Compiles the corpus as `manytalk build` does and reports, as file:line:column, the capture-plan
 findings of ADR-012 and ADR-013:
@@ -106,7 +107,14 @@ and, as file:line, the checks of the sources (ADR-021 F.6, C.2):
 A plan is checked when its block is a literal (the receiver, or the first block argument). Exit
 status 1 when there are findings (after --fix: when findings remain).
 
+With --project <dir> (ADR-035 B) the kernel's corpus — --kernel <dir>, else corpus/ in the
+working directory or next to the executable — and the project's sources root are compiled
+together as manytalk build --project compiles them, and the findings of the application's
+packages alone are reported and fixed: the kernel's are the release's.
+
 Options:
+  --project <dir>            lint the application project at <dir>
+  --kernel <dir>             the kernel's corpus for --project
   --fix                      remove redundant names, rewrite keyword-per-facet selectors into the
                              under: forms (futureSnapshotting: n transferTo: r → futureTransferTo: r
                              under: n; on: b snapshotting: n capacity: c → (on: b under: n)
@@ -329,28 +337,47 @@ fn primitive_declarations(
 /// Arguments of `manytalk lint`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LintArgs {
-    /// The corpus directory.
+    /// The corpus directory (empty under `--project`).
     pub corpus: PathBuf,
     /// `--fix`.
     pub fix: bool,
+    /// `--project` and `--kernel` (ADR-035 B): the application's packages linted over the
+    /// kernel's.
+    pub project: crate::project::ProjectArgs,
 }
 
 /// Parses the arguments after `lint`; `Ok(None)` asks for the help text.
 pub fn parse(args: &[&String]) -> Result<Option<LintArgs>, String> {
     let mut parsed = LintArgs::default();
     let mut corpus = None;
-    for arg in args {
-        match arg.as_str() {
+    let mut i = 0;
+    while i < args.len() {
+        if parsed.project.parse_flag(args, &mut i)? {
+            i += 1;
+            continue;
+        }
+        match args[i].as_str() {
             "--fix" => parsed.fix = true,
             "--help" | "-h" => return Ok(None),
             flag if flag.starts_with('-') => return Err(format!("unknown lint option `{flag}`")),
             path => {
-                if corpus.is_some() {
+                if corpus.is_some() || parsed.project.is_project() {
                     return Err(format!("unexpected argument `{path}`"));
                 }
                 corpus = Some(PathBuf::from(path));
             }
         }
+        i += 1;
+    }
+    parsed.project.check()?;
+    if parsed.project.is_project() {
+        if let Some(path) = corpus {
+            return Err(format!(
+                "unexpected argument `{}`: --project names the roots",
+                path.display()
+            ));
+        }
+        return Ok(Some(parsed));
     }
     parsed.corpus = corpus.ok_or("lint needs a corpus directory")?;
     Ok(Some(parsed))
@@ -413,9 +440,42 @@ impl Analysis {
     }
 }
 
+/// What `lint` compiles and what it reports: the roots, and the packages whose findings it
+/// reports — every package of the one root, or under `--project` the application's (ADR-035 B).
+struct Scope {
+    roots: Vec<PathBuf>,
+    reported: Option<BTreeSet<String>>,
+}
+
+impl Scope {
+    /// The scope of `args`; `Err` after reporting why there is none.
+    fn of(args: &LintArgs) -> Result<Scope, ExitCode> {
+        match crate::project::resolve(&args.project) {
+            Ok(Some(project)) => Ok(Scope {
+                roots: project.roots().to_vec(),
+                reported: Some(project.application.iter().cloned().collect()),
+            }),
+            Ok(None) => Ok(Scope {
+                roots: vec![args.corpus.clone()],
+                reported: None,
+            }),
+            Err(message) => {
+                errln!("manytalk lint: {message}");
+                Err(ExitCode::from(1))
+            }
+        }
+    }
+
+    /// Whether the findings of the package `name` are reported.
+    fn reports(&self, name: &str) -> bool {
+        self.reported.as_ref().is_none_or(|set| set.contains(name))
+    }
+}
+
 /// Plans the corpus and collects the findings; `Err` after reporting why it could not.
-fn analyse(corpus: &Path) -> Result<Analysis, ExitCode> {
-    let packages = read_corpus(corpus).map_err(|error| {
+fn analyse(scope: &Scope) -> Result<Analysis, ExitCode> {
+    let roots: Vec<&Path> = scope.roots.iter().map(PathBuf::as_path).collect();
+    let packages = read_roots(&roots).map_err(|error| {
         errln!("manytalk lint: {error}");
         ExitCode::from(1)
     })?;
@@ -444,8 +504,13 @@ fn analyse(corpus: &Path) -> Result<Analysis, ExitCode> {
             )
         })
         .collect();
+    let reported: Vec<TonelPackage> = packages
+        .iter()
+        .filter(|p| scope.reports(&p.name))
+        .cloned()
+        .collect();
     let mut files = Vec::new();
-    for package in &packages {
+    for package in &reported {
         for file in source_files(package) {
             let mut findings = Vec::new();
             for method in file.methods {
@@ -470,11 +535,21 @@ fn analyse(corpus: &Path) -> Result<Analysis, ExitCode> {
             }
         }
     }
+    let in_reported = |path: &Path| reported.iter().any(|p| path.starts_with(&p.dir));
     Ok(Analysis {
-        methods: plan.methods.len(),
+        methods: plan
+            .methods
+            .iter()
+            .filter(|m| scope.reports(&m.package))
+            .count(),
         files,
-        boundary: plan.warnings.clone(),
-        sources: source_findings(&packages),
+        boundary: plan
+            .warnings
+            .iter()
+            .filter(|w| in_reported(&w.path))
+            .cloned()
+            .collect(),
+        sources: source_findings(&reported),
     })
 }
 
@@ -594,7 +669,11 @@ fn apply(analysis: &Analysis) -> Result<(usize, usize, BTreeSet<PathBuf>), ExitC
 
 /// Runs `manytalk lint`.
 pub fn run(args: &LintArgs) -> ExitCode {
-    let analysis = match analyse(&args.corpus) {
+    let scope = match Scope::of(args) {
+        Ok(scope) => scope,
+        Err(code) => return code,
+    };
+    let analysis = match analyse(&scope) {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };
@@ -650,7 +729,7 @@ pub fn run(args: &LintArgs) -> ExitCode {
         if deferred == 0 || done == 0 {
             break;
         }
-        current = match analyse(&args.corpus) {
+        current = match analyse(&scope) {
             Ok(analysis) => analysis,
             Err(code) => return code,
         };
@@ -659,7 +738,7 @@ pub fn run(args: &LintArgs) -> ExitCode {
     if applied == 0 && total == 0 {
         return ExitCode::SUCCESS;
     }
-    let after = match analyse(&args.corpus) {
+    let after = match analyse(&scope) {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };

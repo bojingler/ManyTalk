@@ -143,6 +143,41 @@ SystemDictionary >> bootstrap [
 ]
 
 { #category : #bootstrap }
+SystemDictionary >> bootstrapExcept: applicationClassNames [
+	"The boot phase of an application's build (manytalk build --project; ADR-035 B.7, the
+	administrator's decision D119 question 5 (a)): bootstrap for the kernel's classes alone.
+	applicationClassNames names the classes the application's packages define (Symbols); they are
+	found through the globals and compared by identity, and the walk over the hierarchy stops at
+	them (kernelClassesUnder:except:into:), so that this privileged process never sends a message
+	to an application class: neither its generated initializeDeclaredBindings nor its class-side
+	initialize runs here, and its class side is left unsealed. The build's load step, after this
+	phase, builds an application class's facilities as classDefine builds a run-time class's
+	(ADR-021 C.8 (a′)), sends its class-side initialize in an ordinary process, under ADR-011 E.3
+	as a run-time class's, and seals its class side from the host. The globals are sealed here,
+	the application's class names among them, as classBind seals a run-time class's name. With
+	no application class this is bootstrap's sequence over the same classes in the same order."
+	| application kernel |
+	application := applicationClassNames collect: [ :name | self at: name ].
+	kernel := OrderedCollection new.
+	self kernelClassesUnder: Object except: application into: kernel.
+	self bootstrapGlobals.
+	kernel do: [ :class | self bootstrapClass: class ].
+	kernel do: [ :class | class privateSealClassSide ].
+	self privateSealGlobals.
+	self bootstrapCheck
+]
+
+{ #category : #bootstrap }
+SystemDictionary >> kernelClassesUnder: aClass except: applicationClasses into: aCollection [
+	"Add aClass and its subclasses to aCollection, depth first in the order Behavior >>
+	withAllSubclasses answers them, leaving out every class of applicationClasses with its
+	subclasses — compared by identity before any message is sent to it (bootstrapExcept:)."
+	(applicationClasses anySatisfy: [ :each | each == aClass ]) ifTrue: [ ^ self ].
+	aCollection add: aClass.
+	aClass subclasses do: [ :each | self kernelClassesUnder: each except: applicationClasses into: aCollection ]
+]
+
+{ #category : #bootstrap }
 SystemDictionary >> bootstrapGlobals [
 	"Initialise the instances the image builder created for the #globals declarations of the
 	package manifests. The builder cannot run Smalltalk, so their state is created here, in

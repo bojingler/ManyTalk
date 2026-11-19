@@ -138,6 +138,10 @@ pub struct ServeArgs {
     pub open: bool,
     /// The runtime flags.
     pub runtime: RuntimeOptions,
+    /// `--project` and `--kernel` (ADR-035 B): the project's image built afresh and served, the
+    /// browser's write-back granted the project's sources root and confined to the application's
+    /// packages (B.4, B.5).
+    pub project: crate::project::ProjectArgs,
 }
 
 impl Default for ServeArgs {
@@ -149,6 +153,7 @@ impl Default for ServeArgs {
             sources_dir: None,
             open: false,
             runtime: RuntimeOptions::default(),
+            project: crate::project::ProjectArgs::default(),
         }
     }
 }
@@ -342,17 +347,32 @@ fn directory_literal(dir: Option<&Path>) -> Result<String, String> {
 }
 
 /// The doit that binds the port and spawns the listener actor — and, with a sources directory,
-/// the sources writer actor —, answering `{ reference. url }`.
+/// the sources writer actor —, answering `{ reference. url }`. Under a project (ADR-035 B.4) the
+/// application's package names follow as a literal Array of Symbols, which confines the writer
+/// and the browser's changes to them (B.5).
 fn listener_source(
     port: u16,
     assets_dir: Option<&Path>,
     sources_dir: Option<&Path>,
+    application: Option<&[String]>,
 ) -> Result<String, String> {
     let assets = directory_literal(assets_dir)?;
     let sources = directory_literal(sources_dir)?;
-    Ok(format!(
-        "WebTools spawnListenerOn: {port} assetsDir: {assets} sourcesDir: {sources}"
-    ))
+    Ok(match application {
+        None => {
+            format!("WebTools spawnListenerOn: {port} assetsDir: {assets} sourcesDir: {sources}")
+        }
+        Some(packages) => {
+            let names: Vec<String> = packages
+                .iter()
+                .map(|name| format!("#{}", smalltalk_string(name)))
+                .collect();
+            format!(
+                "WebTools spawnListenerOn: {port} assetsDir: {assets} sourcesDir: {sources} applicationPackages: #({})",
+                names.join(" ")
+            )
+        }
+    })
 }
 
 /// The canonical directory a `flag` grants, which must exist and be a directory.
@@ -452,8 +472,17 @@ enum Ended {
 
 fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     let assets_root = args.assets_dir.as_deref().map(assets_root).transpose()?;
-    let sources_root = args.sources_dir.as_deref().map(sources_root).transpose()?;
-    let image = ensure_image(args.image.as_deref(), "serve")?;
+    let project = crate::project::resolve(&args.project)?;
+    // ADR-035 B.5: under a project the grant is the project's sources root, confined by the host
+    // as `--sources-dir` is, and the image is told the application's packages (B.4).
+    let sources_root = match &project {
+        Some(project) => Some(sources_root(&project.project.sources_root())?),
+        None => args.sources_dir.as_deref().map(sources_root).transpose()?,
+    };
+    let image = match &project {
+        Some(project) => crate::project::build_for(project, "serve")?,
+        None => ensure_image(args.image.as_deref(), "serve")?,
+    };
     // Sleeps in real time (ADR-011 notes "WS-K3"): the listener's accept is always pending,
     // and the virtual clock advances only when no service operation is.
     let options = RuntimeOptions {
@@ -472,7 +501,12 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     *session.settings.file_root.borrow_mut() = assets_root.clone();
     *session.settings.sources_root.borrow_mut() = sources_root.clone();
 
-    let source = listener_source(args.port, assets_root.as_deref(), sources_root.as_deref())?;
+    let source = listener_source(
+        args.port,
+        assets_root.as_deref(),
+        sources_root.as_deref(),
+        project.as_ref().map(|p| p.application.as_slice()),
+    )?;
     let method = session
         .compile(&source)
         .map_err(|error| format!("{error} (does the image contain the Web-Tools package?)"))?;
@@ -633,16 +667,27 @@ mod tests {
     #[test]
     fn the_listener_doit_quotes_the_assets_and_sources_directories() {
         assert_eq!(
-            listener_source(8765, None, None).unwrap(),
+            listener_source(8765, None, None, None).unwrap(),
             "WebTools spawnListenerOn: 8765 assetsDir: nil sourcesDir: nil"
         );
         assert_eq!(
-            listener_source(0, Some(Path::new("/tmp/it's web")), None).unwrap(),
+            listener_source(0, Some(Path::new("/tmp/it's web")), None, None).unwrap(),
             "WebTools spawnListenerOn: 0 assetsDir: '/tmp/it''s web' sourcesDir: nil"
         );
         assert_eq!(
-            listener_source(0, None, Some(Path::new("/tmp/corpus copy"))).unwrap(),
+            listener_source(0, None, Some(Path::new("/tmp/corpus copy")), None).unwrap(),
             "WebTools spawnListenerOn: 0 assetsDir: nil sourcesDir: '/tmp/corpus copy'"
+        );
+        // ADR-035 B.4 (slice WS-AP1): under a project the application's packages follow.
+        assert_eq!(
+            listener_source(
+                0,
+                None,
+                Some(Path::new("/p/src")),
+                Some(&["Shapes".to_string(), "Shape's-Tests".to_string()])
+            )
+            .unwrap(),
+            "WebTools spawnListenerOn: 0 assetsDir: nil sourcesDir: '/p/src' applicationPackages: #(#'Shapes' #'Shape''s-Tests')"
         );
         assert_eq!(smalltalk_string("plain"), "'plain'");
     }

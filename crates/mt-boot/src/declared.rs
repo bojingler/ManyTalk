@@ -972,6 +972,162 @@ pub fn update_declared_bindings(
     Ok(UpdatedBindings { method, bindings })
 }
 
+/// Builds and binds the facilities of the `local`, `dynamic` and `once` bindings of a class the
+/// build lowered and the boot left uninitialised — an application's class in `manytalk build
+/// --project`'s load step (ADR-035 B.7, the administrator's decision D119 question 5 (a); slice
+/// WS-AP1) — as `classDefine` builds a run-time class's (ADR-021 C.8 (a′)): one `ProcessLocal`,
+/// `DynamicBinding` or `WriteOnce` per binding of its own class variables and of the class-side
+/// instance variables with a form along its chain, built from the rules its generated
+/// `initializeDeclaredBindings` holds (read back from the method's source, [`generated_rules`]:
+/// an image built without sources refuses), allocated into region 0 and stored into the
+/// class-variable binding or the class-side slot. The generated method never runs: in an
+/// ordinary process its allocations would be the process's, which ADR-011 E.3 refuses to store
+/// into a class-side binding, and in the boot process it would be application code with the
+/// boot's privilege. A built application class and one defined in the image thereby follow one
+/// rule: a parenthesised-expression rule is refused here as `classDefine` refuses it. The
+/// bindings stay unsealed: the load step seals the class side after its class-side
+/// `initialize`. Answers how many facilities were bound, 0 for a class without a facility form.
+pub fn bind_facilities(
+    heap: &mut Heap,
+    roots: &mut dyn Roots,
+    values: &Values,
+    class: Oop,
+) -> Result<usize, LiveError> {
+    let (generated, metaclass, classes, known_oops, layouts, variables) = {
+        let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
+        let class_name = view
+            .class_name(class)
+            .ok_or_else(|| LiveError::Layout("the class has no name".into()))?;
+        let metaclass = view
+            .class_of(class)
+            .ok_or_else(|| LiveError::Layout("the class has no metaclass".into()))?;
+        let rules = generated_rules(&view, class)
+            .map_err(|e| LiveError::Invalid(format!("{class_name}: {e}")))?;
+        if rules.is_empty() {
+            return Ok(0);
+        }
+        let context = class_context(&view, metaclass)?;
+        let rule = |name: &str| {
+            rules.get(name).map(|(_, rule)| rule.clone()).ok_or_else(|| {
+                LiveError::Invalid(format!(
+                    "{class_name}: the facility of {name} is not bound by {class_name} class >> {DECLARED_BINDINGS_SELECTOR}"
+                ))
+            })
+        };
+        let declarations = view.declarations(class);
+        let mut bindings = Vec::new();
+        let mut variables = Vec::new();
+        for binding in view.class_variable_bindings(class) {
+            let Some(name) = view
+                .slot(binding, global_binding::KEY)
+                .and_then(|k| view.text(k))
+            else {
+                continue;
+            };
+            let form = declarations
+                .iter()
+                .find(|(declared, _)| *declared == name)
+                .and_then(|(_, form)| ClassSideForm::from_marker(form))
+                .unwrap_or_default();
+            if form.has_facility() {
+                bindings.push(FacilityBinding {
+                    rule: rule(&name)?,
+                    target: FacilityTarget::ClassVariable(name.clone()),
+                    name: name.clone(),
+                    form,
+                    build: true,
+                });
+                variables.push((name, binding));
+            }
+        }
+        for (name, form) in chain_slot_facilities(&view, class) {
+            let slot = context
+                .instance_variables
+                .iter()
+                .position(|n| *n == name)
+                .ok_or_else(|| LiveError::Layout(format!("no class-side slot {name}")))?;
+            bindings.push(FacilityBinding {
+                rule: rule(&name)?,
+                target: FacilityTarget::ClassSideSlot(slot),
+                name,
+                form,
+                build: true,
+            });
+        }
+        let policy = view
+            .slot(class, class_object::PACKAGE)
+            .and_then(|package| view.text(package))
+            .and_then(|package| view.package_temporaries(&package))
+            .unwrap_or_default();
+        let globals = GlobalNames::new(view.global_names());
+        let Some(generated) = generate(&class_name, bindings, &context, &globals, policy)? else {
+            return Ok(0);
+        };
+        let known = (
+            view.nil(),
+            view.special(special_objects::TRUE),
+            view.special(special_objects::FALSE),
+        );
+        (
+            generated,
+            metaclass,
+            code_classes(&view)?,
+            known,
+            FacilityLayouts::read(&view),
+            variables,
+        )
+    };
+    let lower_error = |e: HeapBuildError| LiveError::Lower(e.into());
+    let mut live = LiveHeap::new(heap, roots, values).map_err(lower_error)?;
+    let known = WellKnownObjects {
+        nil: live.handle(known_oops.0),
+        true_object: live.handle(known_oops.1),
+        false_object: live.handle(known_oops.2),
+    };
+    let class_h = live.handle(class);
+    let metaclass_h = live.handle(metaclass);
+    let variables: Vec<(String, Handle)> = variables
+        .into_iter()
+        .map(|(name, binding)| (name, live.handle(binding)))
+        .collect();
+    let mut bindings = LiveBindings {
+        scope: Some(metaclass_h),
+    };
+    let (_method, facilities) = lower(
+        &mut live,
+        &mut bindings,
+        &generated,
+        class_h,
+        metaclass_h,
+        classes,
+        known,
+        &layouts,
+    )?;
+    let mut bound = 0;
+    for (binding, facility) in generated.bindings().iter().zip(facilities) {
+        let Some(facility) = facility else {
+            continue;
+        };
+        match &binding.target {
+            FacilityTarget::ClassVariable(name) => {
+                let Some((_, handle)) = variables.iter().find(|(n, _)| n == name) else {
+                    return Err(LiveError::Layout(format!(
+                        "no class variable binding {name}"
+                    )));
+                };
+                live.set_slot(*handle, global_binding::VALUE, facility)
+                    .map_err(lower_error)?;
+            }
+            FacilityTarget::ClassSideSlot(slot) => {
+                live.set_slot(class_h, *slot, facility)
+                    .map_err(lower_error)?;
+            }
+        }
+        bound += 1;
+    }
+    Ok(bound)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

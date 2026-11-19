@@ -15,7 +15,7 @@ use mt_syntax::Span;
 use mt_syntax::tonel::{
     ClassDef, ClassKind, ClassSideForm, ClassSideList, ClassVariablesPolicy, DeclaredRule,
     EscapeSchema, ExportProjectionDecl, InstanceShape, MethodDef, TemporariesPolicy, TonelError,
-    TonelPackage, WEAK_INSTANCE_VARIABLES_REFUSED, read_corpus, unsubclassable_message,
+    TonelPackage, WEAK_INSTANCE_VARIABLES_REFUSED, read_corpus, read_roots, unsubclassable_message,
 };
 
 use mt_core::layout::class_object;
@@ -503,6 +503,18 @@ impl BootPlan {
 /// Reads the corpus under `root` and plans it.
 pub fn plan_corpus(root: &Path, options: &BootOptions) -> Result<BootPlan, TonelError> {
     let packages = read_corpus(root)?;
+    Ok(BootPlan::build(&packages, options))
+}
+
+/// Reads the packages of several sources roots — the kernel's corpus, then an application's
+/// sources root (ADR-035 B.3; slice WS-AP1) — ordered together by their requirements
+/// ([`mt_syntax::tonel::read_roots`]: the first root's packages first, in their own order) and
+/// plans them as one corpus: a package name two roots define is a read error, a class or a
+/// method two files define a plan error ([`BootErrorKind::Duplicate`]), as within one root. The
+/// corpus hash ([`BootPlan::corpus_hash`]) is the one definition over the packages in this load
+/// order, so with one root it is [`plan_corpus`]'s, and with two it covers both.
+pub fn plan_roots(roots: &[&Path], options: &BootOptions) -> Result<BootPlan, TonelError> {
+    let packages = read_roots(roots)?;
     Ok(BootPlan::build(&packages, options))
 }
 

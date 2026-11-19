@@ -54,6 +54,7 @@ mod lint;
 mod packages;
 #[cfg(feature = "placement")]
 mod placement;
+mod project;
 mod run;
 mod serve;
 mod services;
