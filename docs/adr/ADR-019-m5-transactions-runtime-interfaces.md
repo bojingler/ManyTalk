@@ -4029,7 +4029,8 @@ open question 4 in ADR-006. The merged tree: `scripts/check.sh` green; 1117 SUni
 passing and 36 skipped, under each executor in the release and the debug build, and all 1117 in
 the fault-injection build under each; in release, `tx_stress` (26 tests), `shared_cells` (18),
 `tx_rows` (3), `tx_grants` (14) and `mt-authority` (127) green; the stage-5 plan and the matrix
-agree with the corpus. No row changes status. Thin LTO stays an owner's decision for M5's close.
+agree with the corpus. No row changes status. Thin LTO stays an administrator's decision for M5's
+close.
 
 ## Verification at M5's close (integrator, 2026-10-21)
 

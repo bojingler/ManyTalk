@@ -586,7 +586,7 @@ flag waits for a fix; (b) raise `restricted`'s limit against the flag off (only 
 3.5 %, recommended, because the flag is off by default, the cost is the interpreter's loop and the
 JIT will change it (the administrator's word, D76 item 3's clause), and a limit the engine cannot
 reach buys a yearly exception; (c) a per-release exception, as D76 and D77 made. A default never
-overrides an owner's decision: (a) holds until they choose.
+overrides an administrator's decision: (a) holds until they choose.
 
 **G.5 What the levers may add: one cumulative ceiling, on one method.** All levers kept in the round
 together may raise `broad`'s idle cost on the `Plain` loop (against the flag off, by G.2's
@@ -834,7 +834,8 @@ WS-P7.1's count, WS-P7.2 on the census's tree.
 4. **The soundness review finds something not fixable in the round** (I.6): as 3.
 5. **WS-L3.2 grows past size M** (the allowlist insufficient, the forwarding not holding): dropped,
    as 3.
-6. **The idle limit not met and no owner's choice**: no release until the administrator decides.
+6. **The idle limit not met and no choice by the administrator**: no release until the
+   administrator decides.
 
 ### M. Versions and the release (ADR-022 M; D45; the administrator's, open question 4)
 
