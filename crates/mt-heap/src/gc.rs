@@ -766,6 +766,14 @@ impl RuleCell {
         lock(&self.state).touch_planned
     }
 
+    /// Sets each semispace's touched and planned marks (the tests of the readers; slice WS-E10.2b).
+    #[cfg(test)]
+    pub(crate) fn set_marks(&self, touched: [usize; 2], planned: [usize; 2]) {
+        let mut state = lock(&self.state);
+        state.touched = touched;
+        state.touch_planned = planned;
+    }
+
     /// What each semispace has had touched, and the side tables' touched heap words (the tests).
     #[cfg(test)]
     pub(crate) fn touched(&self) -> ([usize; 2], usize) {
@@ -820,6 +828,20 @@ thread_local! {
 thread_local! {
     /// B.2's test fails once at the next collection this thread leads (the tests).
     static COPY_UNFIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The idle semispace's touched or planned words as the last compaction this thread led began,
+    /// after the give-backs before it (slice WS-E10.2b: the test of B.4's give-back first).
+    static IDLE_AT_COMPACTION: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// The idle semispace's touched or planned words as the last compaction this thread led began (the
+/// tests), taken: `None` when none began since the last read.
+#[cfg(test)]
+pub(crate) fn idle_at_compaction_here() -> Option<usize> {
+    IDLE_AT_COMPACTION.with(std::cell::Cell::take)
 }
 
 /// Has B.2's test fail once, at the next full or requested collection this thread leads (the test
@@ -1992,6 +2014,13 @@ impl SharedHeap {
             // semispace was touched ahead.
             if cause == Cause::Compacting || self.compaction() == Compaction::Always {
                 self.give_back_idle();
+            }
+            #[cfg(test)]
+            {
+                let state = lock(&self.rule.state);
+                let idle = 1 - self.active.load(Ordering::Acquire);
+                let words = state.touched[idle].max(state.touch_planned[idle]);
+                IDLE_AT_COMPACTION.with(|c| c.set(Some(words)));
             }
             // ADR-029 A.3 (measuring build `level0-bound`; the review's n3): a compaction's time is
             // the collections', as a copy's is.
