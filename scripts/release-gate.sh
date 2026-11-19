@@ -101,8 +101,9 @@
 #   4. the browser checks (D.9): python3 tools/browser_legs.py runs every leg of
 #      tools/browser_check.py — (none), --two-tabs, --actor-cycle, --regions, --attempts, --edit,
 #      --inspect, WS-E9.0's durable sessions' --reload, --busy, --cancel-evaluation and
-#      --takeover, WS-E9.2's --cancel (D37, question 6) and --workers (D43), and WS-E10.1's
-#      --menus (the browser's pane menus) — each against a
+#      --takeover, WS-E9.2's --cancel (D37, question 6) and --workers (D43), WS-E10.1's
+#      --menus (the browser's pane menus) and WS-E10.2's --system (the System reporter) — each
+#      against a
 #      throw-away manytalk serve --port 0 of its own (the release binary over DIR's image), with
 #      MT_DEVTOOLS_PORT passed through, the URL read from the serving line and never printed,
 #      every log line's token=… redacted, the verdict of each leg read from its summary, a leg

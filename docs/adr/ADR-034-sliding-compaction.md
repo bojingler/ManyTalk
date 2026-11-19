@@ -411,13 +411,14 @@ copied and C′ from a switch until a return (B.2).
 WS-E10.2):* the setting is no longer fixed for the session. `RuntimeDiagnostics compactionSetting:`
 (the web tools' *Tunables* row, `system.set`) changes it while the session runs. The world is
 stopped for the change, so the next collection reads it from its start, never a pause that has
-begun. `auto` and `always` are taken both ways. `never` is taken only where the copy fits: refused
-while `auto` has switched, with the ceiling below twice the live words (C.3's rule at the live
-words of now), with the threshold past the copying bound, and where B.2's test fails at the
-threshold the next collection falls at. The switch stays consistent: entering `always` clears it;
-entering `auto` sets it where the threshold or the carved words lie past the copying bound, counted
-as a load's switch, so that the heap leaves it only by B.2's return, in a pause (the notes of slice
-WS-E10.2).
+begun. `auto` and `always` are taken both ways. `never` is taken where the heap holds what `never`
+from the start would: refused while `auto` has switched, with the ceiling below twice the live
+words (C.3's rule at the live words of now), with the threshold past half the ceiling, and with
+pages a compaction touched beyond what `never` holds. After any setting change, the copy threads'
+too, the switch is decided again by one rule: the threshold, the carved words or the active
+semispace's touched or planned pages past the copying bound switch the heap, counted as a load's
+switch, and it leaves the switch only by B.2's return, in a pause; entering `always` ends it (the
+notes of slice WS-E10.2, with its review's fixes).
 
 **B.2 `auto`: compaction where the copy cannot run** (the review's M1; the integrator's ruling).
 
@@ -2447,35 +2448,64 @@ step's bound and pages and the copying bound (`HeapConfig::copying_bound_words_u
 `WorldStop::set_compaction` changes it under a quiescence round of the collections' own handshake,
 so a collection reads one setting from its start to its end. The load keeps the start's setting.
 
-**`never`'s test.** It is refused, with the reason named:
+**`never`'s admission** (as the review's m3 left it): `never` is taken where the heap holds what
+`never` from the start would hold. It is refused, with the reason named:
 - while `auto` has switched;
 - with the ceiling below twice the live words (C.3);
-- with the logical threshold past `auto`'s copying bound;
-- where B.2's formula, `copy_fits` shared as `fits_under`, fails with the carved words at the
-  threshold's index: the touched and planned marks of both semispaces, the copy's tails and the
-  side tables, without folding the work between rounds, which may run meanwhile.
+- with the logical threshold past `never`'s own bound, half the ceiling (`PastNeverBound`, a heap
+  under `always` that grew past it);
+- where a semispace's touched or planned pages lie past what `never` holds, its bound, the last
+  copy's tails and the next copy's (`TouchedPages`: pages a compaction touched), read from the
+  marks without folding the work between rounds, which may run meanwhile.
 
-A fixed heap and a heap without a ceiling take `never` at once: their bound is the copy's already.
+A heap that ran under `never` takes it back after `always` or `auto` with no collection between.
+The first build refused it there, against `auto`'s copying bound, a few MiB below half the ceiling,
+with a message saying the copy "would not fit" of a heap that was copying. A fixed heap and a heap
+without a ceiling take `never` at once: their bound is the copy's already.
 
-**The switch, consistent.**
-- Entering `always` clears `switched`: under `always` it is never read, its pages a compacting
-  heap's from the start.
-- Entering `auto` sets it where the threshold or the carved words lie past the copying bound, as
-  the load does, counted in `switches` as a load's switch.
-- A switched heap leaves the switch only by B.2's return, inside a pause, where the pages above the
-  threshold are given back.
-- Entering `never` needs an unswitched heap.
+**The switch, one rule** (the review's M1 and n1). After every setting change, of either setter,
+`SharedHeap::redecide_switch` decides `auto`'s switch again, the world still stopped:
+- under `auto`, with a ceiling and no fixed heap, the heap is switched where its logical
+  threshold, its carved words, or its active semispace's touched or planned pages lie past the
+  copying bound, the one in force, which moves with the copy threads (a lane chunk a thread);
+- a switch so made is counted in `switches`, as a load's is; a switched heap stays switched and
+  leaves the switch only by B.2's return, inside a pause, where its pages above the threshold are
+  given back (C.5);
+- under `always` and `never` the heap is not switched: entering `always` ends a switch with no
+  return counted, and `never` takes no switched heap.
 
-So no switch ends outside a pause, and a heap under `auto` whose threshold lies past the copying
-bound is always switched. Pages left as a setting's pages, such as the side tables after `always`
-or the idle semispace given back, are put right by the next pause's rule step: C.5's give-backs
-after a collection that leaves the heap copying, and the idle semispace's give-back in a compacting
-heap's pause.
+The first build decided the switch on entering `auto` from the threshold and the carved words
+alone. A heap that had grown past half the ceiling under `always` and dropped entered `auto`
+unswitched with its active semispace touched where `always` had carved. Every later full collection
+failed B.2's test and compacted unswitched, the idle semispace touched ahead, and nothing gave the
+active one back: 1.107 C for good on a 32 MiB ceiling (the review's probe). With the touched pages
+in the rule the heap enters switched and returns in one collection, within the ceiling. Raising the
+copy threads lowered the copying bound under an unswitched heap (n1); the copy-thread setter now
+decides the switch again too.
+
+**The first compaction under `always`** (the review's n2): every compaction under `always` gives
+the idle semispace's pages back before the side tables are touched, as a requested compaction does
+(B.4). From the start that is a no-op, every pause having given them back already. After `always`
+was set on a copying heap whose idle semispace was touched ahead (the review's probe: 1.027 C in
+B.2's unit before the first compaction, against 1.016 C for `never` alone), the first compaction now
+gives that semispace back first: the probe reads its marks at 0 after the compaction, where the
+first build kept them.
+
+**Who may set it** (the administrator's decision D120): any code of the image, as VisualWorks'
+`ObjectMemory` settings are open; `SECURITY.md` says so, and no capability guards the setters.
 
 **Readings and tests.** `RuntimeDiagnostics compactions` reports the setting in force; `heap`
-reports `switched`. `mt-heap`'s `settings_tests.rs` covers `always` and `auto` both ways, each the
-next collection's, and a requested compaction copying under `never`. It covers `never` refused while
-switched, past the copying bound after `always` cleared the switch, and by C.3 under `always` with a
-live set past half the ceiling. It also covers `auto` switching such a heap again, with the switch
-counted.
+reports `switched`, and its touched words count the plans as B.2's test does (the review's n5).
+`mt-heap`'s `settings_tests.rs` covers:
+- `always` and `auto` both ways, each the next collection's, and a requested compaction copying
+  under `never`;
+- `never` refused while switched, past half the ceiling or with touched pages after `always`, by
+  C.3 under `always` with a live set past half the ceiling, and by pages a compaction touched
+  (`TouchedPages`);
+- a heap that ran under `never` taking it back, and `never → auto` switching only where the rule
+  says, a small heap not;
+- a fixed heap and a heap without a ceiling under `never`;
+- the review's M1 probe as a regression test (it fails without the touched pages in the rule);
+- the pages in B.2's unit after every setting change, a few collections later, within what `auto`
+  from the start holds (1.013 C for that heap with no setting changed).
 

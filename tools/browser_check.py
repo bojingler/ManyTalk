@@ -372,9 +372,10 @@ form. Collect garbage, pressed for real, adds a collection and shows its pause a
 and after; Collect garbage, compacting adds a compaction (disabled with its reason under
 `--gc-compact never`). The tunables are applied through their rows for real: the copy threads set
 to 2 and back (or, where a seed must repeat, the row's reason shown and Apply disabled), 0 refused
-with the page's error and the value in force unchanged, the compaction setting to always and back
-to auto, and never — accepted, the compacting button then disabled with its reason, and set back,
-or refused with the image's reason in the row. The view settings — auto-refresh, its interval, a
+by the page and a count above the row's maximum refused by the image itself (`refused`, naming the
+processors), the value in force unchanged, the compaction setting to always and back to auto, and
+never — which a fresh server's small heap holds, so the image must take it: the compacting button
+then disabled with its reason — and set back. The view settings — auto-refresh, its interval, a
 section hidden — survive a reload of the tab (sessionStorage). Screenshots of the view
 (<name>.png) and of its tunables (<name>-tunables.png); `system.ok` summarises the checks.
 
@@ -5413,16 +5414,26 @@ def system_leg(page_url, shot_path):
             result["copy_threads"].update({"set": two, "row_after_set": row_two, "restored": restored})
             checks["copy_threads"] = (two == 2 and row_two["value"] == "2" and row_two["resultKind"] == "result"
                                       and restored == original)
+            # The page refuses 0 itself; the image's own refusal (the review's n9): a count above the
+            # processors less one, the row's max, asked through the page's client so that no check of
+            # the page stands in the way, then the view refreshed and the count unchanged.
+            most = copy_row.get("max")
+            refused_by = None
+            if isinstance(most, int) and most < 4096 and most + 1 != original:
+                refused_by = request_through_client(cdp, "system.set", {"name": "copyThreads", "value": most + 1})
             refused = system_apply(cdp, "copyThreads", 0)
             row_refused = system_tunable(refused, "copyThreads")
-            result["copy_threads"]["refused"] = row_refused
+            result["copy_threads"]["refused"] = {"row": row_refused, "image": refused_by}
             checks["copy_threads_refused"] = (row_refused["resultKind"] == "error"
-                                              and ((refused.get("data") or {}).get("options") or {}).get("copyThreads") == original)
+                                              and ((refused.get("data") or {}).get("options") or {}).get("copyThreads") == original
+                                              and (refused_by is None
+                                                   or (refused_by.get("error") == "refused"
+                                                       and "processors" in (refused_by.get("text") or ""))))
         else:
             # Where a seed must repeat (the reference executor with a Level 0 form): the reason, no Apply.
             checks["copy_threads"] = (copy_row is not None and not copy_row["settable"]
                                       and copy_row["resultKind"] == "reason" and bool(copy_row["result"]))
-        # The compaction setting: always and back to auto; never accepted or refused with its reason.
+        # The compaction setting: always and back to auto; then never, taken by the image.
         start_setting = ((view.get("data") or {}).get("options") or {}).get("compaction")
         always = system_apply(cdp, "compaction", "always")
         set_always = ((always.get("data") or {}).get("options") or {}).get("compaction")
@@ -5437,14 +5448,13 @@ def system_leg(page_url, shot_path):
         result["compaction"]["never"] = {"setting": set_never, "row": never_row,
                                          "compactDisabled": never["shown"]["compactDisabled"],
                                          "compactTitle": never["shown"]["compactTitle"]}
-        if set_never == "never":
-            checks["never"] = (never_row["resultKind"] == "result" and never["shown"]["compactDisabled"]
-                               and "never" in never["shown"]["compactTitle"])
-            restored = system_apply(cdp, "compaction", start_setting or "auto")
-            checks["never_restored"] = (((restored.get("data") or {}).get("options") or {}).get("compaction") == (start_setting or "auto")
-                                        and not restored["shown"]["compactDisabled"])
-        else:
-            checks["never"] = never_row["resultKind"] == "error" and "refused" in (never_row["result"] or "")
+        # A fresh server's small heap holds what never from the start would: the image takes never
+        # (the review's n9: no "accepted or refused" — its answer is checked), and gives it back.
+        checks["never"] = (set_never == "never" and never_row["resultKind"] == "result"
+                           and never["shown"]["compactDisabled"] and "never" in never["shown"]["compactTitle"])
+        restored = system_apply(cdp, "compaction", start_setting or "auto")
+        checks["never_restored"] = (((restored.get("data") or {}).get("options") or {}).get("compaction") == (start_setting or "auto")
+                                    and not restored["shown"]["compactDisabled"])
         # The view settings survive a reload: auto-refresh on every 5 s, the count-up's section hidden.
         cdp.evaluate("""
           (() => { const s = document.querySelector('mt-system');

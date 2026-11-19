@@ -159,6 +159,24 @@ The baseline protections, as implemented in milestones M1 to M9:
   holds for `server.stop`, refuses the asking tab's own task, and reads nothing of the cancelled
   process (§28.2); a failed evaluation's logical stack, the error-report viewer where a debugger
   would be, names the classes and selectors of the session's own process, never values.
+- **The System reporter** (slice WS-E10.2; the web tools' System view). `diag.system` answers in
+  one reply what the session runs with and what its heap does: the runtime options in effect (the
+  executor and its workers, the seed, Level 0's mode, the ledger's and the mailbox's capacities,
+  the heap's ceiling or fixed size, the copy threads and the compaction setting in force), the
+  heap's words, pauses, compactions and switches, the count-up's record and the ledger's, actors'
+  and weak references' counts — counts, sizes and times, never an address, a worker's identity or
+  another process's contents (§31). `system.collectGarbage` runs one collection, plain or
+  compacting. `system.set` changes two of the collector's settings while the session runs, the
+  copy threads (`RuntimeDiagnostics copyThreads:`, at most the processors the process may use less
+  one, but the start's count) and the compaction setting (`compactionSetting:`; `never` only where
+  the heap holds what `never` from the start would). Both selectors are open to **any code of the
+  image**, not only to the page: an evaluation, a test, a package's code. Their effect is the
+  session's, process-wide, persistent until set again and not rolled back by a transaction, and
+  it changes no reference semantics, only where and how fast the collector works. So whoever
+  evaluates code can make collections slower or more frequent, as allocating can; they cannot take
+  `never` where the heap holds more than `never` from the start would, take more copy threads than
+  the bound, or read anything new. By the administrator's decision D120 they stay open to the
+  image's code, documented here, the run-time count bounded; no capability guards them.
 - **No TLS** in the baseline: the traffic never leaves the machine.
 
 Known limits (ADR-008 implementation notes): an authenticated user can spawn as many tasks as the

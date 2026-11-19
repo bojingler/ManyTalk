@@ -265,13 +265,22 @@ There the start counts nothing up, unless `--gc-compact always` (below).
 **At run time** (slice WS-E10.2; ADR-032 B, D.4 as amended). `RuntimeDiagnostics copyThreads: N`,
 or the System reporter's *Tunables* row in the web tools (`system.set`,
 [web-tools.md](web-tools.md)), sets the count while the session runs, with `--gc-threads N`'s
-meaning: 1 to 4 096, V₀'s rule off, every collection copying with at most N threads. The world is
-stopped for the change, so it applies from the next collection on, never inside one. A higher
-count's copy threads are made after the stop, where the heap makes copy threads at all (past
-32 MiB live); a lower count leaves the threads beyond it parked. Setting the start's count again
-brings the start's V₀ back. The count-up's knee stays reported in `RuntimeDiagnostics copyThreads`;
+meaning: V₀'s rule off, every collection copying with at most N threads. N runs from 1 to the
+processors the process may use less one (`RuntimeDiagnostics heap`'s `copyThreadsMaximum`); the
+start's `--gc-threads` keeps its range of 1 to 4 096, and setting the start's count again is always
+taken and brings the start's V₀ back. The world is stopped for the change, so it applies from the
+next collection on, never inside one. A higher count's copy threads are made after the stop, where
+the heap makes copy threads at all (past 32 MiB live); a lower count leaves the threads beyond it
+parked. The copying bound counts a copy chunk per thread, so `auto`'s switch is decided again
+(below). The count-up's knee stays reported in `RuntimeDiagnostics copyThreads`;
 `RuntimeDiagnostics heap` reports the count in force. It is refused under the reference executor
 with a Level 0 form, where every copy stays at one thread so that a seed repeats.
+
+**Replay.** A change a program makes, `RuntimeDiagnostics copyThreads:` or `compactionSetting:` in
+its own code, is part of the run: under the reference executor it falls where the program and the
+seed put it, so the run replays from its seed. A change from the System reporter, or from another
+session's evaluation under `serve`, arrives when someone presses Apply: a run with such a change
+does not replay.
 
 ### Compaction
 
@@ -328,12 +337,17 @@ lastThreads. setting. switches. sideTableWords }` (B.4).
 **At run time** (slice WS-E10.2; ADR-034 B.1 as amended). `RuntimeDiagnostics compactionSetting:
 #always` (or `#auto`, `#never`), or the System reporter's *Tunables* row, changes the setting while
 the session runs. The world is stopped for the change, so the next collection reads it from its
-start, never a pause that has begun. `auto` and `always` are taken both ways. Entering `always`
-clears `auto`'s switch; entering `auto` switches a heap whose threshold lies past the copying
-bound, counted as a load's switch, so that the heap returns only by B.2's return. `never` is taken
-only where the copy fits. It is refused while `auto` has switched, with the ceiling below twice the
-live words, with the threshold past the copying bound, and where B.2's test fails at the threshold.
-Each refusal names why and changes nothing. `compactions`' `setting` reports the setting in force.
+start, never a pause that has begun. `auto` and `always` are taken both ways. After any change of
+either setting, `auto`'s switch is decided again by one rule. A heap whose threshold, carved words
+or active semispace's touched or planned pages lie past the copying bound is switched, counted in
+`switches` as a load's switch, and it returns only by B.2's return, in a pause. Entering `always`
+ends a switch, with no return counted. `never` is taken where the heap holds what `never` from the
+start would hold. It is refused while `auto` has switched, with the ceiling below twice the live
+words, with the threshold past half the ceiling, and with pages a compaction touched beyond what
+`never` holds. Each refusal names why and changes nothing. `compactions`' `setting` reports the
+setting in force. Under the reference executor with a Level 0 form, a session started under `auto`
+copies at one thread, and `always` set at run time compacts at one thread too (the session's
+count); a session started under `always` compacts with the count it found.
 
 ## 3. Each command's own options
 

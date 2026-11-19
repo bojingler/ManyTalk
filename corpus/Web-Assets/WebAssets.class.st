@@ -8071,7 +8071,7 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> mtSystemJs [
-	"web/mt-system.js, 42093 bytes, in 6 literals of at most 8192 bytes."
+	"web/mt-system.js, 42230 bytes, in 6 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/web-tools.md "The System
 // reporter"). What the session runs with and what its heap does now, every number an
@@ -8296,11 +8296,11 @@ const OPTION_ROWS = [
 
 const HEAP_ROWS = [
   [''liveWords'', ''Live after the last collection'', (v, r, w) => formatWords(v, w)],
-  [''thresholdWords'', ''Threshold (the next collection)'', (v, r, w) => formatWords(v, w)],
+  [''thresholdWords'', ''Threshold (live words and the budget above them)'', (v, r, w) => formatWords(v, w)],
   [''carvedWords'', ''Carved in the active semispace'', (v, r, w) => formatWords(v, w)],
-  [''touchedWords'', ''Touched, both semispaces'', (v, r, w) => formatWords(v, w)],
+  [''touchedWords'', ''Touched or planned, both semispaces'', (v, r, w) => formatWords(v, w)],
   [''sideTableWords'', ''Side tables'', (v, r, w) => formatWords(v, w)],
-  [''switched'', ''Auto\''s switch'', (v) => (v ? ''switched: the heap compacts since its switch (ADR-034 B.2)'' : ''not switched'')],
+  [''switched'', ''Auto\''s switch'', (v) => (v ? ''switched: a compacting heap\''s pages until a full collection returns to the copy (ADR-034 B.2)'' : ''not switched'')],
   [''collections'', ''Collections'', (v) => formatGeneric(v)],
   [''lastMillis'', ''Last pause'', (v) => formatMillis(v)],
   [''maxMillis'', ''Longest pause'', (v) => formatMillis(v)],
@@ -8376,9 +8376,9 @@ class MtSystem extends HTMLElement {
     if (this.#status === null) {
       this.#build();
     }
-    this.#unsubscribe.push(
 '.
-		'      client.events.on(''client.state'', (state) => {
+		'    this.#unsubscribe.push(
+      client.events.on(''client.state'', (state) => {
         if (state === ''connected'') {
           if (this.#isShown()) {
             this.refresh();
@@ -8977,7 +8977,7 @@ class MtSystem extends HTMLElement {
     const tunables = this.#section(''tunables'', ''Tunables'',
       ''diag.system tunables; system.set (RuntimeDiagnostics copyThreads:, compactionSetting:)'',
 '.
-		'      ''Parameters the session may change while it runs, each with its value in force and its allowed range: a new value applies from the next collection, never inside one (ADR-032 B, D.4 and ADR-034 B.1 as amended). Where the runtime refuses a value — copy threads where a seed must repeat, never while the heap compacts since auto\''s switch — the row says why. Diagnostics: no decision of an application may depend on them.'');
+		'      ''Parameters the session may change while it runs, each with its value in force and its allowed range: a new value applies from the next collection, never inside one (ADR-032 B, D.4 and ADR-034 B.1 as amended). Where the runtime refuses a value — copy threads above the processors less one or where a seed must repeat, never while auto has switched or where the heap holds more than never from the start would — the row says why. Diagnostics: no decision of an application may depend on them.'');
     const tunablesTable = document.createElement(''table'');
     tunablesTable.className = ''mt-table mt-system-tunables'';
     const tunablesHead = document.createElement(''thead'');

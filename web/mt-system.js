@@ -220,11 +220,11 @@ const OPTION_ROWS = [
 
 const HEAP_ROWS = [
   ['liveWords', 'Live after the last collection', (v, r, w) => formatWords(v, w)],
-  ['thresholdWords', 'Threshold (the next collection)', (v, r, w) => formatWords(v, w)],
+  ['thresholdWords', 'Threshold (live words and the budget above them)', (v, r, w) => formatWords(v, w)],
   ['carvedWords', 'Carved in the active semispace', (v, r, w) => formatWords(v, w)],
-  ['touchedWords', 'Touched, both semispaces', (v, r, w) => formatWords(v, w)],
+  ['touchedWords', 'Touched or planned, both semispaces', (v, r, w) => formatWords(v, w)],
   ['sideTableWords', 'Side tables', (v, r, w) => formatWords(v, w)],
-  ['switched', 'Auto\'s switch', (v) => (v ? 'switched: the heap compacts since its switch (ADR-034 B.2)' : 'not switched')],
+  ['switched', 'Auto\'s switch', (v) => (v ? 'switched: a compacting heap\'s pages until a full collection returns to the copy (ADR-034 B.2)' : 'not switched')],
   ['collections', 'Collections', (v) => formatGeneric(v)],
   ['lastMillis', 'Last pause', (v) => formatMillis(v)],
   ['maxMillis', 'Longest pause', (v) => formatMillis(v)],
@@ -850,7 +850,7 @@ class MtSystem extends HTMLElement {
 
     const heap = this.#section('heap', 'The heap now',
       'diag.system (RuntimeDiagnostics heap, collections, compactions)',
-      'Diagnostics (§29.1, §31): the live words the last collection left, the threshold the next one falls at, the words carved and the pages touched as the heap\'s marks hold them, the collections with their pauses and the share of the session\'s wall time spent in them, the compactions and auto\'s switches (ADR-032 E, ADR-034 B). Counts only, never an address.');
+      'Diagnostics (§29.1, §31): the live words the last collection left, the threshold (the live words and the budget the heap rule placed above them), the words carved and the pages touched or planned as the heap\'s marks hold them, the collections with their pauses and the share of the session\'s wall time spent in them, the compactions and auto\'s switches (ADR-032 E, ADR-034 B). Counts only, never an address.');
     heap.append(this.#list('heap'));
 
     const copy = this.#section('copyThreads', 'The copy threads\' count-up',
@@ -897,7 +897,7 @@ class MtSystem extends HTMLElement {
 
     const tunables = this.#section('tunables', 'Tunables',
       'diag.system tunables; system.set (RuntimeDiagnostics copyThreads:, compactionSetting:)',
-      'Parameters the session may change while it runs, each with its value in force and its allowed range: a new value applies from the next collection, never inside one (ADR-032 B, D.4 and ADR-034 B.1 as amended). Where the runtime refuses a value — copy threads where a seed must repeat, never while the heap compacts since auto\'s switch — the row says why. Diagnostics: no decision of an application may depend on them.');
+      'Parameters the session may change while it runs, each with its value in force and its allowed range: a new value applies from the next collection, never inside one (ADR-032 B, D.4 and ADR-034 B.1 as amended). Where the runtime refuses a value — copy threads above the processors less one or where a seed must repeat, never while auto has switched or where the heap holds more than never from the start would — the row says why. Diagnostics: no decision of an application may depend on them.');
     const tunablesTable = document.createElement('table');
     tunablesTable.className = 'mt-table mt-system-tunables';
     const tunablesHead = document.createElement('thead');

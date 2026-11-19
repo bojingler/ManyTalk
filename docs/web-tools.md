@@ -679,9 +679,10 @@ decides on. Words are shown with MiB beside them, times in milliseconds, the sha
   quarter of the memory) or its fixed size (`--heap-fixed`), the copy threads in force with the
   start's knee — the count-up's, or `--gc-threads`' count — and V₀ in force, the placement and the
   compaction setting in force.
-- **The heap now**: the live words the last collection left, the threshold the next one falls at,
-  the words carved in the active semispace, the words both semispaces have had touched as the
-  heap's marks hold them and the side tables' words, the collections with their last, longest and
+- **The heap now**: the live words the last collection left, the threshold (the live words and the
+  budget the heap rule placed above them), the words carved in the active semispace, the words
+  both semispaces have had touched or are planned to be touched ahead, as B.2's test counts them,
+  and the side tables' words, the collections with their last, longest and
   total pause and the share of the session's wall time spent in pauses, the compactions with their
   last and longest pause, `auto`'s switches and whether the heap is switched (ADR-032 E, ADR-034
   B).
@@ -693,13 +694,14 @@ decides on. Words are shown with MiB beside them, times in milliseconds, the sha
   weak references the collections cleared and, under a Level 0 form, Level 0's counts.
 - **Tunables**: a row per parameter — its value in force, its allowed range, a field for a new value
   and **Apply** (`system.set`). The administrator chose two on 2026-11-19, the collector's knobs:
-  the copy threads, `--gc-threads`' meaning (1 to 4 096, the count-up skipped; refused where a seed
-  must repeat, under the reference executor with a Level 0 form, the row saying why and its Apply
-  disabled), and the compaction setting, `--gc-compact`'s (`auto` and `always` both ways, `never`
-  only where the copy fits: the heap not switched, its threshold within the copying bound, the
-  ceiling at least twice the live words). A new value applies from the next collection, never
-  inside one ([cli.md](cli.md) says how each option changes at run time); a refusal's reason shows
-  in the row.
+  the copy threads, `--gc-threads`' meaning (1 to the processors the process may use less one, the
+  count-up skipped; refused where a seed must repeat, under the reference executor with a Level 0
+  form, the row saying why and its Apply disabled), and the compaction setting, `--gc-compact`'s
+  (`auto` and `always` both ways, `never` where the heap holds what `never` from the start would:
+  not switched, the ceiling at least twice the live words, the threshold within half the ceiling,
+  no pages a compaction touched). After either change `auto`'s switch is decided again. A new
+  value applies from the next collection, never inside one ([cli.md](cli.md) says how each option
+  changes at run time); a refusal's reason shows in the row.
 
 The toolbar has **Refresh**; **Auto-refresh every** with its interval, 1, 2, 5 or 10 seconds,
 while the view is shown and the connection is up; **Collect garbage** and **Collect garbage,
@@ -1768,7 +1770,8 @@ records), `ledger` (the fifteen counts of `ledgerCounts` under their names), `ac
 reclaimed, capacity }`), `weakReferences` and `levelZero` (`null` without a Level 0 form) are those
 readers' records under their names, read generically like `diag.collections` (an element a later
 runtime appends as `field<n>`). `tunables` lists the parameters `system.set` takes, each `{ name,
-value, kind, min, max, choices, settable, reason, option }`: `copyThreads` (`integer`, 1 to 4 096,
+value, kind, min, max, choices, settable, reason, option }`: `copyThreads` (`integer`, 1 to the
+processors the process may use less one, `RuntimeDiagnostics heap`'s `copyThreadsMaximum`,
 `--gc-threads`; `settable` false with its `reason` under the reference executor with a Level 0 form)
 and `compaction` (`choice` of `auto`, `always`, `never`, `--gc-compact`). Counts, words and times
 only (§31): never an address, a worker's identity or another process's contents.
@@ -1785,9 +1788,11 @@ the session runs — `copyThreads` to an Integer from 1 to 4 096 (`RuntimeDiagno
 `{ name, value, previous }`, the value in force after the call and before it; the new value applies
 from the next collection, never inside one ([cli.md](cli.md)). Refusals, before any effect:
 `badRequest` for an unknown name or a value of the wrong kind or out of range, `refused { reason,
-text }` where the runtime refuses it — the copy threads where a seed must repeat (the reference
-executor with a Level 0 form), `never` while the heap is switched, while its threshold lies past
-the copying bound or under a ceiling below twice the live words —, the text naming why. Both are
+text }` where the runtime refuses it — the copy threads above the processors less one but the
+start's count, or where a seed must repeat (the reference executor with a Level 0 form); `never`
+while the heap is switched, under a ceiling below twice the live words, with the threshold past half
+the ceiling or with pages a compaction touched —, the text naming why. After either change
+`auto`'s switch is decided again by one rule (ADR-034's notes of slice WS-E10.2). Both are
 controls of the session over the runtime, diagnostics as `collectGarbage` is (§31): no lifecycle
 API, nothing of another process read.
 

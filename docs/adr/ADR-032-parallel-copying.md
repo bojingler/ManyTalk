@@ -580,9 +580,10 @@ take more than some ms and prelude is not critical.").
   WS-P9.2 (question 5); at run time, observation alone (D.5).
 
 *Amended 2026-11-19 (the administrator's choice of the System reporter's collector knobs; slice
-WS-E10.2):* the count is no longer fixed for the session. `RuntimeDiagnostics copyThreads: N` (the
-web tools' *Tunables* row, `system.set`) sets it while the session runs, with `--gc-threads N`'s
-meaning: 1 to 4 096, V₀'s rule off. The world is stopped for the change, so it applies from the
+WS-E10.2; D120):* the count is no longer fixed for the session. `RuntimeDiagnostics copyThreads: N`
+(the web tools' *Tunables* row, `system.set`) sets it while the session runs, with `--gc-threads N`'s
+meaning: 1 to the processors the process may use less one (the start's count always taken), V₀'s
+rule off. The world is stopped for the change, so it applies from the
 next collection on, never inside one. The start's count again brings the start's V₀ back. It is
 refused under the reference executor with a Level 0 form (question 2's scope as amended: every
 copy at one thread, so that a seed repeats). The knee stays what the start found, reported by
@@ -3571,10 +3572,23 @@ the stopped workers, as at the start. When N falls, nothing is made and nothing 
 wakes only the seats the round needs, so the threads beyond N stay parked, at no cost but their
 stacks (B.4), until a higher N wakes them again.
 
-**Refusals**, each before any change and named in its text (`SettingRefused`): a count outside 1 to
-4 096; the reference executor with a Level 0 form (`HeapConfig::serial_copies`), where every copy
-stays at one thread (question 2's scope as amended); and the oracle's serial copy, a start's count
-of 0, which the test builds alone have.
+**Refusals**, each before any change and named in its text (`SettingRefused`): a count of 0 or above
+the processors the process may use less one (`SharedHeap::copy_threads_maximum`; the review's m2),
+the start's count always taken, so that `--gc-threads` keeps its range of 1 to 4 096; the reference
+executor with a Level 0 form (`HeapConfig::serial_copies`), where every copy stays at one thread
+(question 2's scope as amended); and the oracle's serial copy, a start's count of 0, which the test
+builds alone have. The bound came with the review: the copying bound and the work between rounds
+count a copy chunk per thread, so at a 32 MiB ceiling 64 threads drove the copying bound to 0 (every
+heap switched) and under `never` held 1.59 C; 15 threads from the start hold 1.27 C there, a
+pre-existing effect of small ceilings the bound does not change.
+
+**The switch decided again** (the review's n1): the copying bound moves with the count, so the
+setter decides `auto`'s switch again by the rule both setters share (ADR-034's notes of this slice):
+an unswitched heap whose threshold, carved words or touched pages lie past the new, lower bound is
+switched, and the switch is counted.
+
+**Who may set it** (the administrator's decision D120): any code of the image; `SECURITY.md` says
+so, the run-time count bounded as above; no capability and no further slice.
 
 **Readings.** `RuntimeDiagnostics copyThreads` keeps the start's knee and V₀ (the count-up's or
 `--gc-threads`'), and the new `RuntimeDiagnostics heap` (primitive `heapStats`) reports the count
