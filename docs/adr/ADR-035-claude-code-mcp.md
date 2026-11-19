@@ -2,12 +2,13 @@
 
 Status: Proposed (2026-11-19; reviewed and revised the same day, the findings and their resolution
 at the end; its questions decided by the administrator the same day, D119: as recommended, except a
-separate token for `/mcp`, question 9, and several workspaces by handle, question 10). Written at
-the administrator's request of 2026-11-19 (Context); documents only, no code changed.
+separate token for `/mcp`, question 9, and several workspaces by handle, question 10; section J,
+recovery, proposed the same day, its questions open). Written at the administrator's request of
+2026-11-19 (Context); documents only, no code changed.
 Date: 2026-11-19
 Spec: §28.1, §28.2, §28.3, §28.6, §30.1, §31; §9 to §20 for the skills. ADR-005, -007, -008,
 -009, -011, -012, -013, -014, -017, -021, -024; the administrator's decisions D2, D6, D37, D42,
-D43.
+D43, D119, D121.
 
 ## Context
 
@@ -871,6 +872,284 @@ R's rounds and need no timing. The release is a minor version of its own, the in
 gaining the plugin's check (in `check.sh`); the evals stay advisory and the administrator's
 (question 12).
 
+### J. Recovery: checkpoints and the change journal (Proposed, 2026-11-19)
+
+The administrator, 2026-11-19 18:13: "We may need to prepare for the case that an image creshes or
+become unresponsive. Claude code should be able to revert to a last fixpoint (image save) and replay
+of the chage log "up to the last step" (which means work unit in claude code not last Smalltalk
+message send)." This section is Proposed and its questions (J.8) are open. It builds on the record
+as the administrator decided it (D119), on WS-AP1 as built (its notes below) and on D121.
+
+**J.1 What fails.** A *crash* ends the image's process: a fatal interpreter error, a panic, the
+memory ceiling, a kill. A *hang* leaves it alive and silent: an evaluation that reaches no send,
+backward jump or park, so that E.4's cancel cannot unwind it (a long primitive, a wait below the
+interpreter), or a fault of the host's below the image, so that not even the endpoint's front
+process answers. Under the reference executor that `serve` and `mcp` run, one worker runs every
+process, so a worker stuck below the interpreter silences the whole image. Today a crash costs the
+in-image state and nothing written (C.3, F.5); a hang costs the agent its server until someone kills
+it; and nothing takes the files back to a known point.
+
+**J.2 The checkpoint, the "fixpoint".** Three readings:
+
+- (a) *A save of the running image at a work unit's end.* Images are saved only at quiescence
+  through stage 6 (ADR-005; assumption A7; the decision queue's item 13): no runnable process, open
+  transaction, live lease or escrow endpoint; `build` adds that every actor is idle (ADR-017 H) and
+  no shared region lives beyond region 0 (ADR-019 J.8). A served image is never so at a unit's end:
+  the listener's turns follow one another (`serveNext`), every workspace's front process is parked
+  on its channel with a stack, the host's handles (the listener, the sockets, the stdio channel)
+  cannot be saved, and an evaluation may leave actors busy, tasks pending or a shared region live.
+  "Quiescent enough" would mean closing every workspace, every session and the listener, cancelling
+  what runs and waiting for every actor to go idle — the endpoint and the browser's tabs torn down
+  at every unit's end —, and the save would then keep what globals, class-side state, shared storage
+  and idle actors reach, never a workspace, its handles or what its evaluator alone holds. M10's
+  persisted non-quiescent images, with stacks and ledgers persisted, are what makes (a) worth
+  having; before them it is not offered.
+- (b) *The project's built image and the written-back files.* The files are the application's truth
+  (D2, B.5) and two builds of the same files are byte-identical, so the files at a point are a
+  fixpoint: the image is rebuilt from them in seconds (WS-AP1: 2.5 s for the example under a debug
+  build). It needs no save and holds every change written through the tools; it loses what only the
+  image held.
+- (c) *Both*: (b) now, and (a) when M10 brings non-quiescent saves.
+
+The proposal is (c) (question J1). Concretely, the **base** of a session: when `manytalk mcp` or
+`serve --project` starts, it copies the application's sources root — Tonel files, small — to
+`build/journal/<session>/base/` and keeps the image it built from them as `base.mtimage` beside it.
+The base and the journal of J.3 are the fixpoint and the change log the administrator asks for.
+
+| | (a) a running-image save, with M10 | (b) the base and the journal, proposed now |
+|---|---|---|
+| Code changed through the tools | kept | kept: in the files, and replayed from the journal |
+| Methods evaluations installed (F.3) | kept | replayed from their recorded sources (J.3), B.5's and D121's refusals applied |
+| Objects evaluations created, reached from globals, class-side state or shared storage | kept | lost, unless an evaluation offered for replay (J.3) recreates them |
+| The inspector's handles, the open workspaces | lost by a quiescent save, which closes the sessions; kept only if M10 persists sessions | lost: workspaces opened again, new handles |
+| An evaluation running at the failure | none at a quiescent save | lost, recorded as interrupted |
+
+**J.3 The change journal.**
+
+- *Where and in what form*: `build/journal/<session>/journal.jsonl`, beside the base under the
+  project's git-ignored `build/`, in JSON Lines: one JSON object a line, appended, never rewritten.
+  The image reads and writes JSON already (`Json`), a torn last line after a crash is recognised and
+  dropped, and the Python tools read the file with the standard library. Classic Smalltalk's
+  precedent is the changes file with its recovery of lost changes (Squeak's and Pharo's `.changes`,
+  VisualWorks' change list); this journal has its role, not its form: a session's redo log beside a
+  Tonel working copy, not the source store.
+- *Its writer*: a `ChangeJournal` actor, as the `SourcesWriter` is one (the names are the slice's),
+  through a new primitive `fileAppend`, which appends bytes to the one journal file the host grants
+  and syncs it on request — `fileWrite` rewrites whole files, which a growing log cannot afford.
+  Entries are appended as their changes apply and synced at each unit's end, so that a unit's
+  entries are durable once it closes.
+- *Each line* carries `seq`, `time`, `kind`, the units open at the time, the `workspace` (C.4) and
+  the code-modification `epoch`. The kinds:
+  - `base`: the release, the hashes of the kernel's corpus and of the base files, the base image's
+    name;
+  - `unitBegin` and `unitEnd` (J.4), the latter with the unit's outcome (`complete` or
+    `interrupted`) and a hash of the application's files as the writer left them;
+  - the tools' code changes: each `PackageManager` request as it applied — `MethodSave` with class,
+    side, selector, category and source, `MethodRemoval`, a protocol's removal, `ClassSave` with
+    package, definition, comment and methods, `ClassUpdate`, a new version, `ClassRemoval`,
+    `PackageDefinition`, `PackageRemoval` — with the epoch after it: what a replay needs, never a
+    reference to an image object;
+  - the changes made by evaluation that F.3 reports, marked `byEvaluation`: the change record with,
+    for a method, its source as the image holds it after the change;
+  - the evaluations themselves, marked: workspace, source, the number of handles passed (never their
+    objects), the outcome (completed, failed, cancelled) and its print string cut at 1 000
+    characters; and the test runs, with their selection and counts;
+  - `recovered` (J.5, J.6), and `stop` at a clean stop.
+- *Replay* loads the base image and applies the journal's complete units in order, every change
+  through `PackageManager apply:`, the one writer, under B.5's and D121's refusals: a replayed
+  change the session refuses — an evaluation's override in effect, as WS-AP1's finding n4 describes
+  — is reported, not applied. Replay ends at the last **recovery point**, the end of a complete unit
+  after which no unit was open (J.4). The incomplete unit, and every entry after the recovery point,
+  is **offered**, not dropped: the recovery's report lists them by unit and workspace, and
+  `replay_unit { unit }` applies one deliberately (question J2).
+- *Evaluations do not replay* by themselves. They have external effects (§30: files, sockets,
+  clocks, entropy), spawn actors and tasks, read the time and use objects that no longer exist
+  (their handles' arguments); replayed, they would repeat effects or fail differently. They are
+  offered with their sources, for the agent to run again through `evaluate` the ones it needs
+  (question J2). A method an evaluation installed is a change and replays as one; the evaluation's
+  other effects do not.
+- *The journal and the Tonel files.* The files stay the source of truth: they are committed and
+  built (D2). The journal is a session's redo log, never committed, kept for the last five sessions
+  and gone with `build/` (question J7). While the image runs they agree by construction — every
+  change the journal records is one the writer writes —, and each unit's end checks it (the files'
+  hash in `unitEnd`). After a replay the writer rewrites every application package's files from the
+  replayed image (`syncClass:` for each class, `syncPackage:`), so that the files and the image
+  agree again, and the journal records `recovered`. A file that differs from both the last unit's
+  hash and what the replay would write — a hand edit, a `git checkout`, Claude Code's rewind (J.6) —
+  is never overwritten silently: the recovery lists it and leaves it unless the caller forces the
+  rewrite.
+
+**J.4 The work unit is Claude Code's turn.** Claude Code checkpoints at each prompt that starts a
+turn ([checkpointing](https://code.claude.com/docs/en/checkpointing)), and the administrator's "work
+unit in claude code" reads as that turn: from the user's prompt to Claude's final response. Three
+ways for the image to learn the bounds:
+
+- (a) *Explicit tools*, `begin_unit { label? }` and `end_unit`, or one `checkpoint { label? }` that
+  closes the current unit and opens the next, taught by the workflow skill. It works with every
+  client but rests on the agent's memory: a forgotten end leaves a unit open, and recovery then
+  offers all of it.
+- (b) *The plugin's hooks.* A plugin carries hooks (`hooks/hooks.json`, merged with the user's and
+  the project's while the plugin is enabled), and a hook of type `mcp_tool` calls a tool of a
+  configured MCP server directly, a plugin's server named `plugin:<plugin>:<server>`
+  ([hooks](https://code.claude.com/docs/en/hooks)). The plugin's hooks call
+  `plugin:manytalk:image`'s `begin_unit` on `UserPromptSubmit`, with the prompt's first line as the
+  label (the hook input's `prompt`, substituted into the call), and `end_unit` on `Stop`, which runs
+  "when the main Claude Code agent has finished responding" and "does not run if the stoppage
+  occurred due to a user interrupt"; an API error fires `StopFailure`, hooked to `end_unit` with the
+  outcome `interrupted`. A turn the user interrupted is closed `interrupted` by the next prompt's
+  `begin_unit`. The bounds then follow Claude Code's own checkpoints one to one, which J.6 uses. A
+  hook that cannot reach a hung image fails without blocking the prompt: an `mcp_tool` hook's error
+  is non-blocking on these events, and `UserPromptSubmit`'s default limit is 30 seconds.
+- (c) *Each tool call its own unit.* Always available, but a turn's steps — a class defined, its
+  methods saved, a test run — become separate units, and recovery to "the last unit" may leave a
+  change half made: the granularity of a Smalltalk send, which the administrator excludes, one level
+  up.
+
+Proposed (question J3): (b) as the boundary, with (c) as the floor — every entry durable once its
+call has answered, so that nothing applied is lost below a unit and an incomplete unit is offered
+call by call — and (a)'s `checkpoint` for a long turn the agent wants to cut, and for clients
+without hooks.
+
+*Several workspaces* (D119, question 10): a unit is the Claude Code session's turn, not a
+workspace's; it spans every workspace the turn's calls name, its subagents' included, and each entry
+carries its workspace. *Several Claude Code sessions* attached to one served image (HTTP; stdio has
+one, by the project's lock) open units that may overlap: each line records the units open at its
+time, a recovery point is a moment when none was open, and replay goes to the last such moment and
+offers the rest by workspace.
+
+**J.5 Detecting a crash or a hang, and restarting.**
+
+- *Under stdio, `manytalk mcp` becomes a supervisor.* The process Claude Code starts keeps the stdio
+  channel, the project's lock and the session's base, and runs the image in a child process of the
+  same binary, joined by a pipe pair that carries the same newline-delimited messages; the parent
+  moves lines, as the host does today (C.3), and reads only its own health messages. A watchdog asks
+  the child's endpoint for a health reply every 5 seconds while idle — answered by the endpoint's
+  front process, never by an evaluator (C.4) — and holds every forwarded request to a deadline: its
+  own limit (E.4) and a margin, 30 seconds for a browsing call. A child that exits (a crash) or
+  misses two health replies (a hang below the interpreter) is killed — `SIGKILL`, or
+  `TerminateProcess` on Windows — and restarted from the base: the base image loaded, the journal
+  replayed to the last recovery point, the files rewritten (J.3). Every request in flight is
+  answered with a tool error saying that the image crashed or hung and was restarted at unit *n*,
+  never left to the client's timeout; a workspace's handle answers "closed: the image restarted";
+  the next reply and `image_info` carry the recovery's report (the units replayed, the entries
+  offered, the files rewritten or left). Three restarts within ten minutes stop the restarting; a
+  replay that crashes the image is run again up to the unit before the one it crashed in, which is
+  offered. MCP's stdio binding asks the client to restart a server that exits
+  ([stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)); the
+  supervisor does it inside, so that Claude Code sees one server that answers.
+- *Under HTTP attach* the served image is a person's: today nobody restarts it, and the browser's
+  tabs show the connection lost. Proposed (question J5): `serve --project --mcp` gets the same
+  supervisor and keeps its port and both tokens across a restart — the parent makes the tokens and
+  hands them to the child through the pipe, never on its command line —, so that the browser's tabs
+  reconnect, as new sessions since their ids die with the child, their workspace text and browser
+  selection restored from the tab's storage (D42), and Claude Code's next request, with the same MCP
+  token, reaches the new image. Without supervision the person restarts the server, which finds the
+  crashed session's journal (no `stop` line) and recovers at its start the same way.
+- *A hang inside a long evaluation* meets the evaluation's limit first (E.4): the session's own
+  cancel unwinds the turn at its next send, backward jump or park, and the image goes on. Only an
+  image that stops answering the watchdog — its front process silent, so a hang below the
+  interpreter or a worker stuck in a primitive — is killed; the limits are set so that the cancel
+  always comes first.
+
+**J.6 Claude Code's rewind.** `/rewind` restores the files Claude Code's file-editing tools changed,
+as they were at a prompt's checkpoint; a file changed otherwise is an external change it does not
+track, unless Claude had edited the same file in the session
+([checkpointing](https://code.claude.com/docs/en/checkpointing)). The image's write-back is such an
+external change, so a rewind leaves the image and the Tonel files it wrote where they were — and
+restores a Tonel file Claude edited by hand, which the image does not see (F.4). No hook fires on a
+rewind. Proposed (question J6): a tool `rewind_image { unit }`, called after the user rewinds (the
+workflow skill asks for it) with the unit whose label matches the prompt rewound to: the base image
+loaded, the journal replayed up to the unit before it, the application's files rewritten from the
+image, the files J.3's check finds edited by hand listed and left unless forced, every workspace
+closed. The units after it stay in the journal, marked `rewound`, so that a mistaken rewind is
+undone with `replay_unit`. Since the units follow Claude Code's checkpoints one to one (J.4 (b)),
+"rewind the code to prompt *k*" and "rewind the image to unit *k*" name one point. `load_sources`,
+decided "not now" (question 7, D119), would go the other way, taking files into the image;
+`rewind_image` makes the image and the files the journal's state instead and leaves that decision as
+it is.
+
+**J.7 The slices, and what WS-MC1a must already provide.**
+
+| Slice | What | Size | After | Machines |
+|---|---|---|---|---|
+| WS-RJ1 | The journal and recovery: the base, `ChangeJournal` with `fileAppend` confined to the journal, J.3's entries, the units (`begin_unit`, `end_unit`, `checkpoint`), replay to the last recovery point, the offered entries and `replay_unit`, the files rewritten and checked, `rewind_image`, the recovery's report; tests that replay journals into images and compare them with builds of the same files; the hooks' facts of J.9 read with the administrator's Claude Code | L | WS-MC2, WS-MC3 | Release machine; the administrator's Claude Code for one session |
+| WS-RJ2 | Supervision: `manytalk mcp` as a supervisor — the child, the pipe, the watchdog, the kill and restart with recovery, the answers in flight, the restart limit —; `serve --project --mcp` supervised with its port and tokens kept, if question J5 says so; Windows' child and kill | M to L | WS-RJ1 | Release machine; the administrator's Windows machine within WS-MC4's visit |
+
+The others grow: WS-MC1a by the journal's seam (below; it stays XL); WS-MC1b by keeping the image's
+body callable as a supervisor's child (it stays M); WS-CC1 by the hooks file and the skills' units,
+recovery and rewind (M to L becomes L); WS-CC2 by the guide's recovery section (M); WS-MC4 by the
+supervisor on Windows (about three hours instead of two, told a day ahead). In all the record grows
+from about XL by L to L and a half. Amendments: ADR-008 (the tokens handed to a supervised child),
+ADR-021 D.6 (the writer's rewrite after a replay), `corpus/Web-Server/PRIMITIVES.md` (`fileAppend`),
+`docs/cli.md` and `SECURITY.md` (the journal's directory and what it holds).
+
+*What WS-MC1a must already provide*, so that recovery is no rewrite later: every change the endpoint
+applies passes one place in the session — the path that builds the `PackageManager` request — which
+calls a journal interface with the request, its workspace and its epoch, a no-op until WS-RJ1; every
+evaluation and test run passes the same seam with its source and outcome; F.3's report keeps a
+changed method's source; entries carry workspace handles from the start; and the endpoint answers a
+health request from its front process. WS-MC1b keeps the channel apart from the image's body, so
+that the body runs unchanged as a child.
+
+Order: after WS-MC2 and WS-MC3, before WS-CC1 closes, since WS-CC1 ships the hooks.
+
+**J.8 Questions for the administrator** (open).
+
+J1. **The checkpoint** (J.2): (a) a save of the running image at a unit's end, which needs M10's
+non-quiescent images; (b) the base — the files at the session's start and the image built from them
+— with the journal; (c) (b) now and (a) when M10 brings it. *Recommended: (c).* (a) alone waits for
+M10 and keeps no workspace even then unless M10 persists sessions; (b) alone never keeps an
+evaluation's objects.
+
+J2. **What replays** (J.3): the tools' changes and the methods evaluations installed replay in every
+option; (a) evaluations recorded and offered with their sources, never re-run by themselves, and the
+incomplete unit offered; (b) evaluations replayed too; (c) evaluations not recorded and the
+incomplete unit dropped. *Recommended: (a).* (b) repeats external effects and fails on objects that
+no longer exist; (c) loses what the agent did in the unit the failure cut.
+
+J3. **The work unit** (J.4): (a) explicit tools taught by the skills; (b) the plugin's hooks on
+`UserPromptSubmit`, `Stop` and `StopFailure`, each call durable, a `checkpoint` tool beside them;
+(c) each tool call. *Recommended: (b)*: it needs no agent's memory and follows Claude Code's own
+checkpoints; (a) rests on the agent; (c) is a Smalltalk send's granularity one level up.
+
+J4. **Restart under stdio** (J.5): (a) `manytalk mcp` as a supervisor with a watchdog, restarting
+and recovering inside; (b) none: Claude Code marks the server failed, **Reconnect** starts it, and
+recovery runs at its start. *Recommended: (a)*: a hang ends without a person, and the requests in
+flight get an answer.
+
+J5. **Restart under HTTP attach** (J.5): (a) by hand, recovery at the next start; (b)
+`serve --project --mcp` supervised, its port and tokens kept across a restart. *Recommended: (b)*,
+after stdio's supervisor, whose code it shares; (a) leaves an agent attached to a crashed image
+until someone notices.
+
+J6. **Claude Code's rewind** (J.6): (a) `rewind_image` to the unit of the prompt rewound to, the
+files rewritten from the image and hand edits left unless forced; (b) `load_sources`, reversing
+question 7's "not now", so that the image takes the restored files; (c) nothing beyond the guide's
+advice: **Reconnect** and `git`. *Recommended: (a)*: the units match Claude Code's checkpoints, and
+the image stays the files' author.
+
+J7. **The journal's keeping** (J.3, J.4): a unit's label the prompt's first line, cut at 80
+characters, so that it matches the rewind menu; the journals of the last five sessions kept under
+`build/`. *Recommended: yes.* Otherwise no label, which keeps the user's words out of the project's
+build directory at the cost of matching units to prompts by number alone.
+
+J8. **The slices** (J.7): WS-RJ1 (L) and WS-RJ2 (M to L), WS-CC1 grown to L, WS-MC4 an hour longer,
+the seam in WS-MC1a and WS-MC1b from the start. *Recommended: yes.*
+
+**J.9 What this section does not settle.**
+
+- *Claude Code's hooks beyond its documents*: whether a plugin's hooks run without a trust prompt in
+  a project, whether an `mcp_tool` hook's call passes Claude Code's permission rules or skips them,
+  and whether `Stop` fires after a turn whose last action left a background task (its input lists
+  `background_tasks`) — read by WS-RJ1 with the administrator's Claude Code.
+- *Replay's fidelity and cost*: whether a replayed image and a build of the same files answer alike
+  for every application the tests cover (WS-RJ1's comparison), and how long a long session's replay
+  takes.
+- *The watchdog's numbers* (5 s, two misses, three restarts in ten minutes): judgements, read in
+  WS-RJ2.
+- *M10's non-quiescent images*, which J.2 (a) waits for, and whether they persist sessions and
+  workspaces.
+
 ## Consequences
 
 - An application developer gets Claude Code in a live image of the application: browse, evaluate,
@@ -1085,6 +1364,8 @@ Claude Code:
 - marketplaces: <https://code.claude.com/docs/en/plugin-marketplaces>
 - plugin commands: <https://code.claude.com/docs/en/plugins/cli-reference>
 - plugin evals: <https://code.claude.com/docs/en/plugin-evals>
+- hooks (section J): <https://code.claude.com/docs/en/hooks>
+- checkpointing (section J): <https://code.claude.com/docs/en/checkpointing>
 
 ## Implementation notes of slice WS-AP1 (2026-11-19)
 
