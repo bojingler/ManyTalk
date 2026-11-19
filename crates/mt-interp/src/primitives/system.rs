@@ -2840,7 +2840,7 @@ pub fn compaction_stats(
         stats.max_compaction_pause.as_secs_f64() * 1e3,
     )?;
     interp.scratch.push(max);
-    let setting = interp.intern(heap, process, heap.config().compaction.name().as_bytes())?;
+    let setting = interp.intern(heap, process, heap.compaction().name().as_bytes())?;
     let (last, max) = (interp.scratch[mark], interp.scratch[mark + 1]);
     interp.scratch.truncate(mark);
     let values = [
@@ -2861,6 +2861,166 @@ pub fn compaction_stats(
     ];
     let record = super::ownership::read_only_record(interp, heap, process, &values)?;
     Ok(PrimResult::Return(record))
+}
+
+/// `RuntimeDiagnostics class >> heap` (ADR-032 C.3, E.8, B, D.4; ADR-034 B.2; §29.1, §31; slice
+/// WS-E10.2, the System reporter of the web tools): the heap now, a read-only record `{
+/// ceilingWords. fixedWords. thresholdWords. carvedWords. touchedWords. lastMillis. elapsedMillis. copyThreads.
+/// breakEvenWords. switched }` — the ceiling in words (`--heap-limit`, or the default; `nil` under
+/// `--heap-fixed` and for a heap without one), the fixed heap (`--heap-fixed`; `nil` otherwise),
+/// the logical threshold (the live words and the budget the rule placed above them,
+/// `SharedHeap::capacity_words`), the active semispace's carved words (its bump pointer), the
+/// words both semispaces have had touched as the heap's marks hold them (`touched_words`; the side
+/// tables apart, in `compactions`), the last collection's pause in milliseconds (a Float; 0.0
+/// before the first), the session's wall time so far in milliseconds (the scheduler's monotonic
+/// clock since its creation, against which the pauses' share is read), the most threads a
+/// collection copies with now and V₀ in force (the start's, or the run-time setting's,
+/// `SharedHeap::copy_threads`), and whether `auto` has switched (B.2). Counts only, never an
+/// address. Diagnostics: runs inside a transaction unrolled back.
+pub fn heap_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let stats = heap.stats();
+    let count = |n: usize| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let last =
+        super::numbers::alloc_float(interp, heap, process, stats.last_pause.as_secs_f64() * 1e3)?;
+    let mark = interp.scratch.len();
+    interp.scratch.push(last);
+    let config = heap.config();
+    let ceiling = match (config.fixed_words, config.ceiling_words) {
+        (None, Some(ceiling)) => count(ceiling),
+        _ => interp.nil,
+    };
+    let fixed = config.fixed_words.map_or(interp.nil, count);
+    let elapsed = interp.sched.level0_nanos() / 1_000_000;
+    let values = [
+        ceiling,
+        fixed,
+        count(heap.capacity_words()),
+        count(heap.used_words()),
+        count(heap.touched_words()),
+        interp.scratch[mark],
+        small(i64::try_from(elapsed).unwrap_or(i64::MAX)),
+        small(i64::from(heap.copy_threads())),
+        count(heap.copy_break_even_words()),
+        interp.boolean(heap.is_switched()),
+    ];
+    interp.scratch.truncate(mark);
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
+/// `RuntimeDiagnostics class >> seed` (ADR-011 A.1; §31; slice WS-E10.2): the seed of the
+/// scheduler — `manytalk --seed N`, 1 by default, the seed of the test's current repetition under
+/// `--seeds` —, from which the reference executor draws every scheduling decision; under the
+/// parallel executor only a label of the repetition. An Integer. Diagnostics.
+pub fn scheduler_seed(
+    interp: &mut Interpreter,
+    _heap: &mut Heap,
+    _process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    // A seed beyond the SmallIntegers fails into the body (`--seed` takes any u64).
+    Ok(
+        match i64::try_from(interp.sched.seed())
+            .ok()
+            .and_then(Oop::small_integer)
+        {
+            Some(seed) => PrimResult::Return(seed),
+            None => PrimResult::Fail,
+        },
+    )
+}
+
+/// `RuntimeDiagnostics class >> copyThreads: anInteger` (ADR-032 B, D.4 as amended by slice
+/// WS-E10.2; §31): sets the most threads a collection copies with, `--gc-threads N`'s meaning —
+/// V₀'s rule off, every collection at most `anInteger` threads, the leader included — from the
+/// next collection on, and answers the count it replaced. The world is stopped for the change, so
+/// that no collection is under way (a collection is a round of the same handshake); after the stop
+/// the heap creates the copy threads a higher count needs, where it creates copy threads at all
+/// (past 32 MiB live, B.4), placed as the pool places every copy thread, and a lower count leaves
+/// the threads beyond it parked: a round wakes only the seats it needs. The knee and V₀ the start
+/// found stay in `copyThreads`; `heap` reports the count in force. Fails into the body for an
+/// argument that is not an Integer from 1 to 4 096 (`InvalidArgument`); signals `InvalidArgument`
+/// naming the reason under the reference executor with a Level 0 form, where every copy stays at
+/// one thread so that a seed repeats (ADR-032 question 2's scope), and for the oracle's serial
+/// copy. Diagnostics: inside a transaction never rolled back, as `collectGarbage`.
+pub fn copy_threads_set(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(threads) = call
+        .arg(process, 0)
+        .small_integer_value()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| (1..=mt_heap::MAX_COPY_THREADS).contains(n))
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    let result = {
+        let mut stop = interp.stop_world(heap, process);
+        stop.set_copy_threads(threads)
+    };
+    match result {
+        Ok(previous) => {
+            heap.prepare_copy_threads();
+            Ok(PrimResult::Return(small(i64::from(previous))))
+        }
+        Err(refused) => interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_ARGUMENT,
+            &refused.to_string(),
+        ),
+    }
+}
+
+/// `RuntimeDiagnostics class >> compactionSetting: aSymbol` (ADR-034 B.1 as amended by slice
+/// WS-E10.2; §31): sets which full collections compact — `#auto`, `#always` or `#never`,
+/// `--gc-compact`'s words — from the next collection's start on, and answers the setting it
+/// replaced. The world is stopped for the change, so that no pause is under way. `auto` and
+/// `always` are taken both ways, `auto`'s switch kept consistent
+/// (`mt_heap::WorldStop::set_compaction`); `never` only where the copy fits — refused while `auto`
+/// has switched, with the threshold past the copying bound, with the ceiling below twice the live
+/// words (C.3) or where B.2's test fails at the threshold —, the refusal `InvalidArgument` naming
+/// why, before any change. Fails into the body for any other argument. `compactions` reports the
+/// setting in force. Diagnostics, as `copyThreads:`.
+pub fn compaction_set(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let argument = call.arg(process, 0);
+    let Some(setting) = is_symbol(interp, heap, argument)
+        .then(|| mt_heap::Compaction::parse(&String::from_utf8_lossy(heap.bytes(argument))))
+        .flatten()
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    let result = {
+        let mut stop = interp.stop_world(heap, process);
+        stop.set_compaction(setting)
+    };
+    match result {
+        Ok(previous) => {
+            let previous = interp.intern(heap, process, previous.name().as_bytes())?;
+            Ok(PrimResult::Return(previous))
+        }
+        Err(refused) => interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_ARGUMENT,
+            &refused.to_string(),
+        ),
+    }
 }
 
 /// `RuntimeDiagnostics class >> copyThreads` (ADR-032 B, D.3 to D.6; §31; slice WS-R1P.4): the

@@ -993,6 +993,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("copyThreadStats", E::Diagnostics, system::copy_thread_stats),
     // ADR-034 B.4 (slice WS-RC2): the sliding compaction's readings.
     entry("compactionStats", E::Diagnostics, system::compaction_stats),
+    // Slice WS-E10.2 (the System reporter): the heap now and the scheduler's seed, read-only, and
+    // the collector's two settings at run time (ADR-032 B, D.4; ADR-034 B.1 as amended).
+    entry("heapStats", E::Diagnostics, system::heap_stats),
+    entry("schedulerSeed", E::Diagnostics, system::scheduler_seed),
+    entry("copyThreadsSet", E::Diagnostics, system::copy_threads_set),
+    entry("compactionSet", E::Diagnostics, system::compaction_set),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     entry("clockMonotonicMillis", E::External, system::host_operation),
     entry("clockSleepMillis", E::Suspension, system::clock_sleep),
@@ -1550,8 +1556,10 @@ mod tests {
         // D.6), the twelve concurrency primitives of M2 slice 1, ADR-022 N.1's three of slice
         // M8.0 (`level0Mode` and `level0Stats` built, `level0WithoutDo` a placeholder), slice
         // WS-E9.2's `workersSnapshot` (ADR-022 J row 9), and ADR-028 R.1's
-        // `level0ResetPredictor`, slice M9.0's placeholder, built by slice WS-L2.3.
-        assert_eq!(PRIMITIVES.len(), 137 + 20 + 13 + 12 + 3 + 1 + 1);
+        // `level0ResetPredictor`, slice M9.0's placeholder, built by slice WS-L2.3; slice
+        // WS-E10.2's four of the System reporter: `heapStats`, `schedulerSeed`, `copyThreadsSet`
+        // and `compactionSet`.
+        assert_eq!(PRIMITIVES.len(), 137 + 20 + 13 + 12 + 3 + 1 + 1 + 4);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

@@ -24,6 +24,8 @@ The 0.1.x cuts and the Workers column (ADR-021 D.3, D.7 as ADR-022 J row 9 ships
 
 Restricted Level 0 in the tools (ADR-022 N.1, N.3 and ADR-008 as amended; slice WS-E9.2). diag.levelZero answers RuntimeDiagnostics levelZero (levelZeroDiagnostics) — { mode, candidates, attempts, accepted, dropped, droppedByGuard, droppedByException, droppedByEpoch, droppedByCancellation, droppedByPressure, helped, waited, rewinds, suppressed, liveAttempts } and since slice M9.0 broader Level 0's chain counts after them (ADR-028 R.1: segments to resolvedAtPickEnd): the session's mode, restricted under manytalk --level0, broad under --level0=broad and disabled otherwise, then its counts — the sends considered for an attempt, the attempts issued, accepted and dropped, the drops by cause, the observations that helped or waited, the rewinds, the predictor's suppressions, the attempts live, and the chain's —, counts only, implementation observations outside the refinement guarantee (section 21.6), which the page shows while the mode is restricted. diag.attempts lists the live speculative attempts of restricted Level 0 beside the transactions, as RuntimeDiagnostics attempts does since slice WS-L1.2: a Level 0 attempt's record holds a transaction's seventeen elements — its owner's pid and name (a shell runs under its owner's pid), retries 0, its state issued (a preempted or held attempt too), running, done or dropped, the counts 0, the member part and the family null — and then kind level0, class (the name of its method's class), selector and slot (of the owner's table); a transaction's record has no kind. The answer counts them apart, level0 and level0ByState, byState and the other totals counting the transactions' records, total every record (attemptsAnswerOver:limitedTo:); the page lists them under Provisional attempts with the badge Level 0 beside diagnostics. Counts, names and pids, never a value.
 
+The System reporter (slice WS-E10.2; section 31, 29.1, 21.6), three operations of the front process. diag.system answers in one reply what the System view shows (systemDiagnostics): { wordBytes, options, heap, collections, compactions, copyThreads, ledger, actors, weakReferences, levelZero, tunables } — the options the session runs with, the heap now with the pauses' share of the session's wall time (heapNow:collections:compactions:; RuntimeDiagnostics heap), the count-up's record, the ledger's, the actors' and the weak references' counts and Level 0's record under a Level 0 form, read generically, and the settings system.set changes (tunablesOver:compactions:). system.collectGarbage { compacting? } runs one requested collection — RuntimeDiagnostics collectGarbage, or collectGarbageCompacting with compacting true, which copies under never — and answers { compacting, compacted, collections, pauseMillis, before, after } (heapSample). system.set { name, value } changes the copy threads (copyThreads, 1 to copyThreadsMaximum, manytalk --gc-threads' meaning) or the compaction setting (compaction, one of compactionSettings) from the next collection on, through RuntimeDiagnostics copyThreads: and compactionSetting:, and answers { name, value, previous }; badRequest for another name or value, refused { reason, text } when the runtime refuses, before any change. All three read or set implementation observations and controls of the implementation (section 31), never lifecycle state: setting them changes no reference semantics.
+
 Durable sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). Served by manytalk serve, a session outlives its connection and is two processes. Its connection task, once the listener made it a new session (ConnectionTask >> serveDurable:), becomes the session's front process, named 'session <number>', and calls serveAs:token:queue:control:: the session's number, its id (a SessionToken: 16 bytes of operating-system entropy, compared in constant time, never printed; the page keeps it in the tab's sessionStorage and presents it when it connects), its request queue and the control cell, after which the front process spawns the session's evaluator actor, named evaluatorNameFor: the number ('session <number> evaluations'), whose behaviour is a ToolEvaluator holding the inspector's objects and the kept regions. The split's line is evaluatorOperations: eval.evaluate, inspect.object, inspect.fields, inspect.id, inspect.release, inspect.elements, diag.owner and lifecycle.regions are forwarded to the evaluator — the request's text as it arrived, one actor request each (forward:op:args:id:), answered in the evaluator's turns in their order, each turn answering the reply as JSON text, a String, which crosses back as a value; nothing of the session's objects crosses — while every other operation is answered by the front process at once: the browser (code.*), the processes and regions views (diag.*, lifecycle.self), the transcript, session.ping and server.*. The front process keeps serving while an evaluation runs: each slice (serveSlice) pushes the transcript and code changes, delivers the evaluator's answers that are ready in the order of the requests (deliverAnswers), takes what the listener handed over (takeRequests) and handles one message when one is waiting within the poll slice. When the connection ends the session detaches: it keeps its subscriptions (the queued transcript text waits for the next connection), and an evaluation that ends meanwhile is kept and pushed on the reattach as eval.completed { result | error, purpose }; it waits for a reattach for graceMillis (detachedGraceMillis, a minute, by default) and for as long as an evaluation runs, then the grace period again, and then retires: it asks the listener to forget its id (retireSession:), closes what was handed over meanwhile, closes its evaluator and ends. A SessionRequest #attach on its queue — a newer connection that presented the session's id — reattaches a detached session, and takes over an attached one: the older connection gets the push session.takenOver { number } and is closed, and its page does not reconnect by itself. Every connection the session adopts gets the push session.attached { session, number, resumed, evaluating, evaluator, graceMillis } first — the id, which the page stores and never shows; resumed false for a new session —, and the answers of an earlier connection's requests other than an evaluation are dropped. server.cancelEvaluation { pid } cancels the evaluation that runs in the process pid: this session's own — the evaluator's turn recorded its pid in the control cell's third cell — through the request the front process made, whose cancellation is the front process's own (ADR-011 C.5: the request's Task is owner-bound to it), or another session's through the listener (HttpServer >> cancelEvaluation:), which hands that session a #cancelEvaluation; the evaluation's reply is then the error evaluationCancelled, and the session, its socket, its other tools and the inspector's other objects go on — the evaluator actor and its domain stay, and an actor's turn is cancelled alone (ADR-017 D.2). server.evaluations answers { evaluations: [{ pid, session, evaluator, own }] }, the turns the sessions' evaluator actors run now (RuntimeDiagnostics actors; an evaluator is named after its session), for the processes view's Cancel… buttons. Without serveAs:token:queue:control: — a session the tests or another package build over a connection of their own — nothing of this applies: the session evaluates and inspects in its own process, and run ends with its connection, as before.
 
 Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:) and its logical stack, an unknown package, class or selector notFound, server.stop and server.cancelConnection without a listener unavailable, a cancel of the session's own connection ownConnection, an evaluation cancelled from a Processes view evaluationCancelled, the editing refusals compileFailed, stale and refused (above), the inspector's notReadable, notFound and refused (above) — inspect.elements' among them —, and lifecycle.closeActor's refused (above)."
@@ -254,6 +256,60 @@ ToolSession class >> findClassLimitMaximum [
 ToolSession class >> findClassMatches [
 	"The words code.findClass answers as match for the ranks matchRankOf:pattern:parts: gives, the capitals of either kind alike."
 	^ #('exact' 'prefix' 'capitals' 'capitals' 'substring')
+]
+
+{ #category : #constants }
+ToolSession class >> heapFieldNames [
+	"The names diag.system gives the elements of RuntimeDiagnostics heap (slice WS-E10.2): the ceiling or the fixed heap, the threshold, the carved and the touched words, the last pause, the session's wall time, the copy threads and V0 in force, auto's switch."
+	^ #('ceilingWords' 'fixedWords' 'thresholdWords' 'carvedWords' 'touchedWords' 'lastMillis' 'elapsedMillis' 'copyThreads' 'breakEvenWords' 'switched')
+]
+
+{ #category : #constants }
+ToolSession class >> compactionFieldNames [
+	"The names diag.system gives the elements of RuntimeDiagnostics compactions (ADR-034 B.4; slice WS-E10.2)."
+	^ #('compactions' 'lastMillis' 'maxMillis' 'lastLiveWords' 'lastMovedWords' 'densePrefixWords' 'lastThreads' 'setting' 'switches' 'sideTableWords')
+]
+
+{ #category : #constants }
+ToolSession class >> copyThreadFieldNames [
+	"The names diag.system gives the elements of RuntimeDiagnostics copyThreads (ADR-032 D.3 to D.5; slice WS-E10.2); each step's are copyThreadStepNames."
+	^ #('knee' 'breakEvenWords' 'placement' 'countUpMicros' 'ended' 'steps' 'lastThreads' 'lastPlanned' 'observed' 'lastSlowdownPermille' 'mismatch')
+]
+
+{ #category : #constants }
+ToolSession class >> copyThreadStepNames [
+	"The names of a count-up step's elements in RuntimeDiagnostics copyThreads: its threads, the words it copied and its time in nanoseconds."
+	^ #('threads' 'words' 'nanos')
+]
+
+{ #category : #constants }
+ToolSession class >> ledgerFieldNames [
+	"The names diag.system gives the fifteen counts of RuntimeDiagnostics ledgerCounts (harness requirement 10; ADR-018 J; slice WS-E10.2)."
+	^ #('children' 'childrenCapacity' 'endpoints' 'endpointsCapacity' 'pendingEndpoints' 'readyEndpoints' 'abandonedEndpoints' 'discardedUnits' 'regions' 'sharedStorages' 'leases' 'leasesCapacity' 'scopes' 'aggregatesCapacity' 'temporaryFootprints')
+]
+
+{ #category : #constants }
+ToolSession class >> actorCountNames [
+	"The names diag.system gives the elements of RuntimeDiagnostics actorCounts (ADR-017 F.1)."
+	^ #('existing' 'reclaimed' 'capacity')
+]
+
+{ #category : #constants }
+ToolSession class >> weakReferenceNames [
+	"The names diag.system gives the elements of RuntimeDiagnostics weakReferences (ADR-023 D.5)."
+	^ #('cleared' 'ephemeronsCleared' 'symbolsDropped' 'actorsCollected')
+]
+
+{ #category : #constants }
+ToolSession class >> copyThreadsMaximum [
+	"The most copy threads system.set accepts, manytalk --gc-threads' bound (ADR-032 B)."
+	^ 4096
+]
+
+{ #category : #constants }
+ToolSession class >> compactionSettings [
+	"The words system.set accepts for the compaction setting, manytalk --gc-compact's (ADR-034 B.1)."
+	^ #('auto' 'always' 'never')
 ]
 
 { #category : #constants }
@@ -791,6 +847,9 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'diag.attempts' ifTrue: [ ^ self attempts: args id: id ].
 	op = 'diag.collections' ifTrue: [ ^ self reply: id result: self collectionsDiagnostics ].
 	op = 'diag.levelZero' ifTrue: [ ^ self reply: id result: self levelZeroDiagnostics ].
+	op = 'diag.system' ifTrue: [ ^ self reply: id result: self systemDiagnostics ].
+	op = 'system.collectGarbage' ifTrue: [ ^ self collectGarbage: args id: id ].
+	op = 'system.set' ifTrue: [ ^ self setSystem: args id: id ].
 	op = 'inspect.object' ifTrue: [ ^ self inspectObject: args id: id ].
 	op = 'inspect.fields' ifTrue: [ ^ self inspectFields: args id: id ].
 	op = 'inspect.id' ifTrue: [ ^ self inspectId: args id: id ].
@@ -2421,6 +2480,203 @@ ToolSession >> add: aRecord depth: anInteger children: children to: ordered [
 ToolSession >> collectionsDiagnostics [
 	"diag.collections (ADR-021 D.7, E.1; section 29.1, section 31): RuntimeDiagnostics collections under collectionFieldNames — the collections so far, the total and the longest pause in milliseconds, the words the last collection left live, the root slots it visited —, read generically (describeRecord:named:), so an element a later runtime appends appears as field6. Counts only: no address, no object."
 	^ self describeRecord: RuntimeDiagnostics collections named: self class collectionFieldNames
+]
+
+{ #category : #'operations - system' }
+ToolSession >> systemDiagnostics [
+	"diag.system (slice WS-E10.2, the System reporter; section 31, 29.1, 21.6): one answer with every section the view shows, built from RuntimeDiagnostics — { wordBytes, options, heap, collections, compactions, copyThreads, ledger, actors, weakReferences, levelZero, tunables }. options is what the session runs with (docs/cli.md): the executor, its worker threads and pools, the secondary pool's workers (null without one), the seed (a label under the parallel executor), Level 0's mode, the speculation window, the ledger's capacities, the mailbox capacity, the ceiling or the fixed heap in words, the copy threads and V0 in force, the start's knee and whether it counted up, the placement and the compaction setting in force. heap is the heap now (heapNow:collections:compactions:). collections, compactions, copyThreads (its steps as records), ledger, actors and weakReferences are those records under their names, read generically (describeRecord:named:, so an element a later runtime appends appears as field<n>); levelZero is diag.levelZero's record under a Level 0 form and null otherwise; tunables are the settings system.set changes (tunablesOver:compactions:). Counts, names and settings only: implementation observations outside the logical lifecycle APIs and the refinement guarantee, which the page labels diagnostics."
+	| workers heap collections compactions copyThreads ledger actors pools secondary mode options |
+	workers := self workersDiagnostics.
+	heap := self describeRecord: RuntimeDiagnostics heap named: self class heapFieldNames.
+	collections := self collectionsDiagnostics.
+	compactions := self describeRecord: RuntimeDiagnostics compactions named: self class compactionFieldNames.
+	copyThreads := self copyThreadsDiagnostics.
+	ledger := self describeRecord: RuntimeDiagnostics ledgerCounts named: self class ledgerFieldNames.
+	actors := self describeRecord: RuntimeDiagnostics actorCounts named: self class actorCountNames.
+	pools := ((workers at: 'pools' ifAbsent: [ #() ]) select: [ :each | each isKindOf: Dictionary ]) collect: [ :each |
+		Dictionary new
+			at: 'pool' put: (each at: 'pool' ifAbsent: [ nil ]);
+			at: 'workers' put: (each at: 'workers' ifAbsent: [ nil ]);
+			yourself ].
+	secondary := pools detect: [ :each | (each at: 'pool') = 'secondary' ] ifNone: [ nil ].
+	mode := RuntimeDiagnostics levelZeroMode.
+	options := Dictionary new.
+	options
+		at: 'executor' put: (workers at: 'executor' ifAbsent: [ nil ]);
+		at: 'workers' put: (workers at: 'total' ifAbsent: [ nil ]);
+		at: 'pools' put: pools asArray;
+		at: 'secondaryPool' put: (secondary isNil ifTrue: [ nil ] ifFalse: [ secondary at: 'workers' ]);
+		at: 'seed' put: RuntimeDiagnostics seed;
+		at: 'levelZero' put: mode asString;
+		at: 'speculationWindow' put: RuntimeDiagnostics speculationWindow;
+		at: 'ledgerCapacities' put: (Dictionary new
+			at: 'children' put: (ledger at: 'childrenCapacity' ifAbsent: [ nil ]);
+			at: 'endpoints' put: (ledger at: 'endpointsCapacity' ifAbsent: [ nil ]);
+			at: 'actors' put: (actors at: 'capacity' ifAbsent: [ nil ]);
+			at: 'leases' put: (ledger at: 'leasesCapacity' ifAbsent: [ nil ]);
+			at: 'aggregates' put: (ledger at: 'aggregatesCapacity' ifAbsent: [ nil ]);
+			yourself);
+		at: 'mailboxCapacity' put: Actor defaultMailboxCapacity;
+		at: 'ceilingWords' put: (heap at: 'ceilingWords' ifAbsent: [ nil ]);
+		at: 'fixedWords' put: (heap at: 'fixedWords' ifAbsent: [ nil ]);
+		at: 'copyThreads' put: (heap at: 'copyThreads' ifAbsent: [ nil ]);
+		at: 'breakEvenWords' put: (heap at: 'breakEvenWords' ifAbsent: [ nil ]);
+		at: 'knee' put: (copyThreads at: 'knee' ifAbsent: [ nil ]);
+		at: 'countedUp' put: (copyThreads at: 'countUpMicros' ifAbsent: [ nil ]) notNil;
+		at: 'placement' put: (copyThreads at: 'placement' ifAbsent: [ nil ]);
+		at: 'compaction' put: (compactions at: 'setting' ifAbsent: [ nil ]).
+	^ Dictionary new
+		at: 'wordBytes' put: 8;
+		at: 'options' put: options;
+		at: 'heap' put: (self heapNow: heap collections: collections compactions: compactions);
+		at: 'collections' put: collections;
+		at: 'compactions' put: compactions;
+		at: 'copyThreads' put: copyThreads;
+		at: 'ledger' put: ledger;
+		at: 'actors' put: actors;
+		at: 'weakReferences' put: (self describeRecord: RuntimeDiagnostics weakReferences named: self class weakReferenceNames);
+		at: 'levelZero' put: (mode = #disabled ifTrue: [ nil ] ifFalse: [ self levelZeroDiagnostics ]);
+		at: 'tunables' put: (self tunablesOver: heap compactions: compactions);
+		yourself
+]
+
+{ #category : #'operations - system' }
+ToolSession >> heapNow: heap collections: collections compactions: compactions [
+	"diag.system's heap (slice WS-E10.2; section 29.1, 31): { liveWords, thresholdWords, carvedWords, touchedWords, sideTableWords, switched, collections, lastMillis, maxMillis, totalMillis, elapsedMillis, pauseShare, compactions, compactionLastMillis, compactionMaxMillis, switches } — the words the last collection left live, the threshold, the carved and the touched words, the side tables' words, auto's switch, the collections with their last, longest and total pause in milliseconds, the session's wall time and the share of it in pauses (totalMillis over elapsedMillis, null before any time passed), the compactions with their last and longest pause and auto's switches."
+	| total elapsed |
+	total := collections at: 'totalMillis' ifAbsent: [ nil ].
+	elapsed := heap at: 'elapsedMillis' ifAbsent: [ nil ].
+	^ Dictionary new
+		at: 'liveWords' put: (collections at: 'lastLiveWords' ifAbsent: [ nil ]);
+		at: 'thresholdWords' put: (heap at: 'thresholdWords' ifAbsent: [ nil ]);
+		at: 'carvedWords' put: (heap at: 'carvedWords' ifAbsent: [ nil ]);
+		at: 'touchedWords' put: (heap at: 'touchedWords' ifAbsent: [ nil ]);
+		at: 'sideTableWords' put: (compactions at: 'sideTableWords' ifAbsent: [ nil ]);
+		at: 'switched' put: (heap at: 'switched' ifAbsent: [ nil ]);
+		at: 'collections' put: (collections at: 'count' ifAbsent: [ nil ]);
+		at: 'lastMillis' put: (heap at: 'lastMillis' ifAbsent: [ nil ]);
+		at: 'maxMillis' put: (collections at: 'maxMillis' ifAbsent: [ nil ]);
+		at: 'totalMillis' put: total;
+		at: 'elapsedMillis' put: elapsed;
+		at: 'pauseShare' put: ((total isNumber and: [ elapsed isInteger and: [ elapsed > 0 ] ])
+			ifTrue: [ total / elapsed ]
+			ifFalse: [ nil ]);
+		at: 'compactions' put: (compactions at: 'compactions' ifAbsent: [ nil ]);
+		at: 'compactionLastMillis' put: (compactions at: 'lastMillis' ifAbsent: [ nil ]);
+		at: 'compactionMaxMillis' put: (compactions at: 'maxMillis' ifAbsent: [ nil ]);
+		at: 'switches' put: (compactions at: 'switches' ifAbsent: [ nil ]);
+		yourself
+]
+
+{ #category : #'operations - system' }
+ToolSession >> copyThreadsDiagnostics [
+	"RuntimeDiagnostics copyThreads under copyThreadFieldNames (ADR-032 D.3 to D.5; slice WS-E10.2), its steps each { threads, words, nanos }; read generically, so the measuring build's twelfth field appears as field12."
+	| record result steps |
+	record := RuntimeDiagnostics copyThreads.
+	result := self describeRecord: record named: self class copyThreadFieldNames.
+	steps := record size >= 6 ifTrue: [ record at: 6 ] ifFalse: [ nil ].
+	steps isArray ifTrue: [
+		result at: 'steps' put: (steps collect: [ :each |
+			each isArray
+				ifTrue: [ self describeRecord: each named: self class copyThreadStepNames ]
+				ifFalse: [ self jsonValue: each ] ]) asArray ].
+	^ result
+]
+
+{ #category : #'operations - system' }
+ToolSession >> tunablesOver: heap compactions: compactions [
+	"The settings system.set changes at run time (slice WS-E10.2), each { name, option, kind, value, settable, reason } with min and max for an integer and choices for a choice: copyThreads (manytalk --gc-threads; ADR-032 B, D.4 as amended), the count in force, 1 to copyThreadsMaximum, not settable under the reference executor with a Level 0 form — every copy at one thread, so that a seed repeats (ADR-032 question 2's scope) — nor in the oracle's builds (a count of 0); compaction (--gc-compact; ADR-034 B.1 as amended), the setting in force, one of compactionSettings — never only where the copy fits, which system.set's refusal names."
+	| count serial reason |
+	count := heap at: 'copyThreads' ifAbsent: [ nil ].
+	serial := (RuntimeDiagnostics workers at: 1) = #reference and: [ RuntimeDiagnostics levelZeroMode ~= #disabled ].
+	reason := serial
+		ifTrue: [ 'the reference executor with a Level 0 form copies every collection at one thread, so that a seed repeats (ADR-032 question 2''s scope)' ]
+		ifFalse: [ (count isInteger and: [ count > 0 ]) ifTrue: [ nil ] ifFalse: [ 'this build copies by the serial copy, the collector''s oracle' ] ].
+	^ Array
+		with: (Dictionary new
+			at: 'name' put: 'copyThreads';
+			at: 'option' put: '--gc-threads';
+			at: 'kind' put: 'integer';
+			at: 'value' put: count;
+			at: 'min' put: 1;
+			at: 'max' put: self class copyThreadsMaximum;
+			at: 'settable' put: reason isNil;
+			at: 'reason' put: reason;
+			yourself)
+		with: (Dictionary new
+			at: 'name' put: 'compaction';
+			at: 'option' put: '--gc-compact';
+			at: 'kind' put: 'choice';
+			at: 'value' put: (compactions at: 'setting' ifAbsent: [ nil ]);
+			at: 'choices' put: self class compactionSettings;
+			at: 'settable' put: true;
+			at: 'reason' put: nil;
+			yourself)
+]
+
+{ #category : #'operations - system' }
+ToolSession >> heapSample [
+	"The heap's words around a requested collection (system.collectGarbage): { liveWords, carvedWords, touchedWords, thresholdWords, sideTableWords } — the live words the last collection left, the active semispace's carved words, the touched words, the threshold and the side tables' words."
+	| heap |
+	heap := RuntimeDiagnostics heap.
+	^ Dictionary new
+		at: 'liveWords' put: (RuntimeDiagnostics collections at: 4);
+		at: 'carvedWords' put: (heap at: 4);
+		at: 'touchedWords' put: (heap at: 5);
+		at: 'thresholdWords' put: (heap at: 3);
+		at: 'sideTableWords' put: (RuntimeDiagnostics compactions at: 10);
+		yourself
+]
+
+{ #category : #'operations - system' }
+ToolSession >> collectGarbage: args id: id [
+	"system.collectGarbage { compacting? } (slice WS-E10.2; ADR-034 B.4, section 29, 31): one requested collection led by this session's process — RuntimeDiagnostics collectGarbage, or with compacting true collectGarbageCompacting, which compacts the heap in place and gives memory back under every setting but never, where it copies — answering { compacting, compacted, collections, pauseMillis, before, after }: what was asked, whether a compaction ran (the compactions' count grew: under always a plain request compacts too), the collections so far, the pause the collection took in milliseconds (heap's lastMillis after it) and the heap's words before and after it (heapSample). A control of the implementation, like the diagnostics it reads: it changes no reference semantics. badRequest for a compacting that is not a Boolean."
+	| compacting before compactions count |
+	compacting := args at: 'compacting' ifAbsent: [ false ].
+	(compacting == true or: [ compacting == false ]) ifFalse: [
+		^ self replyError: id tag: 'badRequest' text: 'compacting must be true or false' ].
+	before := self heapSample.
+	compactions := RuntimeDiagnostics compactions at: 1.
+	count := compacting
+		ifTrue: [ RuntimeDiagnostics collectGarbageCompacting ]
+		ifFalse: [ RuntimeDiagnostics collectGarbage ].
+	self reply: id result: (Dictionary new
+		at: 'compacting' put: compacting;
+		at: 'compacted' put: (RuntimeDiagnostics compactions at: 1) > compactions;
+		at: 'collections' put: count;
+		at: 'pauseMillis' put: (RuntimeDiagnostics heap at: 6);
+		at: 'before' put: before;
+		at: 'after' put: self heapSample;
+		yourself)
+]
+
+{ #category : #'operations - system' }
+ToolSession >> setSystem: args id: id [
+	"system.set { name, value } (slice WS-E10.2; ADR-032 B, D.4 and ADR-034 B.1 as amended; section 31): change one of the collector's settings at run time and answer { name, value, previous } — the setting in force afterwards and the one it replaced —, from the next collection on (RuntimeDiagnostics copyThreads: and compactionSetting:, each inside a world stop). copyThreads takes an Integer from 1 to copyThreadsMaximum, --gc-threads' meaning (V0's rule off; the start's count brings the start's V0 back); compaction one of compactionSettings. Refusals, before any change: badRequest for another name or a value of the wrong type or range; refused { reason: InvalidArgument, text } when the runtime refuses — the copy threads under the reference executor with a Level 0 form, never while auto has switched, with the ceiling below twice the live words, with the threshold past the copying bound or where B.2's test fails at the threshold —, its text naming why."
+	| name value answer |
+	name := args at: 'name' ifAbsent: [ nil ].
+	value := args at: 'value' ifAbsent: [ nil ].
+	name = 'copyThreads' ifTrue: [
+		(value isInteger and: [ value between: 1 and: self class copyThreadsMaximum ]) ifFalse: [
+			^ self replyError: id tag: 'badRequest' text: 'copyThreads takes an Integer from 1 to ', self class copyThreadsMaximum printString ].
+		answer := [ RuntimeDiagnostics copyThreads: value ] on: InvalidArgument do: [ :e | e return: e ].
+		(answer isKindOf: InvalidArgument) ifTrue: [ ^ self replyClosedRefused: id reason: 'InvalidArgument' text: answer messageText ].
+		^ self reply: id result: (Dictionary new
+			at: 'name' put: name;
+			at: 'value' put: (RuntimeDiagnostics heap at: 8);
+			at: 'previous' put: answer;
+			yourself) ].
+	name = 'compaction' ifTrue: [
+		(self class compactionSettings includes: value) ifFalse: [
+			^ self replyError: id tag: 'badRequest' text: 'compaction takes auto, always or never' ].
+		answer := [ RuntimeDiagnostics compactionSetting: value asSymbol ] on: InvalidArgument do: [ :e | e return: e ].
+		(answer isKindOf: InvalidArgument) ifTrue: [ ^ self replyClosedRefused: id reason: 'InvalidArgument' text: answer messageText ].
+		^ self reply: id result: (Dictionary new
+			at: 'name' put: name;
+			at: 'value' put: (RuntimeDiagnostics compactions at: 8) asString;
+			at: 'previous' put: answer asString;
+			yourself) ].
+	self replyError: id tag: 'badRequest' text: 'system.set takes the name copyThreads or compaction'
 ]
 
 { #category : #'operations - server' }
