@@ -10,10 +10,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 ### Fixed
 
 - A settlement held at a scripted checkpoint resumes on the hold's release only (ADR-011 C.3's fix
-  notes; slice WS-K28; 0.5.0's known limit). Under the parallel executor a wake left over for the
-  producer's next park — under `--level0` the one a helper sends after its owner went on — could
-  resume a publication held at `#escrowPublishBeforeAcceptance` before its release, and once the
-  recipient had abandoned the endpoint the producer completed without arriving there again:
+  notes; slice WS-K28; 0.5.0's known limit). Any other wake could resume a publication held at
+  `#escrowPublishBeforeAcceptance` or `#escrowPublished` before its release — under the parallel
+  executor a wake left over for the producer's next park (under `--level0` the one a helper sends
+  after its owner went on), under either executor a cancellation request —, and once the recipient
+  had abandoned the endpoint the producer completed without arriving at the hold again:
   `ConformanceTransferTest>>testRecipientTerminatesWhileProducerInsidePublication` failed about one
   seed in 30 000 to 90 000 at 63 workers under `--level0`, in 0.4.0 and 0.5.0 alike. A program
   without a `ScheduleScript` runs as before.

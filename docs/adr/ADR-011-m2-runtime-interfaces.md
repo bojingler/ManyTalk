@@ -3811,24 +3811,39 @@ checkpoint: once the recipient had abandoned, the abandoned branch sent the unit
 and the producer succeeded without arriving at the hold again. The test saw the producer completed,
 the receiver abandoned and one more discarded unit before `#releasePublication`. The publication
 itself was a permitted order (§4.20.2); the script's hold was what broke. The reference executor
-clears a moot wake of its own, so its runs never met the window.
+clears a moot wake of its own, so the soaks' leftover wakes never reached its holds; but any wake
+that is not the release reaches a held settlement under either executor — a cancellation request,
+`Task cancel` on the held producer, wakes it (`request_cancel`'s callers) — and took the same
+branch, and a hold at `#escrowPublished`, resumed, went on past it to settlement proper.
 
 ### Fix
 
 `PendingSettlement` records the checkpoint a held settlement parked at (`hold`), and the
 executor, about to resume a stashed settlement with a hold, asks `Scheduler::holds_at_checkpoint`
-whether the process is still on the hold list — which a release, an install and an uninstall clear
-before they wake its processes — and parks it at the hold again if so. A release between the look
-and the park is that park's `WokenMeanwhile`. A settlement parked for another reason (ADR-018 D.6,
-ADR-020 H.3) checks its reason again, as before. Nothing changes without a script: a settlement
-holds only under one.
+whether the process is still on the hold list at that checkpoint — an entry that a release and an
+uninstall remove before they wake its process, and that an install, which wakes nobody, clears —
+and parks it at the hold again if so, whatever the wake was. A release between the look and the
+park is that park's `WokenMeanwhile`. Only the hold's own checkpoint counts (the review's m1): a
+process cancelled while held at another declared checkpoint keeps that entry, since the
+cancellation is delivered at the re-sent primitive without a re-arrival, and its settlement's later
+hold — `#leaseReturnBeforeAcceptance` for a borrower — must resume on its own release. A
+settlement parked for another reason (ADR-018 D.6, ADR-020 H.3) checks its reason again, as
+before. Nothing changes without a script: a settlement holds only under one.
 
 ### Tests
 
-`a_held_settlement_woken_before_its_release_holds_again` (`mt-interp`'s executor tests): the
-test's script, the recipient's termination, then a wake of the held producer from the host that is
-not the release; the producer stays pending and its unit undiscarded until `#releasePublication`,
-then succeeds into managed discard. It fails without the fix.
+In `mt-interp`'s executor tests, each driving the reference executor and waking the held process
+from the host with a wake that is not the release:
+`a_held_settlement_woken_before_its_release_holds_again` — the test's script and the recipient's
+termination; the producer stays pending and its unit undiscarded until `#releasePublication`, then
+succeeds into managed discard;
+`a_settlement_held_at_escrow_published_woken_before_its_release_holds_again` — the producer has
+published and holds at `#escrowPublished`; it stays pending until the release, then succeeds and
+the recipient claims the unit (a re-park that lost the stashed settlement fails it);
+`a_cancelled_hold_does_not_hold_a_later_settlement_hold` — the review's probe: a borrower
+cancelled while held at a Smalltalk checkpoint, whose settlement then holds at
+`#leaseReturnBeforeAcceptance`, settles on that hold's release. The first two fail without the fix;
+the third passes without it and failed with the fix's first form, which looked at the pid alone.
 
 ### Evidence
 
