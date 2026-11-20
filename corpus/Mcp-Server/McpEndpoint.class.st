@@ -1,22 +1,22 @@
 "The image's MCP endpoint (ADR-035 C, E, J.9; the administrator's decisions D119 and D122; slice WS-MC1a): the handler that reads and answers JSON-RPC 2.0 messages whatever carries them — corpus code over Json, transport-free: WS-MC1b gives it standard input and output (manytalk mcp), WS-MC3 Streamable HTTP (/mcp). A carrier hands me each message (receive:, or receive:exchange:session: with the HTTP exchange the reply belongs to and the legacy session it was sent in), and I send every response and notification through its send:exchange:, each one line of JSON (Json renders no newline); serveSlice does my work between messages — the workspaces' replies, the transcript, the change records, the deadlines, progress and the idle close — and serve: is the loop a carrier that queues the host's lines runs me in. I run in one process: the Tasks of the workspaces' front processes are mine.
 
-Both eras (C.2). A request whose params._meta carries io.modelcontextprotocol/protocolVersion is modern (2026-07-28, modernVersions) and served statelessly: it needs io.modelcontextprotocol/clientCapabilities too (else -32602), an unsupported version is answered UnsupportedProtocolVersionError (-32022, data { supported, requested }), every result carries resultType complete and _meta's io.modelcontextprotocol/serverInfo, and the cacheable results (server/discover, tools/list, resources/list, resources/templates/list, resources/read) carry ttlMs and cacheScope private — an hour for the lists, fixed for a release, 0 for a read. initialize opens a legacy session (2025-11-25 or 2025-06-18, legacyVersions; another requested revision is answered with 2025-11-25) for the stdio stream or, over HTTP, for the session id the carrier minted (mintLegacySession); its requests carry no _meta version and are served by the negotiated revision, without the modern fields; notifications/initialized and ping are its half. A request with neither is invalid (-32602), but for ping. The session id scopes request ids: a call is kept under { scope. id }, its scope the legacy session — or, for a modern HTTP request, its exchange —, so notifications/cancelled cancels its own client's call, never another's that used the same id. server/discover answers supportedVersions (every revision served), capabilities tools and resources, the server's identity { name: manytalk, version: the release } and the instructions (instructions, at most instructionsLimit characters, E.9).
+Both eras (C.2). A request whose params._meta carries io.modelcontextprotocol/protocolVersion is modern (2026-07-28, modernVersions) and served statelessly: it needs io.modelcontextprotocol/clientCapabilities too (else -32602), an unsupported version is answered UnsupportedProtocolVersionError (-32022, data { supported, requested }), every result carries resultType complete and _meta's io.modelcontextprotocol/serverInfo, and the cacheable results (server/discover, tools/list, resources/list, resources/templates/list, resources/read) carry ttlMs and cacheScope private — an hour for the lists, fixed for a release, 0 for a read. initialize opens a legacy session (2025-11-25 or 2025-06-18, legacyVersions; another requested revision is answered with 2025-11-25) for the stdio stream or, over HTTP, for the session id the carrier minted (mintLegacySession); its requests carry no _meta version and are served by the negotiated revision, without the modern fields; notifications/initialized and ping are its half (2026-07-28 removed ping: a modern ping is -32601). A request with neither is invalid (-32602), but for ping. The session id scopes request ids: a call is kept under { scope. id }, its scope the legacy session — or, for a modern HTTP request, its exchange —, so notifications/cancelled cancels its own client's call, never another's that used the same id. server/discover answers supportedVersions (every revision served), capabilities tools and resources, the server's identity { name: manytalk, version: the release } and the instructions (instructions, at most instructionsLimit characters, E.9).
 
 The tools (E; McpTools is the table): tools/list answers the profile's rows in a deterministic order; tools/call of a tool the profile does not list is -32602, of a listed one whose arguments do not fit its schema a tool execution error (isError true), the model's to correct. A call is answered by me (#endpoint: image_info, open_workspace, close_workspace, transcript), by my own ToolSession over an McpReplyCapture (#session: browsing, the code changes, the diagnostics — a session that evaluates nothing, answering at once in my process, the workspace a call names its origin), or by the durable session of the workspace its handle names (#workspace: evaluate, inspect, release). A result is structuredContent with a text rendering — sources and Tonel as plain text, never JSON-escaped —; a ToolSession error tag is a tool execution error with the tag and the text. The read-only profile (#read, D.5) lists and answers browsing, the transcript, image_info and the diagnostics alone.
 
 Workspaces (C.4; McpWorkspace). open_workspace answers a handle, a name and the session's number; at most workspaceLimit are open (8), one idle for idleMillis (an hour) is closed, opening one more closes the least recently used idle one and is refused, naming them, when none is idle. A missing, unknown or closed handle is a tool error naming the fix, open a workspace. One call at a time is in a workspace's session; evaluate's timeoutSeconds (60 by default, at most timeoutMaximum: 1 500 under stdio, WS-MC3 sets 240) cancels the evaluation through the session's own request when it passes, and the reply is a tool error naming the limit; the client's cancel (notifications/cancelled) cancels it the same way and nothing more is sent for it; a call still queued is dropped. A call with a progressToken gets notifications/progress every progressIntervalMillis while it evaluates: the seconds elapsed, increasing, and the turn's steps. The print string is cut at printLimit characters (10 000) with a mark (E.6). Every reply to a call naming a workspace reports the change records made elsewhere since its last reply — kind, class, side, selector, epoch — those whose origin is another workspace's or none.
 
-The transcript (E.5; McpTranscript): I subscribe one queue with the Transcript service at start and drain it into one buffer of numbered pieces; transcript { since } answers after a cursor, and evaluate's reply carries the pieces written meanwhile — by any process, so labelled. A carrier that answers transcript: gets every piece too (WS-MC1b: standard error).
+The transcript (E.5; McpTranscript): I subscribe one queue with the Transcript service at start and drain it into one buffer of numbered pieces; transcript { since } answers a page of at most transcriptPageLimit characters after a cursor, and evaluate's reply carries the latest transcriptReplyLimit characters written meanwhile — by any process, so labelled —, once, so that a reply stays within E.6's bound. A carrier that answers transcript: gets every piece too (WS-MC1b: standard error).
 
-Changes made by evaluation (F.3, the administrator's decision D119 question 6 (b)): I subscribe one queue with SystemChangeNotifier; a change record PackageManager did not make (SystemChange >> isManaged false) — a method an evaluation installed, a global it bound — is the image's alone: it is listed in image_info's changesNotWritten and in the next reply's notWritten, and a save through the tools of the same method takes it off the list.
+Changes made by evaluation (F.3, the administrator's decision D119 question 6 (b)): I subscribe one queue with SystemChangeNotifier, counting what it misses (subscribeCountingGaps:); a change record no tool's request made (SystemChange >> isThroughTools false) — a method an evaluation installed, a global it bound, an evaluation's own PackageManager apply: — is the image's alone: it is listed in image_info's changesNotWritten and in the next reply's notWritten, and a save through the tools of the same method takes it off the list.
 
-The change journal's seam (J.9; ChangeJournal). Every such record is recorded through ChangeJournal record: as an #installed entry (the method from the record itself); PackageManager's turn records the tools' code changes, my session the files written and the evaluations. Before I answer a call that may have changed something, the change records published before are drained (SystemChangeNotifier flush) and the journal settled (ChangeJournal settle): every tool reply waits for its journal entries. I count my calls in flight (callsInFlight) and know my quiet points: each moment the count falls to none (quietPoints, lastQuietMillis, isQuiet), where WS-RJ1 closes a unit.
+The change journal's seam (J.9; ChangeJournal). Every such record is recorded through ChangeJournal record: as an #installed entry (the method from the record itself), and a gap mark of the feed — records it had no room for — as a #gap entry, which every workspace's next report and the next reply's notWritten tell, so that no record is lost silently (takeGap:); PackageManager's turn records the tools' code changes, my session the files written and the evaluations. Before I answer a call, the feed is drained, SystemChangeNotifier flushed — so every record published before, or its gap mark, is on the feed —, the feed drained again and the journal settled (ChangeJournal settle): every tool reply waits for its journal entries. What an evaluation changes through a code-modification primitive announces nothing and is not itemized (ChangeJournal's class comment). I count my calls in flight (callsInFlight) and know my quiet points: each moment the count falls to none (quietPoints, lastQuietMillis, isQuiet), where WS-RJ1 closes a unit.
 
 Stopping (stop): every workspace closed — its evaluation cancelled —, the subscriptions withdrawn. Process-owned."
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing' ],
 	#category : 'Mcp-Server'
 }
 
@@ -99,8 +99,38 @@ McpEndpoint class >> pollMillis [
 
 { #category : #constants }
 McpEndpoint class >> unwrittenLimit [
-	"How many changes made by evaluation image_info lists at most, the newest."
-	^ 100
+	"How many changes made by evaluation image_info lists at most, the newest, one per method or global (E.6: within a reply's bound)."
+	^ 50
+]
+
+{ #category : #constants }
+McpEndpoint class >> reportLimit [
+	"How many changes a reply's report lists at most — changes made elsewhere, changes not written —, the newest; the rest are counted (E.6: a reply stays within Claude Code's 50 000 characters)."
+	^ 20
+]
+
+{ #category : #constants }
+McpEndpoint class >> changeQueueCapacity [
+	"How many change records the endpoint's feed holds before the notifier misses one — and tells it by a gap mark (SystemChangeNotifier subscribeCountingGaps:)."
+	^ 1024
+]
+
+{ #category : #constants }
+McpEndpoint class >> transcriptReplyLimit [
+	"The most characters of transcript text evaluate's reply carries, the latest (E.6: a reply stays within Claude Code's 50 000 characters)."
+	^ 4000
+]
+
+{ #category : #constants }
+McpEndpoint class >> transcriptPageLimit [
+	"The most characters of transcript text one transcript call answers (E.6)."
+	^ 10000
+]
+
+{ #category : #constants }
+McpEndpoint class >> closeGraceMillis [
+	"How long a closed workspace's front process has to end by itself before it is cancelled."
+	^ 2000
 ]
 
 { #category : #constants }
@@ -135,6 +165,9 @@ McpEndpoint >> setTransport: aTransport [
 	timeoutMaximum := self class stdioTimeoutMaximum.
 	millisPerSecond := 1000.
 	progressMillis := self class progressIntervalMillis.
+	changeQueueCapacity := self class changeQueueCapacity.
+	lostChanges := 0.
+	closing := OrderedCollection new.
 	started := false
 ]
 
@@ -191,6 +224,12 @@ McpEndpoint >> progressIntervalMillis: anInteger [
 ]
 
 { #category : #configuring }
+McpEndpoint >> changeQueueCapacity: anInteger [
+	"The capacity of the change records' feed, set before start (the tests make a small one)."
+	changeQueueCapacity := anInteger
+]
+
+{ #category : #configuring }
 McpEndpoint >> timeoutMaximum: anInteger [
 	"The most seconds evaluate's timeoutSeconds may ask (E.4: 1 500 under stdio, 240 over HTTP)."
 	timeoutMaximum := anInteger
@@ -206,8 +245,8 @@ McpEndpoint >> start [
 	session sourcesWriter: sourcesWriter; listener: listener.
 	transcriptQueue := SharedQueue new: 256.
 	Transcript subscribe: transcriptQueue reference.
-	changeQueue := SharedQueue new: 1024.
-	SystemChangeNotifier subscribe: changeQueue reference
+	changeQueue := SharedQueue new: changeQueueCapacity.
+	SystemChangeNotifier subscribeCountingGaps: changeQueue reference
 ]
 
 { #category : #lifecycle }
@@ -215,6 +254,7 @@ McpEndpoint >> stop [
 	"A clean stop (C.3, C.5): every workspace closed, its evaluation cancelled; the subscriptions withdrawn."
 	started ifFalse: [ ^ self ].
 	workspaces copy do: [ :each | self close: each ].
+	self awaitClosing.
 	calls := OrderedCollection new.
 	Transcript unsubscribe: transcriptQueue reference.
 	SystemChangeNotifier unsubscribe: changeQueue reference.
@@ -254,6 +294,7 @@ McpEndpoint >> serveSlice [
 	workspaces copy do: [ :each | (self serveWorkspace: each) ifTrue: [ busy := true ] ].
 	workspaces copy do: [ :each |
 		(each isClosed not and: [ each isIdleFor: idleMillis ]) ifTrue: [ self close: each ] ].
+	self serveClosing.
 	^ busy
 ]
 
@@ -418,7 +459,7 @@ McpEndpoint >> initialize: anId params: someParams exchange: anExchange session:
 McpEndpoint >> dispatch: aMethod id: anId params: someParams era: anEra version: aVersion scope: aScope exchange: anExchange [
 	"A request of an era, by its method; -32601 for any other."
 	(aMethod = 'server/discover' and: [ anEra == #modern ]) ifTrue: [ ^ self respond: anId result: self discovery era: anEra exchange: anExchange ].
-	aMethod = 'ping' ifTrue: [ ^ self respond: anId result: Dictionary new era: anEra exchange: anExchange ].
+	(aMethod = 'ping' and: [ anEra == #legacy ]) ifTrue: [ ^ self respond: anId result: Dictionary new era: anEra exchange: anExchange ].
 	aMethod = 'tools/list' ifTrue: [ ^ self respond: anId result: (self cacheable: (Dictionary new at: 'tools' put: self toolDefinitions; yourself) ttl: self class listTtlMillis era: anEra) era: anEra exchange: anExchange ].
 	aMethod = 'tools/call' ifTrue: [ ^ self callTool: anId params: someParams era: anEra version: aVersion scope: aScope exchange: anExchange ].
 	aMethod = 'resources/list' ifTrue: [ ^ self respond: anId result: (self cacheable: (Dictionary new at: 'resources' put: self resources; yourself) ttl: self class listTtlMillis era: anEra) era: anEra exchange: anExchange ].
@@ -680,11 +721,11 @@ McpEndpoint >> forget: aCall [
 
 { #category : #calls }
 McpEndpoint >> settleFor: aCall [
-	"Before aCall's reply (J.3, J.9): for a call that may have changed something — any tool not read-only — the Transcript service and SystemChangeNotifier flushed, so the output and the change records published before are drained (and the change records recorded through the journal's seam), and the journal settled; for a reading call, what is queued drained."
-	((aCall row at: 4) includes: #readOnly) ifFalse: [
-		Transcript flush.
-		SystemChangeNotifier flush ].
+	"Before aCall's reply (J.3, J.9): the feed drained, SystemChangeNotifier flushed — every change record published before is on the feed, and a gap mark for any it missed — and the feed drained again, every record recorded through the journal's seam; for a call that may have changed something — any tool not read-only — the Transcript service flushed and its output drained; the journal settled."
+	((aCall row at: 4) includes: #readOnly) ifFalse: [ Transcript flush ].
 	self drainTranscript.
+	self drainChanges.
+	SystemChangeNotifier flush.
 	self drainChanges.
 	ChangeJournal settle
 ]
@@ -719,9 +760,9 @@ McpEndpoint >> cancel: aCall for: aReason [
 
 { #category : #calls }
 McpEndpoint >> handCancelOf: aCall [
-	"Hand the workspace's session the cancel of aCall's evaluation, once its evaluator recorded the pid; answers whether it was handed."
+	"Hand the workspace's session the cancel of aCall's request — an evaluation's, an inspection's: the workspace's evaluator records the pid of every request's turn —, once the pid is recorded; answers whether it was handed."
 	| pid |
-	(aCall kind == #evaluate and: [ aCall isCancelHanded not ]) ifFalse: [ ^ false ].
+	aCall isCancelHanded ifTrue: [ ^ false ].
 	pid := aCall workspace evaluationPid.
 	pid isNil ifTrue: [ ^ false ].
 	(aCall workspace cancelEvaluationIn: pid) ifFalse: [ ^ false ].
@@ -760,8 +801,7 @@ McpEndpoint >> nextSessionNumber [
 
 { #category : #workspaces }
 McpEndpoint >> close: aWorkspace [
-	"Close aWorkspace (C.4): its queued calls answered closed, its evaluation cancelled, its channel ended — the session retires once no evaluation runs, closing its evaluator — and, should its front process not have ended within two seconds, that process cancelled; its handle answers closed afterwards."
-	| deadline |
+	"Close aWorkspace (C.4): its handle answers closed from now on, its queued calls and its call in its session are answered closed — nothing for one the client cancelled —, its running request is cancelled through its session's own request and its channel ended, so that the session retires once nothing runs, closing its evaluator. I do not wait for that (serveClosing does): a front process that has not ended within closeGraceMillis is cancelled."
 	(workspaces includes: aWorkspace) ifFalse: [ ^ self ].
 	workspaces remove: aWorkspace.
 	closedHandles addLast: aWorkspace handle.
@@ -771,24 +811,40 @@ McpEndpoint >> close: aWorkspace [
 		each cancelling == #client
 			ifTrue: [ self forget: each ]
 			ifFalse: [ self fail: each tag: 'closed' text: 'the workspace ', aWorkspace handle, ' was closed before the call ran' ] ].
-	aWorkspace evaluationPid ifNotNil: [ :pid | aWorkspace cancelEvaluationIn: pid ].
-	aWorkspace end.
-	deadline := SystemClock monotonicMillis + 2000.
-	[ aWorkspace hasEnded or: [ SystemClock monotonicMillis > deadline ] ] whileFalse: [
-		[ aWorkspace outbox isEmpty ] whileFalse: [ aWorkspace outbox next ].
-		SystemClock sleepMillis: 10 ].
-	aWorkspace hasEnded ifFalse: [ aWorkspace cancelTask ].
 	aWorkspace current ifNotNil: [ :call |
 		aWorkspace current: nil.
 		call cancelling == #client
 			ifTrue: [ self forget: call ]
-			ifFalse: [ self fail: call tag: 'closed' text: 'the workspace ', aWorkspace handle, ' was closed: its evaluation was cancelled' ] ]
+			ifFalse: [ self fail: call tag: 'closed' text: 'the workspace ', aWorkspace handle, ' was closed: its running call was cancelled' ] ].
+	aWorkspace evaluationPid ifNotNil: [ :pid | aWorkspace cancelEvaluationIn: pid ].
+	aWorkspace end.
+	closing addLast: { aWorkspace. SystemClock monotonicMillis + self class closeGraceMillis }
+]
+
+{ #category : #workspaces }
+McpEndpoint >> serveClosing [
+	"The closed workspaces whose front processes have not ended yet: their outboxes drained, and each forgotten once its process ended — or cancelled once its grace passed."
+	closing copy do: [ :pair | | workspace |
+		workspace := pair at: 1.
+		[ workspace outbox isEmpty ] whileFalse: [ workspace outbox next ].
+		(workspace hasEnded or: [ SystemClock monotonicMillis > (pair at: 2) ]) ifTrue: [
+			workspace hasEnded ifFalse: [ workspace cancelTask ].
+			closing remove: pair ] ]
+]
+
+{ #category : #workspaces }
+McpEndpoint >> awaitClosing [
+	"At a stop: every closed workspace's front process given its grace to end, then cancelled."
+	[ closing notEmpty ] whileTrue: [
+		self serveClosing.
+		closing isEmpty ifFalse: [ SystemClock sleepMillis: 10 ] ]
 ]
 
 { #category : #workspaces }
 McpEndpoint >> enqueue: aCall kind: aKind in: aWorkspace [
-	"Queue aCall for its workspace's session, and send it when the session has no call."
+	"Queue aCall for its workspace's session, and send it when the session has no call; every call but an evaluation, which names its own, has the default limit (E.4: an inspection whose printOn: never returns is cancelled as an evaluation is)."
 	aCall kind: aKind.
+	aCall limitSeconds isNil ifTrue: [ aCall limitSeconds: self class defaultTimeoutSeconds millis: self class defaultTimeoutSeconds * millisPerSecond ].
 	aWorkspace queue addLast: aCall.
 	self startNextIn: aWorkspace
 ]
@@ -899,7 +955,10 @@ McpEndpoint >> takeReply: aText from: aWorkspace [
 
 { #category : #workspaces }
 McpEndpoint >> complete: aCall [
-	"A workspace call with all its replies: answered by its kind."
+	"A workspace call with all its replies: answered by its kind; one cancelled for its limit is a tool error naming it."
+	(aCall cancelling == #timeout and: [ aCall replies anySatisfy: [ :each |
+		(((each at: 'error' ifAbsent: [ nil ]) ifNil: [ Dictionary new ]) at: 'tag' ifAbsent: [ nil ]) = 'evaluationCancelled' ] ]) ifTrue: [
+		^ self fail: aCall tag: 'timeout' text: aCall toolName, ' passed its limit of ', aCall limitSeconds printString, ' seconds and was cancelled; the workspace and its objects go on' ].
 	aCall kind == #evaluate ifTrue: [ ^ self completeEvaluation: aCall ].
 	aCall kind == #inspect ifTrue: [ ^ self completeInspection: aCall ].
 	aCall kind == #release ifTrue: [ ^ self completeRelease: aCall ].
@@ -932,6 +991,7 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 		at: 'applicationPackages' put: (application isNil ifTrue: [ nil ] ifFalse: [ (application collect: [ :each | each asString ]) asArray ]);
 		at: 'writeGrant' put: (sourcesWriter isNil ifTrue: [ nil ] ifFalse: [ host at: 'sourcesRoot' ifAbsent: [ 'granted' ] ]);
 		at: 'changesNotWritten' put: self changesNotWritten;
+		at: 'changesLost' put: lostChanges;
 		at: 'workspaces' put: (workspaces collect: [ :each | self describeWorkspace: each ]) asArray;
 		at: 'workspaceLimit' put: workspaceLimit;
 		at: 'toolset' put: McpTools toolset;
@@ -1008,11 +1068,11 @@ McpEndpoint >> closeWorkspace: aCall [
 { #category : #tools }
 McpEndpoint >> transcript: aCall [
 	"transcript { since? } (E.5)."
-	| since answer |
+	| since page |
 	since := (aCall argument: 'since') ifNil: [ 0 ].
 	self drainTranscript.
-	answer := transcript since: since.
-	self finish: aCall structured: answer text: (transcript textSince: since)
+	page := transcript since: since limit: self class transcriptPageLimit.
+	self finish: aCall structured: page text: (page at: 'text')
 ]
 
 { #category : #tools }
@@ -1031,23 +1091,17 @@ McpEndpoint >> evaluate: aCall [
 { #category : #tools }
 McpEndpoint >> completeEvaluation: aCall [
 	"evaluate's reply: the session's result with the transcript written meanwhile, or its failure; a cancel for the limit is a tool error naming it."
-	| reply result text pieces |
+	| reply result text written |
 	reply := aCall replies first.
 	Transcript flush.
 	self drainTranscript.
-	pieces := transcript since: aCall transcriptCursor.
+	written := self transcriptWrittenSince: aCall transcriptCursor.
 	(reply includesKey: 'error') ifTrue: [ | error |
 		error := reply at: 'error'.
-		((error at: 'tag' ifAbsent: [ nil ]) = 'evaluationCancelled' and: [ aCall cancelling == #timeout ]) ifTrue: [
-			^ self fail: aCall tag: 'timeout' text: 'the evaluation passed its limit of ', aCall limitSeconds printString, ' seconds (timeoutSeconds) and was cancelled; the workspace and its objects go on' ].
-		error at: 'transcript' put: pieces.
+		error at: 'transcript' put: written.
 		^ self fail: aCall error: error ].
 	result := reply at: 'result'.
-	result at: 'transcript' put: (Dictionary new
-		at: 'note' put: 'written meanwhile by any process, this workspace''s evaluation among them';
-		at: 'pieces' put: (pieces at: 'pieces');
-		at: 'next' put: (pieces at: 'next');
-		yourself).
+	result at: 'transcript' put: written.
 	text := StringBuilder new.
 	text nextPutAll: (result at: 'printString' ifAbsent: [ '' ]) asString.
 	text nextPutAll: '
@@ -1056,11 +1110,26 @@ McpEndpoint >> completeEvaluation: aCall [
 	((result at: 'warnings' ifAbsent: [ nil ]) isKindOf: Array) ifTrue: [
 		(result at: 'warnings') do: [ :each | text nextPutAll: '
 warning: '; nextPutAll: each asString ] ].
-	(pieces at: 'pieces') isEmpty ifFalse: [
+	(written at: 'text') isEmpty ifFalse: [
 		text nextPutAll: '
-Transcript meanwhile (any process):
-'; nextPutAll: (transcript textSince: aCall transcriptCursor) ].
+Transcript meanwhile (any process'; nextPutAll: ((written at: 'cut') > 0 ifTrue: [ '; the latest only, ', (written at: 'cut') printString, ' characters before were cut: read them with transcript' ] ifFalse: [ '' ]); nextPutAll: '):
+'; nextPutAll: (written at: 'text') ].
 	self finish: aCall structured: result text: text contents
+]
+
+{ #category : #tools }
+McpEndpoint >> transcriptWrittenSince: aCursor [
+	"The transcript an evaluate reply carries (E.5, E.6): the text written after aCursor by any process, its latest transcriptReplyLimit characters — cut counts the characters before them, which the transcript tool reads from from —, and the next cursor."
+	| all cut |
+	all := transcript textSince: aCursor.
+	cut := (all size - self class transcriptReplyLimit) max: 0.
+	^ Dictionary new
+		at: 'note' put: 'written meanwhile by any process, this workspace''s evaluation among them';
+		at: 'text' put: (cut = 0 ifTrue: [ all ] ifFalse: [ all copyFrom: cut + 1 to: all size ]);
+		at: 'cut' put: cut;
+		at: 'from' put: aCursor;
+		at: 'next' put: transcript cursor;
+		yourself
 ]
 
 { #category : #tools }
@@ -1389,18 +1458,38 @@ McpEndpoint >> drainTranscript [
 
 { #category : #draining }
 McpEndpoint >> drainChanges [
-	"Take the change records SystemChangeNotifier queued (takeChange:)."
+	"Take the change records SystemChangeNotifier queued (takeChange:) and the gap marks among them (takeGap:)."
 	changeQueue isNil ifTrue: [ ^ self ].
-	[ changeQueue isEmpty ] whileFalse: [ self takeChange: changeQueue next ]
+	[ changeQueue isEmpty ] whileFalse: [ | item |
+		item := changeQueue next.
+		item isInteger
+			ifTrue: [ self takeGap: item ]
+			ifFalse: [ self takeChange: item ] ]
+]
+
+{ #category : #draining }
+McpEndpoint >> takeGap: anInteger [
+	"A gap mark: anInteger change records the feed had no room for (SystemChangeNotifier subscribeCountingGaps:). No record is lost silently: the gap is recorded through the journal's one seam as a #gap entry, every workspace's next reply reports it, and the next reply's notWritten and image_info's changesLost say that changes were lost, so that the client re-reads what it works on."
+	| description |
+	lostChanges := lostChanges + anInteger.
+	ChangeJournal record: (ChangeJournalEntry gap: anInteger epoch: RuntimeDiagnostics codeModificationEpoch).
+	description := Dictionary new
+		at: 'kind' put: 'lost';
+		at: 'count' put: anInteger;
+		at: 'epoch' put: RuntimeDiagnostics codeModificationEpoch;
+		at: 'note' put: anInteger printString, ' change records were lost before the endpoint read them: re-read the classes and methods you work on (method_source, describe_class)';
+		yourself.
+	workspaces do: [ :each | each noteChange: description ].
+	self reportLater: description key: { #lost. lostChanges }
 ]
 
 { #category : #draining }
 McpEndpoint >> takeChange: aSystemChange [
-	"One change record: noted for every workspace it was not made for (C.4's report); one PackageManager did not make recorded through the journal's one seam as an #installed entry and listed as not written (F.3), one it made taking the same method off that list."
+	"One change record: noted for every workspace it was not made for (C.4's report); one the tools did not make — the direct path, an evaluation's own PackageManager apply: — recorded through the journal's one seam as an #installed entry and listed as not written (F.3), one the tools made taking the same method off that list."
 	| description |
 	description := self describeChange: aSystemChange.
 	workspaces do: [ :each | aSystemChange origin = each handle ifFalse: [ each noteChange: description ] ].
-	aSystemChange isManaged
+	aSystemChange isThroughTools
 		ifTrue: [ self writtenThrough: aSystemChange ]
 		ifFalse: [
 			ChangeJournal record: (ChangeJournalEntry installed: aSystemChange).
@@ -1418,7 +1507,7 @@ McpEndpoint >> describeChange: aSystemChange [
 		at: 'epoch' put: aSystemChange epoch;
 		at: 'workspace' put: aSystemChange origin;
 		at: 'package' put: (self packageOfChange: aSystemChange);
-		at: 'byEvaluation' put: aSystemChange isManaged not;
+		at: 'byEvaluation' put: aSystemChange isThroughTools not;
 		yourself
 ]
 
@@ -1449,12 +1538,19 @@ McpEndpoint >> notWritten: aSystemChange description: aDescription [
 	unwritten := unwritten reject: [ :each | (each at: 1) = key ].
 	unwritten addLast: { key. aDescription }.
 	unwritten size > self class unwrittenLimit ifTrue: [ unwritten removeFirst ].
-	unwrittenNew addLast: aDescription
+	self reportLater: aDescription key: key
+]
+
+{ #category : #reports }
+McpEndpoint >> reportLater: aDescription key: aKey [
+	"Keep aDescription for the next reply's notWritten, replacing an earlier one of the same method or global: a reply reports each once, the latest."
+	unwrittenNew := unwrittenNew reject: [ :each | (each at: 1) = aKey ].
+	unwrittenNew addLast: { aKey. aDescription }
 ]
 
 { #category : #draining }
 McpEndpoint >> writtenThrough: aSystemChange [
-	"A change PackageManager made: the same method's entry, if any, leaves the list not written — a save through the tools writes one deliberately (F.3)."
+	"A change the tools made through PackageManager: the same method's entry, if any, leaves the list not written — a save through the tools writes one deliberately (F.3)."
 	| key |
 	key := self keyOfChange: aSystemChange.
 	unwritten := unwritten reject: [ :each | (each at: 1) = key ]
@@ -1463,35 +1559,54 @@ McpEndpoint >> writtenThrough: aSystemChange [
 { #category : #reports }
 McpEndpoint >> reportChangesOf: aWorkspace into: aDictionary text: aBuilder [
 	"The change records made elsewhere since aWorkspace's last reply (C.4), under changesElsewhere."
-	| taken |
+	| taken reported more |
 	taken := aWorkspace takeChanges.
 	(taken at: 1) isEmpty ifTrue: [ ^ self ].
-	aDictionary at: 'changesElsewhere' put: (taken at: 1).
-	(taken at: 2) > 0 ifTrue: [ aDictionary at: 'changesElsewhereDropped' put: (taken at: 2) ].
+	reported := self latest: (taken at: 1).
+	more := (taken at: 1) size - reported size + (taken at: 2).
+	aDictionary at: 'changesElsewhere' put: reported.
+	more > 0 ifTrue: [ aDictionary at: 'changesElsewhereMore' put: more ].
 	aBuilder nextPutAll: '
 Changes made elsewhere since this workspace''s last call:'.
-	(taken at: 1) do: [ :each | aBuilder nextPutAll: '
-  '; nextPutAll: (self textOfChange: each) ]
+	reported do: [ :each | aBuilder nextPutAll: '
+  '; nextPutAll: (self textOfChange: each) ].
+	more > 0 ifTrue: [ aBuilder nextPutAll: '
+  and '; nextPutAll: more printString; nextPutAll: ' more before them: re-read what you work on' ]
 ]
 
 { #category : #reports }
 McpEndpoint >> reportNotWrittenInto: aDictionary text: aBuilder [
 	"The changes made by evaluation since the last reply (F.3), under notWritten: no file holds them."
-	| reported |
+	| all reported |
 	unwrittenNew isEmpty ifTrue: [ ^ self ].
-	reported := unwrittenNew asArray.
+	all := (unwrittenNew collect: [ :each | each at: 2 ]) asArray.
 	unwrittenNew := OrderedCollection new.
+	reported := self latest: all.
 	aDictionary at: 'notWritten' put: reported.
+	all size > reported size ifTrue: [ aDictionary at: 'notWrittenMore' put: all size - reported size ].
 	aBuilder nextPutAll: '
 Not written to any file — made by evaluation, the image''s alone (save it through the tools to write it):'.
 	reported do: [ :each | aBuilder nextPutAll: '
-  '; nextPutAll: (self textOfChange: each) ]
+  '; nextPutAll: (self textOfChange: each) ].
+	all size > reported size ifTrue: [ aBuilder nextPutAll: '
+  and '; nextPutAll: (all size - reported size) printString; nextPutAll: ' more (image_info lists the latest)' ]
+]
+
+{ #category : #reports }
+McpEndpoint >> latest: someDescriptions [
+	"The latest reportLimit of someDescriptions, a gap's report always among them."
+	| lost latest |
+	someDescriptions size <= self class reportLimit ifTrue: [ ^ someDescriptions asArray ].
+	lost := someDescriptions select: [ :each | (each at: 'kind') = 'lost' ].
+	latest := (someDescriptions copyFrom: someDescriptions size - self class reportLimit + 1 to: someDescriptions size) asArray.
+	^ (lost reject: [ :each | latest includes: each ]) asArray, latest
 ]
 
 { #category : #reports }
 McpEndpoint >> textOfChange: aDescription [
 	"One change as a line."
 	| var text |
+	(aDescription at: 'kind') = 'lost' ifTrue: [ ^ aDescription at: 'note' ].
 	text := (aDescription at: 'kind'), ' ', (aDescription at: 'class').
 	(aDescription at: 'side') = 'class' ifTrue: [ text := text, ' class' ].
 	(aDescription at: 'selector') ifNotNil: [ :selector | text := text, ' >> ', selector ].

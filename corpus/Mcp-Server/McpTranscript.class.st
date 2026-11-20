@@ -70,6 +70,33 @@ McpTranscript >> since: aCursor [
 ]
 
 { #category : #reading }
+McpTranscript >> since: aCursor limit: aLimit [
+	"One page of the transcript after aCursor (the transcript tool; E.6): { text, from, next, more, dropped } — the text of the pieces that follow aCursor, joined, as many whole pieces as fit in aLimit characters (the first one alone cut to its first aLimit when it is longer), next the cursor of the last piece taken, more whether pieces follow it, dropped how many after aCursor the buffer no longer keeps."
+	| out var next var more var taken first |
+	out := StringBuilder new.
+	next := aCursor.
+	more := false.
+	taken := 0.
+	pieces do: [ :each |
+		((each at: 1) > aCursor and: [ more not ]) ifTrue: [ | text |
+			text := each at: 2.
+			(next = aCursor or: [ taken + text size <= aLimit ])
+				ifTrue: [
+					out nextPutAll: (text size > aLimit ifTrue: [ text copyFrom: 1 to: aLimit ] ifFalse: [ text ]).
+					taken := taken + (text size min: aLimit).
+					next := each at: 1 ]
+				ifFalse: [ more := true ] ] ].
+	first := pieces isEmpty ifTrue: [ last + 1 ] ifFalse: [ (pieces first at: 1) ].
+	^ Dictionary new
+		at: 'text' put: out contents;
+		at: 'from' put: aCursor;
+		at: 'next' put: next;
+		at: 'more' put: more;
+		at: 'dropped' put: ((first - 1 - aCursor) max: 0);
+		yourself
+]
+
+{ #category : #reading }
 McpTranscript >> textSince: aCursor [
 	"The text of the pieces after aCursor, joined."
 	| out |

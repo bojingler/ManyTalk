@@ -180,6 +180,13 @@ McpEndpointTest >> holding: firstName and: secondName until: releasedName [
 ]
 
 { #category : #support }
+McpEndpointTest >> isTestClass: aClass [
+	"Whether aClass is the tests' own — a TestCase, or a class of a package of tests —, whose sends of the code-modification path are a test's direct use."
+	(aClass withAllSuperclasses includes: TestCase) ifTrue: [ ^ true ].
+	^ (aClass package ifNil: [ '' ]) asString endsWith: 'Tests'
+]
+
+{ #category : #support }
 McpEndpointTest >> removeFixtureSelector: aSymbol [
 	"Remove a method a test added to McpEndpointFixture, by the direct path, if it is there."
 	(McpEndpointFixture includesSelector: aSymbol) ifTrue: [ McpEndpointFixture removeSelector: aSymbol ]
@@ -524,26 +531,30 @@ McpEndpointTest >> testTheTranscriptIsBufferedAndEvaluateCarriesItsPieces [
 	| handle evaluated pieces later |
 	handle := self open: 'transcript'.
 	evaluated := self structured: (self evaluate: 'Transcript show: ''mcp-piece-one''. 1' in: handle).
-	pieces := (evaluated at: 'transcript') at: 'pieces'.
-	self assert: (pieces anySatisfy: [ :each | ((each at: 'text') includesSubstring: 'mcp-piece-one') ]).
+	pieces := (evaluated at: 'transcript') at: 'text'.
+	self assert: (pieces includesSubstring: 'mcp-piece-one').
 	self assert: (((evaluated at: 'transcript') at: 'note') includesSubstring: 'any process').
 	later := self structured: (self call: 'transcript' arguments: (Dictionary new at: 'since' put: ((evaluated at: 'transcript') at: 'next'); yourself)).
-	self assert: (later at: 'pieces') isEmpty.
-	self assert: (((self structured: (self call: 'transcript' arguments: Dictionary new)) at: 'pieces') anySatisfy: [ :each | (each at: 'text') includesSubstring: 'mcp-piece-one' ]).
+	self assert: (later at: 'text') isEmpty.
+	self assert: (((self structured: (self call: 'transcript' arguments: Dictionary new)) at: 'text') includesSubstring: 'mcp-piece-one').
 	self assert: (transport echoed anySatisfy: [ :each | each includesSubstring: 'mcp-piece-one' ])
 ]
 
 { #category : #'tests - transcript' }
 McpEndpointTest >> testTheTranscriptBufferKeepsTheLatestPiecesWithinItsLimit [
 	"McpTranscript: numbered pieces within the limit, the oldest dropped and counted after a cursor."
-	| buffer answer |
+	| buffer var answer |
 	buffer := McpTranscript limit: 10.
 	buffer add: 'abcd'; add: 'efgh'; add: 'ijkl'.
 	answer := buffer since: 0.
 	self assert: 3 equals: buffer cursor.
 	self assert: #(2 3) equals: ((answer at: 'pieces') collect: [ :each | each at: 'number' ]) asArray.
 	self assert: 1 equals: (answer at: 'dropped').
-	self assert: 'efghijkl' equals: (buffer textSince: 0)
+	self assert: 'efghijkl' equals: (buffer textSince: 0).
+	answer := buffer since: 1 limit: 5.
+	self assert: 'efgh' equals: (answer at: 'text').
+	self assert: 2 equals: (answer at: 'next').
+	self assert: (answer at: 'more')
 ]
 
 { #category : #'tests - resources' }
@@ -640,6 +651,8 @@ McpEndpointTest >> testACodeChangeAndItsFilesEntryArePairedUnderASourcesWriter [
 	change := entries detect: [ :each | each kind == #codeChange ].
 	files := entries detect: [ :each | each kind == #filesWritten ].
 	self assert: change filesFollow.
+	self assert: change sequence notNil.
+	self assert: change sequence equals: files sequence.
 	self assert: change epoch equals: files epoch.
 	self assert: (files files anySatisfy: [ :each | each includesSubstring: 'McpEndpointFixture' ]).
 	self assert: (entries indexOf: change) < (entries indexOf: files).
@@ -648,13 +661,13 @@ McpEndpointTest >> testACodeChangeAndItsFilesEntryArePairedUnderASourcesWriter [
 
 { #category : #'tests - journal' }
 McpEndpointTest >> testACodeChangeWithoutItsFilesEntryLeavesItsFilesUnattributed [
-	"The crash between the two entries (the integrator's ruling within D122): a #codeChange announcing files whose #filesWritten entry is missing is unattributed — J.4 keeps and lists the files it wrote rather than restoring them —, a complete pair attributes its files, a change that writes none (files #()) needs no files entry, and a files entry no change announced is unmatched."
+	"The crash between the two entries (the integrator's ruling within D122), paired by the manager's sequence number, not the epoch, which a package change does not advance (two entries here share one): a #codeChange announcing files whose #filesWritten entry is missing is unattributed — J.4 keeps and lists the files it wrote rather than restoring them —, a complete pair attributes its files, a change that writes none (files #()) needs no files entry, and a files entry no change announced is unmatched."
 	| change paired files quiet stray attribution |
-	change := ChangeJournalEntry change: (MethodRemoval className: #McpEndpointFixture side: #instance selector: #a) prior: #absent epoch: 10 workspace: 'w1' filesFollow: true.
-	paired := ChangeJournalEntry change: (MethodRemoval className: #McpEndpointFixture side: #instance selector: #b) prior: #absent epoch: 11 workspace: nil filesFollow: true.
-	files := ChangeJournalEntry filesWritten: #('App/McpEndpointFixture.class.st') epoch: 11 workspace: nil.
-	quiet := ChangeJournalEntry change: (MethodRemoval className: #McpEndpointFixture side: #instance selector: #c) prior: #absent epoch: 12 workspace: nil filesFollow: false.
-	stray := ChangeJournalEntry filesWritten: #('App/Other.class.st') epoch: 99 workspace: nil.
+	change := ChangeJournalEntry change: (MethodRemoval className: #McpEndpointFixture side: #instance selector: #a) prior: #absent sequence: 10 epoch: 7 workspace: 'w1' filesFollow: true.
+	paired := ChangeJournalEntry change: (PackageDefinition name: #McpProbe) prior: #absent sequence: 11 epoch: 7 workspace: nil filesFollow: true.
+	files := ChangeJournalEntry filesWritten: #('App/McpEndpointFixture.class.st') sequence: 11 epoch: 7 workspace: nil.
+	quiet := ChangeJournalEntry change: (MethodRemoval className: #McpEndpointFixture side: #instance selector: #c) prior: #absent sequence: 12 epoch: 8 workspace: nil filesFollow: false.
+	stray := ChangeJournalEntry filesWritten: #('App/Other.class.st') sequence: 99 epoch: 7 workspace: nil.
 	attribution := ChangeJournal attributionIn: { change. paired. files. quiet. stray }.
 	self assert: #(10) equals: (attribution at: 'unattributed').
 	self assert: #('App/McpEndpointFixture.class.st') equals: (attribution at: 'attributed').
@@ -665,21 +678,24 @@ McpEndpointTest >> testACodeChangeWithoutItsFilesEntryLeavesItsFilesUnattributed
 
 { #category : #'tests - journal' }
 McpEndpointTest >> testTheSeamHasNoSecondPath [
-	"One seam (J.9), structurally: the code-modification primitives are sent, outside the test packages, only by the methods that announce their change or that PackageManager's turn runs — Behavior >> addSelector:withMethod: and removeSelector: (System's), and PackageManager's own —, a CodeChange is applied (applyIn:) only by PackageManager >> apply:origin:filesFollow:, and every tool's code change goes through ToolSession >> applyCodeChange:."
+	"One seam (J.9), structurally: the method primitives are sent, outside the test packages, only by the methods that announce their change or that PackageManager's turn runs — Behavior >> addSelector:withMethod: and removeSelector: (System's), and PackageManager's own —, a CodeChange is applied (applyIn:) only by PackageManager >> apply:origin:filesFollow:throughTools:, and outside PackageManager and the tests the only sender of any of the manager's apply requests is ToolSession >> applyCodeChange:, so that no tool's code change bypasses it (a definePackage: sending apply:ifRefused: itself fails here)."
 	| var senders |
 	#(#primAddSelector:withMethod: #primRemoveSelector:) do: [ :selector |
 		senders := (PackageManager sendersOf: selector) reject: [ :each | ((Smalltalk at: (each at: 1)) package ifNil: [ '' ]) asString endsWith: 'Tests' ].
 		self assert: (senders allSatisfy: [ :each | (each at: 1) == #Behavior or: [ (each at: 1) == #PackageManager ] ]) description: selector printString, ' sent by ', senders printString ].
 	senders := PackageManager sendersOf: (#(#applyIn:) at: 1).
-	self assert: #(#(#PackageManager #instance #apply:origin:filesFollow:)) equals: (senders collect: [ :each | each asArray ]) asArray.
-	senders := (PackageManager sendersOf: (#(#apply:origin:filesFollow:ifRefused:) at: 1)) collect: [ :each | each asArray ].
-	self assert: (senders includes: #(#ToolSession #instance #applyCodeChange:)).
-	self assert: (senders allSatisfy: [ :each | (each at: 1) == #ToolSession or: [ (each at: 1) == #PackageManager ] ])
+	self assert: #(#(#PackageManager #instance #apply:origin:filesFollow:throughTools:)) equals: (senders collect: [ :each | each asArray ]) asArray.
+	#(#apply: #apply:ifRefused: #apply:origin:filesFollow:ifRefused: #apply:origin:filesFollow:throughTools:) do: [ :selector |
+		senders := ((PackageManager sendersOf: selector)
+			reject: [ :each | (each at: 1) == #PackageManager or: [ self isTestClass: (Smalltalk at: (each at: 1)) ] ])
+			collect: [ :each | each asArray ].
+		self assert: (senders allSatisfy: [ :each | each = #(#ToolSession #instance #applyCodeChange:) ]) description: selector printString, ' sent by ', senders printString ].
+	self assert: (((PackageManager sendersOf: (#(#apply:origin:filesFollow:ifRefused:) at: 1)) collect: [ :each | each asArray ]) includes: #(#ToolSession #instance #applyCodeChange:))
 ]
 
 { #category : #'tests - protocol' }
 McpEndpointTest >> testServeTakesTheHostsLinesUntilTheEnd [
-	"serve: (WS-MC1b's loop): the messages a host puts on the queue, one String each, answered in order, and anything else the end of the input — a clean stop."
+	"serve: (WS-MC1b's loop): the messages a host puts on the queue, one String each, answered in order, and anything else the end of the input — a clean stop; ping, which 2026-07-28 removed, is a method not found under the modern revision."
 	| inbox |
 	inbox := SharedQueue new: 8.
 	inbox nextPut: (Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: 1; at: 'method' put: 'server/discover'; at: 'params' put: (Dictionary new at: '_meta' put: self meta; yourself); yourself)).
@@ -688,5 +704,112 @@ McpEndpointTest >> testServeTakesTheHostsLinesUntilTheEnd [
 	endpoint serve: inbox reference.
 	self assert: #(1 2) equals: (transport sentObjects collect: [ :each | each at: 'id' ]) asArray.
 	self assert: (((transport responseTo: 1) at: 'result') includesKey: 'supportedVersions').
+	self assert: -32601 equals: (((transport responseTo: 2) at: 'error') at: 'code').
 	self deny: endpoint mintLegacySession = endpoint mintLegacySession
+]
+
+{ #category : #'tests - journal' }
+McpEndpointTest >> testNoChangeRecordIsLostSilently [
+	"The feed of change records (M1 of the review): an evaluation binds a global 1 100 times and installs a method, more records than the feed holds; every record the notifier published meanwhile is either recorded through the journal's seam as an #installed entry or counted by a #gap entry — none is lost silently —, and when a gap was read, the reply says that changes were lost and image_info counts them."
+	| journal handle var before var after entries installed lost var reply var info |
+	journal := SharedQueue new: 4096 producers: #many consumers: #one.
+	self removeFixtureSelector: #mcpGapProbe.
+	handle := self open: 'gap'.
+	ChangeJournal install: journal reference.
+	[ before := SystemChangeNotifier flush.
+	reply := self evaluate: '1 to: 1100 do: [ :i | Smalltalk at: #McpGapProbeGlobal put: i ]. McpEndpointFixture addSelector: #mcpGapProbe withMethod: (Compiler compile: ''mcpGapProbe ^ 1'' in: McpEndpointFixture classified: nil). 0' in: handle.
+	after := SystemChangeNotifier flush.
+	info := self structured: (self call: 'image_info' arguments: Dictionary new) ]
+		ensure: [
+			ChangeJournal uninstall.
+			(Smalltalk includesKey: #McpGapProbeGlobal) ifTrue: [ Smalltalk removeKey: #McpGapProbeGlobal ].
+			self removeFixtureSelector: #mcpGapProbe ].
+	entries := OrderedCollection new.
+	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
+	installed := (entries select: [ :each | each kind == #installed ]) size.
+	lost := (entries select: [ :each | each kind == #gap ]) inject: 0 into: [ :sum :each | sum + each lost ].
+	self assert: after - before equals: installed + lost.
+	lost > 0 ifTrue: [
+		self assert: (((self structured: reply) at: 'notWritten') anySatisfy: [ :each | (each at: 'kind') = 'lost' ]).
+		self assert: ((self text: reply) includesSubstring: 're-read').
+		self assert: lost equals: (info at: 'changesLost') ]
+]
+
+{ #category : #'tests - journal' }
+McpEndpointTest >> testAFullFeedLeavesAGapEntryAndTheReplySaysSo [
+	"A feed of 16 records and an evaluation that binds a global 100 times: the records the feed missed are a #gap entry through the journal's one seam, in their place, every record accounted for; the reply's notWritten and the workspace's next report say that changes were lost and that the client should re-read."
+	| journal handle other var before var after entries gaps var reply var report |
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) changeQueueCapacity: 16; start; yourself.
+	journal := SharedQueue new: 1024 producers: #many consumers: #one.
+	handle := self open: 'full'.
+	other := self open: 'watcher'.
+	ChangeJournal install: journal reference.
+	[ before := SystemChangeNotifier flush.
+	reply := self evaluate: '1 to: 100 do: [ :i | Smalltalk at: #McpGapProbeGlobal put: i ]. 0' in: handle.
+	after := SystemChangeNotifier flush.
+	report := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: other; yourself) ]
+		ensure: [
+			ChangeJournal uninstall.
+			(Smalltalk includesKey: #McpGapProbeGlobal) ifTrue: [ Smalltalk removeKey: #McpGapProbeGlobal ] ].
+	entries := OrderedCollection new.
+	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
+	gaps := entries select: [ :each | each kind == #gap ].
+	self assert: gaps notEmpty.
+	self assert: after - before equals: (entries select: [ :each | each kind == #installed ]) size + (gaps inject: 0 into: [ :sum :each | sum + each lost ]).
+	self assert: (((self structured: reply) at: 'notWritten') anySatisfy: [ :each | (each at: 'kind') = 'lost' ]).
+	self assert: (((self structured: report) at: 'changesElsewhere') anySatisfy: [ :each | (each at: 'kind') = 'lost' ]).
+	self assert: ((self text: report) includesSubstring: 're-read')
+]
+
+{ #category : #'tests - code' }
+McpEndpointTest >> testAnEvaluationsOwnApplyIsNotWritten [
+	"F.3 (m1 of the review): a method an evaluation installs by its own PackageManager apply: — no tool's request, so no file is written — is listed as not written, made by evaluation in its workspace; and such an apply of a method already listed does not take it off the list."
+	| handle var first var second var info |
+	handle := self open: 'applier'.
+	self removeFixtureSelector: #mcpOwnApply.
+	[ first := self evaluate: 'PackageManager apply: (MethodSave className: #McpEndpointFixture side: #instance source: ''mcpOwnApply ^ 1'' category: nil epoch: nil). 0' in: handle.
+	second := self evaluate: 'PackageManager apply: (MethodSave className: #McpEndpointFixture side: #instance source: ''mcpOwnApply ^ 2'' category: nil epoch: nil). 0' in: handle.
+	info := self structured: (self call: 'image_info' arguments: Dictionary new) ]
+		ensure: [ self removeFixtureSelector: #mcpOwnApply ].
+	self assert: (((self structured: first) at: 'notWritten') anySatisfy: [ :each |
+		(each at: 'selector') = 'mcpOwnApply' and: [ (each at: 'byEvaluation') and: [ (each at: 'workspace') = handle ] ] ]).
+	self assert: (((self structured: second) at: 'notWritten') anySatisfy: [ :each | (each at: 'selector') = 'mcpOwnApply' ]).
+	self assert: ((info at: 'changesNotWritten') anySatisfy: [ :each | (each at: 'selector') = 'mcpOwnApply' ])
+]
+
+{ #category : #'tests - workspaces' }
+McpEndpointTest >> testAReplyKeepsItsBound [
+	"E.6 (m6 of the review): an evaluation that writes 15 000 characters to the Transcript and answers a print string of over 10 000 is answered within Claude Code's 50 000 characters — the print string cut, the transcript's latest 4 000 characters carried once, the cut counted —, and the transcript tool answers pages of at most 10 000 characters."
+	| handle response written page |
+	handle := self open: 'bound'.
+	self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: '1 to: 150 do: [ :i | Transcript show: ''0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789'' ]. (1 to: 2500) asArray'; yourself) id: 906.
+	response := self awaitResponse: 906.
+	written := (self structured: (response at: 'result')) at: 'transcript'.
+	self assert: (Json render: response) size < 50000.
+	self assert: (written at: 'text') size <= McpEndpoint transcriptReplyLimit.
+	self assert: (written at: 'cut') > 0.
+	page := self structured: (self call: 'transcript' arguments: Dictionary new).
+	self assert: (page at: 'text') size <= McpEndpoint transcriptPageLimit.
+	self assert: (page at: 'more')
+]
+
+{ #category : #'tests - cancellation' }
+McpEndpointTest >> testAnInspectionThatNeverAnswersIsCancelledAtItsLimit [
+	"inspect's deadline (m4 of the review): an object whose printOn: waits at a checkpoint is inspected; past the default limit the inspection is cancelled through the session's own request as an evaluation is, the reply a tool error naming the limit, and the workspace goes on."
+	| handle object reply |
+	endpoint millisPerSecond: 20.
+	handle := self open: 'inspector'.
+	object := (self structured: (self evaluate: 'McpEndpointFixture new' in: handle)) at: 'object'.
+	McpEndpointFixture hold.
+	[ self runSchedule: (self holding: #mcpInspectHeld until: #mcpInspectReleased) during: [
+		self callAsync: 'inspect' arguments: (Dictionary new at: 'workspace' put: handle; at: 'handle' put: object; yourself) id: 907.
+		self serveSleepingUntil: [ (transport responseTo: 907) notNil ].
+		McpEndpointFixture releaseHold.
+		Checkpoint reach: #mcpInspectReleased ] ]
+		ensure: [ McpEndpointFixture releaseHold ].
+	reply := (transport responseTo: 907) at: 'result'.
+	self assert: true equals: (reply at: 'isError').
+	self assert: 'timeout' equals: (((self structured: reply) at: 'error') at: 'tag').
+	self assert: '7' equals: ((self structured: (self evaluate: '3 + 4' in: handle)) at: 'printString')
 ]

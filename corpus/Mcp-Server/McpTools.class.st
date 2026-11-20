@@ -61,7 +61,7 @@ McpTools class >> rows [
 			{ workspace. #('handles' #integers 'The handles to release.') }.
 			#('workspace' 'handles') }.
 		{ 'transcript'. 'Read the transcript'. #endpoint. #(#readOnly #idempotent). #read. #transcript:.
-			'The image''s Transcript output after a cursor, from any process, and the next cursor.'.
+			'A page of the image''s Transcript output after a cursor, from any process: at most 10 000 characters, the next cursor and whether more follows.'.
 			#(#('since' #integer 'Optional: the cursor a previous call answered; 0 or absent for all that is kept.')). #() }.
 		{ 'list_packages'. 'List packages'. #session. #(#readOnly #idempotent). #read. #listPackages:.
 			'The packages of the image with their class counts, each the application''s or the kernel''s.'.
