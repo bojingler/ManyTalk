@@ -545,7 +545,11 @@ fn below_the_ceiling_the_heap_makes_no_give_back_call() {
             st.last_charge_words > 0 && st.peak_charge_words as usize <= 1 << 24,
             "{compaction:?}: the charge read and within the ceiling: {st:?}"
         );
-        assert_eq!(heap.shared.rule.copy_cap(), usize::MAX, "{compaction:?}: no cap");
+        assert_eq!(
+            heap.shared.rule.copy_cap(),
+            usize::MAX,
+            "{compaction:?}: no cap"
+        );
     }
 }
 
@@ -560,7 +564,11 @@ fn m6_second_copy(limit: Option<usize>) -> (usize, usize) {
     let (mut heap, class, mut roots) = m6_heap(Compaction::Never);
     limit_commits_here(None);
     m6_round(&mut heap, class, &mut roots);
-    assert_eq!(heap.shared.rule.copy_cap(), usize::MAX, "the first copy within the ceiling");
+    assert_eq!(
+        heap.shared.rule.copy_cap(),
+        usize::MAX,
+        "the first copy within the ceiling"
+    );
     m6_round(&mut heap, class, &mut roots);
     let cap = heap.shared.rule.copy_cap();
     let top = heap.shared.active_space().top();
@@ -579,7 +587,10 @@ fn m6_second_copy(limit: Option<usize>) -> (usize, usize) {
 fn a_copys_commit_ahead_stays_within_the_room() {
     let (cap, top) = m6_second_copy(None);
     assert!(cap < M6_CEILING, "the commit ahead capped: {cap}");
-    assert!(top > cap, "carved past the room, committed on demand: {top} > {cap}");
+    assert!(
+        top > cap,
+        "carved past the room, committed on demand: {top} > {cap}"
+    );
 }
 
 /// The probe of [`a_refused_commit_past_the_room_ends_the_process_inside_the_copy`].

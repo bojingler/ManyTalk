@@ -643,6 +643,13 @@ The floor stays twice the live words, the ceiling's bound winning where they con
   1.02 SIZE, instead of about twice SIZE, at the same collection points (B = SIZE − L either way).
   The reservation stays twice SIZE: address space, which a save's copy may use.
 
+*Amended 2026-11-20 (the administrator's decisions D124 and D125; slice WS-RC4):* on Windows'
+reservation arm `--heap-limit C` bounds the heap's commit charge too, as E.8's unit always said
+("committed memory on Windows"): C.6. `--heap-fixed` has no ceiling and is unchanged; its commit
+may reach both reservations, twice SIZE each, as before. Under `--zeroed-semispaces` each
+semispace is half the ceiling, the threshold's bound half of it under every setting (C.4's
+amendment, C.6).
+
 **C.4 The reservations, per platform.**
 
 - *macOS and Linux*: the side tables are one zeroed allocation of the reservation's share (2.2 % of
@@ -677,7 +684,15 @@ The floor stays twice the live words, the ceiling's bound winning where they con
   committed from the heap's creation (the review's m9). Its side tables are a zeroed allocation
   too, committed whole at the first compaction. *As built (slice WS-RC3):* over the reservation's
   share, about 45 MiB at its 2 GiB, freed where the other platforms' tables are given back (no
-  page of an allocation can be decommitted) and made again at the next compaction.
+  page of an allocation can be decommitted) and made again at the next compaction. *Amended
+  2026-11-20 (the administrator's decision D125, "Halve its semispaces"; slice WS-RC4):* each
+  semispace is half the ceiling (`manytalk`'s session sets `max_words` to C/2 under the switch),
+  so that both, committed whole from the heap's creation, are the ceiling's commit — 2 GiB at most,
+  where it was 4.3 GiB at any ceiling —; C′ is capped by the reservation
+  (`HeapConfig::compacting_bound_words`), so the threshold's bound is C/2 under every setting and
+  the live set the switch holds lies below half the ceiling (about 1 GiB at its 2 GiB, where the
+  threshold reached about 1.96 GiB). The side tables are made over the semispace's share, about
+  22.5 MiB at 2 GiB, committed whole at the first compaction beside the ceiling's commit (C.6).
 - *Two zones*: ADR-033 A.8's reservations; the side tables cover the old zone's semispaces.
 
 **C.5 Pages given back, and touched** (ADR-032 E.3 and F item 3's work between rounds).
@@ -734,6 +749,88 @@ when, now that its bound is C′ from the start.*
   its threshold lies past the copying bound, so a heap within it keeps ADR-032's touch ahead and
   pays no first touch at each copy. WS-RC2d's notes answer whether `budget` held memory C.5 would
   give back (WS-P10.1's 244 MiB at three times S's peak): it did not.
+
+**C.6 The commit charge on Windows' reservation arm** (the administrator's decisions D124 and
+D125; slice WS-RC4). The administrator, 2026-11-20, asked what `--heap-limit` should mean on
+Windows, chose "Cap the charge at the ceiling (Recommended)": "give back unused committed memory
+only when the charge passes the ceiling, so normal pauses pay nothing extra" (D124); and on the
+design's two questions "Halve its semispaces" for `--zeroed-semispaces` and "Cap it
+(Recommended)" for the copy's commit ahead (D125).
+
+- *The finding* (WS-P10.2 Part C; its notes below). Windows charges every committed page, touched
+  or not, and a copy commits its to-space ahead up to `gc_par`'s `copy_bound`: the from-space's
+  carved words, a lane chunk's tail a thread and a copy chunk's a label — 512 KiB a label at a 1
+  GiB ceiling. With a thousand attempts open (m6) each copy carved its labels' chunks, about half
+  the ceiling, and committed its to-space to the whole reservation; nothing gave it back, since
+  the touched marks, by which the give-backs go, never counted it, nor the carve's 16 MiB step: the
+  peak commit read 2.1 GiB at 1G under `never`, about 200 MiB touched.
+- *The charge* is the heap's, E.8's unit with C.1's tables: both semispaces' committed words and
+  the side tables', read from the reservations' committed prefixes — five acquire loads, no system
+  call (`Space::committed_words`, `SideTables::committed_words`). The process's other commit (the
+  class table's 40 MiB, the collector's allocated tables, the binary) stays outside it, as touched
+  pages outside the heap do on macOS and Linux.
+- *At a copy's commit ahead*, where the peak is reached — the to-space committed for the copy while
+  the from-space holds its carved words (`SharedHeap::fit_copy_commit`, at a collection's start
+  inside the pause, before anything moves, for `copy_fits` under `auto` and for every copy): where
+  the from-space's commit, the to-space's commit or the copy's bound, whichever is more, and the
+  side tables' pass the ceiling, the excess is given back — the to-space above the copy's bound,
+  then the from-space above its bump pointer, which the copy does not read —, and the commit ahead
+  stops at the room left (`charge::copy_cuts`; `RuleCell::copy_cap`). The copy's carves commit
+  past it on demand (D125). Where B.2's counts pass, the room holds the bound but for a few pages,
+  so B.2's answers are unchanged.
+- *At the rule step* (`fit_charge`, the last of the pages `rule_after` plans): the *planned* charge
+  — the idle semispace's commit or its planned touch ahead, the active one's commit or its need
+  (the threshold's index, and the round's request with a mutator chunk and the commit step its
+  carve may take within the allocation's limit), the side tables' commit or, while the heap
+  compacts, their share of the index; none where the pause gives them back — is brought within the
+  ceiling by giving back the excess alone, from the top of each range down, at whole pages, rung by
+  rung, the idle semispace first in each (`charge::cuts`): (1) commit no mark counts, never touched,
+  above the marks and the need; (2) touched pages nothing uses before the next collection, above
+  the threshold's index and the next copy's tails (E.3's target, brought into the pause); (3) the
+  idle semispace down to its bump pointer, its planned touch clipped, then the active one down to
+  its need. Never below a bump pointer (E.3, A.9), never the side tables in use (C′ budgets them).
+  Each give-back is `give_back_now`'s argument, by the committed prefix rather than the touched
+  mark; each counts in the pause's note (`gc-log`'s `given_back_words`) and in `GcStats`'
+  `charge_give_backs` and `charge_given_back_words`.
+- *Between pauses* nothing passes what the rule step counted: a carve's commit step stops at the
+  carve's limit (`Reservation::carve`; ADR-024 B.6 as amended), the mutators' the threshold's index,
+  and the touch ahead is planned within the rung's floors.
+- *Below the ceiling* no give-back is made and the cap is none: D124's "normal pauses pay nothing
+  extra", five loads at each check.
+- *The bound.* Outside a copy the charge never passes the ceiling where the heap's own need fits
+  under it: the active semispace up to its threshold's index and the round's request, the idle
+  one's planned touch ahead, the side tables' share. Where that need alone passes it — `never`
+  with a copy's label tails above C/2, C.4's copy past the ceiling with its tables refused —, the
+  charge is that need, the idle semispace given back whole: the touched unit's own excess, which
+  E.8's "about twice the threshold" and C.4 admit. Inside a copy the charge passes the ceiling by
+  at most what the copy carves past the room: the live words it copies (its tails are bounded by
+  the reservation less the from-space's carved words, K15's budget), a copy chunk and one 16 MiB
+  step; the pause that passed it returns within it. A save's copy under a compacting heap passes
+  it so (C.3). So the promise is "never outside a copy; inside one by at most its live words and a
+  step; within it again by that pause's end".
+- *The refusal inside a copy* (D125; ADR-024 B.6 as amended). The commit ahead stops at the room,
+  so a copy that carves past it — `never` near its bound with many open labels, a save's copy under
+  a compacting heap — commits on demand, and **a commit the system refuses there ends the process
+  inside the copy**, the objects half moved, with the out-of-memory report the commit ahead gives
+  before anything moves (`Space::carve_for_copy`'s `handle_alloc_error`). The system's refusal
+  means its commit limit: a copy refused there was past the ceiling's room, and would have been
+  refused the larger commit ahead before.
+- *The settings.* `never` is where the excess forms (m6), and where it bites. `auto` copies where
+  B.2's counts pass, compacts where not: its decisions are unchanged, its charge checked as above.
+  `always` gives its idle semispace back in every pause (C.5) and passes the ceiling only by the
+  carve's step or a save's copy. `--heap-fixed` has no ceiling: nothing changes. The default
+  ceiling is a ceiling: D124 holds there too.
+- *`--zeroed-semispaces`* (D125, "Halve its semispaces"): its semispaces are allocations committed
+  whole, which no give-back lowers, so neither check runs; each semispace is half the ceiling
+  instead (C.4's amendment), its commit the ceiling's from the start and, once a compaction has
+  made them, its side tables' allocation beside it, about 1.1 % of the ceiling.
+- *macOS and Linux* charge touched pages, and the marks bound the heap already (B.2, E.8): nothing
+  changes there. Every item is the arm's (`cfg(all(windows, not(feature = "zeroed-semispaces")))`)
+  but the ladder's arithmetic (`mt_heap::charge`), tested on every platform, and `GcStats`' four
+  counts, 0 off the arm.
+- *The cost* past the ceiling is the excess's decommit, inside the pause: Windows' 48 to 68 µs per
+  touched MiB (WS-P10.2 Part C's switch), the never-touched pages of rung 1 to be read; and the
+  first touch of rung 3's pages where they are used again.
 
 ### D. Two zones (ADR-033 E.3)
 
@@ -969,7 +1066,10 @@ round's first release (WS-Z0).
   switch's give-back, the side tables' pages) by WS-RC2; E.3 (D113's give-back while compacting)
   by WS-RC2b.
 - **ADR-024** B.6 and **ADR-027** B.2: the side tables' reservation on the arm, the bound under the
-  switch (WS-RC3).
+  switch (WS-RC3); the commit charge within the ceiling, the commit ahead capped at the room, a
+  refusal past it inside the copy, the carve's step within its limit, and the switch's semispaces
+  half the ceiling (WS-RC4; D124, D125). **ADR-032** E.8: its unit's "committed memory on Windows"
+  held (WS-RC4).
 - **ADR-019** and **ADR-020**: a note that labelled objects slide within their chunks (A.7;
   WS-RC1).
 - `corpus/PRIMITIVES.md` and `RuntimeDiagnostics`' class comment (`collectGarbageCompacting`,

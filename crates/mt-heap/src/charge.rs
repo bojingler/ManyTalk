@@ -197,7 +197,9 @@ pub(crate) fn copy_cuts(spaces: CopySpaces, side: usize, ceiling: usize) -> Copy
         bound,
     } = spaces;
     let charge = |from: usize, to: usize| from.saturating_add(to.max(bound)).saturating_add(side);
-    let seen = from_committed.saturating_add(to_committed).saturating_add(side);
+    let seen = from_committed
+        .saturating_add(to_committed)
+        .saturating_add(side);
     let mut cuts = CopyCuts {
         seen,
         ..CopyCuts::default()
@@ -312,7 +314,11 @@ mod tests {
         let cut = cuts([idle, active], 30 * P, 600 * P);
         assert_eq!(cut.from, [Some(0), Some(650 * P)]);
         assert_eq!(cut.idle_touch, Some(0));
-        assert_eq!(cut.planned, 680 * P, "the active semispace's floor and the side tables");
+        assert_eq!(
+            cut.planned,
+            680 * P,
+            "the active semispace's floor and the side tables"
+        );
     }
 
     /// Cuts at whole pages: a decommit keeps the page that holds its first word, so a cut lies at
@@ -348,7 +354,11 @@ mod tests {
         // goes first (the to-space holds nothing above the bound), then the cap.
         let past = copy_cuts(spaces, 10 * P, 600 * P);
         assert_eq!(past.from, [None, Some(250 * P)]);
-        assert_eq!(past.cap, 340 * P, "the room the from-space and the tables leave");
+        assert_eq!(
+            past.cap,
+            340 * P,
+            "the room the from-space and the tables leave"
+        );
         // A to-space committed past the bound gives that back first.
         let spaces = CopySpaces {
             to_committed: 500 * P,

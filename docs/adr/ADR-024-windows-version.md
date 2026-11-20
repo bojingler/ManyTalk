@@ -450,6 +450,23 @@ where the heap gives them back; under `--zeroed-semispaces` zeroed allocations c
 B.2's test of the method counts the copy's commit ahead: a collection whose to-space the system
 refuses to commit compacts instead of reporting the process out of memory; under `never`, a fixed
 heap, a save and a load the refusal stays that report (ADR-034 A.9's amendment).
+*Amended 2026-11-20 (ADR-034 C.6; the administrator's decisions D124 and D125; slice WS-RC4):* the
+heap's ceiling bounds its commit charge, both semispaces' committed pages and the side tables'.
+**A copy commits ahead only within the room the ceiling leaves** (D125, "Cap it"): where its
+commit ahead would pass the ceiling, the to-space above the copy's bound and the from-space above
+its bump pointer give back the excess first, and the to-space is committed up to the room alone;
+the copy's carves commit past it on demand. So **this item's "a refusal there is reported before
+any object moves" holds for the commit ahead within the room, and no longer for a copy that
+carves past it**: there a commit the system refuses ends the process inside the copy, the
+objects half moved, with the same out-of-memory report (`Space::carve_for_copy`'s
+`handle_alloc_error`, where the copy's `.expect` stood) — a copy under `never` near its bound
+with many open attempt labels, or an image's save under a compacting heap, at the system's commit
+limit. A pause whose charge, with what the heap commits before its next collection, passes the
+ceiling gives back the excess alone inside the pause (`VirtualFree` with `MEM_DECOMMIT`, above a
+bump pointer only); a pause within it gives nothing back. A carve's 16 MiB step stops at the
+carve's limit (`Reservation::carve`), so a mutator's never commits past the threshold. Under
+`--zeroed-semispaces` each semispace is half the ceiling, its commit the ceiling's (ADR-027 B.2
+as amended). A fixed heap has no ceiling and is unchanged.
 
 **B.7 Line endings** (item 16). A new `.gitattributes`, `* text=auto eol=lf`: every text file is
 checked out with LF on every platform, whatever `core.autocrlf` says. A CRLF checkout breaks more

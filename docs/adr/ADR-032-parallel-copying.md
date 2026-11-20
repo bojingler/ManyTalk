@@ -897,6 +897,8 @@ alone, with no time at all (question 8).
   which by E.9's form (the reservation equals the ceiling) allows a ceiling of 2 GiB, a threshold
   of at most 1 GiB; a `--heap-limit` above 2G with it is a usage error. The option still commits
   its 4 GiB at the heap's creation, whatever the ceiling: ADR-027 B.2's price, unchanged.
+  *Amended 2026-11-20 (ADR-034 C.6; the administrator's decision D125; slice WS-RC4):* each
+  semispace is half the ceiling under the option, so that it commits the ceiling, 2 GiB at most.
 
 *Amended 2026-11-18 (ADR-034 B.1, B.2, C.1, C.3; slice WS-RC2):* the ceiling keeps its unit and
 counts the compaction's side tables' touched pages in it. Under `--gc-compact never` the bound stays
@@ -919,6 +921,12 @@ of memory, `ResourceExhausted` under a lease, though it fitted: a bug, fixed und
 ceiling compacts at E.2's floor of twice its words where it copied with a squeezed budget, and a
 ceiling below about four times the image loads already switched (its threshold past the copying
 bound).
+*Amended 2026-11-20 (ADR-034 C.6; the administrator's decisions D124 and D125; slice WS-RC4):* on
+Windows' reservation arm the unit's "committed memory" is held, not the touched pages alone: the
+copy's commit ahead, a copy chunk for every attempt label, and the carves' 16 MiB steps had
+committed pages the marks never counted, twice the ceiling under `never` with a thousand
+attempts open. A pause whose charge passes the ceiling gives the excess back, and a copy commits
+ahead within the room left (ADR-034 C.6, ADR-024 B.6 as amended).
 
 **E.9 The address space** (a load-bearing layout constant; the amendments below).
 

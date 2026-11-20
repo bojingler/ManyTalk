@@ -1456,9 +1456,11 @@ impl SharedHeap {
                 }
             }
         }
-        let after =
-            self.spaces[0].committed_words() + self.spaces[1].committed_words() + side_now;
-        debug_assert!(after <= cuts.planned, "the cuts' charge is the planned one's at most");
+        let after = self.spaces[0].committed_words() + self.spaces[1].committed_words() + side_now;
+        debug_assert!(
+            after <= cuts.planned,
+            "the cuts' charge is the planned one's at most"
+        );
         Some((peak, after))
     }
 
@@ -1969,13 +1971,8 @@ impl SharedHeap {
         let (charge, charge_cuts) = {
             let limit = bound.saturating_add(tails).min(max);
             let tables = (!drop_side).then_some(compacting_mode);
-            let charge = self.fit_charge(
-                &mut state,
-                &r,
-                [idle, active],
-                [index, keep, limit],
-                tables,
-            );
+            let charge =
+                self.fit_charge(&mut state, &r, [idle, active], [index, keep, limit], tables);
             (charge, std::mem::take(&mut state.charge_cuts))
         };
         #[cfg(any(not(windows), feature = "zeroed-semispaces"))]

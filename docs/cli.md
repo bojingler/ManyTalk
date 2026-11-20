@@ -196,12 +196,12 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--speculation-window N` | integer | 16 | — | all four | test | How many positions past a closed-child family's frontier may run ahead inside a transaction as candidates; 0 runs every member after its predecessors | [ADR-020 J.2](adr/ADR-020-m6-closed-child-transactions-runtime-interfaces.md) |
 | `--level0`, `--level0=restricted` | — | off | — | all four | use, an experiment | Restricted Level 0 (stage 7): a send of a pure method may run as a speculative attempt on a helper worker | [ADR-022 A.1](adr/ADR-022-m8-restricted-level0-runtime-interfaces.md) |
 | `--level0=broad` | — | off | — | all four | use, an experiment | Broader Level 0 (stage 8): restricted Level 0 whose continuation runs on past stores as segments | [ADR-028 A.2](adr/ADR-028-m9-broader-level0.md) |
-| `--heap-limit SIZE` | a size below `4096G` | a quarter of physical memory | — | all four | use | The heap's ceiling, its memory over both semispaces | [ADR-032 E.8, E.9](adr/ADR-032-parallel-copying.md); D92 |
+| `--heap-limit SIZE` | a size below `4096G` | a quarter of physical memory | — | all four | use | The heap's ceiling, its memory over both semispaces; on Windows its commit charge too | [ADR-032 E.8, E.9](adr/ADR-032-parallel-copying.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D92, D124, D125 |
 | `--heap-fixed SIZE` | a size below `2048G` | — | — | all four | measure, test | The heap held at SIZE instead; not with `--heap-limit` | ADR-032 E.8; [ADR-031 J.2](adr/ADR-031-collector-evidence.md) |
 | `--gc-threads N` | 1 to 4 096 (0 in the build `copier-oracle`) | the count-up | `MANYTALK_GC_THREADS` | all four | use | The threads each collection copies with; skips the count-up; changeable while the session runs ([at run time](#the-copy-threads)) | ADR-032 B, D.4, D.6; D107, D109 |
 | `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
 | `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
-| `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, committed at once, and the compaction's side tables, committed whole at its first | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md); D62, D69 |
+| `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once, and the compaction's side tables, committed whole at its first | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125 |
 
 ### Executors, seeds and the clock
 
@@ -264,6 +264,21 @@ to 2 GiB, and the lowering said once on standard error. At the bound, a request 
 fit after a collection is what heap exhaustion is without it: `ResourceExhausted` under an
 allocation lease, in plain code the existing fatal error, exit status 1.
 
+**On Windows the ceiling bounds the commit charge too** ([ADR-034
+C.6](adr/ADR-034-sliding-compaction.md); the administrator's decisions D124 and D125; slice
+WS-RC4). Windows charges the commit limit for every page the heap commits, touched or not, and a
+copy commits its to-space ahead of what it carves — a copy chunk for every open attempt label —,
+so before the slice a heap under `--gc-compact never` with a thousand attempts open was charged
+twice its 1 GiB ceiling. Now the heap's charge, both semispaces' committed pages and the side
+tables', is held within the ceiling: a pause whose charge, with what the heap commits before its
+next collection, passes the ceiling gives back the excess alone, the pages never touched first,
+and a copy commits ahead only within the room the ceiling leaves, committing past it on demand;
+a pause within the ceiling gives nothing back. A copy may pass the ceiling by the words it
+copies and one 16 MiB commit step, the pause returning within it. Where the system refuses a
+commit past that room, the process's out-of-memory report comes inside the copy, not before it
+(ADR-024 B.6 as amended). Nothing changes on macOS and Linux, which charge touched pages, nor
+under `--heap-fixed`, which has no ceiling.
+
 **`--heap-fixed SIZE`** (E.8; ADR-031 J.2's hold of slice WS-K15, spelt `--heap-limit` until
 slice WS-R1P.3) holds the heap at SIZE instead, below `2048G` (`HeapConfig::fixed_words`): the rule
 inert, the logical threshold SIZE from the start, counted from the last copy's top, out of memory
@@ -274,12 +289,19 @@ usage error, and so is a SIZE below the image (named in a semispace's words).
 
 **`--zeroed-semispaces`** ([ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), the administrator's
 decision D62; the Windows build's grammar and help alone, D69 question 3 (a)) takes both
-semispaces as zeroed allocations committed at once — about 4 GiB of commit per process from its
-start — where by default the heap commits its reservation as it fills (ADR-024 B.6). Its
-reservation stays 2 GiB a semispace, so a `--heap-limit` above `2G` or a `--heap-fixed` above `1G`
-beside it is a usage error (ADR-032 E.8, the review's N3; WS-R1P.3's review, m3). The compaction's
-side tables are zeroed allocations under it too, about 45 MiB at its 2 GiB ceiling, committed
-whole at the first compaction and freed when given back (ADR-034 C.4; slice WS-RC3).
+semispaces as zeroed allocations committed at once — the ceiling's commit per process from its
+start, at most 2 GiB — where by default the heap commits its reservation as it fills (ADR-024
+B.6). Its ceiling is at most 2 GiB, so a `--heap-limit` above `2G` or a `--heap-fixed` above `1G`
+beside it is a usage error (ADR-032 E.8, the review's N3; WS-R1P.3's review, m3). **Each
+semispace is half the ceiling** (ADR-034 C.6; the administrator's decision D125, "Halve its
+semispaces"; slice WS-RC4), so that its commit stays within the ceiling, where before it committed
+twice 2 GiB at any ceiling: the threshold's bound is half the ceiling under every
+`--gc-compact` setting, without the compaction's 0.98 of it, so **the live set it holds is below
+half the ceiling** — about 1 GiB at its 2 GiB, where a compacting heap held up to about 1.96 GiB
+under it before —, a compaction holding a live set past a quarter of the ceiling in place that the
+copy's floor of twice it would not. The compaction's side tables are zeroed allocations under it
+too, about 22.5 MiB at its 2 GiB ceiling, committed whole at the first compaction and freed when
+given back (ADR-034 C.4; slice WS-RC3).
 
 ### The copy threads
 

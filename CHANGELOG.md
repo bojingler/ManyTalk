@@ -134,6 +134,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   for the workers" (ADR-028 M row 3b; slice WS-N5), in which Windows placed the default 63 over
   both groups itself and no spread was faster. The measuring build `worker-groups` gives each worker
   but the first its whole group by the rule `MANYTALK_WORKER_GROUPS` names, for later readings.
+- On Windows the heap's ceiling bounds its commit charge too (ADR-034 C.6, ADR-024 B.6; the
+  administrator's decisions D124 and D125; slice WS-RC4). Windows charges every page the heap
+  commits, touched or not, and a copy commits its to-space ahead for a copy chunk per open attempt
+  label: under `--gc-compact never` at `--heap-limit 1G` with a thousand attempts open a process
+  was charged 2.1 GiB, about 200 MiB touched. Now a pause whose charge, with what the heap commits
+  before its next collection, passes the ceiling gives back the excess alone, the pages never
+  touched first; a copy commits ahead only within the room the ceiling leaves, committing past it
+  on demand, so that it passes the ceiling by at most the words it copies and a 16 MiB step, and a
+  system's refusal there ends the process inside the copy instead of before it; a carve's commit
+  step stops at its limit. A pause within the ceiling gives nothing back. Under
+  `--zeroed-semispaces` each semispace is half the ceiling, so its commit is the ceiling's (2 GiB
+  at most, where it was 4.3 GiB) and the live set it holds stays below half the ceiling. Nothing
+  changes on macOS and Linux, nor under `--heap-fixed`.
 
 ### Fixed
 

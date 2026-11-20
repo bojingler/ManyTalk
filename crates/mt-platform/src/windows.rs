@@ -1321,9 +1321,17 @@ mod tests {
         let step = MIB / 8;
         let reservation = Reservation::new(16 * MIB).unwrap();
         assert_eq!(reservation.carve(100, 1000, step), Some(0));
-        assert_eq!(reservation.committed(), 1000 * 8, "the step stops at the limit");
+        assert_eq!(
+            reservation.committed(),
+            1000 * 8,
+            "the step stops at the limit"
+        );
         assert_eq!(reservation.carve(900, 1000, step), Some(100));
-        assert_eq!(reservation.committed(), 1000 * 8, "inside the prefix: no commit");
+        assert_eq!(
+            reservation.committed(),
+            1000 * 8,
+            "inside the prefix: no commit"
+        );
         assert_eq!(reservation.carve(1, 1000, step), None, "past the limit");
         assert_eq!(reservation.carve(1, 2 * step, step), Some(1000));
         assert_eq!(
