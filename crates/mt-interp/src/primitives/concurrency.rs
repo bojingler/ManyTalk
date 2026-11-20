@@ -408,6 +408,22 @@ pub fn schedule_uninstall(
     }
 }
 
+/// `ScheduleScript class >> installedSerial` (slice WS-MC2; ADR-035 E.3): the installed script's
+/// serial number, a SmallInteger counting installs from 1, or `nil` without a script — which
+/// script is installed, by identity, so that `TestRunner`'s hygiene uninstalls only one a test
+/// installed and never one installed before it began.
+pub fn schedule_installed(
+    interp: &mut Interpreter,
+    _: &mut Heap,
+    _: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    match interp.sched.installed_serial() {
+        Some(serial) => ret(small(i64::try_from(serial).unwrap_or(i64::MAX))),
+        None => ret(interp.nil),
+    }
+}
+
 /// `ScheduleScript class >> status`: `{ isComplete. remaining. trace }`, the two Arrays
 /// holding Symbols.
 pub fn schedule_status(
@@ -881,6 +897,18 @@ pub fn collect_garbage_compacting(
 }
 
 // --- fault injection (G) ---
+
+/// `RuntimeFaultInjection class >> clearScope` (slice WS-MC2; ADR-035 E.3): removes the governor
+/// `faultInject` installed and the interpreter's record of it — what `manytalk test` does between
+/// tests ([`Interpreter::clear_fault_scope`]) —, so that a test whose spawned process left a
+/// `failAt:...during:` block open does not refuse the next test's injection; answers whether a
+/// governor was installed (`false` without the `fault-injection` feature). `TestRunner`'s hygiene
+/// sends it after each test of a run in the image.
+pub fn fault_clear(interp: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
+    let installed = mt_ledger::has_governor();
+    interp.clear_fault_scope();
+    ret(interp.boolean(installed))
+}
 
 /// `RuntimeFaultInjection class >> failAt: point class: class operation: op nth: n during:
 /// aBlock`: installs a `CountingGovernor` runtime-wide for the block's dynamic extent under a

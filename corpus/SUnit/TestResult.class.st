@@ -7,7 +7,9 @@ TestSkipped, TestFailure and Error; recordOutcome:for: takes the Outcome of a ca
 own Task (TestRunner isolated, ADR-011 H.4) — a succeeded outcome passes, a failed one is a skip
 when its safe FailureDescription carries the tag #TestSkipped, a failure when it carries
 #TestFailure and an error otherwise (the text is the description's messageText), a cancelled one
-is an error. A skip is neither a pass nor a failure: hasPassed ignores skips, runCount counts them."
+is an error; recordError:for: records an error with its message, a test TestRunner ended at its
+time limit among them. A skip is neither a pass nor a failure: hasPassed ignores skips, runCount
+counts them."
 Class {
 	#name : #TestResult,
 	#superclass : #IdentityObject,
@@ -44,17 +46,22 @@ TestResult >> recordOutcome: anOutcome for: aTestCase [
 	is an error naming its code."
 	anOutcome isSucceeded ifTrue: [ passed add: aTestCase. ^ self ].
 	anOutcome isCancelled ifTrue: [ errors add: aTestCase -> 'the test was cancelled'. ^ self ].
-	[ :description |
-		description isInteger
-			ifTrue: [ errors add: aTestCase -> (self textOf: description) ]
-			ifFalse: [
-				description tag == #TestSkipped
-					ifTrue: [ skipped add: aTestCase -> (self textOf: description) ]
-					ifFalse: [
-						description tag == #TestFailure
-							ifTrue: [ failures add: aTestCase -> (self textOf: description) ]
-							ifFalse: [ errors add: aTestCase -> (self textOf: description) ] ] ] ]
-		value: anOutcome failureDescription
+	self recordDescription: anOutcome failureDescription for: aTestCase
+]
+
+{ #category : #running }
+TestResult >> recordDescription: aDescription for: aTestCase [
+	"Record aTestCase from the safe description of its failure (a FailureDescription, or a SmallInteger-encoded minimal failure, §27.6.4): a skip for the tag #TestSkipped, a failure for #TestFailure, an error otherwise — as recordOutcome:for: records a failed Outcome, and as TestRunner records the description its isolated test's handler made (slice WS-MC2)."
+	aDescription isInteger ifTrue: [ ^ errors add: aTestCase -> (self textOf: aDescription) ].
+	aDescription tag == #TestSkipped ifTrue: [ ^ skipped add: aTestCase -> (self textOf: aDescription) ].
+	aDescription tag == #TestFailure ifTrue: [ ^ failures add: aTestCase -> (self textOf: aDescription) ].
+	errors add: aTestCase -> (self textOf: aDescription)
+]
+
+{ #category : #running }
+TestResult >> recordError: aString for: aTestCase [
+	"Record aTestCase as an error with aString as its message: what TestRunner records for a test it ended at its time limit (ADR-035 E.3)."
+	errors add: aTestCase -> aString
 ]
 
 { #category : #private }

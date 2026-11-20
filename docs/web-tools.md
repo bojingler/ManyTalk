@@ -1799,6 +1799,47 @@ the ceiling or with pages a compaction touched —, the text naming why. After e
 controls of the session over the runtime, diagnostics as `collectGarbage` is (§31): no lifecycle
 API, nothing of another process read.
 
+**Tests in the running image** (ADR-035 E.3; slice WS-MC2): `test.run { package?, class?,
+selector?, kernel?, timeoutMillis? }` runs SUnit tests in the live image, in a turn of the
+session's evaluator actor — so that **Cancel…** in a Processes view and `server.cancelEvaluation`
+cancel it as an evaluation —, each with `TestRunner isolated`, the fork of a `TaskScope` of its
+own, under a time limit (`timeoutMillis`, 10 000 by default, `manytalk test`'s under
+`--parallel`), with `manytalk test`'s hygiene between tests: Level 0's predictor started afresh
+before each test, and after it a schedule script the test installed uninstalled (never one
+installed before it or by another process), the fault-injection scope cleared, the change
+journal's recorder the test found put back and the `Transcript` service drained, also when the run
+is cancelled. The page has no Tests view yet; the MCP tool `run_tests` is its client.
+
+```text
+{ "id": 30, "op": "test.run", "args": { "class": "ShapeTest" } }
+{ "id": 30, "result": { "passed": 2, "failed": 1, "errors": 0, "skipped": 0, "selected": 3,
+                        "listed": 3, "unlisted": 0, "limitMillis": 10000, "millis": 41,
+                        "tests": [ { "name": "Shapes-Tests.ShapeTest>>testArea",
+                                     "outcome": "failed", "message": "Expected 12 but was 13",
+                                     "stack": [ "ShapeTest >> testArea" ], "millis": 3 }, … ] } }
+```
+
+The selection: by default the test classes of the application's packages (under `serve
+--project`; none without a project, answered with a `note`); `package` or `class` names others, a
+kernel package's or class's too; `selector` narrows the selected classes to that test method; and
+`kernel` true adds every test class of the kernel's packages to the default. Each test is named
+`Package.Class>>selector` as `manytalk test` names it; `outcome` is `passed`, `failed`, `error` or
+`skipped`, `message` the failure's (cut at 1 000 characters), `stack` the frames the failure was
+signalled from — the test's own first, the assertion machinery left out — as text, `null` for a
+pass or a skip; a test past its limit is an `error` naming the limit while the run goes on. At most
+1 000 tests are listed, every one that did not pass first; the counts cover every test. In an image
+served by `manytalk serve` or `manytalk mcp` (`TestCase beServed`), `TestCase >> runSchedule:during:`
+skips: a schedule script would steer every process of the image, its listener and every session
+among them, so such a test is `skipped` with the reason "schedule scripts steer every process of a served image: run this
+test with manytalk test --project". A run is not the conformance runner: kernel tests need
+`manytalk test`'s fresh process, and their failures in a live image are expected — in a served
+image `Kernel-Tests` reads 872 passed, 40 failed, 3 errors and 95 skipped. It uses the session's
+image with its changes, under its executor, with no seeds, and what a test leaves behind stays in
+the image. Refusals, before any test runs: `badRequest` for a mistyped argument, `notFound` for a
+class that is no test class, a package the image lacks, a selector no selected test has. The run
+passes the change journal's one seam as a `#testRun` entry with its selection and counts (ADR-035
+J.9).
+
 `ToolSession` (`corpus/Web-Tools/ToolSession.class.st`) is the dispatcher — since slice WS-E9.0 a
 served session's front process, which forwards the operations that read the session's objects to
 its evaluator actor, a `ToolEvaluator` —; `ToolSessionTest` exercises every operation over a
@@ -2024,9 +2065,12 @@ tab may use too: `arguments`, an Array of handles of the session's inspected obj
 the arguments of the block the source answers (`[:shape | shape area]`; `notFound` for a handle
 the table does not hold, `evaluationFailed` when the source answers no block taking that many),
 and `printLimit`, which cuts `printString` at that many characters with a mark saying how many
-were cut and adds `printStringSize`. Every evaluation, and every code change with the files the
+were cut and adds `printStringSize`. Every evaluation, every test run (`test.run`, in the
+evaluator's turn as an evaluation; slice WS-MC2), and every code change with the files the
 sources writer wrote for it, passes the change journal's one seam (`ChangeJournal record:`, a
-no-op until WS-RJ1; ADR-035 J.9).
+no-op until WS-RJ1; ADR-035 J.9). A workspace's evaluator writes a test run's progress — the tests
+done, the tests selected, the running test's name — into its control cell, from which the endpoint
+reports `run_tests`' progress.
 
 ## Developing the page: `--assets-dir`
 

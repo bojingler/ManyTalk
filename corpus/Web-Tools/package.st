@@ -36,7 +36,10 @@ the processes tool's Workers column (the workers running a process, its speculat
 its structured operations' members); RecordingConnection is its
 test double, RecordingFiles the writer's, ToolSessionActorFixture an actor its tests use,
 ToolSessionEditFixture and ToolSessionValueFixture the classes its editing tests change, and
-ToolSessionInspectFixture the holder and the keeper actor of the inspector's checks."
+ToolSessionInspectFixture the holder and the keeper actor of the inspector's checks. Since slice
+WS-MC2 (ADR-035 E.3) test.run runs SUnit tests in the live image, in a turn of the session's
+evaluator, with TestRunner's selection, limit and hygiene; WebTools' serving entries mark the
+image served (TestCase class >> beServed), where runSchedule:during: skips."
 Package {
 	#name : #'Web-Tools',
 	#requires : [ #'Kernel-Objects', #'Kernel-Collections', #'Kernel-Text', #'Kernel-Exceptions', #'Kernel-Processes', #'Kernel-Shared', #'Kernel-Ownership', #'Kernel-Structured', #'Kernel-Transfer', #'Kernel-Actors', #'System', #'SUnit', #'Web-Server' ]

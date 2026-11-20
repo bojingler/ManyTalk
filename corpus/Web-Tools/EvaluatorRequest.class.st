@@ -55,6 +55,12 @@ EvaluatorRequest >> isEvaluation [
 ]
 
 { #category : #testing }
+EvaluatorRequest >> isTestRun [
+	"A test run (test.run; slice WS-MC2): cancelled as an evaluation is, and keeping a detached session from retiring, while its answer is no evaluation's (no eval.completed)."
+	^ operation = 'test.run'
+]
+
+{ #category : #testing }
 EvaluatorRequest >> isAnswered [
 	"Whether the evaluator's turn has ended — answered, failed or cancelled: a Level 0 observation of the reply future."
 	^ task observation isPending not

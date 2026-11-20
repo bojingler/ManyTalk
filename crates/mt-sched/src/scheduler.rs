@@ -916,6 +916,9 @@ impl SlotTable {
 struct Installed {
     name: String,
     progress: ScheduleProgress<'static>,
+    /// The install's serial number (slice WS-MC2; ADR-035 E.3): which script is installed, so
+    /// that the image's test runner uninstalls a script a test installed and never another.
+    serial: u64,
 }
 
 /// A checkpoint name as parallel mode's lock-free passes record it, shared by every worker: the
@@ -1039,6 +1042,8 @@ struct CheckpointState {
     names: HashMap<String, Arc<str>>,
     /// Names of scripts that were complete when uninstalled, for the host's `orders`.
     completed: Vec<String>,
+    /// The serial number of the last install, counted from 1 (slice WS-MC2).
+    installs: u64,
 }
 
 /// Shared scheduling state (ADR-011 A.1); every method takes `&self`.
@@ -3608,9 +3613,12 @@ impl Scheduler {
         state.held.clear();
         state.arrived.clear();
         state.trace.clear();
+        state.installs += 1;
+        let serial = state.installs;
         state.script = Some(Installed {
             name: name.to_owned(),
             progress: script.into_progress(),
+            serial,
         });
         self.clear_parallel();
         // A script's run is a trace being recorded (ADR-021 E.4 d).
@@ -3697,6 +3705,16 @@ impl Scheduler {
     /// Whether a script is installed.
     pub fn has_script(&self) -> bool {
         lock(&self.checkpoints).script.is_some()
+    }
+
+    /// The installed script's serial number — each install counts one more from 1 —, or `None`
+    /// without a script (`scheduleInstalled`; slice WS-MC2, ADR-035 E.3): which script is
+    /// installed, as the image's test runner compares it before and after a test.
+    pub fn installed_serial(&self) -> Option<u64> {
+        lock(&self.checkpoints)
+            .script
+            .as_ref()
+            .map(|installed| installed.serial)
     }
 
     /// Whether a script is installed, without the checkpoint lock: one load, for a hot path that

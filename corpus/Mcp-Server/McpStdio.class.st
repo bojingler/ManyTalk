@@ -64,7 +64,8 @@ McpStdio >> serve [
 	"Run the endpoint over the host's lines until the input ends, then stop it — every workspace closed, its evaluation cancelled — and the listener (C.3). The entry of manytalk mcp's serving process."
 	endpoint := McpEndpoint on: self.
 	endpoint host: host; sourcesWriter: sourcesWriter; listener: listener.
-	"WS-MC2 sends TestCase beServed here, before the endpoint serves, so that a served image's tests skip the schedule scripts (ADR-035 E.3)."
+	"Marked served before the endpoint serves, so that a served image's tests skip the schedule scripts (ADR-035 E.3; slice WS-MC2): with --web-port the listener is set up through WebTools serverOn:, not through the serving entries that mark serve's image."
+	TestCase beServed.
 	[ endpoint serveInbox: self ] ensure: [ listener isNil ifFalse: [ listener send: #stop ] ].
 	^ nil
 ]

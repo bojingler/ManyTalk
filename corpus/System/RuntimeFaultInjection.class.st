@@ -14,7 +14,12 @@ An unknown symbol or a non-positive nth signals InvalidArgument before any effec
 
 Only development images carry the hook: a binary built without the cargo feature
 fault-injection answers #notAvailable, and a test then records itself as skipped with the
-message 'needs feature fault-injection'. I have no instances."
+message 'needs feature fault-injection'. I have no instances.
+
+clearScope removes a governor and the interpreter's record of it whatever installed them — what
+manytalk test does between tests — so that a test whose spawned process left a during: block
+open does not refuse the next test's injection; TestRunner's hygiene sends it after each test of
+a run in the image (slice WS-MC2; ADR-035 E.3)."
 Class {
 	#name : #RuntimeFaultInjection,
 	#superclass : #IdentityObject,
@@ -39,4 +44,13 @@ RuntimeFaultInjection class >> failAt: pointSymbol class: classSymbol operation:
 	runs; answers whether it fired, or #notAvailable without the feature (ADR-011 G)."
 	<primitive: #faultInject>
 	^ InvalidArgument signal: 'during: needs a block taking no arguments'
+]
+
+{ #category : #injecting }
+RuntimeFaultInjection class >> clearScope [
+	"Remove the installed governor and its record, whatever installed them, and answer whether a
+	governor was installed — false without the cargo feature fault-injection (slice WS-MC2;
+	ADR-035 E.3: TestRunner's hygiene after each test, as manytalk test clears it)."
+	<primitive: #faultClear>
+	self primitiveFailed
 ]

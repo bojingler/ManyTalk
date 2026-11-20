@@ -2,7 +2,7 @@
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
-	#instVars : [ 'connection', 'handles' ],
+	#instVars : [ 'connection', 'handles', 'recorder' ],
 	#category : 'Web-Tools'
 }
 
@@ -27,7 +27,9 @@ ToolSessionTest class >> familyLendingFrom: aFootprint [
 
 { #category : #running }
 ToolSessionTest >> setUp [
-	connection := RecordingConnection new
+	"A recording connection; the change journal's recorder the test finds, which a test that installs its own puts back."
+	connection := RecordingConnection new.
+	recorder := ChangeJournal recorder
 ]
 
 { #category : #support }
@@ -3433,7 +3435,7 @@ ToolSessionTest >> testEveryEvaluationPassesTheJournalsSeam [
 	session run.
 	SystemChangeNotifier flush ]
 		ensure: [
-			ChangeJournal uninstall.
+			ChangeJournal install: recorder.
 			SystemChangeNotifier unsubscribe: records reference.
 			self removeSelector: #toolJournalSeam from: ToolSessionEditFixture ].
 	entries := OrderedCollection new.
@@ -3470,7 +3472,7 @@ ToolSessionTest >> testACodeChangeAndItsFilesAreTwoEntriesOfTheSeam [
 	connection queue: (self saveRequest: 3 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolJournalPaired ^ 2' category: 'checks' epoch: nil).
 	plain step ]
 		ensure: [
-			ChangeJournal uninstall.
+			ChangeJournal install: recorder.
 			self removeSelector: #toolJournalPaired from: ToolSessionEditFixture ].
 	entries := OrderedCollection new.
 	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
@@ -3485,4 +3487,55 @@ ToolSessionTest >> testACodeChangeAndItsFilesAreTwoEntriesOfTheSeam [
 	self assert: 'toolJournalPaired ^ 1' equals: (entries at: 3) prior.
 	self deny: (entries at: 5) filesFollow.
 	self assert: #() equals: ((ChangeJournal attributionIn: entries) at: 'unattributed')
+]
+
+{ #category : #'tests - test runs' }
+ToolSessionTest >> testRunsTestsAndPassesTheJournalsSeam [
+	"test.run (ADR-035 E.3, J.9; slice WS-MC2) in a session: a class's tests run isolated and are listed with name, outcome, message, stack and time, the counts beside them; the run passes the change journal's one seam once, a #testRun entry with the selection as text, the counts, #succeeded and the session's origin."
+	| journal var replies var entries result run |
+	journal := SharedQueue new: 16 producers: #many consumers: #one.
+	ChangeJournal install: journal reference.
+	[ (Smalltalk at: #TestRunnerFixture) arm.
+	  connection queue: '{"id": 1, "op": "test.run", "args": {"class": "TestRunnerFixture", "timeoutMillis": 5000}}'.
+	  (ToolSession on: connection) beWorkspace: 'wtoolsessiontests' named: 'tests'; run.
+	  replies := connection sentObjects ]
+		ensure: [
+			(Smalltalk at: #TestRunnerFixture) disarm.
+			ChangeJournal install: recorder ].
+	entries := OrderedCollection new.
+	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
+	result := (replies at: 1) at: 'result'.
+	self assert: #(1 1 1 0) equals: { result at: 'passed'. result at: 'failed'. result at: 'errors'. result at: 'skipped' }.
+	self assert: 3 equals: (result at: 'selected').
+	self assert: 5000 equals: (result at: 'limitMillis').
+	self assert: #('Kernel-Tests.TestRunnerFixture>>testAlwaysPasses' 'Kernel-Tests.TestRunnerFixture>>testErrsWhenArmed' 'Kernel-Tests.TestRunnerFixture>>testFailsWhenArmed') equals: ((result at: 'tests') collect: [ :each | each at: 'name' ]) asArray.
+	self assert: #('passed' 'error' 'failed') equals: ((result at: 'tests') collect: [ :each | each at: 'outcome' ]) asArray.
+	self assert: 'TestRunnerFixture >> testFailsWhenArmed' equals: (((result at: 'tests') at: 3) at: 'stack') first.
+	self assert: nil equals: (((result at: 'tests') at: 1) at: 'stack').
+	run := entries detect: [ :each | each kind == #testRun ].
+	self assert: 1 equals: (entries select: [ :each | each kind == #testRun ]) size.
+	self assert: (run source includesSubstring: '"class":"TestRunnerFixture"').
+	self assert: #(1 1 1 0) equals: run counts asArray.
+	self assert: #succeeded equals: run outcome.
+	self assert: 'wtoolsessiontests' equals: run workspace
+]
+
+{ #category : #'tests - test runs' }
+ToolSessionTest >> testRefusesATestRunItCannotSelect [
+	"test.run's refusals before any test runs (ADR-035 E.3): badRequest for a mistyped argument, notFound for a class that is no test class, an unknown package and a selector no selected test has; the default selection — the application's tests — is empty without a project and says what to name; a run that ran nothing passes no seam but its own answer."
+	| replies tags empty |
+	connection queue: '{"id": 1, "op": "test.run", "args": {"class": 3}}'.
+	connection queue: '{"id": 2, "op": "test.run", "args": {"kernel": "yes"}}'.
+	connection queue: '{"id": 3, "op": "test.run", "args": {"timeoutMillis": 0}}'.
+	connection queue: '{"id": 4, "op": "test.run", "args": {"class": "OrderedCollection"}}'.
+	connection queue: '{"id": 5, "op": "test.run", "args": {"package": "No-Such-Package"}}'.
+	connection queue: '{"id": 6, "op": "test.run", "args": {"class": "TestRunnerFixture", "selector": "testNoSuchTest"}}'.
+	connection queue: '{"id": 7, "op": "test.run", "args": {}}'.
+	replies := self runSession.
+	tags := (replies copyFrom: 1 to: 6) collect: [ :each | (each at: 'error') at: 'tag' ].
+	self assert: #('badRequest' 'badRequest' 'badRequest' 'notFound' 'notFound' 'notFound') equals: tags asArray.
+	empty := (replies at: 7) at: 'result'.
+	self assert: 0 equals: (empty at: 'selected').
+	self assert: #() equals: (empty at: 'tests') asArray.
+	self assert: ((empty at: 'note') includesSubstring: 'name a package or a class')
 ]

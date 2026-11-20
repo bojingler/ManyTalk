@@ -24,7 +24,14 @@ A name is still declared once, with at most one occurrence.
 
 install validates — unknown, duplicate and self-ordered names and cycles fail with InvalidSchedule
 before anything runs — and installs the script; while one is installed a second install fails.
-uninstall removes it, waking every holder, and answers whether every checkpoint was arrived at.
+uninstall removes it, waking every holder, and answers whether every checkpoint was arrived at;
+ScheduleScript class >> installedSerial tells which one is installed, by its serial number (nil
+for none), isInstalled whether one is, and uninstallInstalled removes whichever is; install
+records its serial and the installer bound in its process (installer:during:, a DynamicBinding
+inherited by the children a process creates), so that isInstalledBy: tells TestRunner's hygiene
+a script its test installed (slice WS-MC2, ADR-035 E.3). InstalledSerial and InstalledBy are var
+class variables whose one writer is install (and the class-side initialize); Installer is a
+sealed constant.
 isComplete and remaining read the installed script's progress (ScheduleScript class >> status
 answers { isComplete. remaining. trace }, the trace being the names passed since the install, in
 pass order; RuntimeDiagnostics checkpointTrace exposes it). One test method per scripted order:
@@ -34,8 +41,33 @@ Class {
 	#name : #ScheduleScript,
 	#superclass : #IdentityObject,
 	#instVars : [ 'name', 'checkpoints', 'orders' ],
+	#classVars : [ 'Installer', 'var InstalledSerial', 'var InstalledBy' ],
 	#category : 'System'
 }
+
+{ #category : #'class initialization' }
+ScheduleScript class >> initialize [
+	"Boot phase (ADR-014 §1): the installer's DynamicBinding, unbound (nil) outside a test runner's extent, and no install recorded."
+	Installer := DynamicBinding default: nil.
+	InstalledSerial := nil.
+	InstalledBy := nil
+]
+
+{ #category : #installers }
+ScheduleScript class >> installer: aToken during: aBlock [
+	"Evaluate aBlock with aToken — a String or an Integer, a value — as the installer of every script this process and the children it creates meanwhile install (slice WS-MC2; ADR-035 E.3): how TestRunner knows a script its test installed."
+	Installer isNil ifTrue: [ ^ aBlock value ].
+	^ Installer value: aToken during: aBlock
+]
+
+{ #category : #installers }
+ScheduleScript class >> isInstalledBy: aToken [
+	"Whether the script installed now was installed by an install under installer: aToken during: — the install this class recorded is the installed one, by its serial number, and its installer is aToken."
+	| serial |
+	aToken isNil ifTrue: [ ^ false ].
+	serial := self installedSerial.
+	^ serial notNil and: [ serial = InstalledSerial and: [ InstalledBy = aToken ] ]
+]
 
 { #category : #'instance creation' }
 ScheduleScript class >> named: aSymbol [
@@ -48,6 +80,29 @@ ScheduleScript class >> status [
 	has been arrived at (true without a script), the declared names not yet arrived at, and the
 	names passed since the install (or the last clear), in pass order."
 	<primitive: #scheduleStatus>
+	self primitiveFailed
+]
+
+{ #category : #status }
+ScheduleScript class >> isInstalled [
+	"Whether a script is installed runtime-wide (slice WS-MC2; ADR-035 E.3)."
+	^ self installedSerial notNil
+]
+
+{ #category : #status }
+ScheduleScript class >> installedSerial [
+	"The installed script's serial number — every install counts one more from 1 —, or nil without a script (slice WS-MC2; ADR-035 E.3): which script is installed, by identity."
+	<primitive: #scheduleInstalled>
+	self primitiveFailed
+]
+
+{ #category : #installing }
+ScheduleScript class >> uninstallInstalled [
+	"Remove the installed script, whichever it is, waking every holder; answers whether it was
+	complete (nil when none was installed): uninstall without the script's object, for a runner
+	that finds a script a test left installed (slice WS-MC2; ADR-035 E.3, as manytalk test does
+	between tests)."
+	<primitive: #scheduleUninstall>
 	self primitiveFailed
 ]
 
@@ -147,8 +202,14 @@ ScheduleScript >> orderConsecutive: anArray [
 { #category : #installing }
 ScheduleScript >> install [
 	"Validate and install the receiver runtime-wide; InvalidSchedule when the script cannot
-	run or another script is installed."
-	^ self primInstall: name checkpoints: checkpoints asArray orders: orders asArray
+	run or another script is installed. The install's serial number and the installer bound in
+	this process (installer:during:) are recorded, so that a test runner knows a script its test
+	installed (slice WS-MC2)."
+	| installed |
+	installed := self primInstall: name checkpoints: checkpoints asArray orders: orders asArray.
+	InstalledSerial := self class installedSerial.
+	InstalledBy := Installer isNil ifTrue: [ nil ] ifFalse: [ Installer value ].
+	^ installed
 ]
 
 { #category : #installing }

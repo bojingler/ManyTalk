@@ -31,6 +31,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   that does not read it never holds the image up. The command keeps its image's body apart from
   the channel and reports its host loop's progress, so that WS-RJ2's supervisor can run it as a
   child.
+- Tests in the running image (ADR-035 E.3, E.4, E.6, J.9; slice WS-MC2): `ToolSession`'s
+  `test.run` runs SUnit tests in a turn of the session's evaluator — cancelled as an evaluation
+  is —, by default the application's packages' (a package, a class or a selector narrows it,
+  `kernel` true adds the kernel's), each test isolated under a time limit (10 s by default) with
+  `manytalk test`'s hygiene between tests (Level 0's predictor reset, a script the test installed
+  uninstalled — known by identity —, the fault-injection scope cleared, the change journal's
+  recorder put back, the `Transcript` drained), also when a run is cancelled; it answers the
+  counts and each test's outcome, message, stack and time, at most a thousand listed. The MCP tool
+  `run_tests` (toolset 1, now 28 tools) maps onto it, reports the tests done as progress, extends
+  its deadline at each test's end up to a cap for the whole run, answers a run its cap or a cancel
+  ends with its partial counts, and keeps its reply within Claude Code's 50 000 characters; every
+  run passes the change journal's seam as a `#testRun` entry. It is the application's quick
+  check: kernel tests need `manytalk test`'s fresh process, and their failures in a live image are
+  expected. `TestRunner` gains the selection, the limit (a watchdog over the test task's
+  cancellation capability), the hygiene and hooks before and after each test, and records an
+  isolated test's failure as data without the report of an unhandled exception. In an image served
+  by `serve` or `mcp`, `runSchedule:during:` skips: a schedule script would steer every process of
+  the image. Two primitives: `scheduleInstalled` and `faultClear`.
 
 ### Fixed
 

@@ -1,8 +1,8 @@
-"One tools/call in flight at the MCP endpoint (ADR-035 C.2, E.4, J.5, J.9; slice WS-MC1a), from its request until its reply — the endpoint counts these as its calls in flight, and a moment with none is a quiet point. I keep what the reply needs: the request's id and scope (the legacy session or the exchange that scopes its id, nil for the stdio stream: a notifications/cancelled cancels its own client's call, never another's that used the same id), the exchange the transport routes the reply and progress to, the era and revision it speaks (#modern or #legacy), the tool's row and arguments, the workspace it names, its progress token, when it started, its deadline (evaluate's timeoutSeconds), the ids of the requests it sent to a workspace's session and their replies, the transcript's cursor when it started, and why it is being cancelled (#client — the client's cancel: no reply is sent — or #timeout — the reply is a tool error naming the limit)."
+"One tools/call in flight at the MCP endpoint (ADR-035 C.2, E.4, J.5, J.9; slice WS-MC1a), from its request until its reply — the endpoint counts these as its calls in flight, and a moment with none is a quiet point. I keep what the reply needs: the request's id and scope (the legacy session or the exchange that scopes its id, nil for the stdio stream: a notifications/cancelled cancels its own client's call, never another's that used the same id), the exchange the transport routes the reply and progress to, the era and revision it speaks (#modern or #legacy), the tool's row and arguments, the workspace it names, its progress token, when it started, its deadline (evaluate's timeoutSeconds), the ids of the requests it sent to a workspace's session and their replies, the transcript's cursor when it started, for run_tests the tests done as last seen (slice WS-MC2), whose growth extends the deadline up to the cap of the whole run (capMillis:), and why it is being cancelled (#client — the client's cancel: no reply is sent — or #timeout — the reply is a tool error naming the limit)."
 Class {
 	#name : #McpCall,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progressCount', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'sent', 'limitMillis' ],
+	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progressCount', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'sent', 'limitMillis', 'testsDone', 'capMillis', 'capDeadline' ],
 	#category : 'Mcp-Server'
 }
 
@@ -88,7 +88,7 @@ McpCall >> workspace: anMcpWorkspaceOrNil [
 
 { #category : #accessing }
 McpCall >> kind [
-	"What the call does in its workspace's session: #evaluate, #inspect, #release; nil otherwise."
+	"What the call does in its workspace's session: #evaluate, #inspect, #release, #view, #tests (run_tests); nil otherwise."
 	^ kind
 ]
 
@@ -129,7 +129,8 @@ McpCall >> markSent [
 	"The call's requests went to its workspace's session now: its deadline and its progress count from here."
 	sent := SystemClock monotonicMillis.
 	lastProgress := sent.
-	limitMillis isNil ifFalse: [ deadline := sent + limitMillis ]
+	capMillis isNil ifFalse: [ capDeadline := sent + capMillis ].
+	limitMillis isNil ifFalse: [ deadline := self capped: sent + limitMillis ]
 ]
 
 { #category : #deadlines }
@@ -137,6 +138,43 @@ McpCall >> sentMillis [
 	"How long ago the call reached its session, or 0 before."
 	sent isNil ifTrue: [ ^ 0 ].
 	^ SystemClock monotonicMillis - sent
+]
+
+{ #category : #deadlines }
+McpCall >> extendDeadline [
+	"A test of a run_tests call ended (ADR-035 E.4, J.6; slice WS-MC2): the call's deadline is its limit from now again — never past its cap, the bound of the whole run —, so that a run of many tests is bounded per test and as a whole."
+	limitMillis isNil ifFalse: [ deadline := self capped: SystemClock monotonicMillis + limitMillis ]
+]
+
+{ #category : #deadlines }
+McpCall >> capMillis: someMillis [
+	"The bound of the whole call from the moment it reaches its session, which no extendDeadline passes (run_tests: E.4's bounds, below the client's windows); set before markSent."
+	capMillis := someMillis
+]
+
+{ #category : #deadlines }
+McpCall >> capped: aMillis [
+	"aMillis, or the cap's deadline when that comes first."
+	capDeadline isNil ifTrue: [ ^ aMillis ].
+	^ aMillis min: capDeadline
+]
+
+{ #category : #deadlines }
+McpCall >> deadline [
+	"The monotonic time past which the endpoint cancels the call, or nil."
+	^ deadline
+]
+
+{ #category : #deadlines }
+McpCall >> capDeadline [
+	"The monotonic time of the cap, or nil."
+	^ capDeadline
+]
+
+{ #category : #deadlines }
+McpCall >> isPastCap [
+	"Whether the call's cap has passed."
+	^ capDeadline notNil and: [ SystemClock monotonicMillis >= capDeadline ]
 ]
 
 { #category : #deadlines }
@@ -161,6 +199,17 @@ McpCall >> noteProgress [
 { #category : #progress }
 McpCall >> progressCount [
 	^ progressCount
+]
+
+{ #category : #progress }
+McpCall >> testsDone [
+	"The tests done of a run_tests call as last seen, or nil before the first."
+	^ testsDone
+]
+
+{ #category : #progress }
+McpCall >> testsDone: anInteger [
+	testsDone := anInteger
 ]
 
 { #category : #requests }

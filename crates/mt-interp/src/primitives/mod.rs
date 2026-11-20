@@ -1052,6 +1052,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         concurrency::schedule_status,
     ),
     entry(
+        "scheduleInstalled",
+        E::Diagnostics,
+        concurrency::schedule_installed,
+    ),
+    entry(
         "processCheckCancellation",
         E::ProcessState,
         concurrency::process_check_cancellation,
@@ -1091,6 +1096,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     entry("valueIsAscii", E::Diagnostics, text::value_is_ascii),
     entry("faultInject", E::Diagnostics, concurrency::fault_inject),
+    entry("faultClear", E::Diagnostics, concurrency::fault_clear),
     entry(
         "childCreate",
         E::IndependentCreation,
@@ -1566,8 +1572,9 @@ mod tests {
         // `level0ResetPredictor`, slice M9.0's placeholder, built by slice WS-L2.3; slice
         // WS-E10.2's four of the System reporter: `heapStats`, `schedulerSeed`, `copyThreadsSet`
         // and `compactionSet`; slice WS-MC1b's two host primitives of `manytalk mcp`'s stdio
-        // channel, `stdioReadLine` and `stdioWriteLine` (ADR-035 C.3).
-        assert_eq!(PRIMITIVES.len(), 137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2);
+        // channel, `stdioReadLine` and `stdioWriteLine` (ADR-035 C.3); slice WS-MC2's two of the
+        // test runner's hygiene in the image, `scheduleInstalled` and `faultClear` (ADR-035 E.3).
+        assert_eq!(PRIMITIVES.len(), 137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());
