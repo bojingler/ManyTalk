@@ -7,9 +7,11 @@
 //! **Why.** Since Windows 11 a thread's affinity spans every processor group by default, but its
 //! ideal processor lies in its primary group, which every worker inherits from the session's
 //! thread, and Windows schedules a thread "preferentially" there (Microsoft's documentation of
-//! processor groups). The default 63 workers fit the 64 processors of one group, so Windows keeps
-//! them there, two to a core: 95 to 97 % of their time in one group on the administrator's Windows
-//! machine (ADR-024's notes of slice N2.1, finding 6).
+//! processor groups). The default 63 workers fit the 64 processors of one group, and slice N2.1
+//! read Windows keeping them there, two to a core: 95 to 97 % of their time in one group on the
+//! administrator's Windows machine (ADR-024's notes of N2.1, finding 6). The slice's readings of
+//! 2026-11-20 found them over both groups, one to a core, with nothing set, and no reading in
+//! which the spread below gains (ADR-024's section, item 9): it stays for counts past one group.
 //!
 //! **What.** A worker is given a group, never a processor (ADR-032 D.3: the workers are not
 //! pinned): the affinity of every processor of its group, within which Windows places it. Each

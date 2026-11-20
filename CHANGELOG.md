@@ -109,7 +109,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   them instead of where Windows prefers; a secondary pool's workers count and spread with them, so
   that the default 63 with `--parallel --secondary-pool 2` (65 threads) spread too.
   The default worker count is unchanged (one group's processors less one, 63 there, which Windows
-  packs into one group) until the administrator decides between it, 127 spread and 63 spread.
+  placed over both groups itself in the slice's readings) until the administrator decides.
   The measuring build `worker-groups` names the rule (`MANYTALK_WORKER_GROUPS`) for the readings.
 
 ### Fixed

@@ -458,7 +458,9 @@ default workers, so its k − 1 seats never outnumber the default's stopped work
 against 62 stopped workers on the administrator's Windows machine, 62 against 126 on the
 administrator's Linux machine, 14 against 14 on the release machine. So under the parallel executor
 at its default the stopped workers copy alone, where the workers run: on Windows packed into one
-processor group (ADR-024's notes of N2.1), four of the eight L3 slices. **The premise above, a copy
+processor group in N2.1's reading (ADR-024's notes of N2.1), four of the eight L3 slices — over
+both groups, one to a core, in the readings of 2026-11-20 (ADR-024's section on the workers' groups,
+item 9). **The premise above, a copy
 thread in "the processor group the default 63 workers leave nearly idle", does not hold as built**:
 the copy threads copy under the reference executor and in runs with fewer workers than the knee,
 where at most a few workers run, and under `compact`, the count-up's default, a knee of 8 or 16 (46

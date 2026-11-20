@@ -143,9 +143,11 @@ pub fn default_workers() -> u32 {
 /// elsewhere each is the processors less one, as one group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkerDefault {
-    /// (a), as built: one group's processors less one, 63 on two groups of 64, which Windows packs
-    /// into one group, two to a core; the workers spread only when more of them than one group's
-    /// processors are asked for (`--workers 127`; [`mt_platform::GroupSpread::PastProcessors`]).
+    /// (a), as built: one group's processors less one, 63 on two groups of 64, where Windows places
+    /// them (over both groups, one to a core, in the readings of 2026-11-20; packed into one group
+    /// in N2.1's of 2026-11-01: ADR-024's section, items 2 and 9); the workers spread only when
+    /// more of them than one group's processors are asked for (`--workers 65` and above;
+    /// [`mt_platform::GroupSpread::PastProcessors`]).
     OneGroupPacked,
     /// (b): every group's processors less one ([`mt_platform::active_processors`]), 127 there,
     /// spread over the groups by (a)'s rule.
@@ -1727,7 +1729,7 @@ mod tests {
                     .collect::<Vec<_>>(),
             )
         };
-        // (a): 63, nothing spread (Windows packs them); (b): 127, 64 and 63; (c): 63, 32 and 31.
+        // (a): 63, nothing spread (Windows places them); (b): 127, 64 and 63; (c): 63, 32 and 31.
         assert_eq!(shares(WorkerDefault::OneGroupPacked), (63, vec![0, 0]));
         assert_eq!(shares(WorkerDefault::AllGroupsSpread), (127, vec![64, 63]));
         assert_eq!(shares(WorkerDefault::OneGroupSpread), (63, vec![32, 31]));

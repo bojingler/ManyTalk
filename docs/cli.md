@@ -215,11 +215,12 @@ less one, over the shared heap; nothing is drawn from the seed, which labels a r
 worker threads of its own beside the default pool's under the parallel executor, while the
 reference executor's one worker serves both. **On Windows** `available_parallelism` answers one
 processor group's processors, so the default is that group's less one (63 on the administrator's
-machine of two groups of 64), and Windows keeps those workers in the group, two to a core. Where
-the worker threads, a secondary pool's counted, outnumber that group's processors (`--workers
-127`), each worker but the first is given its whole group (`SetThreadGroupAffinity`), the groups'
-shares proportional to their processors and interleaved by the workers' numbers; within its group
-Windows places it. The default count and whether 63 spread too are the administrator's to decide
+machine of two groups of 64), which Windows itself placed over both groups, one to a core, in the
+readings of 2026-11-20 (ADR-024's section, item 9). Where the worker threads, a secondary pool's
+counted, outnumber that group's processors (`--workers 65` and above), each worker but the first
+is given its whole group (`SetThreadGroupAffinity`), the groups' shares proportional to their
+processors and interleaved by the workers' numbers; within its group Windows places it. The
+default count and whether 63 spread too are the administrator's to decide
 ([ADR-024](adr/ADR-024-windows-version.md)'s section "Windows' processor groups for the workers").
 Under `test` (and `build`'s boot phase) the reference executor sleeps on a virtual clock, so that a
 sleep ends as soon as nothing else can run and replays with the seed; `run`, `serve` and
