@@ -147,7 +147,23 @@ refused with an Error before it is sent.
 My turns pass two checkpoints a test may constrain (ADR-011 A.1): #packageManagerApplying at the
 start of every apply: turn and #packageManagerCompiled between a save's compile and its install —
 a method's, or a class definition's or new version's methods' —, under my actor's name as the
-role ('PackageManager')."
+role ('PackageManager').
+
+The change journal's seam (ADR-035 J.3, J.9; slice WS-MC1a). After each apply that changed
+something, in the same turn, I record the change through ChangeJournal record: — the one seam —
+as a ChangeJournalEntry of kind #codeChange: the request, its target's prior state (priorStateOf:,
+read before the apply), the epoch after it and the workspace handle the request came with, so the
+journal's order is my apply order, never the sessions' send order. The files the sources writer
+writes for the change cannot be in that entry: the writer is asked by the session after my turn,
+and the writer's turns ask me (packageNames, packageNamed:), so a turn of mine waiting on the
+writer would deadlock; the entry says instead whether a files entry follows (files #follow: the
+session holds a writer, and records the files it wrote, an empty list included, keyed by this
+entry's epoch) or none (files #(): nothing is written for the change). That is the integrator's
+ruling within D122. apply:origin:filesFollow:ifRefused: carries the handle and the flag;
+apply: and apply:ifRefused: carry neither (no workspace, nothing written). My turn applies the
+change with ChangeJournal origin bound to the handle, so the change records my installs announce
+carry it too (SystemChange >> origin), and they are managed (SystemChange >> isManaged). With no
+recorder installed — until WS-RJ1 — the seam records nothing and the prior state is not read."
 Class {
 	#name : #PackageManager,
 	#superclass : #IdentityObject,
@@ -227,11 +243,30 @@ PackageManager class >> apply: aCodeChange [
 PackageManager class >> apply: aCodeChange ifRefused: aBlock [
 	"As apply:, answering the value of aBlock with the CodeChangeRefusal (its tag one of
 	compileFailed, stale, refused, unavailable, notFound) instead of signalling it."
+	^ self apply: aCodeChange origin: nil filesFollow: false ifRefused: aBlock
+]
+
+{ #category : #applying }
+PackageManager class >> apply: aCodeChange origin: anOriginOrNil filesFollow: aBoolean ifRefused: aBlock [
+	"As apply:ifRefused:, for a tool's request (ADR-035 J.3, J.9; slice WS-MC1a): anOriginOrNil the
+	handle of the MCP workspace the change is made for (a String) or nil, aBoolean whether the
+	requester records the files its sources writer writes for the change through ChangeJournal
+	record: once the writer answered — the change's journal entry says so (files #follow), so that a
+	missing files entry always means a crash between the two. InvalidArgument for anything but a
+	CodeChange, an origin that is not a String or nil, or a flag that is not a Boolean."
 	| reply |
 	(aCodeChange isKindOf: CodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval' ].
-	reply := self request: #apply: with: aCodeChange.
+	(anOriginOrNil isNil or: [ anOriginOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the origin of a change is a workspace handle, a String, or nil' ].
+	(aBoolean == true or: [ aBoolean == false ]) ifFalse: [ ^ InvalidArgument signal: 'filesFollow: takes true or false' ].
+	reply := self request: #apply:origin:filesFollow: withArguments: { aCodeChange. anOriginOrNil. aBoolean }.
 	reply isRefusal ifTrue: [ ^ aBlock value: reply ].
 	^ reply
+]
+
+{ #category : #testing }
+PackageManager class >> isApplying [
+	"Whether the caller is a turn of the service — the one writer applying a change: what makes a change record managed (SystemChange >> isManaged; slice WS-MC1a). False before the boot phase spawned it."
+	^ Service notNil and: [ Actor current == Service ]
 ]
 
 { #category : #classifying }
@@ -674,16 +709,81 @@ PackageManager >> bootPackageRecords [
 
 { #category : #applying }
 PackageManager >> apply: aCodeChange [
+	"A turn of the service: apply aCodeChange for no workspace, with no files to follow (apply:origin:filesFollow:)."
+	^ self apply: aCodeChange origin: nil filesFollow: false
+]
+
+{ #category : #applying }
+PackageManager >> apply: aCodeChange origin: anOriginOrNil filesFollow: aBoolean [
 	"A turn of the service: apply aCodeChange and answer a CodeChangeResult, or a
 	CodeChangeRefusal when nothing changed — a CompilationError, or a CompileError such as a class
 	header's ParseError, is compileFailed, a KeyNotFound notFound, any other Error
 	(ProtectedSemanticsError, BoundaryViolation, InvalidDeclaration, InvalidArgument, ...) refused
 	with its class as the reason. Each primitive is atomic and every validation comes before the
-	first, so a refusal leaves the image as it was."
+	first, so a refusal leaves the image as it was. The change is applied with ChangeJournal origin
+	bound to anOriginOrNil, and a change that changed something — not a refusal, not #noChange — is
+	recorded through the journal's one seam in this turn (ADR-035 J.3, J.9; slice WS-MC1a): its
+	request, the prior state of its target read before the apply (only while a recorder is
+	installed), the epoch after it, the workspace handle and whether a files entry follows."
+	| prior result |
 	Checkpoint reach: #packageManagerApplying.
-	^ [ aCodeChange applyIn: self ]
-		on: CompilationError, CompileError do: [ :e | e return: (CodeChangeRefusal tag: #compileFailed text: e messageText asString) ]
-		on: Error do: [ :e | e return: (self refusalFor: e concerning: nil) ]
+	prior := ChangeJournal isRecording ifTrue: [ self priorStateOf: aCodeChange ] ifFalse: [ nil ].
+	result := ChangeJournal origin: anOriginOrNil during: [
+		[ aCodeChange applyIn: self ]
+			on: CompilationError, CompileError do: [ :e | e return: (CodeChangeRefusal tag: #compileFailed text: e messageText asString) ]
+			on: Error do: [ :e | e return: (self refusalFor: e concerning: nil) ] ].
+	(result isRefusal or: [ result kind == #noChange ]) ifFalse: [
+		ChangeJournal record: (ChangeJournalEntry
+			change: aCodeChange
+			prior: prior
+			epoch: result epoch
+			workspace: anOriginOrNil
+			filesFollow: aBoolean) ].
+	^ result
+]
+
+{ #category : #journal }
+PackageManager >> priorStateOf: aCodeChange [
+	"The state of aCodeChange's target before the apply, as the change journal records it (ADR-035 J.3: the method's source or absent, the class definition, the package record; WS-RJ1 hashes it): for a method save or removal the source of the method the side defines under the selector — read from the save's source with the in-image Parser — or #absent; for a class change the class bound to the name described by its definition's deciding parts (priorStateOfClass:) or #absent; for a package change { #package. name. requires } or #absent. A value: Symbols, Strings, Integers and read-only Arrays of them."
+	| kind |
+	kind := aCodeChange kind.
+	(kind == #methodSave or: [ kind == #methodRemoval ]) ifTrue: [
+		| behavior selector method |
+		behavior := self behaviorNamed: aCodeChange className side: aCodeChange side.
+		behavior isNil ifTrue: [ ^ #absent ].
+		selector := kind == #methodRemoval
+			ifTrue: [ aCodeChange selector ]
+			ifFalse: [ [ (Parser parseMethod: aCodeChange source) selector ] on: Error do: [ :error | error return: nil ] ].
+		selector isNil ifTrue: [ ^ #absent ].
+		method := behavior compiledMethodAt: selector asSymbol ifAbsent: [ nil ].
+		^ method isNil ifTrue: [ #absent ] ifFalse: [ (method sourceCode ifNil: [ #noSource ]) ] ].
+	kind == #classSave ifTrue: [
+		| name |
+		name := [ (ClassDefinitionReader read: aCodeChange definition) name ] on: Error do: [ :error | error return: nil ].
+		^ self priorStateOfClass: (self boundClassNamed: name) ].
+	(kind == #classUpdate or: [ kind == #classRemoval ]) ifTrue: [
+		^ self priorStateOfClass: (self boundClassNamed: aCodeChange className) ].
+	(kind == #packageDefinition or: [ kind == #packageRemoval ]) ifTrue: [
+		^ (packages at: aCodeChange name ifAbsent: [ nil ])
+			ifNil: [ #absent ]
+			ifNotNil: [ :record | { #package. record name. record requires asArray } asReadOnlyCopy ] ].
+	^ #absent
+]
+
+{ #category : #journal }
+PackageManager >> priorStateOfClass: aClassOrNil [
+	"A class's state before a change, for the journal (priorStateOf:): #absent for nil, otherwise { #class. name. version. kind. superclass name. package. category. instance variables. class variables } — the parts that decide what the class is, which WS-RJ1 hashes as the definition's state."
+	aClassOrNil isNil ifTrue: [ ^ #absent ].
+	^ {
+		#class.
+		aClassOrNil name asSymbol.
+		self versionOf: aClassOrNil.
+		self class kindOf: aClassOrNil.
+		self class superclassNameOf: aClassOrNil.
+		aClassOrNil package.
+		self class categoryOf: aClassOrNil.
+		(self class instanceVariablesOf: aClassOrNil) asArray asReadOnlyCopy.
+		(aClassOrNil classVariableNames collect: [ :each | each asSymbol ]) asArray asReadOnlyCopy } asReadOnlyCopy
 ]
 
 { #category : #applying }

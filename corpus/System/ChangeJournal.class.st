@@ -1,0 +1,115 @@
+"I am the change journal's one seam (ADR-035 J.3, J.9; slice WS-MC1a): every party that changes code or evaluates on a tool's behalf records it through ChangeJournal record:, and nothing else reaches the journal. Until slice WS-RJ1 builds the journal itself — an actor appending JSON Lines through a confined fileAppend, snapshots, recovery — I am a no-op recorder: with no recorder installed, record: answers its entry and records nothing.
+
+The parties, each through record: (ChangeJournalEntry builds the entries):
+- PackageManager's turn, after each apply that changed something (PackageManager >> apply:origin:filesFollow:): the request, its target's prior state, the epoch after it, the workspace handle and whether a files entry follows — the journal's order is the manager's apply order;
+- the session that asked the sources writer, once the writer answered (ToolSession >> journalFilesOf:epoch:): the files it wrote for that change, an empty list included, keyed by the change's epoch. The files cannot be in the manager's entry: the writer is asked after the manager's turn, and the writer's turns ask PackageManager (packageNames, packageNamed:), so a manager turn waiting on the writer would deadlock — the integrator's ruling within D122, option (a): one seam, two entries, the reply waiting for both, and a change that writes no file saying so in its first entry (files #()), so that a code change whose entry says files #follow without a files entry is always the crash case;
+- the session, for every evaluation (ToolSession >> evaluate:id:) and every test run (ToolSession >> journalTestRun:counts:outcome:): its source or selection and its outcome;
+- the MCP endpoint, for every change record SystemChangeNotifier announces that PackageManager did not make — the methods evaluations installed (F.3), a global bound — taking the method from the record (SystemChange >> method), never from a lookup.
+
+Every entry carries the workspace handle it was made for: the origin, a dynamic binding (origin:during:, origin) that a workspace's evaluation and the manager's turn for a workspace's request establish, so that the change records SystemChange builds meanwhile carry it too. settle answers once the recorder has handled every entry recorded before it; a tool reply waits for it, so that every entry a call made is recorded before the call is answered (J.3: appended before the reply).
+
+The recorder (install:, a var class variable whose writers are my class-side initialize, install: and uninstall): nil — the default — records nothing; an ActorReference records each entry as a request #record: (and #settle) that its turn answers once the entry is appended, WS-RJ1's ChangeJournal actor; the SharedReference of a SharedQueue of many producers puts each entry on the queue, the tests' recorder. A recorder that fails never fails the change: record: reports nothing and goes on, as J.3's capped journal lets a session go on without one. A recorder actor must never ask PackageManager, whose turn waits on it.
+
+Reading (J.4; WS-RJ1 owns the reader, these are its stub's rules): attributionIn: tells, over a sequence of entries, which written files are the image's own work — a code change's files entry found — and which code changes left their files unattributed — an entry saying files #follow whose files entry is missing, the crash between the two —, whose files J.4 keeps and lists rather than restores."
+Class {
+	#name : #ChangeJournal,
+	#superclass : #IdentityObject,
+	#classVars : [ 'var Recorder', 'Origin' ],
+	#category : 'System'
+}
+
+{ #category : #'class initialization' }
+ChangeJournal class >> initialize [
+	"Boot phase (ADR-014 §1): no recorder — the seam records nothing until one is installed — and the origin's DynamicBinding, unbound (nil) outside a workspace's extent."
+	Recorder := nil.
+	Origin := DynamicBinding default: nil
+]
+
+{ #category : #recording }
+ChangeJournal class >> record: aChangeJournalEntry [
+	"The one seam: hand aChangeJournalEntry to the recorder — nothing without one (the no-op recorder until WS-RJ1), a request #record: to a recorder actor, waited for, or a put on a recorder queue — and answer it. A recorder that fails is passed over: the change it records stands."
+	| recorder |
+	(aChangeJournalEntry isKindOf: ChangeJournalEntry) ifFalse: [ ^ InvalidArgument signal: 'ChangeJournal record: takes a ChangeJournalEntry' ].
+	recorder := Recorder.
+	recorder isNil ifTrue: [ ^ aChangeJournalEntry ].
+	[ (recorder isKindOf: ActorReference)
+		ifTrue: [ (recorder request: #record: with: aChangeJournalEntry) value ]
+		ifFalse: [ (SharedQueue on: recorder) nextPut: aChangeJournalEntry ] ]
+		on: Error
+		do: [ :error | error return: nil ].
+	^ aChangeJournalEntry
+]
+
+{ #category : #recording }
+ChangeJournal class >> settle [
+	"Answer once the recorder has handled every entry recorded before: a request #settle to a recorder actor, waited for; at once for a recorder queue, whose puts are complete when they return, and without a recorder. A tool reply waits for it (ADR-035 J.3, J.9)."
+	| recorder |
+	recorder := Recorder.
+	(recorder isKindOf: ActorReference) ifFalse: [ ^ self ].
+	[ (recorder request: #settle) value ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #recording }
+ChangeJournal class >> isRecording [
+	"Whether a recorder is installed: the seam's callers read what only a recorder needs — a change's prior state — only then."
+	^ Recorder notNil
+]
+
+{ #category : #recording }
+ChangeJournal class >> recorder [
+	"The installed recorder — an ActorReference, the SharedReference of a SharedQueue — or nil."
+	^ Recorder
+]
+
+{ #category : #recording }
+ChangeJournal class >> install: aRecorderOrNil [
+	"Install aRecorderOrNil — an ActorReference whose behaviour answers record: and settle, the SharedReference of a SharedQueue of many producers, or nil for none — and answer the recorder it replaces. InvalidArgument for anything else."
+	| previous |
+	(aRecorderOrNil isNil or: [ (aRecorderOrNil isKindOf: ActorReference) or: [ aRecorderOrNil isKindOf: SharedReference ] ])
+		ifFalse: [ ^ InvalidArgument signal: 'a journal recorder is an ActorReference, the SharedReference of a SharedQueue, or nil' ].
+	previous := Recorder.
+	Recorder := aRecorderOrNil.
+	^ previous
+]
+
+{ #category : #recording }
+ChangeJournal class >> uninstall [
+	"Remove the recorder; answer it."
+	^ self install: nil
+]
+
+{ #category : #origin }
+ChangeJournal class >> origin [
+	"The handle of the MCP workspace the current process works for — the innermost origin:during: of this process, inherited by the children it creates —, or nil (also before the boot phase made the binding)."
+	Origin isNil ifTrue: [ ^ nil ].
+	^ Origin value
+]
+
+{ #category : #origin }
+ChangeJournal class >> origin: aHandleOrNil during: aBlock [
+	"Evaluate aBlock with origin answering aHandleOrNil (a String or nil) in this process and the children it creates meanwhile, and answer its value; the previous origin comes back on every exit."
+	Origin isNil ifTrue: [ ^ aBlock value ].
+	^ Origin value: aHandleOrNil during: aBlock
+]
+
+{ #category : #reading }
+ChangeJournal class >> attributionIn: someEntries [
+	"J.4's attribution over someEntries in journal order — the stub of WS-RJ1's reader: a Dictionary with 'attributed', the paths of the files entries that follow their code change (the image's own work, which recovery restores), 'unattributed', the epochs of the code changes whose entry says files #follow and whose files entry is missing (the crash between the two: the files they wrote are not known, so recovery keeps and lists whatever differs rather than restoring it), and 'unmatched', the epochs of files entries no code change announced."
+	| pending attributed unmatched |
+	pending := OrderedCollection new.
+	attributed := OrderedCollection new.
+	unmatched := OrderedCollection new.
+	someEntries do: [ :entry |
+		(entry kind == #codeChange and: [ entry filesFollow ]) ifTrue: [ pending add: entry epoch ].
+		entry kind == #filesWritten ifTrue: [
+			(pending includes: entry epoch)
+				ifTrue: [
+					pending remove: entry epoch.
+					attributed addAll: entry files ]
+				ifFalse: [ unmatched add: entry epoch ] ] ].
+	^ Dictionary new
+		at: 'attributed' put: attributed asArray;
+		at: 'unattributed' put: pending asArray;
+		at: 'unmatched' put: unmatched asArray;
+		yourself
+]
