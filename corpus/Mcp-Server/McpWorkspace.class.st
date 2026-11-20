@@ -151,6 +151,12 @@ McpWorkspace >> evaluationPid [
 ]
 
 { #category : #accessing }
+McpWorkspace >> control [
+	"The control cell, a SharedStorage, from whose third cell the listener of browser tabs on this image reads the running evaluation's pid (McpEndpoint >> announce:; slice WS-MC1b)."
+	^ control
+]
+
+{ #category : #accessing }
 McpWorkspace >> sessionPid [
 	"The front process's pid, once it recorded it."
 	^ control at: 2

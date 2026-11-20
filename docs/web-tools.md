@@ -824,10 +824,13 @@ pid, session, evaluator, own }] }`: the turn each session's evaluator actor runs
 inspector request's turn, which a cancel then answers `notFound` —, `own` true for the asking
 session's. `server.cancelEvaluation { pid }` answers `true` once it cancelled — this session's own
 evaluation through the request the session made, or another session's through the listener actor
-(`HttpServer >> cancelEvaluation:`), which hands that session the cancel — and refuses with
-`notFound` (no evaluation of a session runs in `pid`), `unavailable` (no listener actor, or none
-answering) or `badRequest` (no Integer `pid`). The session, its socket, its other tools and the
-inspector's other objects go on; the cancelled evaluation's reply is `evaluationCancelled`.
+(`HttpServer >> cancelEvaluation:`), which hands that session the cancel, or since slice WS-MC1b
+an MCP workspace's on the same image (`manytalk mcp --web-port`), through the endpoint, which hands
+it to the workspace's session (`HttpServer >> cancelMcpEvaluation:`; ADR-035 C.4) — and refuses
+with `notFound` (no evaluation of a session or a workspace runs in `pid`), `unavailable` (no
+listener actor, or none answering) or `badRequest` (no Integer `pid`). The session, its socket, its
+other tools and the inspector's other objects go on; the cancelled evaluation's reply is
+`evaluationCancelled`.
 
 The processes tool (one logical operation and, since M3, three diagnostic ones and the server's stop):
 
@@ -1939,7 +1942,12 @@ so that every evaluation is cancelled by the session that started it, the author
 slice WS-E8.4 put it — the listener holds the connection tasks' capabilities, a session holds its
 requests', and no session holds another's. The turn unwinds at its next send, backward jump or park;
 the evaluator actor, its other objects and the session go on, and the evaluation's reply is
-`evaluationCancelled`.
+`evaluationCancelled`. Under `manytalk mcp --web-port` (slice WS-MC1b) the MCP endpoint announces
+its workspaces to the listener — each one's session number and control cell — and gives it a queue
+for their cancels; a pid no connection runs but an announced workspace's control cell holds goes on
+that queue, and the endpoint, the one that puts requests on the workspace's queue, hands the cancel
+to the workspace's session, which cancels its own evaluation: the agent's call is answered with the
+tool error `evaluationCancelled`.
 
 **Transcript fan-out** (ADR-014 §5, ADR-017 J). `Transcript show:` from any process is a one-way
 message to the `Transcript` service actor; its turn writes the text to the host device (which

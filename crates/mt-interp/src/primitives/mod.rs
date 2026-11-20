@@ -1018,6 +1018,10 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("netRead", E::Suspension, system::host_service),
     entry("netShutdown", E::External, system::host_operation),
     entry("netWrite", E::External, system::host_service),
+    // ADR-035 C.3 (slice WS-MC1b): the stdio channel of `manytalk mcp`, which the host grants
+    // under that command alone — the next line of its input, a line to its output.
+    entry("stdioReadLine", E::External, system::host_operation),
+    entry("stdioWriteLine", E::External, system::host_operation),
     // Concurrency and scheduling (ADR-011 A.1, B, C.4, G; M2 slice 1). The harness's checkpoints
     // run inside an attempt and are never rolled back (ADR-019 B.8, H.2).
     entry_tx(
@@ -1561,8 +1565,9 @@ mod tests {
         // WS-E9.2's `workersSnapshot` (ADR-022 J row 9), and ADR-028 R.1's
         // `level0ResetPredictor`, slice M9.0's placeholder, built by slice WS-L2.3; slice
         // WS-E10.2's four of the System reporter: `heapStats`, `schedulerSeed`, `copyThreadsSet`
-        // and `compactionSet`.
-        assert_eq!(PRIMITIVES.len(), 137 + 20 + 13 + 12 + 3 + 1 + 1 + 4);
+        // and `compactionSet`; slice WS-MC1b's two host primitives of `manytalk mcp`'s stdio
+        // channel, `stdioReadLine` and `stdioWriteLine` (ADR-035 C.3).
+        assert_eq!(PRIMITIVES.len(), 137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

@@ -1,0 +1,99 @@
+"The MCP endpoint's carrier under manytalk mcp (ADR-035 C.1, C.3, J.9; slice WS-MC1b): standard input and standard output, one JSON-RPC message a line, through the host's line channel (SystemStdio: the primitives stdioReadLine and stdioWriteLine, which the host grants under manytalk mcp alone). Rust moves the lines; I hand each to the endpoint and put each message it sends on the output — standard output carries nothing else. The Transcript does not pass me: the host copies it to standard error itself, and the endpoint keeps its buffer.
+
+The host evaluates sourcesDir:applicationPackages:webPort:host: first, in a fresh process: the sources writer over the granted sources root (none without a project), with a web port the listener of the browser tools on 127.0.0.1 sharing that writer, so that the developer watches the agent's image, and a carrier holding them, answered as { the carrier. the browser tools' URL with its token, or nil. the listener's reference, or nil }. The host writes the URL to --token-file alone and re-arms the same process with my serve: the endpoint and its workspaces are that process's, as an endpoint is process-owned. serve runs the endpoint over me as its inbox (isEmpty and next, McpEndpoint >> serveInbox:) until the input ends — the client closed standard input, or SIGINT or SIGTERM arrived (the host's channel then answers the end mark) —, then the endpoint stops, closing every workspace, and I stop the listener. toolListing answers the tool table, one definition a line (manytalk mcp --list-tools; H.5). Process-owned."
+Class {
+	#name : #McpStdio,
+	#superclass : #IdentityObject,
+	#instVars : [ 'endpoint', 'sourcesWriter', 'listener', 'url', 'host', 'pending', 'ended' ],
+	#category : 'Mcp-Server'
+}
+
+{ #category : #'instance creation' }
+McpStdio class >> sourcesDir: aPathOrNil applicationPackages: someNamesOrNil webPort: aPortOrNil host: somePairs [
+	"The setup of manytalk mcp, in the process that then serves: the sources writer over aPathOrNil — the project's sources root, absolute as the host resolved it, confined to someNamesOrNil, the application's packages (ADR-035 B.4, B.5) —, with aPortOrNil the browser tools' listener on 127.0.0.1 (0 picks a free port) sharing that writer, and a carrier over them; somePairs are the host's words for image_info, { key. value } each. Answers { the carrier. the URL or nil. the listener's reference or nil }."
+	| writer var server var reference carrier |
+	writer := aPathOrNil isNil ifTrue: [ nil ] ifFalse: [ SourcesWriter spawnOn: aPathOrNil applicationPackages: someNamesOrNil ].
+	server := nil.
+	reference := nil.
+	aPortOrNil isNil ifFalse: [
+		server := WebTools serverOn: aPortOrNil assetsDir: nil.
+		server sourcesWriter: writer.
+		server start.
+		reference := server spawnListener ].
+	carrier := self basicNew
+		setSourcesWriter: writer
+		listener: reference
+		url: (server isNil ifTrue: [ nil ] ifFalse: [ server url ])
+		host: somePairs.
+	^ { carrier. carrier url. reference }
+]
+
+{ #category : #listing }
+McpStdio class >> toolListing [
+	"The tool table as manytalk mcp --list-tools prints it (ADR-035 H.5): every tool's definition, as tools/list answers it under the profile #all, one JSON object a line, in the table's order."
+	| out |
+	out := StringBuilder new.
+	(McpTools rowsFor: #all) do: [ :each |
+		out nextPutAll: (Json render: (McpTools definitionOf: each)); lf ].
+	^ out contents
+]
+
+{ #category : #initialization }
+McpStdio >> setSourcesWriter: aWriterOrNil listener: aListenerOrNil url: aUrlOrNil host: somePairs [
+	sourcesWriter := aWriterOrNil.
+	listener := aListenerOrNil.
+	url := aUrlOrNil.
+	host := Dictionary new.
+	somePairs do: [ :pair | host at: (pair at: 1) put: (pair at: 2) ].
+	ended := false
+]
+
+{ #category : #accessing }
+McpStdio >> url [
+	"The browser tools' URL with the page's token, or nil without a web port: the host writes it to --token-file alone, never to an output (D.3)."
+	^ url
+]
+
+{ #category : #accessing }
+McpStdio >> endpoint [
+	^ endpoint
+]
+
+{ #category : #serving }
+McpStdio >> serve [
+	"Run the endpoint over the host's lines until the input ends, then stop it — every workspace closed, its evaluation cancelled — and the listener (C.3). The entry of manytalk mcp's serving process."
+	endpoint := McpEndpoint on: self.
+	endpoint host: host; sourcesWriter: sourcesWriter; listener: listener.
+	"WS-MC2 sends TestCase beServed here, before the endpoint serves, so that a served image's tests skip the schedule scripts (ADR-035 E.3)."
+	[ endpoint serveInbox: self ] ensure: [ listener isNil ifFalse: [ listener send: #stop ] ].
+	^ nil
+]
+
+{ #category : #inbox }
+McpStdio >> isEmpty [
+	"Whether no line waits now (the inbox protocol McpEndpoint >> serveFrom: reads); false once the input has ended, so that next answers the end mark. A line the host dropped for its length is answered here, a parse error, and the reading goes on (M1 of the slice's review)."
+	ended ifTrue: [ ^ false ].
+	[ pending isNil ifTrue: [ pending := SystemStdio readLine ].
+	(pending isInteger and: [ pending > 0 ]) ] whileTrue: [
+		endpoint refuseOversizeLine: pending.
+		pending := nil ].
+	^ pending isNil
+]
+
+{ #category : #inbox }
+McpStdio >> next [
+	"The line isEmpty found, or the end mark (an Integer, no String) once the input has ended."
+	| item |
+	ended ifTrue: [ ^ SystemStdio endMark ].
+	item := pending.
+	pending := nil.
+	(item isKindOf: String) ifTrue: [ ^ item ].
+	ended := true.
+	^ SystemStdio endMark
+]
+
+{ #category : #carrying }
+McpStdio >> send: aText exchange: anExchangeOrNil [
+	"One message of the endpoint, a line of JSON without a line end, to standard output."
+	SystemStdio writeLine: aText
+]

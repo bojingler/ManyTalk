@@ -9,6 +9,7 @@
 //! | `verify <corpus-dir> <image> [--fixpoint [--package <name>]]` | M1b; `--fixpoint` M7 (ADR-021 B.4) |
 //! | `run --eval <expression> [--image <image>]` / `run <image>` | M1 |
 //! | `serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>] [--open]` | M1; `--sources-dir` and `--open` M7 (ADR-021 D.6, G.4) |
+//! | `mcp [--project <dir> [--kernel <dir>] \| --image <image>] [--web-port <n> --token-file <file>] [--trace-file <file>] [--list-tools]` | ADR-035 C.3 (slice WS-MC1b) |
 //! | `test [--image <image>] [--filter <substring>] [--coverage -o <results.json>]` | M1 |
 //! | `convert <dir> [--in-place \| --out <dir>] [--to-classic] [--initialised]` | ADR-012 |
 //! | `lint <corpus-dir> [--fix]` | ADR-012 / ADR-013; the checks of the sources M7 (ADR-021 C.2, F.6) |
@@ -25,7 +26,9 @@
 //! ([`services`]) and the CLI host ([`host`]) and evaluates an expression or the entry point
 //! ([`run`]); `serve` starts the image's own web server and prints the URL of the browser tools
 //! ([`serve`], ADR-008), with `--sources-dir` grants the browser's changes one directory of Tonel
-//! files to rewrite and with `--open` hands the URL to the default browser; `test` runs the image's
+//! files to rewrite and with `--open` hands the URL to the default browser; `mcp` serves the
+//! image's MCP endpoint over standard input and output to Claude Code or another MCP client
+//! ([`mcp`], ADR-035 C.3); `test` runs the image's
 //! SUnit tests ([`mod@test`]); `convert` and `lint` work on Tonel sources ([`convert`], [`lint`],
 //! [`packages`], ADR-012). The commands of later milestones report that they are not implemented
 //! and exit with status 2, so scripts fail loudly rather than silently.
@@ -46,11 +49,13 @@
 mod output;
 
 mod build;
+mod channel;
 mod cli;
 mod convert;
 mod fixpoint;
 mod host;
 mod lint;
+mod mcp;
 mod packages;
 #[cfg(feature = "placement")]
 mod placement;

@@ -25,6 +25,8 @@
 //! | `entropyBytes` | count | `entropy(count)` | `ByteArray` |
 //! | `fileRead` (submitted) | path (String) | `Operation::ReadFile` | `ByteArray` |
 //! | `fileWrite` (submitted) | path (String), contents (String or ByteArray) | `Operation::WriteFile` | SmallInteger count written |
+//! | `stdioReadLine` | — | the line channel's input ([`crate::channel::Inbox::take`]; `manytalk mcp` alone) | `ByteArray` of the next line, `nil` when none waits, a SmallInteger for a line too long that was dropped (its length), an empty `ByteArray` at the end of the input |
+//! | `stdioWriteLine` | message (String or ByteArray, no line end) | the line channel's output ([`crate::channel::Outbox::write_line`]; `manytalk mcp` alone) | `nil` |
 //!
 //! The pool's completion waker is the scheduler's `service_completed`, so a parked process
 //! wakes as soon as its completion is queued; the re-executed primitive then takes it. Only the
@@ -252,6 +254,18 @@ pub struct HostSettings {
     /// serves (ADR-021 D.5), so that a callback's unhandled error shows in the Transcript tool,
     /// where the user is; `run` and `test` keep standard error.
     pub report_to_transcript: Flag,
+    /// Copy every piece of Transcript output to standard error: set by `manytalk mcp` (ADR-035
+    /// C.3), whose standard output carries the endpoint's messages alone.
+    pub transcript_to_stderr: Flag,
+    /// The line channel `stdioReadLine` and `stdioWriteLine` reach: granted by `manytalk mcp`
+    /// alone (ADR-035 C.3; [`crate::channel`]); `None` (the default) refuses both.
+    pub channel: Shared<Option<Arc<crate::channel::Channel>>>,
+    /// The one process the channel is granted to: `manytalk mcp`'s serving process, whose
+    /// endpoint reads and writes the lines (the slice review's m1). Every other process — an
+    /// evaluation, a browser tab's session, a test — is refused both primitives before effect
+    /// ([`mt_interp::Host::admits`]), so that none forges a message to the client or takes one of
+    /// its requests.
+    pub channel_owner: Shared<Option<u64>>,
 }
 
 impl HostSettings {
@@ -380,6 +394,17 @@ impl CliHost {
         self.net.get(&self.sched)
     }
 
+    /// The line channel `manytalk mcp` granted (ADR-035 C.3), or the refusal every other command
+    /// answers.
+    fn channel(&self) -> Result<Arc<crate::channel::Channel>, HostError> {
+        self.settings.channel.borrow().clone().ok_or_else(|| {
+            HostError::Io(
+                "the stdio channel is not granted to this image (manytalk mcp grants it)"
+                    .to_string(),
+            )
+        })
+    }
+
     /// The operation a suspending primitive submits (`args[0]` is the receiver).
     fn operation(&self, heap: &Heap, op: &str, args: &[Oop]) -> Result<Operation, HostError> {
         let arg = |i: usize| args.get(i).copied().ok_or(HostError::Unsupported);
@@ -461,6 +486,20 @@ impl CliHost {
             .map_err(|e| HostError::Io(e.to_string()))?;
         Ok(oop)
     }
+}
+
+/// Transcript bytes for a terminal or a log: Smalltalk's `Character cr`, a bare carriage return,
+/// becomes a line feed (a CR LF pair stays as it is).
+fn line_feeds(bytes: &[u8]) -> Vec<u8> {
+    let mut text = Vec::with_capacity(bytes.len());
+    for (i, byte) in bytes.iter().enumerate() {
+        if *byte == b'\r' && bytes.get(i + 1) != Some(&b'\n') {
+            text.push(b'\n');
+        } else {
+            text.push(*byte);
+        }
+    }
+    text
 }
 
 fn byte_array_class(heap: &Heap) -> Result<ClassIndex, HostError> {
@@ -561,6 +600,15 @@ fn runtime_declarations(list: &[ClassSideBinding]) -> Result<Vec<RuntimeDeclarat
 }
 
 impl Host for CliHost {
+    fn admits(&self, op: &str, pid: u64) -> bool {
+        match op {
+            "stdioReadLine" | "stdioWriteLine" => {
+                *self.settings.channel_owner.borrow() == Some(pid)
+            }
+            _ => true,
+        }
+    }
+
     fn transcript_write(&mut self, bytes: &[u8]) {
         if !self.settings.discard_transcript.get() {
             self.reports
@@ -568,17 +616,17 @@ impl Host for CliHost {
                 .borrow_mut()
                 .extend_from_slice(bytes);
         }
+        // ADR-035 C.3 (slice WS-MC1b): under `manytalk mcp` the Transcript goes to standard
+        // error, never to standard output, which carries the endpoint's messages alone.
+        if self.settings.transcript_to_stderr.get() {
+            // Through `crate::output`'s diverted standard error (the review's m2): never waits.
+            let text = String::from_utf8_lossy(&line_feeds(bytes)).into_owned();
+            err!("{text}");
+        }
         if self.echo {
             // Smalltalk's `Character cr` is a bare carriage return; the terminal gets a line
             // feed for it (a CR LF pair stays as it is).
-            let mut text = Vec::with_capacity(bytes.len());
-            for (i, byte) in bytes.iter().enumerate() {
-                if *byte == b'\r' && bytes.get(i + 1) != Some(&b'\n') {
-                    text.push(b'\n');
-                } else {
-                    text.push(*byte);
-                }
-            }
+            let mut text = line_feeds(bytes);
             // ADR-024 B.9: a Windows console refuses bytes that are not UTF-8 — the standard
             // library answers an error, which would drop the text —, so on a console they become
             // U+FFFD there; a pipe or a file keeps the bytes as they are.
@@ -972,6 +1020,22 @@ impl Host for CliHost {
                 let bytes = bytes_of(heap, arg(2)?)?;
                 let written = self.net().write_file(&file, &bytes).map_err(io)?;
                 small(written as u64)
+            }
+            // ADR-035 C.3 (slice WS-MC1b): `manytalk mcp`'s line channel, refused elsewhere.
+            "stdioReadLine" => match self.channel()?.input.take() {
+                crate::channel::Line::Text(bytes) => self.byte_array(heap, roots, &bytes),
+                // A line too long, dropped: its length, which no line's answer is.
+                crate::channel::Line::TooLong(length) => small(length as u64),
+                crate::channel::Line::Waiting => Ok(nil),
+                crate::channel::Line::End => self.byte_array(heap, roots, &[]),
+            },
+            "stdioWriteLine" => {
+                let message = bytes_of(heap, arg(1)?)?;
+                self.channel()?
+                    .output
+                    .write_line(&message)
+                    .map_err(|refused| HostError::Io(format!("stdioWriteLine: {refused:?}")))?;
+                Ok(nil)
             }
             _ => Err(HostError::Unsupported),
         }

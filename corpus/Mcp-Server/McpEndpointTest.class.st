@@ -1,6 +1,6 @@
 "The MCP endpoint over a recording channel, in both eras (ADR-035 C.2, C.4, D.5, E, J.9; slice WS-MC1a): each test builds an McpEndpoint over an McpRecordingTransport, hands it JSON-RPC texts as a carrier would (receive:, receive:exchange:session:) and serves it slice by slice (serveSlice) until the replies it waits for are sent, the workspaces' front processes and evaluators running meanwhile; tearDown stops the endpoint, closing every workspace.
 
-Covered: server/discover — every revision served, the capabilities, the identity in _meta, the instructions within their bound, the caching hints —; an unsupported version (-32022 with the supported ones), a modern request without client capabilities and one with neither era's marks (-32602), an unknown method (-32601), malformed messages; the legacy era — initialize negotiating a revision, notifications/initialized answered with nothing, its results without the modern fields, a resource not found as -32002 —; the tool table — deterministic, every name valid, every tool stating its four hints —, unknown tools and arguments that do not fit; the read-only profile listing and answering only what reads; workspaces — opened and closed by handle, a missing, unknown or closed handle a tool error naming the fix, evaluate, inspect and release, evaluate's arguments and the print string's cut, two workspaces evaluating side by side, their rows in the Processes view with the role mcp, the bound with the least recently used idle workspace closed and the refusal naming them, the idle close —; cancellation — the client's cancel ending a held evaluation with nothing sent for it, two legacy sessions' equal ids kept apart, a timeout answered as a tool error naming the limit, with progress meanwhile —; the code tools without a workspace, a save of an existing method needing its epoch, the changes made elsewhere reported to a workspace and its own not; the transcript's buffer and evaluate's pieces; the changes made by evaluation listed as not written and taken off the list by a save through the tools; the resources; the calls in flight and the quiet points; and the change journal's one seam — every change record the notifier publishes and every apply through the tools reaching the recorder, the code change's entry paired with its files entry, an evaluation's entry carrying its workspace, the stub reader treating a code change without its files entry as unattributed, and the code-modification primitives and applyIn: sent from the sanctioned methods alone. Each test that changes code works on McpEndpointFixture under selectors of its own and removes them again."
+Covered: server/discover — every revision served, the capabilities, the identity in _meta, the instructions within their bound, the caching hints —; an unsupported version (-32022 with the supported ones), a modern request without client capabilities and one with neither era's marks (-32602), an unknown method (-32601), malformed messages; the legacy era — initialize negotiating a revision, notifications/initialized answered with nothing, its results without the modern fields, a resource not found as -32002 —; the tool table — deterministic, every name valid, every tool stating its four hints —, unknown tools and arguments that do not fit; the read-only profile listing and answering only what reads; workspaces — opened and closed by handle, a missing, unknown or closed handle a tool error naming the fix, evaluate, inspect and release, evaluate's arguments and the print string's cut, two workspaces evaluating side by side, their rows in the Processes view with the role mcp, the bound with the least recently used idle workspace closed and the refusal naming them, the idle close —; cancellation — the client's cancel ending a held evaluation with nothing sent for it, two legacy sessions' equal ids kept apart, a timeout answered as a tool error naming the limit, with progress meanwhile —; the code tools without a workspace, a save of an existing method needing its epoch, the changes made elsewhere reported to a workspace and its own not; the transcript's buffer and evaluate's pieces; the changes made by evaluation listed as not written and taken off the list by a save through the tools; the resources; the calls in flight and the quiet points; and the change journal's one seam — every change record the notifier publishes and every apply through the tools reaching the recorder, the code change's entry paired with its files entry, an evaluation's entry carrying its workspace, the stub reader treating a code change without its files entry as unattributed, and the code-modification primitives and applyIn: sent from the sanctioned methods alone. Since slice WS-MC1b: a transcript text longer than a page read to its end, image_info counting the gap its own reply reports, and a browser tab's cancel handed to the workspace's session. Each test that changes code works on McpEndpointFixture under selectors of its own and removes them again."
 Class {
 	#name : #McpEndpointTest,
 	#superclass : #TestCase,
@@ -555,6 +555,81 @@ McpEndpointTest >> testTheTranscriptBufferKeepsTheLatestPiecesWithinItsLimit [
 	self assert: 'efgh' equals: (answer at: 'text').
 	self assert: 2 equals: (answer at: 'next').
 	self assert: (answer at: 'more')
+]
+
+{ #category : #'tests - transcript' }
+McpEndpointTest >> testALongTranscriptTextIsReadToItsEnd [
+	"A text longer than a page (slice WS-MC1b; WS-MC1a's re-check): kept as pieces of at most pieceLimit characters, so that the transcript tool's pages, cursor after cursor, read it to its end — before, its tail was past the cursor and never read."
+	| buffer var page handle cursor expected out var next |
+	buffer := (McpTranscript limit: 100) pieceLimit: 4; yourself.
+	buffer add: 'abcdefghij'.
+	self assert: 3 equals: buffer cursor.
+	page := buffer since: 0 limit: 4.
+	self assert: 'abcd' equals: (page at: 'text').
+	self assert: 1 equals: (page at: 'next').
+	self assert: (page at: 'more').
+	page := buffer since: 1 limit: 4.
+	self assert: 'efgh' equals: (page at: 'text').
+	page := buffer since: 2 limit: 4.
+	self assert: 'ij' equals: (page at: 'text').
+	self deny: (page at: 'more').
+	handle := self open: 'long'.
+	self drainTheTranscript.
+	cursor := endpoint transcriptBuffer cursor.
+	self evaluate: '| s | s := StringBuilder new. 1 to: 2500 do: [ :i | s nextPutAll: ''mcp-long-0'' ]. Transcript show: s contents. 0' in: handle.
+	expected := StringBuilder new.
+	1 to: 2500 do: [ :i | expected nextPutAll: 'mcp-long-0' ].
+	out := StringBuilder new.
+	next := cursor.
+	[ | answer |
+	answer := self structured: (self call: 'transcript' arguments: (Dictionary new at: 'since' put: next; yourself)).
+	self assert: (answer at: 'text') size <= McpEndpoint transcriptPageLimit.
+	out nextPutAll: (answer at: 'text').
+	next := answer at: 'next'.
+	answer at: 'more' ] whileTrue.
+	self assert: (out contents includesSubstring: expected contents)
+]
+
+{ #category : #support }
+McpEndpointTest >> drainTheTranscript [
+	"The Transcript service flushed and its output taken into the endpoint's buffer."
+	Transcript flush.
+	endpoint serveSlice
+]
+
+{ #category : #'tests - journal' }
+McpEndpointTest >> testImageInfoCountsTheGapItsOwnReplyReports [
+	"image_info's changesLost (slice WS-MC1b; WS-MC1a's re-check): a gap of the feed that arrives before the call is counted in the same reply whose notWritten reports it — the information is built after the settle, not before."
+	| var reply info |
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) changeQueueCapacity: 8; start; yourself.
+	[ 1 to: 40 do: [ :i | Smalltalk at: #McpGapProbeGlobal put: i ].
+	reply := self call: 'image_info' arguments: Dictionary new ]
+		ensure: [
+			(Smalltalk includesKey: #McpGapProbeGlobal) ifTrue: [ Smalltalk removeKey: #McpGapProbeGlobal ].
+			SystemChangeNotifier flush ].
+	info := self structured: reply.
+	self assert: ((info at: 'notWritten') anySatisfy: [ :each | (each at: 'kind') = 'lost' ]).
+	self assert: (info at: 'changesLost') > 0
+]
+
+{ #category : #'tests - cancellation' }
+McpEndpointTest >> testABrowserTabsCancelReachesTheWorkspacesSession [
+	"m5 of WS-MC1a's review (slice WS-MC1b): a tab's Cancel… of a workspace's evaluation, which the listener puts on the endpoint's queue (HttpServer >> cancelMcpEvaluation:), is handed to the workspace's session, which cancels its own evaluation: the call's reply is the tool error evaluationCancelled, and the workspace goes on. A pid no workspace runs is not taken."
+	| handle var pid var reply var next |
+	handle := self open: 'tab-cancel'.
+	self deny: (endpoint takeBrowserCancel: 0).
+	self runSchedule: (self holding: #mcpTabCancelHeld until: #mcpTabCancelReleased) during: [
+		self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'Checkpoint reach: #mcpTabCancelHeld. 1'; yourself) id: 907.
+		self serveUntil: [ (endpoint workspaceAt: handle) evaluationPid notNil ].
+		pid := (endpoint workspaceAt: handle) evaluationPid.
+		self assert: (endpoint takeBrowserCancel: pid).
+		reply := (self awaitResponse: 907) at: 'result'.
+		next := self evaluate: '3 + 4' in: handle.
+		Checkpoint reach: #mcpTabCancelReleased ].
+	self assert: (reply at: 'isError').
+	self assert: 'evaluationCancelled' equals: (((self structured: reply) at: 'error') at: 'tag').
+	self assert: '7' equals: ((self structured: next) at: 'printString')
 ]
 
 { #category : #'tests - resources' }

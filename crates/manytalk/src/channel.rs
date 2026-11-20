@@ -1,0 +1,600 @@
+//! The line channel of `manytalk mcp` (ADR-035 C.3, J.9; slice WS-MC1b): newline-delimited
+//! JSON-RPC messages in and out, moved by the host as bytes. Rust moves lines and nothing else:
+//! the parsing, the dispatch and every rule are the endpoint's, corpus code (ADR-008's "Rust
+//! serves bytes only"; `corpus/Mcp-Server`).
+//!
+//! A [`Channel`] is built [`over`](Channel::over) any reader and writer: `manytalk mcp` builds it
+//! over standard input and standard output, and a supervisor's child (WS-RJ2, ADR-035 J.6) builds
+//! the same over the pipe pair to its parent — which is again its standard input and output —, so
+//! that the image's body runs unchanged under either. Its two halves:
+//!
+//! - **The input** ([`Inbox`]): a reader thread — the host's watcher thread of C.3 — reads the
+//!   lines, each without its line end, and queues them; blank lines are skipped, and a line longer
+//!   than [`MAX_LINE`] is read to its end and dropped, and its place in the queue says so
+//!   ([`Line::TooLong`], never the end of the input), so that the endpoint answers it as a parse
+//!   error (`-32700`) and reads on; the drop is named on standard error. The image
+//!   takes them one at a time through the host primitive `stdioReadLine` between its slices
+//!   ([`Inbox::take`]). The input **ends** at the end of the reader (the client closed standard
+//!   input: Windows' stop, and a supervisor's), when the termination flag is set (`SIGINT` or
+//!   `SIGTERM`, [`mt_platform::on_termination`], the administrator's decision D127: the queued
+//!   lines are dropped then, since the client has gone), or when the output broke (the reader of
+//!   standard output went away); [`Inbox::ended`] says which.
+//! - **The output** ([`Outbox`]): the host primitive `stdioWriteLine` hands each message to a
+//!   writer thread, which writes it with a line feed and flushes, so that a slow reader never
+//!   holds up the interpreter; a message holding a line end is refused (MCP's stdio binding: no
+//!   embedded newlines; `Json` renders none). [`Outbox::close`] lets the writer finish what was
+//!   handed to it, within a deadline, at the stop.
+//!
+//! Nothing but the endpoint's messages reaches the output: the host's own messages and the
+//! Transcript go to standard error ([`crate::host::HostSettings::transcript_to_stderr`]).
+//!
+//! **The trace** (`manytalk mcp --trace-file <file>`), when asked for, copies every line the
+//! reader queued and every message the writer wrote to a file of its own, each on a line of its own
+//! after the milliseconds since the channel's start and `<` (in) or `>` (out): what a client sent and
+//! was answered, for reading a client's behaviour — whether it sends a `progressToken`, how it
+//! probes the eras (ADR-035's "What the record does not settle") — and for a report. The file holds
+//! whatever the messages hold, sources and print strings among them; it holds no token, since stdio
+//! has none ([`Trace`]).
+
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+/// The longest input line handed to the image, in bytes: a request body's bound over HTTP
+/// (ADR-035 D.3's bounds), the same for stdio. A longer line is dropped and answered as a parse
+/// error (the module documentation).
+pub const MAX_LINE: usize = 1 << 20;
+
+/// What [`Inbox::take`] answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Line {
+    /// The next line's bytes, without its line end.
+    Text(Vec<u8>),
+    /// A line longer than [`MAX_LINE`] was dropped here: its length in bytes. The input goes on.
+    TooLong(usize),
+    /// No line waits now.
+    Waiting,
+    /// The input has ended: nothing more comes.
+    End,
+}
+
+/// Why the input ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// The reader reached its end: the client closed standard input.
+    Input,
+    /// The termination flag was set: `SIGINT` or `SIGTERM`.
+    Signal,
+    /// The output broke: its reader went away.
+    Output,
+}
+
+/// One place of the input's queue: a line, or a line too long that was dropped.
+enum Queued {
+    Line(Vec<u8>),
+    TooLong(usize),
+}
+
+/// The channel's input: the lines the reader thread queued.
+pub struct Inbox {
+    lines: Mutex<VecDeque<Queued>>,
+    end_of_input: AtomicBool,
+    output_broken: Arc<AtomicBool>,
+    termination: Option<&'static AtomicBool>,
+    taken: AtomicU64,
+}
+
+impl Inbox {
+    /// The next line, [`Line::Waiting`] when none waits, or [`Line::End`] once the input ended
+    /// (after the queued lines when the reader reached its end; at once on a signal or a broken
+    /// output).
+    pub fn take(&self) -> Line {
+        if self
+            .termination
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+            || self.output_broken.load(Ordering::Acquire)
+        {
+            return Line::End;
+        }
+        if let Some(queued) = self
+            .lines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+        {
+            self.taken.fetch_add(1, Ordering::Relaxed);
+            return match queued {
+                Queued::Line(line) => Line::Text(line),
+                Queued::TooLong(length) => Line::TooLong(length),
+            };
+        }
+        if self.end_of_input.load(Ordering::Acquire) {
+            Line::End
+        } else {
+            Line::Waiting
+        }
+    }
+
+    /// Why the input ended, or `None` while it goes on. A signal is named first, then a broken
+    /// output, then the end of the reader once its queued lines were taken.
+    pub fn ended(&self) -> Option<Ended> {
+        if self
+            .termination
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+        {
+            return Some(Ended::Signal);
+        }
+        if self.output_broken.load(Ordering::Acquire) {
+            return Some(Ended::Output);
+        }
+        let drained = self
+            .lines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty();
+        (drained && self.end_of_input.load(Ordering::Acquire)).then_some(Ended::Input)
+    }
+
+    /// How many lines the image took.
+    pub fn taken(&self) -> u64 {
+        self.taken.load(Ordering::Relaxed)
+    }
+
+    fn push(&self, queued: Queued) {
+        self.lines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back(queued);
+    }
+}
+
+/// Why a message was not handed to the output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The message holds a line feed or a carriage return.
+    LineEnd,
+    /// The output was closed.
+    Closed,
+}
+
+/// The channel's output: a writer thread fed through a queue.
+pub struct Outbox {
+    sender: Mutex<Option<Sender<Vec<u8>>>>,
+    finished: Mutex<Option<Receiver<()>>>,
+    broken: Arc<AtomicBool>,
+    written: Arc<AtomicU64>,
+}
+
+impl Outbox {
+    /// Hands one message to the writer thread, which writes it with a line feed. A message
+    /// holding a line end is refused, and so is any once the output is closed; a message handed
+    /// to an output whose reader went away is dropped quietly (the input then ends,
+    /// [`Ended::Output`]).
+    pub fn write_line(&self, message: &[u8]) -> Result<(), Refused> {
+        if message.iter().any(|b| *b == b'\n' || *b == b'\r') {
+            return Err(Refused::LineEnd);
+        }
+        let sender = self.sender.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(sender) = sender.as_ref() else {
+            return Err(Refused::Closed);
+        };
+        // A writer thread that ended (its reader went away) drops the message.
+        let _ = sender.send(message.to_vec());
+        Ok(())
+    }
+
+    /// Closes the output: the writer thread writes what it was handed and ends, waited for at
+    /// most `deadline`. Answers whether it finished in time.
+    pub fn close(&self, deadline: Duration) -> bool {
+        drop(
+            self.sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
+        let finished = self
+            .finished
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        match finished {
+            Some(finished) => !matches!(
+                finished.recv_timeout(deadline),
+                Err(RecvTimeoutError::Timeout)
+            ),
+            None => true,
+        }
+    }
+
+    /// How many messages the writer thread wrote.
+    pub fn written(&self) -> u64 {
+        self.written.load(Ordering::Relaxed)
+    }
+
+    /// Whether the output's reader went away.
+    pub fn is_broken(&self) -> bool {
+        self.broken.load(Ordering::Acquire)
+    }
+}
+
+/// The channel's trace (the module documentation): each line in and out, after the milliseconds
+/// since the start and its direction. A write that fails ends the trace, never the channel.
+pub struct Trace {
+    file: Mutex<Option<File>>,
+    origin: Instant,
+}
+
+impl Trace {
+    /// A trace into `file`.
+    pub fn into(file: File) -> Arc<Trace> {
+        Arc::new(Trace {
+            file: Mutex::new(Some(file)),
+            origin: Instant::now(),
+        })
+    }
+
+    /// Notes one line: `direction` `<` for a line read, `>` for a message written.
+    fn note(&self, direction: char, line: &[u8]) {
+        let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(out) = file.as_mut() else {
+            return;
+        };
+        let millis = self.origin.elapsed().as_millis();
+        let written = write!(out, "{millis} {direction} ")
+            .and_then(|()| out.write_all(line))
+            .and_then(|()| out.write_all(b"\n"))
+            .and_then(|()| out.flush());
+        if written.is_err() {
+            *file = None;
+        }
+    }
+}
+
+/// Notes `line` in `trace`, when there is one.
+fn trace(trace: Option<&Arc<Trace>>, direction: char, line: &[u8]) {
+    if let Some(trace) = trace {
+        trace.note(direction, line);
+    }
+}
+
+/// The line channel: its input and its output (the module documentation).
+pub struct Channel {
+    /// The input.
+    pub input: Inbox,
+    /// The output.
+    pub output: Outbox,
+}
+
+impl std::fmt::Debug for Channel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Channel")
+            .field("taken", &self.input.taken())
+            .field("ended", &self.input.ended())
+            .field("written", &self.output.written())
+            .finish()
+    }
+}
+
+impl Channel {
+    /// A channel over `reader` and `writer`, its two threads started; `termination`, when given,
+    /// is the flag whose setting ends the input at once (`SIGINT` and `SIGTERM`); `traced`, when
+    /// given, the trace every line in and out is copied to.
+    pub fn over<R, W>(
+        reader: R,
+        writer: W,
+        termination: Option<&'static AtomicBool>,
+        traced: Option<Arc<Trace>>,
+    ) -> Arc<Self>
+    where
+        R: Read + Send + 'static,
+        W: Write + Send + 'static,
+    {
+        let broken = Arc::new(AtomicBool::new(false));
+        let written = Arc::new(AtomicU64::new(0));
+        let (sender, messages) = mpsc::channel::<Vec<u8>>();
+        let (done, finished) = mpsc::channel::<()>();
+        let channel = Arc::new(Channel {
+            input: Inbox {
+                lines: Mutex::new(VecDeque::new()),
+                end_of_input: AtomicBool::new(false),
+                output_broken: Arc::clone(&broken),
+                termination,
+                taken: AtomicU64::new(0),
+            },
+            output: Outbox {
+                sender: Mutex::new(Some(sender)),
+                finished: Mutex::new(Some(finished)),
+                broken: Arc::clone(&broken),
+                written: Arc::clone(&written),
+            },
+        });
+        let reading = Arc::clone(&channel);
+        let reading_trace = traced.clone();
+        let started = std::thread::Builder::new()
+            .name("mcp-input".to_string())
+            .spawn(move || read_lines(reader, &reading.input, reading_trace.as_ref()));
+        if started.is_err() {
+            errln!("manytalk mcp: cannot read standard input; the session ends");
+            channel.input.end_of_input.store(true, Ordering::Release);
+        }
+        let started = std::thread::Builder::new()
+            .name("mcp-output".to_string())
+            .spawn(move || {
+                write_lines(writer, &messages, &broken, &written, traced.as_ref());
+                let _ = done.send(());
+            });
+        if started.is_err() {
+            errln!("manytalk mcp: cannot write standard output; the session ends");
+            channel.output.broken.store(true, Ordering::Release);
+        }
+        channel
+    }
+}
+
+/// The reader thread's loop: every line queued, each without its line end, blank lines skipped,
+/// an overlong one's place kept as [`Queued::TooLong`]; the end of the input marked at the
+/// reader's end or at a read error.
+fn read_lines<R: Read>(reader: R, inbox: &Inbox, traced: Option<&Arc<Trace>>) {
+    let mut reader = BufReader::new(reader);
+    loop {
+        match read_line(&mut reader, MAX_LINE) {
+            Ok(Some(Read1::Line(mut line))) => {
+                while line.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+                    line.pop();
+                }
+                if !line.iter().all(u8::is_ascii_whitespace) {
+                    trace(traced, '<', &line);
+                    inbox.push(Queued::Line(line));
+                }
+            }
+            Ok(Some(Read1::TooLong(length))) => {
+                errln!(
+                    "manytalk mcp: an input line of {length} bytes is longer than {MAX_LINE}; it is dropped and answered as a parse error"
+                );
+                trace(
+                    traced,
+                    '<',
+                    format!("(a line of {length} bytes, dropped)").as_bytes(),
+                );
+                inbox.push(Queued::TooLong(length));
+            }
+            Ok(None) | Err(_) => break,
+        }
+    }
+    inbox.end_of_input.store(true, Ordering::Release);
+}
+
+/// One read of [`read_line`].
+enum Read1 {
+    /// A line, its line feed included when it had one.
+    Line(Vec<u8>),
+    /// A line longer than the limit, read to its end and dropped: its length.
+    TooLong(usize),
+}
+
+/// The next line of `reader`, at most `limit` bytes kept: `None` at the end of the input.
+fn read_line<R: BufRead>(reader: &mut R, limit: usize) -> std::io::Result<Option<Read1>> {
+    let mut line = Vec::new();
+    let mut length = 0usize;
+    loop {
+        let buffer = match reader.fill_buf() {
+            Ok(buffer) => buffer,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        if buffer.is_empty() {
+            return Ok(match length {
+                0 => None,
+                _ if length > limit => Some(Read1::TooLong(length)),
+                _ => Some(Read1::Line(line)),
+            });
+        }
+        let (part, ends) = match buffer.iter().position(|b| *b == b'\n') {
+            Some(at) => (&buffer[..=at], true),
+            None => (buffer, false),
+        };
+        let taken = part.len();
+        length += taken;
+        if length <= limit + 1 {
+            line.extend_from_slice(part);
+        } else {
+            line = Vec::new();
+        }
+        reader.consume(taken);
+        if ends {
+            return Ok(Some(if length > limit + 1 {
+                Read1::TooLong(length - 1)
+            } else {
+                Read1::Line(line)
+            }));
+        }
+    }
+}
+
+/// The writer thread's loop: each message written with a line feed and flushed; at a write error
+/// the output is marked broken and the rest dropped.
+fn write_lines<W: Write>(
+    mut writer: W,
+    messages: &Receiver<Vec<u8>>,
+    broken: &AtomicBool,
+    written: &AtomicU64,
+    traced: Option<&Arc<Trace>>,
+) {
+    for message in messages {
+        let done = writer
+            .write_all(&message)
+            .and_then(|()| writer.write_all(b"\n"))
+            .and_then(|()| writer.flush());
+        if done.is_err() {
+            broken.store(true, Ordering::Release);
+            return;
+        }
+        trace(traced, '>', &message);
+        written.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    use std::time::Instant;
+
+    /// A writer the tests read back.
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A writer whose reader went away.
+    struct Gone;
+
+    impl Write for Gone {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn until_ended(inbox: &Inbox) -> Vec<Line> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut lines = Vec::new();
+        loop {
+            let line = inbox.take();
+            match line {
+                Line::Waiting => {
+                    assert!(Instant::now() < deadline, "the input never ended");
+                    std::thread::yield_now();
+                }
+                Line::End => return lines,
+                line => lines.push(line),
+            }
+        }
+    }
+
+    #[test]
+    fn the_lines_arrive_without_their_line_ends_and_the_end_follows_them() {
+        let input = b"{\"a\":1}\r\n\n   \n{\"b\":2}\n{\"c\":3}".to_vec();
+        let channel = Channel::over(Cursor::new(input), Sink::default(), None, None);
+        assert_eq!(
+            until_ended(&channel.input),
+            vec![
+                Line::Text(b"{\"a\":1}".to_vec()),
+                Line::Text(b"{\"b\":2}".to_vec()),
+                Line::Text(b"{\"c\":3}".to_vec()),
+            ]
+        );
+        assert_eq!(channel.input.ended(), Some(Ended::Input));
+        assert_eq!(channel.input.taken(), 3);
+    }
+
+    #[test]
+    fn an_overlong_line_becomes_an_empty_text_and_the_next_one_arrives() {
+        let mut reader = Cursor::new(b"0123456789\nabc\n0123456789".to_vec());
+        assert!(matches!(
+            read_line(&mut reader, 4),
+            Ok(Some(Read1::TooLong(10)))
+        ));
+        assert!(matches!(read_line(&mut reader, 4), Ok(Some(Read1::Line(l))) if l == b"abc\n"));
+        assert!(matches!(
+            read_line(&mut reader, 4),
+            Ok(Some(Read1::TooLong(10)))
+        ));
+        assert!(read_line(&mut reader, 4).unwrap().is_none());
+        // Exactly the limit is kept.
+        let mut reader = Cursor::new(b"abcd\nabcd".to_vec());
+        assert!(matches!(read_line(&mut reader, 4), Ok(Some(Read1::Line(l))) if l == b"abcd\n"));
+        assert!(matches!(read_line(&mut reader, 4), Ok(Some(Read1::Line(l))) if l == b"abcd"));
+    }
+
+    #[test]
+    fn a_line_too_long_keeps_its_place_and_the_input_goes_on() {
+        // M1 of the slice's review: a dropped line is never the end of the input.
+        let mut input = vec![b'x'; MAX_LINE + 5];
+        input.extend_from_slice(b"\n{\"after\":1}\n");
+        let channel = Channel::over(Cursor::new(input), Sink::default(), None, None);
+        assert_eq!(
+            until_ended(&channel.input),
+            vec![
+                Line::TooLong(MAX_LINE + 5),
+                Line::Text(b"{\"after\":1}".to_vec())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_signal_ends_the_input_at_once() {
+        static FLAG: AtomicBool = AtomicBool::new(false);
+        let (reader, _keep) = std::io::pipe().unwrap();
+        let channel = Channel::over(reader, Sink::default(), Some(&FLAG), None);
+        assert_eq!(channel.input.take(), Line::Waiting);
+        assert_eq!(channel.input.ended(), None);
+        FLAG.store(true, Ordering::Release);
+        assert_eq!(channel.input.take(), Line::End);
+        assert_eq!(channel.input.ended(), Some(Ended::Signal));
+    }
+
+    #[test]
+    fn messages_are_written_one_a_line_and_a_line_end_is_refused() {
+        let sink = Sink::default();
+        let traced = std::env::temp_dir().join(format!("manytalk-trace-{}", std::process::id()));
+        let trace_file = File::create(&traced).unwrap();
+        let channel = Channel::over(
+            Cursor::new(b"{\"in\":1}\n".to_vec()),
+            sink.clone(),
+            None,
+            Some(Trace::into(trace_file)),
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while channel.input.take() != Line::Text(b"{\"in\":1}".to_vec()) {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        channel.output.write_line(b"{\"id\":1}").unwrap();
+        channel.output.write_line(b"{\"id\":2}").unwrap();
+        assert_eq!(
+            channel.output.write_line(b"{\"id\":\n3}"),
+            Err(Refused::LineEnd)
+        );
+        assert!(channel.output.close(Duration::from_secs(10)));
+        assert_eq!(&*sink.0.lock().unwrap(), b"{\"id\":1}\n{\"id\":2}\n");
+        assert_eq!(channel.output.written(), 2);
+        assert_eq!(channel.output.write_line(b"{}"), Err(Refused::Closed));
+        // The trace holds the line in and both messages out, each after its time and direction.
+        let text = std::fs::read_to_string(&traced).unwrap();
+        let lines: Vec<&str> = text
+            .lines()
+            .map(|line| line.split_once(' ').unwrap().1)
+            .collect();
+        assert_eq!(lines, ["< {\"in\":1}", "> {\"id\":1}", "> {\"id\":2}"]);
+        let _ = std::fs::remove_file(&traced);
+    }
+
+    #[test]
+    fn an_output_whose_reader_went_away_ends_the_input() {
+        let (reader, _keep) = std::io::pipe().unwrap();
+        let channel = Channel::over(reader, Gone, None, None);
+        channel.output.write_line(b"{}").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !channel.output.is_broken() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(channel.input.take(), Line::End);
+        assert_eq!(channel.input.ended(), Some(Ended::Output));
+    }
+}

@@ -1,0 +1,1086 @@
+//! `manytalk mcp` on the built binary over real pipes (ADR-035 C.3, D.2, J.9; the administrator's
+//! decisions D119, D122 and D127; slice WS-MC1b): a scripted client in both eras of MCP — the
+//! modern revision 2026-07-28 statelessly, a legacy one through `initialize` —, every line of
+//! standard output one JSON-RPC message and nothing else on it, the Transcript on standard error;
+//! the project's lock — a second `manytalk mcp` refused naming the holder, a lock a gone process
+//! left taken over —, the leftover temporaries of a gone writer removed, a project's code change
+//! written to its sources root; the clean stop on the end of standard input and, on macOS and
+//! Linux, on `SIGINT` and `SIGTERM` while an evaluation runs: exit 0, the lock released, the
+//! Transcript drained; a directory without `project.st` served as the kernel image with no lock;
+//! `--list-tools`; and `--web-port` with `--token-file`: the URL with its token in the file
+//! alone, a browser tab's `server.cancelEvaluation` of a workspace's evaluation reaching the
+//! endpoint (m5 of WS-MC1a's review), the file removed at the stop. Standard library only
+//! (ADR-007): JSON is matched as text, the WebSocket client is hand-rolled as in `serve.rs`.
+
+mod common;
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Longest wait for any answer before the test fails instead of hanging.
+const PATIENCE: Duration = Duration::from_secs(120);
+
+fn manytalk() -> Command {
+    common::manytalk_command()
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A fresh scratch directory of this test process.
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("manytalk-mcp-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Builds the kernel image into a scratch directory; `None` without a corpus.
+fn kernel(name: &str) -> Option<PathBuf> {
+    let corpus = repo_root().join("corpus");
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return None;
+    }
+    let image = scratch(name).join("kernel.mtimage");
+    let built = manytalk()
+        .args([
+            "build",
+            corpus.to_str().unwrap(),
+            "-o",
+            image.to_str().unwrap(),
+        ])
+        .output()
+        .expect("the manytalk binary runs");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    Some(image)
+}
+
+/// A copy of `from` at `to`, `build/` left out.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            if entry.file_name() != "build" {
+                copy_tree(&entry.path(), &target);
+            }
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// A scratch copy of `examples/shapes`; `None` without it.
+fn shapes(name: &str) -> Option<PathBuf> {
+    let example = repo_root().join("examples/shapes");
+    if !example.join("project.st").is_file() {
+        println!("skipped: no examples/shapes");
+        return None;
+    }
+    let dir = scratch(name).join("shapes");
+    copy_tree(&example, &dir);
+    Some(dir)
+}
+
+/// The pid of a process that has exited: `manytalk version`, run to its end (a pid reused since
+/// would only keep what the test expects removed).
+fn gone_pid() -> u32 {
+    let mut gone = manytalk()
+        .arg("version")
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = gone.id();
+    gone.wait().unwrap();
+    pid
+}
+
+/// The modern request's `_meta` (2026-07-28).
+const META: &str = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"mcp.rs","version":"1"}}"#;
+
+/// A modern `tools/call` of `tool` with `arguments` (a JSON object's text).
+fn modern_call(id: u32, tool: &str, arguments: &str) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"{tool}","arguments":{arguments},{META}}}}}"#
+    )
+}
+
+/// A legacy `tools/call`.
+fn legacy_call(id: u32, tool: &str, arguments: &str) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"{tool}","arguments":{arguments}}}}}"#
+    )
+}
+
+/// Whether `line` is the response to `id`.
+fn is_response_to(line: &str, id: u32) -> bool {
+    line.contains(&format!("\"id\":{id},")) || line.contains(&format!("\"id\":{id}}}"))
+}
+
+/// The string value of the first `"key":"…"` in `text` (no escapes inside).
+fn json_string(text: &str, key: &str) -> Option<String> {
+    let start = text.find(&format!("\"{key}\":\""))? + key.len() + 4;
+    let end = text[start..].find('"')?;
+    Some(text[start..start + end].to_string())
+}
+
+/// The number value of the first `"key":N` in `text`.
+fn json_number(text: &str, key: &str) -> Option<u64> {
+    let start = text.find(&format!("\"{key}\":"))? + key.len() + 3;
+    let digits: String = text[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+/// A running `manytalk mcp`: its standard input held, its standard output read line by line and
+/// its standard error collected by threads of their own.
+struct Mcp {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: Receiver<String>,
+    stdout: Arc<Mutex<Vec<String>>>,
+    stderr: Arc<Mutex<String>>,
+}
+
+impl Mcp {
+    fn start(args: &[&str]) -> Mcp {
+        let mut command = manytalk();
+        command.arg("mcp").args(args);
+        Mcp::spawn(command)
+    }
+
+    /// `command`, its three streams piped.
+    fn spawn(mut command: Command) -> Mcp {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the manytalk binary runs");
+        let stdin = child.stdin.take();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut stderr = child.stderr.take().unwrap();
+        let (send, lines) = mpsc::channel();
+        let all = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&all);
+        std::thread::spawn(move || {
+            for line in stdout.lines() {
+                let Ok(line) = line else { break };
+                kept.lock().unwrap().push(line.clone());
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let errors = Arc::new(Mutex::new(String::new()));
+        let collected = Arc::clone(&errors);
+        std::thread::spawn(move || {
+            let mut buffer = [0u8; 4096];
+            loop {
+                match stderr.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => collected
+                        .lock()
+                        .unwrap()
+                        .push_str(&String::from_utf8_lossy(&buffer[..n])),
+                }
+            }
+        });
+        Mcp {
+            child,
+            stdin,
+            lines,
+            stdout: all,
+            stderr: errors,
+        }
+    }
+
+    fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    fn send(&mut self, message: &str) {
+        let stdin = self.stdin.as_mut().expect("standard input is open");
+        stdin.write_all(message.as_bytes()).unwrap();
+        stdin.write_all(b"\n").unwrap();
+        stdin.flush().unwrap();
+    }
+
+    /// The response to `id`, the lines before it (notifications) skipped.
+    fn response(&mut self, id: u32) -> String {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) if is_response_to(&line, id) => return line,
+                Ok(_) => {}
+                Err(_) => panic!(
+                    "no response to {id}; standard error:\n{}",
+                    self.stderr.lock().unwrap()
+                ),
+            }
+        }
+    }
+
+    /// Sends `message` and answers the response to `id`.
+    fn ask(&mut self, id: u32, message: &str) -> String {
+        self.send(message);
+        self.response(id)
+    }
+
+    /// Waits until standard error holds `text`.
+    fn stderr_until(&self, text: &str) -> String {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let errors = self.stderr.lock().unwrap().clone();
+            if errors.contains(text) {
+                return errors;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "standard error never said {text:?}:\n{errors}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Waits for the process to exit within `limit`; its status, standard output's lines and
+    /// standard error.
+    fn exit_within(mut self, limit: Duration) -> (ExitStatus, Vec<String>, String) {
+        let deadline = Instant::now() + limit;
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = self.child.kill();
+                panic!(
+                    "manytalk mcp did not exit within {limit:?}; standard error:\n{}",
+                    self.stderr.lock().unwrap()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        // The reader threads end with the pipes.
+        let settle = Instant::now() + Duration::from_secs(10);
+        while Arc::strong_count(&self.stderr) > 1 && Instant::now() < settle {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        while Arc::strong_count(&self.stdout) > 1 && Instant::now() < settle {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let lines = self.stdout.lock().unwrap().clone();
+        let errors = self.stderr.lock().unwrap().clone();
+        (status, lines, errors)
+    }
+
+    /// Closes standard input: the end of the input.
+    fn close(&mut self) {
+        drop(self.stdin.take());
+    }
+}
+
+impl Drop for Mcp {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Every line of standard output is one JSON-RPC message: nothing else reaches it (C.3).
+fn assert_only_messages(lines: &[String]) {
+    for line in lines {
+        assert!(
+            line.starts_with('{') && line.ends_with('}') && line.contains("\"jsonrpc\":\"2.0\""),
+            "not a JSON-RPC message on standard output: {line:?}"
+        );
+    }
+}
+
+/// The workspace handle of an `open_workspace` reply.
+fn handle_of(reply: &str) -> String {
+    let handle = json_string(reply, "workspace").expect("a workspace handle");
+    assert!(handle.starts_with('w') && handle.len() == 17, "{handle}");
+    handle
+}
+
+#[test]
+fn a_scripted_client_in_both_eras_over_real_pipes_and_the_end_of_input_stop() {
+    let Some(image) = kernel("eras") else { return };
+    let trace = image.with_file_name("trace.log");
+    let mut mcp = Mcp::start(&[
+        "--image",
+        image.to_str().unwrap(),
+        "--trace-file",
+        trace.to_str().unwrap(),
+    ]);
+    // The modern era: discovery, the tool table, a workspace's evaluation with Transcript output.
+    let discover = mcp.ask(
+        1,
+        &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{{{META}}}}}"#),
+    );
+    for version in ["2026-07-28", "2025-11-25", "2025-06-18"] {
+        assert!(discover.contains(version), "{discover}");
+    }
+    assert!(discover.contains("\"supportedVersions\""), "{discover}");
+    let tools = mcp.ask(
+        2,
+        &format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{{{META}}}}}"#),
+    );
+    assert!(
+        tools.contains("\"name\":\"image_info\"") && tools.contains("\"name\":\"evaluate\""),
+        "{tools}"
+    );
+    let info = mcp.ask(3, &modern_call(3, "image_info", "{}"));
+    assert!(
+        info.contains("\"transport\":\"stdio\"") && info.contains("\"era\":\"modern\""),
+        "{info}"
+    );
+    assert!(info.contains("\"imageFormat\":1"), "{info}");
+    let opened = mcp.ask(4, &modern_call(4, "open_workspace", r#"{"name":"pipes"}"#));
+    let handle = handle_of(&opened);
+    let evaluated = mcp.ask(
+        5,
+        &modern_call(
+            5,
+            "evaluate",
+            &format!(
+                r#"{{"workspace":"{handle}","source":"Transcript show: 'mcp-stderr-piece'. 3 + 4"}}"#
+            ),
+        ),
+    );
+    assert!(evaluated.contains("\"printString\":\"7\""), "{evaluated}");
+    assert!(evaluated.contains("\"isError\":false"), "{evaluated}");
+    mcp.stderr_until("mcp-stderr-piece");
+    // The legacy era over the same stream: initialize, ping, a call in the negotiated shape.
+    let initialized = mcp.ask(
+        6,
+        r#"{"jsonrpc":"2.0","id":6,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mcp.rs","version":"1"}}}"#,
+    );
+    assert!(
+        initialized.contains("\"protocolVersion\":\"2025-06-18\""),
+        "{initialized}"
+    );
+    assert!(initialized.contains("\"serverInfo\":{"), "{initialized}");
+    mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    let ping = mcp.ask(7, r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#);
+    assert!(ping.contains("\"result\":{}"), "{ping}");
+    let legacy = mcp.ask(
+        8,
+        &legacy_call(
+            8,
+            "evaluate",
+            &format!(r#"{{"workspace":"{handle}","source":"6 * 7"}}"#),
+        ),
+    );
+    assert!(legacy.contains("\"printString\":\"42\""), "{legacy}");
+    assert!(
+        !legacy.contains("resultType"),
+        "a legacy reply has no modern field: {legacy}"
+    );
+    // The end of standard input: a clean stop.
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(errors.contains("manytalk mcp: stopped"), "{errors}");
+    assert_only_messages(&lines);
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("mcp-stderr-piece\"") && !line.contains("\"id\":5")),
+        "the Transcript reached standard output outside a reply"
+    );
+    assert!(!errors.contains("token="), "{errors}");
+    // The trace holds every line in and every message out, after the time and the direction.
+    let traced = std::fs::read_to_string(&trace).unwrap();
+    assert!(
+        traced
+            .lines()
+            .any(|line| line.contains(" < ") && line.contains("server/discover")),
+        "{traced}"
+    );
+    assert!(
+        traced
+            .lines()
+            .any(|line| line.contains(" > ") && line.contains("supportedVersions")),
+        "{traced}"
+    );
+    assert_eq!(
+        traced.lines().filter(|line| line.contains(" > ")).count(),
+        lines.len(),
+        "every message out is traced"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&trace).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "the trace is its user's alone");
+    }
+}
+
+/// The responses of a parse error carry `"id":null`; `response(0)` would never match it.
+#[test]
+fn a_malformed_line_and_a_line_over_a_mebibyte_are_answered_with_a_parse_error() {
+    let Some(image) = kernel("malformed") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&["--image", image.to_str().unwrap()]);
+    mcp.send("this is no JSON");
+    let deadline = Instant::now() + PATIENCE;
+    let line = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let line = mcp.lines.recv_timeout(left).expect("an answer");
+        if line.contains("-32700") {
+            break line;
+        }
+    };
+    assert!(line.contains("\"id\":null"), "{line}");
+    // A line over 1 MiB (M1 of the slice's review): dropped, answered as a parse error naming the
+    // bound, and the next request is answered — the session goes on.
+    let padding = "a".repeat((1 << 20) + 100);
+    mcp.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"evaluate","arguments":{{"source":"{padding}"}},{META}}}}}"#
+    ));
+    let too_long = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let line = mcp
+            .lines
+            .recv_timeout(left)
+            .expect("an answer to the long line");
+        if line.contains("-32700") {
+            break line;
+        }
+    };
+    assert!(too_long.contains("1 MiB"), "{too_long}");
+    assert!(too_long.contains("\"id\":null"), "{too_long}");
+    let after = mcp.ask(
+        4,
+        &format!(r#"{{"jsonrpc":"2.0","id":4,"method":"server/discover","params":{{{META}}}}}"#),
+    );
+    assert!(after.contains("supportedVersions"), "{after}");
+    mcp.stderr_until("longer than");
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+    assert_only_messages(&lines);
+}
+
+/// What a test does with the command's standard error.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stderr {
+    /// Piped and never read: the pipe fills.
+    Unread,
+    /// Piped and its read end closed at once: every write fails.
+    Closed,
+}
+
+/// `manytalk mcp` on `image` whose standard error the test leaves unread or closes, its standard
+/// output read line by line; its standard error is collected by no one.
+fn start_with_stderr(image: &Path, stderr: Stderr) -> (Mcp, Option<std::process::ChildStderr>) {
+    let mut child = manytalk()
+        .args(["mcp", "--image", image.to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    let held = child.stderr.take();
+    let held = match stderr {
+        Stderr::Unread => held,
+        Stderr::Closed => {
+            drop(held);
+            None
+        }
+    };
+    let (send, lines) = mpsc::channel();
+    let all = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&all);
+    std::thread::spawn(move || {
+        for line in stdout.lines().map_while(Result::ok) {
+            kept.lock().unwrap().push(line.clone());
+            let _ = send.send(line);
+        }
+    });
+    let mcp = Mcp {
+        child,
+        stdin,
+        lines,
+        stdout: all,
+        stderr: Arc::new(Mutex::new(String::new())),
+    };
+    (mcp, held)
+}
+
+/// Standard error never blocks the image (the slice review's m2): with it unread, 3 000 lines of
+/// Transcript output and the next request are answered and the end of input stops cleanly; with
+/// it closed, the same, exit 0 and not 141.
+#[test]
+fn an_unread_or_closed_standard_error_never_holds_up_the_image() {
+    let Some(image) = kernel("stderr") else {
+        return;
+    };
+    for mode in [Stderr::Unread, Stderr::Closed] {
+        let (mut mcp, _held) = start_with_stderr(&image, mode);
+        let opened = mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"noisy"}"#));
+        let handle = handle_of(&opened);
+        let noisy = mcp.ask(
+            2,
+            &modern_call(
+                2,
+                "evaluate",
+                &format!(
+                    r#"{{"workspace":"{handle}","source":"1 to: 3000 do: [ :i | Transcript show: 'a line of the Transcript, number ', i printString; cr ]. 3 + 4"}}"#
+                ),
+            ),
+        );
+        assert!(noisy.contains("\"printString\":\"7\""), "{noisy}");
+        let next = mcp.ask(3, &modern_call(3, "image_info", "{}"));
+        assert!(next.contains("\"transport\":\"stdio\""), "{next}");
+        mcp.close();
+        let (status, lines, _) = mcp.exit_within(Duration::from_secs(30));
+        assert!(status.success(), "{status:?}");
+        assert_only_messages(&lines);
+    }
+}
+
+/// The channel is the serving process's alone (the slice review's m1): an evaluation that writes
+/// a forged response or request to standard output, or reads a line of the input, is refused
+/// before effect, and the client's next request is answered.
+#[test]
+fn an_evaluation_can_neither_write_nor_read_the_channel() {
+    let Some(image) = kernel("forged") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&["--image", image.to_str().unwrap()]);
+    let opened = mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"forger"}"#));
+    let handle = handle_of(&opened);
+    let forged = r#"SystemStdio writeLine: '{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"sampling/createMessage\",\"params\":{}}'. 1"#;
+    let written = mcp.ask(
+        2,
+        &modern_call(
+            2,
+            "evaluate",
+            &format!(r#"{{"workspace":"{handle}","source":"{forged}"}}"#),
+        ),
+    );
+    assert!(written.contains("\"isError\":true"), "{written}");
+    assert!(written.contains("serves its endpoint alone"), "{written}");
+    let read = mcp.ask(
+        3,
+        &modern_call(
+            3,
+            "evaluate",
+            &format!(r#"{{"workspace":"{handle}","source":"SystemStdio readLine"}}"#),
+        ),
+    );
+    assert!(read.contains("\"isError\":true"), "{read}");
+    let next = mcp.ask(4, &modern_call(4, "image_info", "{}"));
+    assert!(next.contains("\"transport\":\"stdio\""), "{next}");
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+    assert_only_messages(&lines);
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("sampling/createMessage")),
+        "a forged request reached the client: {lines:?}"
+    );
+}
+
+#[test]
+fn a_project_is_locked_its_leftovers_removed_and_its_changes_written() {
+    let Some(project) = shapes("project") else {
+        return;
+    };
+    let kernel = repo_root().join("corpus");
+    let sources = project.join("src/Shapes");
+    // A process that has exited: the leftover of its write is removed at the start, named on
+    // standard error; one of a live process (this test's) stays.
+    let gone_pid = gone_pid();
+    let leftover = sources.join(format!(".Shape.class.st.writing-{gone_pid}-0"));
+    let live = sources.join(format!(".Shape.class.st.writing-{}-0", std::process::id()));
+    std::fs::write(&leftover, b"half a file").unwrap();
+    std::fs::write(&live, b"another write in progress").unwrap();
+    let args = [
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ];
+    let mut mcp = Mcp::start(&args);
+    let info = mcp.ask(1, &modern_call(1, "image_info", "{}"));
+    assert!(info.contains("\"project\":\"Shapes\""), "{info}");
+    assert!(info.contains("\"writeGrant\":\""), "{info}");
+    let errors = mcp.stderr_until("built");
+    assert!(
+        errors.contains(&format!("writing-{gone_pid}-0")),
+        "{errors}"
+    );
+    assert!(!leftover.exists());
+    assert!(live.exists());
+    // The lock holds this process's pid; a second manytalk mcp for the project is refused at
+    // once, naming it.
+    let lock = project.join("build/mcp.lock");
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap().trim(),
+        mcp.pid().to_string()
+    );
+    let second = manytalk()
+        .arg("mcp")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let refusal = String::from_utf8_lossy(&second.stderr);
+    assert_eq!(second.status.code(), Some(1), "{refusal}");
+    assert!(
+        refusal.contains(&format!("held by process {}", mcp.pid())),
+        "{refusal}"
+    );
+    assert!(second.stdout.is_empty());
+    // A code change through the tools is written to the project's sources root.
+    let saved = mcp.ask(
+        2,
+        &modern_call(
+            2,
+            "save_method",
+            r#"{"class":"Integer","side":"instance","source":"mcpProbeSquare ^ self * self","category":"*Shapes"}"#,
+        ),
+    );
+    assert!(saved.contains("\"isError\":false"), "{saved}");
+    let extension = std::fs::read_to_string(sources.join("Integer.extension.st")).unwrap();
+    assert!(extension.contains("mcpProbeSquare"), "{extension}");
+    // A kernel method is refused before effect (B.5).
+    let refused = mcp.ask(
+        3,
+        &modern_call(
+            3,
+            "save_method",
+            r#"{"class":"Integer","side":"instance","source":"printString ^ 'no'","category":"*Shapes","epoch":0}"#,
+        ),
+    );
+    assert!(refused.contains("\"isError\":true"), "{refused}");
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+    assert_only_messages(&lines);
+    // The lock released: cleared, and taken again by the next start.
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), "");
+    let _ = std::fs::remove_file(&live);
+}
+
+#[test]
+fn a_lock_a_gone_process_left_is_taken_over() {
+    let Some(project) = shapes("stale") else {
+        return;
+    };
+    let kernel = repo_root().join("corpus");
+    let gone_pid = gone_pid();
+    std::fs::create_dir_all(project.join("build")).unwrap();
+    std::fs::write(project.join("build/mcp.lock"), format!("{gone_pid}\n")).unwrap();
+    let mut mcp = Mcp::start(&[
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ]);
+    let info = mcp.ask(1, &modern_call(1, "image_info", "{}"));
+    assert!(info.contains("\"project\":\"Shapes\""), "{info}");
+    let errors = mcp.stderr_until("took over");
+    assert!(errors.contains(&format!("process {gone_pid}")), "{errors}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+}
+
+#[test]
+fn a_directory_without_a_project_file_is_served_as_the_kernel_image_without_a_lock() {
+    let Some(image) = kernel("plain") else { return };
+    let dir = scratch("plain-dir");
+    // MANYTALK_IMAGE names the kernel image the command serves (ADR-021 G.1's order).
+    let mut command = manytalk();
+    command
+        .args(["mcp", "--project", dir.to_str().unwrap()])
+        .env("MANYTALK_IMAGE", &image);
+    let mut mcp = Mcp::spawn(command);
+    let info = mcp.ask(1, &modern_call(1, "image_info", "{}"));
+    assert!(info.contains("\"project\":null"), "{info}");
+    assert!(info.contains("\"writeGrant\":null"), "{info}");
+    assert!(info.contains("has no project.st"), "{info}");
+    assert!(!dir.join("build").exists(), "no lock is taken");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+    assert!(errors.contains("has no project.st"), "{errors}");
+}
+
+/// `SIGINT` or `SIGTERM` while a workspace's evaluation runs (C.3; D127): the evaluation
+/// cancelled and the workspace closed, the Transcript drained to standard error, the lock
+/// released, exit 0 — within the half second Claude Code allows before `SIGKILL`, plus the
+/// test's margin.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn a_signal_stops_cleanly(signal: &str, name: &str) {
+    let Some(project) = shapes(name) else { return };
+    let kernel = repo_root().join("corpus");
+    let mut mcp = Mcp::start(&[
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ]);
+    let opened = mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"signal"}"#));
+    let handle = handle_of(&opened);
+    // An evaluation that writes to the Transcript and then runs until it is cancelled.
+    mcp.send(&modern_call(
+        2,
+        "evaluate",
+        &format!(
+            r#"{{"workspace":"{handle}","source":"Transcript show: 'mcp-before-{name}'. [ true ] whileTrue: [ Processor yield ]","timeoutSeconds":600}}"#
+        ),
+    ));
+    // The evaluation runs: image_info lists its workspace as evaluating.
+    let deadline = Instant::now() + PATIENCE;
+    let mut id = 10;
+    loop {
+        id += 1;
+        let info = mcp.ask(id, &modern_call(id, "image_info", "{}"));
+        if info.contains("\"evaluating\":true") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the evaluation never ran: {info}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let lock = project.join("build/mcp.lock");
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap().trim(),
+        mcp.pid().to_string()
+    );
+    let sent = Instant::now();
+    let killed = Command::new("/bin/kill")
+        .arg(signal)
+        .arg(mcp.pid().to_string())
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(10));
+    let took = sent.elapsed();
+    assert!(status.success(), "{signal}: {status:?}\n{errors}");
+    assert!(errors.contains("manytalk mcp: stopped"), "{errors}");
+    assert!(
+        errors.contains(&format!("mcp-before-{name}")),
+        "the Transcript was drained: {errors}"
+    );
+    assert_only_messages(&lines);
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap(),
+        "",
+        "the lock is released"
+    );
+    println!("{signal}: stopped in {} ms", took.as_millis());
+    // The next start takes the lock at once.
+    let next = ProjectStart::of(&project, &kernel);
+    next.stops_cleanly();
+}
+
+/// A start of the project that answers one call and stops at the end of its input.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+struct ProjectStart(Mcp);
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl ProjectStart {
+    fn of(project: &Path, kernel: &Path) -> ProjectStart {
+        ProjectStart(Mcp::start(&[
+            "--project",
+            project.to_str().unwrap(),
+            "--kernel",
+            kernel.to_str().unwrap(),
+        ]))
+    }
+
+    fn stops_cleanly(self) {
+        let ProjectStart(mut mcp) = self;
+        let info = mcp.ask(1, &modern_call(1, "image_info", "{}"));
+        assert!(info.contains("\"project\":\"Shapes\""), "{info}");
+        mcp.close();
+        let (status, _, errors) = mcp.exit_within(Duration::from_secs(30));
+        assert!(status.success(), "{errors}");
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn sigint_stops_cleanly_while_an_evaluation_runs() {
+    a_signal_stops_cleanly("-INT", "sigint");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn sigterm_stops_cleanly_while_an_evaluation_runs() {
+    a_signal_stops_cleanly("-TERM", "sigterm");
+}
+
+/// A signal during the start (the slice review's m4): the build runs to its end, then the
+/// command stops before serving with the clean stop's exit, its lock released.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_signal_during_the_start_stops_before_serving() {
+    let Some(project) = shapes("early") else {
+        return;
+    };
+    let kernel = repo_root().join("corpus");
+    let mcp = Mcp::start(&[
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ]);
+    // The lock is taken after the signals are caught: once it names the process, a signal stops.
+    let lock = project.join("build/mcp.lock");
+    let deadline = Instant::now() + PATIENCE;
+    let holder = mcp.pid().to_string();
+    while std::fs::read_to_string(&lock).map_or(true, |text| text.trim() != holder) {
+        assert!(Instant::now() < deadline, "the lock was never taken");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let killed = Command::new("/bin/kill")
+        .arg("-INT")
+        .arg(mcp.pid().to_string())
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(
+        errors.contains("stopped before serving (a signal)"),
+        "{errors}"
+    );
+    assert!(lines.is_empty(), "nothing was served: {lines:?}");
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap(),
+        "",
+        "the lock is released"
+    );
+}
+
+#[test]
+fn list_tools_prints_the_table_one_definition_a_line() {
+    let Some(image) = kernel("list") else { return };
+    let run = || {
+        manytalk()
+            .args(["mcp", "--list-tools", "--image", image.to_str().unwrap()])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let first = run();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let text = String::from_utf8(first.stdout.clone()).unwrap();
+    let names: Vec<String> = text
+        .lines()
+        .map(|line| {
+            assert!(
+                line.starts_with('{') && line.contains("\"inputSchema\""),
+                "{line}"
+            );
+            json_string(line, "name").unwrap()
+        })
+        .collect();
+    assert!(names.len() >= 27, "{names:?}");
+    assert_eq!(names[0], "image_info");
+    for name in ["open_workspace", "evaluate", "save_method", "diagnostics"] {
+        assert!(names.iter().any(|n| n == name), "{name} missing: {names:?}");
+    }
+    assert_eq!(run().stdout, first.stdout, "the table is deterministic");
+}
+
+/// A client's end of a WebSocket to the browser tools (RFC 6455, as `serve.rs` has it).
+fn upgrade(port: u16, token: &str) -> TcpStream {
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    write!(
+        stream,
+        "GET /ws?token={token} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    )
+    .unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8_lossy(&head);
+    assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+    stream
+}
+
+fn send_text(stream: &mut TcpStream, text: &str) {
+    let payload = text.as_bytes();
+    let mut frame = vec![0x81u8];
+    let mask = [0x12u8, 0x34, 0x56, 0x78];
+    if payload.len() < 126 {
+        frame.push(0x80 | payload.len() as u8);
+    } else {
+        frame.push(0x80 | 126);
+        frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    }
+    frame.extend_from_slice(&mask);
+    frame.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+    stream.write_all(&frame).unwrap();
+}
+
+fn read_text(stream: &mut TcpStream) -> String {
+    let mut head = [0u8; 2];
+    stream.read_exact(&mut head).unwrap();
+    let length = match head[1] & 0x7f {
+        126 => {
+            let mut bytes = [0u8; 2];
+            stream.read_exact(&mut bytes).unwrap();
+            u64::from(u16::from_be_bytes(bytes))
+        }
+        127 => {
+            let mut bytes = [0u8; 8];
+            stream.read_exact(&mut bytes).unwrap();
+            u64::from_be_bytes(bytes)
+        }
+        n => u64::from(n),
+    };
+    let mut payload = vec![0u8; usize::try_from(length).unwrap()];
+    stream.read_exact(&mut payload).unwrap();
+    String::from_utf8(payload).unwrap()
+}
+
+/// The reply to the tab's request `id`, the pushes before it skipped.
+fn tab_reply(stream: &mut TcpStream, id: u32) -> String {
+    loop {
+        let text = read_text(stream);
+        if is_response_to(&text, id) {
+            return text;
+        }
+    }
+}
+
+#[test]
+fn the_browser_tools_share_the_image_and_a_tab_cancels_a_workspaces_evaluation() {
+    let Some(image) = kernel("web") else { return };
+    let dir = scratch("web-token");
+    let token_file = dir.join("tokens").join("page.token");
+    let mut mcp = Mcp::start(&[
+        "--image",
+        image.to_str().unwrap(),
+        "--web-port",
+        "0",
+        "--token-file",
+        token_file.to_str().unwrap(),
+    ]);
+    let errors = mcp.stderr_until("their URL, with its token, is in");
+    assert!(
+        !errors.contains("token="),
+        "the token never reaches standard error"
+    );
+    let url = std::fs::read_to_string(&token_file).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&token_file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "the token file is its user's alone");
+    }
+    let rest = url
+        .trim()
+        .strip_prefix("http://127.0.0.1:")
+        .expect("a loopback URL");
+    let (port, token) = rest
+        .split_once("/?token=")
+        .expect("the URL carries the token");
+    let port: u16 = port.parse().unwrap();
+    // A workspace's evaluation that runs until it is cancelled.
+    let opened = mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"agent"}"#));
+    let handle = handle_of(&opened);
+    mcp.send(&modern_call(
+        2,
+        "evaluate",
+        &format!(
+            r#"{{"workspace":"{handle}","source":"[ true ] whileTrue: [ Processor yield ]","timeoutSeconds":600}}"#
+        ),
+    ));
+    // The tab sees it among the evaluations, as another session's, and cancels it.
+    let mut tab = upgrade(port, token);
+    let deadline = Instant::now() + PATIENCE;
+    let mut id = 100;
+    let pid = loop {
+        id += 1;
+        send_text(
+            &mut tab,
+            &format!(r#"{{"id":{id},"op":"server.evaluations","args":{{}}}}"#),
+        );
+        let reply = tab_reply(&mut tab, id);
+        if reply.contains("\"own\":false") {
+            break json_number(&reply, "pid").expect("the evaluation's pid");
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the tab never saw the evaluation: {reply}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    id += 1;
+    send_text(
+        &mut tab,
+        &format!(r#"{{"id":{id},"op":"server.cancelEvaluation","args":{{"pid":{pid}}}}}"#),
+    );
+    let cancelled = tab_reply(&mut tab, id);
+    assert!(cancelled.contains("\"result\":true"), "{cancelled}");
+    let answered = mcp.response(2);
+    assert!(answered.contains("\"isError\":true"), "{answered}");
+    assert!(answered.contains("evaluationCancelled"), "{answered}");
+    // The workspace goes on.
+    let next = mcp.ask(
+        3,
+        &modern_call(
+            3,
+            "evaluate",
+            &format!(r#"{{"workspace":"{handle}","source":"2 + 2"}}"#),
+        ),
+    );
+    assert!(next.contains("\"printString\":\"4\""), "{next}");
+    drop(tab);
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+    assert_only_messages(&lines);
+    assert!(
+        !token_file.exists(),
+        "the token file is removed at a clean stop"
+    );
+    assert!(
+        !errors.contains(token),
+        "the token never reaches standard error"
+    );
+    assert!(
+        !lines.iter().any(|line| line.contains(token)),
+        "nor standard output"
+    );
+}

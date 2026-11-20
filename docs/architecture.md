@@ -2348,3 +2348,15 @@ changes through a code-modification primitive (`primAt:put:`, `primRemoveKey:`,
 `primAddSelector:withMethod:`, `primRemoveSelector:`, `primDefine:`, `primBind`, `primUpdate:`,
 `ValueClass primNamed:…`) announces nothing and is not itemized; WS-RJ1 detects it by the
 code-modification epoch.
+
+*The stdio host (ADR-035 C.3, J.9; the administrator's decision D127; slice WS-MC1b).* `manytalk
+mcp` is a front — the project's lock, the leftover temporaries, `SIGINT` and `SIGTERM` caught by
+`mt-platform`'s `on_termination`, the line channel — and a body, which builds and loads the image
+and serves until the channel's input ends, knowing nothing of the process that started it, so that
+a supervisor can run it as a child (WS-RJ2). The channel's reader and writer threads move lines and
+nothing else; the image takes and puts them through two host primitives, `stdioReadLine` and
+`stdioWriteLine`, which the host grants to the process that serves the endpoint alone
+(`Host::admits`). That process first runs the setup — the sources writer and, with `--web-port`,
+the listener — and is then re-armed with the carrier's `serve`, so that the process-owned endpoint
+and its workspaces are its own. Standard error passes a bounded writer thread, so that a client that
+does not read it never holds the interpreter up.

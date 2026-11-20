@@ -26,19 +26,19 @@ manytalk --help | -h | --version | -V
 ```
 
 - **Runtime options** ([section 2](#2-the-runtime-options)) go before the command or after it,
-  among its own options (ADR-011 A), for `run`, `test`, `serve` and `verify --fixpoint`, whose
-  session they configure; given to any other command, one is a usage error (slice WS-K25). Given
-  twice, the later one wins, except that `--parallel` keeps the count an earlier `--workers N`
-  gave.
+  among its own options (ADR-011 A), for `run`, `test`, `serve`, `mcp` and `verify --fixpoint`,
+  whose session they configure; given to any other command, one is a usage error (slice
+  WS-K25). Given twice, the later one wins, except that `--parallel` keeps the count an earlier
+  `--workers N` gave.
 - **Help.** Before the command, `--help` or `-h` prints the general help and `--version` or `-V`
   the version, whatever follows. After `build`, `inspect`, `verify`, `run`, `test`, `serve`,
-  `convert` or `lint`, `--help` or `-h` prints that command's help, as `manytalk help <command>`
-  does.
+  `mcp`, `convert` or `lint`, `--help` or `-h` prints that command's help, as
+  `manytalk help <command>` does.
 - **Values.** An option's value is the next argument (`--seed 7`, never joined to it by `=`, which
   makes an unknown option); `--level0=broad` is one word. Counts, seeds, `--salt` and `--id-key` are
   decimal or `0x` hexadecimal; `--gc-threads` and `--port` decimal; `--timeout` a decimal number of
   seconds, fractions allowed; sizes a positive integer with `K`, `M` or `G` (powers of 1 024; `64M`,
-  `2G`; upper case only).
+  `2G`; upper case only); `--web-port` decimal.
 
 | Command | What it does | Arguments | Reference |
 |---|---|---|---|
@@ -50,6 +50,7 @@ manytalk --help | -h | --version | -V
 | `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result | `--eval <expression>`, `[--image] <image>` | [ADR-011 A](adr/ADR-011-m2-runtime-interfaces.md) |
 | `test` | Runs the image's SUnit tests, one process per test and seed | `--filter`, `--seeds`, `--coverage -o` | ADR-011 A.1, ADR-022 J row 8 |
 | `serve` | Serves the browser tools on 127.0.0.1 and prints their URL | `--port`, `--open`, `--sources-dir` | [ADR-008](adr/ADR-008-web-protocol-and-security.md), ADR-021 D.6, G.4 |
+| `mcp` | Serves the image's MCP endpoint over standard input and standard output, for Claude Code or another MCP client; with a project, its image built afresh and its sources root the endpoint's write grant ([below](#mcp)) | `--project <dir>` or `--image <image>`, `--web-port`, `--trace-file`, `--list-tools` | [ADR-035 C.3](adr/ADR-035-claude-code-mcp.md), D127 |
 | `convert` | Converts Tonel sources between classic Smalltalk and ManyTalk's defaults | `<dir> [--in-place \| --out <dir>]` | [ADR-012 §7](adr/ADR-012-immutable-temporaries-by-default.md), ADR-014 §6 |
 | `lint` | Reports capture-plan findings and the checks of the sources | `<corpus-dir> [--fix]`, `--project <dir>` | [ADR-013](adr/ADR-013-one-plan-per-operation-under.md), ADR-021 C.2, F.6 |
 | `pack` | Known to the parser, not implemented (parcels, M10): `manytalk pack: not implemented yet; see docs/roadmap.md`, exit 2 (`help pack` says the same, exit 0) | — | [roadmap](roadmap.md) |
@@ -637,6 +638,49 @@ class into a kernel package, moving one into it, changing a kernel class's heade
 version of it, removing a kernel class or a kernel package; a class named like a global the image
 binds (`Transcript`). Without `--project` nothing changes.
 
+### `mcp`
+
+`manytalk mcp [--project <dir> [--kernel <dir>] | --image <image>] [--web-port <n> --token-file
+<file>] [--trace-file <file>] [runtime options]`, or `manytalk mcp --list-tools [--project <dir>
+[--kernel <dir>] | --image <image>]`,
+serves the image's MCP endpoint (`corpus/Mcp-Server`, [ADR-035 C.3](adr/ADR-035-claude-code-mcp.md);
+slice WS-MC1b) over standard input and standard output: the client — Claude Code, or any MCP
+client — starts the command and owns the image. Each message is one line of JSON-RPC, the modern
+revision 2026-07-28 served statelessly and the legacy ones through `initialize`; **standard output
+carries the endpoint's messages alone**, and everything else — the build's messages, the
+Transcript, the command's own notes — goes to standard error. No port is bound and no token is made
+or printed unless `--web-port` asks (D.2).
+
+| Option | What it does |
+|---|---|
+| `--project <dir>`, `--kernel <dir>` | With a `project.st` in the directory: takes the project's lock, `<dir>/build/mcp.lock` — a second `manytalk mcp` for the project is refused at once, exit 1, naming the holder's pid on standard error; a lock whose holder is gone is taken over, since the operating system releases it with its process —, removes the temporary files an interrupted write left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone, each named on standard error), builds the project's image afresh from both roots ([application projects](#application-projects)) and grants the endpoint's code tools the project's sources root, confined as `serve --project` confines the browser's ([serving a project](#serving-a-project)). Without a `project.st` there, the kernel image with no write grant and no lock, which `image_info`'s `note` says; never a failure for want of a project. Not with `--image` |
+| `--image <image>` | Without `--project`: the image to serve, found otherwise as `run` finds it ([where the image comes from](#where-the-image-comes-from)) |
+| `--web-port <n>` | Also serves the browser tools on 127.0.0.1 at the port (0 picks a free one) on the same image, sharing its sources writer, so that the developer watches the agent's work; a tab's **Cancel…** of a workspace's evaluation reaches the endpoint. Needs `--token-file` |
+| `--token-file <file>` | With `--web-port`: the file the browser tools' URL, with the page's token, is written to — created afresh, readable by its user alone (mode 0600 on POSIX), removed at a clean stop; standard error names the file, never the token ([SECURITY.md](../SECURITY.md)). It replaces only an empty file or one it wrote; a link, a directory or another file at the path is a usage error |
+| `--trace-file <file>` | Copies every line read and every message written, each after the milliseconds since the start and `<` or `>`, to the file, created afresh and readable by its user alone: what the client sent and was answered, sources and print strings among them. It replaces only an empty file or a trace; anything else at the path is a usage error |
+| `--list-tools` | Prints the tool table of a fresh image — the `tools/list` definitions, one JSON object a line, in the table's order — and exits 0, serving nothing (ADR-035 H.5); with `--project` it builds the project's image under the project's lock, as a start does; not with `--web-port` or `--trace-file` |
+| runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
+
+**Stopping** ([ADR-035 C.3](adr/ADR-035-claude-code-mcp.md); the administrator's decision D127):
+the end of standard input, `SIGINT` and `SIGTERM` are a clean stop — every workspace's evaluation
+cancelled and every workspace closed, the Transcript drained to standard error, the messages
+handed to the output written, the lock released, exit 0. After a signal the image has 350 ms for
+its stop (Claude Code sends `SIGTERM` 100 ms after `SIGINT` and `SIGKILL` 400 ms after that), after
+the end of the input 5 s; a stop the image does not finish in time exits 1, the lock released all
+the same. A standard output whose reader went away is a stop too. On Windows Claude Code closes
+standard input and ends the process tree 300 ms later; nothing catches a signal there. Lines on
+standard input longer than 1 MiB are dropped and answered as a parse error; blank lines are
+skipped. A signal during the start is acted on between its steps — the build and the image's load
+run to their end first —, and the command then stops before serving, exit 0.
+
+**The channel is the serving process's alone**: the endpoint's process reads and writes the lines,
+and every other process of the image — an evaluation, a browser tab's session, a test — is refused
+both host primitives before effect, so that none forges a message to the client or takes one of its
+requests ([SECURITY.md](../SECURITY.md)). **Standard error never holds the image up**: everything
+written to it passes a writer thread through a queue of at most 1 MiB, and what does not fit — a
+client that does not read standard error — is dropped and counted in a last line; a standard error
+whose reader went away ends nothing, and the clean stop runs.
+
 ### `convert`
 
 `manytalk convert <dir> [options]` converts the Tonel packages of a corpus or of one package
@@ -788,10 +832,10 @@ and what it measures). The default build compiles none of them.
 
 | Status | When |
 |---|---|
-| 0 | Success; `help`; `serve` stopped cleanly |
-| 1 | The command ran and failed: compile errors, a mismatch, a fixpoint difference, an unreadable or missing image, an unhandled exception, a deadlock, the step budget, a failing or erroring test, lint findings, heap exhaustion |
+| 0 | Success; `help`; `serve` or `mcp` stopped cleanly |
+| 1 | The command ran and failed: compile errors, a mismatch, a fixpoint difference, an unreadable or missing image, an unhandled exception, a deadlock, the step budget, a failing or erroring test, lint findings, heap exhaustion; `mcp`'s project lock held by another `manytalk mcp`, or a stop the image did not finish in time |
 | 2 | A usage error — since slice WS-K25 also an option that would change nothing: a runtime option given to a command that opens no session, `--seeds` or `--timeout` given to a command other than `test`, `-o` without `--coverage` ([section 2](#2-the-runtime-options)); an image with no entry point (`run` without `--eval`); a command not implemented yet (`pack`); `--coverage` without `-o`; a heap size the image or the system refuses |
-| 141 | The reader of standard output or standard error went away before the command finished printing (`manytalk inspect <image> \| head`; slice WS-K7): what a shell reports for a process `SIGPIPE` stopped, nothing printed, on Windows too |
+| 141 | The reader of standard output or standard error went away before the command finished printing (`manytalk inspect <image> \| head`; slice WS-K7): what a shell reports for a process `SIGPIPE` stopped, nothing printed, on Windows too. Never `mcp`'s: its standard output's reader going away is a stop, exit 0, and its standard error ends nothing ([`mcp`](#mcp)) |
 
 A **usage error** found by the parser prints `manytalk: <message>`, an empty line and the general
 help on standard error, then exits 2 — among them, since slice WS-K25, every option that would

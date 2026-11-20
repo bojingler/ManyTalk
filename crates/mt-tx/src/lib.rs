@@ -259,12 +259,13 @@ mod tests {
         // behind `RuntimeDiagnostics copyThreads`, a diagnostic. ADR-034 B.4 (slice WS-RC2):
         // `collectGarbageCompacting` and `compactionStats`, diagnostics as `collectGarbage` is.
         // Slice WS-E10.2: `heapStats`, `schedulerSeed`, `copyThreadsSet` and `compactionSet`,
-        // the System reporter's diagnostics.
+        // the System reporter's diagnostics. Slice WS-MC1b (ADR-035 C.3): `stdioReadLine` and
+        // `stdioWriteLine`, `manytalk mcp`'s line channel, external effects (forbidden).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 262);
+        assert_eq!(entries.len(), 264);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -273,7 +274,7 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 38),
-                ("forbidden", 74),
+                ("forbidden", 76),
                 ("transactional", 150),
             ])
         );
