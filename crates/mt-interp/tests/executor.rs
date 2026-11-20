@@ -683,6 +683,73 @@ fn scripts_force_both_orders_and_roles_filter_arrivals() {
 }
 
 #[test]
+fn a_held_settlement_woken_before_its_release_holds_again() {
+    // Slice WS-K28 (ADR-011 A.1, C.3; F-34.3-011, ConformanceTransferTest >>
+    // testRecipientTerminatesWhileProducerInsidePublication): the producer's settlement holds at
+    // #escrowPublishBeforeAcceptance, the recipient terminates and abandons the endpoint, and a
+    // wake that is not the hold's release reaches the held producer — the moot wake the parallel
+    // executor leaves for a process's next park (`Scheduler::wake`). The settlement stays held:
+    // before the fix its re-run assembly found the endpoint abandoned and sent the unit to managed
+    // discard without arriving at the checkpoint again, so the producer completed before
+    // #releasePublication (1 seed in about 30,000 of the parallel soak).
+    let mut s = Session::open(1, None);
+    assert_eq!(
+        s.int("Smalltalk at: #K28Log put: (SharedStorage size: 2 initial: nil). 0"),
+        0
+    );
+    let producer = s.int(
+        "| script recipient | script := ScheduleScript named: #k28. \
+         script checkpoint: #escrowPublishBeforeAcceptance for: #producer. \
+         script checkpoint: #recipientReturns for: #recipient. \
+         script checkpoint: #releasePublication. \
+         script order: #escrowPublishBeforeAcceptance before: #recipientReturns. \
+         script order: #releasePublication before: #escrowPublishBeforeAcceptance. script install. \
+         recipient := Task execute: [ | endpoint | Processor activeProcess name: 'recipient'. \
+            endpoint := TransferReceiver new. K28Log at: 1 put: endpoint. \
+            K28Log at: 2 put: (Task execute: [ Processor activeProcess name: 'producer'. \
+               TransferResult build: [ Array new: 3 ] ] transferTo: endpoint) observation. \
+            Checkpoint reach: #recipientReturns. #returned ]. \
+         recipient observation value == #returned ifFalse: [ ^ -1 ]. \
+         (K28Log at: 1) isAbandoned ifFalse: [ ^ -2 ]. \
+         (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = 'producer' ]) at: 1",
+    );
+    let producer = Pid(u64::try_from(producer).expect("the producer's pid"));
+    let parked = |s: &Session| s.sched.slot(producer).map(|slot| slot.state());
+    assert_eq!(parked(&s), Some(SlotState::Waiting), "the producer holds");
+    let discarded = s.interp.ledger.counts().discarded_units;
+    // The wake that is not a release: the held producer becomes runnable.
+    assert!(s.sched.wake(producer), "the producer was parked");
+    assert_eq!(
+        s.int(
+            "| var n | n := 0. [ (K28Log at: 2) isPending and: [ (n := n + 1) < 100 ] ] \
+             whileTrue: [ Processor yield ]. (K28Log at: 2) isPending ifTrue: [ 1 ] ifFalse: [ 0 ]"
+        ),
+        1,
+        "the producer still holds after the wake: {:?}",
+        s.trace()
+    );
+    assert_eq!(
+        parked(&s),
+        Some(SlotState::Waiting),
+        "parked at the hold again"
+    );
+    assert_eq!(s.interp.ledger.counts().discarded_units, discarded);
+    // The release: the publication re-validates the endpoint, the unit goes to managed discard
+    // and the producer succeeds (§4.20.2).
+    assert_eq!(
+        s.int(
+            "Checkpoint reach: #releasePublication. \
+             [ (K28Log at: 2) isPending ] whileTrue: [ Processor yield ]. \
+             ((K28Log at: 2) isCompleted ifTrue: [ 1 ] ifFalse: [ 0 ]) \
+               + ((K28Log at: 1) isAbandoned ifTrue: [ 10 ] ifFalse: [ 0 ]) \
+               + ((ScheduleScript named: #k28) uninstall ifTrue: [ 100 ] ifFalse: [ 0 ])"
+        ),
+        111
+    );
+    assert_eq!(s.interp.ledger.counts().discarded_units, discarded + 1);
+}
+
+#[test]
 fn diagnostics_answer_processes_and_ledger_counts() {
     let mut s = Session::open(1, None);
     assert_eq!(
