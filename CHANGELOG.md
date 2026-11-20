@@ -157,6 +157,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   unchanged. On main 15 of 25 chunks of 20 000 seeds failed (the flag off 5 of 5, `--level0` 8 of
   10, `--level0=broad` and `--level0` at 4 workers 1 of 5 each); after the fix the same chunks
   passed, and 400 000 more seeds with the flag off and under `--level0=broad` (slice WS-K23).
+- The release gate's aligned comparison of the image suite against the oracle (step 1d's
+  `gc-aligned-suite` and `gc-aligned-suite-compact`) passes again: it leaves out
+  `InspectorPrimitivesTest>>testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange`, whose
+  allocation depends on the run's own settings. The test sets the copy threads and the compaction,
+  and requests a collection after each, only where the run copies with threads and does not start
+  under `never`: in every count's run, never in the oracle's. Since WS-E10.2 merged every count
+  parted from the oracle at that test's first collection, in both forms and at every count, while
+  the oracle repeated itself; with the test left out every count gives the oracle's collections.
+  The collector and the test's assertions are unchanged (slice WS-K26).
 
 ## [0.4.0] - 2026-11-17
 

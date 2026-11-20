@@ -288,7 +288,9 @@ InspectorPrimitivesTest >> testTheCollectorSettingsChangeAtRunTimeAndRefuseBefor
 	compaction setting set to always answers the one it replaced, compactions reports always, and a
 	requested collection compacts; the setting is set back. Anything but an Integer from 1 to 4096,
 	or one of the three Symbols, is InvalidArgument, before any change. A session started under
-	never, or in the oracle's builds, leaves the setting or the count unchanged."
+	never, or in the oracle's builds, leaves the setting or the count unchanged. Its allocation and
+	its collections thus depend on the run's own settings, by design: the release gate's aligned
+	comparison against the oracle leaves it out (slice WS-K26)."
 	| start inForce setting count most |
 	self should: [ RuntimeDiagnostics copyThreads: 0 ] raise: InvalidArgument.
 	self should: [ RuntimeDiagnostics copyThreads: 'two' ] raise: InvalidArgument.

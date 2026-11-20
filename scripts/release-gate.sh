@@ -78,7 +78,7 @@
 #      --gc-threads per count; GC stress (MANYTALK_GC_STRESS=2000) under both at the cores less
 #      one; tools/gc_checks.py aligned, the oracle build's Copier against the parallel copy at
 #      every count under MANYTALK_GC_STRESS=10000, collection by collection, over the suite (less
-#      three classes whose allocation depends on time) and the fixpoint; tools/gc_checks.py
+#      the tests whose allocation depends on time or settings) and the fixpoint; tools/gc_checks.py
 #      determinism, C.3's test over the interleaving rows' reference seeds 1..300 at one thread
 #      twice, at the cores less one and under the count-up, under the heap rule (with
 #      MANYTALK_GC_STRESS=1000) and under --heap-fixed 16M; and an oversubscription soak, the
@@ -276,12 +276,18 @@ gc_soak_filters=(
 # the release machine, where slices WS-R1P.1 and WS-R1P.2 compared up to the parting): three tests
 # that time themselves by the wall clock less the collections' pauses (bestOf:large:small: and
 # millisecondsWithoutPausesToRun:), and two classes that serve over sockets and drive the web
-# tools' sessions in real time.
+# tools' sessions in real time. Since slice WS-K26 also the test whose allocation depends on the
+# run's own settings: InspectorPrimitivesTest's test of the collector's run-time settings (slice
+# WS-E10.2) sets the copy threads and collects only where the run copies with threads, and sets
+# the compaction to always and collects only where the run does not start under never — in the
+# counts' runs, never in the oracle's (Copier, never) —, so with it every count parted from the
+# oracle at that test's first collection, in both forms.
 gc_aligned_excluded=(
     --exclude 'Kernel-Compiler-Tests.MethodCompilerTest>>testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime'
     --exclude 'Kernel-Compiler-Tests.ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength'
     --exclude 'Kernel-Tests.BorrowTest>>testTenThousandRangeRegistrationsAreQuick'
     --exclude Web-Server.HttpServerTest --exclude Web-Tools.ToolSessionTest
+    --exclude 'Kernel-Tests.InspectorPrimitivesTest>>testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange'
 )
 # The oversubscription soak's seeds: the stage gates' N up to 100 (a rehearsal's N below it).
 gc_soak_seeds=$(( seeds < 100 ? seeds : 100 ))

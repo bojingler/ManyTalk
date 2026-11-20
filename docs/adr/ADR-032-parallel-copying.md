@@ -3177,7 +3177,9 @@ unset) and the share's folder were removed, and no process of the slice was left
    classes left out the oracle repeated every collection in eleven of eleven runs on the release
    machine and in the rehearsal on Windows, and every count was equal to it in all of them. The
    suite is selected by `--filter Package.Class>>` from the corpus (`manytalk test` excludes
-   nothing); a renamed exclusion fails the step.
+   nothing); a renamed exclusion fails the step. Since slice WS-K26 (2026-11-20) the suite also
+   leaves out a test whose allocation depends on the run's own settings, WS-E10.2's test of the
+   collector's run-time settings (that slice's notes at the end of this record).
 2. *The determinism test runs the oracle build* for its gc-log, whose copy at one thread or more is
    the shipped job, and adds the count-up as a fourth run of each seed (WS-R1P.4's form).
 3. *The heap's tests run in the test profile*, not `--release`: under `--release` two of `mt-heap`'s
