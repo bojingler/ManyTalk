@@ -2524,3 +2524,108 @@ reports `switched`, and its touched words count the plans as B.2's test does (th
   back before a compaction under `always` begins (a test-only reading of its marks then), and
   `touched_words` counting the plans.
 
+## Implementation notes of slice WS-P10.2 (ADR-034 E.3, E.4; D118's m6; 2026-11-19 and 20)
+
+On branch `ws-p10.2`: Part A from main d86c47f5, Part B rebased on main bbb12601 (the
+administrator, 2026-11-17 23:57: "Please go on."; 2026-11-19 22:38: "The Mac, the Windows and the
+Linux machine are yours."). These notes are Part B's: E.3's readings on the administrator's Linux
+machine; the Windows machine's (Part C) are their own. Every number is in `benches/RESULTS.md`,
+"Sliding compaction on x86-64 (ADR-034 E.3, E.4; WS-P10.2)", with the method, the holds and every
+binary's SHA-256. This slice reads; it proposes no floor, cap or tolerance (D95, D100).
+
+**What was built** (measuring code; nothing shipped changes):
+
+- `gc_costs`'s `compact` row takes `--compact-threads`: thread counts with a placement, and the
+  count-up's choice.
+- `--compact-copy on` sets the copy beside each cell: a process of its own under `never`, the same
+  doit, binary, threads and placement.
+- `--footprint on` reads GNU time's maximum resident set on Linux, and a wrapper's on Windows
+  (`--footprint-wrapper`). The `switch` row's runs are read too.
+- A new row, `m6`, reads D118's m6.
+
+**What was read** on the Linux machine: C, main bbb12601 (after WS-RC2d and WS-K24), against
+0.4.0, from 2026-11-19 22:55 to 2026-11-20 02:21.
+
+- Seven holds: `compact` (h1, h2); E.1 (d)'s tight grid at the reference executor and at the
+  default 127 workers (h3 to h6); m6 (h6); and h7, the base `run --eval nil` with the `switch` row
+  at 1G and 768M.
+- 173.7 minutes under the lock (projected 247), none voided, every reading 0.0 to 0.1 %.
+- Untimed after them: E.4's oracles at 63 and 127 threads, and the suite under `--heap-limit 48M`.
+
+**E.3's answer (the Linux machine): the slide meets the copy's bandwidth where the copy is bound by
+it.**
+
+- At 1 GiB the compaction's pause per live MiB falls as threads are added. Against the copy's from
+  the same binary in the same hold, it is 1.98 to 2.65 times at one thread, 1.32 to 1.60 at 15,
+  1.16 to 1.43 at 32, 1.07 to 1.35 at 63 and 0.97 to 1.34 at 127.
+- Both stop gaining past 32 threads. The copy's best, 0.030 ms per live MiB, counted three times
+  as ADR-032 D.2 counts, is about the machine's copy stream (ADR-025 S3).
+- Below 1 GiB the copy slows past 32 threads more than the slide: from 63 threads the compaction is
+  the faster (0.56 to 0.95 times the copy at 100 MiB).
+- The two named placements read within 5 % of each other at 1 GiB. The count-up chose 16 threads
+  in every 1 GiB and 100 MiB cell.
+
+**E.4 at 63 and 127 threads.**
+
+- The layout oracle (`compact_tests` against `slide_oracle`, word for word) and the copy's oracle
+  pass at both counts (`MT_COPY_COUNTS=63,127`, 226 passed): E.4's "at 63 and 127 on the
+  administrator's machines" is answered for Linux.
+- The heap verifier and the slide oracle under `always` pass at both counts and both executors.
+- GC stress passes in the release gate's form and in check.sh's: no store bypassed the site.
+- The aligned comparison of the fixpoint is equal over 2 973 collections.
+- **The aligned comparison of the suite differs as on main; WS-K26 investigates.** It differs at
+  collection 850 of 959 at 63 and 127 threads alike, as at 2 and 4.
+- The suite under `--heap-limit 48M` passed 10 of 10 (five runs at 15 workers, five at 127).
+
+**E.5 (iii).** Every cell of the tight grid is stated at both executors:
+
+- The build runs all 44 cells down to 1.25 times the peak live words, and `never` all 11 at three
+  times.
+- The base runs at three times alone; below that it is refused in 20 cells and out of memory in 13.
+- The outcome is the release machine's new `auto`'s in every cell. The collections are within five
+  of its in 35 and 36 of 44 cells: S, T1 and T2 collect more often here under the release
+  machine's ceilings.
+- This machine's own peak live words lie 0.0 to 4.4 % above the release machine's (ruling 2:
+  none more than 5 % apart).
+
+**m6, stated** (D118). The open attempts make the new `auto` compact where the copy would have
+fitted:
+
+- at 256M, seven of seven collections, against the committed control's one;
+- at 1G, three of seven, against none.
+
+Its longest pause is 9.9 to 15.8 ms against the control's 7.8 to 14.9, and its peak resident set 42
+to 78 MiB against `never`'s 109 to 194. Every run exits 0. The readings call for no refinement.
+
+**The `switch` row and B.2's open margin.** The refinement was to be taken should WS-P10.2's
+`switch` row show the churn. On this machine it does not:
+
+- every run at 1G and 768M, at both executors, switches once and returns once;
+- one pause a run gives pages back while switched (D113's, at the live set's drop), and in one run
+  also the copy right after the switch;
+- there is no cycle of switches and returns, and no give-back in each pause.
+
+**Departures** (each accepted by the integrator on the plan, 2026-11-19, or on its word since):
+
+- *Memory is the process's peak* (GNU time's maximum resident set), not the heap's touched pages:
+  `gc-log` records no touched-page marks (WS-P10.1's D3).
+- *The tight grid's ceilings are the release machine's peaks*, so that the cells compare; this
+  machine's own are stated beside (ruling 2).
+- *The `up` cells mix thread counts where the count-up's choice varies*: here it was 16 in every 1
+  GiB and 100 MiB cell, 8 or 16 at 10 MiB; stated with the threads that worked.
+- *One layout* (L0): no difference to the base is read as a finding (D75).
+- *h7 is an addition*. The tight cells run under `--timed off`, so the base `run --eval nil`, rung
+  11's share's denominator, was timed in a hold of its own; the `switch` row was read in the same
+  hold on the integrator's word of 2026-11-19 23:2x.
+- *Windows' commit ahead* has no time of its own in `gc-log`: that departure is Part C's.
+
+**Findings** (reported, not looked into, D75):
+
+- *Giving pages back takes several times the release machine's time here.* The switch's give-back
+  of the idle semispace, 33 to 58 M words, takes 9.4 to 17.8 ms; WS-P10.1 read 1.5 to 2.9 ms for 50
+  to 67 M words on the release machine. The drop's give-back takes 11.4 to 34.3 ms.
+- *A heap that slides nearly whole forms one long chain of waits.* In the `switch` row, the
+  compactions of a large live set (42 to 73 M words) whose words nearly all move have a longest
+  chain of 6 474 to 35 402 regions. They slide in up to 210 to 282 ms on 16 threads: 0.41 to 0.56 ms
+  per live MiB, near the one-thread rate. The `compact` row's chains are 439 regions at most, at
+  0.05 to 0.09 ms per live MiB on 16 threads.

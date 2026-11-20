@@ -40553,8 +40553,8 @@ and both garbage placements; ms per live MiB, the compaction's over its copy's):
 
 **E.3's answer on this machine.** The slide closes on the copy as threads are added and meets it
 from about 63 threads: at 1 GiB the compaction takes 1.98 to 2.65 times the copy's pause per live
-MiB at one thread, 1.32 to 1.60 at 15, 1.16 to 1.43 at 32, 1.07 to 1.35 at 63 and 0.97 to 1.34 at
-127. Both stop gaining past 32 threads. The copy's best is 0.030 ms per live MiB at 32 threads,
+MiB at one thread, 1.32 to 1.60 at 15, 1.16 to 1.43 at 32, 1.07 to 1.35 at 63 and 0.97 to 1.34
+at 127. Both stop gaining past 32 threads. The copy's best is 0.030 ms per live MiB at 32 threads,
 about 35 GB/s of live data and about 105 GB/s counted three times (ADR-032 D.2's way), which is
 the machine's 106.3 GB/s copy stream at one thread a core (ADR-025 S3); it reads 0.031 to 0.044 at
 63 and 0.036 to 0.049 at 127. The compaction's best is 0.034 at 63, about 31 GB/s of live data. So
