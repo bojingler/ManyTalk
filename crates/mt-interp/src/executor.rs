@@ -39,9 +39,11 @@
 //! producer's authority revoked (`AuthorityTables::publish_escrow`), the caches flushed, the
 //! endpoint made `Ready` and its waiters woken, and `#escrowPublished` arrived at. A hold at
 //! either checkpoint parks the terminated process with `WaitReason::Checkpoint` and stashes the
-//! settlement in `Interpreter::pending_settlements`; the executor resumes it when the process is
-//! picked again, re-running the assembly (and so re-validating the receiver's state) before
-//! acceptance or continuing after it. **Settlement proper** then runs with
+//! settlement in `Interpreter::pending_settlements`; the executor resumes it when the hold is
+//! released, re-running the assembly (and so re-validating the receiver's state) before
+//! acceptance or continuing after it — a held settlement picked before its release, after a moot
+//! wake the parallel executor left for its park, parks at the hold again (slice WS-K28).
+//! **Settlement proper** then runs with
 //! `Interpreter::settling` set and inside the ledger's `NoAllocZone`: the endpoint of a failed
 //! or cancelled transfer-mode child flips to `Failed`/`Cancelled` with the description as its
 //! `RESULT`, the child record settles into the handle, and the terminated process's own
@@ -162,6 +164,10 @@ enum SettlePhase {
 pub struct PendingSettlement {
     raw: Step,
     phase: SettlePhase,
+    /// The checkpoint the settlement holds at (a settlement checkpoint's `Reach::Hold`), `None`
+    /// for one parked for another reason (ADR-018 D.6, ADR-020 H.3). A held settlement resumes
+    /// on its hold's release only (ADR-011 C.3's fix notes of slice WS-K28).
+    hold: Option<CheckpointId>,
 }
 
 impl PendingSettlement {
@@ -692,8 +698,24 @@ impl<'vm> Executor<'vm> {
             return Progress::Ran(0);
         };
         if let Some(pending) = self.interp.world.take_settlement(pid.0) {
-            // A settlement released from a checkpoint hold (C.3): the process has no frames
-            // to run, only its settlement to finish.
+            // A settlement held at a checkpoint resumes on the hold's release alone (C.3; slice
+            // WS-K28). The parallel executor leaves a moot wake for the process's next park
+            // (`Scheduler::wake`; B.2, A.2), so a held settlement can be picked while its hold
+            // still stands; re-running the assembly then could take a branch that never arrives
+            // at the checkpoint again — a receiver abandoned meanwhile sends the unit to managed
+            // discard before `#escrowPublishBeforeAcceptance` (F-34.3-011) —, so it parks there
+            // again instead. A release between this look and the park is the park's
+            // `WokenMeanwhile`, never lost.
+            if let Some(id) = pending.hold
+                && self.sched.holds_at_checkpoint(pid)
+            {
+                self.interp.world.stash_settlement(pid.0, pending);
+                let _ = self.sched.park(pid, process, WaitReason::Checkpoint(id));
+                return Progress::Ran(0);
+            }
+            // A settlement released from a checkpoint hold, or one parked for another reason
+            // (D.6, ADR-020 H.3) that checks its reason again: the process has no frames to run,
+            // only its settlement to finish.
             self.settle_from(pid, process, pending.raw, pending.phase);
             return Progress::Ran(0);
         }
@@ -1435,6 +1457,7 @@ impl<'vm> Executor<'vm> {
                         PendingSettlement {
                             raw,
                             phase: SettlePhase::Structured,
+                            hold: None,
                         },
                     );
                     let _ = self.sched.park(pid, process, reason);
@@ -1461,9 +1484,14 @@ impl<'vm> Executor<'vm> {
                 .settle_family_member(self.heap, &mut process, scope, position);
             self.interp.settling = false;
             if let Some(reason) = parked {
-                self.interp
-                    .world
-                    .stash_settlement(pid.0, PendingSettlement { raw, phase });
+                self.interp.world.stash_settlement(
+                    pid.0,
+                    PendingSettlement {
+                        raw,
+                        phase,
+                        hold: None,
+                    },
+                );
                 let _ = self.sched.park(pid, process, reason);
                 return;
             }
@@ -1503,11 +1531,17 @@ impl<'vm> Executor<'vm> {
         let settled = match assembled {
             Assembled::Settled(settled) => settled,
             Assembled::Hold { id, resume } => {
-                self.interp
-                    .world
-                    .stash_settlement(pid.0, PendingSettlement { raw, phase: resume });
+                self.interp.world.stash_settlement(
+                    pid.0,
+                    PendingSettlement {
+                        raw,
+                        phase: resume,
+                        hold: Some(id),
+                    },
+                );
                 // A wake that arrived meanwhile makes the process runnable again at once; the
-                // loop then resumes the settlement from the stash.
+                // loop then resumes the settlement from the stash — or, while the hold is not
+                // released, parks it again there (`run_one`; slice WS-K28).
                 let _ = self.sched.park(pid, process, WaitReason::Checkpoint(id));
                 return;
             }

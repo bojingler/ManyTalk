@@ -3699,6 +3699,24 @@ impl Scheduler {
         lock(&self.checkpoints).script.is_some()
     }
 
+    /// Whether `pid` holds at a declared checkpoint whose hold is not released yet (ADR-011 A.1):
+    /// it is on the hold list, which a release and an uninstall clear before they wake its
+    /// processes, and the next install clears. The executor asks before it resumes a settlement
+    /// parked at a hold (C.3; slice WS-K28), because a moot wake left for a park (parallel mode,
+    /// [`wake`]) makes such a process runnable while its hold still stands. A helper's hold entry
+    /// is never `pid`.
+    ///
+    /// [`wake`]: Self::wake
+    pub fn holds_at_checkpoint(&self, pid: Pid) -> bool {
+        if !self.script_installed.load(Ordering::SeqCst) {
+            return false;
+        }
+        lock(&self.checkpoints)
+            .held
+            .iter()
+            .any(|(held, _)| *held == pid)
+    }
+
     /// Whether a script is installed, without the checkpoint lock: one load, for a hot path that
     /// takes a different course under a script (ADR-020 D.1 as amended, slice WS-A11.2: a family
     /// member establishes itself only while none is, so that every `#childEstablished` a script
