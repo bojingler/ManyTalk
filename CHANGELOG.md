@@ -7,7 +7,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-11-XX
+## [0.5.0] - 2026-11-21
 
 ManyTalk 0.5 (ADR-034's build, the engine plan's step RC): sliding compaction — a full collection
 compacts the heap in place where its copy would not fit under the ceiling, so that `--heap-limit`
@@ -19,7 +19,11 @@ Windows 11 on x86_64, with image format 1, bytecode 2 and runtime layout 10 as i
 rustc 1.99.1 (58cf8f9c3 2026-10-13) on both platforms; the archives
 `manytalk-0.5.0-macos-arm64.tar.gz` and `manytalk-0.5.0-windows-x86_64.zip`, which replace 0.4.0's
 as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`,
-`corpus/`, `spec/` and the documents, each with its SHA-256 beside it.
+`corpus/`, `spec/` and the documents, each with its SHA-256 beside it. The release gate over 1000
+seeds passed every step on the release machine, and on the administrator's Windows machine every
+step but one seed of stage 7's soak (a scripted test's checkpoint passed by a leftover wake, below;
+WS-K28, D128), once slice WS-K27 had fixed three stale checks of the tools and tests; ADR-034
+accepted as built (the administrator's decision D129).
 
 ### Added
 

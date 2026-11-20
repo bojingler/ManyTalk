@@ -1,7 +1,9 @@
 # ADR-034: Sliding compaction: a parallel mark into a bitmap of live words, new addresses from prefix sums over regions and blocks, an in-place slide of the regions in dependency order with every reference rewritten in the same pass, one layout at any thread count; compaction where the copy cannot run, so that a ceiling no longer needs twice the live words
 
-Status: Proposed (2026-11-13; reviewed and revised the same day, the findings and their resolution
-at the end; its questions decided by the administrator the same day, D104: all as recommended).
+Status: Accepted as built (2026-11-20, the administrator's decision D129, at release 0.5.0 of
+2026-11-21; proposed 2026-11-13; reviewed and revised the same day, the findings and their
+resolution at the end; its questions decided by the administrator the same day, D104: all as
+recommended).
 Written by the administrator's decision D102 on ADR-033's question 7, which builds sliding
 compaction whatever zoning's outcome, its interface with the zones being ADR-033 E.3. Documents
 only; no code changed. Date: 2026-11-13.
@@ -3387,3 +3389,21 @@ readings repeated nothing.
 (ii) over five placements, WS-P9.3's approved departure kept so that 0.4.0's reading compares; the
 barrier counts' rows without their test counts, which grow with the corpus. **Findings**: none that
 needs code.
+
+## Verification at the release (0.5.0, 2026-11-21; the administrator's decision D129)
+
+The release gate, `scripts/release-gate.sh --seeds 1000`, on release candidate d8f129a0, the steps
+it failed rerun on int-050, whose code and corpus are d8f129a0's but for slice WS-K27's fixes of
+three stale checks (the notes of slice WS-RCH): on the release machine with `--with-benches`, every
+step passed, step 5 alone on 7188cf6e once slice WS-P11 had measured 0.5.0's §34.4 baseline (the
+recorded checks 9.90×, 8.87× and 6.12×, the benches' rerun 10.50×, 8.97× and 5.78×). From a git
+clone on the administrator's Windows machine (D52) every step passed but one seed of stage 7's
+soak, `ConformanceTransferTest>>testRecipientTerminatesWhileProducerInsidePublication` at seed 701,
+which slice WS-K28 traced to the scheduler's scripted checkpoints: a leftover wake lets a process
+pass a hold that a test's `ScheduleScript` set, under `--level0` only, and 0.4.0 has it too (D128,
+a known limit, its fix merged after the tag); step 5's checks bind the release machine alone
+(D39). The administrator, 2026-11-20: "Accept, release now (Recommended)" and "ADR-034 as built
+(Recommended)": this record is accepted as built, with the departures in the slices' notes and the
+amendments made at the merges; ADR-033 and ADR-035 stay Proposed. 0.5.0 is dated 2026-11-21 and
+tagged `v0.5.0` with both archives, built by the gate's steps 8 and 9 from the tagged commit on
+both machines.
