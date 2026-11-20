@@ -1333,14 +1333,16 @@ mod tests {
             "inside the prefix: no commit"
         );
         assert_eq!(reservation.carve(1, 1000, step), None, "past the limit");
-        assert_eq!(reservation.carve(1, 2 * step, step), Some(1000));
+        // A higher limit, but below the carve's end and a step: the step up to the limit.
+        let limit = 1000 + step / 2;
+        assert_eq!(reservation.carve(1, limit, step), Some(1000));
         assert_eq!(
             reservation.committed(),
-            2 * step * 8,
+            limit * 8,
             "a higher limit, the step up to it"
         );
         assert_eq!(reservation.carve(1, usize::MAX, step), Some(1001));
-        assert_eq!(reservation.committed(), 2 * step * 8, "inside the prefix");
+        assert_eq!(reservation.committed(), limit * 8, "inside the prefix");
         assert_eq!(reservation.carve(2 * step, usize::MAX, step), Some(1002));
         assert_eq!(
             reservation.committed(),

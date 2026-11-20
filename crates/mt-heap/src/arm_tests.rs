@@ -600,10 +600,14 @@ const ROOM_PROBE: &str = "MT_ARM_ROOM_PROBE";
 /// WS-RC4): the case where the system's refusal now ends the process **inside a copy**, not
 /// before anything moves. m6's second copy commits its to-space ahead only within the room the
 /// ceiling leaves, which the system grants; past it the copy commits on demand, and there the
-/// system refuses — here the to-space refuses commits halfway between the room and the words the
-/// copy carves (`limit_commits_here`, read from a run without the limit, the heap being
+/// system refuses — here the to-space refuses every commit past the room itself
+/// (`limit_commits_here`, the room read from a run without the limit, the heap being
 /// deterministic) —: the copy's carve reports the process out of memory (`Space::carve_for_copy`,
-/// `handle_alloc_error`), the copy half done. In a child process.
+/// `handle_alloc_error`), the copy half done. In a child process. (The copy carves past the room
+/// by little — on the administrator's Windows machine 42 words: its tails' budget is the
+/// reservation less the from-space's top, the room the ceiling less the from-space's commit, a
+/// page above the top after the cut, and the side tables' —, so the limit is the room, not a
+/// point between it and the carve.)
 #[test]
 fn a_refused_commit_past_the_room_ends_the_process_inside_the_copy() {
     if let Ok(limit) = std::env::var(ROOM_PROBE) {
@@ -612,11 +616,11 @@ fn a_refused_commit_past_the_room_ends_the_process_inside_the_copy() {
         panic!("no out-of-memory report past the room at {limit} words");
     }
     let (cap, top) = m6_second_copy(None);
-    let limit = (cap + top) / 2;
     assert!(
-        cap + crate::charge::PAGE_WORDS < limit && limit + crate::charge::PAGE_WORDS < top,
-        "room {cap}, limit {limit}, carved {top}"
+        top > cap,
+        "room {cap}, carved {top}: the copy passes the room"
     );
+    let limit = cap;
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "arm_tests::a_refused_commit_past_the_room_ends_the_process_inside_the_copy",
