@@ -328,10 +328,11 @@ level two, recycling garbage in place, the forced collection the only stop. The 
 parallel copying alone instead (D93; ADR-032, decided by D94): one stop-the-world collector whose
 copy the stopped workers and the heap's copy threads run together, built since slice WS-R1P.1
 ("Rounds" below), under ADR-032 E's heap rule and ceiling since slice WS-R1P.3, released as
-ManyTalk 0.4. Zoning by age and by provenance (ADR-033) is designed, Proposed, and not built;
-sliding compaction (ADR-034) is built by slices WS-RC0 to WS-RC2, `--gc-compact auto` the
-default since WS-RC2; both come before the JIT's design round (the administrator's decisions D99 and
-D102; the engine plan's rows RZ and RC).*
+ManyTalk 0.4. Zoning by age and by provenance (ADR-033) is designed, Proposed, its prototypes read
+on a branch that never merges, and not built; sliding compaction (ADR-034) is built by slices
+WS-RC0 to WS-RC4, `--gc-compact auto` the default since WS-RC2, and released as ManyTalk 0.5
+(F.3); both come before the JIT's design round (the administrator's decisions D99 and D102; the
+engine plan's rows RZ and RC).*
 
 **The shared heap (M2 slice 2).** One `SharedHeap` serves every worker:
 

@@ -276,7 +276,8 @@ Only the current series is supported (the administrator's decision D45, 2026-10-
 
 | Version | Supported |
 |---|---|
-| 0.4.x — `main`, from which ManyTalk 0.4 is cut (version `0.4.0`, ADR-032 H as the administrator's decision D94, question 11, took it) | yes: security fixes land on `main` and ship in the next 0.4.x archive |
+| 0.5.x — `main`, from which ManyTalk 0.5 is cut (version `0.5.0`, ADR-034 F.3 as the administrator's word of 2026-11-20 took it) | yes: security fixes land on `main` and ship in the next 0.5.x archive |
+| 0.4.x — ManyTalk 0.4, the tag `v0.4.0` | no: its support ended with the cut of 0.5.0; upgrade to 0.5.x |
 | 0.3.x — ManyTalk 0.3, the tag `v0.3.0` | no: its support ended with the cut of 0.4.0; upgrade to 0.4.x |
 | 0.2.x — ManyTalk 0.2, the tags `v0.2.0`, `v0.2.1` and `v0.2.2` | no: its support ended with the cut of 0.3.0; upgrade to 0.3.x |
 | 0.1.x — ManyTalk 0.1, the tag `v0.1.0` | no: its support ended with the cut of 0.2.0; upgrade to 0.2.x |
