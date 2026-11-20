@@ -3177,7 +3177,9 @@ unset) and the share's folder were removed, and no process of the slice was left
    classes left out the oracle repeated every collection in eleven of eleven runs on the release
    machine and in the rehearsal on Windows, and every count was equal to it in all of them. The
    suite is selected by `--filter Package.Class>>` from the corpus (`manytalk test` excludes
-   nothing); a renamed exclusion fails the step.
+   nothing); a renamed exclusion fails the step. Since slice WS-K26 (2026-11-20) the suite also
+   leaves out a test whose allocation depends on the run's own settings, WS-E10.2's test of the
+   collector's run-time settings (that slice's notes at the end of this record).
 2. *The determinism test runs the oracle build* for its gc-log, whose copy at one thread or more is
    the shipped job, and adds the count-up as a fourth run of each seed (WS-R1P.4's form).
 3. *The heap's tests run in the test profile*, not `--release`: under `--release` two of `mt-heap`'s
@@ -3602,3 +3604,58 @@ on main as on this branch: the knee is the session's count there, not 1. The tes
 Level 0 form copies at one thread, while `always` gives compactions the count (ADR-034 A.8,
 question 7). The gate does not run that combination.
 
+
+## Implementation notes of slice WS-K26 (ADR-032 G.4; 2026-11-20)
+
+Built on branch `ws-k26` from main bbb12601. The runs were made on the administrator's Linux
+machine (64 cores, 128 logical processors), each commit built from a `git archive` of its own:
+the release build for the image, step 0's oracle build (`copier-oracle`, `gc-log`) for the runs,
+with the commit's own `tools/gc_checks.py` and `gc_aligned_excluded`. Untimed: correctness runs,
+no measurement. No change to the collector's code or to the test's assertions.
+
+**The finding** (WS-P10.2's untimed part on both of the administrator's x86-64 machines): on main
+bbb12601 step 1d's `gc-aligned-suite-compact` failed at 2, 4, 63 and 127 copy threads. The oracle
+repeated its 957 collections; every count gave 959, equal to the oracle up to collection 850, a
+requested one, with 1 700 437 words live where the oracle's had 1 700 386. The plain form,
+`gc-aligned-suite`, not run on main before, fails as well: 958 collections, parting at the same
+collection.
+
+**The commit.** Every first-parent merge from d86c47f5 to bbb12601 that changes code or a class of
+the corpus was compared over the suite in both forms at 2 and 4 copy threads; the others change
+neither, and bbb12601's code and corpus are d4f315d4's (WS-AP1). Equal at d86c47f5, 72bf9b2c
+(WS-RC2d), 099d5d83 (WS-K25), c56982ae (WS-E10.1) and 87f5ee05 (WS-K24), 948 to 951 collections;
+parting from df2b3c02 (WS-E10.2) on, in both forms at both counts: df2b3c02 and a63d9657
+(WS-E10.2b) at collection 849 of 955, bbb12601 at 850 of 957.
+
+**The test**: WS-E10.2's
+`InspectorPrimitivesTest>>testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange`. Where
+the run copies with threads (the count in force above 0) it sets the copy threads to 2 — 3 where
+the run started at 2 — and requests a collection; where the run does not start under `never` it
+sets the compaction to `always` and requests another. The oracle's runs (`Copier`, count 0, under
+`never`) take neither branch. Collection 850 is the first branch's: its record says `planned=3
+threads=3` in the runs at 2 threads and `planned=2 threads=2` in those at 4, in both forms; under
+`--gc-compact always` the second branch's collection follows it. After them the counts'
+collections have the oracle's causes and carved words but other live words: GC stress collects at
+every 10 000th allocation of each worker, and the test allocated otherwise in the counts' runs, so
+each later collection fell at another point of the program. With the test left out (`--exclude`)
+the oracle and every count gave the same collections in both forms at 2 and 4: 957 at bbb12601,
+955 at df2b3c02. The test's allocation depends on the run's settings by design, the case
+`docs/conformance.md`'s rule names: a test to leave out, not a finding about the copy or the
+compaction. WS-RC2d's compaction test branches on the setting too but allocates alike: every
+comparison above is equal with it kept.
+
+**The fix.** The test is `gc_aligned_excluded`'s sixth entry (`scripts/release-gate.sh`), with the
+reason beside it, in `docs/conformance.md`'s list and in departure 1 of WS-H6.2 above; its comment
+says so; `tools/gc_checks.py`'s `--exclude` help names the run's settings beside time, and
+`test_gc_checks.py` counts six exclusions and checks that the class's other tests stay. Rewriting
+the test so that it allocated alike under every setting was not chosen: by WS-E10.2's design the
+oracle's count of 0 refuses the copy-thread change and a session under `never` keeps its setting,
+so the branches the test checks cannot run in the oracle's runs, and a form that ran alike would
+drop their assertions.
+
+**At the fix's commit** (de1c12cf; the gate's shape, every count in one comparison): the suite at
+2, 4, 63 and 127 copy threads, the oracle repeating its 957 collections and every count giving
+them, 1 625 608 950 words copied, and live in the form `--gc-compact always`, every collection a
+compaction; the fixpoint's 2 973 collections, 6 159 279 570 words, at every count in both forms.
+`InspectorPrimitivesTest` passes whole under `never` and `always`, as do `test_gc_checks.py` and
+`test_release_gate.py`.

@@ -3725,21 +3725,30 @@ the load's top, which the oracle's own copy lays out), the words it copied, and 
 ephemerons and Symbols it cleared. Every run must pass, the oracle must repeat every one of its
 collections, and every count must give the oracle's collections, their number included. The
 programs are the fixpoint over the corpus and the image suite at seed 1 **less the tests whose
-allocation depends on time**: with them the oracle's two runs and the counts' parted from run to run
-at collections 501 and 957 of about 1 150 on the release machine — where slices WS-R1P.1 and
-WS-R1P.2 compared up to the parting —, and two runs of the oracle could agree by chance where a
-count's did not. Left out (`--exclude`): the three tests that time themselves by the wall clock less
-the collections' pauses —
+allocation depends on time or on the run's own settings**: with those that read the time the
+oracle's two runs and the counts' parted from run to run at collections 501 and 957 of about 1 150
+on the release machine — where slices WS-R1P.1 and WS-R1P.2 compared up to the parting —, and two
+runs of the oracle could agree by chance where a count's did not. Left out (`--exclude`): the three
+tests that time themselves by the wall clock less the collections' pauses —
 `MethodCompilerTest>>testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime`,
 `ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength` and
 `BorrowTest>>testTenThousandRangeRegistrationsAreQuick` — and the classes `HttpServerTest` and
-`ToolSessionTest`, which serve over sockets and drive the web tools' sessions in real time.
+`ToolSessionTest`, which serve over sockets and drive the web tools' sessions in real time. Since
+slice WS-K26 also the one test whose allocation depends on the run's own settings,
+`InspectorPrimitivesTest>>testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange` (slice
+WS-E10.2): it sets the copy threads and requests a collection only where the run copies with
+threads, and sets the compaction to `always` and requests one only where the run does not start
+under `never` — in the counts' runs, never in the oracle's —, so with it every count parted from
+the oracle at that test's first collection in both forms, while the oracle repeated itself.
 `manytalk test` selects by substring and excludes nothing, so the tool selects every other test
 class of the corpus by `--filter Package.Class>>`, and the other tests of a class with an excluded
 one by name;
 an exclusion the corpus no longer defines is an error, so a rename is noticed. Should a new test
 make the oracle's runs part again, the step says so — "the oracle does not repeat itself" — and
-names the collection: a test to leave out, not a finding about the copy.
+names the collection: a test to leave out, not a finding about the copy. A test that branches on
+the run's settings shows otherwise: the oracle repeats itself and every count parts from it at the
+same collection. That is a test to leave out only once runs show it — with it left out, every
+collection equal in both forms —; until then it may be a finding about the copy or the compaction.
 
 **The determinism test** (`tools/gc_checks.py determinism`; C.3): the stage gates' interleaving rows
 over reference seeds 1..300 (the stage-6 gate's `interleaving_filters`), each seed a process of its

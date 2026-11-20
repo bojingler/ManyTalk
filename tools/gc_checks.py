@@ -689,7 +689,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                               "copying")
     aligned.add_argument("--exclude", action="append", default=[], metavar="PACKAGE.CLASS[>>SELECTOR]",
                          help="a test class or test the suite leaves out (repeatable): one whose allocation "
-                              "depends on time")
+                              "depends on time or on the run's own settings")
     aligned.add_argument("--jobs", type=positive, help="processes at once (default: every run at once)")
     det = commands.add_parser("determinism", parents=[run], help="C.3's determinism test")
     det.add_argument("--threads", type=positive, required=True)
