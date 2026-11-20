@@ -3198,3 +3198,106 @@ afterwards; nothing of the slice is left on the machine.
   That carve is what commits, what B.2 counts as the copy's worst case — why `auto` compacts in m6
   where the copy would fit (D118's m6) —, and what C.6 can give back only once a copy has carved
   it. A smaller first copy chunk for a label, doubling as a mutator's does, would shrink all three.
+
+## Implementation notes of slice WS-RCH (ADR-034 F.3, E.4; 2026-11-20)
+
+The release that carries sliding compaction, ManyTalk 0.5.0, a minor version (F.3). The
+administrator, 2026-11-20, asked what goes into 0.5.0, chose "Cut from main now (Recommended)": the
+compaction, Windows' commit cap (D124 to D126) and WS-N5's measuring-only groups (D123), with
+WS-MC1a's endpoint in the image and not yet reachable; WS-MC1b and WS-MC2 merge after the cut, and
+the MCP work ships in a release of its own (D119). Asked when the gates run: "Both gates now."
+
+**The cut** (branch `ws-rch` from main d2408b20, merged as d8f129a0, the release candidate):
+
+- *The version 0.5.0* wherever 0.4.0's cut set it: the workspace version and the lock file's 18
+  members; `StagedConformance`'s record and its tests, the statement of ManyTalk 0.5
+  (`docs/conformance.md`, `tools/spec_matrix.py`'s heading, the README's and getting-started's
+  anchors); the tests that pin the version line and the archive names; the release gate's step 8 and
+  its test; `docs/cli.md`'s help line. The image format, the bytecode and the runtime layout stay
+  0.4.0's (1, 2 and 10; the Consequences above).
+- *`CHANGELOG.md`'s `[0.5.0]`*, in `[0.4.0]`'s structure under an empty `[Unreleased]`, its date the
+  placeholder `2026-11-XX` until the tag. The fixes of code 0.4.0 never shipped (WS-RC2c's side
+  tables, WS-K26's comparison) are left out; 0.4.0's known limits are re-read against the code, two
+  dropped as fixed (one attempt's large graph, WS-R1P.10; the broad Level 0 test, WS-K19) and
+  Windows' processor groups moved to Changed (D123); the compaction's five are added (its pauses
+  where it runs, the slide's wait chain on a near-whole slide, Windows' slow decommit, a copy chunk
+  per open attempt label, zoning designed with its prototypes read and not built) beside the commit
+  charge's remaining excesses (C.6).
+- *The documents*: README (the paragraph under the table, What is different, the quickstart's
+  sentence, the archives), SECURITY (0.5.x alone, D45), CONTRIBUTING (the seventh release), the
+  roadmap (0.5.0 current, row 2 released), getting-started, architecture and the engine plan.
+- *Checks*: `scripts/check.sh` under the measuring lock at the cut, all gates passed (the suite
+  1 904 tests, 1 774 passed and 130 skipped under both executors; `Conformance-LevelZero`'s 82, 48
+  passed under `--level0` and all 82 under `--level0=broad`); step 8 alone; `tools/docs_check.py`,
+  `tools/spec_matrix.py --check`.
+
+**The release gate on d8f129a0** (`scripts/release-gate.sh --seeds 1000`, on both machines without
+`--with-benches`, since no baseline of 0.5.0 existed yet (the integrator's word of 13:04); rustc
+1.99.1 (58cf8f9c3 2026-10-13) on both):
+
+- *The release machine*, 2026-11-20 13:07:58 to 15:00:59 (1 h 53 min), exit 1, the other slices
+  asked to leave the machine quiet. Passed: step 0; the stage-6 gate (runs 5 636 s; all 240 rows of
+  stages 1 to 5 and all 290 of stages 1 to 6, the soak's 1 033 tests over 1000 parallel seeds on 15
+  workers), the stage-7 gate (5 627 s; the differential check of 3 532 test outcomes, 65 traces and
+  400 workload runs, none disagreeing; all 292 rows) and the stage-8 gate (5 656 s; 3 540 test
+  outcomes, the trace check over 381 690 events; all 300 rows), side by side; step 1d but its two
+  suite comparisons — the heap's tests, the suite under both executors at 1, 4, 8 and 15 copy
+  threads, GC stress under both executors copying and compacting, the fixpoint's comparison in both
+  forms, C.3's determinism under the heap rule and a fixed heap, copying and compacting, and
+  compacting under both Level 0 forms, the oversubscription soak —; the fixpoint (7 579 methods,
+  8 450 blocks, 0 differences); the statement in six legs and the matrix; the quickstart on a fresh
+  clone (95 s); `scripts/check.sh` (855 s); the version; the archive. Failed: step 1d's
+  `gc-aligned-suite` and `gc-aligned-suite-compact`, step 4 and step 5 (below).
+- *The administrator's Windows machine*, from the clone kept there since WS-P10.2, the candidate
+  fetched from an incremental bundle sent by scp (never the share's mount), the gate started
+  detached through WMI, 13:07:57 to 15:36:02 (2 h 28 min), exit 1, at 63 workers and 47 test
+  threads. The administrator used the machine during the gate: its times are data, not measurements.
+  Passed: step 0; the stage-6 gate (7 829 s; all 290 rows, the soak's 1 033 tests over 1000 seeds on
+  63 workers); the stage-8 gate's runs (8 118 s; the trace check over 381 690 events); step 1d but
+  the same two comparisons, at 1, 4, 8, 63 and 127 copy threads; steps 2, 3, 6, 8 and 9. Failed: the
+  same two 1d parts and steps 4 and 5, and steps 1b (with 1b's and 1c's judging) and 7 (below).
+
+**The failures, each with its cause.**
+
+1. *Step 5, "re-measure"* (both machines): `tools/baseline_check.py`'s commit is 0.4.0's baseline,
+   2db0c934, and the code has changed since. Slice WS-P11 measures 0.5.0's §34.4 baseline on the
+   candidate; step 5 is then rerun alone with `--with-benches` on the quiet release machine. <open:
+   step 5's rerun>
+2. *Step 4, `--inspect`* (both, 14 of 15 legs passed): the leg's verdict asked for six main-menu
+   tabs ending in the inspector (WS-E8.3's check), and WS-E10.2 added the System view, a seventh;
+   every sub-check of the leg passed. The check is fixed by slice WS-K27 (4fe96592).
+3. *Step 1d, the aligned comparison of the suite in both forms* (both): the oracle, run twice,
+   parted from itself at collection 990 or 991 of about 1 170 (in the release machine's copy form
+   its two runs agreed again from collection 1 105; in Windows' copy form they happened to agree,
+   and every count, one thread included, parted from it there instead): one test's allocation
+   depended on time. `Mcp-Server.McpEndpointTest` (WS-MC1a, merged after WS-K26's exclusions) serves
+   its endpoint slice by slice, sleeping a millisecond between slices and waiting on the monotonic
+   clock, as `ToolSessionTest` and `HttpServerTest`, excluded, do; WS-K27 (6f5865fb) excludes it
+   too, seven exclusions in all. Every other part of step 1d passed.
+4. *Windows' step 1b*:
+   `ConformanceTransferTest>>testRecipientTerminatesWhileProducerInsidePublication`
+   (`Conformance-Transfer`; F-34.3-011) failed seed 701 of the stage-7 soak (`--parallel --level0`,
+   63 workers; 1 033 tests, 950 passed, 1 failed, 82 skipped), its 1000 seeds passing in the stage-6
+   and stage-8 soaks there and in all three on the release machine; with it the stage-7
+   differential's one disagreement and the stage-7 and stage-8 judges (291 of 292 and 299 of 300
+   rows). <open: WS-K28's report on the test and the rerun of stage 7's runs and judging>
+5. *Windows' step 7*: three tests of `tools/tests/test_serve_soak.py` (WS-Z1) failed with
+   `WinError 193`: their stub server is a `#!` script, which `tools/serve_soak.py` started directly
+   and Windows cannot execute; every other part of `scripts/check.sh` passed (402 s). WS-K27
+   (19ee0842) starts the server through `proctree.args`. <open: check.sh's rerun on the final
+   candidate>
+
+**The reruns on int-050** (9542dde6: d8f129a0 with WS-K27's first two commits, its runtime and
+corpus d8f129a0's byte for byte), counts and not timings, so neither the measuring lock nor a quiet
+window: step 4 passed all 15 legs on both machines; step 1d's `gc-aligned-suite` and
+`gc-aligned-suite-compact` with the seven exclusions passed on both, the oracle repeating all 983
+collections and every count (1, 4, 8 and 15; 1, 4, 8, 63 and 127) equal to it over all 983, every
+one compacted in the second form. The cause of failure 3 is confirmed. <open: the final candidate's
+reruns>
+
+**The archives** (local; published only on the administrator's acceptance):
+`manytalk-0.5.0-macos-arm64.tar.gz`, 10 889 989 bytes, SHA-256
+`f2cc95f602676551e5bce0630a9cfe26f6adc659d49bffd2904a99f023066883`, and
+`manytalk-0.5.0-windows-x86_64.zip`, 11 322 549 bytes, SHA-256
+`2cf06ee2ba49662b9a1633fb04a3041667f95d0c1153c10f62907a195d51cb13`, both built by the gates' step 9
+from d8f129a0, each smoke test passed. No log of either gate held a session token.

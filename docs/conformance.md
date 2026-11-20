@@ -4029,6 +4029,38 @@ endpoint records left `Abandoned` for good at 63 workers (slice WS-K11). No log 
 token. The tables are in ADR-022's "Verification at M8's close" and ADR-024's "Verification on the
 administrator's machine".
 
+**At 0.5.0's cut** (slice WS-RCH, 2026-11-20; main d8f129a0, the release candidate, pushed).
+`scripts/release-gate.sh --seeds 1000`, without `--with-benches` since the release's §34.4 baseline
+was not yet measured, ran on the release machine in 1 h 53 min and exited 1 on four steps, each
+named below with its cause: the stage-6 gate (runs 5 636 s; all 240 rows of stages 1 to 5 and all
+290 of stages 1 to 6, the soak's 1 033 tests over 1000 parallel seeds on 15 workers), the stage-7
+gate (5 627 s; the differential check of 3 532 test outcomes, 65 traces and 400 workload runs, none
+disagreeing with the oracle; all 292 rows of stages 1 to 7) and the stage-8 gate (5 656 s; 3 540
+test outcomes, the trace check over 381 690 events; all 300 rows of stages 1 to 8), side by side,
+passed; step 1d passed but its two comparisons of the suite with the oracle; the fixpoint (7 579
+methods, 8 450 blocks, 0 differences), the statement in its six legs and the matrix, the quickstart
+on a fresh clone (95 s), `scripts/check.sh` (855 s), the version and the archive (10 889 989 bytes)
+passed. On the administrator's Windows machine the same command, from the clone kept there since
+WS-P10.2 and the candidate sent as a bundle, at 63 workers and 47 test threads, ran in 2 h 28 min
+while the administrator used the machine, so its times are data: the stage-6 gate (7 829 s; all 290
+rows), the stage-8 gate's runs (8 118 s), step 1d but the same two comparisons (at 1, 4, 8, 63 and
+127 copy threads), the fixpoint, the statement, the quickstart, the version and the archive
+(11 322 549 bytes) passed. The failures: step 5's "re-measure" on both (no baseline of 0.5.0 yet;
+slice WS-P11 measures it); step 4's `--inspect` leg on both, whose check counted six main-menu tabs
+where WS-E10.2's System view makes seven, every sub-check passing (fixed by WS-K27); step 1d's
+comparison of the suite in both forms on both, the oracle parting from itself near collection 990
+because `Mcp-Server.McpEndpointTest`'s allocation depends on the clock (excluded by WS-K27, seven
+exclusions in all); on Windows step 1b, one seed of 1000 of
+`ConformanceTransferTest>>testRecipientTerminatesWhileProducerInsidePublication` in the stage-7 soak
+under `--level0` failing, and with it the stage-7 and stage-8 judges <open: WS-K28's report and the
+stage-7 rerun>; and on Windows step 7, three tests of `tools/tests/test_serve_soak.py` whose stub
+`tools/serve_soak.py` started directly, which Windows cannot execute (fixed by WS-K27) <open:
+check.sh's rerun>. On int-050 (d8f129a0 with WS-K27's first two commits, its runtime and corpus
+d8f129a0's) step 4 passed all 15 legs and both comparisons of the suite passed with the seven
+exclusions on both machines, the oracle repeating all 983 collections and every count equal to it.
+<open: step 5 rerun alone with `--with-benches` on the final candidate> No log held a session token.
+The details are in ADR-034's "Implementation notes of slice WS-RCH".
+
 ## Adding a requirement test
 
 1. Find the identifier in `conformance/matrix.toml` (or run the generator if the bullet is new).
