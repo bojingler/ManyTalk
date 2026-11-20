@@ -12,6 +12,16 @@ every exit. An assertion that fails, or a skip, inside the body of a TaskScope t
 leaves the scope as the cause of a ScopeFailure (§10.8); runCase reports it as the failure or
 skip it is.
 
+A served image (ADR-035 E.3; slice WS-MC2). A script installs for the whole runtime (ADR-011
+A.1), so in an image served by manytalk serve or manytalk mcp it would steer the listener, every
+browser session and every agent's workspaces: there runSchedule:during: signals TestSkipped
+instead, with servedScheduleReason, and the test's runner is manytalk test, which runs each test
+in a fresh process. Served is a var class variable (ADR-014 §2), a Boolean every process reads;
+its writers are my class-side initialize (false at boot), beServed — sent by the serving entry
+points, WebTools spawnListenerOn:... for serve and the entry manytalk mcp runs — and served:,
+which the tests use to set and restore it. qualifiedName is a test's name as manytalk test and
+the tools report it, Package.Class>>selector.
+
 Conformance convention: a test method that covers a requirement of conformance/matrix.toml
 carries one pragma per requirement, each a string literal, written as the first lines of the
 method body:
@@ -27,8 +37,42 @@ Class {
 	#name : #TestCase,
 	#superclass : #IdentityObject,
 	#instVars : [ 'testSelector' ],
+	#classVars : [ 'var Served' ],
 	#category : 'SUnit'
 }
+
+{ #category : #'class initialization' }
+TestCase class >> initialize [
+	"Boot phase (ADR-009 P1): no image is served while it is built."
+	Served := false
+]
+
+{ #category : #'served images' }
+TestCase class >> beServed [
+	"The image is served from now on (manytalk serve, manytalk mcp; ADR-035 E.3): runSchedule:during: skips. The serving entry points send me before they serve."
+	Served := true
+]
+
+{ #category : #'served images' }
+TestCase class >> isServed [
+	"Whether the image is served by manytalk serve or manytalk mcp, where a schedule script would steer every process (ADR-035 E.3)."
+	^ Served == true
+]
+
+{ #category : #'served images' }
+TestCase class >> served: aBoolean [
+	"Set whether the image is served and answer what it was: for the tests, which set it and restore it on every exit."
+	| previous |
+	previous := Served == true.
+	Served := aBoolean == true.
+	^ previous
+]
+
+{ #category : #'served images' }
+TestCase class >> servedScheduleReason [
+	"Why runSchedule:during: skips in a served image (ADR-035 E.3)."
+	^ 'schedule scripts steer every process of a served image: run this test with manytalk test --project'
+]
 
 { #category : #'instance creation' }
 TestCase class >> selector: aSymbol [
@@ -77,6 +121,12 @@ TestCase >> selector [
 	^ testSelector
 ]
 
+{ #category : #accessing }
+TestCase >> qualifiedName [
+	"Package.Class>>selector, the name manytalk test and the tools give the test (ADR-035 E.3): the package of the class, '' for a class of none."
+	^ (self class package ifNil: [ '' ]) asString, '.', self class name asString, '>>', testSelector asString
+]
+
 { #category : #running }
 TestCase >> setUp [
 	^ self
@@ -122,8 +172,10 @@ TestCase >> runSchedule: aScript during: aBlock [
 	"Install aScript (validating it: InvalidSchedule before anything runs), evaluate aBlock,
 	fail unless every checkpoint of the script was arrived at, and uninstall the script on every
 	exit (ADR-011 A.1; docs/conformance.md 'Scripted-interleaving harness'). One test method per
-	scripted order."
+	scripted order. In a served image the test is skipped before anything is installed (ADR-035
+	E.3): a script would steer every process of the image."
 	| remaining |
+	TestCase isServed ifTrue: [ ^ self skip: TestCase servedScheduleReason ].
 	aScript install.
 	remaining := [ aBlock value. aScript remaining ] ensure: [ aScript uninstall ].
 	self

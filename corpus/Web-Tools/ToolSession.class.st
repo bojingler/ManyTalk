@@ -202,9 +202,27 @@ ToolSession class >> detachedGraceMillis [
 ]
 
 { #category : #constants }
+ToolSession class >> testLimitMillis [
+	"test.run's time limit of each test without timeoutMillis (ADR-035 E.3): 10 s, manytalk test's under --parallel."
+	^ 10000
+]
+
+{ #category : #constants }
+ToolSession class >> testListLimit [
+	"The most tests test.run lists (ADR-035 E.3): the counts cover every test."
+	^ 1000
+]
+
+{ #category : #constants }
+ToolSession class >> testMessageLimit [
+	"Where test.run cuts a test's message, in characters."
+	^ 1000
+]
+
+{ #category : #constants }
 ToolSession class >> evaluatorOperations [
-	"The operations a durable session forwards to its evaluator actor (slice WS-E9.0): the evaluation and every operation that reads the objects it keeps — the inspector's handles and the kept regions. Every other operation is answered by the front process, an evaluation running or not."
-	^ #('eval.evaluate' 'inspect.object' 'inspect.fields' 'inspect.id' 'inspect.release' 'inspect.elements' 'diag.owner' 'lifecycle.regions')
+	"The operations a durable session forwards to its evaluator actor (slice WS-E9.0): the evaluation, the test run (slice WS-MC2; ADR-035 E.3: in a turn of the evaluator, so that it is cancelled as an evaluation is) and every operation that reads the objects it keeps — the inspector's handles and the kept regions. Every other operation is answered by the front process, an evaluation running or not."
+	^ #('eval.evaluate' 'test.run' 'inspect.object' 'inspect.fields' 'inspect.id' 'inspect.release' 'inspect.elements' 'diag.owner' 'lifecycle.regions')
 ]
 
 { #category : #constants }
@@ -574,6 +592,12 @@ ToolSession >> isEvaluating [
 ]
 
 { #category : #'durable sessions' }
+ToolSession >> isRunningTests [
+	"Whether a test run I forwarded to my evaluator has not been answered yet (slice WS-MC2): like an evaluation, it keeps a detached session from retiring."
+	^ answers notNil and: [ answers anySatisfy: [ :each | each isTestRun and: [ each isAnswered not ] ] ]
+]
+
+{ #category : #'durable sessions' }
 ToolSession >> evaluationPid [
 	"The pid of the process running my evaluation, as my evaluator recorded it in the control cell's third cell, or nil."
 	(control notNil and: [ control size >= 3 ]) ifFalse: [ ^ nil ].
@@ -614,7 +638,7 @@ ToolSession >> serveDetached [
 	self takeSharedActors.
 	self takeRequests.
 	connection isNil ifFalse: [ ^ self ].
-	(self isEvaluating not and: [ self graceHasPassed ]) ifTrue: [ ^ self retire ].
+	(self isEvaluating not and: [ self isRunningTests not and: [ self graceHasPassed ] ]) ifTrue: [ ^ self retire ].
 	SystemClock sleepMillis: self class pollTimeoutMillis
 ]
 
@@ -795,7 +819,7 @@ ToolSession >> cancelEvaluationIn: aPid [
 	"Cancel my evaluation when it runs in the process aPid, through the request I made (its Task is mine); answers whether it did. The evaluation's turn unwinds at its next send, backward jump or park, and its reply is evaluationCancelled; my evaluator and its objects go on."
 	| var evaluation |
 	(aPid notNil and: [ aPid = self evaluationPid ]) ifFalse: [ ^ false ].
-	evaluation := answers detect: [ :each | each isEvaluation and: [ each isAnswered not ] ] ifNone: [ nil ].
+	evaluation := answers detect: [ :each | (each isEvaluation or: [ each isTestRun ]) and: [ each isAnswered not ] ] ifNone: [ nil ].
 	"An MCP workspace's evaluator records the pid of every request's turn (ToolEvaluator >> answer:; slice WS-MC1a): its running request — the first unanswered, the turns being in the requests' order — is cancelled, an inspection's as an evaluation's."
 	(evaluation isNil and: [ control notNil and: [ control size >= 4 ] ]) ifTrue: [
 		evaluation := answers detect: [ :each | each isAnswered not ] ifNone: [ nil ] ].
@@ -846,6 +870,7 @@ ToolSession >> handleText: aString [
 	args := request at: 'args' ifAbsent: [ Dictionary new ].
 	(op isKindOf: String) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'op must be a string' ].
 	(args isKindOf: Dictionary) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'args must be an object' ].
+	(requests notNil and: [ op = 'test.run' ]) ifTrue: [ ^ self forward: (self forwardedTestRun: args id: id) op: op args: args id: id ].
 	(requests notNil and: [ self class evaluatorOperations includes: op ]) ifTrue: [ ^ self forward: aString op: op args: args id: id ].
 	self dispatch: op args: args id: id
 ]
@@ -853,6 +878,7 @@ ToolSession >> handleText: aString [
 { #category : #dispatching }
 ToolSession >> dispatch: op args: args id: id [
 	op = 'eval.evaluate' ifTrue: [ ^ self evaluate: args id: id ].
+	op = 'test.run' ifTrue: [ ^ self runTests: args id: id ].
 	op = 'code.packages' ifTrue: [ ^ self reply: id result: self packages ].
 	op = 'code.classes' ifTrue: [ ^ self classes: args id: id ].
 	op = 'code.class' ifTrue: [ ^ self classDescription: args id: id ].
@@ -2892,6 +2918,195 @@ ToolSession >> save: args id: id [
 	self writeSourcesOf: outcome selector in: behavior categories: categories into: result.
 	self journalFilesOfResult: result change: outcome.
 	self reply: id result: result
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> runTests: args id: id [
+	"test.run { package?, class?, selector?, kernel?, timeoutMillis? } (ADR-035 E.3; slice WS-MC2): run tests in this live image, in a turn of a durable session's evaluator — so that it is cancelled as an evaluation is —, each with TestRunner isolated, the fork of a TaskScope of its own, its outcome recorded as data, under a time limit (timeoutMillis, 10 s by default, manytalk test's under --parallel), with manytalk test's hygiene between tests (TestRunner >> beHygienic). The selection (testClassesFor:...): by default the test classes of the application's packages (B.4); a package or a class names its tests — the kernel's too, which the default leaves out —, a selector narrows the classes' tests to it, and kernel true adds every test class of the kernel's packages to the default. Answers { passed, failed, errors, skipped, selected, listed, unlisted, limitMillis, millis, tests: [{ name, outcome, message, stack, millis }], note? }: name Package.Class>>selector, outcome passed, failed, error or skipped, the message cut at testMessageLimit characters, the stack the failure's frames as text (nil for a pass or a skip), at most testListLimit tests listed — every failure, error and skip before the passes that fill the list, in the order they ran. The run passes the change journal's one seam (journalTestRun:counts:outcome:) with its selection and counts — #succeeded once it ran to its end, #cancelled as a cancelled run unwinds, #failed when the runner itself failed —, and it runs under ChangeJournal origin bound to this session's origin, so that what its tests change carries the workspace's handle. A workspace's evaluator writes its progress into the control cell's fifth to seventh cells (noteTest:index:of:, noteTestsDone:): the tests done, the tests selected, the running test's name, which the MCP endpoint reports as progress. Refused before any test runs: badRequest for a mistyped argument, notFound for a package, class or selector that names no test."
+	| package className selector kernel limit classes cases records runner text started var failure var finished |
+	package := args at: 'package' ifAbsent: [ nil ].
+	className := args at: 'class' ifAbsent: [ nil ].
+	selector := args at: 'selector' ifAbsent: [ nil ].
+	kernel := args at: 'kernel' ifAbsent: [ nil ].
+	limit := args at: 'timeoutMillis' ifAbsent: [ nil ].
+	((package isNil or: [ package isKindOf: String ]) and: [ (className isNil or: [ className isKindOf: String ]) and: [ selector isNil or: [ selector isKindOf: String ] ] ])
+		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'test.run takes package, class and selector as strings' ].
+	(kernel isNil or: [ kernel == true or: [ kernel == false ] ])
+		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'kernel must be true or false' ].
+	(limit isNil or: [ limit isInteger and: [ limit >= 1 ] ])
+		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'timeoutMillis must be a positive Integer: the time limit of each test' ].
+	classes := self testClassesFor: package class: className kernel: kernel == true application: (self applicationPackagesFor: args) id: id.
+	classes isNil ifTrue: [ ^ self ].
+	cases := TestRunner casesOf: classes selector: selector.
+	(selector notNil and: [ cases isEmpty and: [ classes notEmpty ] ]) ifTrue: [
+		^ self replyError: id tag: 'notFound' text: 'no test selected is named ', selector, ': name the selector of a test method (test...)' ].
+	records := OrderedCollection new.
+	runner := TestRunner isolated beHygienic limitMillis: (limit ifNil: [ self class testLimitMillis ]) clock: SystemClock.
+	runner whenStarting: [ :case :index :total | self noteTest: case index: index of: total ].
+	runner whenEnded: [ :case :outcome :message :stack :millis |
+		records add: (self describeTest: case outcome: outcome message: message stack: stack millis: millis).
+		self noteTestsDone: records size ].
+	text := self selectionTextOf: args.
+	started := SystemClock monotonicMillis.
+	failure := nil.
+	finished := false.
+	[ [ ChangeJournal origin: self origin during: [ runner runCases: cases ] ]
+		on: Error
+		do: [ :error |
+			failure := self failureText: error.
+			error return: nil ].
+	  finished := true.
+	  self journalTestRun: text counts: (self countsOf: runner result) outcome: (failure isNil ifTrue: [ #succeeded ] ifFalse: [ #failed ]) ]
+		ensure: [
+			finished ifFalse: [ self journalTestRun: text counts: (self countsOf: runner result) outcome: #cancelled ].
+			self clearTestProgress ].
+	failure isNil ifFalse: [ ^ self replyError: id tag: 'unavailable' text: 'the test run failed: ', failure ].
+	self reply: id result: (self testRunAnswerOf: runner result records: records selected: cases size limit: runner limitMillis millis: SystemClock monotonicMillis - started note: (classes isEmpty ifTrue: [ self emptySelectionNote ] ifFalse: [ nil ]))
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> applicationPackagesFor: args [
+	"The application's package names the default selection of test.run takes (ADR-035 B.4, E.3): this session's (applicationPackages), nil without a project. A workspace's evaluator, which holds no sources writer, reads them from the request instead (ToolEvaluator), as the front process forwarded it."
+	^ self applicationPackages
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> forwardedTestRun: args id: id [
+	"The text of a test.run request as the front process forwards it to its evaluator: args with application, the application's package names as Strings (or null without a project), which the evaluator, holding no sources writer, cannot ask for itself."
+	| forwarded application |
+	forwarded := Dictionary new.
+	args keysAndValuesDo: [ :key :value | forwarded at: key put: value ].
+	application := self applicationPackages.
+	forwarded at: 'application' put: (application isNil ifTrue: [ nil ] ifFalse: [ (application collect: [ :each | each asString ]) asArray ]).
+	^ Json render: (Dictionary new
+		at: 'id' put: id;
+		at: 'op' put: 'test.run';
+		at: 'args' put: forwarded;
+		yourself)
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> testClassesFor: aPackageOrNil class: aClassNameOrNil kernel: aBoolean application: someApplicationPackagesOrNil id: id [
+	"The test classes test.run selects (ADR-035 E.3), or nil after replying the refusal: a class named — a concrete TestCase subclass bound to its name, in the package named when one is —, else a package's test classes, else the application's packages' (none without a project) and with kernel true every package's."
+	aClassNameOrNil isNil ifFalse: [ | class |
+		class := self boundClassNamed: aClassNameOrNil.
+		(class notNil and: [ (class inheritsFrom: TestCase) and: [ class isAbstract not ] ]) ifFalse: [
+			self replyError: id tag: 'notFound' text: 'no test class ', aClassNameOrNil, ' is bound in this image: name a concrete subclass of TestCase'.
+			^ nil ].
+		(aPackageOrNil notNil and: [ (class package ifNil: [ '' ]) asString ~= aPackageOrNil ]) ifTrue: [
+			self replyError: id tag: 'notFound' text: 'the test class ', aClassNameOrNil, ' is not in the package ', aPackageOrNil.
+			^ nil ].
+		^ Array with: class ].
+	aPackageOrNil isNil ifFalse: [ | found |
+		found := TestRunner testClassesIn: (Array with: aPackageOrNil).
+		(found isEmpty and: [ (self registeredPackageNames includes: aPackageOrNil) not ]) ifTrue: [
+			self replyError: id tag: 'notFound' text: 'no package ', aPackageOrNil, ' is in this image'.
+			^ nil ].
+		^ found ].
+	aBoolean ifTrue: [ ^ TestRunner testClassesIn: nil ].
+	(someApplicationPackagesOrNil isNil or: [ someApplicationPackagesOrNil isEmpty ]) ifTrue: [ ^ #() ].
+	^ TestRunner testClassesIn: someApplicationPackagesOrNil
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> emptySelectionNote [
+	"What test.run says when its default selection holds no test class."
+	^ 'no test class in the application''s packages (none without a project): name a package or a class, or pass kernel true for the kernel''s tests'
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> selectionTextOf: args [
+	"A test run's selection as the journal's entry keeps it: the selection arguments given, as JSON ({} for the default: the application's tests)."
+	| selection |
+	selection := Dictionary new.
+	#('package' 'class' 'selector' 'kernel' 'timeoutMillis') do: [ :key |
+		(args at: key ifAbsent: [ nil ]) ifNotNil: [ :value | selection at: key put: value ] ].
+	^ Json render: selection
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> countsOf: aTestResult [
+	"{ passed. failed. errors. skipped }, as the journal's entry keeps them."
+	^ Array with: aTestResult passedCount with: aTestResult failureCount with: aTestResult errorCount with: aTestResult skippedCount
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> describeTest: aTestCase outcome: aSymbol message: aStringOrNil stack: someLinesOrNil millis: anIntegerOrNil [
+	"One test as test.run lists it: { name, outcome, message, stack, millis }, the message cut at testMessageLimit characters with a mark saying how much was cut."
+	^ Dictionary new
+		at: 'name' put: aTestCase qualifiedName;
+		at: 'outcome' put: (aSymbol == #error ifTrue: [ 'error' ] ifFalse: [ aSymbol asString ]);
+		at: 'message' put: (aStringOrNil isNil ifTrue: [ nil ] ifFalse: [ self cut: aStringOrNil asString at: self class testMessageLimit ]);
+		at: 'stack' put: someLinesOrNil;
+		at: 'millis' put: anIntegerOrNil;
+		yourself
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> cut: aString at: aLimit [
+	"aString, or its first aLimit characters and a mark saying how many were cut."
+	aString size <= aLimit ifTrue: [ ^ aString ].
+	^ (aString copyFrom: 1 to: aLimit), '… (', (aString size - aLimit) printString, ' more characters cut)'
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> testRunAnswerOf: aTestResult records: someRecords selected: aCount limit: aLimitMillis millis: someMillis note: aNoteOrNil [
+	"test.run's answer: the counts, the tests listed — at most testListLimit, every failure, error and skip kept before the passes that fill the list, in the order they ran — and how many were not."
+	| listed answer |
+	listed := self listOfTests: someRecords.
+	answer := Dictionary new
+		at: 'passed' put: aTestResult passedCount;
+		at: 'failed' put: aTestResult failureCount;
+		at: 'errors' put: aTestResult errorCount;
+		at: 'skipped' put: aTestResult skippedCount;
+		at: 'selected' put: aCount;
+		at: 'listed' put: listed size;
+		at: 'unlisted' put: someRecords size - listed size;
+		at: 'limitMillis' put: aLimitMillis;
+		at: 'millis' put: someMillis;
+		at: 'tests' put: listed;
+		yourself.
+	aNoteOrNil isNil ifFalse: [ answer at: 'note' put: aNoteOrNil ].
+	^ answer
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> listOfTests: someRecords [
+	"At most testListLimit of someRecords, in their order: every one that did not pass (up to the limit), and the passes that fill the rest."
+	| limit var failing var passes |
+	limit := self class testListLimit.
+	someRecords size <= limit ifTrue: [ ^ someRecords asArray ].
+	failing := (someRecords reject: [ :each | (each at: 'outcome') = 'passed' ]) size min: limit.
+	passes := limit - failing.
+	^ (someRecords select: [ :each |
+		(each at: 'outcome') = 'passed'
+			ifTrue: [ passes > 0 and: [ passes := passes - 1. true ] ]
+			ifFalse: [ failing > 0 and: [ failing := failing - 1. true ] ] ]) asArray
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> noteTest: aTestCase index: anInteger of: aTotal [
+	"Progress for the MCP endpoint (ADR-035 E.4): a workspace's evaluator writes the tests selected and the running test's name into its control cell's sixth and seventh cells, and none done yet at the first; a session whose cell has no such cells writes nothing."
+	(control notNil and: [ control size >= 7 ]) ifFalse: [ ^ self ].
+	anInteger = 1 ifTrue: [ control at: 5 put: 0 ].
+	control at: 6 put: aTotal.
+	control at: 7 put: aTestCase qualifiedName
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> noteTestsDone: anInteger [
+	"Progress for the MCP endpoint: the tests done, in the control cell's fifth cell."
+	(control notNil and: [ control size >= 7 ]) ifFalse: [ ^ self ].
+	control at: 5 put: anInteger
+]
+
+{ #category : #'operations - tests' }
+ToolSession >> clearTestProgress [
+	"No test run in progress: the control cell's fifth to seventh cells cleared, whatever ended the run."
+	(control notNil and: [ control size >= 7 ]) ifFalse: [ ^ self ].
+	control at: 7 put: nil.
+	control at: 6 put: nil.
+	control at: 5 put: nil
 ]
 
 { #category : #'operations - project' }

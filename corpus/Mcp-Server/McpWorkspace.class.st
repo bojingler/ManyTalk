@@ -1,4 +1,4 @@
-"One MCP workspace as the endpoint keeps it (ADR-035 C.4, the administrator's decision D119 question 10; slice WS-MC1a): a durable tool session (D42's two processes) whose connection is an in-image channel (McpChannel), opened and closed by handle. I am the endpoint's side of it, process-owned: the handle (w and 16 hex digits of operating-system entropy: a name, not a capability), the name, the session's number, the queues — the inbox the endpoint puts the tool protocol's requests on, the outbox it takes the replies from, the request queue it hands the session SessionRequests through (the cancel of its evaluation) — and the control cell (cell 1 the state, 2 the front process's pid, 3 the pid of the running evaluation, which the evaluator records, 4 the handle, the evaluator's origin), and what the endpoint keeps of the front process's Task: its observation and its cancellation capability, which any later process of the endpoint may use (as ServerConnection keeps them).
+"One MCP workspace as the endpoint keeps it (ADR-035 C.4, the administrator's decision D119 question 10; slice WS-MC1a): a durable tool session (D42's two processes) whose connection is an in-image channel (McpChannel), opened and closed by handle. I am the endpoint's side of it, process-owned: the handle (w and 16 hex digits of operating-system entropy: a name, not a capability), the name, the session's number, the queues — the inbox the endpoint puts the tool protocol's requests on, the outbox it takes the replies from, the request queue it hands the session SessionRequests through (the cancel of its evaluation) — and the control cell (cell 1 the state, 2 the front process's pid, 3 the pid of the running evaluation, which the evaluator records, 4 the handle, the evaluator's origin, and since slice WS-MC2 a test run's progress, which the evaluator writes while it runs one — 5 the tests done, 6 the tests selected, 7 the running test's name, all nil otherwise; ADR-035 E.4), and what the endpoint keeps of the front process's Task: its observation and its cancellation capability, which any later process of the endpoint may use (as ServerConnection keeps them).
 
 The front process is spawned as a Task (serveNumber:handle:name:inbox:outbox:requests:control:sourcesWriter:): named 'session <number> mcp <name>' (ToolSession class >> processNameFor:role:name:), it records its pid, builds the channel and a ToolSession made a workspace (beWorkspace:named:) and durable (serveAs:token:queue:control:, which spawns the evaluator actor 'session <number> evaluations'), with no grace period: once the channel ends, the session retires as soon as no evaluation runs. Only values, shared references and the sources writer's reference cross into it.
 
@@ -86,7 +86,7 @@ McpWorkspace >> spawnWith: aWriterOrNil [
 	inbox := SharedQueue new: 64.
 	outbox := SharedQueue new: 256.
 	requests := SharedQueue new: 16.
-	control := SharedStorage size: 4 initial: nil.
+	control := SharedStorage size: 7 initial: nil.
 	control at: 1 put: #request.
 	control at: 4 put: handle.
 	inboxReference := inbox reference.
@@ -148,6 +148,24 @@ McpWorkspace >> outbox [
 McpWorkspace >> evaluationPid [
 	"The pid of the process running the workspace's evaluation now, as its evaluator recorded it, or nil."
 	^ control at: 3
+]
+
+{ #category : #'test runs' }
+McpWorkspace >> testsDone [
+	"How many tests the running test run has done, as its evaluator wrote it (control cell 5), or nil."
+	^ control at: 5
+]
+
+{ #category : #'test runs' }
+McpWorkspace >> testsSelected [
+	"How many tests the running test run selected (control cell 6), or nil."
+	^ control at: 6
+]
+
+{ #category : #'test runs' }
+McpWorkspace >> runningTest [
+	"The name of the test the running test run runs now (control cell 7), Package.Class>>selector, or nil."
+	^ control at: 7
 ]
 
 { #category : #accessing }

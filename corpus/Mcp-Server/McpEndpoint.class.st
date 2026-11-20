@@ -68,6 +68,30 @@ McpEndpoint class >> stdioTimeoutMaximum [
 ]
 
 { #category : #constants }
+McpEndpoint class >> testsTimeoutSeconds [
+	"run_tests' limit of each test when the call names none (ADR-035 E.3: 10 s, manytalk test's under --parallel)."
+	^ 10
+]
+
+{ #category : #constants }
+McpEndpoint class >> testsMarginSeconds [
+	"What a run_tests call's own deadline adds to the limit of a test (J.6's margin): past it, counted from the last test's end, the runner itself stopped answering and the run is cancelled."
+	^ 30
+]
+
+{ #category : #constants }
+McpEndpoint class >> testsListChars [
+	"The most characters of JSON run_tests' structuredContent lists tests in (E.6), the counts covering the rest."
+	^ 24000
+]
+
+{ #category : #constants }
+McpEndpoint class >> testsTextChars [
+	"The most characters run_tests' text spends on the tests that did not pass (E.6)."
+	^ 10000
+]
+
+{ #category : #constants }
 McpEndpoint class >> printLimit [
 	"Where evaluate's print string is cut (E.6)."
 	^ 10000
@@ -894,6 +918,7 @@ McpEndpoint >> requestsOf: aCall [
 		^ ((aCall argument: 'handles') collect: [ :each | { 'inspect.release'. Dictionary new at: 'ref' put: each; yourself } ]) asArray ].
 	kind == #view ifTrue: [
 		^ { { McpTools operationOfView: (aCall argument: 'view'). Dictionary new } } ].
+	kind == #tests ifTrue: [ ^ { { 'test.run'. self testRunArgumentsOf: aCall } } ].
 	^ #()
 ]
 
@@ -907,6 +932,7 @@ McpEndpoint >> serveWorkspace: aWorkspace [
 		self takeReply: aWorkspace outbox next from: aWorkspace ].
 	call := aWorkspace current.
 	call isNil ifFalse: [
+		call kind == #tests ifTrue: [ self serveTestRun: call ].
 		(call isPastDeadline and: [ call cancelling isNil ]) ifTrue: [ call cancel: #timeout ].
 		call cancelling isNil ifFalse: [ self handCancelOf: call ].
 		(call kind == #evaluate and: [ call isProgressDue: progressMillis ]) ifTrue: [ self progressOf: call ] ].
@@ -958,8 +984,11 @@ McpEndpoint >> complete: aCall [
 	"A workspace call with all its replies: answered by its kind; one cancelled for its limit is a tool error naming it."
 	(aCall cancelling == #timeout and: [ aCall replies anySatisfy: [ :each |
 		(((each at: 'error' ifAbsent: [ nil ]) ifNil: [ Dictionary new ]) at: 'tag' ifAbsent: [ nil ]) = 'evaluationCancelled' ] ]) ifTrue: [
-		^ self fail: aCall tag: 'timeout' text: aCall toolName, ' passed its limit of ', aCall limitSeconds printString, ' seconds and was cancelled; the workspace and its objects go on' ].
+		^ self fail: aCall tag: 'timeout' text: (aCall kind == #tests
+			ifTrue: [ 'run_tests stopped answering for ', (aCall limitSeconds + self class testsMarginSeconds) printString, ' seconds — a test''s limit of ', aCall limitSeconds printString, ' and a margin — and was cancelled; the workspace and its objects go on' ]
+			ifFalse: [ aCall toolName, ' passed its limit of ', aCall limitSeconds printString, ' seconds and was cancelled; the workspace and its objects go on' ]) ].
 	aCall kind == #evaluate ifTrue: [ ^ self completeEvaluation: aCall ].
+	aCall kind == #tests ifTrue: [ ^ self completeTests: aCall ].
 	aCall kind == #inspect ifTrue: [ ^ self completeInspection: aCall ].
 	aCall kind == #release ifTrue: [ ^ self completeRelease: aCall ].
 	aCall kind == #view ifTrue: [ ^ self completeView: aCall reply: aCall replies first ]
@@ -1130,6 +1159,124 @@ McpEndpoint >> transcriptWrittenSince: aCursor [
 		at: 'from' put: aCursor;
 		at: 'next' put: transcript cursor;
 		yourself
+]
+
+{ #category : #tools }
+McpEndpoint >> runTests: aCall [
+	"run_tests { workspace, package?, class?, selector?, kernel?, timeoutSeconds? } (ADR-035 E.2, E.3, E.4; slice WS-MC2): test.run in the workspace's evaluator, timeoutSeconds the limit of each test (testsTimeoutSeconds by default, at most timeoutMaximum). The call's own deadline is that limit and testsMarginSeconds, from the moment it reaches the session and again from each test's end (serveTestRun:), so that a run of many tests is bounded per test and only a runner that stops answering is cancelled as a whole."
+	| workspace limit |
+	workspace := self workspaceOf: aCall required: true.
+	workspace isNil ifTrue: [ ^ self ].
+	limit := (aCall argument: 'timeoutSeconds') ifNil: [ self class testsTimeoutSeconds ].
+	(limit between: 1 and: timeoutMaximum) ifFalse: [
+		^ self fail: aCall tag: 'badRequest' text: 'timeoutSeconds must be between 1 and ', timeoutMaximum printString, ': the limit of each test' ].
+	aCall limitSeconds: limit millis: (limit + self class testsMarginSeconds) * millisPerSecond.
+	self enqueue: aCall kind: #tests in: workspace
+]
+
+{ #category : #tools }
+McpEndpoint >> testRunArgumentsOf: aCall [
+	"test.run's arguments for a run_tests call: the selection given, and the limit of each test in milliseconds of the monotonic clock."
+	| args |
+	args := self args: aCall keys: #(#('package' 'package') #('class' 'class') #('selector' 'selector') #('kernel' 'kernel')).
+	args at: 'timeoutMillis' put: aCall limitSeconds * millisPerSecond.
+	^ args
+]
+
+{ #category : #tools }
+McpEndpoint >> serveTestRun: aCall [
+	"A run_tests call in its workspace's session (E.4, J.6): when its evaluator wrote that more tests are done, the deadline is extended and, for a request that carried a progressToken, at most every progressIntervalMillis, notifications/progress says the tests done of those selected and the running test's name."
+	| done |
+	done := aCall workspace testsDone.
+	(done isNil or: [ done = aCall testsDone ]) ifTrue: [ ^ self ].
+	aCall testsDone: done.
+	aCall extendDeadline.
+	(aCall isProgressDue: progressMillis) ifTrue: [ self testProgressOf: aCall done: done ]
+]
+
+{ #category : #tools }
+McpEndpoint >> testProgressOf: aCall done: anInteger [
+	"notifications/progress for a test run (E.4): progress the tests done — increasing, a notification following only a test's end —, total the tests selected, and the running test's name."
+	| selected running |
+	aCall noteProgress.
+	selected := aCall workspace testsSelected.
+	running := aCall workspace runningTest.
+	self
+		notify: 'notifications/progress'
+		params: (Dictionary new
+			at: 'progressToken' put: aCall progressToken;
+			at: 'progress' put: anInteger;
+			at: 'total' put: selected;
+			at: 'message' put: anInteger printString, ' of ', selected printString, ' tests done', (running isNil ifTrue: [ '' ] ifFalse: [ '; running ', running ]);
+			yourself)
+		exchange: aCall exchange
+]
+
+{ #category : #tools }
+McpEndpoint >> completeTests: aCall [
+	"run_tests' reply: test.run's answer kept within E.6's bound (boundedTestRun:) with its text rendering (textOfTestRun:), or its refusal."
+	| reply bounded |
+	reply := aCall replies first.
+	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
+	bounded := self boundedTestRun: (reply at: 'result').
+	self finish: aCall structured: bounded text: (self textOfTestRun: bounded)
+]
+
+{ #category : #tools }
+McpEndpoint >> boundedTestRun: aResult [
+	"test.run's answer with its tests listed within testsListChars characters of JSON (E.6: the reply stays within Claude Code's 50 000 characters): every test that did not pass before the passes, in the order they ran, until the budget is spent; unlisted counts the rest, the counts cover them all."
+	| tests var budget keep bounded |
+	tests := aResult at: 'tests' ifAbsent: [ #() ].
+	budget := self class testsListChars.
+	keep := IdentitySet new.
+	#(false true) do: [ :passes |
+		tests do: [ :each |
+			((each at: 'outcome') = 'passed') == passes ifTrue: [ | size |
+				size := (Json render: each) size + 1.
+				size <= budget ifTrue: [
+					keep add: each.
+					budget := budget - size ] ] ] ].
+	bounded := Dictionary new.
+	aResult keysAndValuesDo: [ :key :value | bounded at: key put: value ].
+	bounded at: 'tests' put: (tests select: [ :each | keep includes: each ]) asArray.
+	bounded at: 'listed' put: (bounded at: 'tests') size.
+	bounded at: 'unlisted' put: (aResult at: 'unlisted' ifAbsent: [ 0 ]) + tests size - (bounded at: 'tests') size.
+	^ bounded
+]
+
+{ #category : #tools }
+McpEndpoint >> textOfTestRun: aResult [
+	"run_tests' text for the model: the counts and the time, then each test that did not pass with its message and its first frames — within testsTextChars characters, the rest left to structuredContent —, and what was not listed."
+	| text var shown |
+	text := StringBuilder new.
+	text
+		print: (aResult at: 'selected'); nextPutAll: ' tests: ';
+		print: (aResult at: 'passed'); nextPutAll: ' passed, ';
+		print: (aResult at: 'failed'); nextPutAll: ' failed, ';
+		print: (aResult at: 'errors'); nextPutAll: ' errors, ';
+		print: (aResult at: 'skipped'); nextPutAll: ' skipped in ';
+		print: (aResult at: 'millis'); nextPutAll: ' ms (each test limited to ';
+		print: (aResult at: 'limitMillis'); nextPutAll: ' ms)'.
+	(aResult at: 'note' ifAbsent: [ nil ]) ifNotNil: [ :note | text nextPutAll: '
+'; nextPutAll: note ].
+	shown := 0.
+	(aResult at: 'tests') do: [ :each |
+		((each at: 'outcome') = 'passed' or: [ text size > self class testsTextChars ]) ifFalse: [ | message |
+			shown := shown + 1.
+			message := (each at: 'message') ifNil: [ '' ].
+			text nextPutAll: '
+'; nextPutAll: (each at: 'outcome') asUppercase; space; nextPutAll: (each at: 'name').
+			message isEmpty ifFalse: [ text nextPutAll: ': '; nextPutAll: (message size > 300 ifTrue: [ (message copyFrom: 1 to: 300), '…' ] ifFalse: [ message ]) ].
+			((each at: 'stack') ifNil: [ #() ]) doWithIndex: [ :frame :index |
+				index <= 5 ifTrue: [ text nextPutAll: '
+  in '; nextPutAll: frame ] ] ] ].
+	((aResult at: 'tests') select: [ :each | (each at: 'outcome') ~= 'passed' ]) size > shown ifTrue: [
+		text nextPutAll: '
+(more tests that did not pass are in structuredContent)' ].
+	(aResult at: 'unlisted') > 0 ifTrue: [
+		text nextPutAll: '
+'; print: (aResult at: 'unlisted'); nextPutAll: ' tests are counted but not listed: narrow the selection (package, class, selector) to list them' ].
+	^ text contents
 ]
 
 { #category : #tools }

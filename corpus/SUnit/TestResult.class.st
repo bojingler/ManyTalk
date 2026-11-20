@@ -7,7 +7,9 @@ TestSkipped, TestFailure and Error; recordOutcome:for: takes the Outcome of a ca
 own Task (TestRunner isolated, ADR-011 H.4) — a succeeded outcome passes, a failed one is a skip
 when its safe FailureDescription carries the tag #TestSkipped, a failure when it carries
 #TestFailure and an error otherwise (the text is the description's messageText), a cancelled one
-is an error. A skip is neither a pass nor a failure: hasPassed ignores skips, runCount counts them."
+is an error; recordError:for: records an error with its message, a test TestRunner ended at its
+time limit among them. A skip is neither a pass nor a failure: hasPassed ignores skips, runCount
+counts them."
 Class {
 	#name : #TestResult,
 	#superclass : #IdentityObject,
@@ -55,6 +57,12 @@ TestResult >> recordOutcome: anOutcome for: aTestCase [
 							ifTrue: [ failures add: aTestCase -> (self textOf: description) ]
 							ifFalse: [ errors add: aTestCase -> (self textOf: description) ] ] ] ]
 		value: anOutcome failureDescription
+]
+
+{ #category : #running }
+TestResult >> recordError: aString for: aTestCase [
+	"Record aTestCase as an error with aString as its message: what TestRunner records for a test it ended at its time limit (ADR-035 E.3)."
+	errors add: aTestCase -> aString
 ]
 
 { #category : #private }

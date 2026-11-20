@@ -24,7 +24,9 @@ A name is still declared once, with at most one occurrence.
 
 install validates — unknown, duplicate and self-ordered names and cycles fail with InvalidSchedule
 before anything runs — and installs the script; while one is installed a second install fails.
-uninstall removes it, waking every holder, and answers whether every checkpoint was arrived at.
+uninstall removes it, waking every holder, and answers whether every checkpoint was arrived at;
+ScheduleScript class >> isInstalled tells whether one is installed and uninstallInstalled removes
+whichever is (TestRunner's hygiene between the tests of a run in a served image, slice WS-MC2).
 isComplete and remaining read the installed script's progress (ScheduleScript class >> status
 answers { isComplete. remaining. trace }, the trace being the names passed since the install, in
 pass order; RuntimeDiagnostics checkpointTrace exposes it). One test method per scripted order:
@@ -48,6 +50,25 @@ ScheduleScript class >> status [
 	has been arrived at (true without a script), the declared names not yet arrived at, and the
 	names passed since the install (or the last clear), in pass order."
 	<primitive: #scheduleStatus>
+	self primitiveFailed
+]
+
+{ #category : #status }
+ScheduleScript class >> isInstalled [
+	"Whether a script is installed runtime-wide (slice WS-MC2; ADR-035 E.3): TestRunner's hygiene
+	reads it before and after each test, so that it uninstalls a script the test left installed
+	and never one installed before the test began."
+	<primitive: #scheduleInstalled>
+	self primitiveFailed
+]
+
+{ #category : #installing }
+ScheduleScript class >> uninstallInstalled [
+	"Remove the installed script, whichever it is, waking every holder; answers whether it was
+	complete (nil when none was installed): uninstall without the script's object, for a runner
+	that finds a script a test left installed (slice WS-MC2; ADR-035 E.3, as manytalk test does
+	between tests)."
+	<primitive: #scheduleUninstall>
 	self primitiveFailed
 ]
 

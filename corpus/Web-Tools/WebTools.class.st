@@ -1,4 +1,4 @@
-"The entry point of the browser tools: an HttpServer on 127.0.0.1 whose authenticated WebSocket connections each run a ToolSession in their own Task (ADR-011 H.5; HttpServer class comment), served by the listener actor of ADR-017 J. manytalk serve evaluates spawnListenerOn:assetsDir:sourcesDir:, which binds the port in the evaluating process, spawns — with a sources directory (manytalk serve --sources-dir, ADR-021 D.6) — the SourcesWriter actor over it, then the listener actor, and answers the listener's reference with the URL; the CLI prints the URL once and sends the reference #stop for a clean stop (a stop line or the end of its standard input; ADR-008). serveOn: does the same from Smalltalk — from the workspace of a running server, for a second server on another port — and announces the URL on the Transcript instead. Several tabs are served concurrently; since slice WS-E9.0 (the administrator's decision D42) every tab's session is durable — a reload presenting its id reattaches to it — and two processes, a front process serving the socket and every tool and an evaluator actor running the evaluations (ToolSession, ToolEvaluator), so an evaluation that does not return holds up its own workspace and inspector only, and the Processes view cancels it. Under manytalk serve --project (ADR-035 B.4, B.5; slice WS-AP1) the CLI evaluates spawnListenerOn:assetsDir:sourcesDir:applicationPackages: with the project's sources root and the application's package names, which confine the sources writer, and through it every session's changes, to the application's packages."
+"The entry point of the browser tools: an HttpServer on 127.0.0.1 whose authenticated WebSocket connections each run a ToolSession in their own Task (ADR-011 H.5; HttpServer class comment), served by the listener actor of ADR-017 J. manytalk serve evaluates spawnListenerOn:assetsDir:sourcesDir:, which binds the port in the evaluating process, spawns — with a sources directory (manytalk serve --sources-dir, ADR-021 D.6) — the SourcesWriter actor over it, then the listener actor, and answers the listener's reference with the URL; the CLI prints the URL once and sends the reference #stop for a clean stop (a stop line or the end of its standard input; ADR-008). serveOn: does the same from Smalltalk — from the workspace of a running server, for a second server on another port — and announces the URL on the Transcript instead. Several tabs are served concurrently; since slice WS-E9.0 (the administrator's decision D42) every tab's session is durable — a reload presenting its id reattaches to it — and two processes, a front process serving the socket and every tool and an evaluator actor running the evaluations (ToolSession, ToolEvaluator), so an evaluation that does not return holds up its own workspace and inspector only, and the Processes view cancels it. Under manytalk serve --project (ADR-035 B.4, B.5; slice WS-AP1) the CLI evaluates spawnListenerOn:assetsDir:sourcesDir:applicationPackages: with the project's sources root and the application's package names, which confine the sources writer, and through it every session's changes, to the application's packages. Both entries mark the image served once the port is bound (TestCase class >> beServed; ADR-035 E.3, slice WS-MC2): from then on runSchedule:during: skips, since a schedule script would steer every process of the image."
 Class {
 	#name : #WebTools,
 	#superclass : #IdentityObject,
@@ -45,6 +45,7 @@ WebTools class >> spawnListenerOn: aPort assetsDir: aPathStringOrNil sourcesDir:
 	server := self serverOn: aPort assetsDir: aPathStringOrNil.
 	aSourcesPathOrNil isNil ifFalse: [ server sourcesWriter: (SourcesWriter spawnOn: aSourcesPathOrNil applicationPackages: someNamesOrNil) ].
 	server start.
+	TestCase beServed.
 	reference := server spawnListener.
 	^ Array with: reference with: server url
 ]
@@ -55,6 +56,7 @@ WebTools class >> serveOn: aPort [
 	| server reference |
 	server := self serverOn: aPort.
 	server start.
+	TestCase beServed.
 	server announceOn: Transcript.
 	reference := server spawnListener.
 	^ reference

@@ -1048,6 +1048,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         concurrency::schedule_status,
     ),
     entry(
+        "scheduleInstalled",
+        E::Diagnostics,
+        concurrency::schedule_installed,
+    ),
+    entry(
         "processCheckCancellation",
         E::ProcessState,
         concurrency::process_check_cancellation,
@@ -1087,6 +1092,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     entry("valueIsAscii", E::Diagnostics, text::value_is_ascii),
     entry("faultInject", E::Diagnostics, concurrency::fault_inject),
+    entry("faultClear", E::Diagnostics, concurrency::fault_clear),
     entry(
         "childCreate",
         E::IndependentCreation,

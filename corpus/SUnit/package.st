@@ -5,5 +5,11 @@ subclasses whose test methods carry <conforms: 'ID'> pragmas (docs/conformance.m
 isolated runs each test as the single fork of a TaskScope of its own and records the fork's
 outcome as data (ADR-018 F.7; ADR-011 H.4; ADR-009 P4, P6); a failed assertion or a skip inside a
 scope the test opens is reported as such (TestCase >> runCase); manytalk test keeps its host-side
-driver with the same isolation."
-Package { #name : #SUnit, #requires : [ #System, #'Kernel-Structured' ] }
+driver with the same isolation. Since slice WS-MC2 (ADR-035 E.3) TestRunner has what a tool's run in a live
+image needs: the selection (testClassesIn:, casesOf:selector:, runCases:), a time limit per test
+(limitMillis:clock:, a watchdog over the test task's cancellation capability — a shared cell
+carries its firing and a failure's stack as text, Kernel-Shared's SharedStorage), manytalk test's
+hygiene between tests (beHygienic) and hooks before and after each test (whenStarting:,
+whenEnded:); and in an image served by manytalk serve or manytalk mcp (TestCase class >> beServed)
+runSchedule:during: skips, a script steering every process of the image."
+Package { #name : #SUnit, #requires : [ #System, #'Kernel-Structured', #'Kernel-Shared' ] }
