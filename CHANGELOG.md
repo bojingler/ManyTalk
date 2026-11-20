@@ -89,6 +89,21 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   subscribeCountingGaps:`, never silent); `SystemChange` names the installed method, its workspace
   and whether a tool's request made it. A change an evaluation makes through a code-modification
   primitive is not itemized (the evaluation is).
+- Tests in the running image (ADR-035 E.3, E.4, E.6, J.9; slice WS-MC2): `ToolSession`'s
+  `test.run` runs SUnit tests in a turn of the session's evaluator — cancelled as an evaluation
+  is —, by default the application's packages' (a package, a class or a selector narrows it,
+  `kernel` true adds the kernel's), each test isolated under a time limit (10 s by default) with
+  `manytalk test`'s hygiene between tests (Level 0's predictor reset, a script a test left
+  installed uninstalled, the fault-injection scope cleared, the `Transcript` drained), also when a
+  run is cancelled; it answers the counts and each test's outcome, message, stack and time, at most
+  a thousand listed. The MCP tool `run_tests` (toolset 1, now 28 tools) maps onto it, reports the
+  tests done as progress, extends its deadline at each test's end and keeps its reply within
+  Claude Code's 50 000 characters; every run passes the change journal's seam as a `#testRun`
+  entry. `TestRunner` gains the selection, the limit (a watchdog over the test task's cancellation
+  capability), the hygiene and hooks before and after each test, and records an isolated test's
+  failure as data without the report of an unhandled exception. In an image served by `serve` (and
+  `mcp`, once its entry marks it) `runSchedule:during:` skips: a schedule script would steer every
+  process of the image. Two primitives: `scheduleInstalled` and `faultClear`.
 
 ### Changed
 

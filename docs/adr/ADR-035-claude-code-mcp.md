@@ -1862,3 +1862,141 @@ none, and with a grace period of 0 it retires once its channel has ended and no 
   threat model, since evaluation is remote code execution by design; `SECURITY.md` says so.
 - `ScheduleScript`'s checkpoint holds its first arrival alone: two evaluations held at once need
   two checkpoints (`holding:and:until:`).
+
+## Implementation notes of slice WS-MC2 (2026-11-20)
+
+ADR-035 I's row for WS-MC2: tests in the running image (E.3), the MCP tool `run_tests` with its
+progress, cancellation and bound (E.2, E.4, E.6), and the journal's seam for a test run (J.9).
+
+**What was built.**
+
+- **`TestRunner`'s additions** (`SUnit`; E.3's "TestRunner gains the selection and the limit"):
+  - *the selection*: `TestRunner class >> testClassesIn:` (the concrete `TestCase` subclasses of
+    the packages named, every package for `nil`, each the class its name is bound to, sorted by
+    name) and `casesOf:selector:` (their tests, narrowed to one selector, sorted by
+    `TestCase >> qualifiedName`, `Package.Class>>selector`, as `manytalk test` sorts them);
+    `runCases:` runs such a list;
+  - *the limit*, `limitMillis:clock:`: a watchdog `Task`, which holds only the test task's
+    `CancellationCapability`, sleeps the limit on the clock and cancels the test; the test is
+    recorded as an error naming the limit and the run goes on. Without a limit a parked test still
+    parks the runner;
+  - *the hygiene*, `beHygienic`, `test.rs`'s in the image: before each test
+    `RuntimeDiagnostics resetLevelZeroPredictor`; after it a schedule script the test left
+    installed uninstalled, the fault-injection scope cleared and `Transcript flush`. The cleanup
+    runs on every exit: a cancelled runner first cancels the test's task and the watchdog and
+    awaits both (a wait in a cleanup is no cancellation point), then keeps the hygiene, all before
+    its own process ends;
+  - *the hooks*, `whenStarting:` (the case, its index, the count) and `whenEnded:` (the case, its
+    outcome, message, stack and milliseconds);
+  - *the stack*: the fork's handler writes the logical stack a failure or an error was signalled
+    from into a shared cell as text — the frames from the signal outward to the test's
+    `performTest`, the signal's own and `TestCase`'s assertion frames left out, at most 20.
+- **Two primitives** (`corpus/PRIMITIVES.md`), where the image had no way (E.3's last sentence):
+  `scheduleInstalled` (`ScheduleScript class >> isInstalled`) and `faultClear`
+  (`RuntimeFaultInjection class >> clearScope`, `Interpreter::clear_fault_scope` as `test.rs`
+  calls it, answering whether a governor was installed). `ScheduleScript class >>
+  uninstallInstalled` shares `scheduleUninstall`, which never read its receiver.
+- **The schedule scripts' skip**: `TestCase`'s `var` class variable `Served`, set by `beServed`,
+  read by `isServed`, set and restored by the tests through `served:`; `runSchedule:during:` skips
+  with E.3's reason before it installs anything. `WebTools`' two serving entries mark the image
+  served once the port is bound; `manytalk serve` runs one of them.
+- **`ToolSession`'s `test.run`** `{ package?, class?, selector?, kernel?, timeoutMillis? }`:
+  - *where it runs*: an evaluator operation, run in a turn of the durable session's evaluator.
+    `ToolEvaluator >> runTests:id:` records the turn's pid as an evaluation's, so the session's
+    own cancel, `server.cancelEvaluation` and a Processes view's Cancel… end it. The front process
+    forwards the request with `application`, the application's package names, since the evaluator
+    holds no sources writer to ask;
+  - *the selection*: by default the application's packages' test classes (B.4); a package or a
+    class names its own; a selector narrows the classes selected; `kernel` true adds every
+    package's;
+  - *the run*: `TestRunner isolated beHygienic limitMillis: (10 000 by default) clock:
+    SystemClock`, under `ChangeJournal origin` bound to the session's origin;
+  - *the answer*: `{ passed, failed, errors, skipped, selected, listed, unlisted, limitMillis,
+    millis, tests: [{ name, outcome, message, stack, millis }], note? }`, at most 1 000 tests
+    listed — each one that did not pass, then the passes that fill the list, in run order —, a
+    message cut at 1 000 characters;
+  - *the journal*: one `#testRun` entry per run through `journalTestRun:counts:outcome:`, its
+    source the selection's arguments as JSON, its outcome `#succeeded` once the run ended,
+    `#cancelled` as a cancelled run unwinds, `#failed` when the runner itself raised;
+  - *the progress*: a workspace's evaluator writes the tests done, the tests selected and the
+    running test's name into the control cell's fifth to seventh cells, cleared on every exit (the
+    cell grew from four to seven).
+- **The MCP tool `run_tests`** (`McpTools`, after `remove_package` as E.2 lists it; toolset 1, 28
+  tools; kind `#workspace`, no hint true, the read-only profile leaving it out):
+  - *the limit*: `timeoutSeconds` is the limit of each test, 10 by default and at most the
+    transport's `timeoutMaximum`. The call's own deadline is that limit and 30 s
+    (`testsMarginSeconds`), counted from the request's arrival in the session and again from each
+    test's end (`McpCall >> extendDeadline`). Only a runner that stops answering meets it; its
+    timeout's text says so;
+  - *the progress*: for a request with a `progressToken`, when more tests are done and the interval
+    passed, `notifications/progress { progress: done, total: selected, message: "n of m tests
+    done; running Package.Class>>selector" }`;
+  - *the cancel*: the client's cancel and `close_workspace` go through WS-MC1a's path (the
+    evaluator records every request's pid);
+  - *the bound* (E.6): the reply lists its tests within 24 000 characters of JSON, each failure
+    before the passes, and its text spends at most 10 000 characters on the tests that did not
+    pass, the rest counted as unlisted.
+- **Tests** (both executors, the release binary):
+  - *`TestRunnerTest`*, 7 new legs over `TestRunnerLimitFixture`: the selection, the limit, the
+    hooks, the hygiene, a cancelled run leaving no process behind, the served skip;
+  - *`McpEndpointTest`*, 6 new legs over `McpRunTestsFixture` and the recording channel:
+    - a run in both eras;
+    - the refusals and the empty default;
+    - the armed run: a failure with its stack, a test ended at its limit while the run goes on,
+      progress while it parks, a test that changes the image under the hygiene, the `#testRun`
+      entry, the bound;
+    - a client's cancel leaving no process of the run behind;
+    - the served skip;
+    - the bound over a thousand tests;
+  - *`ToolSessionTest`*, 2 new legs: a run with its journal entry, and the refusals.
+
+  The corpus suite: 1 928 tests, 1 798 passed and 130 skipped under both executors.
+
+**Departures and decisions of the slice, each with its reason.**
+
+1. *Naming a package or a class selects the kernel's tests too.* E.3 says they run "only when one of
+   their packages is named or `kernel` is true"; naming a class is read as naming its package: the
+   caller asked for exactly those tests. A selector alone narrows the default.
+2. *An empty default is an answer, not an error*: without a project the application has no
+   packages, and the reply says what to name (`note`); a name that selects nothing is `notFound`.
+3. *The limit's clock is the caller's.* `SUnit` cannot name `SystemClock`, since `Web-Server`
+   requires `SUnit`, so `limitMillis:clock:` takes it. The watchdog sleeps on the scheduler's
+   clock: real time in a served image (`serve` and `mcp` sleep on the monotonic clock) and under
+   `--parallel`. Under `manytalk test`'s reference executor it is virtual, and the limit ends a
+   parked test there but not a test that spins without parking, as virtual time does not pass
+   while something runs.
+4. *A failure is recorded at its handler, not at the fork's settlement.* The fork's handler records
+   the exception's `FailureDescription` (`FailureDescription of:`, the encoder a settlement runs)
+   in the shared cell and returns, the test's `tearDown` run on the way; the runner records it with
+   `TestResult >> recordDescription:for:`, as `recordOutcome:for:` records a failed outcome. The
+   outcome stays data, a safe description. The reason: an unhandled exception's report (§8.3) goes
+   to every session's Transcript in a served image, once for every failing or skipped test. A
+   handler outside the test never sees an exception of a scope's body, whose boundary turns it into
+   a `ScopeFailure` first (checked), so §10.8 is unchanged.
+5. *Only a script the test left is uninstalled*: a script installed before the test began — another
+   workspace's evaluation's — is not the test's to lose, hence `scheduleInstalled`. The fault
+   governor is cleared after every test, as `test.rs` clears it. It is installed only in a
+   fault-injection build, and only for the extent of a block: clearing it can disturb another
+   process's injection only while a test runs beside it.
+6. *Progress only at a test's end*: MCP's `progress` must increase, so a test that runs long sends
+   nothing meanwhile. The deadline it meets is its limit and the margin.
+7. *`test.run` from a browser tab*: reachable over the protocol, no Tests view (E.3). For a tab's
+   session `EvaluatorRequest >> isTestRun` makes a run cancellable as an evaluation and keeps a
+   detached session from retiring, while `isEvaluation` stays `eval.evaluate`'s. A run answered
+   after a reload is dropped: no `eval.completed`.
+8. *`manytalk mcp` is not marked served yet*: its entry is WS-MC1b's. The integrator's ruling
+   (2026-11-20): whichever of WS-MC1b and WS-MC2 merges second adds `TestCase beServed` to it,
+   before `serve:`. Until then a schedule script in a test that `run_tests` runs under `manytalk
+   mcp` installs runtime-wide.
+
+**Findings.**
+
+- `Context >> printOn:` fails for a block's activation: `Context >> selector` sends `selector` to a
+  `CompiledBlock`, which has none. The slice's stacks read the home method's selector, as
+  `ToolSession >> selectorOfFrame:` does; the method itself is left to its stream.
+- What a test leaves in the live image stays there, as E.3 says: the method
+  `testChangesTheImageWhenArmed` installs is reported as not written and journaled as `#installed`
+  with the workspace's handle, since the run's tests inherit the origin. A `Task` or an actor a
+  test spawned outlives its test, as WS-MC1a's departure 11 says of an evaluation.
+- E.3's hygiene reaches no further than `test.rs`'s: global state, class-side `var` bindings and
+  actors are the test's own to restore.
