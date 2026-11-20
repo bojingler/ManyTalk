@@ -339,6 +339,20 @@ pub struct GcStats {
     /// `sideTableWords`): their share of the highest carved range a compaction covered since they
     /// were made, 0 before the first compaction and after they were given back.
     pub side_table_words: u64,
+    /// The give-backs the collections made for the heap's commit charge so far (ADR-034 C.6; the
+    /// administrator's decision D124, slice WS-RC4): on Windows' reservation arm, one for each
+    /// decommit call a pause made because its charge passed the ceiling — at a copy's commit
+    /// ahead or at its rule step —; 0 for a heap within its ceiling, and always 0 elsewhere.
+    pub charge_give_backs: u64,
+    /// The words those give-backs gave back (C.6).
+    pub charge_given_back_words: u64,
+    /// The heap's commit charge in words after the last collection's rule step (C.6): both
+    /// semispaces' committed words and the side tables' kept, on Windows' reservation arm under a
+    /// ceiling; 0 elsewhere.
+    pub last_charge_words: u64,
+    /// The highest charge a collection's pause reached so far (C.6): the larger of what its
+    /// copy's commit ahead found and what it held at its rule step, before its give-backs.
+    pub peak_charge_words: u64,
     /// The threads that copied in the last collection, the leader included (ADR-032 B, D.5; slice
     /// WS-R1P.1): the stopped workers and copy threads that took a seat and copied an object (a
     /// seat taken too late copies nothing), 1 for a serial copy; for a compaction (ADR-034; slice
@@ -381,6 +395,18 @@ pub struct GcStats {
     /// from-space held an open attempt's chunk (D108; the integrator's addition of 2026-11-14).
     #[cfg(feature = "count-up-knobs")]
     pub probes_passed: u64,
+}
+
+impl GcStats {
+    /// Counts what a pause's rule step reports of the commit charge (ADR-034 C.6; slice WS-RC4).
+    pub(crate) fn note_charge(&mut self, placed: &Placed) {
+        self.charge_give_backs += placed.charge_cuts.0;
+        self.charge_given_back_words += placed.charge_cuts.1 as u64;
+        if let Some((peak, after)) = placed.charge {
+            self.last_charge_words = after as u64;
+            self.peak_charge_words = self.peak_charge_words.max(peak as u64);
+        }
+    }
 }
 
 /// The image's symbol table as a copy finds it before anything moves (ADR-023 D.3): special
@@ -627,6 +653,12 @@ pub(crate) struct RuleCell {
     /// collection — itself a round of the same handshake — reads one value from its start to its
     /// end. Boxed here with the rule, so that [`SharedHeap`]'s fields keep their offsets.
     settings: Settings,
+    /// ADR-034 C.6 (the administrator's decision D125, "Cap it"; slice WS-RC4): the words up to
+    /// which the next copy commits its to-space ahead at most on Windows' reservation arm, the
+    /// room the ceiling leaves, set at each collection's start
+    /// ([`SharedHeap::fit_copy_commit`]); `usize::MAX` for none (an image's load).
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    copy_cap: AtomicUsize,
 }
 
 /// The collector's settings in force (slice WS-E10.2; [`RuleCell`]'s `settings`).
@@ -681,6 +713,15 @@ pub(crate) struct RuleState {
     /// tables refused and copied instead; its rule step keeps the copying bound and makes no
     /// switch.
     refused: bool,
+    /// ADR-034 C.6 (the administrator's decision D124; slice WS-RC4): the give-backs this pause
+    /// made for the commit charge on Windows' reservation arm, calls and words, for its rule
+    /// step's [`Placed`].
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    charge_cuts: (u64, usize),
+    /// The charge this pause's copy found at its commit ahead, before its cuts (C.6): the peak
+    /// its rule step reports with its own reading.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    charge_seen: usize,
 }
 
 impl RuleCell {
@@ -709,6 +750,10 @@ impl RuleCell {
                 given_now: (0, 0),
                 touch_planned: [0; 2],
                 refused: false,
+                #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+                charge_cuts: (0, 0),
+                #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+                charge_seen: 0,
             }),
             compactor: crate::compact::Compactor::default(),
             settings: Settings {
@@ -716,7 +761,17 @@ impl RuleCell {
                 break_even_words: AtomicUsize::new(config.copy_break_even_words),
                 compaction: AtomicU8::new(config.compaction.code()),
             },
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            copy_cap: AtomicUsize::new(usize::MAX),
         }
+    }
+
+    /// The words up to which a copy commits its to-space ahead at most (ADR-034 C.6; D125): the
+    /// room its collection's start left under the ceiling, `usize::MAX` for none.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    #[inline]
+    pub(crate) fn copy_cap(&self) -> usize {
+        self.copy_cap.load(Ordering::Relaxed)
     }
 
     /// The rule after an image's load (E.5): the logical threshold `capacity` over `live` words,
@@ -904,6 +959,10 @@ pub(crate) struct Readings<'a> {
     pub(crate) labelled: usize,
     /// A compaction's side tables, which the work between rounds touches ahead (ADR-034 C.5).
     pub(crate) side: Option<&'a SideTables>,
+    /// The words the side tables hold committed on Windows' reservation arm (ADR-034 C.6; slice
+    /// WS-RC4), read by the caller, which may hold the tables' lock where the rule step may not.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) side_committed: usize,
 }
 
 /// What the rule step placed ([`SharedHeap::rule_after`]).
@@ -923,6 +982,12 @@ pub(crate) struct Placed {
     /// The pages given back inside the pause: words and nanoseconds (E.2's `switch` row; the
     /// measuring build `gc-log` records them), the nanoseconds part of the pause (B.4's readings).
     pub(crate) given_back: (usize, u64),
+    /// The heap's commit charge in words at the pause's peak and after its rule step (ADR-034
+    /// C.6; the administrator's decision D124, slice WS-RC4): on Windows' reservation arm under a
+    /// ceiling, `None` elsewhere.
+    pub(crate) charge: Option<(usize, usize)>,
+    /// The give-backs the pause made for the charge (C.6), calls and words: none elsewhere.
+    pub(crate) charge_cuts: (u64, usize),
 }
 
 impl SharedHeap {
@@ -1168,8 +1233,27 @@ impl SharedHeap {
     /// whether the system granted it (ADR-034 B.2 on Windows' reservation arm; slice WS-RC3). The
     /// copy that follows finds its commit made; one refused leaves the to-space as it was. Under
     /// `serial_copies` a copy runs at one thread, as `collect_world` runs it.
+    ///
+    /// **Within the room under the ceiling** (ADR-034 C.6; the administrator's decision D125,
+    /// "Cap it"; slice WS-RC4): what passes the ceiling is given back first, and the commit ahead
+    /// stops at the room left ([`fit_copy_commit`](Self::fit_copy_commit)); where B.2's counts
+    /// passed, the room holds the bound but for a few pages, so the answer is unchanged.
     #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
     fn copy_commit_granted(&self, threads: usize) -> bool {
+        let a = self.active.load(Ordering::Acquire);
+        let end = self.copy_commit_bound(threads);
+        let end = end.min(self.fit_copy_commit(end));
+        // The tests of a refused commit (ADR-034 B.2; `space::limit_commits_here`).
+        self.spaces[1 - a].try_commit_for_copy(end)
+    }
+
+    /// The bound a copy of the active semispace by `threads` threads commits its to-space up to
+    /// before anything moves (`gc_par`'s `copy_bound`: the active semispace's carved words, a lane
+    /// chunk's tail for each copying thread over the last collection's live words, a copy chunk's
+    /// for each attempt label; ADR-024 B.6, ADR-032 F item 4), at one thread under
+    /// `serial_copies`, as `collect_world` copies; read before the chunks are taken.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    fn copy_commit_bound(&self, threads: usize) -> usize {
         let a = self.active.load(Ordering::Acquire);
         let threads = if self.config.serial_copies {
             1
@@ -1180,9 +1264,205 @@ impl SharedHeap {
         let live = usize::try_from(lock(&self.stats).last_live_words).unwrap_or(usize::MAX);
         let lane = crate::gc_par::lane_chunk_words(serial, threads, live);
         let labels = lock(&self.chunks).label_count();
-        let end = crate::gc_par::copy_bound(self.spaces[a].top(), threads, lane, labels, serial);
-        // The tests of a refused commit (ADR-034 B.2; `space::limit_commits_here`).
-        self.spaces[1 - a].try_commit_for_copy(end)
+        crate::gc_par::copy_bound(self.spaces[a].top(), threads, lane, labels, serial)
+    }
+
+    /// The ceiling the heap's commit charge is held within on Windows' reservation arm (ADR-034
+    /// C.6; the administrator's decision D124): `HeapConfig::ceiling_words` — `--heap-limit`, or
+    /// the default a quarter of memory —; none for a heap without one, a fixed heap among them
+    /// (`HeapConfig::fixed` sets none, and `SharedHeap::try_new` refuses both together), and none
+    /// under `--zeroed-semispaces`, whose semispaces are allocations committed whole, half the
+    /// ceiling each (D125), which no give-back can lower.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    fn charge_ceiling(&self) -> Option<usize> {
+        self.config
+            .ceiling_words
+            .filter(|_| !self.config.zeroed_semispaces)
+    }
+
+    /// The heap's commit charge in words on Windows' reservation arm (ADR-034 C.6): both
+    /// semispaces' committed words and the side tables' (the tests).
+    #[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) fn charge_words(&self) -> usize {
+        self.spaces[0].committed_words()
+            + self.spaces[1].committed_words()
+            + self.side_committed_words()
+    }
+
+    /// **The check at a copy's commit ahead** (ADR-034 C.6; the administrator's decisions D124
+    /// and D125, slice WS-RC4), by a collection's leader at its start inside the pause, before
+    /// anything moves, for a copy whose bound is `end` (`copy_commit_bound`): where the from-space's
+    /// commit, the to-space's commit or `end`, whichever is more, and the side tables' commit pass
+    /// the ceiling, the excess is given back — the to-space above `end`, then the from-space above
+    /// its bump pointer, which the copy does not read (`charge::copy_cuts`) —, and the commit ahead
+    /// is capped at the room left: answered, and kept for the copy (`RuleCell::copy_cap`), whose
+    /// carves commit past it on demand, a refusal there the process's out-of-memory report inside
+    /// the copy (`Space::carve_for_copy`; ADR-024 B.6 as amended). Below the ceiling nothing is
+    /// given back and the cap is `usize::MAX`. Idempotent: `copy_fits` and `collect_world` both
+    /// ask.
+    ///
+    /// The give-backs are `give_back_now`'s argument: inside the pause, the work between rounds
+    /// cancelled and joined before the round opened, no view of the words above a bump pointer,
+    /// no other thread carving or committing (`cut_charge`).
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) fn fit_copy_commit(&self, end: usize) -> usize {
+        let cap = self.charge_ceiling().map_or(usize::MAX, |ceiling| {
+            let a = self.active.load(Ordering::Acquire);
+            let (from, to) = (&self.spaces[a], &self.spaces[1 - a]);
+            // The tables' lock first, never under the rule's (`side_committed_words`).
+            let side = self.side_committed_words();
+            let cuts = crate::charge::copy_cuts(
+                crate::charge::CopySpaces {
+                    from_committed: from.committed_words(),
+                    from_top: from.top(),
+                    to_committed: to.committed_words(),
+                    bound: end.min(to.max_words()),
+                },
+                side,
+                ceiling,
+            );
+            let mut state = lock(&self.rule.state);
+            state.charge_seen = state.charge_seen.max(cuts.seen);
+            if cuts.from != [None, None] {
+                self.fold_done(&mut state);
+                if let Some(at) = cuts.from[0] {
+                    self.cut_charge(&mut state, 1 - a, at);
+                }
+                if let Some(at) = cuts.from[1] {
+                    self.cut_charge(&mut state, a, at);
+                }
+            }
+            cuts.cap
+        });
+        self.rule.copy_cap.store(cap, Ordering::Relaxed);
+        cap
+    }
+
+    /// Gives back, inside a collection's pause, every committed page of semispace `i` from word
+    /// `from` on, for the commit charge (ADR-034 C.6; slice WS-RC4): as
+    /// [`give_back_now`](Self::give_back_now), but by the committed prefix, not the touched mark —
+    /// the pages above the marks were committed and never touched —; the marks lowered to `from`,
+    /// the words and time in the pause's note, the call counted with the charge's give-backs.
+    /// Answers the words given back.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    fn cut_charge(&self, state: &mut RuleState, i: usize, from: usize) -> usize {
+        let started = Instant::now();
+        let space = &self.spaces[i];
+        debug_assert!(
+            from >= space.top(),
+            "a give-back above the bump pointer alone"
+        );
+        // SAFETY: `give_back_now`'s argument: the words `from..` of semispace `i` lie above its
+        // bump pointer (asserted above in the debug builds; `charge::cuts` and
+        // `charge::copy_cuts` never cut below a floor, the bump pointer or more); inside the pause
+        // no mutator runs, the round's leader cancelled and joined the work between rounds before
+        // it opened the round (`Heap::lead`), no view of these words outlives the collection's own
+        // operations — at a copy's start none is made yet, at the rule step they have ended —,
+        // and nothing stores into, carves or commits them until a carve or a copy takes them
+        // again after this call, committing first. The heap's drop cannot run while its leader
+        // holds a handle.
+        let words = unsafe { space.give_back(from, usize::MAX) };
+        let ns = started.elapsed().as_nanos() as u64;
+        self.copiers.background().note_given_back(words);
+        let touched = state.touched[i];
+        if touched > from {
+            state.given[i] = Some(match state.given[i] {
+                Some((lo, hi)) => (lo.min(from), hi.max(touched)),
+                None => (from, touched),
+            });
+        }
+        state.touched[i] = touched.min(from);
+        state.touch_planned[i] = state.touch_planned[i].min(from);
+        state.given_now.0 += words;
+        state.given_now.1 += ns;
+        state.charge_cuts.0 += 1;
+        state.charge_cuts.1 += words;
+        words
+    }
+
+    /// **The check at the rule step** (ADR-034 C.6; the administrator's decision D124, slice
+    /// WS-RC4), the last of `rule_after`'s pages, on Windows' reservation arm under a ceiling:
+    /// the *planned* charge — the idle semispace's commit or its planned touch ahead, the active
+    /// one's commit or its need (the threshold's index, and the round's request with the chunk and
+    /// the commit step its carve may take, within the allocation's limit `limit`), and the side
+    /// tables' commit, or their share of the index while the heap compacts (`tables`
+    /// `Some(true)`), none where the pause gives them back (`None`) — brought within the ceiling
+    /// by `charge::cuts`' ladder, the excess alone given back, the idle semispace's planned touch
+    /// clipped where the ladder cut below it. Below the ceiling: no call. Answers the charge at the
+    /// pause's peak — what the copy's commit ahead found, or what the pause holds now, whichever is
+    /// more — and after the cuts, for the statistics and `gc-log`; `None` without a ceiling.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    fn fit_charge(
+        &self,
+        state: &mut RuleState,
+        r: &Readings<'_>,
+        [idle, active]: [usize; 2],
+        [index, keep, limit]: [usize; 3],
+        tables: Option<bool>,
+    ) -> Option<(usize, usize)> {
+        let seen = std::mem::take(&mut state.charge_seen);
+        let ceiling = self.charge_ceiling()?;
+        let held = self.spaces[0].committed_words() + self.spaces[1].committed_words();
+        let peak = seen.max(held + r.side_committed);
+        let side_now = tables.map_or(0, |_| r.side_committed);
+        let side = match tables {
+            Some(true) => side_now.max(side_table_words(index)),
+            _ => side_now,
+        };
+        // The round's request is carved at the top after this step (the review's n8), in a chunk
+        // of at least a mutator chunk's words, its commit a step beyond within the limit.
+        let floor = r.top.saturating_add(r.request);
+        let request_end = if r.request == 0 {
+            floor
+        } else {
+            r.top
+                .saturating_add(r.request.max(crate::space::CHUNK_WORDS))
+                .saturating_add(crate::space::COMMIT_STEP_WORDS)
+                .min(limit)
+                .max(floor)
+        };
+        let marked = |i: usize| state.touched[i].max(state.touch_planned[i]);
+        let spaces = [
+            crate::charge::Semispace {
+                committed: self.spaces[idle].committed_words(),
+                marked: marked(idle),
+                need: state.touch_planned[idle],
+                floor: self.spaces[idle].top(),
+                keep,
+            },
+            crate::charge::Semispace {
+                committed: self.spaces[active].committed_words(),
+                marked: marked(active),
+                need: index.max(request_end),
+                floor,
+                keep,
+            },
+        ];
+        let cuts = crate::charge::cuts(spaces, side, ceiling);
+        for (k, i) in [idle, active].into_iter().enumerate() {
+            if let Some(from) = cuts.from[k] {
+                self.cut_charge(state, i, from);
+            }
+        }
+        // The idle semispace's touch ahead clipped where the ladder cut below it.
+        if let Some(to) = cuts.idle_touch {
+            state.touch_planned[idle] = state.touch_planned[idle].min(to);
+            if let Some(task) = state.pending.as_mut() {
+                for step in task
+                    .iter_mut()
+                    .filter(|step| step.chore == Chore::Touch && step.index == idle)
+                {
+                    step.to = step.to.min(to);
+                    step.from = step.from.min(step.to);
+                }
+            }
+        }
+        let after = self.spaces[0].committed_words() + self.spaces[1].committed_words() + side_now;
+        debug_assert!(
+            after <= cuts.planned,
+            "the cuts' charge is the planned one's at most"
+        );
+        Some((peak, after))
     }
 
     /// The most threads a collection copies with now, the leader included (ADR-032 B, D.4; slice
@@ -1516,6 +1796,16 @@ impl SharedHeap {
     pub(crate) fn rule_after(&self, r: Readings<'_>) -> Placed {
         let mut state = lock(&self.rule.state);
         self.fold_done(&mut state);
+        // C.6 (WS-RC4's review, m1): the charge as the rule step finds it, before the give-backs
+        // below — the switch's, a compacting heap's idle semispace, the return's, a requested
+        // compaction's —, for the pause's peak: a copy's from-space is in it here.
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        if self.charge_ceiling().is_some() {
+            let held = self.spaces[0].committed_words()
+                + self.spaces[1].committed_words()
+                + r.side_committed;
+            state.charge_seen = state.charge_seen.max(held);
+        }
         let carved = r.carved_to.saturating_sub(state.last_top);
         let mutator = match self.config.clock {
             RuleClock::Off => 0.0,
@@ -1684,6 +1974,20 @@ impl SharedHeap {
         if drop_side {
             state.side_touched = 0;
         }
+        // C.6 (the administrator's decision D124; slice WS-RC4): on Windows' reservation arm the
+        // planned charge within the ceiling, its excess alone given back in this pause, after the
+        // pages above are planned; the side tables counted as given back where the caller gives
+        // them back next.
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let (charge, charge_cuts) = {
+            let limit = bound.saturating_add(tails).min(max);
+            let tables = (!drop_side).then_some(compacting_mode);
+            let charge =
+                self.fit_charge(&mut state, &r, [idle, active], [index, keep, limit], tables);
+            (charge, std::mem::take(&mut state.charge_cuts))
+        };
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+        let (charge, charge_cuts) = (None, (0, 0));
         state.last_top = r.top;
         state.last_live = r.live;
         state.last_end = Instant::now();
@@ -1696,6 +2000,8 @@ impl SharedHeap {
             drop_side,
             side_words: side_table_words(state.side_touched),
             given_back,
+            charge,
+            charge_cuts,
         }
     }
 
@@ -2115,6 +2421,12 @@ impl SharedHeap {
         let prev_live = self.live.load(Ordering::Acquire);
         let from_i = self.active.load(Ordering::Acquire);
         let (from, to) = (&self.spaces[from_i], &self.spaces[1 - from_i]);
+        // ADR-034 C.6 (the administrator's decisions D124 and D125; slice WS-RC4): on Windows'
+        // reservation arm the copy commits ahead within the room under the ceiling, what passes
+        // it given back first; the copy reads the cap (`RuleCell::copy_cap`). Before the chunks
+        // are taken, whose labels the bound counts.
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        self.fit_copy_commit(self.copy_commit_bound(threads));
         // ADR-032 E.1 (and ADR-031 I.1's `gc-log`): the words carved when the collection starts.
         let used_words_before = from.top();
         let from_chunks = lock(&self.chunks).take_chunks();
@@ -2213,6 +2525,9 @@ impl SharedHeap {
             #[cfg(any(feature = "gc-log", feature = "gc-census"))]
             labelled: labelled_words,
             side: None,
+            // C.6 (slice WS-RC4): the tables' lock taken here, never under the rule's.
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            side_committed: self.side_committed_words(),
         });
         let target = placed.capacity;
         self.place_threshold(target, top.saturating_sub(live), placed.bound);
@@ -2233,6 +2548,7 @@ impl SharedHeap {
         stats.compaction_switches += u64::from(placed.switched);
         stats.compaction_returns += u64::from(placed.returned);
         stats.side_table_words = placed.side_words as u64;
+        stats.note_charge(&placed);
         stats.collections += 1;
         stats.objects_copied += collected.objects;
         stats.words_copied += collected.live_words;
@@ -2306,6 +2622,7 @@ impl SharedHeap {
                 returned: placed.returned,
                 given_back_words: placed.given_back.0 as u64,
                 give_back_ns: placed.given_back.1,
+                charge_words: placed.charge.map(|(p, a)| (p as u64, a as u64)),
                 pause: stop,
                 used_words_before,
                 copied_words: collected.live_words,

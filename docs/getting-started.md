@@ -157,10 +157,12 @@ decoded with `[Console]::OutputEncoding`, the console's code page unless you set
 On Windows a heap's two semispaces are address space that `manytalk` commits as the heap fills
 (ADR-024 B.6), so `run --eval '3 + 4'` charges about 120 MB against the system's commit limit. The
 Windows build's runtime option `--zeroed-semispaces` (ADR-027 B.2, the administrator's decision D62)
-makes them zeroed allocations instead, which Windows commits when the heap is made: about 4 GiB of
-commit per process from its start, so that on a machine with little memory a few such processes at
-once can reach the commit limit; with it the heap's ceiling (section 13) is at most 2 GiB, and a
-larger `--heap-limit` is refused, as is a `--heap-fixed` above 1 GiB. `run`, `test`, `serve` and
+makes them zeroed allocations instead, which Windows commits when the heap is made: the ceiling's
+commit per process from its start, each semispace half the ceiling (the administrator's decision
+D125), so that on a machine with little memory a few such processes at once can reach the commit
+limit; with it the heap's ceiling (section 13) is at most 2 GiB, the live set it holds below half
+of it, and a larger `--heap-limit` is refused, as is a `--heap-fixed` above 1 GiB. Without it the
+heap's commit stays within its ceiling too (ADR-034 C.6, D124). `run`, `test`, `serve` and
 `verify --fixpoint` take it, before the command or after it, `build` does not; it is off by default,
 and the macOS build does not know it.
 

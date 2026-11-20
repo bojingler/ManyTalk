@@ -299,8 +299,10 @@ pub const FALLBACK_CEILING_BYTES: u64 = 4 << 30;
 /// semispace.
 pub const LEAST_DEFAULT_CEILING_BYTES: u64 = 2 << 30;
 
-/// The ceiling and the reservation per semispace under Windows' `--zeroed-semispaces` (ADR-032
-/// E.8, the review's N3): today's 2 GiB, in words; a `--heap-limit` above it is refused there.
+/// The highest ceiling under Windows' `--zeroed-semispaces` (ADR-032 E.8, the review's N3): 2 GiB,
+/// in words; a `--heap-limit` above it is refused there. Since the administrator's decision D125
+/// (ADR-034 C.6; slice WS-RC4) each semispace is half the ceiling, so the switch commits the
+/// ceiling at most, 2 GiB, where it committed twice 2 GiB before.
 #[cfg(windows)]
 pub const ZEROED_CEILING_WORDS: usize = (2 << 30) / 8;
 
@@ -442,8 +444,10 @@ pub struct RuntimeOptions {
     pub level0: mt_interp::Level0Form,
     /// `--zeroed-semispaces` (ADR-027 B.2, the owner's decision D62; Windows only, D69 question 3
     /// (a)): the session's heap takes both semispaces as zeroed allocations committed at once —
-    /// about 4 GiB of commit per process — instead of the reservation committed as the heap fills
-    /// (ADR-024 B.6; `HeapConfig::zeroed_semispaces`, [`RuntimeOptions::heap_config`]). `run`,
+    /// the ceiling's commit per process, at most 2 GiB, each semispace half the ceiling since the
+    /// administrator's decision D125 (ADR-034 C.6) — instead of the reservation committed as the
+    /// heap fills (ADR-024 B.6; `HeapConfig::zeroed_semispaces`,
+    /// [`RuntimeOptions::heap_config`]). `run`,
     /// `test`, `serve` and `verify --fixpoint` load their image so; `build` takes no runtime
     /// option, and the image `run`, `test` and `serve` build when none is found ([`ensure_image`])
     /// is built on the reservation, as `build` builds it.
@@ -536,8 +540,10 @@ impl RuntimeOptions {
     /// ([`default_ceiling_words`]) —, or held at [`heap_fixed_words`](Self::heap_fixed_words); the
     /// rule's clock counts under the reference executor (E.7) and the wall clock under the parallel
     /// one (E.2); the work between rounds on (E.3, F item 3); and on Windows its semispaces as
-    /// `zeroed_semispaces` asks (ADR-027 B.2, D62), whose reservation stays 2 GiB a semispace and
-    /// whose ceiling at most that (E.8, the review's N3).
+    /// `zeroed_semispaces` asks (ADR-027 B.2, D62), whose ceiling is at most 2 GiB (E.8, the
+    /// review's N3) and whose semispaces are half of it each, without C′ (ADR-034 C.6, the
+    /// administrator's decision D125), so that the commit charge, both semispaces whole from the
+    /// start, stays within the ceiling.
     pub fn heap_config(&self) -> mt_heap::HeapConfig {
         self.heap_config_under(self.heap_limit_words.unwrap_or_else(default_ceiling_words))
     }
@@ -580,13 +586,16 @@ impl RuntimeOptions {
             ..config
         };
         // ADR-032 E.8 (the review's N3): the switch commits both semispaces whole when the heap is
-        // made, so its reservation stays today's 2 GiB a semispace and the ceiling at most that.
+        // made, so the ceiling stays at most 2 GiB; ADR-034 C.6 (the administrator's decision
+        // D125, "Halve its semispaces"; slice WS-RC4): each semispace half the ceiling, so that
+        // the commit stays within it, and the threshold's bound half the ceiling under every
+        // setting, C′ capped by the reservation (`HeapConfig::compacting_bound_words`).
         #[cfg(windows)]
         let config = if self.zeroed_semispaces && config.fixed_words.is_none() {
             let ceiling = ceiling.min(ZEROED_CEILING_WORDS);
             mt_heap::HeapConfig {
                 zeroed_semispaces: true,
-                max_words: ZEROED_CEILING_WORDS,
+                max_words: ceiling / 2,
                 ceiling_words: Some(ceiling),
                 initial_words: config.initial_words.min(ceiling / 2),
                 ..config

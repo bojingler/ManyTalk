@@ -476,8 +476,7 @@ impl<T: mt_platform::Atomics> Table<T> {
         }
     }
 
-    /// The elements committed (the tests).
-    #[cfg(test)]
+    /// The elements committed: an allocation's whole (ADR-034 C.6, the heap's commit charge).
     fn committed(&self) -> usize {
         match self {
             Table::Reserved(table) => table.committed(),
@@ -1044,13 +1043,20 @@ impl SideTables {
         )
     }
 
-    /// The bytes the tables hold committed on the reservation's arm (the tests): each table's
-    /// committed elements, or an allocation's whole.
-    #[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+    /// The bytes the tables hold committed on the reservation's arm: each table's committed
+    /// elements, or an allocation's whole — three acquire loads, no system call.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
     pub(crate) fn committed_bytes(&self) -> usize {
         self.bits.committed() * 8
             + self.offsets.committed() * 2
             + self.regions.committed() * size_of::<Region>()
+    }
+
+    /// The words the tables hold committed on the reservation's arm, their part of the heap's
+    /// commit charge (ADR-034 C.6; the administrator's decision D124, slice WS-RC4).
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) fn committed_words(&self) -> usize {
+        self.committed_bytes().div_ceil(8)
     }
 
     /// Touches the pages of the tables' share of the heap words `from..to` for writing without
@@ -2672,6 +2678,18 @@ impl SharedHeap {
         (0, 0)
     }
 
+    /// The words the side tables hold committed on Windows' reservation arm, 0 before the first
+    /// compaction (ADR-034 C.6; the administrator's decision D124, slice WS-RC4): their part of
+    /// the heap's commit charge. Takes the tables' lock, so never under the rule's: the leader
+    /// reads it before a copy's commit ahead and before a copy's rule step, a compaction from the
+    /// tables it holds.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) fn side_committed_words(&self) -> usize {
+        lock(&self.rule.compactor.side)
+            .as_ref()
+            .map_or(0, SideTables::committed_words)
+    }
+
     /// Frees the side tables (B.4, C.5): elsewhere than on macOS, Linux and Windows' reservation
     /// arm, or after a give-back the system refused, where a compaction's rule step gave them
     /// back; the caller holds no lock of theirs
@@ -3223,6 +3241,9 @@ impl SharedHeap {
             #[cfg(any(feature = "gc-log", feature = "gc-census"))]
             labelled: 0,
             side: Some(tables),
+            // C.6 (slice WS-RC4): read here, under the tables' lock the rule step may not take.
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            side_committed: tables.committed_words(),
         });
         // C.5, B.4 (slice WS-RC2c): on macOS and Linux the side tables' pages are given back
         // inside the pause where the rule step says so, the tables kept (`give_back_side_tables`),
@@ -3297,6 +3318,7 @@ impl SharedHeap {
             stats.compaction_switches += u64::from(placed.switched);
             stats.compaction_returns += u64::from(placed.returned);
             stats.side_table_words = placed.side_words as u64;
+            stats.note_charge(&placed);
         }
         #[cfg(feature = "gc-log")]
         if !matches!(cause, Cause::CountUp(_)) {
@@ -3324,6 +3346,7 @@ impl SharedHeap {
                 returned: placed.returned,
                 given_back_words: placed.given_back.0 as u64,
                 give_back_ns: placed.given_back.1,
+                charge_words: placed.charge.map(|(p, a)| (p as u64, a as u64)),
                 pause,
                 used_words_before: top,
                 copied_words: words,

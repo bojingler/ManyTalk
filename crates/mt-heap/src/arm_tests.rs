@@ -3,16 +3,20 @@
 //! them back; a refusal of that commit, which copies (C.4) and gives the tables' pages and marks
 //! back (WS-RC2's review n2); a refusal of the copy's commit ahead, which compacts (B.2's test,
 //! F.1's "a refused copy commit compacting"); what stays the process's out-of-memory report; and
-//! `--zeroed-semispaces`' side tables, zeroed allocations committed whole (C.4), with its threshold
-//! past half its ceiling. Compiled where the arm is: `cfg(all(windows, not(feature =
+//! `--zeroed-semispaces`' side tables, zeroed allocations committed whole (C.4), and since the
+//! administrator's decision D125 its semispaces half the ceiling, its threshold within half of it.
+//! Since slice WS-RC4 (ADR-034 C.6; D124, D125) also the commit charge held within the ceiling:
+//! m6's shape under each setting, a heap within its ceiling that makes no give-back call, the
+//! copy's commit ahead capped at the room, and a refusal past the room, which ends the process
+//! inside the copy. Compiled where the arm is: `cfg(all(windows, not(feature =
 //! "zeroed-semispaces")))`; run on the administrator's Windows machine.
 
-use mt_core::{Branch, ClassIndex, Format, Oop};
+use mt_core::{AttemptId, Branch, ClassIndex, Format, Oop};
 
 use crate::compact::{
     REGION_WORDS, side_commit_limit_here, side_table_bytes, side_table_commit_limits_here,
 };
-use crate::space::{SPACE_STRIDE, limit_commits_here};
+use crate::space::{SPACE_STRIDE, committed_ahead_here, limit_commits_here};
 use crate::{
     AllocError, AllocRequest, ClassRecord, Compaction, Heap, HeapConfig, RootSet, RuleClock,
 };
@@ -354,18 +358,30 @@ fn what_stays_an_abort() {
 /// ADR-034 C.4, ADR-027 B.2 (slice WS-RC3): under `--zeroed-semispaces`
 /// (`HeapConfig::zeroed_semispaces`) the side tables are zeroed allocations over the
 /// reservation's share, committed whole at the first compaction; a give-back frees them and the
-/// next compaction makes them again. Under `auto` and a ceiling a live set past half the ceiling
-/// runs, the threshold up to C′ (C.4: about 1.96 GiB of the switch's 2 GiB ceiling, here of 32
-/// MiB), and the request past it is out of memory.
+/// next compaction makes them again. Since the administrator's decision D125 (ADR-034 C.6; slice
+/// WS-RC4: "Halve its semispaces") each semispace is half the ceiling, as `manytalk`'s session
+/// makes it, so both, committed whole from the start, are the ceiling's commit; the threshold's
+/// bound is half the ceiling under every setting, without C′ (C′ capped by the reservation), so
+/// under `auto` a live set up to about half the ceiling runs, compacting in place, and the
+/// request past it is out of memory — where WS-RC3's heap, reserving the ceiling a semispace,
+/// reached C′ at twice the ceiling's commit.
 #[test]
-fn under_zeroed_semispaces_the_side_tables_are_allocations_and_the_threshold_reaches_c_prime() {
+fn under_zeroed_semispaces_the_side_tables_are_allocations_and_the_threshold_stays_within_half() {
     let ceiling = 1 << 22;
-    let (mut heap, class) = heap_of(HeapConfig {
+    let config = HeapConfig {
         zeroed_semispaces: true,
         initial_words: 1 << 14,
         clock: RuleClock::Steps,
+        max_words: ceiling / 2,
         ..HeapConfig::with_ceiling(ceiling)
-    });
+    };
+    assert_eq!(config.compacting_bound_words(), ceiling / 2, "without C′");
+    let (mut heap, class) = heap_of(config);
+    assert_eq!(
+        heap.shared.spaces[0].committed_words() + heap.shared.spaces[1].committed_words(),
+        ceiling,
+        "both semispaces committed whole: the ceiling"
+    );
     let mut roots = RootSet::new();
     let w = heap.worker();
     let error = loop {
@@ -377,12 +393,11 @@ fn under_zeroed_semispaces_the_side_tables_are_allocations_and_the_threshold_rea
     };
     assert!(matches!(error, AllocError::OutOfMemory { .. }), "{error}");
     let live = roots.len() * 102;
-    let c_prime = crate::compact::compacting_bound_words(ceiling);
-    // At C′, and the tails of the copy that placed the bound, if a copy did (WS-RC2's notes).
-    let tails = 2 * crate::space::copy_chunk_words_for(ceiling);
+    // Within half the ceiling, past three eighths of it: the compaction holds a live set the
+    // copy's floor of twice it would not.
     assert!(
-        live > ceiling / 2 && live <= c_prime + tails,
-        "{live} words live, C/2 {}, C′ {c_prime}",
+        live > ceiling * 3 / 8 && live <= ceiling / 2,
+        "{live} words live, C/2 {}",
         ceiling / 2
     );
     let compactor = &heap.shared.rule.compactor;
@@ -392,7 +407,7 @@ fn under_zeroed_semispaces_the_side_tables_are_allocations_and_the_threshold_rea
         compactor.side_table_bytes(),
         "committed whole"
     );
-    assert_eq!(compactor.side_table_bytes(), side_table_bytes(ceiling));
+    assert_eq!(compactor.side_table_bytes(), side_table_bytes(ceiling / 2));
     let made = compactor.side_tables_made();
     heap.collect_compacting(&mut [&mut roots]);
     assert_eq!(
@@ -404,5 +419,302 @@ fn under_zeroed_semispaces_the_side_tables_are_allocations_and_the_threshold_rea
     assert_eq!(heap.shared.rule.compactor.side_tables_made(), made + 1);
     for (i, &o) in roots.iter().enumerate() {
         assert_eq!(heap.len(o), 100, "survivor {i}");
+    }
+}
+
+/// m6's ceiling, scaled (ADR-034 C.6; D118's m6 and WS-P10.2 Part C's finding): 2²⁵ words, 256
+/// MiB, whose copy chunk is 64 Ki words (512 KiB), as at m6's 1 GiB.
+const M6_CEILING: usize = 1 << 25;
+
+/// m6's open labels, scaled: 256, whose copy chunks are half the ceiling, as m6's 1 000 are at 1
+/// GiB.
+const M6_LABELS: u64 = 256;
+
+/// m6's shape under `compaction` (ADR-034 C.6; slice WS-RC4): a heap under [`M6_CEILING`], a small
+/// live set, and [`M6_LABELS`] attempt labels opened and left open, each holding a small object,
+/// so that every copy carves a copy chunk for each (ADR-032 A.4) and commits ahead for them
+/// (`gc_par`'s `copy_bound`). Deterministic: one worker, one copy thread, no clock.
+fn m6_heap(compaction: Compaction) -> (Heap, ClassIndex, RootSet) {
+    let (mut heap, class) = heap_of(HeapConfig {
+        compaction,
+        clock: RuleClock::Off,
+        ..HeapConfig::with_ceiling(M6_CEILING)
+    });
+    let w = heap.worker();
+    let mut roots = RootSet::new();
+    for i in 0..20_000 {
+        alloc(&mut heap, class, &mut roots, 30, i % 4 == 0);
+    }
+    for i in 0..M6_LABELS {
+        heap.begin_attempt(w, AttemptId(100 + i));
+        alloc(&mut heap, class, &mut roots, 4, true);
+        heap.end_attempt(w, AttemptId(100 + i)).unwrap();
+    }
+    (heap, class, roots)
+}
+
+/// One of m6's rounds: some garbage, then a requested collection (m6's five).
+fn m6_round(heap: &mut Heap, class: ClassIndex, roots: &mut RootSet) {
+    for _ in 0..2000 {
+        alloc(heap, class, roots, 30, false);
+    }
+    heap.collect(&mut [roots]);
+}
+
+/// ADR-034 C.6 (the administrator's decisions D124 and D125; slice WS-RC4): m6's shape, whose
+/// charge on the administrator's Windows machine reached twice the ceiling under `never` (both
+/// semispaces committed to their reservations by the labels' commit ahead), keeps the charge
+/// within the ceiling after every collection under each setting; inside a copy it passes the
+/// ceiling by at most the live words it copies, a copy chunk and one commit step (C.6's bound).
+/// Under `never` the give-backs fire, as they must for the bound; the survivors are whole.
+#[test]
+fn m6s_open_labels_keep_the_charge_within_the_ceiling() {
+    let step = crate::space::COMMIT_STEP_WORDS;
+    let chunk = crate::space::copy_chunk_words_for(M6_CEILING);
+    for compaction in [Compaction::Never, Compaction::Auto, Compaction::Always] {
+        let (mut heap, class, mut roots) = m6_heap(compaction);
+        let mut live = 0;
+        for round in 0..6 {
+            m6_round(&mut heap, class, &mut roots);
+            let st = heap.stats();
+            live = live.max(st.last_live_words as usize);
+            assert!(
+                heap.shared.charge_words() <= M6_CEILING,
+                "{compaction:?}, round {round}: {} words committed: {st:?}",
+                heap.shared.charge_words()
+            );
+            assert_eq!(st.last_charge_words as usize, heap.shared.charge_words());
+        }
+        let st = heap.stats();
+        assert!(
+            st.peak_charge_words as usize <= M6_CEILING + live + chunk + step,
+            "{compaction:?}: the transient past the ceiling: {st:?}"
+        );
+        if compaction == Compaction::Never {
+            assert!(
+                st.charge_give_backs > 0 && st.charge_given_back_words > 0,
+                "under `never` the charge passed the ceiling and was given back: {st:?}"
+            );
+            assert!(
+                st.peak_charge_words as usize > M6_CEILING,
+                "a copy past the room: {st:?}"
+            );
+        }
+        for (i, &o) in roots.iter().enumerate() {
+            let len = heap.len(o);
+            assert!(len == 30 || len == 4, "{compaction:?}, survivor {i}: {len}");
+        }
+        for i in 0..M6_LABELS {
+            heap.commit_attempt(AttemptId(100 + i), None).unwrap();
+        }
+    }
+}
+
+/// ADR-034 C.6 (D124: "so that a pause below it pays nothing extra"): a heap whose charge stays
+/// within its ceiling makes no give-back call for it — allocation-led collections, a few labels,
+/// a requested compaction — under each setting, while its charge is read after every pause.
+#[test]
+fn below_the_ceiling_the_heap_makes_no_give_back_call() {
+    for compaction in [Compaction::Never, Compaction::Auto, Compaction::Always] {
+        let (mut heap, class) = heap_of(HeapConfig {
+            initial_words: 1 << 16,
+            compaction,
+            clock: RuleClock::Off,
+            ..HeapConfig::with_ceiling(1 << 24)
+        });
+        let w = heap.worker();
+        let mut roots = RootSet::new();
+        for i in 0..6 {
+            heap.begin_attempt(w, AttemptId(100 + i));
+            alloc(&mut heap, class, &mut roots, 4, true);
+            heap.end_attempt(w, AttemptId(100 + i)).unwrap();
+        }
+        for i in 0..200_000 {
+            alloc(&mut heap, class, &mut roots, 30, i % 16 == 0);
+        }
+        heap.collect_compacting(&mut [&mut roots]);
+        heap.collect(&mut [&mut roots]);
+        let st = heap.stats();
+        assert!(st.collections > 3, "{compaction:?}: {st:?}");
+        assert_eq!(
+            (st.charge_give_backs, st.charge_given_back_words),
+            (0, 0),
+            "{compaction:?}: no give-back call: {st:?}"
+        );
+        assert!(
+            st.last_charge_words > 0 && st.peak_charge_words as usize <= 1 << 24,
+            "{compaction:?}: the charge read and within the ceiling: {st:?}"
+        );
+        assert_eq!(
+            heap.shared.rule.copy_cap(),
+            usize::MAX,
+            "{compaction:?}: no cap"
+        );
+    }
+}
+
+/// m6's first two collections under `never`, in a heap made as `limit` says (`None`, or the
+/// words past which its first semispace refuses commits, as the system at its commit limit):
+/// the second collection's copy finds the charge past the ceiling and commits ahead within the
+/// room. Answers the room that copy was capped at, the words its to-space held committed right
+/// after its commit ahead, and the words it carved.
+fn m6_second_copy(limit: Option<usize>) -> (usize, usize, usize) {
+    if let Some(limit) = limit {
+        limit_commits_here(Some((HeapConfig::default().base, limit)));
+    }
+    let (mut heap, class, mut roots) = m6_heap(Compaction::Never);
+    limit_commits_here(None);
+    m6_round(&mut heap, class, &mut roots);
+    assert_eq!(
+        heap.shared.rule.copy_cap(),
+        usize::MAX,
+        "the first copy within the ceiling"
+    );
+    m6_round(&mut heap, class, &mut roots);
+    let cap = heap.shared.rule.copy_cap();
+    let ahead = committed_ahead_here().expect("a commit ahead");
+    let top = heap.shared.active_space().top();
+    for (i, &o) in roots.iter().enumerate() {
+        let len = heap.len(o);
+        assert!(len == 30 || len == 4, "survivor {i}: {len}");
+    }
+    (cap, ahead, top)
+}
+
+/// ADR-034 C.6 and ADR-024 B.6 as amended (the administrator's decision D125, "Cap it"; slice
+/// WS-RC4): where the charge would pass the ceiling, the copy's commit ahead stops at the room
+/// left, below the copy's bound, and the copy carves past it, committing on demand: m6's second
+/// copy, whose labels' chunks need more than the room.
+#[test]
+fn a_copys_commit_ahead_stays_within_the_room() {
+    let (cap, ahead, top) = m6_second_copy(None);
+    assert!(cap < M6_CEILING, "the commit ahead capped: {cap}");
+    // The to-space committed ahead up to the room, not to the copy's bound (WS-RC4's review, m2:
+    // without the cap it would hold the bound, about the whole reservation here).
+    assert!(
+        ahead <= cap,
+        "committed ahead {ahead} within the room {cap}"
+    );
+    assert!(
+        top > cap,
+        "carved past the room, committed on demand: {top} > {cap}"
+    );
+}
+
+/// The probe of [`a_refused_commit_past_the_room_ends_the_process_inside_the_copy`].
+const ROOM_PROBE: &str = "MT_ARM_ROOM_PROBE";
+
+/// ADR-024 B.6 as amended, ADR-034 C.6 (the administrator's decision D125, "Cap it"; slice
+/// WS-RC4): the case where the system's refusal now ends the process **inside a copy**, not
+/// before anything moves. m6's second copy commits its to-space ahead only within the room the
+/// ceiling leaves, which the system grants; past it the copy commits on demand, and there the
+/// system refuses — here the to-space refuses every commit past the room itself
+/// (`limit_commits_here`, the room read from a run without the limit, the heap being
+/// deterministic) —: the copy's carve reports the process out of memory (`Space::carve_for_copy`,
+/// `handle_alloc_error`), the copy half done. In a child process. (The copy carves past the room
+/// by little — on the administrator's Windows machine 42 words: its tails' budget is the
+/// reservation less the from-space's top, the room the ceiling less the from-space's commit, a
+/// page above the top after the cut, and the side tables' —, so the limit is the room, not a
+/// point between it and the carve.)
+#[test]
+fn a_refused_commit_past_the_room_ends_the_process_inside_the_copy() {
+    if let Ok(limit) = std::env::var(ROOM_PROBE) {
+        let limit = limit.parse().unwrap();
+        let _ = m6_second_copy(Some(limit));
+        panic!("no out-of-memory report past the room at {limit} words");
+    }
+    let (cap, _, top) = m6_second_copy(None);
+    assert!(
+        top > cap,
+        "room {cap}, carved {top}: the copy passes the room"
+    );
+    let limit = cap;
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "arm_tests::a_refused_commit_past_the_room_ends_the_process_inside_the_copy",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(ROOM_PROBE, limit.to_string())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{:?}\n{stderr}", output.status);
+    assert!(
+        stderr.contains("memory allocation of") && !stderr.contains("no out-of-memory report"),
+        "the process's out-of-memory report inside the copy\n{stderr}"
+    );
+    // A carve's report — a copy chunk's bytes at most —, not the commit ahead's, which would ask
+    // for the bound less what was committed, millions of words here (WS-RC4's review, m2: without
+    // the cap the commit ahead is refused first, before anything moves).
+    let bytes: usize = stderr
+        .split("memory allocation of ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|n| n.parse().ok())
+        .expect("the report's bytes");
+    let chunk = crate::space::copy_chunk_words_for(M6_CEILING) * 8;
+    assert!(
+        bytes <= chunk,
+        "the carve's report, {bytes} bytes, at most a copy chunk's {chunk}\n{stderr}"
+    );
+}
+
+/// ADR-034 C.6 (WS-RC4's review, m6): with the work between rounds on (`HeapConfig::pages`, as
+/// `manytalk`'s session runs) and collections led by allocations, so that each round carries its
+/// request — the touch ahead of the idle semispace planned and clipped where the ladder cuts
+/// below it, the side tables touched ahead while the heap compacts (`TouchSide`), the request's
+/// carve and its step (`request_end`) — m6's shape keeps the charge within the ceiling after each
+/// collection and between them, under `never` and `always`.
+#[test]
+fn with_the_work_between_rounds_the_charge_stays_within_the_ceiling() {
+    for compaction in [Compaction::Never, Compaction::Always] {
+        let (mut heap, class) = heap_of(HeapConfig {
+            compaction,
+            clock: RuleClock::Off,
+            pages: true,
+            ..HeapConfig::with_ceiling(M6_CEILING)
+        });
+        let w = heap.worker();
+        let mut roots = RootSet::new();
+        for i in 0..20_000 {
+            alloc(&mut heap, class, &mut roots, 30, i % 4 == 0);
+        }
+        for i in 0..M6_LABELS {
+            heap.begin_attempt(w, AttemptId(100 + i));
+            alloc(&mut heap, class, &mut roots, 4, true);
+            heap.end_attempt(w, AttemptId(100 + i)).unwrap();
+        }
+        let start = heap.stats().collections;
+        let mut allocated = 0u64;
+        while heap.stats().collections < start + 6 {
+            alloc(&mut heap, class, &mut roots, 30, false);
+            allocated += 1;
+            if allocated.is_multiple_of(8192) {
+                assert!(
+                    heap.shared.charge_words() <= M6_CEILING,
+                    "{compaction:?}: between collections, {} words committed: {:?}",
+                    heap.shared.charge_words(),
+                    heap.stats()
+                );
+            }
+            assert!(allocated < 50_000_000, "{compaction:?}: no collections");
+        }
+        let st = heap.stats();
+        assert!(
+            st.last_charge_words as usize <= M6_CEILING,
+            "{compaction:?}: {st:?}"
+        );
+        if compaction == Compaction::Never {
+            assert!(st.charge_give_backs > 0, "{compaction:?}: {st:?}");
+        }
+        for (i, &o) in roots.iter().enumerate() {
+            let len = heap.len(o);
+            assert!(len == 30 || len == 4, "{compaction:?}, survivor {i}: {len}");
+        }
+        for i in 0..M6_LABELS {
+            heap.commit_attempt(AttemptId(100 + i), None).unwrap();
+        }
     }
 }

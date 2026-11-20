@@ -121,6 +121,10 @@ mod background;
 #[cfg(feature = "barrier-verify")]
 pub mod barrier_verify;
 pub mod census;
+// ADR-034 C.6 (the administrator's decisions D124, D125; slice WS-RC4): the commit charge held
+// within the ceiling on Windows' reservation arm — the arithmetic, tested on every platform.
+#[cfg(any(test, all(windows, not(feature = "zeroed-semispaces"))))]
+mod charge;
 mod classes;
 // ADR-034 A (slice WS-RC1): the sliding compaction, `--gc-compact always`.
 pub mod compact;
@@ -2913,6 +2917,32 @@ mod tests {
             }
             Err(other) => panic!("ceiling: {other}"),
             Ok(_) => panic!("a ceiling below the image opened"),
+        }
+        // ADR-034 C.4, C.6 (D125; WS-RC4's review, m4): a semispace of half the ceiling — the
+        // halved `--zeroed-semispaces`' shape, its bound C/2 under every setting — refuses an
+        // image past half the ceiling with twice the image as the need, under `auto` too.
+        for compaction in [Compaction::Auto, Compaction::Always, Compaction::Never] {
+            let halved = HeapConfig {
+                compaction,
+                max_words: 4000,
+                ..HeapConfig::with_ceiling(8000)
+            };
+            match Heap::load_configured(&image, halved) {
+                Err(ImageError::BelowHeapLimit {
+                    limit_bytes,
+                    image_bytes,
+                    fixed,
+                }) => {
+                    assert!(!fixed);
+                    assert_eq!(limit_bytes, 64_000);
+                    assert!(
+                        image_bytes >= 2 * 4500 * 8,
+                        "{compaction:?}: {image_bytes}: twice the image"
+                    );
+                }
+                Err(other) => panic!("halved, {compaction:?}: {other}"),
+                Ok(_) => panic!("halved, {compaction:?}: an image past half the ceiling opened"),
+            }
         }
         // ADR-032 E.9 (minor finding 9): a reservation past what the system grants is answered,
         // never an abort — 2 TiB per semispace, past this process's address space on the test

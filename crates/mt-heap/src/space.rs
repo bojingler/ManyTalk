@@ -348,6 +348,9 @@ pub(crate) fn zeroed_words(n: usize) -> Box<[AtomicU64]> {
 }
 
 pub(crate) use words::Words;
+// The words a carve commits beyond its end (ADR-024 B.6), within its limit (ADR-034 C.6).
+#[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+pub(crate) use words::COMMIT_STEP_WORDS;
 
 #[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
 thread_local! {
@@ -355,6 +358,21 @@ thread_local! {
     /// ([`limit_commits_here`]).
     static COMMIT_LIMIT: std::cell::Cell<Option<(u64, usize)>> =
         const { std::cell::Cell::new(None) };
+}
+
+#[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+thread_local! {
+    /// The words the last copy's to-space held committed right after its commit ahead on this
+    /// thread ([`committed_ahead_here`]).
+    static COMMITTED_AHEAD: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// The words the last copy led on this thread held committed in its to-space right after its
+/// commit ahead, before anything moved (ADR-034 C.6; WS-RC4's review, m2): the tests of the commit
+/// ahead within the room.
+#[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+pub(crate) fn committed_ahead_here() -> Option<usize> {
+    COMMITTED_AHEAD.with(std::cell::Cell::get)
 }
 
 /// Has the spaces this thread makes at `base` refuse every commit past `words` words, as the
@@ -568,6 +586,16 @@ mod words {
                 unsafe { reservation.decommit_from(from * 8) }.map_or(0, |bytes| bytes / 8)
             }
             Words::Plain(_) => 0,
+        }
+    }
+
+    /// The words committed (ADR-034 C.6; slice WS-RC4): a reservation's committed prefix, one
+    /// acquire load; plain words — the loader's, the switch's — their length, committed whole.
+    #[inline]
+    pub(super) fn committed(words: &Words) -> usize {
+        match words {
+            Words::Reserved(reservation) => reservation.committed() / 8,
+            Words::Plain(words) => words.len(),
         }
     }
 
@@ -808,6 +836,46 @@ impl Space {
         if let Err(asked) = words::commit(&self.words, end) {
             std::alloc::handle_alloc_error(words::layout(asked));
         }
+        // The tests of the commit ahead within the room (ADR-034 C.6; WS-RC4's review, m2).
+        #[cfg(test)]
+        COMMITTED_AHEAD.with(|c| c.set(Some(words::committed(&self.words))));
+    }
+
+    /// The words this space holds committed (ADR-034 C.6; the administrator's decision D124,
+    /// slice WS-RC4): its part of the heap's commit charge on the reservation's arm, the
+    /// reservation's committed prefix — one acquire load, no system call —, or a plain
+    /// allocation's length, committed whole.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    #[inline]
+    pub(crate) fn committed_words(&self) -> usize {
+        words::committed(&self.words)
+    }
+
+    /// Carves `words` words for a copy's chunk off this space, its to-space, below its
+    /// reservation; past it the copy's broken bound, a panic.
+    #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+    #[inline]
+    pub(crate) fn carve_for_copy(&self, words: usize) -> usize {
+        self.acquire(words, usize::MAX)
+            .expect("to-space holds at most the live data plus chunk tails")
+    }
+
+    /// Carves `words` words for a copy's chunk off this space, its to-space, below its
+    /// reservation (ADR-024 B.6, ADR-034 C.6 as amended by the administrator's decision D125;
+    /// slice WS-RC4): the copy commits ahead only within the room the ceiling leaves, so a carve
+    /// past it commits on demand, and **a commit the system refuses there ends the process
+    /// inside the copy** with the out-of-memory report the commit ahead gives before anything
+    /// moves (`std::alloc::handle_alloc_error` with the words asked). The copy's tails' budget —
+    /// the reservation less the from-space's carved words — keeps its carves within the
+    /// reservation, so a refusal is the system's; the report names it so whatever another copying
+    /// thread carved meanwhile (WS-RC4's review, n2: a check of the top after the refusal could
+    /// race with their carves and panic instead).
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) fn carve_for_copy(&self, words: usize) -> usize {
+        if let Some(start) = self.acquire(words, usize::MAX) {
+            return start;
+        }
+        std::alloc::handle_alloc_error(words::layout(words))
     }
 
     /// Commits the words below `end` (at most the reservation) ahead of a copy into this space, as

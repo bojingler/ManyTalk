@@ -1055,10 +1055,11 @@ mod imp {
             }
         }
 
+        /// A copy chunk's carve (`Space::carve_for_copy`): on the reservation's arm past the
+        /// commit ahead, capped at the room under the ceiling, it commits on demand, a refusal the
+        /// process's out-of-memory report (ADR-034 C.6; D125, slice WS-RC4).
         fn carve(&self, words: usize) -> usize {
-            self.to
-                .acquire(words, usize::MAX)
-                .expect("to-space holds at most the live data plus chunk tails")
+            self.to.carve_for_copy(words)
         }
 
         fn open(&self, lane: &mut Lane, words: usize) -> usize {
@@ -2188,14 +2189,20 @@ mod imp {
             // before anything is copied, up to the from-space's carved words and a chunk's tail
             // for each copying thread and each label, a refusal being the process's out-of-memory
             // report; a carve past it commits on demand (`copy_bound`).
+            // ADR-034 C.6 (D125, "Cap it"; slice WS-RC4): within the room its collection's start
+            // left under the ceiling (`SharedHeap::fit_copy_commit`); past it the carves commit on
+            // demand (`Space::carve_for_copy`).
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-            to.commit_for_copy(copy_bound(
-                from.top(),
-                threads,
-                lane_chunk_words,
-                labels.len(),
-                serial_chunk,
-            ));
+            to.commit_for_copy(
+                copy_bound(
+                    from.top(),
+                    threads,
+                    lane_chunk_words,
+                    labels.len(),
+                    serial_chunk,
+                )
+                .min(self.rule.copy_cap()),
+            );
             let job = Job {
                 from,
                 to,

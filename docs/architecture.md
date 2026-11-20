@@ -68,7 +68,10 @@ collector's copy keeps a view per copying thread, taken again whenever an index 
 carved reaches it, and commits its to-space ahead by a chunk's tail a thread and a label (ADR-032
 F item 4; slice WS-R1P.2) —; the
 Windows build's run-time option `--zeroed-semispaces`, off by default, gives a process zeroed
-semispaces instead, about 4 GiB of commit from the heap's creation (ADR-027 B.2); a sleep's
+semispaces instead, half the ceiling each, the ceiling's commit from the heap's creation (ADR-027
+B.2; ADR-034 C.6, the administrator's decision D125); on the reservation's arm the heap's commit
+charge is held within its ceiling, a pause past it giving back the excess alone and a copy
+committing ahead only within the room left (ADR-034 C.6, D124; slice WS-RC4); a sleep's
 deadline on the monotonic clock ends through a timer thread of the scheduler's own, which waits on
 that timer for the earliest pending deadline and fires the due ones, so that a 1 ms sleep lasts
 about 2 ms in place of the system's 15.6 ms tick, without `timeBeginPeriod` and without waking the

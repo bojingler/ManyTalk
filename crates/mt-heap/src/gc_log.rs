@@ -99,6 +99,10 @@ pub struct GcRecord {
     pub given_back_words: u64,
     /// The nanoseconds those give-backs took.
     pub give_back_ns: u64,
+    /// The heap's commit charge in words at the pause's peak and after its rule step, on
+    /// Windows' reservation arm under a ceiling (ADR-034 C.6; the administrator's decision D124,
+    /// slice WS-RC4): `None` elsewhere.
+    pub charge_words: Option<(u64, u64)>,
 }
 
 /// What a compaction (`crate::compact`; ADR-034) did, for its record (B.4): the threads that did
@@ -280,6 +284,10 @@ pub fn line(n: usize, r: &GcRecord) -> String {
             " given_back_words={} give_back_ns={}",
             r.given_back_words, r.give_back_ns
         ));
+    }
+    // Slice WS-RC4 (ADR-034 C.6): the commit charge on Windows' reservation arm.
+    if let Some((peak, after)) = r.charge_words {
+        line.push_str(&format!(" charge_peak_words={peak} charge_words={after}"));
     }
     // Slice WS-Z1 (ADR-033 D.2): the nursery knob's budget and U, when the knob is set.
     if let Some(budget) = r.nursery_words {

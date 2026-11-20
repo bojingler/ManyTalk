@@ -152,10 +152,7 @@ impl Copier<'_> {
         // the bump pointer (should a copy pass the bound `commit_for_copy` committed, on demand),
         // and the to-space is viewed again to cover them.
         #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-        let start = self
-            .to_space
-            .acquire(words, usize::MAX)
-            .expect("to-space holds at most the live data plus chunk tails");
+        let start = self.to_space.carve_for_copy(words);
         #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
         {
             self.to = self.to_space.view();
@@ -558,12 +555,17 @@ impl SharedHeap {
         // ADR-024 B.6: on Windows the to-space is committed up to the bound `Copier::open`'s
         // expectation states before anything moves, a refusal being the process's out-of-memory
         // report; a copy past the bound still commits on demand.
+        // ADR-034 C.6 (D125; slice WS-RC4): within the room under the ceiling, as the parallel
+        // copy's.
         #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-        to.commit_for_copy(copy_bound(
-            from,
-            from_chunks,
-            copy_chunk_words_for(self.config.max_words),
-        ));
+        to.commit_for_copy(
+            copy_bound(
+                from,
+                from_chunks,
+                copy_chunk_words_for(self.config.max_words),
+            )
+            .min(self.rule.copy_cap()),
+        );
         // ADR-027 B.1 (ii): on the reservation's arm the from-space viewed once for the collection,
         // the to-space after the commit (empty, since it was reset) and again after each carve.
         #[cfg(all(windows, not(feature = "zeroed-semispaces")))]

@@ -285,6 +285,17 @@ committed whole when the first compaction makes them and freed when the heap giv
 reach C′ of the 2 GiB ceiling, about 1.96 GiB, where the copy held 1 GiB. On the reservation's arm
 the tables are reservations of their own (ADR-024 B.6's amendment).
 
+*Amended 2026-11-20 (ADR-034 C.6; the administrator's decision D125, "Halve its semispaces"; slice
+WS-RC4):* under the switch each semispace is half the ceiling (`max_words` C/2), so that the
+commit at the heap's creation is the ceiling's — 2 GiB at most, where it was about 4 GiB at any
+ceiling —, and the ceiling bounds the semispaces' commit; a compaction's side tables, about 1.1 %
+of the ceiling, are committed above it once the heap has compacted (D126, "Keep half, document
+it"), where on the reservation's arm the ceiling bounds the whole charge (D124).
+C′ is capped by the reservation, so the threshold's bound is C/2 under every setting and the live
+set the switch holds lies below half the ceiling: about 1 GiB at 2 GiB, where WS-RC3's reached
+about 1.96 GiB. The side tables are made over the halved semispace's share, about 22.5 MiB at 2
+GiB. The ceiling's maximum of 2 GiB and `--heap-fixed`'s of 1 GiB are unchanged.
+
 **B.3 Thin LTO for the release build** (WS-P5.1's lever branch; ADR-021 E.4 (c) as amended). The
 profile today: `opt-level = 3`, `lto = false`, `codegen-units = 1`, `debug = false`; `profiling`
 inherits all of it (`lto = false`) with line tables, `bench` inherits it, `optimised` inherits it
