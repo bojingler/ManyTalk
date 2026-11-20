@@ -408,16 +408,20 @@ pub fn schedule_uninstall(
     }
 }
 
-/// `ScheduleScript class >> isInstalled` (slice WS-MC2; ADR-035 E.3): whether a script is
-/// installed runtime-wide, which `TestRunner`'s hygiene reads before and after each test so that
-/// it uninstalls a script the test left installed and never one installed before it began.
+/// `ScheduleScript class >> installedSerial` (slice WS-MC2; ADR-035 E.3): the installed script's
+/// serial number, a SmallInteger counting installs from 1, or `nil` without a script — which
+/// script is installed, by identity, so that `TestRunner`'s hygiene uninstalls only one a test
+/// installed and never one installed before it began.
 pub fn schedule_installed(
     interp: &mut Interpreter,
     _: &mut Heap,
     _: &mut Process,
     _: &PrimCall,
 ) -> Out {
-    ret(interp.boolean(interp.sched.has_script()))
+    match interp.sched.installed_serial() {
+        Some(serial) => ret(small(i64::try_from(serial).unwrap_or(i64::MAX))),
+        None => ret(interp.nil),
+    }
 }
 
 /// `ScheduleScript class >> status`: `{ isComplete. remaining. trace }`, the two Arrays

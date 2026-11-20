@@ -171,13 +171,15 @@ PrimitiveBarrierTest >> testValueClassDeclarationRefusesForeignArguments [
 PrimitiveBarrierTest >> testScheduleInstallRefusesForeignNames [
 	"The test infrastructure reads names too: ScheduleScript's install reads its Arrays and the
 	names in them, and Checkpoint reach: reads its name. Foreign ones are refused, and no
-	script is installed."
-	self withKeeper: [ :keeper | | checkpoints name |
+	script is installed: the one installed before, if any, is still the installed one, untouched
+	(ADR-035 E.3: a test run in a live image never removes a script it did not install)."
+	self withKeeper: [ :keeper | | checkpoints name found |
 		checkpoints := self foreign: [ Array with: (Array with: #primitiveBarrierProbe with: nil with: nil) ] keptBy: keeper.
 		name := self foreign: [ (ByteBuffer new: 1) at: 1 put: 120; yourself ] keptBy: keeper.
+		found := ScheduleScript installedSerial.
 		self
 			should: [ (ScheduleScript named: #primitiveBarrier) primInstall: #primitiveBarrier checkpoints: checkpoints orders: #() ]
 			raise: OwnershipError.
-		self assert: (ScheduleScript named: #primitiveBarrier) uninstall isNil.
+		self assert: found equals: ScheduleScript installedSerial.
 		self should: [ Checkpoint reach: name ] raise: OwnershipError ]
 ]

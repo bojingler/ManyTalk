@@ -4,12 +4,13 @@ Covered: server/discover — every revision served, the capabilities, the identi
 Class {
 	#name : #McpEndpointTest,
 	#superclass : #TestCase,
-	#instVars : [ 'transport', 'endpoint', 'lastId' ],
+	#instVars : [ 'transport', 'endpoint', 'lastId', 'recorder' ],
 	#category : 'Mcp-Server'
 }
 
 { #category : #running }
 McpEndpointTest >> setUp [
+	recorder := ChangeJournal recorder.
 	transport := McpRecordingTransport new.
 	endpoint := McpEndpoint on: transport.
 	endpoint start.
@@ -18,8 +19,9 @@ McpEndpointTest >> setUp [
 
 { #category : #running }
 McpEndpointTest >> tearDown [
+	"The endpoint stopped, and the change journal's recorder the test found put back, whichever the test installed meanwhile."
 	endpoint stop.
-	ChangeJournal uninstall
+	ChangeJournal install: recorder
 ]
 
 { #category : #support }
@@ -609,7 +611,7 @@ McpEndpointTest >> testEveryChangeGoesThroughTheJournalsOneSeam [
 	self call: 'remove_method' arguments: (Dictionary new at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'selector' put: 'mcpJournal'; yourself).
 	SystemChangeNotifier flush ]
 		ensure: [
-			ChangeJournal uninstall.
+			ChangeJournal install: recorder.
 			SystemChangeNotifier unsubscribe: records reference.
 			self removeFixtureSelector: #mcpJournal.
 			self removeFixtureSelector: #mcpEvaluated ].
@@ -644,7 +646,7 @@ McpEndpointTest >> testACodeChangeAndItsFilesEntryArePairedUnderASourcesWriter [
 	ChangeJournal install: journal reference.
 	[ self call: 'save_method' arguments: (Dictionary new at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'source' put: 'mcpPaired ^ 1'; yourself) ]
 		ensure: [
-			ChangeJournal uninstall.
+			ChangeJournal install: recorder.
 			self removeFixtureSelector: #mcpPaired ].
 	entries := OrderedCollection new.
 	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
@@ -721,7 +723,7 @@ McpEndpointTest >> testNoChangeRecordIsLostSilently [
 	after := SystemChangeNotifier flush.
 	info := self structured: (self call: 'image_info' arguments: Dictionary new) ]
 		ensure: [
-			ChangeJournal uninstall.
+			ChangeJournal install: recorder.
 			(Smalltalk includesKey: #McpGapProbeGlobal) ifTrue: [ Smalltalk removeKey: #McpGapProbeGlobal ].
 			self removeFixtureSelector: #mcpGapProbe ].
 	entries := OrderedCollection new.
@@ -750,7 +752,7 @@ McpEndpointTest >> testAFullFeedLeavesAGapEntryAndTheReplySaysSo [
 	after := SystemChangeNotifier flush.
 	report := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: other; yourself) ]
 		ensure: [
-			ChangeJournal uninstall.
+			ChangeJournal install: recorder.
 			(Smalltalk includesKey: #McpGapProbeGlobal) ifTrue: [ Smalltalk removeKey: #McpGapProbeGlobal ] ].
 	entries := OrderedCollection new.
 	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
@@ -888,7 +890,7 @@ McpEndpointTest >> testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene [
 	  response := self awaitResponse: 921 ]
 		ensure: [
 			McpRunTestsFixture disarm.
-			ChangeJournal uninstall ].
+			ChangeJournal install: recorder ].
 	[ result := response at: 'result'.
 	  structured := self structured: result.
 	  byName := Dictionary new.
@@ -942,7 +944,7 @@ McpEndpointTest >> testACancelledRunLeavesNoProcessBehind [
 	  self serveUntil: [ endpoint isQuiet and: [ (endpoint workspaceAt: handle) evaluationPid isNil ] ] ]
 		ensure: [
 			McpRunTestsFixture disarm.
-			ChangeJournal uninstall ].
+			ChangeJournal install: recorder ].
 	self assert: (transport responseTo: 922) isNil.
 	self deny: McpRunTestsFixture isParked.
 	self assert: before equals: RuntimeDiagnostics processes size.
@@ -1013,3 +1015,64 @@ McpEndpointTest >> testTheDefaultSelectionIsTheApplicationsPackages [
 	self assert: 'Mcp-Server.McpRunTestsFixture>>testPasses' equals: ((structured at: 'tests') first at: 'name').
 	self assert: 'passed' equals: ((structured at: 'tests') first at: 'outcome')
 ]
+
+{ #category : #'tests - tests' }
+McpEndpointTest >> testKernelTrueAddsTheKernelsTests [
+	"m5 of the review (ADR-035 E.3): without a project the default selection is empty; kernel true adds every package's test classes — here narrowed by a selector to the two kernel tests of that name."
+	| handle without with |
+	handle := self open: 'kernel'.
+	without := self structured: (self runTests: #(#('selector' 'testPasses')) in: handle).
+	with := self structured: (self runTests: #(#('selector' 'testPasses') #('kernel' true)) in: handle).
+	self assert: 0 equals: (without at: 'selected').
+	self assert: #('Kernel-Tests.TestRunnerLimitFixture>>testPasses' 'Mcp-Server.McpRunTestsFixture>>testPasses') equals: ((with at: 'tests') collect: [ :each | each at: 'name' ]) asArray.
+	self assert: 2 equals: (with at: 'passed')
+]
+
+{ #category : #'tests - tests' }
+McpEndpointTest >> testARunsDeadlineIsRenewedAtEachTestsEndAndCapped [
+	"m3 of the review (ADR-035 E.4, J.6): a run_tests call's deadline is its limit from the moment it reaches its session, renewed from each test's end (extendDeadline), and never past the cap of the whole run."
+	| call first var until renewed capped |
+	call := McpCall id: 1 scope: nil exchange: nil era: #modern version: '2026-07-28' row: (McpTools rowNamed: 'run_tests') arguments: Dictionary new progressToken: nil.
+	call limitSeconds: 1 millis: 50; capMillis: 400.
+	call markSent.
+	first := call deadline.
+	self assert: first <= call capDeadline.
+	until := SystemClock monotonicMillis + 5.
+	[ SystemClock monotonicMillis < until ] whileTrue.
+	call extendDeadline.
+	renewed := call deadline.
+	self assert: renewed > first.
+	capped := McpCall id: 2 scope: nil exchange: nil era: #modern version: '2026-07-28' row: (McpTools rowNamed: 'run_tests') arguments: Dictionary new progressToken: nil.
+	capped limitSeconds: 1 millis: 500; capMillis: 20.
+	capped markSent.
+	self assert: capped capDeadline equals: capped deadline.
+	capped extendDeadline.
+	self assert: capped capDeadline equals: capped deadline
+]
+
+{ #category : #'tests - tests' }
+McpEndpointTest >> testTheCapEndsARunWithItsPartialCounts [
+	"m3 of the review (ADR-035 E.4): when the cap of a whole run passes — here 300 ms while the armed fixture's third test parks within its own limit —, the run is cancelled and answered with a tool error saying so whose partial carries the counts so far; the parked test is gone and the workspace goes on."
+	| handle var response error partial |
+	endpoint millisPerSecond: 100; testsCapSeconds: 3.
+	handle := self open: 'capped'.
+	self removeFixtureSelector: #mcpRunTestsChange.
+	McpRunTestsFixture arm.
+	[ self callAsync: 'run_tests' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpRunTestsFixture'; at: 'timeoutSeconds' put: 100; yourself) id: 923.
+	  self serveSleepingUntil: [ (transport responseTo: 923) notNil ].
+	  response := (transport responseTo: 923) at: 'result' ]
+		ensure: [
+			McpRunTestsFixture disarm.
+			self removeFixtureSelector: #mcpRunTestsChange ].
+	error := (self structured: response) at: 'error'.
+	partial := error at: 'partial'.
+	self assert: true equals: (response at: 'isError').
+	self assert: 'timeout' equals: (error at: 'tag').
+	self assert: ((error at: 'text') includesSubstring: 'limit of a whole run').
+	self assert: 5 equals: (partial at: 'selected').
+	self assert: (partial at: 'done') < 5.
+	self assert: (partial at: 'done') equals: (partial at: 'passed') + (partial at: 'failed') + (partial at: 'errors') + (partial at: 'skipped').
+	self deny: McpRunTestsFixture isParked.
+	self assert: '7' equals: ((self structured: (self evaluate: '3 + 4' in: handle)) at: 'printString')
+]
+

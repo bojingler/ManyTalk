@@ -46,10 +46,13 @@ What a tool needs (ADR-035 E.3; slice WS-MC2, for ToolSession's test.run):
   monotonicMillis also times each test.
 - The hygiene (beHygienic), manytalk test's between tests (crates/manytalk/src/test.rs) in the
   image: before each test Level 0's predictor starts afresh (RuntimeDiagnostics
-  resetLevelZeroPredictor); after each, a schedule script the test left installed — one that was
-  not installed when it began — is uninstalled (ScheduleScript class >> uninstallInstalled), the
-  fault-injection scope cleared (RuntimeFaultInjection class >> clearScope) and the Transcript
-  service drained (Transcript flush). Both run on every exit, so a run cancelled while a test runs
+  resetLevelZeroPredictor, for every worker: every workspace's predictor); after each, a
+  schedule script the test installed is uninstalled — known by identity, its install having run
+  under a token of the test's (ScheduleScript class >> installer:during:, isInstalledBy:), so
+  that a script installed before the test or by another process meanwhile stays —, the
+  fault-injection scope cleared (RuntimeFaultInjection class >> clearScope, whoever installed it),
+  the change journal's recorder the test found put back if the test replaced or removed it, and
+  the Transcript service drained (Transcript flush). Both run on every exit, so a run cancelled while a test runs
   restores the same: the test's task and the watchdog are cancelled and awaited first — no
   process of the run is left behind — and then the hygiene runs, all before the runner's own
   process ends.
@@ -234,10 +237,17 @@ TestRunner class >> watch: aCancellationCapability for: milliseconds on: aClock 
 	cancels the test through aCancellationCapability (a bearer capability, which passes every
 	boundary). The block imports the arguments alone."
 	^ Task execute: [
+		Processor activeProcess name: TestRunner watchdogName.
 		aClock sleepMillis: milliseconds.
 		aCell at: 2 put: true.
 		aCancellationCapability cancel.
 		true ]
+]
+
+{ #category : #limits }
+TestRunner class >> watchdogName [
+	"The name of a watchdog's process, as RuntimeDiagnostics processes shows it."
+	^ 'TestRunner watchdog'
 ]
 
 { #category : #limits }
@@ -359,17 +369,21 @@ TestRunner >> runCases: someCases [
 TestRunner >> runCase: aTestCase [
 	"Run one case in the mode of the receiver and record it in the result, with the hygiene around
 	it when hygienic — after the test on every exit, a cancelled run's among them —, and tell
-	whenEnded: its outcome."
-	| counts hadScript started var stack |
+	whenEnded: its outcome. A script the test installs is known by a token of its own, bound as
+	the installer while the test's processes are created (ScheduleScript class >>
+	installer:during:), and the change journal's recorder installed when it began is saved."
+	| counts token recorder started var stack |
 	counts := self counts.
-	hadScript := hygienic and: [ ScheduleScript isInstalled ].
-	hygienic ifTrue: [ RuntimeDiagnostics resetLevelZeroPredictor ].
+	token := aTestCase qualifiedName, ' run by ', self identityHash printString, ' at ', result runCount printString.
+	recorder := ChangeJournal recorder.
+	hygienic ifTrue: [ self resetLevelZeroPredictor ].
 	started := clock isNil ifTrue: [ nil ] ifFalse: [ clock monotonicMillis ].
 	stack := nil.
-	[ isolated
-		ifTrue: [ stack := self runCaseIsolated: aTestCase ]
-		ifFalse: [ result runCase: aTestCase ] ]
-		ensure: [ hygienic ifTrue: [ self cleanUpAfterTest: hadScript ] ].
+	[ ScheduleScript installer: token during: [
+		isolated
+			ifTrue: [ stack := self runCaseIsolated: aTestCase ]
+			ifFalse: [ result runCase: aTestCase ] ] ]
+		ensure: [ hygienic ifTrue: [ self cleanUpAfterTest: token recorder: recorder ] ].
 	ended isNil ifFalse: [ self tell: aTestCase since: counts stack: stack started: started ]
 ]
 
@@ -381,18 +395,20 @@ TestRunner >> runCaseIsolated: aTestCase [
 	stack its failure was signalled from, or nil. The task owning the scope answers that Outcome; a task that
 	ended cancelled — the fork's cancellation delivered to it — is recorded from its own outcome,
 	as an error, and one the limit's watchdog cancelled as an error naming the limit. Whatever
-	ends the wait — a cancel of the runner's own process among them —, the test's task and the
-	watchdog are cancelled if still running and awaited, so that neither outlives the runner."
-	| cell task watchdog var outcome |
+	ends the wait — a cancel of the runner's own process among them, from the spawn on —, the
+	test's task and the watchdog are cancelled if still running and awaited, so that neither
+	outlives the runner."
+	| cell var task var watchdog var outcome |
 	cell := SharedStorage size: 3 initial: nil.
-	task := self spawnCase: aTestCase class selector: aTestCase selector stackInto: cell.
-	watchdog := (limitMillis isNil or: [ clock isNil ])
-		ifTrue: [ nil ]
-		ifFalse: [ TestRunner watch: task cancellation for: limitMillis on: clock into: cell ].
+	task := nil.
+	watchdog := nil.
 	outcome := nil.
-	[ outcome := task observation awaitOutcome ]
+	[ task := self spawnCase: aTestCase class selector: aTestCase selector stackInto: cell.
+	  (limitMillis isNil or: [ clock isNil ]) ifFalse: [
+		watchdog := TestRunner watch: task cancellation for: limitMillis on: clock into: cell ].
+	  outcome := task observation awaitOutcome ]
 		ensure: [
-			outcome isNil ifTrue: [
+			(outcome isNil and: [ task notNil ]) ifTrue: [
 				task cancel.
 				TestRunner settle: task ].
 			watchdog isNil ifFalse: [
@@ -427,13 +443,28 @@ TestRunner >> spawnCase: testClass selector: aSymbol stackInto: aCellOrNil [
 ]
 
 { #category : #hygiene }
-TestRunner >> cleanUpAfterTest: hadScript [
-	"manytalk test's hygiene after a test (ADR-035 E.3): a schedule script the test left
-	installed uninstalled — never one installed before it began —, the fault-injection scope
-	cleared and the Transcript service drained."
-	(hadScript not and: [ ScheduleScript isInstalled ]) ifTrue: [ ScheduleScript uninstallInstalled ].
-	RuntimeFaultInjection clearScope.
+TestRunner >> cleanUpAfterTest: aToken recorder: aRecorderOrNil [
+	"manytalk test's hygiene after a test (ADR-035 E.3): a schedule script the test installed — the
+	installed one, if its install ran under the test's token, never one installed before it began
+	or by another process meanwhile — uninstalled, the fault-injection scope cleared, the change
+	journal's recorder the test found put back if the test replaced or removed it, and the
+	Transcript service drained."
+	(ScheduleScript isInstalledBy: aToken) ifTrue: [ ScheduleScript uninstallInstalled ].
+	self clearFaultScope.
+	ChangeJournal recorder == aRecorderOrNil ifFalse: [ ChangeJournal install: aRecorderOrNil ].
 	Transcript flush
+]
+
+{ #category : #hygiene }
+TestRunner >> resetLevelZeroPredictor [
+	"Before each test: Level 0's predictor started afresh, for every worker of the runtime."
+	RuntimeDiagnostics resetLevelZeroPredictor
+]
+
+{ #category : #hygiene }
+TestRunner >> clearFaultScope [
+	"After each test: the fault-injection scope cleared, whoever installed it."
+	RuntimeFaultInjection clearScope
 ]
 
 { #category : #private }

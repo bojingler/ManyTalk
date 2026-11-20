@@ -4,7 +4,7 @@ Both eras (C.2). A request whose params._meta carries io.modelcontextprotocol/pr
 
 The tools (E; McpTools is the table): tools/list answers the profile's rows in a deterministic order; tools/call of a tool the profile does not list is -32602, of a listed one whose arguments do not fit its schema a tool execution error (isError true), the model's to correct. A call is answered by me (#endpoint: image_info, open_workspace, close_workspace, transcript), by my own ToolSession over an McpReplyCapture (#session: browsing, the code changes, the diagnostics — a session that evaluates nothing, answering at once in my process, the workspace a call names its origin), or by the durable session of the workspace its handle names (#workspace: evaluate, inspect, release, run_tests). A result is structuredContent with a text rendering — sources and Tonel as plain text, never JSON-escaped —; a ToolSession error tag is a tool execution error with the tag and the text. The read-only profile (#read, D.5) lists and answers browsing, the transcript, image_info and the diagnostics alone.
 
-Workspaces (C.4; McpWorkspace). open_workspace answers a handle, a name and the session's number; at most workspaceLimit are open (8), one idle for idleMillis (an hour) is closed, opening one more closes the least recently used idle one and is refused, naming them, when none is idle. A missing, unknown or closed handle is a tool error naming the fix, open a workspace. One call at a time is in a workspace's session; evaluate's timeoutSeconds (60 by default, at most timeoutMaximum: 1 500 under stdio, WS-MC3 sets 240) cancels the evaluation through the session's own request when it passes, and the reply is a tool error naming the limit; the client's cancel (notifications/cancelled) cancels it the same way and nothing more is sent for it; a call still queued is dropped. A call with a progressToken gets notifications/progress every progressIntervalMillis while it evaluates: the seconds elapsed, increasing, and the turn's steps. The print string is cut at printLimit characters (10 000) with a mark (E.6). run_tests (slice WS-MC2; E.3, E.4, J.6) runs test.run in the workspace's evaluator with timeoutSeconds the limit of each test (testsTimeoutSeconds, 10, by default): its own deadline is that limit and testsMarginSeconds from each test's end, which the evaluator writes into the workspace's control cell with the tests selected and the running test's name — read every slice (serveTestRun:), the progress a request with a progressToken gets —, and its reply lists the tests within testsListChars characters of JSON and testsTextChars of text, every one that did not pass first (boundedTestRun:, textOfTestRun:). Every reply to a call naming a workspace reports the change records made elsewhere since its last reply — kind, class, side, selector, epoch — those whose origin is another workspace's or none.
+Workspaces (C.4; McpWorkspace). open_workspace answers a handle, a name and the session's number; at most workspaceLimit are open (8), one idle for idleMillis (an hour) is closed, opening one more closes the least recently used idle one and is refused, naming them, when none is idle. A missing, unknown or closed handle is a tool error naming the fix, open a workspace. One call at a time is in a workspace's session; evaluate's timeoutSeconds (60 by default, at most timeoutMaximum: 1 500 under stdio, WS-MC3 sets 240) cancels the evaluation through the session's own request when it passes, and the reply is a tool error naming the limit; the client's cancel (notifications/cancelled) cancels it the same way and nothing more is sent for it; a call still queued is dropped. A call with a progressToken gets notifications/progress every progressIntervalMillis while it evaluates: the seconds elapsed, increasing, and the turn's steps. The print string is cut at printLimit characters (10 000) with a mark (E.6). run_tests (slice WS-MC2; E.3, E.4, J.6) runs test.run in the workspace's evaluator with timeoutSeconds the limit of each test (testsTimeoutSeconds, 10, by default): its own deadline is that limit and testsMarginSeconds from each test's end, never past the cap of the whole run (testsCapSeconds, timeoutMaximum by default) — a run so ended, or cancelled, is answered with its partial counts (stoppedRun:) —, which the evaluator writes into the workspace's control cell with the tests selected and the running test's name — read every slice (serveTestRun:), the progress a request with a progressToken gets —, and its reply lists the tests within testsListChars characters of JSON and testsTextChars of text, every one that did not pass first (boundedTestRun:, textOfTestRun:). Every reply to a call naming a workspace reports the change records made elsewhere since its last reply — kind, class, side, selector, epoch — those whose origin is another workspace's or none.
 
 The transcript (E.5; McpTranscript): I subscribe one queue with the Transcript service at start and drain it into one buffer of numbered pieces; transcript { since } answers a page of at most transcriptPageLimit characters after a cursor, and evaluate's reply carries the latest transcriptReplyLimit characters written meanwhile — by any process, so labelled —, once, so that a reply stays within E.6's bound. A carrier that answers transcript: gets every piece too (WS-MC1b: standard error).
 
@@ -16,7 +16,7 @@ Stopping (stop): every workspace closed — its evaluation cancelled —, the su
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'testsCap' ],
 	#category : 'Mcp-Server'
 }
 
@@ -251,6 +251,18 @@ McpEndpoint >> progressIntervalMillis: anInteger [
 McpEndpoint >> changeQueueCapacity: anInteger [
 	"The capacity of the change records' feed, set before start (the tests make a small one)."
 	changeQueueCapacity := anInteger
+]
+
+{ #category : #configuring }
+McpEndpoint >> testsCapSeconds: anIntegerOrNil [
+	"The bound of a whole run_tests call in seconds — timeoutMaximum by default, below the client's windows (E.4) —; the tests set a shorter one."
+	testsCap := anIntegerOrNil
+]
+
+{ #category : #configuring }
+McpEndpoint >> testsCapSeconds [
+	"The bound of a whole run_tests call in seconds."
+	^ testsCap ifNil: [ timeoutMaximum ]
 ]
 
 { #category : #configuring }
@@ -880,6 +892,7 @@ McpEndpoint >> startNextIn: aWorkspace [
 	(aWorkspace current isNil and: [ aWorkspace queue notEmpty ]) ifFalse: [ ^ self ].
 	call := aWorkspace queue removeFirst.
 	aWorkspace current: call.
+	call kind == #tests ifTrue: [ aWorkspace clearTestProgress ].
 	call transcriptCursor: transcript cursor.
 	(self requestsOf: call) do: [ :pair |
 		lastRequestId := lastRequestId + 1.
@@ -981,14 +994,12 @@ McpEndpoint >> takeReply: aText from: aWorkspace [
 
 { #category : #workspaces }
 McpEndpoint >> complete: aCall [
-	"A workspace call with all its replies: answered by its kind; one cancelled for its limit is a tool error naming it."
+	"A workspace call with all its replies: answered by its kind; one cancelled for its limit is a tool error naming it (a test run's with its partial counts, completeTests:)."
+	aCall kind == #tests ifTrue: [ ^ self completeTests: aCall ].
 	(aCall cancelling == #timeout and: [ aCall replies anySatisfy: [ :each |
 		(((each at: 'error' ifAbsent: [ nil ]) ifNil: [ Dictionary new ]) at: 'tag' ifAbsent: [ nil ]) = 'evaluationCancelled' ] ]) ifTrue: [
-		^ self fail: aCall tag: 'timeout' text: (aCall kind == #tests
-			ifTrue: [ 'run_tests stopped answering for ', (aCall limitSeconds + self class testsMarginSeconds) printString, ' seconds — a test''s limit of ', aCall limitSeconds printString, ' and a margin — and was cancelled; the workspace and its objects go on' ]
-			ifFalse: [ aCall toolName, ' passed its limit of ', aCall limitSeconds printString, ' seconds and was cancelled; the workspace and its objects go on' ]) ].
+		^ self fail: aCall tag: 'timeout' text: aCall toolName, ' passed its limit of ', aCall limitSeconds printString, ' seconds and was cancelled; the workspace and its objects go on' ].
 	aCall kind == #evaluate ifTrue: [ ^ self completeEvaluation: aCall ].
-	aCall kind == #tests ifTrue: [ ^ self completeTests: aCall ].
 	aCall kind == #inspect ifTrue: [ ^ self completeInspection: aCall ].
 	aCall kind == #release ifTrue: [ ^ self completeRelease: aCall ].
 	aCall kind == #view ifTrue: [ ^ self completeView: aCall reply: aCall replies first ]
@@ -1163,7 +1174,7 @@ McpEndpoint >> transcriptWrittenSince: aCursor [
 
 { #category : #tools }
 McpEndpoint >> runTests: aCall [
-	"run_tests { workspace, package?, class?, selector?, kernel?, timeoutSeconds? } (ADR-035 E.2, E.3, E.4; slice WS-MC2): test.run in the workspace's evaluator, timeoutSeconds the limit of each test (testsTimeoutSeconds by default, at most timeoutMaximum). The call's own deadline is that limit and testsMarginSeconds, from the moment it reaches the session and again from each test's end (serveTestRun:), so that a run of many tests is bounded per test and only a runner that stops answering is cancelled as a whole."
+	"run_tests { workspace, package?, class?, selector?, kernel?, timeoutSeconds? } (ADR-035 E.2, E.3, E.4; slice WS-MC2): test.run in the workspace's evaluator, timeoutSeconds the limit of each test (testsTimeoutSeconds by default, at most timeoutMaximum). The call's own deadline is that limit and testsMarginSeconds, from the moment it reaches the session and again from each test's end (serveTestRun:), never past the cap of the whole run (testsCapSeconds, timeoutMaximum by default, below the client's windows): a run of many tests is bounded per test and as a whole, and a run its cap or a runner that stops answering ends is answered with its partial counts."
 	| workspace limit |
 	workspace := self workspaceOf: aCall required: true.
 	workspace isNil ifTrue: [ ^ self ].
@@ -1171,6 +1182,7 @@ McpEndpoint >> runTests: aCall [
 	(limit between: 1 and: timeoutMaximum) ifFalse: [
 		^ self fail: aCall tag: 'badRequest' text: 'timeoutSeconds must be between 1 and ', timeoutMaximum printString, ': the limit of each test' ].
 	aCall limitSeconds: limit millis: (limit + self class testsMarginSeconds) * millisPerSecond.
+	aCall capMillis: self testsCapSeconds * millisPerSecond.
 	self enqueue: aCall kind: #tests in: workspace
 ]
 
@@ -1214,12 +1226,54 @@ McpEndpoint >> testProgressOf: aCall done: anInteger [
 
 { #category : #tools }
 McpEndpoint >> completeTests: aCall [
-	"run_tests' reply: test.run's answer kept within E.6's bound (boundedTestRun:) with its text rendering (textOfTestRun:), or its refusal."
+	"run_tests' reply: test.run's answer kept within E.6's bound (boundedTestRun:) with its text rendering (textOfTestRun:), or its refusal; a run cancelled — by its cap, by a runner that stopped answering, from a Processes view or cancel_evaluation — is a tool error with its partial counts (stoppedRun:)."
 	| reply bounded |
 	reply := aCall replies first.
-	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
+	(reply includesKey: 'error') ifTrue: [
+		(((reply at: 'error') at: 'tag' ifAbsent: [ nil ]) = 'evaluationCancelled') ifTrue: [ ^ self stoppedRun: aCall ].
+		^ self fail: aCall error: (reply at: 'error') ].
 	bounded := self boundedTestRun: (reply at: 'result').
 	self finish: aCall structured: bounded text: (self textOfTestRun: bounded)
+]
+
+{ #category : #tools }
+McpEndpoint >> stoppedRun: aCall [
+	"A test run cancelled before its end (E.4): a tool error — timeout for the cap of the whole run or a runner that stopped answering, evaluationCancelled for a cancel from a Processes view or cancel_evaluation — whose partial carries the counts the evaluator wrote as its tests ended: done, selected, passed, failed, errors, skipped."
+	| partial text error |
+	partial := self partialCountsOf: aCall workspace.
+	text := StringBuilder new.
+	aCall cancelling == #timeout
+		ifTrue: [
+			aCall isPastCap
+				ifTrue: [ text nextPutAll: 'run_tests reached the limit of a whole run, '; print: self testsCapSeconds; nextPutAll: ' seconds, and was cancelled' ]
+				ifFalse: [ text nextPutAll: 'run_tests stopped answering for '; print: aCall limitSeconds + self class testsMarginSeconds; nextPutAll: ' seconds — a test''s limit of '; print: aCall limitSeconds; nextPutAll: ' and a margin — and was cancelled' ] ]
+		ifFalse: [ text nextPutAll: 'the test run was cancelled (cancel_evaluation or a Processes view)' ].
+	text nextPutAll: ' after '; print: (partial at: 'done'); nextPutAll: ' of '; nextPutAll: ((partial at: 'selected') ifNil: [ '?' ] ifNotNil: [ :selected | selected printString ]); nextPutAll: ' tests: ';
+		print: (partial at: 'passed'); nextPutAll: ' passed, ';
+		print: (partial at: 'failed'); nextPutAll: ' failed, ';
+		print: (partial at: 'errors'); nextPutAll: ' errors, ';
+		print: (partial at: 'skipped'); nextPutAll: ' skipped. Narrow the selection, or run the tests with manytalk test --project; the workspace and its objects go on'.
+	error := Dictionary new
+		at: 'tag' put: (aCall cancelling == #timeout ifTrue: [ 'timeout' ] ifFalse: [ 'evaluationCancelled' ]);
+		at: 'text' put: text contents;
+		at: 'partial' put: partial;
+		yourself.
+	self fail: aCall error: error
+]
+
+{ #category : #tools }
+McpEndpoint >> partialCountsOf: aWorkspace [
+	"The counts of a run so far, as its evaluator wrote them into the workspace's control cell (0 for any not written yet)."
+	| counts |
+	counts := aWorkspace testCounts ifNil: [ #(0 0 0 0) ].
+	^ Dictionary new
+		at: 'done' put: (aWorkspace testsDone ifNil: [ 0 ]);
+		at: 'selected' put: aWorkspace testsSelected;
+		at: 'passed' put: (counts at: 1);
+		at: 'failed' put: (counts at: 2);
+		at: 'errors' put: (counts at: 3);
+		at: 'skipped' put: (counts at: 4);
+		yourself
 ]
 
 { #category : #tools }

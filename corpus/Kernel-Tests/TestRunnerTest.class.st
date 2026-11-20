@@ -18,14 +18,22 @@ restored)."
 Class {
 	#name : #TestRunnerTest,
 	#superclass : #TestCase,
+	#instVars : [ 'found' ],
 	#category : 'Kernel-Tests'
 }
 
 { #category : #running }
+TestRunnerTest >> setUp [
+	"The schedule script installed when the test begins, by its serial number, or nil."
+	found := ScheduleScript installedSerial
+]
+
+{ #category : #running }
 TestRunnerTest >> tearDown [
+	"The fixtures disarmed; a script the test left installed uninstalled — never the one it found, which stays (ADR-035 E.3)."
 	TestRunnerFixture disarm.
 	TestRunnerLimitFixture disarm.
-	ScheduleScript isInstalled ifTrue: [ ScheduleScript uninstallInstalled ]
+	(ScheduleScript installedSerial notNil and: [ ScheduleScript installedSerial ~= found ]) ifTrue: [ ScheduleScript uninstallInstalled ]
 ]
 
 { #category : #private }
@@ -153,7 +161,8 @@ TestRunnerTest >> testTheSelectionNamesPackagesClassesAndSelectors [
 	self assert: all size > classes size.
 	self assert: (classes collect: [ :each | each name asString ]) asArray equals: ((classes collect: [ :each | each name asString ]) asArray sorted: [ :a :b | a <= b ]).
 	cases := TestRunner casesOf: (Array with: TestRunnerLimitFixture) selector: nil.
-	self assert: #('Kernel-Tests.TestRunnerLimitFixture>>testLeavesAScriptWhenArmed' 'Kernel-Tests.TestRunnerLimitFixture>>testParksWhenArmed' 'Kernel-Tests.TestRunnerLimitFixture>>testParksWithAScriptWhenArmed' 'Kernel-Tests.TestRunnerLimitFixture>>testPasses' 'Kernel-Tests.TestRunnerLimitFixture>>testRunsASchedule') equals: (cases collect: [ :each | each qualifiedName ]) asArray.
+	self assert: #('testLeavesAScriptWhenArmed' 'testParksWhenArmed' 'testParksWithAScriptWhenArmed' 'testPasses' 'testReplacesTheJournalWhenArmed' 'testRunsASchedule' 'testUninstallsTheJournalWhenArmed' 'testWaitsForAScriptWhenArmed') equals: (cases collect: [ :each | each selector asString ]) asArray.
+	self assert: 'Kernel-Tests.TestRunnerLimitFixture>>testPasses' equals: (cases at: 4) qualifiedName.
 	one := TestRunner casesOf: (Array with: TestRunnerLimitFixture with: TestRunnerFixture) selector: 'testPasses'.
 	self assert: 1 equals: one size.
 	self assert: #testPasses equals: one first selector
@@ -161,7 +170,7 @@ TestRunnerTest >> testTheSelectionNamesPackagesClassesAndSelectors [
 
 { #category : #'tests - tools' }
 TestRunnerTest >> testALimitEndsAParkedTestAndTheRunGoesOn [
-	"The limit (ADR-035 E.3): a test parked far past 500 ms is cancelled by the watchdog and recorded as an error naming the limit; its process is gone and the next test runs and passes. The limit leaves room for a debug build's slower steps, since under the parallel executor it is real time."
+	"The limit (ADR-035 E.3): a test parked far past 500 ms is cancelled by the watchdog and recorded as an error naming the limit; its process is gone and the next test runs and passes, and no watchdog outlives the run — the one that fired and the one the passing test's end cancelled. The limit leaves room for a debug build's slower steps, since under the parallel executor it is real time."
 	| runner result |
 	TestRunnerLimitFixture arm.
 	runner := TestRunner isolated limitMillis: 500 clock: SystemClock.
@@ -170,7 +179,8 @@ TestRunnerTest >> testALimitEndsAParkedTestAndTheRunGoesOn [
 	self assert: 1 equals: result passedCount.
 	self assert: #testParksWhenArmed equals: result errors first key selector.
 	self assert: (result errors first value includesSubstring: 'limit of 500 milliseconds').
-	self deny: TestRunnerLimitFixture isParked
+	self deny: TestRunnerLimitFixture isParked.
+	self deny: (RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = TestRunner watchdogName ])
 ]
 
 { #category : #'tests - tools' }
@@ -199,6 +209,7 @@ TestRunnerTest >> testTheHooksTellEachTestsOutcomeStackAndTime [
 TestRunnerTest >> testTheHygieneUninstallsAScriptATestLeftAndKeepsAnEarlierOne [
 	"manytalk test's hygiene in the image (ADR-035 E.3): a script a test left installed is uninstalled after it; one installed before the run is never the test's to lose."
 	| earlier |
+	found isNil ifFalse: [ ^ self skip: 'a schedule script is installed: this test installs its own' ].
 	TestRunnerLimitFixture arm.
 	TestRunner isolated beHygienic runCases: (Array with: (TestRunnerLimitFixture selector: #testLeavesAScriptWhenArmed)).
 	self deny: ScheduleScript isInstalled.
@@ -206,15 +217,14 @@ TestRunnerTest >> testTheHygieneUninstallsAScriptATestLeftAndKeepsAnEarlierOne [
 	[ TestRunner isolated beHygienic runCases: (Array with: (TestRunnerLimitFixture selector: #testPasses)).
 	  self assert: ScheduleScript isInstalled ]
 		ensure: [ earlier uninstall ].
-	self deny: ScheduleScript isInstalled.
-	self assert: nil equals: ScheduleScript uninstallInstalled.
-	self deny: RuntimeFaultInjection clearScope
+	self assert: found equals: ScheduleScript installedSerial
 ]
 
 { #category : #'tests - tools' }
 TestRunnerTest >> testACancelledRunLeavesNoProcessBehind [
 	"A run cancelled while its test parks (ADR-035 E.3, E.4): the runner's cleanup cancels the test and the watchdog and awaits them, so the parked process is gone once the run's task has ended, and its hygiene has uninstalled the script the test installed."
 	| task var tries outcome |
+	found isNil ifFalse: [ ^ self skip: 'a schedule script is installed: this test installs its own' ].
 	TestRunnerLimitFixture arm.
 	task := Task execute: [
 		(TestRunner isolated beHygienic limitMillis: 600000 clock: SystemClock)
@@ -235,14 +245,66 @@ TestRunnerTest >> testACancelledRunLeavesNoProcessBehind [
 
 { #category : #'tests - tools' }
 TestRunnerTest >> testAServedImageSkipsScheduleScripts [
-	"In an image served by manytalk serve or manytalk mcp (TestCase class >> beServed) runSchedule:during: skips with its reason and installs nothing (ADR-035 E.3); unserved, the same test passes."
-	| var served unserved previous |
+	"In an image served by manytalk serve or manytalk mcp (TestCase class >> beServed) runSchedule:during: skips with its reason and installs nothing (ADR-035 E.3); unserved, the same test passes. The flag is set and restored either way, so that the test passes in a served image too (run_tests with kernel true)."
+	| var served var unserved previous |
 	previous := TestCase served: true.
-	[ served := TestRunner isolated runCases: (Array with: (TestRunnerLimitFixture selector: #testRunsASchedule)) ]
+	[ served := TestRunner isolated runCases: (Array with: (TestRunnerLimitFixture selector: #testRunsASchedule)).
+	  found isNil ifTrue: [
+		TestCase served: false.
+		unserved := TestRunner isolated runCases: (Array with: (TestRunnerLimitFixture selector: #testRunsASchedule)) ] ]
 		ensure: [ TestCase served: previous ].
-	unserved := TestRunner isolated runCases: (Array with: (TestRunnerLimitFixture selector: #testRunsASchedule)).
 	self assert: 1 equals: served skippedCount.
 	self assert: TestCase servedScheduleReason equals: served skipped first value.
-	self deny: ScheduleScript isInstalled.
-	self assert: 1 equals: unserved passedCount
+	self assert: found equals: ScheduleScript installedSerial.
+	found isNil ifTrue: [ self assert: 1 equals: unserved passedCount ]
+]
+
+{ #category : #'tests - tools' }
+TestRunnerTest >> testTheHygieneRestoresTheJournalsRecorder [
+	"M1 of the review (ADR-035 E.3, J.9): a test that uninstalls the change journal's recorder, and one that installs its own, leave the recorder the run found in place."
+	| journal previous |
+	journal := SharedQueue new: 16 producers: #many consumers: #one.
+	previous := ChangeJournal install: journal reference.
+	[ TestRunnerLimitFixture arm.
+	  TestRunner isolated beHygienic runCases: (Array
+		with: (TestRunnerLimitFixture selector: #testUninstallsTheJournalWhenArmed)
+		with: (TestRunnerLimitFixture selector: #testReplacesTheJournalWhenArmed)).
+	  self assert: ChangeJournal recorder == journal reference ]
+		ensure: [ ChangeJournal install: previous ]
+]
+
+{ #category : #'tests - tools' }
+TestRunnerTest >> testTheHygieneKeepsAScriptAnotherProcessInstalledMeanwhile [
+	"m1 of the review: a script installed while a test runs, by a process the test did not create, is not the test's — the hygiene knows the test's by the token its install ran under — and stays."
+	| task var tries var outcome script |
+	found isNil ifFalse: [ ^ self skip: 'a schedule script is installed: this test installs its own' ].
+	TestRunnerLimitFixture arm.
+	task := Task execute: [
+		(TestRunner isolated beHygienic limitMillis: 600000 clock: SystemClock)
+			runCases: (TestRunner casesOf: (Array with: TestRunnerLimitFixture) selector: #testWaitsForAScriptWhenArmed).
+		true ].
+	tries := 0.
+	[ TestRunnerLimitFixture isParked or: [ tries > 10000 ] ] whileFalse: [
+		tries := tries + 1.
+		SystemClock sleepMillis: 1 ].
+	self assert: TestRunnerLimitFixture isParked.
+	script := (ScheduleScript named: #testRunnerAnotherProcess) checkpoint: #testRunnerAnotherProcessPoint; install; yourself.
+	[ outcome := task awaitOutcome.
+	  self assert: outcome isSucceeded.
+	  self assert: ScheduleScript isInstalled ]
+		ensure: [ script uninstall ]
+]
+
+{ #category : #'tests - tools' }
+TestRunnerTest >> testTheHygieneResetsLevelZeroAndClearsTheFaultScopeForEachTest [
+	"m5 of the review: a hygienic runner resets Level 0's predictor before each test and clears the fault-injection scope after it (TestRunnerHygieneProbe counts both); one that is not hygienic does neither."
+	| probe plain cases |
+	cases := TestRunner casesOf: (Array with: TestRunnerLimitFixture) selector: #testPasses.
+	probe := TestRunnerHygieneProbe isolated beHygienic; yourself.
+	probe runCases: cases.
+	probe runCases: cases.
+	plain := TestRunnerHygieneProbe isolated.
+	plain runCases: cases.
+	self assert: #(2 2) equals: { probe resets. probe clears }.
+	self assert: #(0 0) equals: { plain resets. plain clears }
 ]

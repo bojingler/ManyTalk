@@ -2,7 +2,7 @@
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
-	#instVars : [ 'connection', 'handles' ],
+	#instVars : [ 'connection', 'handles', 'recorder' ],
 	#category : 'Web-Tools'
 }
 
@@ -27,7 +27,9 @@ ToolSessionTest class >> familyLendingFrom: aFootprint [
 
 { #category : #running }
 ToolSessionTest >> setUp [
-	connection := RecordingConnection new
+	"A recording connection; the change journal's recorder the test finds, which a test that installs its own puts back."
+	connection := RecordingConnection new.
+	recorder := ChangeJournal recorder
 ]
 
 { #category : #support }
@@ -3433,7 +3435,7 @@ ToolSessionTest >> testEveryEvaluationPassesTheJournalsSeam [
 	session run.
 	SystemChangeNotifier flush ]
 		ensure: [
-			ChangeJournal uninstall.
+			ChangeJournal install: recorder.
 			SystemChangeNotifier unsubscribe: records reference.
 			self removeSelector: #toolJournalSeam from: ToolSessionEditFixture ].
 	entries := OrderedCollection new.
@@ -3470,7 +3472,7 @@ ToolSessionTest >> testACodeChangeAndItsFilesAreTwoEntriesOfTheSeam [
 	connection queue: (self saveRequest: 3 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolJournalPaired ^ 2' category: 'checks' epoch: nil).
 	plain step ]
 		ensure: [
-			ChangeJournal uninstall.
+			ChangeJournal install: recorder.
 			self removeSelector: #toolJournalPaired from: ToolSessionEditFixture ].
 	entries := OrderedCollection new.
 	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
@@ -3499,7 +3501,7 @@ ToolSessionTest >> testRunsTestsAndPassesTheJournalsSeam [
 	  replies := connection sentObjects ]
 		ensure: [
 			(Smalltalk at: #TestRunnerFixture) disarm.
-			ChangeJournal uninstall ].
+			ChangeJournal install: recorder ].
 	entries := OrderedCollection new.
 	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
 	result := (replies at: 1) at: 'result'.
