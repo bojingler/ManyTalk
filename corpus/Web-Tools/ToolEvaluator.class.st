@@ -26,9 +26,11 @@ ToolEvaluator >> evaluationCell: aControlReferenceOrNil [
 
 { #category : #answering }
 ToolEvaluator >> answer: aRequestText [
-	"One forwarded request, handled in this turn: the reply as JSON text, exactly one per request."
+	"One forwarded request, handled in this turn: the reply as JSON text, exactly one per request. Since slice WS-MC1a an MCP workspace's evaluator records its turn's pid in the control cell's third cell for every request, an inspection's too (recordingTurn:), so that a request that does not answer — a printOn: that never returns — is cancelled as an evaluation is (ADR-035 E.4)."
 	replies := OrderedCollection new.
-	self handleText: aRequestText.
+	(control notNil and: [ control size >= 4 ])
+		ifTrue: [ self recordingTurn: [ self handleText: aRequestText ] ]
+		ifFalse: [ self handleText: aRequestText ].
 	^ replies isEmpty
 		ifTrue: [ self errorText: nil tag: 'unavailable' text: 'the evaluator answered nothing' ]
 		ifFalse: [ replies first ]
@@ -55,8 +57,14 @@ ToolEvaluator >> shareActor: anActorReference [
 
 { #category : #operations }
 ToolEvaluator >> evaluate: args id: id [
-	"eval.evaluate as a session evaluates (ToolSession >> evaluate:id:), its turn's pid recorded in the control cell's third cell for the evaluation's extent — whatever ends it, the cell is cleared."
-	(control notNil and: [ control size >= 3 ]) ifFalse: [ ^ super evaluate: args id: id ].
+	"eval.evaluate as a session evaluates (ToolSession >> evaluate:id:), its turn's pid recorded in the control cell's third cell for the evaluation's extent — whatever ends it, the cell is cleared (recordingTurn:)."
+	^ self recordingTurn: [ super evaluate: args id: id ]
+]
+
+{ #category : #operations }
+ToolEvaluator >> recordingTurn: aBlock [
+	"aBlock's value, this turn's pid recorded in the control cell's third cell meanwhile — for an evaluation always, for any other request of an MCP workspace's evaluator (answer:; its cell has a fourth, the handle; slice WS-MC1a) —, the cell cleared whatever ends it. A cell already holding a pid (the request's turn recording it) is left to its holder."
+	(control notNil and: [ control size >= 3 and: [ (control at: 3) isNil ] ]) ifFalse: [ ^ aBlock value ].
 	control at: 3 put: ConnectionTask activeProcessPid.
-	^ [ super evaluate: args id: id ] ensure: [ control at: 3 put: nil ]
+	^ aBlock ensure: [ control at: 3 put: nil ]
 ]

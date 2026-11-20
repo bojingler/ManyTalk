@@ -3448,12 +3448,12 @@ ToolSessionTest >> testEveryEvaluationPassesTheJournalsSeam [
 	self assert: ((entries at: 2) printed includesSubstring: 'zero') description: (entries at: 2) printed.
 	self assert: 0 equals: entries first handles.
 	self assert: (changes anySatisfy: [ :each |
-		each selector == #toolJournalSeam and: [ each origin = 'wtoolsessiontest' and: [ each isManaged not and: [ each method notNil ] ] ] ]) description: changes printString
+		each selector == #toolJournalSeam and: [ each origin = 'wtoolsessiontest' and: [ each isThroughTools not and: [ each method notNil ] ] ] ]) description: changes printString
 ]
 
 { #category : #'tests - mcp workspaces' }
 ToolSessionTest >> testACodeChangeAndItsFilesAreTwoEntriesOfTheSeam [
-	"Under a sources writer (ADR-035 J.3, J.9; the integrator's ruling within D122): a save is PackageManager's #codeChange entry, recorded in its turn with the session's origin and files #follow, and the session's #filesWritten entry of the same epoch naming the files the writer wrote; a removal the same; without a writer the manager's entry says no files follow, and none does."
+	"Under a sources writer (ADR-035 J.3, J.9; the integrator's ruling within D122): a save is PackageManager's #codeChange entry, recorded in its turn with the session's origin, its sequence number and files #follow, and the session's #filesWritten entry of the same sequence number naming the files the writer wrote; a removal the same; without a writer the manager's entry says no files follow, and none does."
 	| files path journal var session var entries var plain |
 	files := RecordingFiles new.
 	path := '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
@@ -3475,8 +3475,9 @@ ToolSessionTest >> testACodeChangeAndItsFilesAreTwoEntriesOfTheSeam [
 	entries := OrderedCollection new.
 	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
 	self assert: #(#codeChange #filesWritten #codeChange #filesWritten #codeChange) equals: (entries collect: [ :each | each kind ]) asArray.
-	self assert: (entries at: 1) epoch equals: (entries at: 2) epoch.
-	self assert: (entries at: 3) epoch equals: (entries at: 4) epoch.
+	self assert: (entries at: 1) sequence equals: (entries at: 2) sequence.
+	self assert: (entries at: 3) sequence equals: (entries at: 4) sequence.
+	self assert: (entries at: 1) sequence < (entries at: 3) sequence.
 	self assert: ((entries copyFrom: 1 to: 4) allSatisfy: [ :each | each workspace = 'wpaired' ]).
 	self assert: (entries at: 1) filesFollow.
 	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (entries at: 2) files.
