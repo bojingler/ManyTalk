@@ -52,6 +52,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import proctree  # noqa: E402
 from quickstart_check import SERVING, WebSocket, redact  # noqa: E402
 
 #: The soak's package and class, defined by the first session.
@@ -130,8 +131,10 @@ class Soak:
     def start(self) -> int:
         argv = [str(self.args.manytalk), "serve", "--image", str(self.args.image),
                 "--port", str(self.args.port), *self.args.serve_args]
-        self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE)
+        # On Windows a `#!` script (the tests' stub) runs under its interpreter, as every tool's
+        # commands do (proctree.args); on POSIX the argv is unchanged.
+        self.proc = subprocess.Popen(proctree.args(argv), stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.say(f"serve_soak: started the server, pid {self.proc.pid}")
         first = self.proc.stdout.readline().decode(errors="replace")
         match = SERVING.match(first)
