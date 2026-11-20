@@ -1,0 +1,692 @@
+"The MCP endpoint over a recording channel, in both eras (ADR-035 C.2, C.4, D.5, E, J.9; slice WS-MC1a): each test builds an McpEndpoint over an McpRecordingTransport, hands it JSON-RPC texts as a carrier would (receive:, receive:exchange:session:) and serves it slice by slice (serveSlice) until the replies it waits for are sent, the workspaces' front processes and evaluators running meanwhile; tearDown stops the endpoint, closing every workspace.
+
+Covered: server/discover — every revision served, the capabilities, the identity in _meta, the instructions within their bound, the caching hints —; an unsupported version (-32022 with the supported ones), a modern request without client capabilities and one with neither era's marks (-32602), an unknown method (-32601), malformed messages; the legacy era — initialize negotiating a revision, notifications/initialized answered with nothing, its results without the modern fields, a resource not found as -32002 —; the tool table — deterministic, every name valid, every tool stating its four hints —, unknown tools and arguments that do not fit; the read-only profile listing and answering only what reads; workspaces — opened and closed by handle, a missing, unknown or closed handle a tool error naming the fix, evaluate, inspect and release, evaluate's arguments and the print string's cut, two workspaces evaluating side by side, their rows in the Processes view with the role mcp, the bound with the least recently used idle workspace closed and the refusal naming them, the idle close —; cancellation — the client's cancel ending a held evaluation with nothing sent for it, two legacy sessions' equal ids kept apart, a timeout answered as a tool error naming the limit, with progress meanwhile —; the code tools without a workspace, a save of an existing method needing its epoch, the changes made elsewhere reported to a workspace and its own not; the transcript's buffer and evaluate's pieces; the changes made by evaluation listed as not written and taken off the list by a save through the tools; the resources; the calls in flight and the quiet points; and the change journal's one seam — every change record the notifier publishes and every apply through the tools reaching the recorder, the code change's entry paired with its files entry, an evaluation's entry carrying its workspace, the stub reader treating a code change without its files entry as unattributed, and the code-modification primitives and applyIn: sent from the sanctioned methods alone. Each test that changes code works on McpEndpointFixture under selectors of its own and removes them again."
+Class {
+	#name : #McpEndpointTest,
+	#superclass : #TestCase,
+	#instVars : [ 'transport', 'endpoint', 'lastId' ],
+	#category : 'Mcp-Server'
+}
+
+{ #category : #running }
+McpEndpointTest >> setUp [
+	transport := McpRecordingTransport new.
+	endpoint := McpEndpoint on: transport.
+	endpoint start.
+	lastId := 0
+]
+
+{ #category : #running }
+McpEndpointTest >> tearDown [
+	endpoint stop.
+	ChangeJournal uninstall
+]
+
+{ #category : #support }
+McpEndpointTest >> meta [
+	"The per-request _meta of a modern request (2026-07-28)."
+	^ Dictionary new
+		at: 'io.modelcontextprotocol/protocolVersion' put: '2026-07-28';
+		at: 'io.modelcontextprotocol/clientCapabilities' put: Dictionary new;
+		at: 'io.modelcontextprotocol/clientInfo' put: (Dictionary new at: 'name' put: 'McpEndpointTest'; at: 'version' put: '1'; yourself);
+		yourself
+]
+
+{ #category : #support }
+McpEndpointTest >> nextId [
+	lastId := lastId + 1.
+	^ lastId
+]
+
+{ #category : #support }
+McpEndpointTest >> send: aDictionary [
+	"Hand the endpoint one message of the stdio stream."
+	endpoint receive: (Json render: aDictionary)
+]
+
+{ #category : #support }
+McpEndpointTest >> request: aMethod params: someParams id: anId [
+	"A modern request: someParams with the per-request _meta (its progressToken kept)."
+	| params meta |
+	params := Dictionary new.
+	someParams keysAndValuesDo: [ :key :value | params at: key put: value ].
+	meta := Dictionary new.
+	(someParams at: '_meta' ifAbsent: [ Dictionary new ]) keysAndValuesDo: [ :key :value | meta at: key put: value ].
+	self meta keysAndValuesDo: [ :key :value | meta at: key put: value ].
+	params at: '_meta' put: meta.
+	self send: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: anId; at: 'method' put: aMethod; at: 'params' put: params; yourself)
+]
+
+{ #category : #support }
+McpEndpointTest >> legacy: aMethod params: someParams id: anId session: aKeyOrNil [
+	"A legacy request (no _meta version) in the legacy session aKeyOrNil (nil: the stdio stream's)."
+	endpoint
+		receive: (Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: anId; at: 'method' put: aMethod; at: 'params' put: someParams; yourself))
+		exchange: nil
+		session: aKeyOrNil
+]
+
+{ #category : #support }
+McpEndpointTest >> respond: aMethod params: someParams [
+	"A modern request answered at once; its response."
+	| id |
+	id := self nextId.
+	self request: aMethod params: someParams id: id.
+	^ self awaitResponse: id
+]
+
+{ #category : #support }
+McpEndpointTest >> call: aTool arguments: someArguments [
+	"A modern tools/call, served until it is answered; its result."
+	| id |
+	id := self nextId.
+	self callAsync: aTool arguments: someArguments id: id.
+	^ (self awaitResponse: id) at: 'result'
+]
+
+{ #category : #support }
+McpEndpointTest >> callAsync: aTool arguments: someArguments id: anId [
+	"A modern tools/call, not waited for."
+	self request: 'tools/call' params: (Dictionary new at: 'name' put: aTool; at: 'arguments' put: someArguments; yourself) id: anId
+]
+
+{ #category : #support }
+McpEndpointTest >> awaitResponse: anId [
+	"Serve the endpoint until the response to anId is sent; that response."
+	self serveUntil: [ (transport responseTo: anId) notNil ].
+	^ transport responseTo: anId
+]
+
+{ #category : #support }
+McpEndpointTest >> serveUntil: aBlock [
+	"Serve the endpoint slice by slice until aBlock answers true, parking a millisecond after a slice with nothing to do, so that the workspaces' processes make progress meanwhile without this process spending its steps."
+	1 to: 20000 do: [ :i |
+		aBlock value ifTrue: [ ^ self ].
+		endpoint serveSlice ifFalse: [ SystemClock sleepMillis: 1 ] ].
+	self fail: 'the awaited condition never held: ', self state
+]
+
+{ #category : #support }
+McpEndpointTest >> state [
+	"The endpoint's state, for a failure's text."
+	| out |
+	out := StringBuilder new.
+	out nextPutAll: endpoint callsInFlight printString; nextPutAll: ' calls in flight;'.
+	endpoint workspaces do: [ :each |
+		out nextPutAll: ' '; nextPutAll: each name; nextPutAll: ' current '; nextPutAll: each current printString;
+			nextPutAll: ' queued '; nextPutAll: each queue size printString;
+			nextPutAll: ' pid '; nextPutAll: each evaluationPid printString;
+			nextPutAll: ' ended '; nextPutAll: each hasEnded printString; nextPutAll: ';' ].
+	out nextPutAll: ' sent '; nextPutAll: transport sent size printString.
+	^ out contents
+]
+
+{ #category : #support }
+McpEndpointTest >> serveSleepingUntil: aBlock [
+	"As serveUntil:, for a condition the monotonic clock decides (a deadline, progress): up to ten seconds of it — the reference executor's sleeps are virtual, the clock real —, parking a millisecond between slices."
+	| deadline |
+	deadline := SystemClock monotonicMillis + 10000.
+	[ SystemClock monotonicMillis < deadline ] whileTrue: [
+		aBlock value ifTrue: [ ^ self ].
+		endpoint serveSlice.
+		SystemClock sleepMillis: 1 ].
+	self fail: 'the awaited condition never held'
+]
+
+{ #category : #support }
+McpEndpointTest >> structured: aResult [
+	^ aResult at: 'structuredContent'
+]
+
+{ #category : #support }
+McpEndpointTest >> text: aResult [
+	^ ((aResult at: 'content') at: 1) at: 'text'
+]
+
+{ #category : #support }
+McpEndpointTest >> open: aName [
+	"Open a workspace named aName; its handle."
+	^ (self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: aName; yourself))) at: 'workspace'
+]
+
+{ #category : #support }
+McpEndpointTest >> evaluate: aSource in: aHandle [
+	"evaluate's result in the workspace aHandle."
+	^ self call: 'evaluate' arguments: (Dictionary new at: 'workspace' put: aHandle; at: 'source' put: aSource; yourself)
+]
+
+{ #category : #support }
+McpEndpointTest >> holding: heldName until: releasedName [
+	"A ScheduleScript that holds every process arriving at the checkpoint heldName until some process has arrived at releasedName: an evaluation held in its evaluator's turn until the test releases it — or never."
+	| script |
+	script := ScheduleScript named: heldName.
+	script checkpoint: heldName.
+	script checkpoint: releasedName.
+	script order: releasedName before: heldName.
+	^ script
+]
+
+{ #category : #support }
+McpEndpointTest >> holding: firstName and: secondName until: releasedName [
+	"A ScheduleScript holding the first process arriving at firstName and the first arriving at secondName until some process has arrived at releasedName: two evaluations held at once (a checkpoint holds its first arrival)."
+	| script |
+	script := ScheduleScript named: firstName.
+	script checkpoint: firstName.
+	script checkpoint: secondName.
+	script checkpoint: releasedName.
+	script order: releasedName before: firstName.
+	script order: releasedName before: secondName.
+	^ script
+]
+
+{ #category : #support }
+McpEndpointTest >> removeFixtureSelector: aSymbol [
+	"Remove a method a test added to McpEndpointFixture, by the direct path, if it is there."
+	(McpEndpointFixture includesSelector: aSymbol) ifTrue: [ McpEndpointFixture removeSelector: aSymbol ]
+]
+
+{ #category : #'tests - protocol' }
+McpEndpointTest >> testDiscoveryAnswersEveryRevisionTheIdentityAndTheInstructions [
+	"server/discover (2026-07-28): every revision served, tools and resources, the server's identity in _meta, the instructions within E.9's bound, and the caching hints of a cacheable result."
+	| result |
+	result := (self respond: 'server/discover' params: Dictionary new) at: 'result'.
+	self assert: 'complete' equals: (result at: 'resultType').
+	self assert: #('2026-07-28' '2025-11-25' '2025-06-18') equals: (result at: 'supportedVersions').
+	self assert: #('resources' 'tools') equals: (result at: 'capabilities') keys asArray sorted.
+	self assert: 'manytalk' equals: (((result at: '_meta') at: 'io.modelcontextprotocol/serverInfo') at: 'name').
+	self assert: StagedConformance current version equals: (((result at: '_meta') at: 'io.modelcontextprotocol/serverInfo') at: 'version').
+	self assert: (result at: 'instructions') size <= McpEndpoint instructionsLimit.
+	self assert: ((result at: 'instructions') includesSubstring: 'open_workspace').
+	self assert: 'private' equals: (result at: 'cacheScope').
+	self assert: McpEndpoint listTtlMillis equals: (result at: 'ttlMs')
+]
+
+{ #category : #'tests - protocol' }
+McpEndpointTest >> testAnUnsupportedVersionAndMissingMetadataAreRefused [
+	"A modern request naming a revision not served is UnsupportedProtocolVersionError (-32022) with the supported ones and the requested; one without client capabilities, and one without either era's marks, is -32602; an unknown method -32601; text that is not JSON -32700, a batch -32600."
+	| unsupported missing none unknown |
+	self send: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: 1; at: 'method' put: 'tools/list'; at: 'params' put: (Dictionary new at: '_meta' put: (Dictionary new at: 'io.modelcontextprotocol/protocolVersion' put: '1900-01-01'; at: 'io.modelcontextprotocol/clientCapabilities' put: Dictionary new; yourself); yourself); yourself).
+	self send: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: 2; at: 'method' put: 'tools/list'; at: 'params' put: (Dictionary new at: '_meta' put: (Dictionary new at: 'io.modelcontextprotocol/protocolVersion' put: '2026-07-28'; yourself); yourself); yourself).
+	self send: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: 3; at: 'method' put: 'tools/list'; at: 'params' put: Dictionary new; yourself).
+	self request: 'prompts/list' params: Dictionary new id: 4.
+	endpoint receive: 'not json'.
+	endpoint receive: '[1, 2]'.
+	unsupported := (transport responseTo: 1) at: 'error'.
+	missing := (transport responseTo: 2) at: 'error'.
+	none := (transport responseTo: 3) at: 'error'.
+	unknown := (transport responseTo: 4) at: 'error'.
+	self assert: -32022 equals: (unsupported at: 'code').
+	self assert: McpEndpoint supportedVersions equals: ((unsupported at: 'data') at: 'supported').
+	self assert: '1900-01-01' equals: ((unsupported at: 'data') at: 'requested').
+	self assert: -32602 equals: (missing at: 'code').
+	self assert: -32602 equals: (none at: 'code').
+	self assert: ((none at: 'message') includesSubstring: 'initialize').
+	self assert: -32601 equals: (unknown at: 'code').
+	self assert: #(-32700 -32600) equals: ((transport sentObjects copyFrom: transport sent size - 1 to: transport sent size) collect: [ :each | (each at: 'error') at: 'code' ]) asArray
+]
+
+{ #category : #'tests - protocol' }
+McpEndpointTest >> testTheLegacyEraNegotiatesARevisionAndAnswersInItsShape [
+	"initialize (legacy): the requested revision when served, else 2025-11-25; notifications/initialized answered with nothing; the session's tools/list and tools/call without resultType or caching hints; ping answered before and after; a resource not found is -32002 under the legacy revision."
+	| first second third list call missing |
+	self legacy: 'ping' params: Dictionary new id: 100 session: nil.
+	self legacy: 'initialize' params: (Dictionary new at: 'protocolVersion' put: '2025-06-18'; at: 'capabilities' put: Dictionary new; at: 'clientInfo' put: (Dictionary new at: 'name' put: 'legacy'; yourself); yourself) id: 1 session: 'a'.
+	self legacy: 'initialize' params: (Dictionary new at: 'protocolVersion' put: '2025-11-25'; at: 'capabilities' put: Dictionary new; yourself) id: 1 session: 'b'.
+	self legacy: 'initialize' params: (Dictionary new at: 'protocolVersion' put: '2024-01-01'; at: 'capabilities' put: Dictionary new; yourself) id: 1 session: 'c'.
+	first := (transport sentObjects at: 2) at: 'result'.
+	second := (transport sentObjects at: 3) at: 'result'.
+	third := (transport sentObjects at: 4) at: 'result'.
+	endpoint receive: '{"jsonrpc":"2.0","method":"notifications/initialized"}' exchange: nil session: 'a'.
+	self assert: 4 equals: transport sent size.
+	self legacy: 'tools/list' params: Dictionary new id: 2 session: 'a'.
+	list := (transport responseTo: 2) at: 'result'.
+	self legacy: 'tools/call' params: (Dictionary new at: 'name' put: 'list_packages'; at: 'arguments' put: Dictionary new; yourself) id: 3 session: 'a'.
+	self serveUntil: [ (transport responseTo: 3) notNil ].
+	call := (transport responseTo: 3) at: 'result'.
+	self legacy: 'resources/read' params: (Dictionary new at: 'uri' put: 'manytalk://class/NoSuchClassAnywhere'; yourself) id: 4 session: 'a'.
+	missing := (transport responseTo: 4) at: 'error'.
+	self assert: (((transport responseTo: 100) at: 'result') isKindOf: Dictionary).
+	self assert: #('2025-06-18' '2025-11-25' '2025-11-25') equals: { first at: 'protocolVersion'. second at: 'protocolVersion'. third at: 'protocolVersion' }.
+	self assert: 'manytalk' equals: ((first at: 'serverInfo') at: 'name').
+	self assert: ((first at: 'instructions') includesSubstring: 'workspace').
+	self deny: (list includesKey: 'resultType').
+	self deny: (list includesKey: 'ttlMs').
+	self assert: (McpTools rows size) equals: (list at: 'tools') size.
+	self deny: (call includesKey: 'resultType').
+	self assert: false equals: (call at: 'isError').
+	self assert: -32002 equals: (missing at: 'code')
+]
+
+{ #category : #'tests - protocol' }
+McpEndpointTest >> testTheToolTableIsDeterministicAnnotatedAndChecked [
+	"tools/list (E.2, E.10, D.6): the table's tools in its order, every name of MCP's characters, every tool stating its four hints with openWorldHint false, every input schema an object; export_tonel's result size key; an unknown tool is -32602, arguments that do not fit are a tool execution error."
+	| tools again unknown wrong extra |
+	tools := ((self respond: 'tools/list' params: Dictionary new) at: 'result') at: 'tools'.
+	again := ((self respond: 'tools/list' params: Dictionary new) at: 'result') at: 'tools'.
+	self assert: (McpTools rows collect: [ :each | each at: 1 ]) asArray equals: (tools collect: [ :each | each at: 'name' ]) asArray.
+	self assert: (Json render: tools) equals: (Json render: again).
+	tools do: [ :each | | annotations |
+		self assert: (McpTools isValidName: (each at: 'name')).
+		annotations := each at: 'annotations'.
+		#('readOnlyHint' 'destructiveHint' 'idempotentHint' 'openWorldHint') do: [ :hint | self assert: (annotations includesKey: hint) ].
+		self assert: false equals: (annotations at: 'openWorldHint').
+		self assert: 'object' equals: ((each at: 'inputSchema') at: 'type') ].
+	self assert: 200000 equals: (((tools detect: [ :each | (each at: 'name') = 'export_tonel' ]) at: '_meta') at: 'anthropic/maxResultSizeChars').
+	unknown := self respond: 'tools/call' params: (Dictionary new at: 'name' put: 'no_such_tool'; at: 'arguments' put: Dictionary new; yourself).
+	self assert: -32602 equals: ((unknown at: 'error') at: 'code').
+	wrong := self call: 'find_class' arguments: (Dictionary new at: 'pattern' put: 3; yourself).
+	extra := self call: 'find_class' arguments: (Dictionary new at: 'pattern' put: 'OC'; at: 'colour' put: 'red'; yourself).
+	self assert: true equals: (wrong at: 'isError').
+	self assert: 'badRequest' equals: (((self structured: wrong) at: 'error') at: 'tag').
+	self assert: true equals: (extra at: 'isError')
+]
+
+{ #category : #'tests - protocol' }
+McpEndpointTest >> testTheReadOnlyProfileListsAndAnswersOnlyWhatReads [
+	"--mcp-tools read (D.5): browsing, the transcript, image_info and the diagnostics listed and answered; open_workspace, evaluate and every code change absent — a call of one is an unknown tool."
+	| names refused browse |
+	endpoint profile: #read.
+	names := ((((self respond: 'tools/list' params: Dictionary new) at: 'result') at: 'tools') collect: [ :each | each at: 'name' ]) asArray.
+	#('image_info' 'transcript' 'list_packages' 'find_class' 'method_source' 'diagnostics') do: [ :each | self assert: (names includes: each) ].
+	#('open_workspace' 'close_workspace' 'evaluate' 'inspect' 'release' 'save_method' 'define_class' 'remove_package' 'cancel_evaluation' 'collect_garbage') do: [ :each | self deny: (names includes: each) ].
+	refused := #('open_workspace' 'evaluate' 'save_method') collect: [ :each |
+		((self respond: 'tools/call' params: (Dictionary new at: 'name' put: each; at: 'arguments' put: Dictionary new; yourself)) at: 'error') at: 'code' ].
+	self assert: #(-32602 -32602 -32602) equals: refused asArray.
+	browse := self call: 'find_class' arguments: (Dictionary new at: 'pattern' put: 'OrderedCollection'; yourself).
+	self assert: false equals: (browse at: 'isError')
+]
+
+{ #category : #'tests - workspaces' }
+McpEndpointTest >> testAWorkspaceEvaluatesInspectsAndReleases [
+	"open_workspace answers a handle (w and 16 hex digits), the name and the session's number; evaluate answers the print string, the class and a handle for a value with state; inspect reads the object, its fields, a page of its elements and its owner as a diagnostic; release releases it, after which inspect is a tool error; image_info lists the workspace."
+	| handle evaluated object inspected released again info |
+	handle := self open: 'probe'.
+	self assert: 17 equals: handle size.
+	self assert: $w equals: handle first.
+	evaluated := self evaluate: 'OrderedCollection new add: 3; add: 4; yourself' in: handle.
+	self assert: false equals: (evaluated at: 'isError').
+	self assert: 'OrderedCollection' equals: ((self structured: evaluated) at: 'className').
+	self assert: ((self text: evaluated) includesSubstring: '(3 4)').
+	object := (self structured: evaluated) at: 'object'.
+	inspected := self call: 'inspect' arguments: (Dictionary new at: 'workspace' put: handle; at: 'handle' put: object; yourself).
+	self assert: false equals: (inspected at: 'isError').
+	self assert: 'OrderedCollection' equals: (((self structured: inspected) at: 'object') at: 'className').
+	self assert: (((self structured: inspected) at: 'owner') includesKey: 'diagnostic').
+	released := self call: 'release' arguments: (Dictionary new at: 'workspace' put: handle; at: 'handles' put: { object. 999999 }; yourself).
+	self assert: { object } equals: ((self structured: released) at: 'released').
+	self assert: #(999999) equals: ((self structured: released) at: 'notFound').
+	again := self call: 'inspect' arguments: (Dictionary new at: 'workspace' put: handle; at: 'handle' put: object; yourself).
+	self assert: true equals: (again at: 'isError').
+	self assert: 'notFound' equals: (((self structured: again) at: 'error') at: 'tag').
+	info := self structured: (self call: 'image_info' arguments: Dictionary new).
+	self assert: { handle } equals: ((info at: 'workspaces') collect: [ :each | each at: 'workspace' ]) asArray.
+	self assert: 'probe' equals: (((info at: 'workspaces') at: 1) at: 'name').
+	self assert: 1 equals: (info at: 'toolset')
+]
+
+{ #category : #'tests - workspaces' }
+McpEndpointTest >> testEvaluateValuesABlockWithHandlesAndCutsThePrintString [
+	"evaluate's arguments (E.2): handles whose objects are the arguments of the block the source is; a source that is no block of that many arguments fails; the print string is cut at 10 000 characters with a mark (E.6), its whole size in printStringSize."
+	| handle object sized wrong long |
+	handle := self open: 'arguments'.
+	object := (self structured: (self evaluate: 'Array new: 5' in: handle)) at: 'object'.
+	sized := self call: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: '[ :each | each size * 10 ]'; at: 'arguments' put: { object }; yourself).
+	self assert: '50' equals: ((self structured: sized) at: 'printString').
+	wrong := self call: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: '3 + 4'; at: 'arguments' put: { object }; yourself).
+	self assert: true equals: (wrong at: 'isError').
+	self assert: 'evaluationFailed' equals: (((self structured: wrong) at: 'error') at: 'tag').
+	long := self structured: (self evaluate: '(1 to: 2500) asArray' in: handle).
+	self assert: (long at: 'printStringSize') > 11000.
+	self assert: ((long at: 'printString') includesSubstring: 'more characters cut').
+	self assert: (long at: 'printString') size < 10100
+]
+
+{ #category : #'tests - workspaces' }
+McpEndpointTest >> testAMissingUnknownOrClosedHandleNamesTheFix [
+	"A tool that runs in a workspace without one, with an unknown handle or a closed one is a tool error naming the fix: open a workspace (C.4); closing again is idempotent."
+	| missing unknown handle closed again |
+	missing := self call: 'evaluate' arguments: (Dictionary new at: 'source' put: '3'; yourself).
+	unknown := self evaluate: '3' in: 'w0000000000000000'.
+	handle := self open: 'short'.
+	self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: handle; yourself).
+	closed := self evaluate: '3' in: handle.
+	again := self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: handle; yourself).
+	self assert: true equals: (missing at: 'isError').
+	self assert: ((self text: missing) includesSubstring: 'open a workspace').
+	self assert: 'notFound' equals: (((self structured: unknown) at: 'error') at: 'tag').
+	self assert: ((self text: unknown) includesSubstring: 'open a workspace').
+	self assert: 'closed' equals: (((self structured: closed) at: 'error') at: 'tag').
+	self assert: ((self text: closed) includesSubstring: 'open a workspace').
+	self assert: false equals: (again at: 'isError').
+	self assert: endpoint workspaces isEmpty
+]
+
+{ #category : #'tests - workspaces' }
+McpEndpointTest >> testTwoWorkspacesEvaluateSideBySide [
+	"Workspaces by handle (D119 question 10): while one workspace's evaluation is held at a checkpoint, another workspace evaluates and answers, and browsing answers; the Processes view lists each workspace's session row with the role mcp and its name, and the held evaluation's turn under its evaluator; once released, the first answers."
+	| first second var rows names var evaluations |
+	first := self open: 'left'.
+	second := self open: 'right'.
+	self runSchedule: (self holding: #mcpSideBySideHeld until: #mcpSideBySideReleased) during: [
+		self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: first; at: 'source' put: 'Checkpoint reach: #mcpSideBySideHeld. 6 * 7'; yourself) id: 900.
+		self serveUntil: [ (endpoint workspaceAt: first) evaluationPid notNil ].
+		self assert: '7' equals: ((self structured: (self evaluate: '3 + 4' in: second)) at: 'printString').
+		self assert: false equals: ((self call: 'find_class' arguments: (Dictionary new at: 'pattern' put: 'Fraction'; yourself)) at: 'isError').
+		rows := ((self structured: (self call: 'diagnostics' arguments: (Dictionary new at: 'view' put: 'processes'; yourself))) at: 'records') at: 'processes'.
+		evaluations := ((self structured: (self call: 'diagnostics' arguments: (Dictionary new at: 'view' put: 'evaluations'; yourself))) at: 'records') at: 'evaluations'.
+		self assert: (transport responseTo: 900) isNil.
+		Checkpoint reach: #mcpSideBySideReleased.
+		self awaitResponse: 900 ].
+	names := (rows collect: [ :each | each at: 'name' ]) asArray.
+	self assert: (names includes: (endpoint workspaceAt: first) processName).
+	self assert: (names includes: (endpoint workspaceAt: second) processName).
+	self assert: ((endpoint workspaceAt: first) processName endsWith: ' mcp left').
+	self assert: (evaluations anySatisfy: [ :each | (each at: 'evaluator') = (endpoint workspaceAt: first) evaluatorName ]).
+	self assert: '42' equals: ((self structured: ((transport responseTo: 900) at: 'result')) at: 'printString')
+]
+
+{ #category : #'tests - workspaces' }
+McpEndpointTest >> testTheBoundClosesTheLeastRecentlyUsedIdleWorkspace [
+	"The bound (C.4): with every workspace open, opening one more closes the least recently used idle one; with none idle it is refused, naming them; a workspace idle past the idle time is closed."
+	| a b c var refused |
+	endpoint workspaceLimit: 2.
+	a := self open: 'a'.
+	b := self open: 'b'.
+	self evaluate: '1' in: b.
+	c := self open: 'c'.
+	self assert: { b. c } asArray sorted equals: (endpoint workspaces collect: [ :each | each handle ]) asArray sorted.
+	self runSchedule: (self holding: #mcpBoundHeldB and: #mcpBoundHeldC until: #mcpBoundReleased) during: [
+		self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: b; at: 'source' put: 'Checkpoint reach: #mcpBoundHeldB. 1'; yourself) id: 901.
+		self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: c; at: 'source' put: 'Checkpoint reach: #mcpBoundHeldC. 2'; yourself) id: 902.
+		self serveUntil: [ (endpoint workspaceAt: b) evaluationPid notNil and: [ (endpoint workspaceAt: c) evaluationPid notNil ] ].
+		refused := self call: 'open_workspace' arguments: Dictionary new.
+		Checkpoint reach: #mcpBoundReleased.
+		self awaitResponse: 901.
+		self awaitResponse: 902 ].
+	self assert: true equals: (refused at: 'isError').
+	self assert: ((self text: refused) includesSubstring: b).
+	self assert: 'closed' equals: (((self structured: (self evaluate: '1' in: a)) at: 'error') at: 'tag').
+	endpoint idleMillis: 0.
+	endpoint serveSlice.
+	self assert: endpoint workspaces isEmpty
+]
+
+{ #category : #'tests - cancellation' }
+McpEndpointTest >> testTheClientsCancelEndsTheEvaluationAndNothingIsSent [
+	"notifications/cancelled (stdio; E.4, C.5): the held evaluation is cancelled through the session's own request, nothing is sent for the request, and the workspace goes on: its next evaluation answers."
+	| handle var sent var next |
+	handle := self open: 'cancel'.
+	self runSchedule: (self holding: #mcpCancelHeld until: #mcpCancelReleased) during: [
+		self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'Checkpoint reach: #mcpCancelHeld. 1'; yourself) id: 903.
+		self serveUntil: [ (endpoint workspaceAt: handle) evaluationPid notNil ].
+		self send: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'method' put: 'notifications/cancelled'; at: 'params' put: (Dictionary new at: 'requestId' put: 903; at: 'reason' put: 'the test'; yourself); yourself).
+		self serveUntil: [ endpoint isQuiet ].
+		sent := transport sent size.
+		next := self evaluate: '3 + 4' in: handle.
+		Checkpoint reach: #mcpCancelReleased ].
+	self assert: (transport responseTo: 903) isNil.
+	self assert: '7' equals: ((self structured: next) at: 'printString').
+	self assert: sent + 1 equals: transport sent size
+]
+
+{ #category : #'tests - cancellation' }
+McpEndpointTest >> testLegacySessionsKeepTheirRequestIdsApart [
+	"The legacy session id scopes request ids (C.2): two legacy sessions evaluate under the same id; session a's notifications/cancelled cancels a's call alone, and b's answers."
+	| left right |
+	#('a' 'b') do: [ :each |
+		self legacy: 'initialize' params: (Dictionary new at: 'protocolVersion' put: '2025-11-25'; at: 'capabilities' put: Dictionary new; yourself) id: 0 session: each ].
+	left := self open: 'left'.
+	right := self open: 'right'.
+	self runSchedule: (self holding: #mcpLegacyHeld until: #mcpLegacyReleased) during: [
+		self legacy: 'tools/call' params: (Dictionary new at: 'name' put: 'evaluate'; at: 'arguments' put: (Dictionary new at: 'workspace' put: left; at: 'source' put: 'Checkpoint reach: #mcpLegacyHeld. 1'; yourself); yourself) id: 7 session: 'a'.
+		self legacy: 'tools/call' params: (Dictionary new at: 'name' put: 'evaluate'; at: 'arguments' put: (Dictionary new at: 'workspace' put: right; at: 'source' put: '6 * 7'; yourself); yourself) id: 7 session: 'b'.
+		self serveUntil: [ (endpoint workspaceAt: left) evaluationPid notNil and: [ (transport sentObjects anySatisfy: [ :each | (each at: 'id' ifAbsent: [ nil ]) = 7 ]) ] ].
+		endpoint receive: '{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}' exchange: nil session: 'a'.
+		self serveUntil: [ endpoint isQuiet ].
+		Checkpoint reach: #mcpLegacyReleased ].
+	self assert: 1 equals: (transport sentObjects select: [ :each | (each at: 'id' ifAbsent: [ nil ]) = 7 ]) size.
+	self assert: '42' equals: ((((transport responseTo: 7) at: 'result') at: 'structuredContent') at: 'printString')
+]
+
+{ #category : #'tests - cancellation' }
+McpEndpointTest >> testATimeoutCancelsTheEvaluationAndProgressIsReported [
+	"evaluate's timeoutSeconds (E.4): an evaluation held past its limit is cancelled through the session's own request and answered with a tool error naming the limit; meanwhile a request that carried a progressToken got notifications/progress, increasing; the workspace goes on."
+	| handle reply progress |
+	endpoint millisPerSecond: 20; progressIntervalMillis: 30.
+	handle := self open: 'timeout'.
+	self runSchedule: (self holding: #mcpTimeoutHeld until: #mcpTimeoutReleased) during: [
+		self request: 'tools/call' params: (Dictionary new
+			at: 'name' put: 'evaluate';
+			at: 'arguments' put: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'Checkpoint reach: #mcpTimeoutHeld. 1'; at: 'timeoutSeconds' put: 7; yourself);
+			at: '_meta' put: (Dictionary new at: 'progressToken' put: 'tok'; yourself);
+			yourself) id: 904.
+		self serveSleepingUntil: [ (transport responseTo: 904) notNil ].
+		Checkpoint reach: #mcpTimeoutReleased ].
+	reply := (transport responseTo: 904) at: 'result'.
+	progress := transport notifications: 'notifications/progress'.
+	self assert: true equals: (reply at: 'isError').
+	self assert: 'timeout' equals: (((self structured: reply) at: 'error') at: 'tag').
+	self assert: ((self text: reply) includesSubstring: '7 seconds').
+	self assert: progress notEmpty.
+	self assert: (progress allSatisfy: [ :each | ((each at: 'params') at: 'progressToken') = 'tok' ]).
+	2 to: progress size do: [ :index |
+		self assert: (((progress at: index) at: 'params') at: 'progress') > (((progress at: index - 1) at: 'params') at: 'progress') ].
+	self assert: '7' equals: ((self structured: (self evaluate: '3 + 4' in: handle)) at: 'printString')
+]
+
+{ #category : #'tests - code' }
+McpEndpointTest >> testCodeToolsAnswerAndReportChangesMadeElsewhere [
+	"The code tools need no workspace (C.4): save_method saves; one that names workspace A makes a change A's next reply does not report, while workspace B's next call reports it — kind, class, selector, epoch —; a save of a method that exists without its epoch is refused, with it is applied; remove_method removes."
+	| a b |
+	a := self open: 'writer'.
+	b := self open: 'reader'.
+	self removeFixtureSelector: #mcpProbe.
+	[ | saved report again withEpoch source removed |
+	saved := self call: 'save_method' arguments: (Dictionary new at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'source' put: 'mcpProbe ^ 1'; at: 'workspace' put: a; yourself).
+	self assert: false equals: (saved at: 'isError').
+	self deny: ((self structured: saved) includesKey: 'changesElsewhere').
+	report := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: b; yourself).
+	self assert: (((self structured: report) at: 'changesElsewhere') anySatisfy: [ :each | (each at: 'selector') = 'mcpProbe' and: [ (each at: 'workspace') = a ] ]).
+	self assert: ((self text: report) includesSubstring: 'mcpProbe').
+	again := self call: 'save_method' arguments: (Dictionary new at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'source' put: 'mcpProbe ^ 2'; yourself).
+	self assert: 'epochRequired' equals: (((self structured: again) at: 'error') at: 'tag').
+	source := self structured: (self call: 'method_source' arguments: (Dictionary new at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'selector' put: 'mcpProbe'; yourself)).
+	withEpoch := self call: 'save_method' arguments: (Dictionary new at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'source' put: 'mcpProbe ^ 2'; at: 'epoch' put: (source at: 'epoch'); yourself).
+	self assert: false equals: (withEpoch at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpProbe.
+	removed := self call: 'remove_method' arguments: (Dictionary new at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'selector' put: 'mcpProbe'; yourself).
+	self assert: false equals: (removed at: 'isError').
+	self deny: (McpEndpointFixture includesSelector: #mcpProbe) ]
+		ensure: [ self removeFixtureSelector: #mcpProbe ]
+]
+
+{ #category : #'tests - code' }
+McpEndpointTest >> testAChangeMadeByEvaluationIsReportedAsNotWritten [
+	"F.3 (D119 question 6 (b)): a method an evaluation installs with addSelector:withMethod: is the image's alone — the next reply's notWritten and image_info's changesNotWritten list it, marked by evaluation with its workspace —, and a save through the tools takes it off the list."
+	| handle |
+	handle := self open: 'installer'.
+	self removeFixtureSelector: #mcpInstalled.
+	[ | evaluated info saved after |
+	evaluated := self evaluate: 'McpEndpointFixture addSelector: #mcpInstalled withMethod: (Compiler compile: ''mcpInstalled ^ 5'' in: McpEndpointFixture classified: nil). 0' in: handle.
+	self assert: (((self structured: evaluated) at: 'notWritten') anySatisfy: [ :each | (each at: 'selector') = 'mcpInstalled' and: [ (each at: 'byEvaluation') and: [ (each at: 'workspace') = handle ] ] ]).
+	info := self structured: (self call: 'image_info' arguments: Dictionary new).
+	self assert: ((info at: 'changesNotWritten') anySatisfy: [ :each | (each at: 'selector') = 'mcpInstalled' ]).
+	saved := self call: 'save_method' arguments: (Dictionary new at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'source' put: 'mcpInstalled ^ 6'; at: 'epoch' put: RuntimeDiagnostics codeModificationEpoch; yourself).
+	self assert: false equals: (saved at: 'isError').
+	after := self structured: (self call: 'image_info' arguments: Dictionary new).
+	self deny: ((after at: 'changesNotWritten') anySatisfy: [ :each | (each at: 'selector') = 'mcpInstalled' ]) ]
+		ensure: [ self removeFixtureSelector: #mcpInstalled ]
+]
+
+{ #category : #'tests - transcript' }
+McpEndpointTest >> testTheTranscriptIsBufferedAndEvaluateCarriesItsPieces [
+	"The transcript's buffer (E.5): evaluate's reply carries the pieces written meanwhile, labelled as any process's, and transcript answers the pieces after a cursor with the next cursor; a carrier that takes them is handed each piece."
+	| handle evaluated pieces later |
+	handle := self open: 'transcript'.
+	evaluated := self structured: (self evaluate: 'Transcript show: ''mcp-piece-one''. 1' in: handle).
+	pieces := (evaluated at: 'transcript') at: 'pieces'.
+	self assert: (pieces anySatisfy: [ :each | ((each at: 'text') includesSubstring: 'mcp-piece-one') ]).
+	self assert: (((evaluated at: 'transcript') at: 'note') includesSubstring: 'any process').
+	later := self structured: (self call: 'transcript' arguments: (Dictionary new at: 'since' put: ((evaluated at: 'transcript') at: 'next'); yourself)).
+	self assert: (later at: 'pieces') isEmpty.
+	self assert: (((self structured: (self call: 'transcript' arguments: Dictionary new)) at: 'pieces') anySatisfy: [ :each | (each at: 'text') includesSubstring: 'mcp-piece-one' ]).
+	self assert: (transport echoed anySatisfy: [ :each | each includesSubstring: 'mcp-piece-one' ])
+]
+
+{ #category : #'tests - transcript' }
+McpEndpointTest >> testTheTranscriptBufferKeepsTheLatestPiecesWithinItsLimit [
+	"McpTranscript: numbered pieces within the limit, the oldest dropped and counted after a cursor."
+	| buffer answer |
+	buffer := McpTranscript limit: 10.
+	buffer add: 'abcd'; add: 'efgh'; add: 'ijkl'.
+	answer := buffer since: 0.
+	self assert: 3 equals: buffer cursor.
+	self assert: #(2 3) equals: ((answer at: 'pieces') collect: [ :each | each at: 'number' ]) asArray.
+	self assert: 1 equals: (answer at: 'dropped').
+	self assert: 'efghijkl' equals: (buffer textSince: 0)
+]
+
+{ #category : #'tests - resources' }
+McpEndpointTest >> testTheResources [
+	"The resources (E.7): the image's information and the transcript listed, the class and package templates, a class's Tonel text read; an unknown resource is -32602 under the modern revision, never empty contents."
+	| list templates read missing |
+	list := ((self respond: 'resources/list' params: Dictionary new) at: 'result') at: 'resources'.
+	templates := ((self respond: 'resources/templates/list' params: Dictionary new) at: 'result') at: 'resourceTemplates'.
+	read := (self respond: 'resources/read' params: (Dictionary new at: 'uri' put: 'manytalk://class/McpEndpointFixture'; yourself)) at: 'result'.
+	missing := (self respond: 'resources/read' params: (Dictionary new at: 'uri' put: 'manytalk://nothing'; yourself)) at: 'error'.
+	self assert: #('manytalk://image' 'manytalk://transcript') equals: (list collect: [ :each | each at: 'uri' ]) asArray.
+	self assert: #('manytalk://class/{name}' 'manytalk://package/{name}') equals: (templates collect: [ :each | each at: 'uriTemplate' ]) asArray.
+	self assert: ((((read at: 'contents') at: 1) at: 'text') includesSubstring: 'McpEndpointFixture').
+	self assert: 0 equals: (read at: 'ttlMs').
+	self assert: -32602 equals: (missing at: 'code').
+	self assert: 'manytalk://nothing' equals: ((missing at: 'data') at: 'uri')
+]
+
+{ #category : #'tests - journal' }
+McpEndpointTest >> testCallsInFlightAndQuietPoints [
+	"J.9: the endpoint counts its calls in flight and knows its quiet points — the count falls to none after each call; a held evaluation is in flight until it answers."
+	| handle before |
+	handle := self open: 'quiet'.
+	before := endpoint quietPoints.
+	self assert: endpoint isQuiet.
+	self runSchedule: (self holding: #mcpQuietHeld until: #mcpQuietReleased) during: [
+		self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'Checkpoint reach: #mcpQuietHeld. 1'; yourself) id: 905.
+		self serveUntil: [ (endpoint workspaceAt: handle) evaluationPid notNil ].
+		self assert: 1 equals: endpoint callsInFlight.
+		self deny: endpoint isQuiet.
+		Checkpoint reach: #mcpQuietReleased.
+		self awaitResponse: 905 ].
+	self assert: endpoint isQuiet.
+	self assert: before + 1 equals: endpoint quietPoints.
+	self assert: endpoint lastQuietMillis notNil
+]
+
+{ #category : #'tests - journal' }
+McpEndpointTest >> testEveryChangeGoesThroughTheJournalsOneSeam [
+	"The change journal's one seam (J.9): with a recorder installed, every change record SystemChangeNotifier publishes while the test runs has its entry — a #codeChange of PackageManager's turn for the tools' changes, an #installed entry for those an evaluation made, taking the method from the record —, every evaluation an #evaluation entry with its workspace, the save's #codeChange carries its prior state and workspace and says whether a files entry follows; nothing reaches the image's code without an entry."
+	| journal records handle entries epochs evaluation save |
+	journal := SharedQueue new: 256 producers: #many consumers: #one.
+	records := SharedQueue new: 256.
+	self removeFixtureSelector: #mcpJournal.
+	self removeFixtureSelector: #mcpEvaluated.
+	handle := self open: 'journal'.
+	SystemChangeNotifier flush.
+	SystemChangeNotifier subscribe: records reference.
+	ChangeJournal install: journal reference.
+	[ self call: 'save_method' arguments: (Dictionary new at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'source' put: 'mcpJournal ^ 1'; at: 'workspace' put: handle; yourself).
+	self evaluate: 'McpEndpointFixture addSelector: #mcpEvaluated withMethod: (Compiler compile: ''mcpEvaluated ^ 2'' in: McpEndpointFixture classified: nil). McpEndpointFixture removeSelector: #mcpEvaluated. 3' in: handle.
+	self call: 'remove_method' arguments: (Dictionary new at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'selector' put: 'mcpJournal'; yourself).
+	SystemChangeNotifier flush ]
+		ensure: [
+			ChangeJournal uninstall.
+			SystemChangeNotifier unsubscribe: records reference.
+			self removeFixtureSelector: #mcpJournal.
+			self removeFixtureSelector: #mcpEvaluated ].
+	entries := OrderedCollection new.
+	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
+	epochs := (entries select: [ :each | each kind == #codeChange or: [ each kind == #installed ] ]) collect: [ :each | each epoch ].
+	[ records isEmpty ] whileFalse: [ | record |
+		record := records next.
+		self assert: (epochs includes: record epoch) description: 'no journal entry for ', record printString ].
+	evaluation := entries detect: [ :each | each kind == #evaluation ] ifNone: [ nil ].
+	self assert: evaluation notNil.
+	self assert: handle equals: evaluation workspace.
+	self assert: #succeeded equals: evaluation outcome.
+	self assert: '3' equals: evaluation printed.
+	save := entries detect: [ :each | each kind == #codeChange and: [ each change kind == #methodSave ] ].
+	self assert: handle equals: save workspace.
+	self assert: #absent equals: save prior.
+	self deny: save filesFollow.
+	self assert: (entries anySatisfy: [ :each | each kind == #installed and: [ each change method notNil and: [ each change selector == #mcpEvaluated ] ] ]).
+	self assert: (entries select: [ :each | each kind == #installed ]) size >= 2
+]
+
+{ #category : #'tests - journal' }
+McpEndpointTest >> testACodeChangeAndItsFilesEntryArePairedUnderASourcesWriter [
+	"With a sources writer (here over RecordingFiles) the session's change is one #codeChange announcing a files entry (files #follow) and one #filesWritten entry of the same epoch naming the files written, through the same seam, both recorded before the reply."
+	| journal entries change files writer |
+	writer := SourcesWriter on: '/granted' files: RecordingFiles new.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	journal := SharedQueue new: 64 producers: #many consumers: #one.
+	self removeFixtureSelector: #mcpPaired.
+	ChangeJournal install: journal reference.
+	[ self call: 'save_method' arguments: (Dictionary new at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'source' put: 'mcpPaired ^ 1'; yourself) ]
+		ensure: [
+			ChangeJournal uninstall.
+			self removeFixtureSelector: #mcpPaired ].
+	entries := OrderedCollection new.
+	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
+	change := entries detect: [ :each | each kind == #codeChange ].
+	files := entries detect: [ :each | each kind == #filesWritten ].
+	self assert: change filesFollow.
+	self assert: change epoch equals: files epoch.
+	self assert: (files files anySatisfy: [ :each | each includesSubstring: 'McpEndpointFixture' ]).
+	self assert: (entries indexOf: change) < (entries indexOf: files).
+	self assert: #() equals: ((ChangeJournal attributionIn: entries) at: 'unattributed')
+]
+
+{ #category : #'tests - journal' }
+McpEndpointTest >> testACodeChangeWithoutItsFilesEntryLeavesItsFilesUnattributed [
+	"The crash between the two entries (the integrator's ruling within D122): a #codeChange announcing files whose #filesWritten entry is missing is unattributed — J.4 keeps and lists the files it wrote rather than restoring them —, a complete pair attributes its files, a change that writes none (files #()) needs no files entry, and a files entry no change announced is unmatched."
+	| change paired files quiet stray attribution |
+	change := ChangeJournalEntry change: (MethodRemoval className: #McpEndpointFixture side: #instance selector: #a) prior: #absent epoch: 10 workspace: 'w1' filesFollow: true.
+	paired := ChangeJournalEntry change: (MethodRemoval className: #McpEndpointFixture side: #instance selector: #b) prior: #absent epoch: 11 workspace: nil filesFollow: true.
+	files := ChangeJournalEntry filesWritten: #('App/McpEndpointFixture.class.st') epoch: 11 workspace: nil.
+	quiet := ChangeJournalEntry change: (MethodRemoval className: #McpEndpointFixture side: #instance selector: #c) prior: #absent epoch: 12 workspace: nil filesFollow: false.
+	stray := ChangeJournalEntry filesWritten: #('App/Other.class.st') epoch: 99 workspace: nil.
+	attribution := ChangeJournal attributionIn: { change. paired. files. quiet. stray }.
+	self assert: #(10) equals: (attribution at: 'unattributed').
+	self assert: #('App/McpEndpointFixture.class.st') equals: (attribution at: 'attributed').
+	self assert: #(99) equals: (attribution at: 'unmatched').
+	self deny: quiet filesFollow.
+	self assert: #() equals: quiet files
+]
+
+{ #category : #'tests - journal' }
+McpEndpointTest >> testTheSeamHasNoSecondPath [
+	"One seam (J.9), structurally: the code-modification primitives are sent, outside the test packages, only by the methods that announce their change or that PackageManager's turn runs — Behavior >> addSelector:withMethod: and removeSelector: (System's), and PackageManager's own —, a CodeChange is applied (applyIn:) only by PackageManager >> apply:origin:filesFollow:, and every tool's code change goes through ToolSession >> applyCodeChange:."
+	| var senders |
+	#(#primAddSelector:withMethod: #primRemoveSelector:) do: [ :selector |
+		senders := (PackageManager sendersOf: selector) reject: [ :each | ((Smalltalk at: (each at: 1)) package ifNil: [ '' ]) asString endsWith: 'Tests' ].
+		self assert: (senders allSatisfy: [ :each | (each at: 1) == #Behavior or: [ (each at: 1) == #PackageManager ] ]) description: selector printString, ' sent by ', senders printString ].
+	senders := PackageManager sendersOf: (#(#applyIn:) at: 1).
+	self assert: #(#(#PackageManager #instance #apply:origin:filesFollow:)) equals: (senders collect: [ :each | each asArray ]) asArray.
+	senders := (PackageManager sendersOf: (#(#apply:origin:filesFollow:ifRefused:) at: 1)) collect: [ :each | each asArray ].
+	self assert: (senders includes: #(#ToolSession #instance #applyCodeChange:)).
+	self assert: (senders allSatisfy: [ :each | (each at: 1) == #ToolSession or: [ (each at: 1) == #PackageManager ] ])
+]
+
+{ #category : #'tests - protocol' }
+McpEndpointTest >> testServeTakesTheHostsLinesUntilTheEnd [
+	"serve: (WS-MC1b's loop): the messages a host puts on the queue, one String each, answered in order, and anything else the end of the input — a clean stop."
+	| inbox |
+	inbox := SharedQueue new: 8.
+	inbox nextPut: (Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: 1; at: 'method' put: 'server/discover'; at: 'params' put: (Dictionary new at: '_meta' put: self meta; yourself); yourself)).
+	inbox nextPut: (Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: 2; at: 'method' put: 'ping'; at: 'params' put: (Dictionary new at: '_meta' put: self meta; yourself); yourself)).
+	inbox nextPut: McpWorkspace endMark.
+	endpoint serve: inbox reference.
+	self assert: #(1 2) equals: (transport sentObjects collect: [ :each | each at: 'id' ]) asArray.
+	self assert: (((transport responseTo: 1) at: 'result') includesKey: 'supportedVersions').
+	self deny: endpoint mintLegacySession = endpoint mintLegacySession
+]
