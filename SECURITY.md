@@ -54,7 +54,9 @@ The baseline protections, as implemented in milestones M1 to M9:
   told so. The server never prints, logs or shows an id: `printString` hides it, no diagnostic
   answers it, and the browser checks never read it.
 - **No credentials, tokens or image contents in logs.** The server writes no log; transcript
-  output goes to the subscribed browser sessions only, never to the terminal.
+  output goes to the subscribed browser sessions only, never to the terminal. `manytalk mcp` (below)
+  is the exception by design: its Transcript goes to standard error, which an MCP client may keep in
+  its logs.
 - **Browser hardening.** Every response carries `Content-Security-Policy: default-src 'self';
   connect-src 'self' ws://127.0.0.1:* ws://localhost:*; base-uri 'none'; object-src 'none';
   frame-ancestors 'none'`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and
@@ -121,14 +123,14 @@ The baseline protections, as implemented in milestones M1 to M9:
   no override and no rebinding reaches the image from the files.
 - **The MCP endpoint in the image** (ADR-035 C, D.5, E, J.9; the administrator's decisions D119
   and D122; slice WS-MC1a). The corpus package `Mcp-Server` holds the handler through which an MCP
-  client — Claude Code — works in the image; no command carries it yet (`manytalk mcp`, standard
-  input and output, is slice WS-MC1b's; `/mcp` over HTTP with a token of its own, WS-MC3's), and
-  whoever reaches it controls the image as a browser tab does: evaluation is remote code execution
-  by design. Its **read-only profile** (`--mcp-tools read` once a carrier offers it) lists and
-  answers browsing, the transcript, `image_info` and the diagnostics alone — no workspace, no
-  evaluation, no code change, no collection, no cancel —; over standard input it is a profile, not
-  a boundary (D.5). Its **workspaces** are durable tool sessions opened by handle (`w` and 16 hex
-  digits of operating-system entropy): a handle is a name, not a capability — every client of one
+  client — Claude Code — works in the image; `manytalk mcp` carries it over standard input and
+  output (slice WS-MC1b; `/mcp` over HTTP with a token of its own is WS-MC3's), and whoever reaches
+  it controls the image as a browser tab does: evaluation is remote code execution by design. Its
+  **read-only profile** (`--mcp-tools read` once a carrier offers it) lists and answers browsing,
+  the transcript, `image_info` and the diagnostics alone — no workspace, no evaluation, no code
+  change, no collection, no cancel —; over standard input it is a profile, not a boundary (D.5).
+  Its **workspaces** are durable tool sessions opened by handle (`w` and 16 hex digits of
+  operating-system entropy): a handle is a name, not a capability — every client of one
   endpoint may name every workspace — and each workspace's evaluator holds its inspected objects
   under its own authority, which another workspace cannot read (§28.2); at most eight are open and
   one idle for an hour is closed. Results are data: a print string, a source or transcript text may
@@ -146,6 +148,22 @@ The baseline protections, as implemented in milestones M1 to M9:
   by the code-modification epoch. An evaluation can also uninstall the recorder or bind another
   workspace's origin: the journal is a record for recovery, not a boundary against the endpoint's
   client.
+- **`manytalk mcp`, the stdio host** (ADR-035 C.3, D.2; the administrator's decision D127; slice
+  WS-MC1b). Its channel is the pipes of the process that started it: it needs no credential, binds
+  no port and makes no token unless `--web-port` asks, and its standard output carries the
+  endpoint's messages alone. Everything else goes to standard error — the build's messages, the
+  command's notes and the **Transcript**, whatever an evaluation prints, secrets included —, which
+  an MCP client may keep in its logs. With `--web-port <n> --token-file <file>` the browser tools
+  serve the same image on 127.0.0.1, and the URL with the page's token goes to that file alone:
+  created afresh, readable by its user alone (mode 0600 on POSIX; on Windows the directory's ACL),
+  removed at a clean stop; standard error names the file, never the token. Keep the file outside
+  every project, since an agent reads files under its working directory. `--trace-file <file>`
+  copies every message in and out — sources, print strings and transcript text among them — to a
+  file created the same way; it holds no token, since stdio has none. Under `--project` the command
+  takes the project's lock (`build/mcp.lock`, the operating system's lock on the file, its pid
+  inside) and removes only the temporary files of writes whose process is gone. `SIGINT` and
+  `SIGTERM` are caught by a handler that stores one flag (`signal`, behind `mt-platform`'s
+  `on_termination`; ADR-007's note of 2026-11-20).
 - **An application's code never runs privileged** (ADR-035 B.7, D119 question 5 (a)). `manytalk
   build --project` boots the kernel alone — the privileged boot process initialises and seals the
   kernel's classes and sends no message to an application class, whose methods are not installed

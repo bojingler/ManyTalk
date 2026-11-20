@@ -326,7 +326,8 @@ cancellation rule.
 - *Start.* `manytalk mcp --project <dir> [runtime options]` takes the project's lock
   (`<dir>/build/mcp.lock`, holding its pid: a second `manytalk mcp` for the same project — a second
   Claude Code session in it — is refused at once with a message on standard error naming the holder,
-  and a lock whose holder is gone is taken over), removes the temporary files an interrupted write
+  and a lock whose holder is gone is taken over; as built by WS-MC1b, the operating system's lock on
+  the file, which a holder's death releases, killed or not), removes the temporary files an interrupted write
   left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone, each named on
   standard error), builds the image afresh from both roots into `<dir>/build/` (B.3; the kernel's
   build takes under a second on the release machine, the application's adds its own), loads it,
@@ -334,19 +335,30 @@ cancellation rule.
   standard error: standard output carries MCP messages alone, one per line. Without a `project.st`
   the command serves the kernel image with no write grant and takes no lock, and `image_info` says
   so; it never fails for want of a project.
-- *The channel.* The host reads standard input in its watcher thread — the thread that watches for
-  `stop` under `serve` — and hands each line, between two executor slices, to the endpoint's queue,
-  as it hands the reports of unhandled errors to the `Transcript` service today; the endpoint writes
-  each outgoing message through a write primitive the host grants under `manytalk mcp` alone and
-  puts on standard output. Rust moves lines; parsing, dispatch and every rule are corpus code
-  (ADR-008's "Rust serves bytes only").
+- *The channel* (amended as built by WS-MC1b). The host reads standard input in its watcher thread
+  and queues each line; the endpoint's carrier (`McpStdio`) takes them one at a time between its
+  slices through a read primitive, and writes each outgoing message through a write primitive,
+  which a writer thread of the host puts on standard output — the two host primitives
+  `stdioReadLine` and `stdioWriteLine` (`SystemStdio`), granted under `manytalk mcp` alone. The
+  first draft had the host hand each line, between two executor slices, to the endpoint's queue, as
+  it hands the reports of unhandled errors to the `Transcript` service; the image takes the lines
+  instead, which needs no doit or process per message and keeps their order (the slice's notes).
+  Rust moves lines; parsing, dispatch and every rule are corpus code (ADR-008's "Rust serves bytes
+  only"). The channel is built over any reader and writer, so that the image's body runs unchanged
+  as a supervisor's child over the pipe pair to its parent (J.6, J.9).
 - *Output.* Transcript output goes to the endpoint's buffer (E.5) and to standard error, never to
-  standard output. The token, which stdio does not need, is printed nowhere.
+  standard output — the host's transcript device copies it there. The token, which stdio does not
+  need, is printed nowhere. `--trace-file <file>` (WS-MC1b) copies every line in and out to a file
+  readable by its user alone, for reading a client's behaviour.
 - *Stop.* The end of standard input, and `SIGINT` or `SIGTERM`, are a clean stop: every workspace's
   evaluation cancelled and every workspace closed, the `Transcript` service drained, the lock
   released, exit 0. That matters on macOS, where Claude Code does not close standard input but sends
   `SIGINT`, then `SIGTERM` 100 ms later and `SIGKILL` 400 ms after that; on Windows it closes
-  standard input and ends the process tree 300 ms later. A stop the kill overtakes loses nothing a
+  standard input and ends the process tree 300 ms later. The signals are caught with `signal` from
+  the C library, behind `mt-platform`'s safe wrapper (the administrator's decision D127,
+  2026-11-20; ADR-007's note of that day): its handler only sets a flag, which ends the channel's
+  input; the image then has 350 ms for its stop, after the end of the input 5 s, and a stop it does
+  not finish in time exits 1, the lock released all the same (WS-MC1b). A stop the kill overtakes loses nothing a
   clean stop would keep: the image is never saved (A7), and every file is whole, since `fileWrite`
   writes a temporary file and renames it over the target (ADR-021 D.8). A change that rewrites
   several files — a class's file and its extension files — writes all its temporaries first and
@@ -355,9 +367,10 @@ cancellation rule.
 - *A crash* is a stop without the drain: Claude Code marks the server failed, and **Reconnect** in
   `/mcp` starts a fresh image from the files. What lived only in the image — objects, handles,
   changes made by evaluation and not written (F.3) — is gone; every written change is in the files.
-- *The browser on the same image* (optional): `--web-port <n> --token-file <file>` also starts the
-  listener, so the developer can open the tools on the agent's image; the URL with its token goes
-  to the file alone (D.3), and standard error names the file.
+- *The browser on the same image* (optional): `--web-port <n> --token-file <file>` (the two go
+  together) also starts the listener, so the developer can open the tools on the agent's image; the
+  URL with its token goes to the file alone (D.3), and standard error names the file. A tab's
+  **Cancel…** of a workspace's evaluation reaches the endpoint through the listener (C.4; WS-MC1b).
 - *Windows.* The same: `manytalk.exe` is a native executable and needs no `cmd /c`; standard input
   is a pipe the host's thread reads; the 300 ms stop above.
 
@@ -1862,3 +1875,146 @@ none, and with a grace period of 0 it retires once its channel has ended and no 
   threat model, since evaluation is remote code execution by design; `SECURITY.md` says so.
 - `ScheduleScript`'s checkpoint holds its first arrival alone: two evaluations held at once need
   two checkpoints (`holding:and:until:`).
+
+## Implementation notes of slice WS-MC1b (2026-11-20)
+
+ADR-035 I's third slice: `manytalk mcp`, the stdio host of the endpoint WS-MC1a put in the corpus
+(C.1, C.3, D.2, J.9; the administrator's decisions D119, D122 and D127). C.3 is amended above as
+built.
+
+**What was built.**
+
+- **The command** (`crates/manytalk/src/mcp.rs`, `docs/cli.md`): `manytalk mcp [--project <dir>
+  [--kernel <dir>] | --image <image>] [--web-port <n> --token-file <file>] [--trace-file <file>]
+  [runtime options]`, and `manytalk mcp --list-tools`. Standard output carries the endpoint's
+  messages alone, one per line; the build's messages, the Transcript and the command's own notes go
+  to standard error.
+- **The front and the body** (J.9). The front holds what outlives an image: the project's lock, the
+  removal of the leftover temporaries, the termination signals and the line channel. The body
+  (`mcp::body`) builds the image afresh, loads it, grants the sources root and the channel, and
+  serves until the channel's input ends, then stops; it knows nothing of the lock, the signals or
+  the process that started it, so that WS-RJ2 runs it unchanged as a child whose channel is the
+  pipe pair to its parent (its standard input and output again). Its host loop updates
+  `HostProgress` at every slice's end — the phase (starting, building, loading, serving, stopping,
+  stopped), the slices that ended and when the last did, the heap's collections — for J.6's
+  watchdog, which reads it from another thread; whether a collection is *in progress* needs a flag
+  of `mt-heap`'s that WS-RJ2 adds, since only the host loop's thread holds the heap.
+- **The channel** (`crates/manytalk/src/channel.rs`; C.3 as amended): a reader thread queues the
+  lines, each without its line end, blank lines skipped, a line over 1 MiB (the HTTP body's bound,
+  D.3) dropped and answered as a parse error; a writer thread writes each message with a line feed
+  and flushes, so that a slow reader never holds up the interpreter, and a message holding a line
+  end is refused. The input ends at the end of standard input, at once on a signal (the queued
+  lines dropped: the client has gone), or when the output's reader went away. The image reaches the
+  channel through two host primitives, `stdioReadLine` and `stdioWriteLine` (`SystemStdio` in
+  `Web-Server`, beside the other host primitives' wrappers; `corpus/Web-Server/PRIMITIVES.md`; rows
+  of the interpreter's table), which every other command refuses.
+- **The image's side** (`McpStdio`): the host evaluates `McpStdio sourcesDir:applicationPackages:
+  webPort:host:` in a fresh process — the sources writer over the grant, with `--web-port` the
+  listener sharing it — and re-arms that same process with the carrier's `serve`, so that the
+  endpoint and its workspaces are that process's (the endpoint is process-owned). `serve` runs
+  `McpEndpoint >> serveInbox:` — the loop of `serve:`, over any inbox that answers `isEmpty` and
+  `next`, here the carrier itself — and stops the listener after the endpoint's stop. The host's
+  words for `image_info` (release, formats, transport, project, sources root, and a `note` when
+  `--project` named a directory without `project.st`) are a literal of the setup.
+- **The lock** (C.3): `File::try_lock` on `<dir>/build/mcp.lock` — `flock` on POSIX, `LockFileEx`
+  on Windows —, held for the process's life, the file holding the pid. A second start is refused,
+  exit 1, naming the holder; a lock whose holder is gone is free, since the system released it with
+  the process, and taken over, the gone pid named. A clean stop clears the pid and unlocks; the file
+  stays, since removing it while another start opens it could leave two holders of two files.
+- **The leftover temporaries**: `.<name>.writing-<pid>-<n>` in the sources root and its package
+  directories, removed when the writer is gone and each named on standard error; a live writer's
+  (another command's write in progress) stays, and so does one whose writer cannot be told. The
+  liveness is read without a foreign call: `/proc/<pid>` on Linux, `ps -p` on macOS, `tasklist` on
+  Windows (WS-MC4 verifies that arm).
+- **The stop** (C.3, D127): the end of standard input, `SIGINT` and `SIGTERM`, the signals caught by
+  `mt_platform::on_termination` (`signal`, its handler one atomic store; ADR-007's note of
+  2026-11-20). The host loop reads the channel's end every 20 ms slice; the endpoint closes every
+  workspace, its evaluation cancelled, and withdraws its subscriptions; the carrier stops the
+  listener; the host drains the `Transcript` service, lets the writer finish, removes the token
+  file, clears the lock and exits 0 — within 350 ms of a signal, 5 s of the end of input, else exit
+  1. Measured by `tests/mcp.rs` on the release machine with the debug binary, an evaluation running:
+  133 ms after `SIGINT`, 119 ms after `SIGTERM` (indicative, not a measurement).
+- **`--list-tools`** (H.5): the tool table of a fresh image, `tools/list`'s definitions under the
+  profile `all`, one JSON object a line in the table's order (`McpStdio class >> toolListing`), for
+  WS-CC1's `tools/plugin_check.py`.
+- **`--web-port` and `--token-file`** (C.3, D.3): the listener on 127.0.0.1 on the agent's image,
+  sharing the sources writer; the URL with the page's token written to the file alone, created
+  afresh with mode 0600 on POSIX, removed at a clean stop; standard error names the file. The two
+  options go together, since standard output cannot carry the URL. The MCP token and
+  `--mcp-token-file` stay WS-MC3's.
+- **`--trace-file`**: every line in and out copied to a file readable by its user alone, after the
+  milliseconds since the start and the direction, for the facts this record leaves unconfirmed
+  (below) and for reports.
+- **Tests.** Rust: `channel.rs`'s five (lines and the end, an overlong line, a signal's end, the
+  writer, a broken output) with the trace, `mcp.rs`'s six (the setup literal, a temporary's pid, the
+  leftovers, the lock, the progress, the token file), the parser's, `mt-platform`'s signal test;
+  `tests/mcp.rs`, nine over the built binary and real pipes — a scripted client in both eras with
+  the Transcript on standard error and every line of standard output a JSON-RPC message, a parse
+  error, a project locked with its leftovers removed and a second start refused naming the holder,
+  a code change written to the project's sources and a kernel override refused, a lock a gone
+  process left taken over, a directory without `project.st` served as the kernel image without a
+  lock, `SIGINT` and `SIGTERM` while an evaluation runs (exit 0, the Transcript drained, the lock
+  released and taken again by the next start), `--list-tools` deterministic, and `--web-port`: the
+  token file's mode, a tab's `server.cancelEvaluation` of a workspace's evaluation answered
+  `evaluationCancelled` to the MCP client, the workspace going on, the file removed and the token on
+  neither output. Corpus: three `McpEndpointTest` tests (a long transcript text read to its end;
+  `image_info` counting the gap its own reply reports; a tab's cancel handed to the workspace's
+  session) and one `HttpServerTest` test (the listener's side of that cancel).
+
+**The two notes of WS-MC1a's re-check, both fixed.**
+
+1. *`image_info`'s `changesLost` read 0 in the reply whose `notWritten` reported the gap*: the tool
+   now settles — the feed drained, `SystemChangeNotifier flush`, the feed drained again, the journal
+   settled — before it builds its information, and `manytalk://image` drains the feed the same way.
+2. *A transcript piece over 10 000 characters was cut and its tail never read*: `McpTranscript`
+   keeps a longer text as several pieces of at most `pieceLimit` characters (10 000, the transcript
+   tool's page), each numbered, so that every page takes whole pieces and the cursor never passes an
+   unread tail.
+
+**m5, a tab's Cancel… of a workspace's evaluation** (WS-MC1a's departure 12): routed. Under
+`--web-port` the endpoint gives the listener a queue for its cancels (`HttpServer >>
+adoptMcpCancels:`) and announces each workspace with its session number and control cell
+(`addMcpWorkspace:control:`, `removeMcpWorkspace:`). A tab's `server.cancelEvaluation` of a pid no
+connection runs reaches `cancelMcpEvaluation:`, which puts the pid on that queue when an announced
+workspace's control cell holds it — `#cancelled`, `#busy` when the queue is full, else `#notFound`
+—, and the endpoint, the workspace's request queue's one producer, hands the cancel to the
+workspace's session (`takeBrowserCancel:`), which cancels its own evaluation as a tab's session
+does (ADR-011 C.5): the MCP call's reply is the tool error `evaluationCancelled`, the workspace and
+its objects going on. Each queue keeps one producer and one consumer.
+
+**Departures and decisions of the slice, each with its reason.**
+
+1. *The image takes the lines; the host does not hand them into a queue* (C.3 amended). The first
+   draft's push, between two executor slices, would compile a doit or spawn a process per message,
+   whose order the executor does not promise; a read primitive the carrier calls between its slices
+   keeps the order, costs a primitive call per line, and is the same seam under a supervisor.
+2. *The Transcript reaches standard error through the host's transcript device*, not through the
+   carrier's `transcript:`: the device sees every piece as the `Transcript` service writes it, even
+   while the endpoint's process is busy; the carrier answers `send:exchange:` alone.
+3. *The setup and the serving share one process, re-armed* (`Interpreter::start_send`): the host
+   writes the token file between the two, and the endpoint, process-owned, must be made in the
+   process that serves it.
+4. *The stop's limits*: 350 ms after a signal, inside Claude Code's 500 ms to `SIGKILL`; 5 s after
+   the end of input, which Windows overtakes at 300 ms without loss (F.5). A stop overtaken exits 1;
+   the lock is the system's and needs no clean stop to be released.
+5. *`--trace-file`* is an option of this slice's: the facts below need what Claude Code sends, and
+   a shell wrapper around the command would take the signals Claude Code sends the server.
+6. *`--web-port` requires `--token-file`*: the URL has nowhere else to go.
+7. *Unhandled errors' reports* go to the `Transcript` service, as under `serve` (ADR-021 D.5), so
+   that the endpoint's buffer and standard error both show them.
+8. *`MCP_TOOL_TIMEOUT` and the idle windows* are untouched: the endpoint's limits are WS-MC1a's.
+9. *WS-MC2's `TestCase beServed`* is to be sent from `McpStdio >> serve`, before the endpoint
+   serves; a comment marks the place (the integrator's coordination of 2026-11-20).
+
+**What the record does not settle, read by the administrator's Claude Code session.** Whether
+Claude Code sends a `progressToken` and whether progress keeps a call from idling (E.4), and how
+its v2 runtime probes a dual-era stdio server: unconfirmed until the administrator runs the
+session the slice prepared (its steps, kept outside the repository, use `--trace-file`); no agent
+ran Claude Code (H.5).
+
+**Findings.**
+
+- On Windows `LockFileEx` keeps another process from reading the locked file, so a refusal there
+  names "another process" rather than the pid (WS-MC4).
+- MCP's stdio binding gives standard error to logging, and a client may keep it in its logs: the
+  Transcript, and so whatever an evaluation prints, may reach them (SECURITY.md says so).

@@ -89,6 +89,25 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   subscribeCountingGaps:`, never silent); `SystemChange` names the installed method, its workspace
   and whether a tool's request made it. A change an evaluation makes through a code-modification
   primitive is not itemized (the evaluation is).
+- `manytalk mcp`, the stdio host of the MCP endpoint (ADR-035 C.3, J.9; the administrator's
+  decisions D119, D122 and D127; slice WS-MC1b): Claude Code — or any MCP client — starts the
+  command and talks to the image over standard input and output, one JSON-RPC message a line,
+  standard output carrying nothing else; the build's messages, the Transcript and the command's
+  notes go to standard error. With `--project <dir>` it takes the project's lock
+  (`build/mcp.lock`: a second start refused naming the holder, a gone holder's lock taken over),
+  removes the temporary files an interrupted write left in the sources root, builds the image
+  afresh and grants the endpoint's code tools the sources root; without a `project.st` it serves
+  the kernel image with no grant and no lock. The end of standard input, `SIGINT` and `SIGTERM`
+  stop it cleanly — every workspace's evaluation cancelled and every workspace closed, the
+  Transcript drained, the lock released, exit 0 — within Claude Code's window; the signals are
+  caught with `signal` from the C library behind `mt-platform`'s `on_termination` (D127, ADR-007's
+  note). `--list-tools` prints the tool table, one definition a line; `--web-port <n> --token-file
+  <file>` shares the image with the browser tools, the URL with its token in the file alone (mode
+  0600, removed at the stop), and a tab's **Cancel…** of a workspace's evaluation reaches the
+  endpoint; `--trace-file <file>` copies every line in and out to a private file. The image
+  reaches the channel through two host primitives, `stdioReadLine` and `stdioWriteLine`
+  (`SystemStdio`); the command keeps its image's body apart from the channel and reports its host
+  loop's progress, so that WS-RJ2's supervisor can run it as a child.
 
 ### Changed
 
@@ -198,6 +217,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   parted from the oracle at that test's first collection, in both forms and at every count, while
   the oracle repeated itself; with the test left out every count gives the oracle's collections.
   The collector and the test's assertions are unchanged (slice WS-K26).
+- The MCP endpoint's `image_info` counts, in `changesLost`, a gap of the change records' feed that
+  the same reply's `notWritten` reports — it built its information before the reply's settle and
+  read 0 —, and a transcript text longer than the transcript tool's page of 10 000 characters is
+  kept as several pieces, so that every page takes whole pieces and its tail, which the cursor
+  passed unread, is read too (ADR-035 E.5, E.6; WS-MC1a's re-check; slice WS-MC1b).
 
 ## [0.4.0] - 2026-11-17
 
