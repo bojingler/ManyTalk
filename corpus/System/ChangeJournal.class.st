@@ -2,9 +2,11 @@
 
 The parties, each through record: (ChangeJournalEntry builds the entries):
 - PackageManager's turn, after each apply that changed something (PackageManager >> apply:origin:filesFollow:): the request, its target's prior state, the epoch after it, the workspace handle and whether a files entry follows — the journal's order is the manager's apply order;
-- the session that asked the sources writer, once the writer answered (ToolSession >> journalFilesOf:epoch:): the files it wrote for that change, an empty list included, keyed by the change's epoch. The files cannot be in the manager's entry: the writer is asked after the manager's turn, and the writer's turns ask PackageManager (packageNames, packageNamed:), so a manager turn waiting on the writer would deadlock — the integrator's ruling within D122, option (a): one seam, two entries, the reply waiting for both, and a change that writes no file saying so in its first entry (files #()), so that a code change whose entry says files #follow without a files entry is always the crash case;
+- the session that asked the sources writer, once the writer answered (ToolSession >> journalFilesOf:change:): the files it wrote for that change, an empty list included, keyed by the change's sequence number, which the manager's turn assigns (CodeChangeResult >> sequence). The files cannot be in the manager's entry: the writer is asked after the manager's turn, and the writer's turns ask PackageManager (packageNames, packageNamed:), so a manager turn waiting on the writer would deadlock — the integrator's ruling within D122, option (a): one seam, two entries, the reply waiting for both, and a change that writes no file saying so in its first entry (files #()), so that a code change whose entry says files #follow without a files entry is always the crash case;
 - the session, for every evaluation (ToolSession >> evaluate:id:) and every test run (ToolSession >> journalTestRun:counts:outcome:): its source or selection and its outcome;
-- the MCP endpoint, for every change record SystemChangeNotifier announces that PackageManager did not make — the methods evaluations installed (F.3), a global bound — taking the method from the record (SystemChange >> method), never from a lookup.
+- the MCP endpoint, for every change record SystemChangeNotifier announces that the tools did not make — the methods evaluations installed (F.3), a global bound, an evaluation's own PackageManager apply: — taking the method from the record (SystemChange >> method), never from a lookup; and a #gap entry for change records its feed missed (a counting subscription's gap mark, SystemChangeNotifier subscribeCountingGaps:), so that no record is lost silently.
+
+What the seam does not itemize: a change an evaluation makes through a code-modification primitive, which announces nothing — SystemDictionary >> primAt:put: and primRemoveKey:, Behavior >> primAddSelector:withMethod: and primRemoveSelector:, Behavior class >> primDefine:, Class >> primBind and primUpdate:, ValueClass class >> primNamed:fields:equalityKey:constraints:... —; the evaluation itself passes the seam as an evaluation, with its source and outcome, and WS-RJ1 detects the rest by comparing the code-modification epoch's advances with the entries it saw.
 
 Every entry carries the workspace handle it was made for: the origin, a dynamic binding (origin:during:, origin) that a workspace's evaluation and the manager's turn for a workspace's request establish, so that the change records SystemChange builds meanwhile carry it too. settle answers once the recorder has handled every entry recorded before it; a tool reply waits for it, so that every entry a call made is recorded before the call is answered (J.3: appended before the reply).
 
@@ -14,7 +16,7 @@ Reading (J.4; WS-RJ1 owns the reader, these are its stub's rules): attributionIn
 Class {
 	#name : #ChangeJournal,
 	#superclass : #IdentityObject,
-	#classVars : [ 'var Recorder', 'Origin' ],
+	#classVars : [ 'var Recorder', 'Origin', 'Tools' ],
 	#category : 'System'
 }
 
@@ -22,7 +24,8 @@ Class {
 ChangeJournal class >> initialize [
 	"Boot phase (ADR-014 §1): no recorder — the seam records nothing until one is installed — and the origin's DynamicBinding, unbound (nil) outside a workspace's extent."
 	Recorder := nil.
-	Origin := DynamicBinding default: nil
+	Origin := DynamicBinding default: nil.
+	Tools := DynamicBinding default: false
 ]
 
 { #category : #recording }
@@ -92,21 +95,35 @@ ChangeJournal class >> origin: aHandleOrNil during: aBlock [
 	^ Origin value: aHandleOrNil during: aBlock
 ]
 
+{ #category : #origin }
+ChangeJournal class >> origin: aHandleOrNil throughTools: aBoolean during: aBlock [
+	"As origin:during:, and with isThroughTools answering aBoolean meanwhile: PackageManager's turn binds it true for a tool's request (apply:origin:filesFollow:ifRefused:), whose changes the sources writer follows, false for any other apply — an evaluation's own PackageManager apply: among them, whose changes no file receives (F.3)."
+	Tools isNil ifTrue: [ ^ self origin: aHandleOrNil during: aBlock ].
+	^ Tools value: aBoolean == true during: [ self origin: aHandleOrNil during: aBlock ]
+]
+
+{ #category : #origin }
+ChangeJournal class >> isThroughTools [
+	"Whether the current process applies a tool's change in PackageManager's turn (origin:throughTools:during:): what makes a change record one the tools made (SystemChange >> isThroughTools)."
+	Tools isNil ifTrue: [ ^ false ].
+	^ Tools value == true
+]
+
 { #category : #reading }
 ChangeJournal class >> attributionIn: someEntries [
-	"J.4's attribution over someEntries in journal order — the stub of WS-RJ1's reader: a Dictionary with 'attributed', the paths of the files entries that follow their code change (the image's own work, which recovery restores), 'unattributed', the epochs of the code changes whose entry says files #follow and whose files entry is missing (the crash between the two: the files they wrote are not known, so recovery keeps and lists whatever differs rather than restoring it), and 'unmatched', the epochs of files entries no code change announced."
+	"J.4's attribution over someEntries in journal order — the stub of WS-RJ1's reader, pairing a code change and its files entry by the change's sequence number, which the manager's turn assigns, one per change (a package change advances no code-modification epoch, so the epoch is no key): a Dictionary with 'attributed', the paths of the files entries that follow their code change (the image's own work, which recovery restores), 'unattributed', the sequence numbers of the code changes whose entry says files #follow and whose files entry is missing (the crash between the two: the files they wrote are not known, so recovery keeps and lists whatever differs rather than restoring it), and 'unmatched', the sequence numbers of files entries no code change announced."
 	| pending attributed unmatched |
 	pending := OrderedCollection new.
 	attributed := OrderedCollection new.
 	unmatched := OrderedCollection new.
 	someEntries do: [ :entry |
-		(entry kind == #codeChange and: [ entry filesFollow ]) ifTrue: [ pending add: entry epoch ].
+		(entry kind == #codeChange and: [ entry filesFollow ]) ifTrue: [ pending add: entry sequence ].
 		entry kind == #filesWritten ifTrue: [
-			(pending includes: entry epoch)
+			(pending includes: entry sequence)
 				ifTrue: [
-					pending remove: entry epoch.
+					pending remove: entry sequence.
 					attributed addAll: entry files ]
-				ifFalse: [ unmatched add: entry epoch ] ] ].
+				ifFalse: [ unmatched add: entry sequence ] ] ].
 	^ Dictionary new
 		at: 'attributed' put: attributed asArray;
 		at: 'unattributed' put: pending asArray;
