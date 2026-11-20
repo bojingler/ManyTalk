@@ -30,11 +30,13 @@ Durable sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). 
 
 Application projects (ADR-035 B.4, B.5, the administrator's decision D119; slice WS-AP1). Under manytalk serve --project the sources writer holds the application's package names, and before every code.* change the session asks it for them (applicationPackages; nil without a project, when nothing below applies). A package of the kernel is then one the image was built with that is not among them (isKernelPackage:among:); a package defined at run time is the application's. A method belongs to the package whose extension category it is filed under, else to its class's (packageOfMethodIn:category:). Refused before effect, as refused { reason: kernel, properties, text } with the fix in the text (replyRefusedKernel:text:properties:): code.save of a method of the kernel that exists, under any category — an override would change the kernel for every process of the image, and the next build would refuse the method two files define (D119 question 4) —, and of a method filed into a kernel package; code.removeMethod of a kernel method and code.removeProtocol of a protocol holding one, before any removal; code.defineClass defining a class into a kernel package, changing a kernel class's header in place, moving a class into a kernel package or making a new version of a kernel class; code.removeClass of a kernel class and code.removePackage of a kernel package. A new method on a kernel class filed under an extension category of an application package (*Shapes) is the application's, saved and written to that package's extension file.
 
+MCP workspaces and the change journal (ADR-035 C.4, E.2, E.6, J.3, J.9; slice WS-MC1a). The MCP endpoint (Mcp-Server's McpEndpoint) opens each workspace as a durable session of the two processes above whose connection is an in-image channel (McpChannel) instead of a WebSocket: beWorkspace:named: gives it the role mcp (role; tab otherwise), the workspace's name and its origin — the workspace handle —, its front process is named processNameFor:role:name: ('session <number> mcp <name>', the Processes view's session row with the role mcp) and its evaluator 'session <number> evaluations' as a tab's; the endpoint writes the handle into the control cell's fourth cell, from which the evaluator reads its origin. session.attached names the role. eval.evaluate takes two optional arguments: arguments, handles of this session's inspected objects, which become the arguments of the block the source answers (valueOf:with:), and printLimit, which cuts the print string with a mark saying how much was cut and adds printStringSize (describe:printLimit:) — the endpoint's cut at 10 000 characters. Every evaluation, and every test run (journalTestRun:counts:outcome:), passes the change journal's one seam (ChangeJournal record:) in the session with its source and outcome, before the reply, and runs with ChangeJournal origin bound to the session's origin, so that its change records carry the workspace handle; every code change is one applyCodeChange:, which hands PackageManager the origin and whether a files entry follows, and with a sources writer the session records the files the writer wrote for it (journalFilesOf:epoch:) through the same seam, keyed by the change's epoch, an empty list included — the manager's turn cannot ask the writer, whose turns ask the manager —, before the reply.
+
 Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:) and its logical stack, an unknown package, class or selector notFound, server.stop and server.cancelConnection without a listener unavailable, a cancel of the session's own connection ownConnection, an evaluation cancelled from a Processes view evaluationCancelled, the editing refusals compileFailed, stale and refused (above), the inspector's notReadable, notFound and refused (above) — inspect.elements' among them —, and lifecycle.closeActor's refused (above)."
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin' ],
 	#category : 'Web-Tools'
 }
 
@@ -212,6 +214,13 @@ ToolSession class >> evaluatorNameFor: aNumber [
 ]
 
 { #category : #constants }
+ToolSession class >> processNameFor: aNumber role: aRole name: aNameOrNil [
+	"The name of session aNumber's front process (slice WS-MC1a; ADR-035 C.4): 'session <number>' for a browser tab's (#tab), 'session <number> mcp <name>' for an MCP workspace's (#mcp) — the session row the Processes view shows with the role mcp and the workspace's name, which a browser tab's server.cancelConnection does not name (the workspace is the endpoint's, not a connection of the listener). The name is the workspace's as the endpoint made it safe (letters, digits, spaces, '-', '_', '.')."
+	(aRole == #mcp) ifFalse: [ ^ 'session ', aNumber printString ].
+	^ 'session ', aNumber printString, ' mcp ', (aNameOrNil ifNil: [ aNumber printString ])
+]
+
+{ #category : #constants }
 ToolSession class >> sessionNumberOfEvaluator: aName [
 	"The session number an evaluator actor's name carries (evaluatorNameFor:), or nil for any other name."
 	| prefix suffix digits |
@@ -362,6 +371,40 @@ ToolSession >> sourcesWriter [
 ToolSession >> sourcesWriter: aWriterOrNil [
 	"The sources writer, set by the connection task (ConnectionTask >> serve): an ActorReference, a SourcesWriter (tests) or nil."
 	sourcesWriter := aWriterOrNil
+]
+
+{ #category : #'mcp workspaces' }
+ToolSession >> role [
+	"#tab for a browser tab's session — the default —, #mcp for an MCP workspace's (ADR-035 C.4; slice WS-MC1a): what session.attached answers, and what the session's front process is named after (processNameFor:role:name:)."
+	^ role ifNil: [ #tab ]
+]
+
+{ #category : #'mcp workspaces' }
+ToolSession >> workspaceName [
+	"The name an MCP workspace's session was opened with, or nil."
+	^ workspaceName
+]
+
+{ #category : #'mcp workspaces' }
+ToolSession >> beWorkspace: aHandle named: aName [
+	"Make me the session of the MCP workspace aHandle named aName (ADR-035 C.4; slice WS-MC1a): my role #mcp, my origin the handle — the workspace handle my changes, my evaluations and their journal entries carry (origin)."
+	role := #mcp.
+	workspaceName := aName.
+	origin := aHandle
+]
+
+{ #category : #'mcp workspaces' }
+ToolSession >> origin [
+	"The handle of the MCP workspace I work for, or nil (a browser tab's session; ADR-035 C.4, J.3): set by beWorkspace:named:, or — for a durable session's evaluator, which shares the control cell — the control cell's fourth cell, which the MCP endpoint writes when it opens the workspace. What ChangeJournal origin is bound to while I evaluate, and what my code changes are applied for."
+	origin isNil ifFalse: [ ^ origin ].
+	(control notNil and: [ control size >= 4 ]) ifTrue: [ ^ control at: 4 ].
+	^ nil
+]
+
+{ #category : #'mcp workspaces' }
+ToolSession >> origin: aHandleOrNil [
+	"The workspace handle my code changes are made for (the MCP endpoint's own session sets it for each call that names a workspace; ADR-035 C.4), or nil."
+	origin := aHandleOrNil
 ]
 
 { #category : #accessing }
@@ -592,7 +635,7 @@ ToolSession >> detach [
 
 { #category : #'durable sessions' }
 ToolSession >> announce: resumed [
-	"The first push on a connection I adopt: session.attached { session, number, resumed, evaluating, evaluator, graceMillis } — my id, which the page keeps in the tab's sessionStorage and never shows; resumed false for a new session, true for a reattach or a takeover; whether an evaluation runs, which the page's workspace then shows busy until eval.completed."
+	"The first push on a connection I adopt: session.attached { session, number, resumed, evaluating, evaluator, graceMillis, role } — role tab, or mcp for an MCP workspace's session (slice WS-MC1a) —, my id, which the page keeps in the tab's sessionStorage and never shows; resumed false for a new session, true for a reattach or a takeover; whether an evaluation runs, which the page's workspace then shows busy until eval.completed."
 	self pushEvent: 'session.attached' data: (Dictionary new
 		at: 'session' put: sessionToken text;
 		at: 'number' put: number;
@@ -600,6 +643,7 @@ ToolSession >> announce: resumed [
 		at: 'evaluating' put: self isEvaluating;
 		at: 'evaluator' put: self evaluatorName;
 		at: 'graceMillis' put: graceMillis;
+		at: 'role' put: self role asString;
 		yourself)
 ]
 
@@ -869,17 +913,98 @@ ToolSession >> dispatch: op args: args id: id [
 
 { #category : #operations }
 ToolSession >> evaluate: args id: id [
-	"The result's printString and class name, or the failure's description; either way with the
-	compiler's boundary-capture warnings under 'warnings' when there are any (slice A13)."
-	| source warnings result |
+	"eval.evaluate { source, arguments?, printLimit? }: the result's printString and class name, or the failure's description; either way with the compiler's boundary-capture warnings under 'warnings' when there are any (slice A13). Since slice WS-MC1a (ADR-035 E.2, E.6, J.3): arguments, inspector handles of this session's table, are the arguments of the block the source answers, valued in this evaluation — [:shape | shape area], the standard form (D6), no new syntax —, notFound for a handle the table does not hold, the evaluation failing when the source answers no block of that many arguments; printLimit cuts the print string at that many characters with a mark saying how much was cut (describe:printLimit:), which the MCP endpoint asks for; and every evaluation passes the change journal's one seam (journalEvaluation:handles:outcome:printed:) with its source, the number of handles, its outcome and its print string or failure text — recorded before the reply, and on a cancellation as the turn unwinds — while it runs under ChangeJournal origin bound to this session's origin, so the change records it makes carry the workspace's handle."
+	| source handles count objects printLimit warnings var result var journaled |
 	source := args at: 'source' ifAbsent: [ nil ].
 	(source isKindOf: String) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'eval.evaluate needs a source string' ].
+	handles := args at: 'arguments' ifAbsent: [ nil ].
+	(handles isNil or: [ (handles isKindOf: Array) and: [ handles allSatisfy: [ :each | each isInteger ] ] ])
+		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'arguments must be an array of inspector handles: the Integers eval.evaluate and inspect.fields answered' ].
+	printLimit := args at: 'printLimit' ifAbsent: [ nil ].
+	(printLimit isNil or: [ printLimit isInteger and: [ printLimit >= 1 ] ])
+		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'printLimit must be a positive Integer: the most characters of the print string to answer' ].
+	count := handles isNil ifTrue: [ 0 ] ifFalse: [ handles size ].
+	objects := handles isNil ifTrue: [ nil ] ifFalse: [
+		handles collect: [ :each |
+			self inspectedAt: each ifAbsent: [
+				^ self replyError: id tag: 'notFound' text: 'no inspected object under the argument handle ', each printString, ': it was released, or dropped as the least recently handed out of ', self class inspectedObjectsLimit printString, ' — evaluate again to have a handle' ] ] ].
 	warnings := self warningsFor: source.
-	result := [ self describe: (self keepIfActor: (self keepIfRegion: (self evaluateSource: source))) ]
-		on: Error
-		do: [:ex | ^ self replyEvaluationFailed: id exception: ex warnings: warnings ].
+	result := nil.
+	journaled := false.
+	[ ChangeJournal origin: self origin during: [
+		result := [ self describe: (self keepIfActor: (self keepIfRegion: (self valueOf: source with: objects))) printLimit: printLimit ]
+			on: Error
+			do: [ :ex |
+				journaled := true.
+				self journalEvaluation: source handles: count outcome: #failed printed: (self failureText: ex).
+				self replyEvaluationFailed: id exception: ex warnings: warnings.
+				ex return: nil ] ].
+	  result isNil ifFalse: [
+		journaled := true.
+		self journalEvaluation: source handles: count outcome: #succeeded printed: (result at: 'printString') ] ]
+		ensure: [ journaled ifFalse: [ self journalEvaluation: source handles: count outcome: #cancelled printed: nil ] ].
+	result isNil ifTrue: [ ^ self ].
 	warnings isEmpty ifFalse: [ result at: 'warnings' put: warnings ].
 	self reply: id result: result
+]
+
+{ #category : #operations }
+ToolSession >> valueOf: aSource with: someObjectsOrNil [
+	"The value of evaluating aSource (evaluateSource:) or, with someObjectsOrNil — the objects eval.evaluate's arguments name (slice WS-MC1a; ADR-035 E.2) —, the value of the block it answers valued with them: the standard form, a block's arguments (D6). InvalidArgument when the source answers no block taking that many arguments."
+	| value |
+	value := self evaluateSource: aSource.
+	someObjectsOrNil isNil ifTrue: [ ^ value ].
+	(value isKindOf: BlockClosure) ifFalse: [
+		^ InvalidArgument signal: 'with arguments the source is a block taking them, [:object | object size]: it answered ', value class name asString ].
+	value numArgs = someObjectsOrNil size ifFalse: [
+		^ InvalidArgument signal: 'the block takes ', value numArgs printString, ' arguments, and ', someObjectsOrNil size printString, ' handles were passed' ].
+	^ value valueWithArguments: someObjectsOrNil asArray
+]
+
+{ #category : #'change journal' }
+ToolSession >> journalEvaluation: aSource handles: anInteger outcome: aSymbol printed: aStringOrNil [
+	"The change journal's one seam for an evaluation (ADR-035 J.3, J.9; slice WS-MC1a): its source, the number of handles passed as its block's arguments (never their objects), its outcome — #succeeded, #failed, #cancelled — and its print string or failure text (the entry cuts it), with this session's origin, the workspace handle."
+	ChangeJournal record: (ChangeJournalEntry
+		evaluation: aSource
+		handles: anInteger
+		outcome: aSymbol
+		printString: aStringOrNil
+		epoch: RuntimeDiagnostics codeModificationEpoch
+		workspace: self origin)
+]
+
+{ #category : #'change journal' }
+ToolSession >> journalTestRun: aSelectionString counts: someCounts outcome: aSymbol [
+	"The change journal's one seam for a test run (ADR-035 J.3, J.9): the selection as text, { passed. failed. errors. skipped } and the run's outcome, with this session's origin — the call WS-MC2's test.run makes when its run ends, as evaluate:id: makes its own."
+	ChangeJournal record: (ChangeJournalEntry
+		testRun: aSelectionString
+		counts: someCounts
+		outcome: aSymbol
+		epoch: RuntimeDiagnostics codeModificationEpoch
+		workspace: self origin)
+]
+
+{ #category : #'change journal' }
+ToolSession >> applyCodeChange: aCodeChange [
+	"One PackageManager apply: of aCodeChange for this session (ADR-021 C.1): its CodeChangeResult, or the CodeChangeRefusal. Since slice WS-MC1a (ADR-035 J.3, J.9) the request carries this session's origin — the workspace handle the manager's journal entry and change records carry — and whether a files entry follows: with a sources writer this session records the files it wrote for the change (journalFilesOf:epoch:), an empty list included, so that the manager's entry announcing them and this one are a pair."
+	^ PackageManager
+		apply: aCodeChange
+		origin: self origin
+		filesFollow: sourcesWriter notNil
+		ifRefused: [ :refusal | refusal ]
+]
+
+{ #category : #'change journal' }
+ToolSession >> journalFilesOf: someFiles epoch: anEpoch [
+	"The change journal's files entry of the code change of anEpoch (ADR-035 J.3, J.9; the integrator's ruling within D122): the files the sources writer wrote for it, possibly none, keyed by its epoch, through the same seam as the manager's entry — recorded before the reply. Nothing without a sources writer, when the manager's entry said that no files follow."
+	sourcesWriter isNil ifTrue: [ ^ self ].
+	ChangeJournal record: (ChangeJournalEntry filesWritten: someFiles epoch: anEpoch workspace: self origin)
+]
+
+{ #category : #'change journal' }
+ToolSession >> journalFilesOfResult: aResult epoch: anEpoch [
+	"journalFilesOf:epoch: with the files aResult names under written (none when absent)."
+	self journalFilesOf: (aResult at: 'written' ifAbsent: [ #() ]) epoch: anEpoch
 ]
 
 { #category : #operations }
@@ -1132,12 +1257,23 @@ ToolSession >> evaluateSource: aString [
 
 { #category : #operations }
 ToolSession >> describe: anObject [
-	"eval.evaluate's answer for the value anObject: its printString and class name and, for a value with state to inspect, its handle among the inspected objects under object (ADR-021 D.3; handleFor:) — kept only once the printString is computed, so an evaluation that fails keeps nothing."
-	| result |
+	"eval.evaluate's answer for the value anObject, its print string whole (describe:printLimit:)."
+	^ self describe: anObject printLimit: nil
+]
+
+{ #category : #operations }
+ToolSession >> describe: anObject printLimit: aLimitOrNil [
+	"eval.evaluate's answer for the value anObject: its printString and class name and, for a value with state to inspect, its handle among the inspected objects under object (ADR-021 D.3; handleFor:) — kept only once the printString is computed, so an evaluation that fails keeps nothing. With aLimitOrNil (since slice WS-MC1a; ADR-035 E.6) a longer print string is cut at that many characters and ends with a mark saying how many were cut, and printStringSize gives its whole size."
+	| printed result |
+	printed := anObject printString.
 	result := Dictionary new
-		at: 'printString' put: anObject printString;
+		at: 'printString' put: printed;
 		at: 'className' put: anObject class name asString;
 		yourself.
+	(aLimitOrNil notNil and: [ printed size > aLimitOrNil ]) ifTrue: [
+		result
+			at: 'printString' put: (printed copyFrom: 1 to: aLimitOrNil), '… (', (printed size - aLimitOrNil) printString, ' more characters cut)';
+			at: 'printStringSize' put: printed size ].
 	(self handleFor: anObject) ifNotNil: [ :handle | result at: 'object' put: handle ].
 	^ result
 ]
@@ -2740,9 +2876,7 @@ ToolSession >> save: args id: id [
 		selector ifNotNil: [ self kernelRefusalOfMethod: selector in: behavior category: (self categorySymbol: category) application: application ] ])
 			ifNotNil: [ :text | ^ self replyRefusedKernel: id text: text properties: { behavior name } ].
 	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
-	outcome := [ PackageManager
-			apply: (MethodSave behavior: behavior source: source category: (self categorySymbol: category) epoch: epoch)
-			ifRefused: [ :refusal | refusal ] ]
+	outcome := [ self applyCodeChange: (MethodSave behavior: behavior source: source category: (self categorySymbol: category) epoch: epoch) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
@@ -2753,6 +2887,7 @@ ToolSession >> save: args id: id [
 		at: 'warnings' put: outcome warnings asArray, (self methodWarningsFor: source in: behavior);
 		yourself.
 	self writeSourcesOf: outcome selector in: behavior categories: categories into: result.
+	self journalFilesOfResult: result epoch: outcome epoch.
 	self reply: id result: result
 ]
 
@@ -2903,21 +3038,20 @@ ToolSession >> removeMethod: args id: id [
 	(self applicationPackages ifNotNil: [ :application | self kernelRefusalOfRemoving: { selector } from: behavior application: application ])
 		ifNotNil: [ :text | ^ self replyRefusedKernel: id text: text properties: { selector } ].
 	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
-	outcome := [ PackageManager
-			apply: (MethodRemoval behavior: behavior selector: selector asSymbol)
-			ifRefused: [ :refusal | refusal ] ]
+	outcome := [ self applyCodeChange: (MethodRemoval behavior: behavior selector: selector asSymbol) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: selector asSymbol ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := Dictionary new at: 'epoch' put: outcome epoch; yourself.
 	self writeSourcesOf: selector asSymbol in: behavior categories: categories into: result.
+	self journalFilesOfResult: result epoch: outcome epoch.
 	self reply: id result: result
 ]
 
 { #category : #'operations - editing' }
 ToolSession >> removeProtocol: args id: id [
 	"code.removeProtocol { class, side, protocol, selectors? } → { protocol, removed, epoch } (slice WS-E10.1): the browser's Remove protocol of a protocol with methods, as VisualWorks and Pharo remove one — every method of the side filed under it (Behavior >> selectorsInProtocol:; as yet unclassified, the methods without a category) removed in selector order, each one PackageManager apply: of a MethodRemoval as code.removeMethod applies it, with its change record (#methodRemoved) and, under manytalk serve --sources-dir, the class's files rewritten after it (writeSourcesOf:in:categories:into:; the reply's written and warnings) —; removed lists the selectors removed and epoch is the last removal's. A protocol is its methods' categories (ADR-005): one without a method exists in no class, only in a browser's session, which keeps and removes such a one itself, and is notFound here. Every check comes before the first removal, so that a protocol the session refuses keeps all its methods: refused { reason, properties } for a retired version (editableBehaviorFor:id:) and for a protocol that holds the class side's generated initializeDeclaredBindings, which the header derives and code.removeMethod refuses to remove (ADR-021 F.1; properties [initializeDeclaredBindings]); stale { selectors } when selectors — the methods the page counted when it asked for the confirmation — are not the protocol's methods now (another tab added or removed one), so that nothing the user was not asked about is removed. A method that went meanwhile (notFound) is passed over. A removal refused once others were applied — another writer came between the checks and the removals, which are a turn of the manager each — stops the walk: refused, its text naming the methods removed and those kept, with removed (reply:protocol:removed:of:refusedAt:text:reason:). badRequest for a missing or mistyped argument; refused inside a transaction, before effect, as code.removeMethod is."
-	| behavior protocol confirmed selectors categories removed var epoch result |
+	| behavior protocol confirmed selectors categories removed epochs var epoch result |
 	behavior := self editableBehaviorFor: args id: id.
 	behavior isNil ifTrue: [ ^ self ].
 	protocol := self stringArgument: 'protocol' of: args.
@@ -2944,30 +3078,35 @@ ToolSession >> removeProtocol: args id: id [
 		ifNotNil: [ :text | ^ self replyRefusedKernel: id text: text properties: { protocol } ].
 	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
 	removed := OrderedCollection new.
+	epochs := OrderedCollection new.
 	epoch := nil.
 	selectors do: [ :selector |
 		| outcome |
-		outcome := [ PackageManager
-				apply: (MethodRemoval behavior: behavior selector: selector)
-				ifRefused: [ :refusal | refusal ] ]
+		outcome := [ self applyCodeChange: (MethodRemoval behavior: behavior selector: selector) ]
 			on: Error
 			do: [ :e |
 				removed isEmpty ifTrue: [ ^ self replyRefused: id error: e selector: selector ].
+				epochs do: [ :each | self journalFilesOf: #() epoch: each ].
 				^ self reply: id protocol: protocol removed: removed of: selectors refusedAt: selector text: (self failureText: e) reason: e class name asString ].
 		outcome isRefusal
 			ifTrue: [
 				outcome tag == #notFound ifFalse: [
 					removed isEmpty ifTrue: [ ^ self reply: id refusal: outcome ].
+					epochs do: [ :each | self journalFilesOf: #() epoch: each ].
 					^ self reply: id protocol: protocol removed: removed of: selectors refusedAt: selector text: outcome text reason: (outcome reason ifNil: [ nil ] ifNotNil: [ :each | each asString ]) ] ]
 			ifFalse: [
 				removed add: selector.
+				epochs add: outcome epoch.
 				epoch := outcome epoch ] ].
 	result := Dictionary new
 		at: 'protocol' put: protocol;
 		at: 'removed' put: (removed collect: [ :each | each asString ]) asArray;
 		at: 'epoch' put: (epoch ifNil: [ RuntimeDiagnostics codeModificationEpoch ]);
 		yourself.
-	removed do: [ :selector | self writeSourcesOf: selector in: behavior categories: categories into: result ].
+	removed with: epochs do: [ :selector :each | | before |
+		before := (result at: 'written' ifAbsent: [ #() ]) size.
+		self writeSourcesOf: selector in: behavior categories: categories into: result.
+		self journalFilesOf: ((result at: 'written' ifAbsent: [ #() ]) asArray copyFrom: before + 1 to: (result at: 'written' ifAbsent: [ #() ]) size) epoch: each ].
 	(result includesKey: 'written') ifTrue: [ result at: 'written' put: (self withoutRepeats: (result at: 'written')) ].
 	self reply: id result: result
 ]
@@ -3228,14 +3367,13 @@ ToolSession >> defineClass: args id: id [
 		^ self updateClass: bound header: text definition: definition package: package comment: comment methods: methods id: id ].
 	categories := (sourcesWriter isNil or: [ bound isNil ]) ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: bound ].
 	oldPackage := bound isNil ifTrue: [ nil ] ifFalse: [ bound package ].
-	outcome := [ PackageManager
-			apply: (ClassSave package: package definition: text comment: comment newVersion: newVersion methods: methods)
-			ifRefused: [ :refusal | refusal ] ]
+	outcome := [ self applyCodeChange: (ClassSave package: package definition: text comment: comment newVersion: newVersion methods: methods) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := self describeClassChange: outcome.
 	self writeSourcesOfClass: outcome categories: categories movedFrom: oldPackage into: result.
+	self journalFilesOfResult: result epoch: outcome epoch.
 	self reply: id result: result
 ]
 
@@ -3250,15 +3388,14 @@ ToolSession >> updateClass: aClass header: aString definition: aDefinition packa
 		^ self replyError: id tag: 'badRequest' text: 'a header change of ', aClass name, ' (code.defineClass without newVersion) keeps the class in its package ', (self packageNameOf: aClass), ' unless its header names another with #package: package names the class''s package or the header''s' ].
 	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: aClass ].
 	oldPackage := aClass package.
-	outcome := [ PackageManager
-			apply: (ClassUpdate className: aClass name asSymbol definition: aString comment: aCommentOrNil)
-			ifRefused: [ :refusal | refusal ] ]
+	outcome := [ self applyCodeChange: (ClassUpdate className: aClass name asSymbol definition: aString comment: aCommentOrNil) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := self describeClassChange: outcome.
 	outcome kind == #noChange ifFalse: [
-		self writeSourcesOfClass: outcome categories: categories movedFrom: oldPackage into: result ].
+		self writeSourcesOfClass: outcome categories: categories movedFrom: oldPackage into: result.
+		self journalFilesOfResult: result epoch: outcome epoch ].
 	self reply: id result: result
 ]
 
@@ -3317,13 +3454,14 @@ ToolSession >> removeClass: args id: id [
 	(self applicationPackages ifNotNil: [ :application |
 		(self boundClassNamed: name) ifNotNil: [ :class | self kernelRefusalOfPackage: class package change: 'removing ', name application: application ] ])
 		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { name } ].
-	outcome := [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | refusal ] ]
+	outcome := [ self applyCodeChange: (ClassRemoval className: name) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := Dictionary new at: 'epoch' put: outcome epoch; yourself.
 	outcome package isNil ifFalse: [
 		self askSourcesWriter: #classRemoved:package: with: { outcome className asString. outcome package asString } into: result ].
+	self journalFilesOfResult: result epoch: outcome epoch.
 	self reply: id result: result
 ]
 
@@ -3338,7 +3476,7 @@ ToolSession >> definePackage: args id: id [
 		^ self replyError: id tag: 'badRequest' text: 'requires must be an array of package names' ].
 	comment := args at: 'comment' ifAbsent: [ nil ].
 	(comment isNil or: [ comment isKindOf: String ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'comment must be a string or null' ].
-	outcome := [ PackageManager apply: (PackageDefinition name: name requires: requires comment: comment) ifRefused: [ :refusal | refusal ] ]
+	outcome := [ self applyCodeChange: (PackageDefinition name: name requires: requires comment: comment) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
@@ -3347,6 +3485,7 @@ ToolSession >> definePackage: args id: id [
 		at: 'epoch' put: outcome epoch;
 		yourself.
 	self askSourcesWriter: #syncPackage: with: { outcome className asString } into: result.
+	self journalFilesOfResult: result epoch: outcome epoch.
 	self reply: id result: result
 ]
 
@@ -3358,7 +3497,7 @@ ToolSession >> removePackage: args id: id [
 	(name isNil or: [ name isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removePackage needs a name string' ].
 	(self applicationPackages ifNotNil: [ :application | self kernelRefusalOfPackage: name change: 'removing the package ', name application: application ])
 		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { name } ].
-	outcome := [ PackageManager apply: (PackageRemoval name: name) ifRefused: [ :refusal | refusal ] ]
+	outcome := [ self applyCodeChange: (PackageRemoval name: name) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
@@ -3367,6 +3506,7 @@ ToolSession >> removePackage: args id: id [
 		at: 'epoch' put: outcome epoch;
 		yourself.
 	self askSourcesWriter: #packageRemoved: with: { outcome className asString } into: result.
+	self journalFilesOfResult: result epoch: outcome epoch.
 	self reply: id result: result
 ]
 

@@ -4,7 +4,7 @@ Only values, shared references, actor references and a class cross into a connec
 
 What follows: several tabs are served concurrently, and an evaluation that does not return blocks its own connection only; a stop takes effect within one slice (acceptTimeoutMillis). A plain server object (not an actor) keeps the M2 table protocol for the tests: accepted:, pruneFinished, shutDown, connectionCount, sessionCount.
 
-Durable tool sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). The connection table is also the table of the tool sessions: a connection task that upgraded to a WebSocket asks attach:handle:queue:token: — a request served between two slices — with the session id its page presented (or nil), its socket handle, the reference of a fresh request queue and a fresh SessionToken. A live session that presents that id (compared in constant time over every record, ServerConnection >> presents:) is handed the socket as a SessionRequest #attach on its queue — a reload reattaches to its session, and a second tab presenting the id takes it over — and the answer is #attached: the asking task leaves the socket open and ends. Otherwise — no id, an unknown one, a retired one — the asking task's own record becomes a new session (beSession:number:queue:) under the next session number, which is the answer; the task then runs the session. retireSession: forgets a session's id when its grace period has ended (its front process asks, ToolSession), cancelConnection: forgets it before it cancels the task, and cancelEvaluation: (server.cancelEvaluation, ADR-021 D.5's kind) hands a #cancelEvaluation to the session whose evaluation runs in the given process — its evaluator recorded the pid in cell 3 of the control cell — so that the session cancels its own evaluation: the cancellation capability of an evaluation stays with the session's front process, which made the request (ADR-011 C.5), and a session never holds another session's capability."
+Durable tool sessions (the administrator's decision D42, slice WS-E9.0; ADR-008 as amended). The connection table is also the table of the tool sessions: a connection task that upgraded to a WebSocket asks attach:handle:queue:token: — a request served between two slices — with the session id its page presented (or nil), its socket handle, the reference of a fresh request queue and a fresh SessionToken. A live session that presents that id (compared in constant time over every record, ServerConnection >> presents:) is handed the socket as a SessionRequest #attach on its queue — a reload reattaches to its session, and a second tab presenting the id takes it over — and the answer is #attached: the asking task leaves the socket open and ends. Otherwise — no id, an unknown one, a retired one — the asking task's own record becomes a new session (beSession:number:queue:) under the next session number, which is the answer; the task then runs the session. retireSession: forgets a session's id when its grace period has ended (its front process asks, ToolSession), cancelConnection: forgets it before it cancels the task, and cancelEvaluation: (server.cancelEvaluation, ADR-021 D.5's kind) hands a #cancelEvaluation to the session whose evaluation runs in the given process — its evaluator recorded the pid in cell 3 of the control cell — so that the session cancels its own evaluation: the cancellation capability of an evaluation stays with the session's front process, which made the request (ADR-011 C.5), and a session never holds another session's capability. reserveSessionNumber (slice WS-MC1a) hands the MCP endpoint the next session number for a workspace, so the tabs and the workspaces are numbered together."
 Class {
 	#name : #HttpServer,
 	#superclass : #IdentityObject,
@@ -254,6 +254,13 @@ HttpServer >> cancelEvaluation: aPid [
 	^ (record hand: (SessionRequest cancelEvaluation: aPid))
 		ifTrue: [ #cancelled ]
 		ifFalse: [ #busy ]
+]
+
+{ #category : #sessions }
+HttpServer >> reserveSessionNumber [
+	"A request of the MCP endpoint serving this image beside the tabs (ADR-035 C.4; slice WS-MC1a): the next session number, counted with the tabs' (attach:handle:queue:token:), for a workspace's durable session — so that a tab and a workspace never show as the same session <n> in the Processes view. No record is made: the workspace is the endpoint's, not a connection of mine."
+	lastSession := (lastSession ifNil: [ 0 ]) + 1.
+	^ lastSession
 ]
 
 { #category : #sessions }
