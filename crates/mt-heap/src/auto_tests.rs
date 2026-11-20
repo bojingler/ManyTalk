@@ -209,9 +209,9 @@ fn a_requested_compaction_gives_memory_back() {
 /// - after the requested compaction, the tables are still the ones made at the first, over the
 ///   reservation; their touched share is 0 in the rule's marks and in B.4's `sideTableWords`;
 ///   they report the pages of the share the compaction used given back (`given` past its carved
-///   words, nothing in use); and on macOS and Linux the system took at least a granule of their
-///   pages back, which the heap's count of words given back shows too (the review's m2: the marks
-///   alone are bookkeeping);
+///   words, nothing in use); and on macOS, Linux and Windows' reservation arm the system took at
+///   least a granule of their pages back, which the heap's count of words given back shows too
+///   (the review's m2: the marks alone are bookkeeping);
 /// - the next compaction makes no tables again, takes the share of its carved words into use —
 ///   the share in use is at least its carved words and at most the threshold, up to which the
 ///   work between rounds touches ahead, never the reservation's —, and its touched mark is its
@@ -221,12 +221,17 @@ fn a_requested_compaction_gives_memory_back() {
 /// Before the slice the give-back freed the tables and the next compaction made them again with
 /// the allocator's zeroed path, which zero-fills the freed, dirty region whole on macOS: about
 /// 30 ms more and 0.7 GiB of footprint at the default ceiling (the test failed on main 2951134e:
-/// no tables held after the give-back). Elsewhere than on macOS and Linux they are still freed
-/// (`give_back_side_tables`).
+/// no tables held after the give-back). On Windows' reservation arm they are kept too, their
+/// pages decommitted (slice WS-RC3); elsewhere they are still freed (`give_back_side_tables`).
 #[test]
 fn a_give_back_keeps_the_side_tables_and_the_next_compaction_makes_none() {
-    /// Whether a give-back keeps the tables: on macOS and Linux (`give_back_side_tables`).
-    const KEPT: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+    /// Whether a give-back keeps the tables: on macOS, Linux and Windows' reservation arm
+    /// (`give_back_side_tables`).
+    const KEPT: bool = cfg!(any(
+        target_os = "macos",
+        target_os = "linux",
+        all(windows, not(feature = "zeroed-semispaces"))
+    ));
     let ceiling = 1 << 27;
     for compaction in [Compaction::Always, Compaction::Auto] {
         let (mut heap, class) = heap_of(HeapConfig {

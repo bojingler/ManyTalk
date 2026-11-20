@@ -349,6 +349,22 @@ pub(crate) fn zeroed_words(n: usize) -> Box<[AtomicU64]> {
 
 pub(crate) use words::Words;
 
+#[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+thread_local! {
+    /// The base of the space this thread's tests make with a commit limit, and the limit in words
+    /// ([`limit_commits_here`]).
+    static COMMIT_LIMIT: std::cell::Cell<Option<(u64, usize)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Has the spaces this thread makes at `base` refuse every commit past `words` words, as the
+/// system refuses one at its commit limit, or none (`None`): the tests of a refused commit on the
+/// reservation's arm (ADR-034 B.2: a copy whose commit ahead is refused compacts; slice WS-RC3).
+#[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+pub(crate) fn limit_commits_here(limit: Option<(u64, usize)>) {
+    COMMIT_LIMIT.with(|l| l.set(limit));
+}
+
 /// A space's words off Windows (ADR-024 B.6), and in `zeroed-semispaces` (V4): `zeroed_words`'.
 #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
 #[cfg(not(feature = "placement"))]
@@ -700,6 +716,19 @@ impl Space {
             base != 0 && base & 7 == 0,
             "a space base is a non-zero multiple of 8"
         );
+        // The tests of a refused commit on the reservation's arm (ADR-034 B.2; slice WS-RC3): a
+        // space at the base this thread named refuses commits past its words, as the system
+        // refuses one at its commit limit ([`limit_commits_here`]).
+        #[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+        if let Some((at, limit)) = COMMIT_LIMIT.with(std::cell::Cell::get)
+            && at == base
+        {
+            return Some(Space {
+                words: words::reserve_with_commit_limit(max_words, limit)?,
+                base,
+                bump: AtomicUsize::new(0),
+            });
+        }
         Some(Space {
             words: words::reserve(max_words)?,
             base,
@@ -779,6 +808,16 @@ impl Space {
         if let Err(asked) = words::commit(&self.words, end) {
             std::alloc::handle_alloc_error(words::layout(asked));
         }
+    }
+
+    /// Commits the words below `end` (at most the reservation) ahead of a copy into this space, as
+    /// [`commit_for_copy`](Self::commit_for_copy) does, and answers whether the system granted
+    /// them, a refusal reported to the caller instead (ADR-034 B.2's test on the reservation's arm,
+    /// its "commit ahead granted"; slice WS-RC3): a collection whose copy's commit is refused
+    /// compacts. Plain words — the switch `zeroed_semispaces`' — need none.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) fn try_commit_for_copy(&self, end: usize) -> bool {
+        words::commit(&self.words, end.min(self.max_words())).is_ok()
     }
 
     /// Touches the pages of the words `from..to` (at most the reservation) for writing without

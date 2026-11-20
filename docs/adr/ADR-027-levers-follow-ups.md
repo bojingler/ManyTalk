@@ -278,6 +278,13 @@ ahead of the carves unchanged; the pages a shrink gives back are decommitted
 (`Reservation::decommit_from`, ADR-007's note of this date) and committed again by the next carve
 or the copy's commit ahead; `copy_bound`'s count of a parallel copy's tails is WS-R1P.2's.
 
+*Amended 2026-11-19 (ADR-034 C.4; slice WS-RC3):* under the switch the sliding compaction's side
+tables are zeroed allocations over the reservation's share, about 45 MiB at 2 GiB a semispace,
+committed whole when the first compaction makes them and freed when the heap gives them back; the
+4 GiB commit at the heap's creation is unchanged, and under `--gc-compact auto` the threshold may
+reach C′ of the 2 GiB ceiling, about 1.96 GiB, where the copy held 1 GiB. On the reservation's arm
+the tables are reservations of their own (ADR-024 B.6's amendment).
+
 **B.3 Thin LTO for the release build** (WS-P5.1's lever branch; ADR-021 E.4 (c) as amended). The
 profile today: `opt-level = 3`, `lto = false`, `codegen-units = 1`, `debug = false`; `profiling`
 inherits all of it (`lto = false`) with line tables, `bench` inherits it, `optimised` inherits it

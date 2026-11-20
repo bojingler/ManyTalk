@@ -1,6 +1,7 @@
 //! The Windows half of the crate: six foreign functions of the system's DLLs behind four safe
 //! wrappers, each call in one `unsafe` block, and a reservation's committed words lent as a slice
-//! (see the crate documentation); in a measuring build with the feature `timer-period` two more,
+//! — or, as a [`ReservedTable`], its committed elements (slice WS-RC3) — (see the crate
+//! documentation); in a measuring build with the feature `timer-period` two more,
 //! `timeBeginPeriod` and `timeEndPeriod`, behind [`TimerPeriod`] (ADR-025 V3).
 //!
 //! Its module `timer` holds six more, of `kernel32`, behind [`HighResolutionTimer`]: the wait of
@@ -508,6 +509,141 @@ impl Drop for Reservation {
         unsafe {
             VirtualFree(self.base.as_ptr().cast::<c_void>(), 0, MEM_RELEASE);
         }
+    }
+}
+
+/// A [`Reservation`] lent as a table of `T` (ADR-034 A.9, C.4, C.5; slice WS-RC3): the sliding
+/// compaction's side tables on the heap's reservation arm — its bitmap, its block offsets and its
+/// region records, each a table of its own —, whose pages are committed ahead of a compaction's
+/// mark, up to the share of the words it covers, and decommitted when the heap gives them back.
+///
+/// The reservation's own commit and decommit do the work ([`Reservation::commit_to`],
+/// [`Reservation::decommit_from`]), so no foreign function is added; its bump pointer is never
+/// carved. The table is lent by its committed prefix alone, as whole elements
+/// ([`ReservedTable::committed_elements`]), and never as words: the memory is reached as `T`'s
+/// atomics and nothing else, each valid at zero ([`Atomics`](crate::Atomics)), which is what a
+/// commit hands out and what a decommitted page reads when it is committed again.
+#[derive(Debug)]
+pub struct ReservedTable<T: crate::Atomics> {
+    reservation: Reservation,
+    /// Elements reserved.
+    len: usize,
+    elements: std::marker::PhantomData<[T]>,
+}
+
+impl<T: crate::Atomics> ReservedTable<T> {
+    /// Reserves `len` elements of address space, committing none: zero elements, a zero-sized
+    /// `T`, or more than the address space has free, is an error.
+    pub fn new(len: usize) -> io::Result<ReservedTable<T>> {
+        ReservedTable::with_commit_limit(len, len)
+    }
+
+    /// Reserves `len` elements as [`ReservedTable::new`] does, refusing every commit past
+    /// `commit_limit` elements as the system refuses one at its commit limit: the tests of a
+    /// refused commit ([`Reservation::with_commit_limit`]).
+    pub fn with_commit_limit(len: usize, commit_limit: usize) -> io::Result<ReservedTable<T>> {
+        let size = size_of::<T>();
+        let invalid = |what| io::Error::new(io::ErrorKind::InvalidInput, what);
+        if size == 0 {
+            return Err(invalid("a table of zero-sized elements"));
+        }
+        let bytes = len
+            .checked_mul(size)
+            .ok_or_else(|| invalid("more elements than the address space holds"))?;
+        let reservation = Reservation::with_commit_limit(bytes, commit_limit.saturating_mul(size))?;
+        // The base is a multiple of the allocation granularity (64 KiB); checked against the
+        // element's alignment rather than assumed (the drop releases).
+        if reservation.base.as_ptr().align_offset(align_of::<T>()) != 0 {
+            return Err(io::Error::other(
+                "a reservation's base is not aligned for the table's elements",
+            ));
+        }
+        Ok(ReservedTable {
+            reservation,
+            len,
+            elements: std::marker::PhantomData,
+        })
+    }
+
+    /// The elements reserved, as asked.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether the table is empty (never, since a reservation of no bytes is refused).
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The whole elements committed from the start.
+    #[inline]
+    pub fn committed(&self) -> usize {
+        self.reservation.committed() / size_of::<T>()
+    }
+
+    /// Commits the table's first `elements` elements, zeroed where they were not committed
+    /// ([`Reservation::commit_to`]): more than the table holds is refused
+    /// ([`io::ErrorKind::InvalidInput`]); a commit the system refuses — its commit limit reached,
+    /// or the one [`with_commit_limit`](Self::with_commit_limit) sets — is an error and leaves the
+    /// prefix as it was. Two threads may commit at once.
+    pub fn commit_to(&self, elements: usize) -> io::Result<()> {
+        if elements > self.len {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "more elements to commit than the table holds",
+            ));
+        }
+        self.reservation.commit_to(elements * size_of::<T>())
+    }
+
+    /// The committed prefix as elements: every whole element below the committed bytes, each its
+    /// atomics' zeroes until something is stored. The slice is the prefix at the call; a later
+    /// commit lends more elements to a later call. Inlined into its callers' crates, as
+    /// [`Reservation::committed_words`] is: the heap borrows it once for a compaction's stop.
+    #[inline]
+    pub fn committed_elements(&self) -> &[T] {
+        let elements = self.committed();
+        // SAFETY: the base is aligned for `T` (checked in `with_commit_limit`), and `T` is not
+        // zero-sized. The first `elements` elements lie inside the committed bytes the counter
+        // names — its every value names a prefix a commit made readable and writable, and the
+        // acquire load sees the commit that stored it (`Reservation::committed`) —, and committed
+        // pages stay readable and writable until the drop, which the returned borrow of `self`
+        // cannot outlive, or until `decommit_from` gives back those above its elements — after
+        // lowering the prefix, and under its contract that no slice lent over them is used until
+        // they are committed again. The memory is reached through this value's slices alone, as
+        // `T` — the reservation inside is never lent as words —, so it holds zeroes or what was
+        // stored through `T`'s atomics, and by `Atomics`' contract every byte of an element that
+        // is not padding belongs to an atomic valid at zero: each element is a valid `T`, every
+        // access atomic (an `UnsafeCell`), so no access races and no `&mut` aliases it. The length
+        // fits `isize`, since the address space holds the reservation.
+        unsafe { std::slice::from_raw_parts(self.reservation.base.as_ptr().cast::<T>(), elements) }
+    }
+
+    /// Gives the pages from element `elements` on back ([`Reservation::decommit_from`]: the
+    /// committed prefix lowered by a release store, then `VirtualFree` with `MEM_DECOMMIT` over the
+    /// whole pages above it), and answers the bytes the prefix lost; 0, with nothing done, where it
+    /// ends there already. A later [`commit_to`](Self::commit_to) commits the pages again, zeroed.
+    /// More elements than the table holds are refused ([`io::ErrorKind::InvalidInput`]).
+    ///
+    /// # Safety
+    ///
+    /// [`Reservation::decommit_from`]'s: from the call until the elements from `elements` on are
+    /// committed again, no slice this table lent ([`committed_elements`](Self::committed_elements))
+    /// that reaches past `elements` is used, none is lent during the call, and no other thread
+    /// commits while the call runs. (For the heap: inside a collection's pause, the compaction's
+    /// threads gone and the work between rounds, which touches the tables ahead, cancelled and
+    /// joined; ADR-034 C.5, ADR-032 E.3.)
+    pub unsafe fn decommit_from(&self, elements: usize) -> io::Result<usize> {
+        if elements > self.len {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "more elements to keep than the table holds",
+            ));
+        }
+        // SAFETY: the caller keeps `decommit_from`'s contract for every slice this table lent,
+        // the only slices over the reservation (its words are never lent); its bump pointer is
+        // never carved, so no carved word lies above the bytes kept.
+        unsafe { self.reservation.decommit_from(elements * size_of::<T>()) }
     }
 }
 
@@ -1219,6 +1355,111 @@ mod tests {
                     .all(|word| word.load(Ordering::Relaxed) == mark)
             );
         }
+    }
+
+    /// A record of 40 bytes, as the compaction's region records are (ADR-034 A.3): atomics alone,
+    /// an element size that does not divide a page.
+    #[derive(Debug)]
+    #[repr(C)]
+    struct Record {
+        a: AtomicU64,
+        b: AtomicU64,
+        c: AtomicU64,
+        d: AtomicU64,
+        e: std::sync::atomic::AtomicU32,
+        f: std::sync::atomic::AtomicU16,
+    }
+
+    // SAFETY: atomics alone, each valid at zero; the padding is no value.
+    unsafe impl crate::Atomics for Record {}
+
+    /// ADR-034 A.9, C.4, C.5 (slice WS-RC3): a reserved table commits its prefix in whole elements
+    /// and lends it, zeroed at first; a later commit keeps what was stored; a decommit gives the
+    /// pages above a whole page back and lends nothing past it; committing again lends zeroes; a
+    /// refused commit leaves the prefix as it was; more than the table holds is refused.
+    #[test]
+    fn a_reserved_table_commits_lends_and_decommits_whole_elements() {
+        assert_eq!(size_of::<Record>(), 40);
+        let table = ReservedTable::<Record>::new(1 << 20).unwrap();
+        assert_eq!(table.len(), 1 << 20);
+        assert_eq!(table.committed(), 0);
+        assert!(table.committed_elements().is_empty());
+        table.commit_to(1000).unwrap();
+        let lent = table.committed_elements();
+        assert_eq!(lent.len(), 1000);
+        assert_eq!(
+            lent.as_ptr() as usize % 65_536,
+            0,
+            "the allocation granularity"
+        );
+        assert!(lent.iter().all(|r| r.a.load(Ordering::Relaxed) == 0
+            && r.e.load(Ordering::Relaxed) == 0
+            && r.f.load(Ordering::Relaxed) == 0));
+        lent[3].d.store(7, Ordering::Relaxed);
+        lent[999].f.store(5, Ordering::Relaxed);
+        table.commit_to(5000).unwrap();
+        let more = table.committed_elements();
+        assert_eq!(more.len(), 5000);
+        assert_eq!(
+            more[3].d.load(Ordering::Relaxed),
+            7,
+            "a commit keeps the prefix"
+        );
+        assert_eq!(more[999].f.load(Ordering::Relaxed), 5);
+        more[4000].a.store(9, Ordering::Relaxed);
+        // SAFETY: `lent` and `more` are not used from here on, and this thread alone commits.
+        let given = unsafe { table.decommit_from(0) }.unwrap();
+        assert_eq!(given, 5000 * 40, "the whole prefix given back");
+        assert_eq!(table.committed(), 0);
+        assert!(table.committed_elements().is_empty());
+        table.commit_to(5000).unwrap();
+        let again = table.committed_elements();
+        assert_eq!(
+            again[3].d.load(Ordering::Relaxed),
+            0,
+            "committed again, zeroed"
+        );
+        assert_eq!(again[4000].a.load(Ordering::Relaxed), 0);
+        // A decommit keeps whole pages: elements below the page at or above the kept bytes stay.
+        again[10].c.store(3, Ordering::Relaxed);
+        // SAFETY: `again` is not used past element 200 from here on.
+        let given = unsafe { table.decommit_from(200) }.unwrap();
+        assert_eq!(
+            given,
+            5000 * 40 - 8192,
+            "200 elements are 8 000 bytes, two pages kept"
+        );
+        let kept = table.committed_elements();
+        assert_eq!(
+            kept.len(),
+            8192 / 40,
+            "whole elements within the pages kept"
+        );
+        assert_eq!(kept[10].c.load(Ordering::Relaxed), 3);
+        assert!(
+            table.commit_to((1 << 20) + 1).is_err(),
+            "more than the table holds"
+        );
+        // SAFETY: refused before anything is done.
+        assert!(unsafe { table.decommit_from((1 << 20) + 1) }.is_err());
+        let words = ReservedTable::<std::sync::atomic::AtomicU16>::new(1 << 20).unwrap();
+        words.commit_to(3).unwrap();
+        assert_eq!(words.committed_elements().len(), 3);
+        assert!(ReservedTable::<AtomicU64>::new(0).is_err());
+    }
+
+    /// ADR-034 C.4 (slice WS-RC3): a commit the system refuses — here the tests' commit limit —
+    /// is an error that leaves the committed prefix, and what it holds, as it was.
+    #[test]
+    fn a_reserved_tables_refused_commit_leaves_its_prefix() {
+        let table = ReservedTable::<AtomicU64>::with_commit_limit(1 << 20, 4096).unwrap();
+        table.commit_to(1000).unwrap();
+        table.committed_elements()[999].store(11, Ordering::Relaxed);
+        assert!(table.commit_to(5000).is_err(), "past the commit limit");
+        assert_eq!(table.committed(), 1000);
+        assert_eq!(table.committed_elements()[999].load(Ordering::Relaxed), 11);
+        table.commit_to(4096).unwrap();
+        assert_eq!(table.committed(), 4096);
     }
 
     /// ADR-025 V3: a 1 ms period is granted and ended with its value; a period of 0 is out of

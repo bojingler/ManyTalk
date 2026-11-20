@@ -595,6 +595,11 @@ fn copy_thread(shared: &Shared, index: usize) {
     }
 }
 
+// ADR-034 B.2 on Windows' reservation arm (slice WS-RC3): the leader's test commits the copy's
+// to-space ahead up to the bound the copy itself commits (`SharedHeap::copy_fits`).
+#[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+pub(crate) use imp::copy_bound;
+
 /// The words of a thread's committed copy chunk for a collection copied by `threads` threads, the
 /// serial copy chunk being `serial` words and the last collection's live words `live` (ADR-032
 /// A.4): the serial chunk over the threads, grown with the live heap — a sixteen-thousandth of it

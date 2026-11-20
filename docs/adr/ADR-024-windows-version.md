@@ -438,6 +438,14 @@ Job Object's limit, `--zeroed-semispaces`' 2 GiB and its refusals —, and so di
 at 1 to 127 threads. `SharedHeap` keeps its declared order on the arm (`repr(C)`), since a
 reservation's `Space` moved the allocation path's acquire loads past an AArch64 load's offset
 (ADR-032 A.1).
+*Amended 2026-11-19 (ADR-034 A.9, B.2, C.4, C.5; slice WS-RC3):* the sliding compaction's side
+tables on this arm are reservations of their own (`mt_platform::ReservedTable`, a `Reservation`
+lent as a table of atomics), committed ahead of a compaction's mark up to the share of whole
+regions of the carved words, committed again ahead of the touch between rounds, and decommitted
+where the heap gives them back; under `--zeroed-semispaces` zeroed allocations committed whole.
+B.2's test of the method counts the copy's commit ahead: a collection whose to-space the system
+refuses to commit compacts instead of reporting the process out of memory; under `never`, a fixed
+heap, a save and a load the refusal stays that report (ADR-034 A.9's amendment).
 
 **B.7 Line endings** (item 16). A new `.gitattributes`, `* text=auto eol=lf`: every text file is
 checked out with LF on every platform, whatever `core.autocrlf` says. A CRLF checkout breaks more

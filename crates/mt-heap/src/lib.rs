@@ -107,6 +107,10 @@
 #![allow(unsafe_code)]
 
 mod alloc;
+// ADR-034 A.9, B.2, C.4, C.5 (slice WS-RC3): the compaction on Windows' reservation arm — the side
+// tables' reservation, its commit ahead and decommit, the refusals —, run on that arm alone.
+#[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+mod arm_tests;
 // ADR-034 B, C (slices WS-RC2, WS-RC2d): `auto`'s test, bound, switch and return, the requested
 // compaction, the fixed heap under `always`.
 #[cfg(test)]

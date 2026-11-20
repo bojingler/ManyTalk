@@ -57,19 +57,22 @@
 //!
 //! **The side tables** (`SideTables`; A.3, C.4): the bitmap (one bit per word and one word more),
 //! the block offsets (16 bits per block) and the region records (40 bytes), 360 bytes per region
-//! of 16 KiB, three zeroed allocations made at the heap's first compaction and backed as touched.
-//! Off Windows' reservation arm they cover the semispace's reservation; on the arm, until WS-RC3
-//! gives them a reservation of their own committed ahead (A.9, C.4), they cover the carved words
-//! and grow with them. A refusal leaves the compaction impossible: the collection copies within
-//! its reservation, the round at the copying bound (C.4; slice WS-RC2,
+//! of 16 KiB, made at the heap's first compaction over the semispace's reservation's share: off
+//! Windows' reservation arm three zeroed allocations backed as touched; on the arm (slice WS-RC3;
+//! A.9, C.4) three reservations of their own, nothing committed, whose share of the carved words
+//! each compaction commits ahead of its mark (`SideTables::take_up`); under `--zeroed-semispaces`
+//! three zeroed allocations committed whole. A refusal — of the tables, or on the arm of that
+//! commit, whose pages are then given back — leaves the compaction impossible: the collection
+//! copies within its reservation, the round at the copying bound (C.4; slice WS-RC2,
 //! `SharedHeap::side_tables_refused`). Since slice WS-RC2 they are held while the heap compacts
 //! alone, and given back on `auto`'s return, after a requested compaction and after any collection
-//! that leaves the heap at the copying bound: since slice WS-RC2c, on macOS and Linux, by giving
-//! the pages of their share in use back and keeping the tables, the next compaction taking back
-//! what it uses (C.5; `SideTables`' documentation says what each table holds between compactions
-//! and why a page given back may hold its words' values or zero); elsewhere, and where the system
-//! refuses the give-back, by freeing them, as WS-RC2 did everywhere
-//! (`SharedHeap::give_back_side_tables`).
+//! that leaves the heap copying: since slice WS-RC2c, on macOS and Linux, by giving the pages of
+//! their share in use back and keeping the tables, the next compaction taking back what it uses
+//! (C.5; `SideTables`' documentation says what each table holds between compactions and why a
+//! page given back may hold its words' values or zero); on the arm by decommitting every page and
+//! keeping the reservations (slice WS-RC3); elsewhere — under `--zeroed-semispaces` and in the
+//! measuring build `zeroed-semispaces` — and where the system refuses the give-back, by freeing
+//! them, as WS-RC2 did everywhere (`SharedHeap::give_back_side_tables`).
 //!
 //! **A departure, said here** (A.6's last row): the bitmap and the first-object records are
 //! cleared by the job's threads at the compaction's end, inside its pause, not between rounds by
@@ -407,7 +410,9 @@ pub(crate) fn stack_bound_here(items: usize) {
 }
 
 /// The words of `space` one operation borrows (ADR-027 B.1 (ii)): nothing is carved during a
-/// compaction, so one view serves its whole stop (A.9).
+/// compaction, so one view serves its whole stop (A.9). The install lowers the top by a carve of
+/// the live words (`Space::lower_top`), after the last slide; the test builds' third visit takes a
+/// view of its own after it.
 fn view(space: &Space) -> View<'_> {
     #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
     {
@@ -423,6 +428,124 @@ fn view(space: &Space) -> View<'_> {
 // no value), each valid at zero: zeroed it is valid, and a page given back leaves each of its
 // atomics its value or zero (`mt_platform::Atomics`; ADR-034 C.5, slice WS-RC2c).
 unsafe impl mt_platform::Atomics for Region {}
+
+/// One side table's elements as the tables hold them: off Windows' reservation arm a zeroed
+/// allocation (`try_zeroed`), on it a [`Table`].
+#[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+type Storage<T> = Box<[T]>;
+
+/// One side table's elements as the tables hold them on the arm: a [`Table`].
+#[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+type Storage<T> = Table<T>;
+
+/// One side table on Windows' reservation arm (ADR-034 A.9, C.4, C.5; slice WS-RC3): a
+/// reservation of its own over the semispace's reservation's share (`mt_platform::ReservedTable`),
+/// committed ahead of a compaction's mark up to the share of the words it covers, touched ahead
+/// between rounds with a commit first, and decommitted when the heap gives the tables back
+/// (`Reservation::decommit_from`, D94's `VirtualFree`); or, under `--zeroed-semispaces`
+/// (`HeapConfig::zeroed_semispaces`, ADR-027 B.2), a zeroed allocation committed whole when made,
+/// as that switch's semispaces are (C.4), freed when given back.
+#[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+enum Table<T: mt_platform::Atomics> {
+    Reserved(mt_platform::ReservedTable<T>),
+    Plain(Box<[T]>),
+}
+
+#[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+impl<T: mt_platform::Atomics> Table<T> {
+    /// `n` elements: reserved, none committed, where `plain` is false — at most `limit` of them
+    /// committable in the tests of a refused commit ([`side_commit_limit_here`]) —; a zeroed
+    /// allocation of them where it is true. `None` when the system refuses either.
+    fn new(n: usize, plain: bool, limit: Option<usize>) -> Option<Table<T>> {
+        if plain {
+            return try_zeroed(n).map(Table::Plain);
+        }
+        let reserved = match limit {
+            Some(limit) => mt_platform::ReservedTable::with_commit_limit(n, limit),
+            None => mt_platform::ReservedTable::new(n),
+        };
+        reserved.ok().map(Table::Reserved)
+    }
+
+    /// The elements reserved (or allocated; the tests).
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        match self {
+            Table::Reserved(table) => table.len(),
+            Table::Plain(table) => table.len(),
+        }
+    }
+
+    /// The elements committed (the tests).
+    #[cfg(test)]
+    fn committed(&self) -> usize {
+        match self {
+            Table::Reserved(table) => table.committed(),
+            Table::Plain(table) => table.len(),
+        }
+    }
+
+    /// The elements a compaction or a touch may reach: the committed prefix, or the whole
+    /// allocation. Borrowed once for a compaction's stop ([`SideTables::view`]).
+    #[inline]
+    fn lent(&self) -> &[T] {
+        match self {
+            Table::Reserved(table) => table.committed_elements(),
+            Table::Plain(table) => table,
+        }
+    }
+
+    /// Commits the first `n` elements (at most the table's) unless they are: whether they are
+    /// committed. An allocation is committed whole.
+    fn commit_to(&self, n: usize) -> bool {
+        match self {
+            Table::Reserved(table) => table.commit_to(n.min(table.len())).is_ok(),
+            Table::Plain(_) => true,
+        }
+    }
+
+    /// Decommits every committed element and answers the bytes the system took back; `None`
+    /// where it cannot — an allocation, or a decommit the system refused —, for the caller to
+    /// free the tables (`SharedHeap::give_back_side_tables`).
+    ///
+    /// # Safety
+    ///
+    /// `mt_platform::ReservedTable::decommit_from`'s contract, from the call until the elements
+    /// are committed again: no slice this table lent ([`lent`](Self::lent)) is used, and no
+    /// other thread commits it while the call runs.
+    unsafe fn decommit(&self) -> Option<usize> {
+        match self {
+            // SAFETY: the caller keeps `decommit_from`'s contract over every element.
+            Table::Reserved(table) => unsafe { table.decommit_from(0) }.ok(),
+            Table::Plain(_) => None,
+        }
+    }
+}
+
+#[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+thread_local! {
+    /// The heap words whose share each side table this thread makes may commit — the bitmap, the
+    /// block offsets, the region records — or `None` for no limit
+    /// ([`side_commit_limit_here`], [`side_table_commit_limits_here`]).
+    static SIDE_COMMIT_LIMITS: std::cell::Cell<[Option<usize>; 3]> =
+        const { std::cell::Cell::new([None; 3]) };
+}
+
+/// Has the side tables this thread makes on the reservation's arm refuse every commit past the
+/// share of `words` heap words, as the system refuses one at its commit limit, or none: the tests
+/// of C.4's refusal on the arm (ADR-034 C.4, A.9; WS-RC2's review n2; slice WS-RC3).
+#[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+pub(crate) fn side_commit_limit_here(words: Option<usize>) {
+    side_table_commit_limits_here([words; 3]);
+}
+
+/// [`side_commit_limit_here`] for each table of its own — the bitmap, the block offsets, the
+/// region records —, so that a commit ahead may be granted for one table and refused for a later
+/// one (WS-RC3's review m3).
+#[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+pub(crate) fn side_table_commit_limits_here(words: [Option<usize>; 3]) {
+    SIDE_COMMIT_LIMITS.with(|l| l.set(words));
+}
 
 /// `n` zeroed elements, or `None` when the system refuses them (ADR-032 E.9's form, as
 /// `space::try_zeroed_words`): the allocator's zeroed path, which the operating system backs as
@@ -516,16 +639,26 @@ pub(crate) struct Region {
 ///   the only ones read.
 ///
 /// So the mark needs zero in the first two alone, and a give-back that leaves each word its value
-/// or zero — macOS's `MADV_FREE_REUSABLE`, Linux's zero (`mt_platform::give_back`) — leaves every
-/// table as a compaction may find it. The test builds check the first two at every compaction's
-/// start over what its count reads (`verify_zero`).
+/// or zero — macOS's `MADV_FREE_REUSABLE`, Linux's zero (`mt_platform::give_back`), the zero of a
+/// page Windows commits again after a decommit — leaves every table as a compaction may find it.
+/// The test builds check the first two at every compaction's start over what its count reads
+/// (`verify_zero`).
 ///
-/// **Their pages** (C.5): made zeroed at the heap's first compaction and backed as touched, the
-/// share of the heap words in use (`used`) touched by the compactions and the work between rounds.
-/// On macOS and Linux a give-back keeps the tables and gives the pages of that share back
-/// ([`give_back`](Self::give_back)); the next compaction, or the touch ahead, takes back what it
-/// uses first ([`take_up`](Self::take_up)) and pays its first touch once more. Elsewhere, and where
-/// the system refuses a give-back, they are freed instead (`SharedHeap::give_back_side_tables`).
+/// **Their pages** (C.5): made at the heap's first compaction over the semispace's reservation's
+/// share, the share of the heap words in use (`used`) touched by the compactions and the work
+/// between rounds. On macOS and Linux they are zeroed allocations backed as touched; a give-back
+/// keeps the tables and gives the pages of that share back ([`give_back`](Self::give_back)); the
+/// next compaction, or the touch ahead, takes back what it uses first ([`take_up`](Self::take_up))
+/// and pays its first touch once more. **On Windows' reservation arm** (A.9, C.4; slice WS-RC3)
+/// each table is a reservation of its own ([`Table`]): [`take_up`](Self::take_up) commits the
+/// share of whole regions ahead of the mark and of the work between rounds' touch, a refusal
+/// answered (C.4), and a give-back decommits every committed page and keeps the reservations; the
+/// next commit hands the pages out zeroed. Elsewhere, under `--zeroed-semispaces`, and where the
+/// system refuses a give-back, they are freed instead (`SharedHeap::give_back_side_tables`).
+///
+/// **One borrow for a compaction's stop** (A.9; slice WS-RC3): a compaction reads and writes the
+/// tables through [`Side`], borrowed once after its commit ahead ([`view`](Self::view)): on the
+/// arm the three committed prefixes, elsewhere the tables themselves.
 ///
 /// **The last region's tail** (the review's n2, accepted): a compaction's count and clear write
 /// the blocks of the region that holds its top whole, up to 31 bitmap and block-offset words past
@@ -534,13 +667,15 @@ pub(crate) struct Region {
 /// at most one in each of the two tables, and only where an earlier give-back reached it — is
 /// written without its take-back and left out of the footprint until a later take-up reaches it.
 /// Its words' values are not at stake: the count writes the offsets and the clear zeroes the bits.
+/// On the reservation's arm the commit covers whole regions, that tail included: a word past the
+/// committed prefix is past the borrow, which its bounds check stops.
 pub(crate) struct SideTables {
     /// One bit per word of the covered words and one word more (A.2).
-    bits: Box<[AtomicU64]>,
+    bits: Storage<AtomicU64>,
     /// Per block, the live words before it within its region (A.3).
-    offsets: Box<[AtomicU16]>,
+    offsets: Storage<AtomicU16>,
     /// Per region, its record.
-    regions: Box<[Region]>,
+    regions: Storage<Region>,
     /// The words the tables cover: a semispace's carved words up to it.
     words: usize,
     /// The heap words whose share of the tables is in use: taken up by a compaction or the touch
@@ -556,8 +691,28 @@ pub(crate) struct SideTables {
     given_bytes: AtomicUsize,
 }
 
+/// The side tables as a compaction borrows them for its stop (A.9; slice WS-RC3): off Windows'
+/// reservation arm the tables themselves, so that every body reads them as it did before.
+#[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+pub(crate) type Side<'a> = &'a SideTables;
+
+/// The side tables as a compaction borrows them for its stop on Windows' reservation arm (A.9;
+/// slice WS-RC3): each table's committed prefix, borrowed once after the compaction committed the
+/// share it covers ([`SideTables::take_up`]), with the reads the compaction makes of the tables
+/// elsewhere (`side_reads!`), so that one text of them serves both. Nothing commits or decommits
+/// the tables while a compaction runs: the work between rounds is cancelled and joined before its
+/// round, and a give-back follows its last use of the borrow.
+#[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+#[derive(Clone, Copy)]
+pub(crate) struct Side<'a> {
+    bits: &'a [AtomicU64],
+    offsets: &'a [AtomicU16],
+    regions: &'a [Region],
+}
+
 /// The elements of a table that hold the heap words `from..to`, `per` words an element (a block's
 /// or a region's).
+#[cfg(any(not(windows), feature = "zeroed-semispaces"))]
 fn share<T>(table: &[T], per: usize, from: usize, to: usize) -> &[T] {
     let end = to.div_ceil(per).min(table.len());
     &table[(from / per).min(end)..end]
@@ -566,6 +721,7 @@ fn share<T>(table: &[T], per: usize, from: usize, to: usize) -> &[T] {
 /// `part`, a part of `table`, widened to the whole granules (`mt_platform::GRANULE`) it lies on
 /// within `table`, so that a take-back reaches every page a given-back granule shares with it:
 /// a give-back advises only the granules wholly inside what it is handed (C.5).
+#[cfg(any(not(windows), feature = "zeroed-semispaces"))]
 fn widened<'t, T>(table: &'t [T], part: &[T]) -> &'t [T] {
     let size = size_of::<T>().max(1);
     let base = table.as_ptr() as usize;
@@ -577,8 +733,122 @@ fn widened<'t, T>(table: &'t [T], part: &[T]) -> &'t [T] {
     &table[from..to]
 }
 
+/// The reads and writes a compaction makes of its side tables, one text for the tables themselves
+/// (off Windows' reservation arm) and for [`Side`], the arm's borrow of them (slice WS-RC3): each
+/// body reaches `self.bits`, `self.offsets` and `self.regions` by index alone.
+macro_rules! side_reads {
+    () => {
+        /// The test builds' check before a compaction's mark (ADR-034 C.5, E.4; slice WS-RC2c):
+        /// what its count reads of the bitmap — the blocks of every region up to the one that
+        /// holds `top`, that region's whole (the review's n1) — and of the regions' first-object
+        /// records reads zero, whatever left them — the last compaction's clear, a give-back that
+        /// keeps a word its value or zero, a take-back. A fault names the first word that does
+        /// not.
+        #[cfg(any(test, feature = "heap-verify"))]
+        fn verify_zero(&self, top: usize) -> Result<(), String> {
+            let regions = (top / REGION_WORDS + 1).min(self.regions.len());
+            let blocks = (regions * REGION_BLOCKS).min(self.bits.len());
+            for (b, word) in self.bits[..blocks].iter().enumerate() {
+                let v = word.load(Ordering::Relaxed);
+                if v != 0 {
+                    return Err(format!("the bitmap's word {b} reads {v:#x}, not 0"));
+                }
+            }
+            for (r, region) in self.regions[..regions].iter().enumerate() {
+                let v = region.start.load(Ordering::Relaxed);
+                if v != 0 {
+                    return Err(format!("region {r}'s first-object record reads {v}, not 0"));
+                }
+            }
+            Ok(())
+        }
+
+        /// Whether the word `i` is marked.
+        #[inline(always)]
+        fn marked(&self, i: usize) -> bool {
+            self.bits[i / BLOCK_WORDS].load(Ordering::Relaxed) & (1 << (i % BLOCK_WORDS)) != 0
+        }
+
+        /// Sets word `i`'s bit; `true` when this call set it (a claim, A.2).
+        #[inline(always)]
+        fn claim(&self, i: usize) -> bool {
+            let bit = 1u64 << (i % BLOCK_WORDS);
+            self.bits[i / BLOCK_WORDS].fetch_or(bit, Ordering::AcqRel) & bit == 0
+        }
+
+        /// Sets the bits of the words `from..to` (A.2: an atomic or on each bitmap word an object
+        /// shares with a neighbour, a store on the words wholly inside it).
+        fn set_range(&self, from: usize, to: usize) {
+            if from >= to {
+                return;
+            }
+            let (first, last) = (from / BLOCK_WORDS, (to - 1) / BLOCK_WORDS);
+            let low = !0u64 << (from % BLOCK_WORDS);
+            let high = !0u64 >> (BLOCK_WORDS - 1 - (to - 1) % BLOCK_WORDS);
+            if first == last {
+                self.bits[first].fetch_or(low & high, Ordering::Relaxed);
+                return;
+            }
+            self.bits[first].fetch_or(low, Ordering::Relaxed);
+            for word in &self.bits[first + 1..last] {
+                word.store(!0, Ordering::Relaxed);
+            }
+            self.bits[last].fetch_or(high, Ordering::Relaxed);
+        }
+
+        /// The first set bit at or after `from`, below `to`.
+        fn next_set(&self, from: usize, to: usize) -> Option<usize> {
+            if from >= to {
+                return None;
+            }
+            let mut w = from / BLOCK_WORDS;
+            let mut bits = self.bits[w].load(Ordering::Relaxed) & (!0u64 << (from % BLOCK_WORDS));
+            loop {
+                if bits != 0 {
+                    let i = w * BLOCK_WORDS + bits.trailing_zeros() as usize;
+                    return (i < to).then_some(i);
+                }
+                w += 1;
+                if w * BLOCK_WORDS >= to {
+                    return None;
+                }
+                bits = self.bits[w].load(Ordering::Relaxed);
+            }
+        }
+
+        /// new(A) (A.3): the live words below word `a`, its new index when it is an object's first
+        /// word; three loads and a popcount, defined for every word up to the carved top.
+        #[inline(always)]
+        fn new_index(&self, a: usize) -> usize {
+            let b = a / BLOCK_WORDS;
+            let below = self.bits[b].load(Ordering::Relaxed) & ((1u64 << (a % BLOCK_WORDS)) - 1);
+            self.regions[a / REGION_WORDS].dest.load(Ordering::Relaxed)
+                + usize::from(self.offsets[b].load(Ordering::Relaxed))
+                + below.count_ones() as usize
+        }
+
+        /// The first word of the first marked object starting in region `r`, if one does.
+        #[inline]
+        fn first(&self, r: usize) -> Option<usize> {
+            let f = self.regions[r].first.load(Ordering::Relaxed);
+            (f != NO_FIRST).then(|| r * REGION_WORDS + usize::from(f))
+        }
+    };
+}
+
+#[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+impl SideTables {
+    side_reads!();
+}
+
+#[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+impl Side<'_> {
+    side_reads!();
+}
+
 impl SideTables {
     /// Tables over `words` words, or `None` when the system refuses them (C.4).
+    #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
     pub(crate) fn try_new(words: usize) -> Option<SideTables> {
         let blocks = words / BLOCK_WORDS + 1;
         let regions = words / REGION_WORDS + 1;
@@ -594,9 +864,57 @@ impl SideTables {
         })
     }
 
+    /// Tables over `words` words on Windows' reservation arm (A.9, C.4; slice WS-RC3): three
+    /// reservations, none of it committed, or under `--zeroed-semispaces` (`plain`) three zeroed
+    /// allocations committed whole (C.4); `None` when the system refuses them.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) fn try_new(words: usize, plain: bool) -> Option<SideTables> {
+        let blocks = words / BLOCK_WORDS + 1;
+        let regions = words / REGION_WORDS + 1;
+        // The tests of a refused commit (`side_table_commit_limits_here`): each table's share of
+        // so many words.
+        #[cfg(test)]
+        let limits = SIDE_COMMIT_LIMITS.with(std::cell::Cell::get);
+        #[cfg(not(test))]
+        let limits: [Option<usize>; 3] = [None; 3];
+        let [bits_limit, offsets_limit, regions_limit] = limits;
+        let blocks_of = |w: usize| w / BLOCK_WORDS + 1;
+        Some(SideTables {
+            bits: Table::new(blocks, plain, bits_limit.map(blocks_of))?,
+            offsets: Table::new(blocks, plain, offsets_limit.map(blocks_of))?,
+            regions: Table::new(regions, plain, regions_limit.map(|w| w / REGION_WORDS + 1))?,
+            words,
+            used: AtomicUsize::new(0),
+            given: AtomicUsize::new(0),
+            #[cfg(test)]
+            given_bytes: AtomicUsize::new(0),
+        })
+    }
+
     /// The heap words the tables cover.
     pub(crate) fn words(&self) -> usize {
         self.words
+    }
+
+    /// The tables as a compaction borrows them for its stop ([`Side`]; A.9): the tables
+    /// themselves.
+    #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+    #[inline]
+    pub(crate) fn view(&self) -> Side<'_> {
+        self
+    }
+
+    /// The tables as a compaction borrows them for its stop on the reservation's arm ([`Side`];
+    /// A.9; slice WS-RC3): each table's committed prefix, which covers the share the compaction
+    /// committed ahead of its mark ([`take_up`](Self::take_up)).
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    #[inline]
+    pub(crate) fn view(&self) -> Side<'_> {
+        Side {
+            bits: self.bits.lent(),
+            offsets: self.offsets.lent(),
+            regions: self.regions.lent(),
+        }
     }
 
     /// Takes the tables' share of the heap words below `to` into use (ADR-034 C.5; slice
@@ -605,12 +923,14 @@ impl SideTables {
     /// nothing elsewhere), so that whoever touches them pays their first touch alone, and the
     /// share in use rises to `to`. By a compaction's leader in its pause, before the mark (the
     /// share of its carved words and the word at its top), and by the work between rounds before
-    /// its touch ahead: never while another thread uses the tables.
-    pub(crate) fn take_up(&self, to: usize) {
+    /// its touch ahead: never while another thread uses the tables. Always `true` here: nothing
+    /// is committed (the reservation's arm's answers a refusal).
+    #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+    pub(crate) fn take_up(&self, to: usize) -> bool {
         let to = to.min(self.words + 1);
         let used = self.used.load(Ordering::Relaxed);
         if to <= used {
-            return;
+            return true;
         }
         let given = self.given.load(Ordering::Relaxed).min(to);
         if given > used {
@@ -628,19 +948,50 @@ impl SideTables {
             ));
         }
         self.used.store(to, Ordering::Relaxed);
+        true
+    }
+
+    /// Takes the tables' share of the heap words below `to` into use on Windows' reservation arm
+    /// (ADR-034 A.9, C.4, C.5; slice WS-RC3): **commits it ahead** — each table's elements up to
+    /// the end of the region that holds word `to − 1`, so that a compaction's count and clear,
+    /// which write that region's blocks whole, stay within the commit — and answers whether the
+    /// system granted it; a refusal leaves what was committed before as it was and the share in
+    /// use unchanged, for the caller to give the tables back (C.4: the compaction impossible).
+    /// Pages committed again after a give-back are zeroed. By a compaction's leader in its pause,
+    /// before the mark, and by the work between rounds before its touch ahead: never two at once.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) fn take_up(&self, to: usize) -> bool {
+        let to = to.min(self.words + 1);
+        if to <= self.used.load(Ordering::Relaxed) {
+            return true;
+        }
+        let regions = to.div_ceil(REGION_WORDS);
+        let granted = self.bits.commit_to(regions * REGION_BLOCKS)
+            && self.offsets.commit_to(regions * REGION_BLOCKS)
+            && self.regions.commit_to(regions);
+        if granted {
+            self.used.store(to, Ordering::Relaxed);
+        }
+        granted
     }
 
     /// Gives the pages of the tables' share in use back to the system and keeps the tables
     /// (ADR-034 C.5, B.4; slice WS-RC2c): `mt_platform::give_back` over each table's share,
     /// `madvise(MADV_FREE_REUSABLE)` on macOS and `MADV_DONTNEED` on Linux, the semispaces' own
-    /// path (ADR-032 E.3), on those two systems alone (elsewhere the tables are freed). Answers the
-    /// bytes given back, or `None` when the system refused a table's `madvise`: then pages of the
-    /// share may still be backed while the rule's marks count none, so the caller frees the
-    /// tables (the review's n5; `SharedHeap::give_back_side_tables`). Valid because each word left
-    /// its value or zero is a word a compaction may find (the type's documentation); inside a
-    /// pause, the work between rounds cancelled and joined, the compaction's threads gone.
+    /// path (ADR-032 E.3). Answers the bytes given back, or `None` when the system refused a
+    /// table's `madvise`: then pages of the share may still be backed while the rule's marks count
+    /// none, so the caller frees the tables (the review's n5; `SharedHeap::give_back_side_tables`).
+    /// Valid because each word left its value or zero is a word a compaction may find (the type's
+    /// documentation).
+    ///
+    /// # Safety
+    ///
+    /// Inside a collection's pause, the work between rounds cancelled and joined and the
+    /// compaction's threads gone: no other thread uses the tables while the call runs, and no
+    /// borrow of them ([`view`](Self::view)) is used after it (a store racing it may be lost to
+    /// zero; on Windows' reservation arm a borrow over decommitted pages would fault).
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    pub(crate) fn give_back(&self) -> Option<usize> {
+    pub(crate) unsafe fn give_back(&self) -> Option<usize> {
         let used = self.used.swap(0, Ordering::Relaxed);
         if used == 0 {
             return Some(0);
@@ -650,6 +1001,33 @@ impl SideTables {
         let offsets = mt_platform::give_back(share(&self.offsets, BLOCK_WORDS, 0, used));
         let regions = mt_platform::give_back(share(&self.regions, REGION_WORDS, 0, used));
         let bytes = bits.ok()? + offsets.ok()? + regions.ok()?;
+        #[cfg(test)]
+        self.given_bytes.fetch_add(bytes, Ordering::Relaxed);
+        Some(bytes)
+    }
+
+    /// Gives the tables' pages back on Windows' reservation arm and keeps the tables (ADR-034
+    /// A.9, C.4, C.5, B.4; slice WS-RC3): every committed page of each table decommitted
+    /// (`Reservation::decommit_from`, D94's `VirtualFree` with `MEM_DECOMMIT`), under ADR-032
+    /// E.3's argument — the tables have no bump pointer, nothing lies below one, and no borrow of
+    /// them is used after the call —, whatever the share in use says, so that a refused commit's
+    /// partial work goes too. Answers the bytes decommitted, or `None` where nothing can be
+    /// decommitted — `--zeroed-semispaces`' allocations — or the system refused it, for the caller
+    /// to free the tables, as elsewhere.
+    ///
+    /// # Safety
+    ///
+    /// As on macOS and Linux: inside a collection's pause, the work between rounds cancelled and
+    /// joined and the compaction's threads gone, no borrow of the tables ([`view`](Self::view)) is
+    /// used after the call until they are committed again, and nothing commits them meanwhile.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) unsafe fn give_back(&self) -> Option<usize> {
+        let used = self.used.swap(0, Ordering::Relaxed);
+        self.given.fetch_max(used, Ordering::Relaxed);
+        // SAFETY: the caller's contract is `decommit_from`'s for every slice these tables lent
+        // (`view`): none is used after the call until a commit, and no other thread commits them.
+        let bytes =
+            unsafe { self.bits.decommit()? + self.offsets.decommit()? + self.regions.decommit()? };
         #[cfg(test)]
         self.given_bytes.fetch_add(bytes, Ordering::Relaxed);
         Some(bytes)
@@ -666,141 +1044,61 @@ impl SideTables {
         )
     }
 
-    /// The test builds' check before a compaction's mark (ADR-034 C.5, E.4; slice WS-RC2c): what
-    /// its count reads of the bitmap — the blocks of every region up to the one that holds `top`,
-    /// that region's whole (the review's n1) — and of the regions' first-object records reads
-    /// zero, whatever left them — the last compaction's clear, a give-back that keeps a word its
-    /// value or zero, a take-back. A fault names the first word that does not.
-    #[cfg(any(test, feature = "heap-verify"))]
-    fn verify_zero(&self, top: usize) -> Result<(), String> {
-        let regions = (top / REGION_WORDS + 1).min(self.regions.len());
-        let blocks = (regions * REGION_BLOCKS).min(self.bits.len());
-        for (b, word) in self.bits[..blocks].iter().enumerate() {
-            let v = word.load(Ordering::Relaxed);
-            if v != 0 {
-                return Err(format!("the bitmap's word {b} reads {v:#x}, not 0"));
-            }
-        }
-        for (r, region) in self.regions[..regions].iter().enumerate() {
-            let v = region.start.load(Ordering::Relaxed);
-            if v != 0 {
-                return Err(format!("region {r}'s first-object record reads {v}, not 0"));
-            }
-        }
-        Ok(())
+    /// The bytes the tables hold committed on the reservation's arm (the tests): each table's
+    /// committed elements, or an allocation's whole.
+    #[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) fn committed_bytes(&self) -> usize {
+        self.bits.committed() * 8
+            + self.offsets.committed() * 2
+            + self.regions.committed() * size_of::<Region>()
     }
 
     /// Touches the pages of the tables' share of the heap words `from..to` for writing without
     /// changing a value (ADR-034 C.5: the work between rounds touches them ahead as the carved
     /// range grows; ADR-032 F item 3's compare-and-swap of a word with its own value, a word a
     /// 4 KiB page of each table), what a give-back gave back of it taken back first
-    /// ([`take_up`](Self::take_up)). A compare-and-swap with its own value keeps every value
-    /// (the type's documentation: zero, or a value a compaction writes before it reads).
-    pub(crate) fn touch(&self, from: usize, to: usize) {
+    /// ([`take_up`](Self::take_up)) — on Windows' reservation arm committed first, as a
+    /// semispace's touch commits first (`Space::touch`; slice WS-RC3). A compare-and-swap with its
+    /// own value keeps every value (the type's documentation: zero, or a value a compaction writes
+    /// before it reads). `false` when the system refuses the commit, nothing touched.
+    pub(crate) fn touch(&self, from: usize, to: usize) -> bool {
         let to = to.min(self.words);
         if from >= to {
-            return;
+            return true;
         }
-        self.take_up(to);
+        if !self.take_up(to) {
+            return false;
+        }
+        let side = self.view();
         let (b0, b1) = (
             from / BLOCK_WORDS,
-            to.div_ceil(BLOCK_WORDS).min(self.bits.len()),
+            to.div_ceil(BLOCK_WORDS).min(side.bits.len()),
         );
-        touch_pages(&self.bits[b0..b1], |word| {
+        touch_pages(&side.bits[b0..b1], |word| {
             let v = word.load(Ordering::Relaxed);
             let _ = word.compare_exchange(v, v, Ordering::Relaxed, Ordering::Relaxed);
         });
-        touch_pages(&self.offsets[b0..b1.min(self.offsets.len())], |word| {
+        touch_pages(&side.offsets[b0..b1.min(side.offsets.len())], |word| {
             let v = word.load(Ordering::Relaxed);
             let _ = word.compare_exchange(v, v, Ordering::Relaxed, Ordering::Relaxed);
         });
         let (r0, r1) = (
             from / REGION_WORDS,
-            to.div_ceil(REGION_WORDS).min(self.regions.len()),
+            to.div_ceil(REGION_WORDS).min(side.regions.len()),
         );
-        touch_pages(&self.regions[r0..r1], |region| {
+        touch_pages(&side.regions[r0..r1], |region| {
             let v = region.dest.load(Ordering::Relaxed);
             let _ = region
                 .dest
                 .compare_exchange(v, v, Ordering::Relaxed, Ordering::Relaxed);
         });
+        true
     }
 
     /// The bytes the tables reserve (A.3: about 2.2 % of the covered words; the tests).
     #[cfg(test)]
     pub(crate) fn bytes(&self) -> usize {
         self.bits.len() * 8 + self.offsets.len() * 2 + self.regions.len() * size_of::<Region>()
-    }
-
-    /// Whether the word `i` is marked.
-    #[inline(always)]
-    fn marked(&self, i: usize) -> bool {
-        self.bits[i / BLOCK_WORDS].load(Ordering::Relaxed) & (1 << (i % BLOCK_WORDS)) != 0
-    }
-
-    /// Sets word `i`'s bit; `true` when this call set it (a claim, A.2).
-    #[inline(always)]
-    fn claim(&self, i: usize) -> bool {
-        let bit = 1u64 << (i % BLOCK_WORDS);
-        self.bits[i / BLOCK_WORDS].fetch_or(bit, Ordering::AcqRel) & bit == 0
-    }
-
-    /// Sets the bits of the words `from..to` (A.2: an atomic or on each bitmap word an object
-    /// shares with a neighbour, a store on the words wholly inside it).
-    fn set_range(&self, from: usize, to: usize) {
-        if from >= to {
-            return;
-        }
-        let (first, last) = (from / BLOCK_WORDS, (to - 1) / BLOCK_WORDS);
-        let low = !0u64 << (from % BLOCK_WORDS);
-        let high = !0u64 >> (BLOCK_WORDS - 1 - (to - 1) % BLOCK_WORDS);
-        if first == last {
-            self.bits[first].fetch_or(low & high, Ordering::Relaxed);
-            return;
-        }
-        self.bits[first].fetch_or(low, Ordering::Relaxed);
-        for word in &self.bits[first + 1..last] {
-            word.store(!0, Ordering::Relaxed);
-        }
-        self.bits[last].fetch_or(high, Ordering::Relaxed);
-    }
-
-    /// The first set bit at or after `from`, below `to`.
-    fn next_set(&self, from: usize, to: usize) -> Option<usize> {
-        if from >= to {
-            return None;
-        }
-        let mut w = from / BLOCK_WORDS;
-        let mut bits = self.bits[w].load(Ordering::Relaxed) & (!0u64 << (from % BLOCK_WORDS));
-        loop {
-            if bits != 0 {
-                let i = w * BLOCK_WORDS + bits.trailing_zeros() as usize;
-                return (i < to).then_some(i);
-            }
-            w += 1;
-            if w * BLOCK_WORDS >= to {
-                return None;
-            }
-            bits = self.bits[w].load(Ordering::Relaxed);
-        }
-    }
-
-    /// new(A) (A.3): the live words below word `a`, its new index when it is an object's first
-    /// word; three loads and a popcount, defined for every word up to the carved top.
-    #[inline(always)]
-    fn new_index(&self, a: usize) -> usize {
-        let b = a / BLOCK_WORDS;
-        let below = self.bits[b].load(Ordering::Relaxed) & ((1u64 << (a % BLOCK_WORDS)) - 1);
-        self.regions[a / REGION_WORDS].dest.load(Ordering::Relaxed)
-            + usize::from(self.offsets[b].load(Ordering::Relaxed))
-            + below.count_ones() as usize
-    }
-
-    /// The first word of the first marked object starting in region `r`, if one does.
-    #[inline]
-    fn first(&self, r: usize) -> Option<usize> {
-        let f = self.regions[r].first.load(Ordering::Relaxed);
-        (f != NO_FIRST).then(|| r * REGION_WORDS + usize::from(f))
     }
 }
 
@@ -836,6 +1134,15 @@ impl Compactor {
         lock(&self.side)
             .as_ref()
             .map_or((0, 0, 0), SideTables::marks)
+    }
+
+    /// The side tables' committed bytes on Windows' reservation arm, 0 while none are held (the
+    /// tests of A.9, C.4 and C.5 there; slice WS-RC3).
+    #[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) fn side_table_committed(&self) -> usize {
+        lock(&self.side)
+            .as_ref()
+            .map_or(0, SideTables::committed_bytes)
     }
 }
 
@@ -1006,7 +1313,8 @@ pub(crate) struct Job<'a> {
     space: View<'a>,
     /// Its carved words when the collection started.
     top: usize,
-    side: &'a SideTables,
+    /// The side tables, one borrow for the whole stop (A.9; slice WS-RC3).
+    side: Side<'a>,
     /// The chunk table when the collection started, for the rescan's walk.
     chunks: &'a [Chunk],
     /// The `nil` before the compaction: slots cleared while marking hold it until the slide
@@ -1726,7 +2034,7 @@ fn visit_roots(
 /// build (A.3's guard) —, anything else stays.
 struct Mapping<'a> {
     space: View<'a>,
-    side: &'a SideTables,
+    side: Side<'a>,
     new_nil: Oop,
     discarded: u64,
 }
@@ -2235,7 +2543,7 @@ pub fn plan_slides(plan: &mut impl SlidePlan, live: usize) {
 
 /// The compaction's [`SlidePlan`]: the region records of the regions in `ne`.
 struct Plan<'a> {
-    side: &'a SideTables,
+    side: Side<'a>,
     ne: &'a [u32],
     /// The seeded defect `WaitsOneShort` (the tests): every region that waits counts one short.
     short: bool,
@@ -2334,18 +2642,29 @@ impl SharedHeap {
     /// that fails) the tables are freed, so that no page stays backed that the rule's marks no
     /// longer count, and the next compaction makes them again (the review's n5).
     ///
-    /// **Elsewhere they are freed**, as WS-RC2 built it: `mt_platform::give_back` gives nothing
-    /// back there — on Windows the semispaces' reservation arm decommits its own words (ADR-032
-    /// D.8) —, so kept tables would keep their pages. On Windows' reservation arm the tables cover
-    /// twice the carved words (at least 1 Mi words), not the reservation, so their remaking costs a
-    /// pass over twice the carved range's share, not over the reservation's, until WS-RC3 gives
-    /// them a reservation of their own (A.9, C.4).
+    /// **On Windows' reservation arm the tables are kept too** (slice WS-RC3; A.9, C.4, C.5):
+    /// each a reservation of its own, their committed pages decommitted
+    /// ([`SideTables::give_back`]); the next compaction commits the share it uses again, zeroed.
+    ///
+    /// **Elsewhere they are freed**, as WS-RC2 built it — under `--zeroed-semispaces`, whose
+    /// tables are zeroed allocations committed whole (C.4), and in the measuring build
+    /// `zeroed-semispaces` —: `mt_platform::give_back` gives nothing back there, so kept tables
+    /// would keep their pages.
     pub(crate) fn give_back_side_tables(&self) -> (usize, u64) {
         lock(&self.stats).side_table_words = 0;
         let mut held = lock(&self.rule.compactor.side);
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "linux",
+            all(windows, not(feature = "zeroed-semispaces"))
+        ))]
         if let Some(side) = held.as_ref()
-            && let Some(given) = self.side_tables_given_back(side)
+            // SAFETY: inside a collection's pause, the work between rounds cancelled and joined
+            // by its leader before the round opened and the collection's threads gone: no other
+            // thread uses the tables, and no borrow of them exists — a compaction's ends with its
+            // `compact`, and this lock, held to the end of the call, is the one place they are
+            // reached from (ADR-034 C.5; ADR-032 E.3's argument).
+            && let Some(given) = unsafe { self.side_tables_given_back(side) }
         {
             return given;
         }
@@ -2353,9 +2672,10 @@ impl SharedHeap {
         (0, 0)
     }
 
-    /// Frees the side tables (B.4, C.5): elsewhere than on macOS and Linux, or after a give-back
-    /// the system refused, where a compaction's rule step gave them back; the caller holds no lock
-    /// of theirs ([`give_back_side_tables`](Self::give_back_side_tables)).
+    /// Frees the side tables (B.4, C.5): elsewhere than on macOS, Linux and Windows' reservation
+    /// arm, or after a give-back the system refused, where a compaction's rule step gave them
+    /// back; the caller holds no lock of theirs
+    /// ([`give_back_side_tables`](Self::give_back_side_tables)).
     fn free_side_tables(&self) {
         *lock(&self.rule.compactor.side) = None;
         lock(&self.stats).side_table_words = 0;
@@ -2364,10 +2684,20 @@ impl SharedHeap {
     /// [`SideTables::give_back`] inside a pause, timed and counted with the pages the pauses give
     /// back (`Background::note_given_back`): the words given back and the nanoseconds, or `None`
     /// when the system refused it, for the caller to free the tables.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    fn side_tables_given_back(&self, side: &SideTables) -> Option<(usize, u64)> {
+    ///
+    /// # Safety
+    ///
+    /// [`SideTables::give_back`]'s: inside a collection's pause, no other thread using the
+    /// tables, no borrow of them used after the call.
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "linux",
+        all(windows, not(feature = "zeroed-semispaces"))
+    ))]
+    unsafe fn side_tables_given_back(&self, side: &SideTables) -> Option<(usize, u64)> {
         let started = Instant::now();
-        let words = side.give_back()? / 8;
+        // SAFETY: the caller's contract is `give_back`'s.
+        let words = unsafe { side.give_back() }? / 8;
         self.copiers.background().note_given_back(words);
         Some((words, started.elapsed().as_nanos() as u64))
     }
@@ -2397,9 +2727,9 @@ impl SharedHeap {
         let started = Instant::now();
         let active = &self.spaces[self.active.load(Ordering::Acquire)];
         let top = active.top();
-        // The side tables (A.3, C.4): made at the first compaction — off Windows' reservation arm
-        // over the reservation, on the arm over the carved words, grown with them —, a refusal
-        // leaving the collection to the copy.
+        // The side tables (A.3, C.4): made at the first compaction over the semispace's
+        // reservation's share — on Windows' reservation arm a reservation of their own (slice
+        // WS-RC3) —, a refusal leaving the collection to the copy.
         let mut held = lock(&self.rule.compactor.side);
         // The tests' refusal (C.4; [`refuse_side_tables_here`]).
         #[cfg(test)]
@@ -2409,14 +2739,14 @@ impl SharedHeap {
         }
         if held.as_ref().is_none_or(|side| side.words < top) {
             *held = None;
-            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
             let words = active.max_words().max(top);
+            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+            let made = SideTables::try_new(words);
+            // On the arm (A.9, C.4): reserved, nothing committed; under `--zeroed-semispaces`
+            // zeroed allocations committed whole, as its semispaces are (ADR-027 B.2).
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-            let words = top
-                .saturating_mul(2)
-                .max(1 << 20)
-                .min(active.max_words().max(top));
-            match SideTables::try_new(words) {
+            let made = SideTables::try_new(words, self.config.zeroed_semispaces);
+            match made {
                 Some(side) => *held = Some(side),
                 None => return false,
             }
@@ -2426,7 +2756,27 @@ impl SharedHeap {
         let side = held.as_ref().expect("the side tables were made");
         // C.5 (slice WS-RC2c): the share of the carved words and the word at the top taken into
         // use, what a give-back gave back of it taken back first; the first touch is the mark's.
-        side.take_up(top + 1);
+        // On Windows' reservation arm (A.9, C.4; slice WS-RC3) the share committed ahead of the
+        // mark: a refusal leaves the compaction impossible, the tables' pages are given back —
+        // what this call committed of them with the rest, so that no page stays committed that
+        // the rule's marks, reset in the refused round's pause, no longer count (WS-RC2's review
+        // n2) — and the collection copies (C.4; `collect_world`).
+        if !side.take_up(top + 1) {
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            {
+                // SAFETY: inside the pause, the work between rounds cancelled and joined before
+                // the round opened, the collection's threads not yet started: no other thread
+                // uses the tables, and no borrow of them exists (`compact` has not run).
+                match unsafe { self.side_tables_given_back(side) } {
+                    // Counted with the pages the pauses give back, and in this pause's note: the
+                    // copy's rule step takes it (`RuleState::given_now`; WS-RC3's review n2).
+                    // The order of the locks is `compact`'s, whose rule step runs under `held`.
+                    Some((words, ns)) => self.rule.note_given_now(words, ns),
+                    None => *held = None,
+                }
+            }
+            return false;
+        }
         #[cfg(feature = "gc-census")]
         crate::gc_census::collection_begins();
         let free_side = or_abort("leader", || {
@@ -2436,8 +2786,8 @@ impl SharedHeap {
         });
         drop(held);
         // C.5, B.4: the side tables freed where the rule step gave them back and `compact` did
-        // not give their pages back, the tables kept (elsewhere than on macOS and Linux, or a
-        // give-back the system refused).
+        // not give their pages back, the tables kept (elsewhere than on macOS, Linux and Windows'
+        // reservation arm, or a give-back the system refused).
         if free_side {
             self.free_side_tables();
         }
@@ -2446,14 +2796,23 @@ impl SharedHeap {
 
     /// [`SharedHeap::collect_world_by_compaction`]'s body, under [`or_abort`]; `true` when the
     /// caller is to free the side tables: the rule step gave them back (B.4, C.5) and their pages
-    /// could not be given back in the pause, the tables kept — elsewhere than on macOS and Linux,
-    /// or where the system refused the give-back.
+    /// could not be given back in the pause, the tables kept — elsewhere than on macOS, Linux and
+    /// Windows' reservation arm, or where the system refused the give-back.
+    ///
+    /// **One view of the active semispace and one borrow of the side tables for the whole stop**
+    /// (A.9; slice WS-RC3, as built): both are taken here, before the mark — the tables' share
+    /// committed ahead by the caller —, and serve every phase; nothing carves the semispace or
+    /// commits the tables until the install, whose `lower_top` carves the live words again after
+    /// the last slide. The give-backs of the rule step's pause (the active semispace's pages above
+    /// the threshold, C.5; the tables', B.4) follow the last use of either: on the arm they lower
+    /// the committed prefixes the two were taken over, which nothing reads again (ADR-032 E.3's
+    /// argument); the test builds' third visit takes a view of its own.
     #[allow(clippy::too_many_arguments)]
     fn compact(
         &self,
         active: &Space,
         top: usize,
-        side: &SideTables,
+        tables: &SideTables,
         roots: &mut [&mut dyn Roots],
         lent: &[&WorkerSlot],
         cause: Cause,
@@ -2462,6 +2821,8 @@ impl SharedHeap {
         started: Instant,
     ) -> bool {
         let threads = threads.clamp(1, crate::MAX_COPY_THREADS as usize);
+        // A.9: the side tables borrowed once for the stop, after the caller's commit ahead.
+        let side = tables.view();
         // The review's n2: a compaction unwinds instead of aborting only at one thread (the tests'
         // seeded defects); with helpers an unwinding leader would leave the frame that owns the job.
         #[cfg(test)]
@@ -2861,18 +3222,26 @@ impl SharedHeap {
             // The nursery knob spaces copies alone (WS-RC1's departure).
             #[cfg(any(feature = "gc-log", feature = "gc-census"))]
             labelled: 0,
-            side: Some(side),
+            side: Some(tables),
         });
         // C.5, B.4 (slice WS-RC2c): on macOS and Linux the side tables' pages are given back
-        // inside the pause where the rule step says so, the tables kept (`give_back_side_tables`);
-        // elsewhere, or where the system refuses it, the caller frees them once it holds no lock
-        // of theirs.
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        // inside the pause where the rule step says so, the tables kept (`give_back_side_tables`),
+        // and on Windows' reservation arm decommitted (slice WS-RC3); elsewhere, or where the
+        // system refuses it, the caller frees them once it holds no lock of theirs.
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "linux",
+            all(windows, not(feature = "zeroed-semispaces"))
+        ))]
         let (placed, free_side) = {
             let mut placed = placed;
             let mut free_side = false;
             if placed.drop_side {
-                match self.side_tables_given_back(side) {
+                // SAFETY: inside the pause, after the job's end (`finish.end()`: the helpers have
+                // left) and after the last use of `side`, this stop's one borrow of the tables
+                // (A.9); the work between rounds was cancelled and joined before the round and
+                // runs again only after it, committing what it touches first (`take_up`).
+                match unsafe { self.side_tables_given_back(tables) } {
                     Some((words, ns)) => {
                         placed.given_back.0 += words;
                         placed.given_back.1 += ns;
@@ -2882,7 +3251,11 @@ impl SharedHeap {
             }
             (placed, free_side)
         };
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "linux",
+            all(windows, not(feature = "zeroed-semispaces"))
+        )))]
         let free_side = placed.drop_side;
         let target = placed.capacity;
         self.place_threshold(target, 0, placed.bound);

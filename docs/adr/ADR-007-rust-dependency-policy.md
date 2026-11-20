@@ -185,6 +185,17 @@ would write ourselves.
   allocate), and only when that number is the storing heap's: numbers are never reused and a heap
   keeps every slot it made until it drops, so the slot is alive while the heap is borrowed. The
   shipped build compiles none of it; no function, no `Send` or `Sync` and no dependency is added.*
+  *Note 2026-11-19 (ADR-034 A.9, C.4, C.5; slice WS-RC3):* no foreign function joins
+  `mt-platform`. `ReservedTable<T: Atomics>` holds a `Reservation` and lends its committed prefix
+  as whole elements of `T`, never as words: two `unsafe` items, each with its `// SAFETY:` comment —
+  the slice `committed_elements` lends (aligned for `T`, inside the committed bytes, reached only
+  as `T`'s atomics, each valid at zero, `Atomics`' contract) and `decommit_from`, an `unsafe fn`
+  whose contract is `Reservation::decommit_from`'s; its `Send` and `Sync` are derived. In
+  `mt-heap`, on Windows' reservation arm, the compaction's side tables decommit through it in one
+  block (`compact::Table::decommit`, an `unsafe fn`), and `SideTables::give_back` became an
+  `unsafe fn` on every platform — inside a collection's pause, no other thread using the tables,
+  no borrow of them used after the call —, its callers' blocks stating that argument. No
+  dependency is added.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

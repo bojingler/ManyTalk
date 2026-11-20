@@ -386,6 +386,26 @@ about 10 to 15 copying threads) is E.3's reading.
   ahead commits on demand (`Space::acquire`), and a refusal there fails `Job::carve`'s `expect`
   mid-copy, an abort with helpers (`or_abort`), as it does today. B.2's test catches the commit
   made ahead, not that one.
+- *Amended 2026-11-19 (slice WS-RC3), as built.* **One view and one borrow**: a compaction takes
+  one view of the active semispace and one borrow of its side tables (`compact::Side`, each
+  table's committed prefix) before the mark, and they serve every phase; the install's
+  `lower_top` carves the live words again after the last slide, and the give-backs of the rule
+  step's pause (C.5, B.4) follow the last use of either. **The side tables** are three
+  reservations, one a table (`mt_platform::ReservedTable`, a `Reservation` lent as a table of
+  atomics), over the semispace's reservation's share; the commit ahead of the mark covers whole
+  regions up to the one that holds the top, since the count and the clear write that region's
+  blocks whole. **A refused commit of the tables** gives their pages back, what the refused call
+  committed with the rest, counted with the pages the pause gives back (WS-RC3's review n2), and
+  the collection copies within its reservation under every setting (C.4 as WS-RC2's ruling built
+  it), its round at the copying bound. **The copy's commit ahead is
+  part of B.2's test** (`SharedHeap::copy_fits`): where the counts pass, the leader commits the
+  to-space as the copy would before anything moves, and a refusal sends the collection to the
+  compaction. That holds under `auto` with a ceiling alone, where B.2's test chooses the method.
+  **What stays an abort**: a carve past the commit ahead mid-copy (above); and the copy's commit
+  ahead refused where no compaction stands in, the process's out-of-memory report before anything
+  moves, as before. That is every copy B.2's test does not choose: under `never`; in a heap under
+  `--heap-fixed` or without a ceiling, whatever the setting; for an image's save or load and the
+  count-up's scratch heap; and for the copy a refused round of the tables falls back to.
 
 ### B. When it runs (item 2)
 
@@ -639,6 +659,15 @@ The floor stays twice the live words, the ceiling's bound winning where they con
 - *Windows' reservation arm*: a `Reservation` of their own (ADR-024 B.6), committed ahead of the
   mark up to the carved range's share and decommitted by `Reservation::decommit_from` (D94's
   `VirtualFree`), with ADR-032 E.3's argument: above its bump pointer, no view of it lent.
+  *Amended 2026-11-19 (slice WS-RC3), as built:* a reservation for each of the three tables
+  (`mt_platform::ReservedTable`), made at the first compaction over the semispace's reservation's
+  share with nothing committed (address space alone: about 1.4 GiB beside the administrator's
+  Windows machine's 64 GiB semispaces); committed ahead of the mark in whole regions, and ahead of
+  the work between rounds' touch, which commits before it touches; given back where macOS and
+  Linux give theirs back (C.5, B.4) by decommitting every committed page, the reservations kept, so
+  that the next commit hands the pages out zeroed — the tables' words between compactions are
+  zero or written before they are read (`SideTables`' rustdoc) —; a refusal of the commit as
+  A.9's amendment says.
 - *`--zeroed-semispaces`* (ADR-027 B.2): its commit stays 4 GiB at the heap's creation; under
   `auto` the threshold may reach C′ of its 2 GiB ceiling (about 1.96 GiB instead of 1 GiB), the
   side tables committed beside it (about 45 MiB, derived). `--heap-limit` above 2G and
@@ -646,7 +675,9 @@ The floor stays twice the live words, the ceiling's bound winning where they con
   committed whole (`manytalk`'s session), which cannot be given back, so B.2's "within C at every
   moment" does not hold under the switch; it never did in the switch's unit, both semispaces
   committed from the heap's creation (the review's m9). Its side tables are a zeroed allocation
-  too, committed whole at the first compaction.
+  too, committed whole at the first compaction. *As built (slice WS-RC3):* over the reservation's
+  share, about 45 MiB at its 2 GiB, freed where the other platforms' tables are given back (no
+  page of an allocation can be decommitted) and made again at the next compaction.
 - *Two zones*: ADR-033 A.8's reservations; the side tables cover the old zone's semispaces.
 
 **C.5 Pages given back, and touched** (ADR-032 E.3 and F item 3's work between rounds).
@@ -2524,3 +2555,182 @@ reports `switched`, and its touched words count the plans as B.2's test does (th
   back before a compaction under `always` begins (a test-only reading of its marks then), and
   `touched_words` counting the plans.
 
+## Implementation notes of slice WS-RC3 (ADR-034 A.9, B.2, C.4, C.5; 2026-11-19)
+
+On branch `ws-rc3` from main 970df1ce (the administrator, 2026-11-17 23:57: "Please go on."; D102,
+D104), written on the release machine and rebased onto main bbb12601 (WS-RC2d, WS-K24, WS-E10.2
+and WS-AP1 merged) before its checks ran on the administrator's Windows machine, on the evening of
+2026-11-19. What ADR-034 leaves to Windows' reservation arm,
+`cfg(all(windows, not(feature = "zeroed-semispaces")))`.
+
+**What was built.**
+
+- *The side tables' reservation* (A.9, C.4; ADR-024 B.6). `mt_platform::ReservedTable<T:
+  Atomics>`, a commit of its own (f1717a3d): a `Reservation` lent as a table of `T` by its
+  committed prefix, as whole elements and never as words (`commit_to`, `committed_elements`,
+  inlined, and the unsafe `decommit_from`, whose contract is `Reservation::decommit_from`'s). No
+  foreign function is added. On the arm `SideTables` holds three of them (`compact::Table`), made
+  at the first compaction over the semispace's reservation's share — the size off the arm, where
+  WS-RC1 had zeroed allocations over twice the carved words, at least 1 Mi words, grown with them
+  — with nothing committed.
+- *The commit ahead of the mark* (C.4). `SideTables::take_up`, before the mark, commits each
+  table's elements up to the end of the region that holds the top: the count and the clear write
+  that region's blocks whole (WS-RC2c's review n2), and on the arm a word past the commit is past
+  the borrow, which its bounds check stops. The work between rounds' touch ahead commits first
+  (`SideTables::touch`, as `Space::touch` does) and stops where the system refuses.
+- *The decommit* (C.5, B.4). Where macOS and Linux give the tables' pages back — on `auto`'s
+  return, after a requested compaction and after any collection that leaves the heap copying —
+  the arm decommits every committed page of the three tables and keeps the reservations
+  (`SideTables::give_back`, now an `unsafe fn` on every platform: inside a pause, no other thread
+  using the tables and no borrow of them used after the call); the next commit hands the pages
+  out zeroed, which the tables' contents between compactions allow (`SideTables`' rustdoc). Under
+  `--zeroed-semispaces` (`HeapConfig::zeroed_semispaces`) the tables are zeroed allocations over
+  the reservation's share, committed whole when made, freed when given back (C.4).
+- *One view, one borrow* (A.9). As built, one view of the active semispace and one borrow of the
+  tables (`compact::Side`: on the arm the three committed prefixes, borrowed after the commit
+  ahead; off it `&SideTables`) serve the whole stop; nothing carves the semispace or commits the
+  tables until the install, whose `lower_top` carves the live words again after the last slide;
+  the give-backs in the rule step's pause follow the last use of either, and the test builds'
+  third visit takes a view of its own.
+- *A refused commit of the tables* (C.4; WS-RC2's review n2). The compaction gives the tables'
+  pages back — what the refused call committed with the rest —, keeps the reservations, and the
+  collection copies within its reservation, its round at the copying bound (C.4 as WS-RC2 built
+  the integrator's ruling); the rule step of that round resets the tables' marks.
+- *A refused copy commit compacts* (B.2; F.1's row). `SharedHeap::copy_fits` on the arm: where
+  the counts pass, the leader commits the to-space as the copy would before anything moves
+  (`copy_commit_granted`: the active semispace's carved words, a lane chunk's tail for each
+  copying thread, a copy chunk's for each label, `gc_par`'s `copy_bound`), and a refusal sends the
+  collection to the compaction instead of the process's out-of-memory report. The copy that
+  follows a granted commit finds it made.
+- *What stays an abort* (A.9, the review's m4). A carve past the commit ahead mid-copy, as
+  before; and the copy's commit ahead refused where no compaction stands in — under `never`, where
+  B.2's test does not apply (`--heap-fixed`, no ceiling), for an image's save or load, and for the
+  copy a refused round of the tables falls back to: the process's out-of-memory report before
+  anything moves.
+- *The switch's decommit of the idle semispace* (C.5): nothing of the arm's own was left to build.
+  Since WS-RC2d (D116) the switch, the return and the shrink give pages back through one path,
+  `SharedHeap::give_back_now`, whose `Space::give_back` on the arm is the reservation's decommit
+  from the given word on (`Reservation::decommit_from`, WS-RC2's code), above the semispace's bump
+  pointer and inside the pause (ADR-032 E.3's argument); the next carve or copy commits first.
+
+**Off the arm nothing changes.** `Side` is `&SideTables` there and the reads the compaction makes
+of the tables are one text for both (`side_reads!`); `take_up` and `touch` answer whether a commit
+was granted, always so off the arm; `give_back` is an `unsafe fn` with the contract it had in
+prose. `cargo test -p mt-heap -p mt-platform` on the release machine: 168 and 35 passed.
+
+**Tests** (`arm_tests.rs`, compiled on the arm alone; the test hooks `space::limit_commits_here`
+and `compact::side_commit_limit_here` give a semispace or the tables a commit limit, so that the
+reservation's own refusal is what the tests meet):
+
+- `the_side_tables_are_reserved_committed_ahead_of_the_mark_and_decommitted`;
+- `a_refused_commit_of_the_side_tables_copies_and_gives_them_back` (C.4, n2);
+- `a_later_tables_refused_commit_gives_back_what_the_earlier_ones_committed` (WS-RC3's review m3,
+  pinning n2): at the first compaction, the tables' marks 0, the bitmap's and the offsets' commit
+  granted and the region records' refused; the compaction's own give-back leaves nothing
+  committed, counted with the pauses' pages (`compact::side_table_commit_limits_here` gives each
+  table a limit of its own);
+- `a_refused_commit_of_the_copy_compacts` (B.2): every collection compacts with the to-space's
+  commit limited, none without;
+- `what_stays_an_abort`: under `never`, and under `always` with the tables refused too, the
+  process's out-of-memory report (child processes);
+- `under_zeroed_semispaces_the_side_tables_are_allocations_and_the_threshold_reaches_c_prime`;
+- `mt-platform`'s `a_reserved_table_commits_lends_and_decommits_whole_elements` and
+  `a_reserved_tables_refused_commit_leaves_its_prefix`; and WS-RC2c's
+  `a_give_back_keeps_the_side_tables_and_the_next_compaction_makes_none` now counts the arm among
+  the platforms that keep the tables.
+
+**The checks.** On the release machine before the rebase: clippy `-D warnings` for both Windows
+targets (`mt-heap` and `mt-platform`, all targets, default and all features) and the workspace for
+macOS, clean; `cargo test -p mt-heap -p mt-platform`, 168 and 35 passed. After it, on the
+administrator's Windows machine (x86-64, 64 cores, rustc 1.99.1), at 5a1e52a5 (the rebase's two
+corrections below) — data, never a measurement. On the release machine after the rebase, clippy
+for macOS and `scripts/check.sh` wait for WS-Z3r's holds (pending when the slice handed back).
+
+| Check | Result |
+|---|---|
+| `cargo fmt --check`; clippy `-D warnings`, the workspace, all targets, x86-64, default and all features | clean |
+| clippy `-D warnings`, the workspace, all targets, `aarch64-pc-windows-msvc`, default and all features | clean (`cargo +1.99.1`, below) |
+| `cargo test -p mt-platform` (the reserved table's two tests among them) | 37 passed |
+| `arm_tests`, the five tests of the arm | 5 passed |
+| `cargo test -p mt-heap`, default and with `heap-verify` | 201 and 35 passed, each |
+| `cargo test -p mt-heap --features zeroed-semispaces` | 189 passed, 3 failed — the same three on main bbb12601 (below) |
+| `cargo test --workspace` | 1 506 passed, 0 failed, 7 ignored (94 test binaries) |
+| `cargo test --workspace --features manytalk/zeroed-semispaces --no-fail-fast` | 1 476 passed, 21 failed, 7 ignored: `mt-heap`'s three above and eighteen of `manytalk`'s (below), none in WS-RC3's code |
+| the image suite: both executors (the parallel one at 63 workers), at the default and under `always`; `--zeroed-semispaces` under the reference executor and, under `always`, the parallel one | 1 742 passed, 0 failed, 130 skipped, in each of the six |
+| the image suite at `--heap-limit 48M` and 15 workers (WS-P10.1's series): three times, once under `always`, once in the `gc-log` build | 1 742 passed, 0 failed, in each of the five; the `gc-log` run: 188 collections: 132 copies and 56 compactions (49 full collections, 5 requested ones, 2 requested compactions); 330.8 M words given back |
+| E.4's oracles under `always`, both executors: the slide oracle (`MANYTALK_SLIDE_ORACLE=1`, GC stress 10 000) and the heap verifier after every collection under GC stress 10 000 (the `heap-verify` build); GC stress 2 000 on the shipped binary | 1 742 passed, 0 failed, in each of the six |
+| `--zeroed-semispaces`, 1.25 GB live (156.2 M words, past half of the 2 GiB ceiling, 134.2 M words) | ran: one compaction, the heap switched; peak commit 4 271 MiB, working set 1 264 MiB |
+
+**The footprint** (`run --eval`, each three times; the process's peak commit and peak working set
+from `K32GetProcessMemoryInfo`, MiB; the base is main bbb12601's shipped binary and image):
+
+| Case | Peak commit, base | Peak commit, WS-RC3 | `sideTableWords` after |
+|---|---|---|---|
+| `always`, `collectGarbageCompacting` then `collectGarbage` | 170.1 to 180.3 | 170.1 to 180.2 | 37 020 (both) |
+| `always`, `collectGarbage` twice (the control) | 168.5 to 170.6 | 170.3 to 170.5 | 74 041 (base), 71 286 |
+| `auto`, `collectGarbageCompacting` twice | 170.2 to 180.0 | 168.2 to 180.6 | 0 (both) |
+| the same at `--heap-limit 1G` | 170.1 to 170.8 | 168.1 to 170.5 | 0 (both) |
+| `3 + 4` | 168.2 to 170.5 | 170.2 to 170.4 | — |
+| `3 + 4` under `--zeroed-semispaces` | 4 260.9 to 4 270.6 | 4 260.7 to 4 261.0 | — |
+
+The working set stays 92 to 97 MiB in every case. What it shows (C.5): at the default ceiling
+(about 64 GiB here, a quarter of the machine's memory) the tables reserve the ceiling's share,
+about 1.4 GiB, and the peak commit does not move: the commit ahead takes the carved share alone
+(the kernel image's 1.68 M live words), as C.4 says, and a requested compaction gives it back
+(`sideTableWords` 0; the `gc-log` build's requested compaction gave 38 925 words back in its
+pause). At this live set the share is under a MiB, within the reads' 10 MiB spread, so the
+decommit's saving does not show in the peak; the arm's old tables, over twice the carved words,
+were no larger here. `--zeroed-semispaces` commits its 4 GiB at creation (ADR-027 B.2), on both.
+
+**The rebase's two corrections** (5a1e52a5), found by the machine's first run: WS-E10.2 had split
+`copy_fits`, and the rebase carried the arm's commit ahead granted into `fits_under`, whose `state`
+is a reference — its `drop` released nothing, so `copy_commit_granted` ran under the rule's lock
+(clippy's `dropping_references`); it is asked in `copy_fits` again, after the guard is dropped.
+And `a_refused_commit_of_the_side_tables_copies_and_gives_them_back` cleared its commit limit
+before the first compaction, where the tables read it when they are made: the limit never applied.
+
+**The review's fixes** (WS-RC3's independent review, 2026-11-19 23:56: merge after three minor
+fixes; the ceiling, the lock order, the refused commit, A.9 and the merge held), as new commits:
+m1, the rustdoc of `compact`'s module, `free_side_tables`, the copy's give-back on the return and
+`gc_log`'s `given_back_words`, which still described the arm before the slice; m2, `docs/cli.md`
+(`--gc-compact auto`: a refused copy commit compacts on Windows; `--zeroed-semispaces`: its side
+tables, about 45 MiB, committed whole); m3, the test above, which fails without the give-back in
+`collect_world_by_compaction`'s refused path; n2, that give-back counted with the pages the pauses
+give back (`Background::note_given_back`) and in the pause's note (`RuleCell::note_given_now`,
+taken by the copy's rule step); n3, `copy_fits`' rustdoc: on the arm it commits, asked at a
+collection's start inside the pause alone; n6, the CHANGELOG line and A.9's amendment: the
+refused copy commit compacts under `auto` with a ceiling alone, and what stays an abort is every
+copy B.2's test does not choose. n4 (the tables' commit can pass the counted share by about one
+region's share and three pages, more after a refused touch ahead, until the next give-back) and
+n5 (a refused commit of the tables almost always means the commit limit, where the fallback copy
+needs far more and reports out of memory; any change is the administrator's design) stand as
+documented. On the administrator's Windows machine at 3a833fc9, on 2026-11-20 from 03:18, in
+worktrees of their own: `cargo fmt --check` and clippy `-D warnings` for x86-64 and
+`aarch64-pc-windows-msvc`, default and all features, clean; `arm_tests` 6 passed, the new test
+among them; `cargo test -p mt-heap` 202 passed. The release machine's macOS clippy and
+`scripts/check.sh` wait for WS-Z3r's holds.
+
+**Findings, not WS-RC3's.**
+
+- Under the measuring feature `zeroed-semispaces` on Windows three of `mt-heap`'s tests fail, the
+  same on main bbb12601: `auto_tests::a_recurring_large_temporary_switches_and_returns_each_time`
+  ("nothing given back at the switch"),
+  `auto_tests::near_the_copying_bound_the_switch_and_the_return_do_not_oscillate` ("no give-back
+  at the edge") and `tests::a_quiet_heap_shrinks_and_gives_its_pages_back` ("pages given back").
+  That build's semispaces are zeroed allocations, which give nothing back (D.8); the tests assert
+  a give-back's words.
+- Under the same feature `lookup`'s
+  `the_corpus_next_to_the_executable_builds_the_default_image_into_the_working_directory` fails,
+  the same on main bbb12601: the default ceiling's two zeroed semispaces, about 128 GiB, are
+  refused there, and the heap's lowering notice (ADR-032 E.9) breaks the test's empty standard
+  error. The default build reserves, and passes.
+- Under the same feature sixteen of `serve`'s tests and `test_cmd`'s
+  `filtered_suite_passes_and_writes_valid_results` fail at their start ("the system refused to
+  reserve 4294967296 bytes for the heap's two semispaces"): that build commits every process's
+  semispaces at once, and the test processes running side by side reach the system's commit
+  limit. One at a time (`cargo test -p manytalk --features manytalk/zeroed-semispaces --test
+  serve --test test_cmd -- --test-threads=1`, the review's n7) they pass, at 3a833fc9 and at main
+  bbb12601 alike: `serve` 20 passed, `test_cmd` 5 passed.
+- The repository's `rust-toolchain.toml` selects `stable`, which there holds no
+  `aarch64-pc-windows-msvc` standard library; the toolchain `1.99.1`, the same rustc, does, so
+  clippy for that target ran as `cargo +1.99.1 clippy`.

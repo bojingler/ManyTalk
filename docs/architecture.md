@@ -447,8 +447,10 @@ D102; the engine plan's rows RZ and RC).*
   (ADR-034 C.5; D113). On the return, after a requested compaction and after any collection that
   leaves the heap copying, the side tables' pages are given back and the tables kept,
   so that the next compaction pays the first touch of its share alone (slice WS-RC2c; on macOS and
-  Linux, elsewhere they are freed). The rule replaced the threshold's doubling
-  when the survivors filled half of it, and its doubling by time under several workers.
+  Linux, and on Windows' reservation arm, whose tables are reservations of their own committed
+  ahead of the mark and decommitted, slice WS-RC3; elsewhere they are freed). The rule replaced
+  the threshold's doubling when the survivors filled half of it, and its doubling by time under
+  several workers.
 - *The count-up* (ADR-032 D.3 to D.6; the administrator's decision D95; slice WS-R1P.4). At every
   start of `run`, `test`, `serve` and `verify --fixpoint`, before the image loads, the session
   counts its copy threads up on a scratch heap of its own (`mt_heap::count_up`), copied by the
