@@ -882,15 +882,20 @@ fn host_arguments(
 }
 
 /// The synchronous `Web-*` host primitives: forwarded to `Host::net_operation` by name; a
-/// declined operation fails into the method body. A byte-object argument the process may not
-/// read fails with `OwnershipError` first ([`authorize_host_arguments`]); a shared one is handed
-/// over as a copy read through the mode ([`host_arguments`]).
+/// declined operation fails into the method body. A process the host does not admit to the
+/// operation (`Host::admits`; since slice WS-MC1b `manytalk mcp`'s line channel, its serving
+/// process's alone) fails before anything is read or done. A byte-object argument the process may
+/// not read fails with `OwnershipError` first ([`authorize_host_arguments`]); a shared one is
+/// handed over as a copy read through the mode ([`host_arguments`]).
 pub fn host_operation(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    if !interp.host.admits(call.name, process.pid) {
+        return Ok(PrimResult::Fail);
+    }
     if let Err(f) = authorize_host_arguments(interp, heap, process, call) {
         return Ok(fault(interp, heap, process, call, f));
     }

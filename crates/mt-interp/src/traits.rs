@@ -563,6 +563,14 @@ pub trait Host {
         let _ = (heap, roots, spec);
         Err(HostError::Unsupported)
     }
+    /// Whether the process `pid` may run the host primitive `op` (ADR-035 C.3; slice WS-MC1b): a
+    /// host that grants a facility to one process alone — `manytalk mcp`'s line channel to the
+    /// process that serves the endpoint — refuses it to every other, and the primitive then fails
+    /// into its method body before any effect. The default admits every process.
+    fn admits(&self, op: &str, pid: u64) -> bool {
+        let _ = (op, pid);
+        true
+    }
     /// The synchronous `Web-*` host primitives (`netListen`, `clockWallMillis`, ...; ADR-011
     /// B.3 "stay synchronous external effects"): `op` is the primitive name, `args` the receiver
     /// and arguments; the answer is pushed as the primitive's result. Also the fallback of the
