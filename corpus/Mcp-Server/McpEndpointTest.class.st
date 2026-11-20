@@ -813,3 +813,189 @@ McpEndpointTest >> testAnInspectionThatNeverAnswersIsCancelledAtItsLimit [
 	self assert: 'timeout' equals: (((self structured: reply) at: 'error') at: 'tag').
 	self assert: '7' equals: ((self structured: (self evaluate: '3 + 4' in: handle)) at: 'printString')
 ]
+
+{ #category : #'tests - tests' }
+McpEndpointTest >> runTests: someArguments in: aHandle [
+	"run_tests' result in the workspace aHandle with someArguments (pairs) besides."
+	| arguments |
+	arguments := Dictionary new at: 'workspace' put: aHandle; yourself.
+	someArguments do: [ :pair | arguments at: (pair at: 1) put: (pair at: 2) ].
+	^ self call: 'run_tests' arguments: arguments
+]
+
+{ #category : #'tests - tests' }
+McpEndpointTest >> testRunTestsRunsInAWorkspaceInBothEras [
+	"run_tests (ADR-035 E.2, E.3; slice WS-MC2): in a workspace, a class's tests run and are listed by name, Package.Class>>selector, in their order, with the counts and a text the model reads; a selector narrows them; the tool states its hints, none true, and the read-only profile leaves it out. Under the legacy era the same call answers in the revision's shape, a package's test with the selector."
+	| handle result structured narrowed response legacyResult row |
+	handle := self open: 'tests'.
+	result := self runTests: #(#('class' 'McpRunTestsFixture')) in: handle.
+	structured := self structured: result.
+	self assert: false equals: (result at: 'isError').
+	self assert: 'complete' equals: (result at: 'resultType').
+	self assert: 5 equals: (structured at: 'selected').
+	self assert: 5 equals: (structured at: 'passed').
+	self assert: #(0 0 0) equals: { structured at: 'failed'. structured at: 'errors'. structured at: 'skipped' }.
+	self assert: #('Mcp-Server.McpRunTestsFixture>>testChangesTheImageWhenArmed' 'Mcp-Server.McpRunTestsFixture>>testFailsWhenArmed' 'Mcp-Server.McpRunTestsFixture>>testParksWhenArmed' 'Mcp-Server.McpRunTestsFixture>>testPasses' 'Mcp-Server.McpRunTestsFixture>>testRunsASchedule') equals: ((structured at: 'tests') collect: [ :each | each at: 'name' ]) asArray.
+	self assert: ((structured at: 'tests') allSatisfy: [ :each | (each at: 'outcome') = 'passed' and: [ (each at: 'millis') isInteger ] ]).
+	self assert: ((self text: result) includesSubstring: '5 tests: 5 passed, 0 failed, 0 errors, 0 skipped').
+	narrowed := self structured: (self runTests: #(#('class' 'McpRunTestsFixture') #('selector' 'testPasses')) in: handle).
+	self assert: 1 equals: (narrowed at: 'selected').
+	self assert: 'Mcp-Server.McpRunTestsFixture>>testPasses' equals: ((narrowed at: 'tests') first at: 'name').
+	row := McpTools rowNamed: 'run_tests'.
+	self assert: #workspace equals: (row at: 3).
+	self assert: #() equals: (row at: 4).
+	self deny: ((McpTools rowsFor: #read) includes: row).
+	self legacy: 'initialize' params: (Dictionary new at: 'protocolVersion' put: '2025-11-25'; at: 'capabilities' put: Dictionary new; yourself) id: 0 session: nil.
+	self legacy: 'tools/call' params: (Dictionary new at: 'name' put: 'run_tests'; at: 'arguments' put: (Dictionary new at: 'workspace' put: handle; at: 'package' put: 'Mcp-Server'; at: 'selector' put: 'testPasses'; yourself); yourself) id: 31 session: nil.
+	response := self awaitResponse: 31.
+	legacyResult := response at: 'result'.
+	self deny: (legacyResult includesKey: 'resultType').
+	self assert: 1 equals: ((legacyResult at: 'structuredContent') at: 'passed').
+	self assert: 'Mcp-Server.McpRunTestsFixture>>testPasses' equals: (((legacyResult at: 'structuredContent') at: 'tests') first at: 'name')
+]
+
+{ #category : #'tests - tests' }
+McpEndpointTest >> testRunTestsRefusesWhatItCannotSelect [
+	"A selection that names no test is a tool error naming the fix, before any test runs: an unknown class, a class that is no test class, an unknown package, a selector no selected test has, a limit out of bounds; run_tests needs a workspace. The default selection, the application's tests, is empty without a project: answered with none run and a note saying what to name."
+	| handle tags empty |
+	handle := self open: 'refusals'.
+	tags := { #(#('class' 'NoSuchTestClass')). #(#('class' 'OrderedCollection')). #(#('package' 'No-Such-Package')). #(#('class' 'McpRunTestsFixture') #('selector' 'testNoSuchTest')). #(#('timeoutSeconds' 0)) } collect: [ :each | | result |
+		result := self runTests: each in: handle.
+		self assert: true equals: (result at: 'isError').
+		((self structured: result) at: 'error') at: 'tag' ].
+	self assert: #('notFound' 'notFound' 'notFound' 'notFound' 'badRequest') equals: tags asArray.
+	self assert: true equals: ((self call: 'run_tests' arguments: Dictionary new) at: 'isError').
+	empty := self structured: (self runTests: #() in: handle).
+	self assert: 0 equals: (empty at: 'selected').
+	self assert: ((empty at: 'note') includesSubstring: 'kernel true')
+]
+
+{ #category : #'tests - tests' }
+McpEndpointTest >> testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene [
+	"The armed fixture's run (ADR-035 E.3, E.4, E.6, J.9): a failure with its message and stack, a test parked past its limit ended as an error naming the limit while the run goes on, progress notifications while it parks — the tests done of those selected, increasing, the running test named —, and a test that changes the image under the hygiene: the script it left installed is uninstalled, its Transcript output drained into the endpoint's buffer, and the method it installed stays in the live image, reported as not written and journaled as installed for the workspace; the run's #testRun entry carries the selection, the counts and the workspace; the reply keeps its bound, and the workspace goes on."
+	| handle journal var response var result var structured var byName var entries var run var progress |
+	endpoint millisPerSecond: 100; progressIntervalMillis: 0.
+	handle := self open: 'armed'.
+	journal := SharedQueue new: 256 producers: #many consumers: #one.
+	self removeFixtureSelector: #mcpRunTestsChange.
+	McpRunTestsFixture arm.
+	ChangeJournal install: journal reference.
+	[ self request: 'tools/call' params: (Dictionary new
+			at: 'name' put: 'run_tests';
+			at: 'arguments' put: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpRunTestsFixture'; at: 'timeoutSeconds' put: 2; yourself);
+			at: '_meta' put: (Dictionary new at: 'progressToken' put: 'runs'; yourself);
+			yourself) id: 921.
+	  response := self awaitResponse: 921 ]
+		ensure: [
+			McpRunTestsFixture disarm.
+			ChangeJournal uninstall ].
+	[ result := response at: 'result'.
+	  structured := self structured: result.
+	  byName := Dictionary new.
+	  (structured at: 'tests') do: [ :each | byName at: ((each at: 'name') copyFrom: 'Mcp-Server.McpRunTestsFixture>>' size + 1 to: (each at: 'name') size) put: each ].
+	  self assert: #(3 1 1 0) equals: { structured at: 'passed'. structured at: 'failed'. structured at: 'errors'. structured at: 'skipped' }.
+	  self assert: 'failed' equals: ((byName at: 'testFailsWhenArmed') at: 'outcome').
+	  self assert: 'armed: the fixture fails on purpose' equals: ((byName at: 'testFailsWhenArmed') at: 'message').
+	  self assert: 'McpRunTestsFixture >> testFailsWhenArmed' equals: ((byName at: 'testFailsWhenArmed') at: 'stack') first.
+	  self assert: 'error' equals: ((byName at: 'testParksWhenArmed') at: 'outcome').
+	  self assert: (((byName at: 'testParksWhenArmed') at: 'message') includesSubstring: 'limit of 200 milliseconds').
+	  self assert: 'passed' equals: ((byName at: 'testPasses') at: 'outcome').
+	  self assert: ((self text: result) includesSubstring: 'FAILED Mcp-Server.McpRunTestsFixture>>testFailsWhenArmed').
+	  self deny: McpRunTestsFixture isParked.
+	  self deny: ScheduleScript isInstalled.
+	  self assert: ((endpoint transcriptBuffer textSince: 0) includesSubstring: McpRunTestsFixture transcriptMark).
+	  self assert: (McpEndpointFixture includesSelector: #mcpRunTestsChange).
+	  self assert: ((structured at: 'notWritten') anySatisfy: [ :each | (each at: 'selector') = 'mcpRunTestsChange' and: [ (each at: 'workspace') = handle ] ]).
+	  self assert: (Json render: response) size < 50000.
+	  progress := transport notifications: 'notifications/progress'.
+	  self assert: progress notEmpty.
+	  self assert: (progress allSatisfy: [ :each | ((each at: 'params') at: 'progressToken') = 'runs' and: [ ((each at: 'params') at: 'total') = 5 ] ]).
+	  2 to: progress size do: [ :index |
+		self assert: (((progress at: index) at: 'params') at: 'progress') > (((progress at: index - 1) at: 'params') at: 'progress') ].
+	  self assert: (progress anySatisfy: [ :each | (((each at: 'params') at: 'message') includesSubstring: 'running Mcp-Server.McpRunTestsFixture>>testParksWhenArmed') ]).
+	  entries := OrderedCollection new.
+	  [ journal isEmpty ] whileFalse: [ entries add: journal next ].
+	  run := entries detect: [ :each | each kind == #testRun ] ifNone: [ nil ].
+	  self assert: run notNil.
+	  self assert: ((run source) includesSubstring: '"class":"McpRunTestsFixture"').
+	  self assert: #(3 1 1 0) equals: run counts asArray.
+	  self assert: #succeeded equals: run outcome.
+	  self assert: handle equals: run workspace.
+	  self assert: (entries anySatisfy: [ :each | each kind == #installed and: [ each change selector == #mcpRunTestsChange and: [ each workspace = handle ] ] ]).
+	  self assert: '7' equals: ((self structured: (self evaluate: '3 + 4' in: handle)) at: 'printString') ]
+		ensure: [ self removeFixtureSelector: #mcpRunTestsChange ]
+]
+
+{ #category : #'tests - tests' }
+McpEndpointTest >> testACancelledRunLeavesNoProcessBehind [
+	"The client's cancel of a run (ADR-035 E.4, E.3): while the armed fixture's test parks, notifications/cancelled cancels the run through the session's own request; nothing is sent for it, the parked test and every process of the run are gone, the progress cells are cleared, the journal has the run as #cancelled, and the workspace goes on."
+	| handle journal before entries run |
+	handle := self open: 'cancelled'.
+	self evaluate: '0' in: handle.
+	before := RuntimeDiagnostics processes size.
+	journal := SharedQueue new: 64 producers: #many consumers: #one.
+	McpRunTestsFixture arm.
+	ChangeJournal install: journal reference.
+	[ self callAsync: 'run_tests' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpRunTestsFixture'; at: 'selector' put: 'testParksWhenArmed'; at: 'timeoutSeconds' put: 1000; yourself) id: 922.
+	  self serveUntil: [ McpRunTestsFixture isParked ].
+	  self send: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'method' put: 'notifications/cancelled'; at: 'params' put: (Dictionary new at: 'requestId' put: 922; at: 'reason' put: 'the test'; yourself); yourself).
+	  self serveUntil: [ endpoint isQuiet and: [ (endpoint workspaceAt: handle) evaluationPid isNil ] ] ]
+		ensure: [
+			McpRunTestsFixture disarm.
+			ChangeJournal uninstall ].
+	self assert: (transport responseTo: 922) isNil.
+	self deny: McpRunTestsFixture isParked.
+	self assert: before equals: RuntimeDiagnostics processes size.
+	self assert: nil equals: (endpoint workspaceAt: handle) runningTest.
+	entries := OrderedCollection new.
+	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
+	run := entries detect: [ :each | each kind == #testRun ] ifNone: [ nil ].
+	self assert: run notNil.
+	self assert: #cancelled equals: run outcome.
+	self assert: '7' equals: ((self structured: (self evaluate: '3 + 4' in: handle)) at: 'printString')
+]
+
+{ #category : #'tests - tests' }
+McpEndpointTest >> testRunTestsSkipsScheduleScriptsInAServedImage [
+	"In an image served by manytalk serve or manytalk mcp (TestCase class >> beServed; set and restored here) a test that runs a schedule script is reported skipped with the reason E.3 gives, and installs nothing."
+	| handle previous var result structured |
+	handle := self open: 'served'.
+	previous := TestCase served: true.
+	[ result := self runTests: #(#('class' 'McpRunTestsFixture') #('selector' 'testRunsASchedule')) in: handle ]
+		ensure: [ TestCase served: previous ].
+	structured := self structured: result.
+	self assert: 1 equals: (structured at: 'skipped').
+	self assert: 'skipped' equals: ((structured at: 'tests') first at: 'outcome').
+	self assert: TestCase servedScheduleReason equals: ((structured at: 'tests') first at: 'message').
+	self assert: ((self text: result) includesSubstring: 'SKIPPED').
+	self deny: ScheduleScript isInstalled
+]
+
+{ #category : #'tests - tests' }
+McpEndpointTest >> testARunsReplyKeepsItsBound [
+	"E.6 over a run of a thousand tests listed, three hundred failing with long messages and stacks: the structured list keeps every failure it has room for before the passes, in their order, within its budget, the text within its own, the rest counted as unlisted."
+	| tests result bounded text listed |
+	tests := (1 to: 1000) collect: [ :index |
+		Dictionary new
+			at: 'name' put: 'App.SomeTest>>test', index printString;
+			at: 'outcome' put: (index \\ 10 < 3 ifTrue: [ 'failed' ] ifFalse: [ 'passed' ]);
+			at: 'message' put: (index \\ 10 < 3 ifTrue: [ (String new: 1000) collect: [ :each | $x ] ] ifFalse: [ nil ]);
+			at: 'stack' put: (index \\ 10 < 3 ifTrue: [ (1 to: 20) collect: [ :frame | 'SomeTest >> helper', frame printString ] ] ifFalse: [ nil ]);
+			at: 'millis' put: 1;
+			yourself ].
+	result := Dictionary new
+		at: 'passed' put: 700; at: 'failed' put: 300; at: 'errors' put: 0; at: 'skipped' put: 0;
+		at: 'selected' put: 1000; at: 'listed' put: 1000; at: 'unlisted' put: 0;
+		at: 'limitMillis' put: 10000; at: 'millis' put: 1000; at: 'tests' put: tests asArray;
+		yourself.
+	bounded := endpoint boundedTestRun: result.
+	text := endpoint textOfTestRun: bounded.
+	listed := bounded at: 'tests'.
+	self assert: (Json render: listed) size <= McpEndpoint testsListChars.
+	self assert: text size < (McpEndpoint testsTextChars + 2000).
+	self assert: (Json render: bounded) size + text size < 45000.
+	self assert: 1000 equals: (bounded at: 'listed') + (bounded at: 'unlisted').
+	self assert: (listed select: [ :each | (each at: 'outcome') = 'failed' ]) size > 0.
+	self assert: ((listed collect: [ :each | each at: 'name' ]) asArray) equals: ((tests select: [ :each | listed includes: each ]) collect: [ :each | each at: 'name' ]) asArray.
+	self assert: (text includesSubstring: 'not listed')
+]
