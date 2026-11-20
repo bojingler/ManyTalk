@@ -80,7 +80,6 @@ pub fn on_termination(flag: &'static AtomicBool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::Ordering;
 
     /// `SIGTERM` sent to this process by `/bin/kill`, run as a process (no foreign call of the
     /// test's own), sets the flag and ends nothing: the handler stays installed for `SIGINT`
@@ -88,6 +87,7 @@ mod tests {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn a_termination_signal_sets_the_flag_and_ends_nothing() {
+        use std::sync::atomic::Ordering;
         static FLAG: AtomicBool = AtomicBool::new(false);
         assert!(on_termination(&FLAG));
         for signal in ["-TERM", "-INT"] {
