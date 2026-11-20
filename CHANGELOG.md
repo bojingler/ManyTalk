@@ -7,214 +7,290 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-XX
+
+ManyTalk 0.5 (ADR-034's build, the engine plan's step RC): sliding compaction — a full collection
+compacts the heap in place where its copy would not fit under the ceiling, so that `--heap-limit`
+holds a live set up to about 98 % of itself where 0.4 held half — beside 0.4's parallel copy, which
+the heap keeps wherever the copy fits; on Windows the ceiling bounds the commit charge too; the
+collector's settings changed at run time, the System reporter and the browser's pane menus, and
+application projects; the language and Level 0's two forms as in 0.4. For macOS on Apple Silicon and
+Windows 11 on x86_64, with image format 1, bytecode 2 and runtime layout 10 as in 0.4. Built with
+rustc 1.99.1 (58cf8f9c3 2026-10-13) on both platforms; the archives
+`manytalk-0.5.0-macos-arm64.tar.gz` and `manytalk-0.5.0-windows-x86_64.zip`, which replace 0.4.0's
+as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`,
+`corpus/`, `spec/` and the documents, each with its SHA-256 beside it.
+
 ### Added
 
-- The store site (ADR-033 B; the administrator's decision D101; slice WS-Z0): every store of an oop
-  slot passes one function, `SharedHeap::store_site`, called by `set_slot`, `set_slot_seqcst` and a
-  `compare_exchange_slot` that takes — the contract a young zone or a concurrent marker would fill
-  and the JIT takes —, shipped as a no-op, the shipped machine code unchanged; the census's store
-  hook moved into it. The test build `barrier-verify` checks at every collection that no oop slot
-  changed without passing the site (B.8), and `scripts/check.sh` runs the image suite under it
-  with `MANYTALK_GC_STRESS=10000`, under the reference executor and at 15 workers.
-- Sliding compaction behind `--gc-compact always` (ADR-034 A, B.1; the administrator's decisions
-  D102 and D104; slice WS-RC1): every full and requested collection compacts the heap in place
-  instead of copying it — a parallel mark into a bitmap of live words on the copy's job, new
-  addresses from prefix sums over regions and blocks (side tables of 2.2 % of the carved words, no
-  forwarding word), the regions slid in the order their waits allow, the roots visited twice and
-  their records compared —, one layout at any thread count; `MANYTALK_GC_COMPACT` when the option is
-  absent, for `run`, `test`, `serve` and `verify --fixpoint`. The shipped default stays `never`,
-  today's copy, until `auto` comes (WS-RC2); an image's save still copies. The release gate's step
-  1d and `scripts/check.sh` run its checks.
-- `RuntimeDiagnostics collectGarbageCompacting` and `RuntimeDiagnostics compactions` (ADR-034 B.4;
-  slice WS-RC2): a requested collection that compacts the heap in place and gives memory back — the
-  idle semispace's pages, the active one's above the threshold and the side tables' — whatever
-  `--gc-compact` says but `never`, where it copies, answering the collection count; and the
-  compactions' record `{ compactions. lastMillis. maxMillis. lastLiveWords. lastMovedWords.
-  densePrefixWords. lastThreads. setting. switches. sideTableWords }`. `collections` is unchanged.
-  The measuring build `gc-log` records each collection's method and a compaction's words moved,
-  dense prefix, longest chain of waits, threads and phases.
-- The barrier spike's rows for zoning (ADR-033 D.3, slice WS-Z2; nothing of it ships): parts z and s
-  of `spikes/gc-barrier` price ADR-033 B's store site on the release machine and on x86-64 — the
-  generational filter in its states, a record through the thread-local, a hand-in, the card marks
-  and the combined site, and k threads storing into neighbouring holders — and `zcosts.tsv` gives
-  the costs ADR-033 D.1's break-evens read. On Windows the spike's loop-unrolling setting, until now
-  replaced by the repository's Windows `rustflags`, applies too.
-- [The command line](docs/cli.md), a page of its own (the administrator, 2026-11-19; slice WS-D2):
-  every `manytalk` command, the runtime options with their values, defaults, environment variables
-  and references, each command's own options, the variables the shipped binary and the measuring
-  and test builds read, the measuring and test features, the exit statuses and the diagnostics
-  that report the options in effect. `docs/development.md`'s command rows point to it, and
-  `tools/cli_doc_check.py`, run by `scripts/check.sh`, fails when the page leaves out a command, an
-  option, a variable or a feature the sources have, or keeps one they no longer have.
-- The browser's pane menus (the administrator, 2026-11-19; slice WS-E10.1): every list has a menu,
-  its ▾ button or its context menu, holding the tool bars' former buttons, an entry that does not
-  apply shown disabled; Find class (a dialog: prefix, capitals as `OC`, substring;
-  `code.findClass`), Class references (`code.references`), the classes' Flat/Hierarchy switch, and
-  New and Remove protocol (an empty one kept in the tab; `code.removeProtocol`); checked by
-  `tools/browser_check.py --menus`.
-- The System reporter, a web tools view (the administrator, 2026-11-19; slice WS-E10.2): the options
-  the session runs with, the heap now, the count-up's result and the counts (`diag.system`), the
-  buttons **Collect garbage** and **Collect garbage, compacting** (`system.collectGarbage`), and
-  the copy threads and `--gc-compact`'s setting changed while the session runs (`system.set`;
-  `RuntimeDiagnostics heap`, `seed`, `copyThreads:` and `compactionSetting:`; ADR-032 B, D.4 and
-  ADR-034 B.1 as amended).
-- Application projects (ADR-035 B; the administrator's decision D119; slice WS-AP1): a directory
+- **Sliding compaction** (ADR-034 A; the administrator's decisions D102 and D104). A full collection
+  may compact the heap in place instead of copying it: a parallel mark into a bitmap of live words
+  on the copy's threads, new addresses from prefix sums over regions and blocks (side tables of
+  2.2 % of the carved words, no forwarding word), and the regions slid in the order their waits
+  allow, every reference rewritten in the same pass. It stops the world as the copy does, adds no
+  barrier, and lays the heap out the same at any thread count, so that a seed's collections still
+  repeat under the reference executor; an image's save still copies.
+  `--gc-compact never|auto|always` (`MANYTALK_GC_COMPACT` when the option is absent) chooses for
+  `run`, `test`, `serve` and `verify --fixpoint`: `auto`, the default (below), `never` the copy
+  alone, as in 0.4, and `always` a compaction at every full and requested collection.
+- `RuntimeDiagnostics collectGarbageCompacting`, a requested collection that compacts and gives
+  memory back — for an application about to go idle — whatever `--gc-compact` says but `never`,
+  where it copies (the administrator's decision D117 keeps the name); and
+  `RuntimeDiagnostics compactions`, the compactions' record: their count, the last and the longest
+  pause, the words live and moved, the dense prefix, the threads, the setting, the switches and the
+  side tables' words (ADR-034 B.4).
+- **The collector's settings at run time** (ADR-032 B, D.4 and ADR-034 B.1 as amended; the
+  administrator's decision D120): `RuntimeDiagnostics copyThreads:` sets the copy threads, at most
+  the processors the process may use less one, and `compactionSetting:` the compaction's setting,
+  `never` only where the heap holds what `never` from the start would; `RuntimeDiagnostics heap` and
+  `seed` read the heap and the session's seed. Any code of the image may call them, as VisualWorks'
+  `ObjectMemory` settings are open; `SECURITY.md` says what that allows.
+- **The System reporter**, a view of the web tools (slice WS-E10.2): the options the session runs
+  with, the heap now, the count-up's result and the counts (`diag.system`), the buttons **Collect
+  garbage** and **Collect garbage, compacting**, and the copy threads and the compaction's setting
+  changed while the session runs (`system.set`).
+- **The browser's pane menus** (slice WS-E10.1): every list has a menu, its ▾ button or its context
+  menu, holding the tool bars' former buttons, an entry that does not apply shown disabled; Find
+  class (a prefix, capitals as `OC`, or a substring), Class references, the classes' Flat/Hierarchy
+  switch, and New and Remove protocol, an empty protocol kept in the tab.
+- **Application projects** (ADR-035 B; the administrator's decisions D119 and D121): a directory
   with a `project.st` (`Project { #name : 'Shapes', #sources : 'src' }`) whose packages build over
   the kernel's corpus; `--project <dir>` and `--kernel <dir>` for `build`, `verify`, `run`, `test`,
-  `serve` and `lint`, and `build`/`verify` over several roots, ordered together with the kernel's
-  first; the image `build/<name>.mtimage`, written atomically (every build's, the kernel's
-  included); the kernel booted alone (`Smalltalk bootstrapExcept:`) and the application's methods,
-  facilities and class-side `initialize` loaded after it in ordinary processes, its class sides
-  then sealed; an application's extension adding only selectors its kernel class does not
-  understand, and none of its classes or `#globals` naming a kernel global; under `serve
-  --project` the browser's write-back confined to the application's packages, every change of the
-  kernel's code refused before effect (reason `kernel`); the example project `examples/shapes`.
-- The MCP endpoint in the image (ADR-035 C, D.5, E, J.9; the administrator's decisions D119 and
-  D122; slice WS-MC1a): the corpus package `Mcp-Server`, a JSON-RPC 2.0 handler over `Json` that
-  no carrier runs yet (WS-MC1b gives it standard input and output, WS-MC3 HTTP). It serves both
-  eras of MCP — 2026-07-28 statelessly with `server/discover`, 2025-11-25 and 2025-06-18 through
-  `initialize` with a legacy session that scopes request ids —, toolset 1 (27 tools, each one
-  `ToolSession` operation or a few, every annotation stated), the resources (`manytalk://image`,
-  `manytalk://transcript`, a class's and a package's Tonel text), the instructions, progress,
-  cancellation, the transcript's buffer and the read-only profile. Workspaces are durable tool
-  sessions with the role `mcp` over in-image channels, opened and closed by handle, at most eight,
-  closed after an hour idle, each a `session <n> mcp <name>` row in the Processes view; evaluate's
-  limit (60 s by default) cancels a runaway evaluation; each reply to a call naming a workspace
-  reports the changes made elsewhere, and the changes made by evaluation are listed as not
-  written. `eval.evaluate` takes `arguments` (handles, the arguments of the block the source is)
-  and `printLimit`. The change journal's one seam, `ChangeJournal record:` (a no-op until WS-RJ1):
-  `PackageManager`'s turn records each change it applies under a sequence number of its own, the
-  session the files written for it and every evaluation, the endpoint every change record the
-  tools did not make and a gap entry for records its feed missed (`SystemChangeNotifier
-  subscribeCountingGaps:`, never silent); `SystemChange` names the installed method, its workspace
-  and whether a tool's request made it. A change an evaluation makes through a code-modification
-  primitive is not itemized (the evaluation is).
+  `serve` and `lint`, and `build` and `verify` over several roots; the image `build/<name>.mtimage`,
+  every build's image written atomically; the kernel booted alone and the application's methods,
+  facilities and class-side `initialize` loaded after it in ordinary processes. An application's
+  extension of a kernel class adds only selectors the class does not understand (D121), and under
+  `serve --project` the browser writes back the application's packages alone, every change of the
+  kernel's code refused before effect. The example project is `examples/shapes`.
+- **[The command line](docs/cli.md)**, a page of its own (the administrator, 2026-11-19): every
+  `manytalk` command, the runtime options with their values, defaults, environment variables and
+  references, each command's own options, the variables the shipped binary and the measuring and
+  test builds read, the features, the exit statuses and the diagnostics that report the options in
+  effect; `tools/cli_doc_check.py`, run by `scripts/check.sh`, fails when the page and the sources
+  part.
+- **The MCP endpoint, in the image and not yet reachable** (ADR-035 C, D.5, E, J.9; the
+  administrator's decisions D119 and D122): the corpus package `Mcp-Server`, a JSON-RPC 2.0 handler
+  over `Json` for both eras of MCP, with 27 tools over `ToolSession`, the resources, the
+  instructions, workspaces as durable tool sessions, and the change journal's seam,
+  `ChangeJournal record:`, a no-op for now. No carrier runs it in this release: standard input and
+  output (`manytalk mcp`) and HTTP come with the MCP release, which follows this one (D119).
+- **The store site** (ADR-033 B; the administrator's decision D101; slice WS-Z0): every store of an
+  oop slot passes one function, `SharedHeap::store_site`, the contract a young zone or a concurrent
+  marker would fill and the JIT takes, shipped as a no-op, the shipped machine code unchanged. The
+  test build `barrier-verify` checks at every collection that no store bypassed it, and
+  `scripts/check.sh` runs the image suite under it.
+- **The sliding compaction's checks**, in the release gate's step 1d and in `scripts/check.sh`
+  (ADR-034 E.4): with every collection compacting (`--gc-compact always`), GC stress under both
+  executors, the comparison of every collection over the suite and the fixpoint with the
+  never-shipped oracle's, and C.3's determinism test under the heap rule and a fixed heap, under
+  both Level 0 forms; in the test builds the heap verifier after every compaction and a serial slide
+  of its own as the layout's oracle.
+- The readings, numbers only, in `crates/mt-conformance/benches/RESULTS.md` (ADR-034 E, ADR-033 D;
+  nothing of them ships): the compaction against the copy on the release machine and on the
+  administrator's x86-64 Windows and Linux machines — per counted sample and setting, under the
+  default ceiling and under ceilings of 1.25 to 3 times a sample's peak live words, the pause per
+  live MiB from 10 MiB to 1 GiB at 1 to 127 threads, the switch and the return, Windows' arm; and
+  for zoning what young and old zones would copy and record and the store barrier's costs on arm64
+  and x86-64 (`spikes/gc-barrier`). The measuring builds `gc-log` (each collection's method, a
+  compaction's phases, its chains and its words moved), `compact-regions` and `worker-groups`
+  (below) never ship.
+- The design records since 0.4.0: ADR-035, Claude Code sessions with a running image, Proposed, its
+  questions decided (D119, D122); ADR-033's and ADR-034's amendments by their slices.
 
 ### Changed
 
-- The documents' history moved out of the way (the administrator, 2026-11-17): this file's entries
-  before 0.4.0 are compressed, each release's tag holding its full entry; `docs/roadmap.md` now
-  states where things stand and what comes next, the decision log D1 onward is `docs/decisions.md`,
-  and the ManyTalk-native corpus table is in `corpus/README.md` (slice WS-K20).
-- The checks run side by side, the same checks with the same flags (the administrator, 2026-11-17;
-  slice WS-K22): `scripts/check.sh` runs its test binaries through `tools/test_binaries.py` within
-  three quarters of the memory, beside its clippy runs, Python checks and reference legs, those that
-  time themselves alone after them, `export.rs`'s `ToolSession` export in `--release`, every step
-  timed and every test named; the release gate runs its short steps first, the three stage gates'
-  runs (`--part runs`) and step 1d side by side, one cargo step at a time, then their judging
-  (`--part judge`) in order.
-- `--gc-compact auto` is the default (ADR-034 B, C; the administrator's decisions D104, D113 and
-  D116; slices WS-RC2, WS-RC2b, WS-RC2d): a full collection compacts the heap in place where its
-  copy would not fit under the ceiling in touched pages, and from the start the threshold may
-  reach the ceiling less the compaction's side tables, about 0.98 of it, so that `--heap-limit`
-  holds a live set up to about 0.98 of itself where the copy held half, and a heap whose live words
+- **`--gc-compact auto` is the default** (ADR-034 B, C; the administrator's decisions D104, D113 and
+  D116): a full collection compacts where its copy would not fit under the ceiling, and the heap
+  rule's threshold may reach the ceiling less the side tables, about 0.98 of it. So `--heap-limit`
+  holds a live set up to about 98 % of itself where the copy held half, and a heap whose live words
   lie between a quarter and half of the ceiling compacts at twice its live words where the copy
-  collected more often as they grew. While the threshold stays within the copying bound, half the
-  ceiling less a few MiB, the heap copies and keeps its pages as before — every counted sample at
-  the default ceiling does —; past it the idle semispace's pages are given back and the side
-  tables kept, and once the threshold falls back within it (the live words dropping) the pages
-  above it are given back in that pause and in the one that returns, and the heap copies again,
-  under any ceiling. A ceiling is
-  refused only below the image and its side tables, about 1.02 times the image, where twice the
-  image was needed; `--heap-fixed` copies under `auto`, and under `always` holds about 1.02 times
-  its size instead of twice. `--gc-compact never` keeps the copy alone.
-- Options that changed nothing are usage errors, exit status 2 (ADR-011 A's amendment; slice
+  collected ever more often. While the threshold stays within half the ceiling less a few MiB the
+  heap copies and keeps its pages as in 0.4 — every counted sample at the default ceiling does —;
+  past it the idle semispace's pages are given back, and once the live words fall back the heap
+  copies again. A ceiling is refused only below the image and its side tables, about 1.02 times the
+  image, where 0.4 needed twice the image; `--heap-fixed` copies under `auto`, and under `always`
+  holds about 1.02 times its size instead of twice.
+- **On Windows the ceiling bounds the commit charge too** (ADR-034 C.6, ADR-024 B.6; the
+  administrator's decisions D124 and D125). Windows charges every page the heap commits, touched or
+  not: under `--gc-compact never` at `--heap-limit 1G` with a thousand attempts open 0.4 committed
+  2.1 GiB with about 200 MiB touched, 0.5 about 1.1 GiB. A pause whose charge would pass the ceiling
+  gives back the excess alone, the pages never touched first, and a pause within it gives nothing
+  back; a copy commits its to-space ahead only within the room the ceiling leaves and past it on
+  demand, so that it passes the ceiling by at most the words it copies and a 16 MiB step, a refusal
+  there ending the process inside the copy. The side tables are reservations of their own, committed
+  ahead of a compaction's mark and decommitted when the heap gives them back, and under `auto` with
+  a ceiling a copy the system refuses to commit compacts instead of ending the process (ADR-034 A.9,
+  C.4). Nothing changes on macOS and Linux, nor under `--heap-fixed`.
+- **`--zeroed-semispaces` holds half the ceiling a semispace** (the administrator's decisions D125
+  and D126): its commit is the ceiling's, 2 GiB at most, where it was 4.3 GiB, with the side tables'
+  1.1 % of the ceiling above it once the heap has compacted; the live set it holds stays below half
+  the ceiling, and a ceiling below twice the image is refused.
+- **Windows' workers** (the administrator's decision D123; ADR-024's section "Windows' processor
+  groups for the workers", slice WS-N5): the parallel executor's default stays one processor group's
+  processors less one, 63 on two groups of 64, and Windows places the workers at every count,
+  `--workers` 65 and more included. In WS-N5's readings Windows spread the default over both groups
+  itself and no spread by rule was faster; the measuring build `worker-groups` keeps one for later
+  readings.
+- **Options that change nothing are usage errors**, exit status 2 (ADR-011 A's amendment; slice
   WS-K25): a runtime option before `build`, `inspect`, `convert` or `lint`, or given to `verify`
   without `--fixpoint`; `--seeds` or `--timeout` given to `run`, `serve` or `verify --fixpoint`;
   `test -o <file>` without `--coverage`. Each message names the option and where it applies.
-- On Windows the sliding compaction's side tables are reservations of their own, committed ahead
-  of a compaction's mark up to the share of the carved words and decommitted when the heap gives
-  them back, where they were allocations over twice the carved words, freed and made again; and
-  under `--gc-compact auto` with a ceiling (the default) a collection whose copy the system
-  refuses to commit compacts instead of ending the process out of memory (ADR-034 A.9, B.2, C.4,
-  C.5; slice WS-RC3). Under `--zeroed-semispaces` they are allocations committed whole.
-- On Windows the parallel executor's workers stay where Windows places them at every count, and
-  the default stays one processor group's processors less one (63 on two groups of 64): the
-  administrator's decision D123, after the readings of ADR-024's section "Windows' processor groups
-  for the workers" (ADR-028 M row 3b; slice WS-N5), in which Windows placed the default 63 over
-  both groups itself and no spread was faster. The measuring build `worker-groups` gives each worker
-  but the first its whole group by the rule `MANYTALK_WORKER_GROUPS` names, for later readings.
-- On Windows the heap's ceiling bounds its commit charge too (ADR-034 C.6, ADR-024 B.6; the
-  administrator's decisions D124 and D125; slice WS-RC4). Windows charges every page the heap
-  commits, touched or not, and a copy commits its to-space ahead for a copy chunk per open attempt
-  label: under `--gc-compact never` at `--heap-limit 1G` with a thousand attempts open a process
-  was charged 2.1 GiB, about 200 MiB touched. Now a pause whose charge, with what the heap commits
-  before its next collection, passes the ceiling gives back the excess alone, the pages never
-  touched first; a copy commits ahead only within the room the ceiling leaves, committing past it
-  on demand, so that it passes the ceiling by at most the words it copies and a 16 MiB step, and a
-  system's refusal there ends the process inside the copy instead of before it; a carve's commit
-  step stops at its limit. A pause within the ceiling gives nothing back. Under
-  `--zeroed-semispaces` each semispace is half the ceiling, so its commit is the ceiling's (2 GiB
-  at most, where it was 4.3 GiB), with the side tables' 1.1 % of it above once the heap has
-  compacted (D126), and the live set it holds stays below half the ceiling. Two excesses remain,
-  stated: a compaction that `auto` chose without a switch keeps the idle semispace's commit beside
-  its side tables, up to about 2.2 % of the carved words above the ceiling, and side tables held
-  through a capped copy add to what it may carve past the room. Nothing changes on macOS and
-  Linux, nor under `--heap-fixed`.
+- The staged-conformance statement is ManyTalk 0.5's, its scope 0.4's: `StagedConformance current`
+  answers the version `'0.5.0'`.
+- `scripts/check.sh` and the release gate run their checks side by side, the same checks with the
+  same flags (slice WS-K22): `check.sh`'s test binaries within three quarters of the memory beside
+  its clippy runs and Python checks; the gate's short steps first, the three stage gates' runs and
+  step 1d side by side, then their judging in order. The stage soaks keep 1000 seeds (the
+  administrator's decision D112).
+- The documents' history moved out of the way (the administrator, 2026-11-17): the entries of this
+  file before 0.4.0 are compressed, each release's tag holding its full entry; `docs/roadmap.md`
+  states where things stand and what comes next, and the decision log is `docs/decisions.md` (slice
+  WS-K20).
+
+### Removed
+
+- Support for 0.4.x: only the current series, 0.5.x, is supported (the administrator's decision
+  D45).
 
 ### Fixed
 
-- `Level0Case>>assertResolvedIn:`, the check of `Level0OperandTest`'s and the barrier rows' order,
-  looks for the resolution after the region's first issue: under `--level0=broad` an attempt a rewind
-  abandoned still passes `#level0Resolving` until its shell is back (ADR-022 C.7, C.8), which
-  failed `testAReturnIsResolvedFirst` one seed in 1000 in 0.4.0's Windows gate (2 in 20 000 under
-  load; 3 at 0.3.0). The runtime is unchanged (slice WS-K19; the administrator's decision D111).
-- Tests that could fail while the runtime is right, each made robust with its property unchanged
-  (slice WS-K21). Under `--release` three of `mt-heap`'s unit tests failed on the release machine:
-  `spaces_hand_out_chunks_below_the_limit`, whose refused reservation the optimiser removed unread
-  (its answers now pass through `black_box`), and two of the count-up's, which beside the other
-  tests met a legal end they refused — no break-even in the sweep — or a V₀ past the sweep's last
-  size, as copied (ADR-032 D.4, D.6, E.9). The property suite's heaps reserve 128 MiB semispaces
-  instead of the default's 2 GiB, which macOS made resident whenever a heap reused another's freed
-  blocks: the suite peaked at 76.6 GB under cargo's 16 test threads, now 5.5 GB. Three Level 0
-  tests read as WS-K19's: `seg14` and `Level0BarrierTest`'s row 10 under `--level0=broad` look for
-  the resolution after the region's first issue (`Level0Case>>passesAfterTheIssueIn:`; ADR-022
-  C.7, C.8), and `withoutLevelZeroDo:`'s test takes its window again, up to five times, until one
-  counts no candidacy, since another process's candidacy counts in the session's record too.
-- One attempt's large graph no longer pauses longer the more copy threads collect it (ADR-032 A.4
-  as amended; slice WS-R1P.10). Every labelled object took its words by a compare-and-swap of its
-  label's one shared chunk word, and at 15 threads the threads tried that word 9.3 times per
-  object. With helpers the copy now claims a scan item's labelled objects in a batch and places
-  them in blocks, one compare-and-swap for as many as fit. A label's chunks, ranges and tails are
-  as before, `copy_bound` too, and one thread's layout is byte for byte 0.4.0's. On the release
-  machine G.2's single-attempt graph of 128 MiB, inside its attempt, pauses 65.9 ms at one copy
-  thread and 5.19 ms at 15, where 0.4.0 paused 64.7 and 375.0 ms; on the administrator's x86-64
-  Windows machine 17 ms at 4 threads and 4.6 ms at 63, where 0.4.0 paused 113 and 53 ms.
+- A member of a sequential lending inside a transaction always starts as the head (ADR-020 H.5, C.3,
+  J.2; slice WS-K23). A driver could claim a member between its predecessor's establishment and the
+  move of the family's frontier, and start it as a candidate that read past its predecessor's write
+  and was re-executed. The commit was right, but
+  `TransactionLocalGrantTest>>testASequentialLendingInsideATransaction` counted one grant too many
+  about one seed in 5 000 to 10 000 under the parallel executor at 15 workers, since 0.1.0.
 - A request that fitted after the collection its worker led could be out of memory —
   `ResourceExhausted` under a lease, the fatal error in plain code — under several workers near a
-  bound, the released workers' TLAB refills taking the room before the request was carved: the
-  request is now carved inside the round it led, before the workers are released (ADR-032 E.8 as
-  amended; slice WS-RC2, found by the review of ADR-034's build). At one worker nothing changes.
-- A compaction after the compaction's side tables were given back — the one after
-  `RuntimeDiagnostics collectGarbageCompacting`, after `--gc-compact auto`'s return to the copy, or
-  after a compaction that left the heap at the copying bound — no longer pays a pass over the
-  tables' share of the whole reservation: the give-back freed the tables, and macOS's allocator
-  zero-filled their region whole when the next compaction made them again, about 0.7 GiB at the
-  default ceiling. On macOS and Linux the tables are now kept and their pages given back and taken
-  back, so that the next compaction touches only its own share (ADR-034 C.5, B.4; slice WS-RC2c,
-  WS-P10.1's finding); elsewhere they are freed, as before. On the release machine that compaction
-  takes 1.5 to 2.5 ms instead of 31 to 44, and the process's footprint stays at 45 MiB instead of
-  763 MiB; the image suite under `--gc-compact always` peaks at 81 to 85 MiB instead of 811 to 818.
-- A member of a sequential lending inside a transaction always starts as the head (ADR-020 H.5,
-  C.3, J.2): the ledger made its position ready at its predecessor's establishment before the
-  acceptor moved the family's frontier, and a driver that claimed it in between started it as a
-  candidate, which read past its predecessor's write and was re-executed (E.1). The commit was
-  right, but `TransactionLocalGrantTest>>testASequentialLendingInsideATransaction` counted five
-  `#leaseGranted` where it expects four, about one seed in 5 000 to 10 000 under the parallel
-  executor at 15 workers, with Level 0 off or on, since 0.1.0. Under a window of 0 — every
-  operation a sequential lending chains — a starting member is now the head. The test is
-  unchanged. On main 15 of 25 chunks of 20 000 seeds failed (the flag off 5 of 5, `--level0` 8 of
-  10, `--level0=broad` and `--level0` at 4 workers 1 of 5 each); after the fix the same chunks
-  passed, and 400 000 more seeds with the flag off and under `--level0=broad` (slice WS-K23).
-- The release gate's aligned comparison of the image suite against the oracle (step 1d's
-  `gc-aligned-suite` and `gc-aligned-suite-compact`) passes again: it leaves out
-  `InspectorPrimitivesTest>>testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange`, whose
-  allocation depends on the run's own settings. The test sets the copy threads and the compaction,
-  and requests a collection after each, only where the run copies with threads and does not start
-  under `never`: in every count's run, never in the oracle's. Since WS-E10.2 merged every count
-  parted from the oracle at that test's first collection, in both forms and at every count, while
-  the oracle repeated itself; with the test left out every count gives the oracle's collections.
-  The collector and the test's assertions are unchanged (slice WS-K26).
+  bound, the released workers' TLAB refills taking the room first: the request is now carved inside
+  the round it led (ADR-032 E.8 as amended; slice WS-RC2).
+- One attempt's large graph no longer pauses longer the more copy threads collect it (ADR-032 A.4 as
+  amended; slice WS-R1P.10; 0.4.0's known limit): with helpers the copy claims a scan item's
+  labelled objects in a batch, one compare-and-swap for as many as fit, where every object took one
+  on its label's one chunk word. Inside its attempt G.2's graph of 128 MiB pauses 5.19 ms at 15 copy
+  threads on the release machine, where 0.4.0 paused 375 ms, and 4.6 ms at 63 on the administrator's
+  x86-64 Windows machine, where 0.4.0 paused 53 ms; one thread's layout is 0.4.0's byte for byte.
+- `Level0Case>>assertResolvedIn:`, the order check of `Level0OperandTest` and the barrier rows, and
+  under `--level0=broad` `seg14` and `Level0BarrierTest`'s row 10 look for the resolution after the
+  region's first issue: an attempt a rewind abandoned still passes `#level0Resolving` until its
+  shell is back (ADR-022 C.7, C.8; slices WS-K19 and WS-K21), which failed
+  `testAReturnIsResolvedFirst` one seed in 1000 in 0.4.0's Windows gate (its known limit). The
+  runtime is unchanged.
+- Tests that could fail while the runtime is right, each made robust with its property unchanged
+  (slice WS-K21): three of `mt-heap`'s unit tests under `--release`, the property suite's heaps
+  (128 MiB semispaces, so that it peaks at 5.5 GB instead of 76.6 GB under cargo's 16 test threads),
+  and `withoutLevelZeroDo:`'s test, which takes its window again until one counts no candidacy.
+
+### Specification
+
+- None consumed since 0.4.0; the specification and the matrix's 311 rows are 0.4.0's. Pending as
+  then: F-34.3-194's reference to "§3.1 item 3", which does not exist, waits for the administrator's
+  next revision of the Foundation (D35, D36); the row is tested unconditionally.
+
+### Known limits
+
+- **Where the heap compacts, its pauses are longer than a copy's** (ADR-034's consequences;
+  `RESULTS.md`, "Sliding compaction: the release machine's readings" and "Sliding compaction on
+  x86-64"). At the same collection points a compaction paused 2.0 to 2.9 times the copy at the
+  count-up's threads on the release machine (the 1 GiB churn 125 ms against 63 on 15 workers) and
+  about 1.6 times at one thread; on the administrator's Linux machine 1.3 to 1.6 times at 15 threads
+  and 1.0 to 1.35 from 63, and on the administrator's Windows machine, whose copy runs about twice
+  the Linux machine's rate, 1.6 to 3.0 times from 32 threads. Rung 11's small heaps compact in 5 to
+  7 ms. At the default ceiling no counted sample compacts. Under a ceiling that holds a large heap
+  between a quarter and half of it the heap pays one longer pause rather than more collections (the
+  1 GiB churn under three times its peak live words: 193 ms, where 0.4's copy paused 55; D116), and
+  below about twice the live words, where 0.4 could not run, memory is paid with pause: reported,
+  not counted against the administrator's 50 ms and 5 % (ADR-034 question 6; D104).
+- **A heap that slides nearly whole waits in one long chain** (ADR-034 A.4; WS-P10.2's finding, not
+  looked into, D75): where nearly every word of a large live set moves — the `switch` row's
+  compactions of 42 to 73 M words on the x86-64 machines — the regions wait on each other in chains
+  of up to 35 402 regions, and the slide runs near one thread's rate, up to 159 to 282 ms on 8 to 16
+  threads (0.33 to 0.56 ms per live MiB, where the `compact` row's shorter chains slide at 0.05 to
+  0.09).
+- **Windows gives pages back slowly** (WS-P10.2's finding): on the administrator's Windows machine
+  the switch's decommit of the idle semispace, 45 to 59 M words, takes 16.5 to 30.6 ms of its 21 to
+  42 ms pause, and the give-back after the live words drop 26 to 35 ms — about 1.5 times the Linux
+  machine's time a word and several times the release machine's (1.5 to 2.9 ms for 50 to
+  67 M words). The commit cap's give-backs pay that rate inside their pauses.
+- **A copy chunk for every open attempt's label** (ADR-032 A.4; WS-RC4's finding): each label open
+  at a collection gets a copy chunk of its own, 512 KiB at a 1 GiB ceiling, so a thousand open
+  attempts carve about 500 MiB for 28 MiB live. That carve is the copy's worst case, which makes
+  `auto` compact where the copy would fit (at 256M seven collections of seven, at 1G three of seven;
+  D118), and on Windows it is what the commit cap gives back. A smaller first chunk for a label
+  would shrink all three; not built.
+- **On Windows the commit charge may still pass the ceiling** (ADR-034 C.6): inside a copy by at
+  most the words it copies and a 16 MiB step, within it again by that pause's end; inside a
+  compaction that `auto` chose without a switch by the side tables' share, up to about 2.2 % of the
+  carved words, beside the idle semispace's commit; and through side tables held across a capped
+  copy. Under `--zeroed-semispaces` the side tables lie above the ceiling's commit once the heap has
+  compacted, about 1.1 % of it (D126).
+- **Every collection stops the world**, its pause growing with the live heap: a copy of 1 GiB at the
+  cores less one paused 18 to 44 ms on the machines read, a compaction longer (above). Zoning by age
+  and by provenance (ADR-033) is designed, its prototypes — an image zone, then tenuring — built and
+  read on a branch that never merges, and not built: the administrator decides its build on those
+  readings (D114). The concurrent collector stays parked (D93).
+- **The count-up's choice on large heaps** (D108, D109). Its knee, read on a copy of some tens of
+  MiB, stops mostly at 8 threads on the release machine, at 8 or 16 on the administrator's Windows
+  machine and at 8, 16 or 32 on the administrator's Linux machine, where a heap of a GiB copies
+  faster with more: rung 10's churn over 1 GiB live failed the 50 ms pause at the default in 0.4.0's
+  readings (74.52, 96.43 and 84.29 ms) and passed at the cores less one (44.31, 18.83 and 26.85 ms
+  under the reference executor). From about half a GiB live give `--gc-threads` the cores less one
+  (15 on the release machine, 63 on a 64-core Threadripper; `MANYTALK_GC_THREADS` alike): an advice
+  from three machines' readings, not a default. A start on a busy machine counts up short and keeps
+  that count for the session: give `--gc-threads` there too (D107). The probe of more threads on a
+  session's own collections is not shipped (D109).
+- **The count-up's cost**: every start of `run`, `test`, `serve` and `verify --fixpoint` pays about
+  11 ms on the release machine and 27 and 34 ms on the administrator's Windows and Linux machines,
+  and holds 3.5, 50 and 57 MiB more before the image loads; `--gc-threads` skips it.
+- **Waiting workers beside the copy.** On the administrator's Linux machine a collection with 127 −
+  k stopped workers waiting beside k copy threads paused 11 to 46 % longer than with none, on the
+  administrator's Windows machine 0 to 13 % at 63 workers: a reading, nothing built for it, and
+  nothing ships for Linux.
+- **Memory.** A session's heap may grow to its ceiling, a quarter of physical memory by default,
+  before an allocation fails; `--heap-limit` bounds it. The reference executor, the default of `run`
+  and `test`, sizes its heap for one thread's pause (κ, ADR-032 E.7), so it holds more than the
+  parallel executor for the same program: with 512 MiB live its collection threshold read 3 766 MiB
+  on the release machine, against 1 149 to 1 378 MiB on 15 workers (0.4.0's readings).
+- **What 0.5 leaves out** (the staged-conformance statement, `docs/conformance.md`), as 0.4, each
+  refused before effect with its test: replay, public `become:`, unrestricted native integration,
+  describers, persisted non-quiescent images, parcels, a debugger, platforms other than macOS on
+  Apple Silicon and Windows on x86_64, and remote access. Stage 9's row stays `missing`.
+- **An application project overrides nothing of the kernel** (D119, question 4; D121): an extension
+  adds only selectors its kernel class does not understand, and a project's class or global named
+  like a kernel global is refused, until parcels give overrides a home.
+- **What broader Level 0 does not gain**, as in 0.4: loops and collections, since a block the
+  compilers do not inline ends the chain where it is created and a speculative result lives only on
+  the stack of the method that sent it; work inside a transaction, where nothing speculates; a send
+  whose method reads storage the continuation may write, or borrowed storage (ADR-028 G.4). The
+  levers that would open them were studied and not built (D81). Its gain is on several independent
+  pure sends separated by stores inside one method, 3.05× for four and 4.84× for eight of 100 µs on
+  15 workers, as measured for 0.3; Level 0 needs workers, and under the reference executor it gains
+  nothing.
+- **What Level 0 costs with nothing to speculate**, as read for 0.4.0: `--level0`'s idle cost on the
+  dispatch-bound `Plain` loop +3.29 % against ADR-022 G.5's limit of 2 %, which no longer binds a
+  release (D82), and `--level0=broad`'s −4.00 to +0.13 % of `restricted`'s; read again in the tuning
+  after the collector and the JIT (D82).
+- The chain's bounds: at most eight segments, 4 096 entries of its logs and 65 536 of its owner's
+  steps while it holds a buffered write. No workload measured reached the entries; the bounds are
+  constants of the runtime, not options.
+- On Windows a write blocked on a peer that stopped reading ends at its send timeout, at most 30 s,
+  not at a close; the x86_64 archive under ARM64 Windows' emulation is not supported.
+- The tag budget: about 1.3 hours of allocating parallel callbacks on 15 workers without a full
+  collection exhausts it, where such a workload collects about every half second.
+- Weak structures hold every entry strongly in class-side state and globals, shared regions, lent
+  storage and while their owner is inside a transaction; nothing is finalized.
+- The browser's edits live in the running image unless `serve --sources-dir` writes them back; a new
+  version of a class with subclasses is refused (D37, question 12); an actor an earlier evaluation
+  of a browser session spawned is listed but can be closed only by that evaluation or by itself
+  (ADR-017 E.2; D50).
+- The archives are unsigned, the macOS one not notarised (Gatekeeper; D37, question 15) and the
+  Windows one subject to SmartScreen and Smart App Control (D52): the README says what to do.
+- `SECURITY.md`'s known limits: whoever holds the session token controls the image; an authenticated
+  user can spawn tasks and actors until the ledger and the actor table are full; an actor something
+  still reaches, a busy actor and two actors in a request cycle stay; any code of the image may
+  change the collector's settings at run time (D120); no TLS.
+- The regression check of 10 µs bodies inside one transaction is checked at 5× on the release
+  machine; the administrator's 8× target is closed (D46).
 
 ## [0.4.0] - 2026-11-17
 
