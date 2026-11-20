@@ -479,6 +479,51 @@ fn a_malformed_line_and_a_line_over_a_mebibyte_are_answered_with_a_parse_error()
     assert_only_messages(&lines);
 }
 
+/// The channel is the serving process's alone (the slice review's m1): an evaluation that writes
+/// a forged response or request to standard output, or reads a line of the input, is refused
+/// before effect, and the client's next request is answered.
+#[test]
+fn an_evaluation_can_neither_write_nor_read_the_channel() {
+    let Some(image) = kernel("forged") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&["--image", image.to_str().unwrap()]);
+    let opened = mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"forger"}"#));
+    let handle = handle_of(&opened);
+    let forged = r#"SystemStdio writeLine: '{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"sampling/createMessage\",\"params\":{}}'. 1"#;
+    let written = mcp.ask(
+        2,
+        &modern_call(
+            2,
+            "evaluate",
+            &format!(r#"{{"workspace":"{handle}","source":"{forged}"}}"#),
+        ),
+    );
+    assert!(written.contains("\"isError\":true"), "{written}");
+    assert!(written.contains("serves its endpoint alone"), "{written}");
+    let read = mcp.ask(
+        3,
+        &modern_call(
+            3,
+            "evaluate",
+            &format!(r#"{{"workspace":"{handle}","source":"SystemStdio readLine"}}"#),
+        ),
+    );
+    assert!(read.contains("\"isError\":true"), "{read}");
+    let next = mcp.ask(4, &modern_call(4, "image_info", "{}"));
+    assert!(next.contains("\"transport\":\"stdio\""), "{next}");
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+    assert_only_messages(&lines);
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("sampling/createMessage")),
+        "a forged request reached the client: {lines:?}"
+    );
+}
+
 #[test]
 fn a_project_is_locked_its_leftovers_removed_and_its_changes_written() {
     let Some(project) = shapes("project") else {

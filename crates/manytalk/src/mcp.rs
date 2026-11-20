@@ -694,6 +694,8 @@ fn serve_body(
     let pid = session
         .spawn_eval(method)
         .map_err(|error| error.to_string())?;
+    // The channel is this process's alone (the review's m1): no other may read or write a line.
+    *session.settings.channel_owner.borrow_mut() = Some(pid.0);
     let pair = match session.run_bounded(pid) {
         Outcome::Step(Step::Done(pair)) => pair,
         other => {

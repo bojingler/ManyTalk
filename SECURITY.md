@@ -151,7 +151,11 @@ The baseline protections, as implemented in milestones M1 to M9:
 - **`manytalk mcp`, the stdio host** (ADR-035 C.3, D.2; the administrator's decision D127; slice
   WS-MC1b). Its channel is the pipes of the process that started it: it needs no credential, binds
   no port and makes no token unless `--web-port` asks, and its standard output carries the
-  endpoint's messages alone. Everything else goes to standard error — the build's messages, the
+  endpoint's messages alone: the host grants the channel to the process that serves the endpoint,
+  and every other process — an evaluation, a browser tab's session, an application's test — is
+  refused its two primitives before effect, so that none writes a forged response or request
+  (`sampling/createMessage`, say) to the client or reads one of its requests. Everything else goes
+  to standard error — the build's messages, the
   command's notes and the **Transcript**, whatever an evaluation prints, secrets included —, which
   an MCP client may keep in its logs. With `--web-port <n> --token-file <file>` the browser tools
   serve the same image on 127.0.0.1, and the URL with the page's token goes to that file alone:

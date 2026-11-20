@@ -260,6 +260,12 @@ pub struct HostSettings {
     /// The line channel `stdioReadLine` and `stdioWriteLine` reach: granted by `manytalk mcp`
     /// alone (ADR-035 C.3; [`crate::channel`]); `None` (the default) refuses both.
     pub channel: Shared<Option<Arc<crate::channel::Channel>>>,
+    /// The one process the channel is granted to: `manytalk mcp`'s serving process, whose
+    /// endpoint reads and writes the lines (the slice review's m1). Every other process — an
+    /// evaluation, a browser tab's session, a test — is refused both primitives before effect
+    /// ([`mt_interp::Host::admits`]), so that none forges a message to the client or takes one of
+    /// its requests.
+    pub channel_owner: Shared<Option<u64>>,
 }
 
 impl HostSettings {
@@ -594,6 +600,15 @@ fn runtime_declarations(list: &[ClassSideBinding]) -> Result<Vec<RuntimeDeclarat
 }
 
 impl Host for CliHost {
+    fn admits(&self, op: &str, pid: u64) -> bool {
+        match op {
+            "stdioReadLine" | "stdioWriteLine" => {
+                *self.settings.channel_owner.borrow() == Some(pid)
+            }
+            _ => true,
+        }
+    }
+
     fn transcript_write(&mut self, bytes: &[u8]) {
         if !self.settings.discard_transcript.get() {
             self.reports
