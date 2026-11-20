@@ -3179,6 +3179,17 @@ n3 stands as stated: a decommit the system refuses leaves the prefix lowered and
 committed, so the charge reads low until a later commit, as before the slice
 (`Reservation::decommit_from`).
 
+**The review's rerun on the administrator's Windows machine** (2026-11-20 from 11:37, after the
+administrator's restart; at 3403759e, tests and counted readings): `cargo fmt --check` clean;
+`mt-platform` 46 passed; `arm_tests` 11 passed in each of three runs, the work between rounds'
+test among them; `mt-heap` 213 passed. m1's cross-check: in m6's `auto` cells the heap's charge at
+its peak now counts a copy's from-space — at 1G with attempts open 818 MiB at 15 workers where
+the run before the fix read 795 —, and lies 51 to 81 MiB below the process's highest peak commit
+of the cell's runs in every cell, the process's own commit outside the heap. m4: `--zeroed-semispaces --heap-limit 24M
+--gc-compact auto run` at the tip is a usage error, exit 2, naming 27 134 752 bytes, twice the
+kernel image, as the need; at the base it loads and answers 7. The work directory was removed
+afterwards; nothing of the slice is left on the machine.
+
 **Findings** (stated, not looked into, D75).
 
 - *The deeper lever is the copy's chunk for every open label* (ADR-032 A.4; the integrator's word:
