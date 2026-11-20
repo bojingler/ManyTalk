@@ -4,7 +4,9 @@
 //! which leads the count-up's copies) — pinned with `sched_setaffinity` on Linux and
 //! `SetThreadGroupAffinity` on Windows (either processor group) — and on macOS, which gives a user
 //! process no affinity, at the QoS class `QOS_CLASS_USER_INTERACTIVE`, which the system schedules
-//! on the performance cores first. Only copy threads are placed, never the workers (D.3). Where a
+//! on the performance cores first. Only copy threads are pinned (D.3); the workers, never pinned,
+//! are given a whole processor group on Windows once they outnumber one group's processors
+//! ([`crate::WorkerPlacement`], slice WS-N5, D.3's amendment of 2026-11-20). Where a
 //! call fails the thread stays where the system put it (D.8's fallback, placement `none`);
 //! [`ThreadPlacement`] counts both outcomes for the diagnostics.
 //!

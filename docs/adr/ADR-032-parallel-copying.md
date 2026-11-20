@@ -404,7 +404,10 @@ On Linux one thread a core copies *less* than eight threads (106.3 against 152.4
   fixed.
 
 **D.3 Placement, per platform.** Only copy threads are placed; the workers are not pinned (their
-placement is scheduler work, ADR-028 M row 3b).
+placement is scheduler work, ADR-028 M row 3b). *Amendment 2026-11-20 (slice WS-N5, ADR-024's
+section "Windows' processor groups for the workers"):* on Windows the workers are placed by group
+once they outnumber one group's processors (65 workers on two groups of 64): each is given a whole
+group, never a processor, and Windows places it within that group; below that, as before.
 
 - *macOS.* No hard affinity for a user process. Copy threads run at the QoS class
   `QOS_CLASS_USER_INTERACTIVE` (D.8), which the system schedules on performance cores first; the
@@ -460,8 +463,9 @@ thread in "the processor group the default 63 workers leave nearly idle", does n
 the copy threads copy under the reference executor and in runs with fewer workers than the knee,
 where at most a few workers run, and under `compact`, the count-up's default, a knee of 8 or 16 (46
 of WS-P9.2's 48 counting starts) places every one of them in the leader's group, the other group
-reached only by `spread` or a knee above 31. Spreading the workers over the groups (ADR-028 M row
-3b; ADR-024's section) would carry the parallel executor's copies to both groups.
+reached only by `spread` or a knee above 31. Spreading the workers over the groups, as built from
+65 workers on (ADR-028 M row 3b; ADR-024's section), carries the parallel executor's copies to both
+groups at those counts.
 
 **D.4 The tune-in prelude: a count-up of cores at every start** (the administrator, 2026-11-11
 23:47: "Tune-in should be a simple count-up of cores, eventually pinned to chiplets. This should not
