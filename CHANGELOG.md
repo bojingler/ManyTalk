@@ -102,15 +102,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   WS-K25): a runtime option before `build`, `inspect`, `convert` or `lint`, or given to `verify`
   without `--fixpoint`; `--seeds` or `--timeout` given to `run`, `serve` or `verify --fixpoint`;
   `test -o <file>` without `--coverage`. Each message names the option and where it applies.
-- On Windows, more parallel workers than one processor group holds are spread over the groups
-  (ADR-024's section "Windows' processor groups for the workers"; ADR-028 M row 3b; slice WS-N5):
-  each worker but the first is given its whole group, the groups' shares proportional to their
-  processors, so that `--workers 127` on a machine of two groups of 64 runs 64 and 63 workers in
-  them instead of where Windows prefers; a secondary pool's workers count and spread with them, so
-  that the default 63 with `--parallel --secondary-pool 2` (65 threads) spread too.
-  The default worker count is unchanged (one group's processors less one, 63 there, which Windows
-  placed over both groups itself in the slice's readings) until the administrator decides.
-  The measuring build `worker-groups` names the rule (`MANYTALK_WORKER_GROUPS`) for the readings.
+- On Windows the parallel executor's workers stay where Windows places them at every count, and
+  the default stays one processor group's processors less one (63 on two groups of 64): the
+  administrator's decision D123, after the readings of ADR-024's section "Windows' processor groups
+  for the workers" (ADR-028 M row 3b; slice WS-N5), in which Windows placed the default 63 over
+  both groups itself and no spread was faster. The measuring build `worker-groups` gives each worker
+  but the first its whole group by the rule `MANYTALK_WORKER_GROUPS` names, for later readings.
 
 ### Fixed
 

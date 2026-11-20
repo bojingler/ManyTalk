@@ -138,20 +138,21 @@ pub fn default_workers() -> u32 {
 }
 
 /// The default worker count and where the workers run on a machine of several processor groups
-/// (Windows' above 64 processors): the administrator's decision, the options of ADR-024's section
-/// "Windows' processor groups for the workers", item 5 (slice WS-N5). They differ only there;
-/// elsewhere each is the processors less one, as one group.
+/// (Windows' above 64 processors): the options of ADR-024's section "Windows' processor groups for
+/// the workers", item 5 (slice WS-N5), of which the administrator's decision D123 chose (a), with
+/// Windows' own placement at every count. They differ only there; elsewhere each is the processors
+/// less one, as one group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkerDefault {
-    /// (a), as built: one group's processors less one, 63 on two groups of 64, where Windows places
-    /// them (over both groups, one to a core, in the readings of 2026-11-20; packed into one group
-    /// in N2.1's of 2026-11-01: ADR-024's section, items 2 and 9); the workers spread only when
-    /// more of them than one group's processors are asked for (`--workers 65` and above;
-    /// [`mt_platform::GroupSpread::PastProcessors`]).
+    /// (a), the administrator's decision D123: one group's processors less one, 63 on two groups
+    /// of 64, placed by Windows at every count, `--workers 65` and above included
+    /// ([`mt_platform::GroupSpread::Never`]; over both groups, one to a core, in the readings of
+    /// 2026-11-20, packed into one group in N2.1's of 2026-11-01: ADR-024's section, items 2, 9).
     OneGroupPacked,
     /// (b): every group's processors less one ([`mt_platform::active_processors`]), 127 there,
-    /// spread over the groups by (a)'s rule.
-    // The administrator's options (b) and (c): built and tested, not applied (`WORKER_DEFAULT`).
+    /// spread over the groups once they outnumber one group's processors
+    /// ([`mt_platform::GroupSpread::PastProcessors`]).
+    // The options (b) and (c), not chosen (D123): built and tested, not applied (`WORKER_DEFAULT`).
     #[cfg_attr(not(test), allow(dead_code))]
     AllGroupsSpread,
     /// (c): (a)'s count, spread over the groups once the workers outnumber one group's cores
@@ -172,33 +173,35 @@ impl WorkerDefault {
         u32::try_from(processors.saturating_sub(1).max(1)).unwrap_or(1)
     }
 
-    /// The rule of the workers' processor groups, at any worker count (read on Windows alone).
-    #[cfg_attr(not(any(test, windows)), allow(dead_code))]
+    /// The rule of the workers' processor groups, at any worker count: under (a) none, Windows'
+    /// own placement (D123). Read by the measuring build `worker-groups` alone, where
+    /// `MANYTALK_WORKER_GROUPS` is not set; a shipped build gives no worker a group.
+    #[cfg_attr(
+        not(any(test, all(windows, feature = "worker-groups"))),
+        allow(dead_code)
+    )]
     pub fn spread(self) -> mt_platform::GroupSpread {
         match self {
-            WorkerDefault::OneGroupPacked | WorkerDefault::AllGroupsSpread => {
-                mt_platform::GroupSpread::PastProcessors
-            }
+            WorkerDefault::OneGroupPacked => mt_platform::GroupSpread::Never,
+            WorkerDefault::AllGroupsSpread => mt_platform::GroupSpread::PastProcessors,
             WorkerDefault::OneGroupSpread => mt_platform::GroupSpread::PastCores,
         }
     }
 }
 
-/// **The administrator's decision** of ADR-024's section "Windows' processor groups for the
-/// workers", item 5: (a) [`WorkerDefault::OneGroupPacked`], as built, until it is made. Option (b)
-/// is this line set to [`WorkerDefault::AllGroupsSpread`], option (c) to
-/// [`WorkerDefault::OneGroupSpread`]; the tests `the_worker_default_options` and
-/// `the_default_workers_follow_the_decision` are ready for either, with `docs/cli.md`'s
-/// `--parallel` row, the CHANGELOG and the section to follow.
+/// **The administrator's decision D123** (2026-11-20) of ADR-024's section "Windows' processor
+/// groups for the workers", item 5: (a) [`WorkerDefault::OneGroupPacked`], "Keep 63", and for the
+/// workers past one processor group "Windows' own placement". The test
+/// `the_shipped_default_never_spreads` pins it; options (b) and (c) stay in the enum, not chosen.
 pub const WORKER_DEFAULT: WorkerDefault = WorkerDefault::OneGroupPacked;
 
-/// The rule the workers' processor groups follow (ADR-024's section "Windows' processor groups for
-/// the workers", item 3): [`WORKER_DEFAULT`]'s; in the measuring build `worker-groups` the one
+/// The rule the workers' processor groups follow in the measuring build `worker-groups` (ADR-024's
+/// section "Windows' processor groups for the workers", item 3; D123): the one
 /// `MANYTALK_WORKER_GROUPS` names (`processors`, `cores`, `none`) where it is set, a value it does
-/// not name reported on standard error and ignored.
-#[cfg(windows)]
+/// not name reported on standard error and ignored; else [`WORKER_DEFAULT`]'s, none. The shipped
+/// build has no such rule: it gives no worker a group.
+#[cfg(all(windows, feature = "worker-groups"))]
 fn worker_group_spread() -> mt_platform::GroupSpread {
-    #[cfg(feature = "worker-groups")]
     if let Ok(text) = std::env::var("MANYTALK_WORKER_GROUPS") {
         match mt_platform::GroupSpread::parse(&text) {
             Some(spread) => return spread,
@@ -1159,12 +1162,14 @@ impl Session {
             let shared = Arc::clone(heap.shared());
             let workers = sched.worker_threads();
             shared.ensure_workers(workers.max(1));
-            // ADR-024's section "Windows' processor groups for the workers" (slice WS-N5): on
-            // Windows each worker is given its processor group once the workers, a secondary
-            // pool's counted, outnumber what one group holds; nothing elsewhere. A refused call
-            // leaves that worker where Windows puts it, never fatal; the counts of given and
-            // refused (`outcomes`) are read by the measuring build's line alone (the review's n3).
-            #[cfg(windows)]
+            // ADR-024's section "Windows' processor groups for the workers" (slice WS-N5): in the
+            // measuring build `worker-groups` on Windows each worker may be given its processor
+            // group, by the rule `MANYTALK_WORKER_GROUPS` names, the workers of a secondary pool
+            // counted; a shipped build gives none at any count (the administrator's decision D123:
+            // Windows' own placement), nor does any other platform. A refused call leaves that
+            // worker where Windows puts it, never fatal; the counts of given and refused
+            // (`outcomes`) are read by the measuring build's line alone (the review's n3).
+            #[cfg(all(windows, feature = "worker-groups"))]
             let groups = mt_platform::WorkerPlacement::new(
                 &mt_platform::topology(),
                 workers.max(1) as usize,
@@ -1185,7 +1190,7 @@ impl Session {
                         Executor::pool_worker(&mut interp, &mut heap).run_worker();
                     })
                     .expect("a worker thread can be spawned");
-                #[cfg(windows)]
+                #[cfg(all(windows, feature = "worker-groups"))]
                 groups.on_spawn(i as usize, &thread);
                 threads.push(thread);
             }
@@ -1729,19 +1734,18 @@ mod tests {
                     .collect::<Vec<_>>(),
             )
         };
-        // (a): 63, nothing spread (Windows places them); (b): 127, 64 and 63; (c): 63, 32 and 31.
+        // (a): 63, nothing spread at any count (D123); (b): 127, 64 and 63; (c): 63, 32 and 31.
         assert_eq!(shares(WorkerDefault::OneGroupPacked), (63, vec![0, 0]));
         assert_eq!(shares(WorkerDefault::AllGroupsSpread), (127, vec![64, 63]));
         assert_eq!(shares(WorkerDefault::OneGroupSpread), (63, vec![32, 31]));
-        // `--workers 127` spreads under each option; `--workers 40` only under (c).
-        for option in [
-            WorkerDefault::OneGroupPacked,
-            WorkerDefault::AllGroupsSpread,
-        ] {
-            assert_eq!(option.spread(), GroupSpread::PastProcessors);
-            assert!(!assign_groups(&groups, 0, 127, option.spread()).is_empty());
-            assert!(assign_groups(&groups, 0, 40, option.spread()).is_empty());
-        }
+        // `--workers 127` spreads under (b) and (c), never under (a); `--workers 40` under (c).
+        let never = WorkerDefault::OneGroupPacked.spread();
+        assert_eq!(never, GroupSpread::Never);
+        assert!(assign_groups(&groups, 0, 127, never).is_empty());
+        let past = WorkerDefault::AllGroupsSpread.spread();
+        assert_eq!(past, GroupSpread::PastProcessors);
+        assert!(!assign_groups(&groups, 0, 127, past).is_empty());
+        assert!(assign_groups(&groups, 0, 40, past).is_empty());
         assert_eq!(
             WorkerDefault::OneGroupSpread.spread(),
             GroupSpread::PastCores
@@ -1758,9 +1762,30 @@ mod tests {
         }
     }
 
-    /// The administrator's decision as built: `default_workers` follows [`WORKER_DEFAULT`], (a)
-    /// until it is made — on this machine the processors `available_parallelism` answers less one,
-    /// under (b) every group's — and the measuring build's names parse.
+    /// The administrator's decision D123: the shipped rule spreads no worker count over two groups
+    /// of 64 — Windows' own placement at every count, `--workers 65` and above included — and a
+    /// shipped build has no call that would give a worker a group (`worker_group_spread` and the
+    /// session's `on_spawn` are the measuring build's alone).
+    #[test]
+    fn the_shipped_default_never_spreads() {
+        use mt_platform::{GroupSpread, ProcessorGroup, assign_groups};
+        let rule = WORKER_DEFAULT.spread();
+        assert_eq!(rule, GroupSpread::Never);
+        let group = |number| ProcessorGroup {
+            group: number,
+            mask: u64::MAX,
+            processors: 64,
+            cores: 32,
+        };
+        let groups = [group(0), group(1)];
+        for n in [2, 33, 63, 64, 65, 127, 4096] {
+            assert!(assign_groups(&groups, 0, n, rule).is_empty());
+        }
+    }
+
+    /// The administrator's decision as built: `default_workers` follows [`WORKER_DEFAULT`], (a) by
+    /// D123 — on this machine the processors `available_parallelism` answers less one, under (b)
+    /// every group's — and the measuring build's names parse.
     #[test]
     fn the_default_workers_follow_the_decision() {
         let one = std::thread::available_parallelism().map_or(2, |n| n.get());

@@ -11,7 +11,10 @@
 //! read Windows keeping them there, two to a core: 95 to 97 % of their time in one group on the
 //! administrator's Windows machine (ADR-024's notes of N2.1, finding 6). The slice's readings of
 //! 2026-11-20 found them over both groups, one to a core, with nothing set, and no reading in
-//! which the spread below gains (ADR-024's section, item 9): it stays for counts past one group.
+//! which the spread below gains (ADR-024's section, item 9). So the administrator's decision D123
+//! leaves the workers' placement to Windows at every count: `manytalk` calls this module only in
+//! its measuring build `worker-groups`, for later readings; no shipped build gives a worker a
+//! group.
 //!
 //! **What.** A worker is given a group, never a processor (ADR-032 D.3: the workers are not
 //! pinned): the affinity of every processor of its group, within which Windows places it. Each
@@ -19,8 +22,8 @@
 //! their index so that every prefix of them is spread in proportion ([`assign_groups`]): worker 0,
 //! the session's own thread, in the group it runs in, and a secondary pool's workers, numbered
 //! after the default pool's, interleaved with them. The spread applies only past what one group
-//! holds ([`GroupSpread`]): past its processors as built, past its cores under the administrator's
-//! option (c) (the note's item 5). One group, or groups not known, never spread.
+//! holds ([`GroupSpread`]): past its processors, or past its cores (option (c) of the note's item
+//! 5), as the measuring build's rule names it. One group, or groups not known, never spread.
 //!
 //! The assignment is a pure function, tested on every platform; the call is Windows' alone, and
 //! macOS and Linux, which have no processor groups, set nothing.
@@ -31,18 +34,21 @@ use crate::topology::Topology;
 
 /// When the workers are spread over the processor groups (ADR-024's section "Windows' processor
 /// groups for the workers", items 3 and 5): the threads counted are every worker thread of the
-/// parallel executor, the default pool's and a secondary pool's.
+/// parallel executor, the default pool's and a secondary pool's. The shipped rule is
+/// [`GroupSpread::Never`] (D123); the others are the measuring build's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroupSpread {
-    /// As built: when the workers outnumber the processors of worker 0's group (on 64 + 64
-    /// processors from 65 workers on), where Windows' preference for one group cannot hold — so
-    /// the default 63 stay where Windows puts them, and option (b)'s 127 are spread.
+    /// When the workers outnumber the processors of worker 0's group (on 64 + 64 processors from
+    /// 65 workers on), where Windows' preference for one group cannot hold — so the default 63
+    /// stay where Windows puts them, and option (b)'s 127 are spread (the measuring build's
+    /// `processors`; the rule built before D123).
     PastProcessors,
     /// The administrator's option (c), not applied: when the workers outnumber the cores of worker
     /// 0's group (on 32 + 32 cores from 33 workers on), so that 63 workers spread over both groups
     /// one to a core where the topology allows.
     PastCores,
-    /// Never: Windows' own placement at any count (the measuring build's `none`).
+    /// Never: Windows' own placement at any count — the shipped rule, the administrator's decision
+    /// D123, and the measuring build's `none`.
     Never,
 }
 
@@ -535,10 +541,12 @@ mod tests {
         assert_eq!(GroupSpread::PastProcessors.name(), "processors");
     }
 
-    /// On this machine, as the session calls it (the review's m1): with one group or none nothing
-    /// is spread and no call is made; with several (Windows past 64 processors) 127 workers
-    /// spread, worker 1 is given its group through its handle (`on_spawn`), counted as given, and
-    /// — woken after the call and made to wait once more — reads a processor of that group back.
+    /// On this machine, the mechanism as the measuring build's session calls it (the review's m1;
+    /// D123 leaves it to that build): with one group or none nothing is spread and no call is
+    /// made; with several (Windows past 64 processors) 127 workers spread under
+    /// `PastProcessors`, worker 1 is given its group through its handle (`on_spawn`), counted as
+    /// given, and — woken after the call and made to wait once more — reads a processor of that
+    /// group back.
     #[test]
     fn this_machine_spreads_where_it_has_groups() {
         let topology = crate::topology::topology();

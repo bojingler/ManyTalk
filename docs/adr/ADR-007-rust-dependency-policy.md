@@ -187,7 +187,8 @@ would write ourselves.
   shipped build compiles none of it; no function, no `Send` or `Sync` and no dependency is added.*
   *Note 2026-11-19 (ADR-024's section "Windows' processor groups for the workers", B.0's amendment;
   slice WS-N5):* `SetThreadGroupAffinity`, approved by D94 for the copy threads, also gives a
-  parallel executor's worker its whole processor group: no `unsafe` block is added — `pin_thread`'s
+  parallel executor's worker its whole processor group, in the measuring build `worker-groups` alone
+  (the administrator's decision D123, 2026-11-20): no `unsafe` block is added — `pin_thread`'s
   call moved into the safe wrapper `set_group_affinity`, which `pin_thread` now calls too, with its
   `// SAFETY:` comment (the handle the `JoinHandle` keeps open, a `GROUP_AFFINITY` on the caller's
   frame); the Windows system module has seven blocks before and after. No function, no

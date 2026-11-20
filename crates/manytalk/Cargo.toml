@@ -79,9 +79,9 @@ timer-period = ["mt-platform/timer-period"]
 zeroed-semispaces = ["mt-heap/zeroed-semispaces"]
 # A measuring binary (ADR-024's section "Windows' processor groups for the workers", slice WS-N5;
 # never shipped): on Windows `MANYTALK_WORKER_GROUPS` (`processors`, `cores`, `none`) names the rule
-# the parallel executor's workers are given their processor groups by, in place of the build's
-# (`session::WORKER_DEFAULT`'s), and a line on standard error reports the assignment: the readings'
-# conditions 63 spread and Windows' own 127. Nothing compiles of it elsewhere.
+# the parallel executor's workers are given their processor groups by, and a line on standard error
+# reports the assignment. Unset, no worker is given a group, as in a shipped build, which compiles
+# no such call (the administrator's decision D123: Windows' own placement). Nothing elsewhere.
 worker-groups = []
 # A measuring binary (ADR-025 H.4 and H.5, slice WS-P3.7; never shipped): `MT_PLACEMENT`, read once,
 # moves one process's data and stack — the image opened at a shifted virtual base, each semispace

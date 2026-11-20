@@ -287,11 +287,10 @@ its implementation notes):
 - Cancellation reaches a parked target by a wake, not through the attention word.
 - `--reference` stays the default.
 - `--parallel`/`--workers N` select the parallel executor. On Windows the default is one processor
-  group's processors less one, and workers past what one group holds are each given their whole
-  group, the groups' shares proportional to their processors (`mt_platform::WorkerPlacement`;
-  ADR-024's section "Windows' processor groups for the workers", slice WS-N5); which default the
-  administrator's Windows machine runs — 63 packed, 127 or 63 spread — is the administrator's
-  decision (`session::WORKER_DEFAULT`).
+  group's processors less one, and Windows places the workers at every count: the administrator's
+  decision D123 (`session::WORKER_DEFAULT`; ADR-024's section "Windows' processor groups for the
+  workers", slice WS-N5). Only the measuring build `worker-groups` gives each worker a whole group,
+  the groups' shares proportional to their processors (`mt_platform::WorkerPlacement`).
 - Sleeps end on the scheduler's clock (`mt_sched::Clock`, ADR-011 notes "WS-K3"). The parallel
   executor's clock is the monotonic one. The reference executor's is a virtual clock under
   `manytalk test` and the boot phase: it jumps to the earliest deadline once nothing is runnable

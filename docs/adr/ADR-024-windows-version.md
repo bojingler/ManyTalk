@@ -2058,7 +2058,8 @@ release machine at the administrator's word of 2026-11-19 13:37 ("Yes, please st
 be prepared."), revised the same day by the integrator's word (option (c) of item 5 made explicit,
 ADR-032 D.3's statement as built). The default worker count stays as it is until the administrator
 decides it (item 5); the readings on the administrator's Windows machine, planned in item 6, were
-taken on 2026-11-20 (item 9: the slice recommends (a)). Spec:
+taken on 2026-11-20 (item 9: the slice recommends (a)), and the administrator decided (a) with
+Windows' own placement at every count the same day (D123, item 11). Spec:
 §29 (one heap, its workers); ADR-011 A.2 (the parallel executor's workers), ADR-032 B, D.3, D.6 and
 D.8 (the copy threads, their placement and the foreign functions).
 
@@ -2115,7 +2116,9 @@ ran over both groups, one to a core, from the first second of a 36 s run, with n
   (`current_processor`, D98). A call Windows refuses leaves that worker where Windows puts it, and
   is counted. The price of a hard group: a worker can no longer move to the other group when another
   process loads its own; at more workers than a group holds, the even split weighs more.
-- *When* (`mt_platform::GroupSpread`). As built, only when the worker threads — the default
+- *When* (`mt_platform::GroupSpread`). *Amended by D123 (item 11): a shipped build spreads at no
+  count (`Never`); what follows is the measuring build's `processors` and `cores`.* As first built,
+  only when the worker threads — the default
   pool's and a secondary pool's together — outnumber the processors of worker 0's group, on the
   administrator's machine `--workers 65` and above (`--workers 127`): where Windows' preference
   cannot hold anyway (`PastProcessors`). With N ≤ 64 workers, the default 63 among them, nothing is
@@ -2177,9 +2180,10 @@ ran over both groups, one to a core, from the first second of a 36 s run, with n
   13 % longer with 63 − k waiting). Whether the knee's undercount on Windows (63 threads copy
   fastest, the knee is 8 or 16) costs more or less once spread is the readings' to show.
 
-**5. The default worker count and the groups: the administrator's decision.** Three options, one
-named setting (`WORKER_DEFAULT` in `crates/manytalk/src/session.rs`, a `WorkerDefault`), (a) as
-built:
+**5. The default worker count and the groups: the administrator's decision.** *Decided 2026-11-20
+by the administrator's decision D123 (item 11): (a), with Windows' own placement at every count.*
+Three options, one named setting (`WORKER_DEFAULT` in `crates/manytalk/src/session.rs`, a
+`WorkerDefault`), (a) as built:
 
 | | (a) one group's processors less one: 63, packed (today) | (b) all processors less one: 127, spread | (c) 63, spread over both groups |
 |---|---|---|---|
@@ -2346,8 +2350,8 @@ Windows places over both groups itself. A question beside it for the administrat
 spread past one group's processors (`--workers 65` and above) is backed by no reading — at 127 it
 was not faster than Windows' own placement and slower on the futures rows —, so the slice would set
 (a)'s rule to `none` (Windows' own at any count, one line: `WorkerDefault::spread`), the mechanism
-kept for the measuring build and a later machine; as built until the administrator says so.
-Dropped: nothing (H3 ran, inside its plan). Left on the machine: see item 10.
+kept for the measuring build and a later machine; as built until the administrator says so (item
+11: decided so). Dropped: nothing (H3 ran, inside its plan). Left on the machine: see item 10.
 
 **10. The review of 0493a4c7 and its reruns** (2026-11-20; merge after four minor fixes, no major).
 Taken, each a commit of its own: m1 — `this_machine_spreads_where_it_has_groups` asserts on several
@@ -2373,3 +2377,22 @@ three `worker-groups` runs — `processors` at `--workers 127` 64 and 63, given=
 `cores` under `--parallel` 32 and 31, given=62; `processors` under `--parallel` spread=false — and
 the optional n5 run above. Left on the machine: nothing (the work directory removed, its toolchain
 override unset, no process).
+
+**11. The decision D123 and the build after it** (the administrator, 2026-11-20 07:3x, recorded by
+the integrator): "(a) Keep 63 (Recommended)", and for the workers past one processor group
+"Windows' own placement (Recommended)". So:
+- the default stays one group's processors less one (`WORKER_DEFAULT` = `OneGroupPacked`, 63 on
+  the administrator's machine);
+- shipped builds leave the workers' placement to Windows at every count, `--workers 65` and above
+  included: `WorkerDefault::spread` answers `GroupSpread::Never` under (a), and the session's
+  placement (`WorkerPlacement::new`, `on_spawn`, `worker_group_spread`) compiles under
+  `all(windows, feature = "worker-groups")` alone, so that no shipped build calls
+  `SetThreadGroupAffinity` for a worker; the copy threads' placement (ADR-032 D.3) is unchanged;
+- the measuring build `worker-groups` keeps the mechanism: `MANYTALK_WORKER_GROUPS` names
+  `processors`, `cores` or `none`, unset it places none, and its line on standard error reports;
+- the tests: `the_shipped_default_never_spreads` pins (a)'s rule (no spread at 2 to 4 096 workers
+  over two groups of 64), `the_worker_default_options` reads the three options' rules, and the
+  two-group test `this_machine_spreads_where_it_has_groups` exercises the mechanism itself;
+- options (b) and (c) stay in `WorkerDefault`, not chosen; ADR-032 D.3's amendment, ADR-028 M row
+  3b, `docs/cli.md`, `docs/development.md`, `docs/architecture.md`, the CHANGELOG and the roadmap's
+  row say so. The Windows tests of this build wait for a window on the administrator's machine.
