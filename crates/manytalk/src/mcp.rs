@@ -1,0 +1,1017 @@
+//! `manytalk mcp`: the stdio host of the image's MCP endpoint (ADR-035 C.1, C.3, D.2, J.9; the
+//! administrator's decisions D119, D122 and D127; slice WS-MC1b). Claude Code — or any MCP
+//! client — starts the command, owns the image it serves and talks to the endpoint
+//! (`corpus/Mcp-Server`, `McpEndpoint`) over standard input and standard output.
+//!
+//! # The two parts (J.9)
+//!
+//! The command is a **front** and a **body**, so that WS-RJ2's supervisor can put a process
+//! between them and the body runs unchanged as the supervisor's child (ADR-035 J.6):
+//!
+//! - *The front* ([`run`]) holds what outlives an image: the project's lock
+//!   (`<dir>/build/mcp.lock`, [`ProjectLock`]), the removal of the temporary files an interrupted
+//!   write left in the sources root ([`remove_leftover_temporaries`]), the termination signals
+//!   ([`mt_platform::on_termination`], D127) and the [`Channel`] over standard input and standard
+//!   output.
+//! - *The body* ([`body`]) builds the image afresh from both roots, loads it, grants the sources
+//!   root and runs the endpoint over the channel until the channel's input ends, then stops it
+//!   cleanly. It knows nothing of the lock, the signals or the process that started it: its stop
+//!   is the end of its channel's input, which under a supervisor is the parent closing the pipe.
+//!   Its host loop reports its progress through [`HostProgress`] — the phase, the slices that
+//!   ended and when the last one did, the collections so far —, what WS-RJ2's watchdog reads.
+//!
+//! # Start (C.3)
+//!
+//! With `--project <dir>` and a `project.st` there, the front takes the project's lock — a second
+//! `manytalk mcp` for the project (a second Claude Code session in it) is refused at once, naming
+//! the holder on standard error; a lock whose holder is gone is taken over, since the operating
+//! system releases a lock with its process, killed or not —, removes the leftover temporaries of
+//! processes that are gone, each named on standard error, and the body builds the image into
+//! `<dir>/build/` (B.3), its messages on standard error. Without a `project.st` the command serves
+//! the kernel image with no write grant and takes no lock, and `image_info` says so; it never
+//! fails for want of a project.
+//!
+//! # The channel and the image's side
+//!
+//! The body grants the channel to the image ([`crate::host::HostSettings::channel`]): the
+//! endpoint's carrier, `McpStdio`, takes each line through the host primitive `stdioReadLine` and
+//! writes each message through `stdioWriteLine` (`SystemStdio`, `corpus/Web-Server/PRIMITIVES.md`),
+//! one per line; no other command grants either. The body first evaluates `McpStdio
+//! sourcesDir:applicationPackages:webPort:host:` in a fresh process — the sources writer over the
+//! grant, with `--web-port` the listener sharing it — and then re-arms that same process with the
+//! carrier's `serve`, so that the endpoint and its workspaces are that process's; it drives the
+//! executor in slices until the process settles. Transcript output goes to the endpoint's buffer
+//! and to standard error ([`crate::host::HostSettings::transcript_to_stderr`]), never to standard
+//! output, and so do the reports of unhandled errors (through the `Transcript` service, as under
+//! `serve`, ADR-021 D.5). The page's token, which stdio does not need, is printed nowhere (D.2,
+//! D.8).
+//!
+//! # Stop (C.3)
+//!
+//! The end of standard input, `SIGINT` and `SIGTERM` are a clean stop: the channel's input ends,
+//! the endpoint closes every workspace — its evaluation cancelled — and withdraws its
+//! subscriptions, the carrier stops the listener, the `Transcript` service is drained, the
+//! messages handed to the output are written, the lock is released and the command exits 0. After
+//! a signal the image has [`STOP_AFTER_SIGNAL`] for it — Claude Code sends `SIGTERM` 100 ms after
+//! `SIGINT` and `SIGKILL` 400 ms after that —, after the end of the input [`STOP_AFTER_INPUT`]
+//! (Windows ends the process tree 300 ms after closing the input; a stop it overtakes loses
+//! nothing a clean stop would keep, F.5). A stop the image does not finish in time exits 1, the
+//! lock released all the same. A broken standard output (the client went away) is a stop too.
+//!
+//! # `--web-port` and `--token-file`
+//!
+//! `--web-port <n> --token-file <file>` also starts the browser tools' listener on 127.0.0.1, on
+//! the agent's image: the URL with the page's token goes to the file alone (created afresh,
+//! readable by its user alone, removed at a clean stop; D.3), and standard error names the file. A
+//! tab's **Cancel…** of a workspace's evaluation reaches the endpoint through the listener
+//! (`HttpServer >> cancelEvaluation:`; WS-MC1a's departure 12, m5 of its review).
+//!
+//! # `--list-tools`
+//!
+//! Prints the tool table of a fresh image — `tools/list`'s definitions, one JSON object a line in
+//! the table's order — and exits, serving nothing: what `tools/plugin_check.py` (WS-CC1) renders
+//! (H.5).
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use mt_core::{Format, Oop};
+use mt_interp::Step;
+use mt_ledger::ActorState;
+use mt_process::Termination;
+use mt_sched::Clock;
+
+use crate::channel::{Channel, Ended};
+use crate::project::{ProjectArgs, ResolvedProject};
+use crate::session::{Outcome, RuntimeOptions, Session, ensure_image};
+
+/// How long one slice of the executor runs before the host loop looks at the channel again: short,
+/// since a signal's stop has [`STOP_AFTER_SIGNAL`] in all.
+const SLICE: Duration = Duration::from_millis(20);
+
+/// How long the image has to finish its stop after `SIGINT` or `SIGTERM` (C.3): within Claude
+/// Code's 500 ms between `SIGINT` and `SIGKILL`, with a margin for the exit.
+pub const STOP_AFTER_SIGNAL: Duration = Duration::from_millis(350);
+
+/// How long the image has to finish its stop after the end of its input or a broken output.
+pub const STOP_AFTER_INPUT: Duration = Duration::from_secs(5);
+
+/// The project's lock file, under its build directory (C.3).
+pub const LOCK_FILE: &str = "mcp.lock";
+
+/// Arguments of `manytalk mcp`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct McpArgs {
+    /// `--project` and `--kernel` (ADR-035 B.2): the project served; without a `project.st` there,
+    /// the kernel image with no write grant.
+    pub project: ProjectArgs,
+    /// `--image PATH`, without `--project`: the image served instead of the kernel image the
+    /// command finds.
+    pub image: Option<PathBuf>,
+    /// `--list-tools`: print the tool table and exit.
+    pub list_tools: bool,
+    /// `--web-port N`: also serve the browser tools on 127.0.0.1 at N (0 picks a free port).
+    pub web_port: Option<u16>,
+    /// `--token-file FILE`: where the browser tools' URL with its token goes (with `--web-port`).
+    pub token_file: Option<PathBuf>,
+    /// The runtime flags.
+    pub runtime: RuntimeOptions,
+}
+
+/// The body's phases, as [`HostProgress`] reports them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Phase {
+    /// Before the build.
+    Starting = 0,
+    /// Building the image from both roots.
+    Building = 1,
+    /// Loading the image and starting the endpoint.
+    Loading = 2,
+    /// Serving: the host loop's slices run.
+    Serving = 3,
+    /// The channel's input ended; the image stops.
+    Stopping = 4,
+    /// The body returned.
+    Stopped = 5,
+}
+
+impl Phase {
+    fn of(value: u8) -> Phase {
+        match value {
+            1 => Phase::Building,
+            2 => Phase::Loading,
+            3 => Phase::Serving,
+            4 => Phase::Stopping,
+            5 => Phase::Stopped,
+            _ => Phase::Starting,
+        }
+    }
+}
+
+/// The body's progress, which its host loop updates at every slice's end (ADR-035 J.6, J.9): what
+/// a watchdog reads to tell a long evaluation — whose slices still end — from a hang below the
+/// interpreter, whose slices stop ending; a build or a load is a phase of its own, which no slice
+/// deadline applies to. Shared between the host loop and a reader on another thread.
+#[derive(Debug)]
+pub struct HostProgress {
+    origin: Instant,
+    phase: AtomicU8,
+    slices: AtomicU64,
+    last_slice_micros: AtomicU64,
+    collections: AtomicU64,
+}
+
+/// One reading of [`HostProgress`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProgressReading {
+    /// The body's phase.
+    pub phase: Phase,
+    /// How many slices of the executor ended.
+    pub slices: u64,
+    /// How long ago the last slice ended, `None` before the first.
+    pub since_last_slice: Option<Duration>,
+    /// The heap's collections when the last slice ended.
+    pub collections: u64,
+}
+
+impl Default for HostProgress {
+    fn default() -> Self {
+        HostProgress {
+            origin: Instant::now(),
+            phase: AtomicU8::new(Phase::Starting as u8),
+            slices: AtomicU64::new(0),
+            last_slice_micros: AtomicU64::new(0),
+            collections: AtomicU64::new(0),
+        }
+    }
+}
+
+impl HostProgress {
+    /// The progress now.
+    pub fn reading(&self) -> ProgressReading {
+        let slices = self.slices.load(Ordering::Acquire);
+        let at = Duration::from_micros(self.last_slice_micros.load(Ordering::Acquire));
+        ProgressReading {
+            phase: Phase::of(self.phase.load(Ordering::Acquire)),
+            slices,
+            since_last_slice: (slices > 0).then(|| self.origin.elapsed().saturating_sub(at)),
+            collections: self.collections.load(Ordering::Acquire),
+        }
+    }
+
+    fn enter(&self, phase: Phase) {
+        self.phase.store(phase as u8, Ordering::Release);
+    }
+
+    fn slice_ended(&self, collections: u64) {
+        let micros = u64::try_from(self.origin.elapsed().as_micros()).unwrap_or(u64::MAX);
+        self.last_slice_micros.store(micros, Ordering::Release);
+        self.collections.store(collections, Ordering::Release);
+        self.slices.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// What the body serves: the image, the grant and the host's words for `image_info`.
+#[derive(Clone, Debug)]
+pub struct Body {
+    /// The project to build and serve, or `None` for the kernel image.
+    pub project: Option<ResolvedProject>,
+    /// `--image`, without a project.
+    pub image: Option<PathBuf>,
+    /// The note `image_info` carries when `--project` named a directory without `project.st`.
+    pub note: Option<String>,
+    /// `--web-port`.
+    pub web_port: Option<u16>,
+    /// `--token-file`.
+    pub token_file: Option<PathBuf>,
+    /// The runtime flags.
+    pub runtime: RuntimeOptions,
+}
+
+/// The termination flag `SIGINT` and `SIGTERM` set (D127).
+static TERMINATION: AtomicBool = AtomicBool::new(false);
+
+/// Runs the command: the front.
+pub fn run(args: &McpArgs) -> ExitCode {
+    if args.list_tools {
+        return match list_tools(args) {
+            Ok(code) => code,
+            Err(message) => {
+                errln!("manytalk mcp: {message}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    match front(args) {
+        Ok(code) => code,
+        Err(message) => {
+            errln!("manytalk mcp: {message}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// The project `--project` names, when its directory holds a `project.st`; else the note that
+/// the kernel image is served (C.3: the command never fails for want of a project).
+fn resolve_project(
+    args: &ProjectArgs,
+) -> Result<(Option<ResolvedProject>, Option<String>), String> {
+    let Some(dir) = &args.project else {
+        return Ok((None, None));
+    };
+    if !dir.join(mt_syntax::tonel::PROJECT_FILE).is_file() {
+        let note = format!(
+            "{} has no {}: this is the kernel image, with no write grant and no project lock",
+            dir.display(),
+            mt_syntax::tonel::PROJECT_FILE
+        );
+        return Ok((None, Some(note)));
+    }
+    Ok((crate::project::resolve(args)?, None))
+}
+
+fn front(args: &McpArgs) -> Result<ExitCode, String> {
+    let (project, note) = resolve_project(&args.project)?;
+    if let Some(note) = &note {
+        errln!("manytalk mcp: {note}");
+    }
+    let lock = match &project {
+        Some(project) => Some(ProjectLock::take(&project.project.dir.join("build"))?),
+        None => None,
+    };
+    if let Some(project) = &project {
+        for removed in remove_leftover_temporaries(&project.project.sources_root()) {
+            errln!(
+                "manytalk mcp: removed {}, a temporary file an interrupted write left",
+                removed.display()
+            );
+        }
+    }
+    // D127: SIGINT and SIGTERM end the channel's input instead of the process (nothing on
+    // Windows, where Claude Code closes standard input).
+    if cfg!(unix) && !mt_platform::on_termination(&TERMINATION) {
+        errln!("manytalk mcp: cannot catch SIGINT and SIGTERM; they end the process at once");
+    }
+    let channel = Channel::over(std::io::stdin(), std::io::stdout(), Some(&TERMINATION));
+    let progress = HostProgress::default();
+    let config = Body {
+        project,
+        image: args.image.clone(),
+        note,
+        web_port: args.web_port,
+        token_file: args.token_file.clone(),
+        runtime: args.runtime.clone(),
+    };
+    let code = body(&config, &channel, &progress);
+    if let Some(lock) = lock {
+        lock.release();
+    }
+    Ok(code)
+}
+
+/// The project's lock (C.3): `<dir>/build/mcp.lock`, locked by the operating system for this
+/// process's life (`File::try_lock`, `flock` on POSIX and `LockFileEx` on Windows) and holding its
+/// pid, so that a second `manytalk mcp` for the project is refused naming the holder, and a lock
+/// whose holder is gone — exited, crashed or killed: the system releases its lock — is taken over.
+#[derive(Debug)]
+pub struct ProjectLock {
+    file: File,
+    path: PathBuf,
+}
+
+impl ProjectLock {
+    /// Takes the lock of the project whose build directory is `build` (created when missing).
+    pub fn take(build: &Path) -> Result<ProjectLock, String> {
+        std::fs::create_dir_all(build)
+            .map_err(|error| format!("cannot create {}: {error}", build.display()))?;
+        let path = build.join(LOCK_FILE);
+        let mut file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|error| {
+                format!("cannot open the project's lock {}: {error}", path.display())
+            })?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                let holder = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|text| text.trim().parse::<u32>().ok())
+                    .map_or_else(
+                        || "another process".to_string(),
+                        |pid| format!("process {pid}"),
+                    );
+                return Err(format!(
+                    "the project's lock {} is held by {holder}, another manytalk mcp serving this project (a second Claude Code session in it?); refused",
+                    path.display()
+                ));
+            }
+            Err(std::fs::TryLockError::Error(error)) => {
+                return Err(format!(
+                    "cannot lock the project's lock {}: {error}",
+                    path.display()
+                ));
+            }
+        }
+        let mut previous = String::new();
+        let _ = file.read_to_string(&mut previous);
+        if let Ok(pid) = previous.trim().parse::<u32>()
+            && pid != std::process::id()
+        {
+            errln!(
+                "manytalk mcp: took over the project's lock {}, which process {pid} left (it is gone)",
+                path.display()
+            );
+        }
+        file.set_len(0)
+            .and_then(|()| file.seek(SeekFrom::Start(0)).map(|_| ()))
+            .and_then(|()| writeln!(file, "{}", std::process::id()))
+            .and_then(|()| file.flush())
+            .map_err(|error| {
+                format!(
+                    "cannot write the project's lock {}: {error}",
+                    path.display()
+                )
+            })?;
+        Ok(ProjectLock { file, path })
+    }
+
+    /// The lock file's path.
+    #[cfg(test)]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Releases the lock: its pid cleared, so the next start finds it free and names no holder,
+    /// and the system's lock given up. The file stays: removing it while another start opens it
+    /// could leave two holders of two files.
+    pub fn release(self) {
+        if let Err(error) = self.file.set_len(0) {
+            errln!(
+                "manytalk mcp: cannot clear the project's lock {}: {error}",
+                self.path.display()
+            );
+        }
+        let _ = self.file.unlock();
+    }
+}
+
+/// The pid a temporary file of an interrupted write names, when `name` is one:
+/// `.<name>.writing-<pid>-<n>` (`fileWrite`'s temporaries, `mt_net`; the build's,
+/// `crate::build::write_atomically`).
+fn temporary_pid(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix('.')?;
+    let (_, tail) = rest.rsplit_once(".writing-")?;
+    let (pid, serial) = tail.split_once('-')?;
+    (!serial.is_empty() && serial.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| pid.parse().ok())
+        .flatten()
+}
+
+/// Whether the process `pid` is gone, read without a foreign call: `/proc/<pid>` on Linux; `ps -p`
+/// on macOS; `tasklist` on Windows. `None` when it cannot be told.
+fn process_is_gone(pid: u32) -> Option<bool> {
+    if pid == std::process::id() {
+        return Some(false);
+    }
+    if cfg!(target_os = "linux") {
+        return Some(!Path::new(&format!("/proc/{pid}")).exists());
+    }
+    if cfg!(windows) {
+        let system_root = std::env::var_os("SystemRoot")
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        let output = std::process::Command::new(system_root.join(r"System32\tasklist.exe"))
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        return Some(!text.contains(&format!("\"{pid}\"")));
+    }
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "pid="])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    Some(String::from_utf8_lossy(&output.stdout).trim().is_empty())
+}
+
+/// Removes the temporary files an interrupted write left in the sources root and its package
+/// directories (C.3): `.<name>.writing-<pid>-<n>` of a process that is gone. One of a live
+/// process — another command's write in progress — stays, and so does one whose process cannot be
+/// told. Answers the files removed.
+pub fn remove_leftover_temporaries(root: &Path) -> Vec<PathBuf> {
+    let mut removed = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    if let Ok(entries) = std::fs::read_dir(root) {
+        dirs.extend(
+            entries
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                .map(|entry| entry.path()),
+        );
+    }
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
+            let Some(pid) = temporary_pid(&entry.file_name().to_string_lossy()) else {
+                continue;
+            };
+            if process_is_gone(pid) == Some(true) && std::fs::remove_file(entry.path()).is_ok() {
+                removed.push(entry.path());
+            }
+        }
+    }
+    removed.sort();
+    removed
+}
+
+/// A Smalltalk string literal for `text` (quotes doubled).
+fn literal(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// The setup doit (module documentation): `McpStdio sourcesDir:applicationPackages:webPort:host:`,
+/// answering `{ carrier. url or nil. listener or nil }`.
+fn setup_source(
+    sources: Option<&Path>,
+    application: Option<&[String]>,
+    web_port: Option<u16>,
+    host: &[(&str, String)],
+) -> Result<String, String> {
+    let sources = match sources {
+        None => "nil".to_string(),
+        Some(dir) => literal(
+            dir.to_str()
+                .ok_or_else(|| format!("{} is not valid UTF-8", dir.display()))?,
+        ),
+    };
+    let application = match application {
+        None => "nil".to_string(),
+        Some(names) => format!(
+            "#({})",
+            names
+                .iter()
+                .map(|name| format!("#{}", literal(name)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+    };
+    let port = web_port.map_or_else(|| "nil".to_string(), |port| port.to_string());
+    // The format versions are numbers, every other value a String.
+    let host = host
+        .iter()
+        .map(|(key, value)| {
+            let number = matches!(*key, "imageFormat" | "bytecode");
+            let value = if number && !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+            {
+                value.clone()
+            } else {
+                literal(value)
+            };
+            format!("#({} {value})", literal(key))
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    Ok(format!(
+        "McpStdio sourcesDir: {sources} applicationPackages: {application} webPort: {port} host: #({host})"
+    ))
+}
+
+/// Writes the browser tools' URL to `path` (D.3): created afresh, readable by its user alone.
+fn write_token_file(path: &Path, url: &str) -> Result<(), String> {
+    let failed =
+        |error: std::io::Error| format!("cannot write --token-file {}: {error}", path.display());
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(failed)?;
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(failed(error)),
+    }
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(failed)?;
+    writeln!(file, "{url}")
+        .and_then(|()| file.sync_all())
+        .map_err(failed)
+}
+
+/// The slots of the setup doit's answer: `{ carrier. url or nil. listener or nil }`.
+fn setup_answer(
+    session: &Session,
+    pair: Oop,
+) -> Result<(Oop, Option<String>, Option<Oop>), String> {
+    let slot = |i: usize| {
+        (pair.is_reference()
+            && session.heap.format(pair) == Format::Pointers
+            && session.heap.len(pair) > i)
+            .then(|| session.heap.slot(pair, i))
+    };
+    let nil = session.interp.nil();
+    let (Some(carrier), Some(url), Some(listener)) = (slot(0), slot(1), slot(2)) else {
+        return Err("the endpoint could not start: no carrier".to_string());
+    };
+    let url = (url != nil)
+        .then(|| {
+            (url.is_reference() && session.heap.format(url) == Format::Bytes)
+                .then(|| String::from_utf8_lossy(session.heap.bytes(url)).into_owned())
+                .ok_or_else(|| "the endpoint could not start: the URL is not text".to_string())
+        })
+        .transpose()?;
+    Ok((carrier, url, (listener != nil).then_some(listener)))
+}
+
+/// How the body's serving loop ended.
+enum Served {
+    /// The carrier's `serve` returned: the endpoint stopped.
+    Stopped,
+    /// The stop did not finish within its limit.
+    Overtaken(Ended),
+    /// The serving process failed.
+    Failed(String),
+}
+
+/// The body: builds and loads the image, starts the endpoint over `channel` and serves until the
+/// channel's input ends, then stops cleanly (the module documentation). `progress` is updated as
+/// the host loop goes.
+pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> ExitCode {
+    let code = match serve_body(config, channel, progress) {
+        Ok(code) => code,
+        Err(message) => {
+            errln!("manytalk mcp: {message}");
+            ExitCode::from(1)
+        }
+    };
+    let _ = channel.output.close(Duration::from_millis(200));
+    progress.enter(Phase::Stopped);
+    code
+}
+
+fn serve_body(
+    config: &Body,
+    channel: &Arc<Channel>,
+    progress: &HostProgress,
+) -> Result<ExitCode, String> {
+    progress.enter(Phase::Building);
+    let sources_root = match &config.project {
+        Some(project) => Some(
+            project
+                .project
+                .sources_root()
+                .canonicalize()
+                .map_err(|error| format!("cannot use the project's sources root: {error}"))?,
+        ),
+        None => None,
+    };
+    let image = match &config.project {
+        Some(project) => crate::project::build_for(project, "mcp")?,
+        None => ensure_image(config.image.as_deref(), "mcp")?,
+    };
+    progress.enter(Phase::Loading);
+    // Sleeps in real time (ADR-011 notes "WS-K3"), as under `serve`.
+    let options = RuntimeOptions {
+        clock: Clock::Monotonic,
+        ..config.runtime.clone()
+    };
+    let mut session =
+        Session::open_with(&image, false, &options).map_err(|error| error.to_string())?;
+    session.warn_if_pre_boot("mcp");
+    session.settings.discard_transcript.set(true);
+    session.settings.transcript_to_stderr.set(true);
+    *session.settings.sources_root.borrow_mut() = sources_root.clone();
+    *session.settings.channel.borrow_mut() = Some(Arc::clone(channel));
+
+    let release = env!("CARGO_PKG_VERSION").to_string();
+    let mut host: Vec<(&str, String)> = vec![
+        ("release", release),
+        ("imageFormat", mt_heap::FORMAT_VERSION.to_string()),
+        ("bytecode", mt_bytecode::BYTECODE_VERSION.to_string()),
+        ("transport", "stdio".to_string()),
+    ];
+    if let Some(project) = &config.project {
+        host.push(("project", project.project.name().to_string()));
+    }
+    if let Some(root) = &sources_root {
+        host.push(("sourcesRoot", root.display().to_string()));
+    }
+    if let Some(note) = &config.note {
+        host.push(("note", note.clone()));
+    }
+    let source = setup_source(
+        sources_root.as_deref(),
+        config.project.as_ref().map(|p| p.application.as_slice()),
+        config.web_port,
+        &host,
+    )?;
+    let method = session
+        .compile(&source)
+        .map_err(|error| format!("{error} (does the image contain the Mcp-Server package?)"))?;
+    let pid = session
+        .spawn_eval(method)
+        .map_err(|error| error.to_string())?;
+    let pair = match session.run_bounded(pid) {
+        Outcome::Step(Step::Done(pair)) => pair,
+        other => {
+            return Err(format!(
+                "the endpoint could not start: {}",
+                describe(&other)
+            ));
+        }
+    };
+    let (carrier, url, listener) = setup_answer(&session, pair)?;
+    // The listener's reference is pinned, so that the collections of the following slices
+    // update it in place; the host reads its actor's state at the stop.
+    let listener = listener.map(|reference| {
+        let pin = session.interp.pinned().len();
+        session.interp.pinned().push(reference);
+        pin
+    });
+    let token_file = match (&url, &config.token_file) {
+        (Some(url), Some(path)) => {
+            write_token_file(path, url)?;
+            errln!(
+                "manytalk mcp: the browser tools serve this image; their URL, with its token, is in {}",
+                path.display()
+            );
+            Some(path.clone())
+        }
+        _ => None,
+    };
+    // The same process, re-armed with the carrier's `serve`: the endpoint and its workspaces are
+    // the process's that made the carrier.
+    let selector = session
+        .symbol("serve")
+        .ok_or_else(|| "the image has no selector serve".to_string())?;
+    let mut process = session
+        .sched
+        .take_terminal(pid)
+        .ok_or_else(|| "the setup process cannot be re-armed".to_string())?;
+    session
+        .interp
+        .start_send(&mut session.heap, &mut process, carrier, selector, &[])
+        .map_err(|error| error.to_string())?;
+    session
+        .executor()
+        .readmit(process)
+        .map_err(|error| error.to_string())?;
+    progress.enter(Phase::Serving);
+    // ADR-021 D.5: from now on an unhandled error's report goes to the Transcript, which the
+    // endpoint keeps and standard error shows.
+    session.settings.report_to_transcript.set(true);
+
+    let mut deliveries = Vec::new();
+    let mut stop: Option<(Ended, Instant)> = None;
+    let served = loop {
+        if stop.is_none()
+            && let Some(ended) = channel.input.ended()
+        {
+            progress.enter(Phase::Stopping);
+            let limit = match ended {
+                Ended::Signal => STOP_AFTER_SIGNAL,
+                Ended::Input | Ended::Output => STOP_AFTER_INPUT,
+            };
+            stop = Some((ended, Instant::now() + limit));
+        }
+        let now = Instant::now();
+        let until = match stop {
+            Some((ended, deadline)) if now >= deadline => break Served::Overtaken(ended),
+            Some((_, deadline)) => deadline.min(now + SLICE),
+            None => now + SLICE,
+        };
+        let outcome = session.run(pid, None, Some(until));
+        progress.slice_ended(session.heap.collections());
+        match outcome {
+            Outcome::Timeout => {}
+            Outcome::Step(Step::Done(_)) => break Served::Stopped,
+            other => break Served::Failed(describe(&other)),
+        }
+        crate::serve::deliver_reports(&mut session, &mut deliveries);
+    };
+
+    let deadline = stop.map_or_else(|| Instant::now() + STOP_AFTER_INPUT, |(_, at)| at);
+    // The listener, sent #stop by the carrier, closes its connections and terminates; it is
+    // waited for within the stop's limit alone, since nothing of it is kept.
+    if let Some(pin) = listener {
+        let reference = session.interp.pinned_roots()[pin];
+        if let Some(actor) = session.interp.actor_of_reference(&session.heap, reference) {
+            while Instant::now() < deadline
+                && session
+                    .interp
+                    .ledger
+                    .with_actor(actor, |record| record.state != ActorState::Terminated)
+                    .unwrap_or(false)
+            {
+                let _ = session
+                    .executor()
+                    .run_all_until(None, Some(deadline.min(Instant::now() + SLICE)));
+            }
+        }
+    }
+    session.drain_transcript(Some(deadline.max(Instant::now() + SLICE)));
+    crate::serve::flush_reports(&session);
+    let written = channel.output.close(
+        deadline
+            .saturating_duration_since(Instant::now())
+            .max(SLICE),
+    );
+    if let Some(path) = &token_file {
+        let _ = std::fs::remove_file(path);
+    }
+    session.stop_workers();
+    let slices = progress.reading().slices;
+    let code = match served {
+        Served::Stopped if written && !channel.output.is_broken() => {
+            errln!("manytalk mcp: stopped (after {slices} slices)");
+            ExitCode::SUCCESS
+        }
+        Served::Stopped => {
+            errln!(
+                "manytalk mcp: stopped (after {slices} slices); the last replies could not be written"
+            );
+            ExitCode::SUCCESS
+        }
+        Served::Overtaken(ended) => {
+            let limit = match ended {
+                Ended::Signal => STOP_AFTER_SIGNAL,
+                Ended::Input | Ended::Output => STOP_AFTER_INPUT,
+            };
+            errln!(
+                "manytalk mcp: the image did not finish its stop within {} ms",
+                limit.as_millis()
+            );
+            ExitCode::from(1)
+        }
+        Served::Failed(report) => {
+            errln!("manytalk mcp: the endpoint stopped serving: {report}");
+            ExitCode::from(1)
+        }
+    };
+    Ok(code)
+}
+
+/// `--list-tools` (H.5): the tool table of a fresh image, one definition a line.
+fn list_tools(args: &McpArgs) -> Result<ExitCode, String> {
+    let (project, _) = resolve_project(&args.project)?;
+    let image = match &project {
+        Some(project) => crate::project::build_for(project, "mcp")?,
+        None => ensure_image(args.image.as_deref(), "mcp")?,
+    };
+    let mut session =
+        Session::open_with(&image, false, &args.runtime).map_err(|error| error.to_string())?;
+    session.settings.discard_transcript.set(true);
+    let method = session
+        .compile("McpStdio toolListing")
+        .map_err(|error| format!("{error} (does the image contain the Mcp-Server package?)"))?;
+    let pid = session
+        .spawn_eval(method)
+        .map_err(|error| error.to_string())?;
+    let text = match session.run_bounded(pid) {
+        Outcome::Step(Step::Done(text))
+            if text.is_reference() && session.heap.format(text) == Format::Bytes =>
+        {
+            String::from_utf8_lossy(session.heap.bytes(text)).into_owned()
+        }
+        other => {
+            return Err(format!(
+                "the tool table could not be read: {}",
+                describe(&other)
+            ));
+        }
+    };
+    session.forget(pid);
+    session.stop_workers();
+    out!("{text}");
+    Ok(ExitCode::SUCCESS)
+}
+
+/// A short description of an outcome that was not the expected `Done`.
+fn describe(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Step(Step::Terminated(Termination::Unhandled(_))) => {
+            "an unhandled exception (reported above)".to_string()
+        }
+        Outcome::Step(Step::Terminated(Termination::Cancelled)) => "cancelled".to_string(),
+        Outcome::Step(Step::Error(error)) => format!("fatal interpreter error: {error}"),
+        Outcome::Looped => "the step budget was exhausted".to_string(),
+        Outcome::Deadlock(report) => report.clone(),
+        Outcome::Timeout => "timeout".to_string(),
+        Outcome::Step(step) => format!("{step:?}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("manytalk-mcp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_setup_doit_quotes_its_literals() {
+        assert_eq!(
+            setup_source(
+                None,
+                None,
+                None,
+                &[
+                    ("transport", "stdio".to_string()),
+                    ("bytecode", "2".to_string())
+                ]
+            )
+            .unwrap(),
+            "McpStdio sourcesDir: nil applicationPackages: nil webPort: nil host: #(#('transport' 'stdio') #('bytecode' 2))"
+        );
+        assert_eq!(
+            setup_source(
+                Some(Path::new("/p/it's/src")),
+                Some(&["Shapes".to_string(), "Shapes-Tests".to_string()]),
+                Some(0),
+                &[
+                    ("project", "Shapes".to_string()),
+                    ("note", "a 'note'".to_string())
+                ],
+            )
+            .unwrap(),
+            "McpStdio sourcesDir: '/p/it''s/src' applicationPackages: #(#'Shapes' #'Shapes-Tests') webPort: 0 host: #(#('project' 'Shapes') #('note' 'a ''note'''))"
+        );
+    }
+
+    #[test]
+    fn a_temporary_file_names_its_writer() {
+        assert_eq!(temporary_pid(".Point.class.st.writing-4242-0"), Some(4242));
+        assert_eq!(temporary_pid(".package.st.writing-7-12"), Some(7));
+        assert_eq!(temporary_pid(".Shapes.mtimage.writing-9-3"), Some(9));
+        assert_eq!(temporary_pid("Point.class.st"), None);
+        assert_eq!(temporary_pid(".Point.class.st.writing-x-0"), None);
+        assert_eq!(temporary_pid(".Point.class.st.writing-4242-"), None);
+        assert_eq!(temporary_pid(".Point.class.st.writing-4242"), None);
+        assert_eq!(temporary_pid("Point.class.st.writing-4242-0"), None);
+        assert_eq!(process_is_gone(std::process::id()), Some(false));
+    }
+
+    #[test]
+    fn the_leftovers_of_a_gone_writer_are_removed_and_a_live_ones_kept() {
+        let root = scratch("leftovers");
+        let package = root.join("Shapes");
+        std::fs::create_dir_all(&package).unwrap();
+        // A process that has exited: its pid is gone (a pid reused since would only keep the file).
+        let gone = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--list")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let gone_pid = gone.id();
+        let mut gone = gone;
+        gone.wait().unwrap();
+        let own = std::process::id();
+        let left = package.join(format!(".Shape.class.st.writing-{gone_pid}-0"));
+        let at_root = root.join(format!(".x.writing-{gone_pid}-1"));
+        let live = package.join(format!(".Shape.class.st.writing-{own}-0"));
+        let source = package.join("Shape.class.st");
+        for file in [&left, &at_root, &live, &source] {
+            std::fs::write(file, b"x").unwrap();
+        }
+        if process_is_gone(gone_pid) == Some(true) {
+            let mut expected = vec![at_root.clone(), left.clone()];
+            expected.sort();
+            assert_eq!(remove_leftover_temporaries(&root), expected);
+            assert!(!left.exists() && !at_root.exists());
+        }
+        assert!(live.exists() && source.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_lock_is_held_once_and_released() {
+        let build = scratch("lock").join("build");
+        let lock = ProjectLock::take(&build).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(lock.path()).unwrap().trim(),
+            std::process::id().to_string()
+        );
+        // A second take — another open file description, as a second process has — is refused.
+        let error = ProjectLock::take(&build).unwrap_err();
+        assert!(
+            error.contains("is held by") && error.contains("refused"),
+            "{error}"
+        );
+        lock.release();
+        assert_eq!(std::fs::read_to_string(build.join(LOCK_FILE)).unwrap(), "");
+        let again = ProjectLock::take(&build).unwrap();
+        again.release();
+        let _ = std::fs::remove_dir_all(build.parent().unwrap());
+    }
+
+    #[test]
+    fn the_progress_counts_the_slices_and_the_phase() {
+        let progress = HostProgress::default();
+        let first = progress.reading();
+        assert_eq!(first.phase, Phase::Starting);
+        assert_eq!((first.slices, first.since_last_slice), (0, None));
+        progress.enter(Phase::Serving);
+        progress.slice_ended(3);
+        progress.slice_ended(4);
+        let reading = progress.reading();
+        assert_eq!(reading.phase, Phase::Serving);
+        assert_eq!((reading.slices, reading.collections), (2, 4));
+        assert!(reading.since_last_slice.is_some());
+        for phase in [
+            Phase::Starting,
+            Phase::Building,
+            Phase::Loading,
+            Phase::Serving,
+            Phase::Stopping,
+            Phase::Stopped,
+        ] {
+            assert_eq!(Phase::of(phase as u8), phase);
+        }
+    }
+
+    #[test]
+    fn the_token_file_is_made_afresh_for_its_user_alone() {
+        let dir = scratch("token");
+        let file = dir.join("tokens").join("page.token");
+        write_token_file(&file, "http://127.0.0.1:1/?token=00").unwrap();
+        write_token_file(&file, "http://127.0.0.1:2/?token=11").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "http://127.0.0.1:2/?token=11\n"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

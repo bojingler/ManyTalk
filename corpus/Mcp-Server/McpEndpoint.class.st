@@ -16,7 +16,7 @@ Stopping (stop): every workspace closed — its evaluation cancelled —, the su
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels' ],
 	#category : 'Mcp-Server'
 }
 
@@ -243,6 +243,7 @@ McpEndpoint >> start [
 	capture := McpReplyCapture new.
 	session := ToolSession on: capture.
 	session sourcesWriter: sourcesWriter; listener: listener.
+	listener isNil ifFalse: [ self adoptBrowserCancels ].
 	transcriptQueue := SharedQueue new: 256.
 	Transcript subscribe: transcriptQueue reference.
 	changeQueue := SharedQueue new: changeQueueCapacity.
@@ -264,10 +265,14 @@ McpEndpoint >> stop [
 { #category : #serving }
 McpEndpoint >> serve: anInboxReference [
 	"The loop a carrier runs me in (WS-MC1b): take the messages the host put on the queue anInboxReference names — Strings, one message each; anything that is no String (McpWorkspace endMark, 0) is the end of the input —, serve a slice between them, park when there was nothing to do, and stop cleanly at the end."
-	| inbox |
-	inbox := SharedQueue on: anInboxReference.
+	^ self serveInbox: (SharedQueue on: anInboxReference)
+]
+
+{ #category : #serving }
+McpEndpoint >> serveInbox: anInbox [
+	"The loop over anInbox, anything that answers isEmpty and next — a SharedQueue of the host's lines (serve:), or the stdio carrier itself (McpStdio, WS-MC1b): its messages taken, a slice served between them, parked when there was nothing to do, a clean stop at the end of the input."
 	self start.
-	[ [ self serveFrom: inbox ] whileTrue ] ensure: [ self stop ]
+	[ [ self serveFrom: anInbox ] whileTrue ] ensure: [ self stop ]
 ]
 
 { #category : #serving }
@@ -290,6 +295,7 @@ McpEndpoint >> serveSlice [
 	| var busy |
 	self drainTranscript.
 	self drainChanges.
+	self serveBrowserCancels.
 	busy := false.
 	workspaces copy do: [ :each | (self serveWorkspace: each) ifTrue: [ busy := true ] ].
 	workspaces copy do: [ :each |
@@ -575,6 +581,9 @@ McpEndpoint >> readResource: anId params: someParams era: anEra exchange: anExch
 	text := nil.
 	uri = 'manytalk://image' ifTrue: [
 		mime := 'application/json'.
+		self drainChanges.
+		SystemChangeNotifier flush.
+		self drainChanges.
 		text := Json render: (self imageInformationFor: anEra version: nil) ].
 	uri = 'manytalk://transcript' ifTrue: [
 		self drainTranscript.
@@ -799,11 +808,49 @@ McpEndpoint >> nextSessionNumber [
 	^ lastNumber
 ]
 
+{ #category : #'browser tabs' }
+McpEndpoint >> adoptBrowserCancels [
+	"Give the listener serving browser tabs on this image (manytalk mcp --web-port) a queue for the cancels of my workspaces' evaluations (WS-MC1a's departure 12, m5 of its review; slice WS-MC1b): a tab's Cancel… of a workspace's evaluation (server.cancelEvaluation) reaches the listener, which holds no workspace, and the listener puts the pid on this queue — its one producer the listener's turns, its one consumer me (serveBrowserCancels) —, so that I, the one producer of the workspace's request queue, hand the cancel to the workspace's session, and the session cancels its own evaluation, as a tab's session cancels its own (ADR-011 C.5)."
+	browserCancels := SharedQueue new: 16.
+	[ (listener request: #adoptMcpCancels: with: browserCancels reference) value ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #'browser tabs' }
+McpEndpoint >> announce: aWorkspace [
+	"Tell the listener of a workspace: its session's number and its control cell, whose third cell its evaluator writes the running evaluation's pid into, so that the listener knows which of a tab's cancels are mine (HttpServer >> cancelEvaluation:)."
+	listener isNil ifTrue: [ ^ self ].
+	[ (listener request: #addMcpWorkspace:control: with: aWorkspace number with: aWorkspace control) value ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #'browser tabs' }
+McpEndpoint >> withdraw: aWorkspace [
+	"The listener forgets a closed workspace."
+	listener isNil ifTrue: [ ^ self ].
+	[ listener send: #removeMcpWorkspace: with: aWorkspace number ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #'browser tabs' }
+McpEndpoint >> serveBrowserCancels [
+	"The cancels the listener queued for my workspaces' evaluations (adoptBrowserCancels), each handed on (takeBrowserCancel:)."
+	browserCancels isNil ifTrue: [ ^ self ].
+	[ browserCancels isEmpty ] whileFalse: [ self takeBrowserCancel: browserCancels next ]
+]
+
+{ #category : #'browser tabs' }
+McpEndpoint >> takeBrowserCancel: aPid [
+	"A browser tab's cancel of the evaluation running in the process aPid: handed to the session of the workspace that runs it, which cancels its own evaluation — the call's reply is the tool error evaluationCancelled, the workspace and its objects going on. Answers whether a workspace ran it and took the cancel."
+	| workspace |
+	workspace := workspaces detect: [ :each | each evaluationPid = aPid ] ifNone: [ nil ].
+	workspace isNil ifTrue: [ ^ false ].
+	^ workspace cancelEvaluationIn: aPid
+]
+
 { #category : #workspaces }
 McpEndpoint >> close: aWorkspace [
 	"Close aWorkspace (C.4): its handle answers closed from now on, its queued calls and its call in its session are answered closed — nothing for one the client cancelled —, its running request is cancelled through its session's own request and its channel ended, so that the session retires once nothing runs, closing its evaluator. I do not wait for that (serveClosing does): a front process that has not ended within closeGraceMillis is cancelled."
 	(workspaces includes: aWorkspace) ifFalse: [ ^ self ].
 	workspaces remove: aWorkspace.
+	self withdraw: aWorkspace.
 	closedHandles addLast: aWorkspace handle.
 	closedHandles size > self class closedHandlesLimit ifTrue: [ closedHandles removeFirst ].
 	aWorkspace queue copy do: [ :each |
@@ -969,6 +1016,8 @@ McpEndpoint >> complete: aCall [
 McpEndpoint >> imageInfo: aCall [
 	"image_info (E.2)."
 	| information |
+	"Settled first (WS-MC1a's re-check; slice WS-MC1b): the change records published before, and a gap mark of the feed, are taken before the information is built, so that changesLost counts the gap the same reply's notWritten reports."
+	self settleFor: aCall.
 	information := self imageInformationFor: aCall era version: aCall version.
 	self finish: aCall structured: information text: (Json render: information)
 ]
@@ -1004,6 +1053,7 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 		at: 'transport' put: (host at: 'transport' ifAbsent: [ nil ]);
 		at: 'callsInFlight' put: self callsInFlight;
 		at: 'journal' put: (Dictionary new at: 'recording' put: ChangeJournal isRecording; yourself);
+		at: 'note' put: (host at: 'note' ifAbsent: [ nil ]);
 		yourself
 ]
 
@@ -1033,6 +1083,7 @@ McpEndpoint >> openWorkspace: aCall [
 	number := self nextSessionNumber.
 	workspace := McpWorkspace open: number named: (McpWorkspace safeName: (aCall argument: 'name') number: number) sourcesWriter: sourcesWriter.
 	workspaces addLast: workspace.
+	self announce: workspace.
 	self
 		finish: aCall
 		structured: (Dictionary new

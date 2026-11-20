@@ -415,7 +415,7 @@ fn report_source(text: &str) -> String {
 /// ADR-021 D.5: hands the unhandled-error reports the host queued since the last slice to the
 /// `Transcript` service, in a doit process of its own, and forgets the earlier deliveries that
 /// have settled. A report that cannot be delivered goes to standard error.
-fn deliver_reports(session: &mut Session, deliveries: &mut Vec<Pid>) {
+pub(crate) fn deliver_reports(session: &mut Session, deliveries: &mut Vec<Pid>) {
     deliveries.retain(|pid| {
         session.forget(*pid);
         session.sched.slot(*pid).is_some()
@@ -442,7 +442,7 @@ fn deliver_reports(session: &mut Session, deliveries: &mut Vec<Pid>) {
 
 /// The reports still queued when the server stops go to standard error: no Transcript tool is
 /// left to show them.
-fn flush_reports(session: &Session) {
+pub(crate) fn flush_reports(session: &Session) {
     session.settings.report_to_transcript.set(false);
     if let Some(text) = session.reports.pending.borrow_mut().take() {
         err!("{text}");

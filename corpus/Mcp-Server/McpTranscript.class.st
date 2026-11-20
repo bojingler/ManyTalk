@@ -1,8 +1,8 @@
-"The MCP endpoint's transcript buffer (ADR-035 E.5; slice WS-MC1a): the endpoint subscribes one SharedQueue with the Transcript service when it starts and drains it into me, one buffer for every workspace, since the Transcript is the image's. I keep the latest pieces as { number. text }, numbered from 1 and never numbered again, up to limit characters in all (64 KiB by default), the oldest dropped first. since: answers the pieces after a cursor — a piece's number, 0 for all I keep — with the next cursor and how many pieces after the cursor were dropped before they were read. Process-owned: the endpoint's process is my one reader and writer."
+"The MCP endpoint's transcript buffer (ADR-035 E.5; slice WS-MC1a): the endpoint subscribes one SharedQueue with the Transcript service when it starts and drains it into me, one buffer for every workspace, since the Transcript is the image's. I keep the latest pieces as { number. text }, numbered from 1 and never numbered again, up to limit characters in all (64 KiB by default), the oldest dropped first; a text longer than pieceLimit characters (10 000, the transcript tool's page) is kept as several pieces, so that every page holds whole pieces and nothing of a long text is past a cursor unread (slice WS-MC1b; before, the tail of such a piece could never be read). since: answers the pieces after a cursor — a piece's number, 0 for all I keep — with the next cursor and how many pieces after the cursor were dropped before they were read. Process-owned: the endpoint's process is my one reader and writer."
 Class {
 	#name : #McpTranscript,
 	#superclass : #IdentityObject,
-	#instVars : [ 'pieces', 'last', 'held', 'limit' ],
+	#instVars : [ 'pieces', 'last', 'held', 'limit', 'pieceLimit' ],
 	#category : 'Mcp-Server'
 }
 
@@ -10,6 +10,12 @@ Class {
 McpTranscript class >> defaultLimit [
 	"How many characters of transcript output the buffer keeps (ADR-035 E.5: 64 KiB)."
 	^ 65536
+]
+
+{ #category : #constants }
+McpTranscript class >> pieceLimit [
+	"The most characters one piece holds: McpEndpoint's transcriptPageLimit, so that a page of the transcript tool always takes a whole piece."
+	^ 10000
 ]
 
 { #category : #'instance creation' }
@@ -28,7 +34,14 @@ McpTranscript >> setLimit: anInteger [
 	pieces := OrderedCollection new.
 	last := 0.
 	held := 0.
-	limit := anInteger
+	limit := anInteger.
+	pieceLimit := self class pieceLimit
+]
+
+{ #category : #initialization }
+McpTranscript >> pieceLimit: anInteger [
+	"The most characters one piece holds (the tests make small pieces)."
+	pieceLimit := anInteger
 ]
 
 { #category : #accessing }
@@ -45,12 +58,17 @@ McpTranscript >> characters [
 
 { #category : #adding }
 McpTranscript >> add: aString [
-	"Keep aString as the next piece and drop the oldest beyond the limit; a piece longer than the limit keeps its last limit characters. Answers its number."
-	| text |
+	"Keep aString as the next pieces — one, or several of at most pieceLimit characters each for a longer text — and drop the oldest beyond the limit; a text longer than the limit keeps its last limit characters. Answers the number of its last piece."
+	| text var start |
 	text := aString size > limit ifTrue: [ aString copyFrom: aString size - limit + 1 to: aString size ] ifFalse: [ aString ].
+	start := 1.
+	[ | stop |
+	stop := (start + pieceLimit - 1) min: text size.
 	last := last + 1.
-	pieces addLast: { last. text }.
-	held := held + text size.
+	pieces addLast: { last. (start = 1 and: [ stop = text size ]) ifTrue: [ text ] ifFalse: [ text copyFrom: start to: stop ] }.
+	held := held + (stop - start + 1).
+	start := stop + 1.
+	start <= text size ] whileTrue.
 	[ held > limit ] whileTrue: [ held := held - (pieces removeFirst at: 2) size ].
 	^ last
 ]
@@ -71,7 +89,7 @@ McpTranscript >> since: aCursor [
 
 { #category : #reading }
 McpTranscript >> since: aCursor limit: aLimit [
-	"One page of the transcript after aCursor (the transcript tool; E.6): { text, from, next, more, dropped } — the text of the pieces that follow aCursor, joined, as many whole pieces as fit in aLimit characters (the first one alone cut to its first aLimit when it is longer), next the cursor of the last piece taken, more whether pieces follow it, dropped how many after aCursor the buffer no longer keeps."
+	"One page of the transcript after aCursor (the transcript tool; E.6): { text, from, next, more, dropped } — the text of the pieces that follow aCursor, joined, as many whole pieces as fit in aLimit characters, next the cursor of the last piece taken, more whether pieces follow it, dropped how many after aCursor the buffer no longer keeps. A piece is never longer than pieceLimit, the transcript tool's page; with a smaller aLimit a longer first piece alone is cut to its first aLimit characters, and its tail is past next."
 	| out var next var more var taken first |
 	out := StringBuilder new.
 	next := aCursor.

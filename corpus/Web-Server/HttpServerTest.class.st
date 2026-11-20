@@ -391,6 +391,29 @@ HttpServerTest >> testHandsACancelOfAnEvaluationToItsSession [
 ]
 
 { #category : #tests }
+HttpServerTest >> testHandsACancelOfAnMcpWorkspacesEvaluationToTheEndpoint [
+	"cancelEvaluation: for an MCP workspace's evaluation (ADR-035 C.4; WS-MC1a's departure 12, slice WS-MC1b): no connection runs it, so the pid goes on the queue the endpoint adopted when a workspace it announced holds it in its control cell's third cell, and the answer is #cancelled; a pid no workspace runs, a workspace withdrawn and a server without the endpoint's queue are #notFound, and a full queue #busy."
+	| server control cancels |
+	server := self server.
+	control := SharedStorage size: 7 initial: nil.
+	self assert: #notFound equals: (server cancelEvaluation: 6161).
+	cancels := SharedQueue new: 1.
+	self assert: (server adoptMcpCancels: cancels reference).
+	self assert: (server addMcpWorkspace: 9 control: control).
+	self assert: (server addMcpWorkspace: 9 control: control).
+	self assert: #(9) equals: server mcpWorkspaceNumbers.
+	self assert: #notFound equals: (server cancelEvaluation: 6161).
+	control at: 3 put: 6161.
+	self assert: #cancelled equals: (server cancelEvaluation: 6161).
+	self assert: #busy equals: (server cancelEvaluation: 6161).
+	self assert: 6161 equals: cancels next.
+	self assert: #notFound equals: (server cancelEvaluation: 6162).
+	server removeMcpWorkspace: 9.
+	self assert: #() equals: server mcpWorkspaceNumbers.
+	self assert: #notFound equals: (server cancelEvaluation: 6161)
+]
+
+{ #category : #tests }
 HttpServerTest >> testAnUpgradePresentsItsSessionOnlyWithTheToken [
 	"The session id travels as the session query parameter of the upgrade (D42, slice WS-E9.0) and is checked only after the token: a wrong token is 403 whatever id is presented, so the id grants nothing the token does not; after an upgrade with the token the handler answers the presented id, which the connection task asks the listener about."
 	| server handler writer socket |

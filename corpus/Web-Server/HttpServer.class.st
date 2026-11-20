@@ -4,11 +4,11 @@ Only values, shared references, actor references and a class cross into a connec
 
 What follows: several tabs are served concurrently, and an evaluation that does not return blocks its own connection only; a stop takes effect within one slice (acceptTimeoutMillis). A plain server object (not an actor) keeps the M2 table protocol for the tests: accepted:, pruneFinished, shutDown, connectionCount, sessionCount.
 
-Durable tool sessions (the administrator's decision D42, slice WS-E9.0; ADR-008 as amended). The connection table is also the table of the tool sessions: a connection task that upgraded to a WebSocket asks attach:handle:queue:token: — a request served between two slices — with the session id its page presented (or nil), its socket handle, the reference of a fresh request queue and a fresh SessionToken. A live session that presents that id (compared in constant time over every record, ServerConnection >> presents:) is handed the socket as a SessionRequest #attach on its queue — a reload reattaches to its session, and a second tab presenting the id takes it over — and the answer is #attached: the asking task leaves the socket open and ends. Otherwise — no id, an unknown one, a retired one — the asking task's own record becomes a new session (beSession:number:queue:) under the next session number, which is the answer; the task then runs the session. retireSession: forgets a session's id when its grace period has ended (its front process asks, ToolSession), cancelConnection: forgets it before it cancels the task, and cancelEvaluation: (server.cancelEvaluation, ADR-021 D.5's kind) hands a #cancelEvaluation to the session whose evaluation runs in the given process — its evaluator recorded the pid in cell 3 of the control cell — so that the session cancels its own evaluation: the cancellation capability of an evaluation stays with the session's front process, which made the request (ADR-011 C.5), and a session never holds another session's capability. reserveSessionNumber (slice WS-MC1a) hands the MCP endpoint the next session number for a workspace, so the tabs and the workspaces are numbered together."
+Durable tool sessions (the administrator's decision D42, slice WS-E9.0; ADR-008 as amended). The connection table is also the table of the tool sessions: a connection task that upgraded to a WebSocket asks attach:handle:queue:token: — a request served between two slices — with the session id its page presented (or nil), its socket handle, the reference of a fresh request queue and a fresh SessionToken. A live session that presents that id (compared in constant time over every record, ServerConnection >> presents:) is handed the socket as a SessionRequest #attach on its queue — a reload reattaches to its session, and a second tab presenting the id takes it over — and the answer is #attached: the asking task leaves the socket open and ends. Otherwise — no id, an unknown one, a retired one — the asking task's own record becomes a new session (beSession:number:queue:) under the next session number, which is the answer; the task then runs the session. retireSession: forgets a session's id when its grace period has ended (its front process asks, ToolSession), cancelConnection: forgets it before it cancels the task, and cancelEvaluation: (server.cancelEvaluation, ADR-021 D.5's kind) hands a #cancelEvaluation to the session whose evaluation runs in the given process — its evaluator recorded the pid in cell 3 of the control cell — so that the session cancels its own evaluation: the cancellation capability of an evaluation stays with the session's front process, which made the request (ADR-011 C.5), and a session never holds another session's capability. reserveSessionNumber (slice WS-MC1a) hands the MCP endpoint the next session number for a workspace, so the tabs and the workspaces are numbered together. Under manytalk mcp --web-port (slice WS-MC1b) the endpoint also announces its workspaces (addMcpWorkspace:control:, removeMcpWorkspace:) and a queue for their cancels (adoptMcpCancels:), so that a tab's Cancel… of a workspace's evaluation, which no connection of mine runs, goes on that queue (cancelMcpEvaluation:) and the endpoint hands it to the workspace's session."
 Class {
 	#name : #HttpServer,
 	#superclass : #IdentityObject,
-	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections', 'sourcesWriter', 'lastSession' ],
+	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections', 'sourcesWriter', 'lastSession', 'mcpWorkspaces', 'mcpCancels' ],
 	#category : 'Web-Server'
 }
 
@@ -58,7 +58,8 @@ HttpServer >> setPort: aPort token: aSessionToken [
 	port := aPort.
 	handler := HttpRequestHandler token: aSessionToken.
 	running := false.
-	connections := OrderedCollection new
+	connections := OrderedCollection new.
+	mcpWorkspaces := OrderedCollection new
 ]
 
 { #category : #initialization }
@@ -247,13 +248,52 @@ HttpServer >> retireSession: aPid [
 
 { #category : #sessions }
 HttpServer >> cancelEvaluation: aPid [
-	"server.cancelEvaluation of another tab's evaluation (the owner's decision D42, slice WS-E9.0): hand a #cancelEvaluation to the session whose evaluation runs in the process aPid — its evaluator recorded the pid in the control cell's third cell —, whose front process cancels its own evaluation through the request it made; the session, its socket, its other tools and its inspector's objects go on. Answers #cancelled, #notFound when no session's evaluation runs in aPid, #busy when that session's queue is full. A control of the server, the server.* kind (ADR-008), not a debug authority: nothing of the evaluation is read (section 28.2)."
+	"server.cancelEvaluation of another tab's evaluation (the owner's decision D42, slice WS-E9.0): hand a #cancelEvaluation to the session whose evaluation runs in the process aPid — its evaluator recorded the pid in the control cell's third cell —, whose front process cancels its own evaluation through the request it made; the session, its socket, its other tools and its inspector's objects go on. Since slice WS-MC1b (ADR-035 C.4; WS-MC1a's departure 12) an MCP workspace's evaluation on this image too: the pid goes on the MCP endpoint's queue, and the endpoint hands the cancel to the workspace's session (cancelMcpEvaluation:). Answers #cancelled, #notFound when no session's evaluation runs in aPid, #busy when that session's queue is full. A control of the server, the server.* kind (ADR-008), not a debug authority: nothing of the evaluation is read (section 28.2)."
 	| record |
 	record := connections detect: [ :each | each queue notNil and: [ each evaluationPid = aPid ] ] ifNone: [ nil ].
-	record isNil ifTrue: [ ^ #notFound ].
+	record isNil ifTrue: [ ^ self cancelMcpEvaluation: aPid ].
 	^ (record hand: (SessionRequest cancelEvaluation: aPid))
 		ifTrue: [ #cancelled ]
 		ifFalse: [ #busy ]
+]
+
+{ #category : #'mcp workspaces' }
+HttpServer >> adoptMcpCancels: aQueueReferenceOrNil [
+	"A request of the MCP endpoint serving this image beside the tabs (manytalk mcp --web-port; ADR-035 C.4; slice WS-MC1b): the SharedReference of the queue its workspaces' cancels go on — my turns its one producer, the endpoint its one consumer —, or nil. Answers true."
+	mcpCancels := aQueueReferenceOrNil.
+	^ true
+]
+
+{ #category : #'mcp workspaces' }
+HttpServer >> addMcpWorkspace: aNumber control: aControl [
+	"A request of the MCP endpoint: a workspace it opened, its session number and its control cell, from whose third cell I read the pid of the evaluation it runs (as a tab's, ServerConnection >> evaluationPid). No connection of mine: the workspace is the endpoint's. Answers true."
+	mcpWorkspaces := (mcpWorkspaces reject: [ :each | (each at: 1) = aNumber ]) addLast: { aNumber. aControl }; yourself.
+	^ true
+]
+
+{ #category : #'mcp workspaces' }
+HttpServer >> removeMcpWorkspace: aNumber [
+	"A message of the MCP endpoint: the workspace of session aNumber was closed."
+	mcpWorkspaces := mcpWorkspaces reject: [ :each | (each at: 1) = aNumber ]
+]
+
+{ #category : #'mcp workspaces' }
+HttpServer >> cancelMcpEvaluation: aPid [
+	"A tab's cancel of an MCP workspace's evaluation: when a workspace the endpoint announced runs it, aPid goes on the endpoint's queue, and the endpoint hands it to the workspace's session, which cancels its own evaluation (ADR-011 C.5: the capability stays with the session). Answers #cancelled, #busy when the queue is full, #notFound when no workspace runs aPid."
+	| record queue |
+	mcpCancels isNil ifTrue: [ ^ #notFound ].
+	record := mcpWorkspaces detect: [ :each | | control | control := each at: 2. control size >= 3 and: [ (control at: 3) = aPid ] ] ifNone: [ nil ].
+	record isNil ifTrue: [ ^ #notFound ].
+	queue := SharedQueue on: mcpCancels.
+	queue isFull ifTrue: [ ^ #busy ].
+	queue nextPut: aPid.
+	^ #cancelled
+]
+
+{ #category : #'mcp workspaces' }
+HttpServer >> mcpWorkspaceNumbers [
+	"The session numbers of the MCP workspaces the endpoint announced, for the tests."
+	^ (mcpWorkspaces collect: [ :each | each at: 1 ]) asArray
 ]
 
 { #category : #sessions }

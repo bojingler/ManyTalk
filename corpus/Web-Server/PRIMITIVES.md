@@ -3,8 +3,10 @@
 The primitives that `corpus/Web-Server` invokes through `<primitive: #name>` pragmas. They are
 implemented in `crates/mt-net` (`mt_net::PRIMITIVES` is the authoritative table of names and
 effect categories, `mt_net::Operation` the operations, `mt_net::SUSPENDING` the ones that park
-the invoking process). Columns as in the kernel's primitive documentation: name, arguments,
-semantics, failure, effect category (§30.1).
+the invoking process), but for `stdioReadLine` and `stdioWriteLine`, which the CLI's host serves
+from `manytalk mcp`'s line channel (`crates/manytalk/src/channel.rs`; ADR-035 C.3, slice
+WS-MC1b) and the interpreter's primitive table lists. Columns as in the kernel's primitive
+documentation: name, arguments, semantics, failure, effect category (§30.1).
 
 ## Conventions
 
@@ -55,6 +57,8 @@ semantics, failure, effect category (§30.1).
 | `entropyBytes` | `count` (0–65 536) | Answers a `ByteArray` of `count` operating-system random bytes (§30.4: external entropy, not the process-local generator). | No source on this platform, `count` too large → `Error`. | external effect |
 | `fileRead` | `path` (a `String`) | Answers a `ByteArray` with the whole contents of the file at `path` (at most 16 MiB), as the host resolves it. The host decides which files an image may read: `manytalk serve --assets-dir <dir>` grants the files inside `<dir>` (the path is canonicalised and must stay under it), and since slice WS-E8.4 `--sources-dir <dir>` the existing Tonel files `fileWrite` may write there (an absolute path under that directory, the rules of `fileWrite`); every other command refuses every read. A path the process may not read signals `OwnershipError` first. | Refused path, missing or unreadable file, directory, file too large → `Error`. | external effect |
 | `fileWrite` | `path` (a `String`), `contents` (a `String` or `ByteArray`) | Replaces the whole file at `path` with `contents` (a String as its UTF-8 bytes; at most 16 MiB) and answers the number of bytes written: the bytes go to a temporary file beside the target, which is synced and renamed over it, so a reader sees the old file or the new one, never half of one (slice WS-E8.4; ADR-021 D.6). The host decides which files an image may write: only `manytalk serve --sources-dir <dir>` grants any, and then exactly the Tonel files of a package directory one level under the canonical `<dir>` — `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st`, `<Package>/package.st`, a package name of ASCII letters, digits, `-` and `_`, a class name an ASCII letter then letters, digits and `_` (`mt_net::sources`) —, the path absolute under `<dir>` or relative to it, with no `.` or `..`, no deeper directory and no symbolic link out of `<dir>`; a missing package directory is created, one level deep. Every other command refuses every write. Arguments the process may not read signal `OwnershipError` first; inside a transaction the effect gate signals `TransactionEffectError` before any effect (§30.1). | Refused path, no grant, a directory or a link at the path, contents too large, an I/O failure → `Error` (`SystemFile class >> write:contents:`). | external effect |
+| `stdioReadLine` | — | Answers the next line the host read from `manytalk mcp`'s input as a `ByteArray` — its UTF-8, without its line end —, `nil` when no line waits, or an empty `ByteArray` once the input has ended: the client closed standard input, `SIGINT` or `SIGTERM` arrived, or the output's reader went away (ADR-035 C.3; slice WS-MC1b). The host's watcher thread reads the lines; blank lines are skipped, and a line longer than 1 MiB is dropped and answered as an empty line, which the endpoint answers as a parse error. Only `manytalk mcp` grants the channel; every other command refuses it. | No channel granted → `Error` (`SystemStdio class >> readLine`). | external effect |
+| `stdioWriteLine` | `message` (a `String` or `ByteArray`) | Hands the message — a String as its UTF-8 bytes — to `manytalk mcp`'s output, which writes it with a line feed and flushes, on a writer thread of its own, so that a slow reader never holds up the interpreter; answers `nil`. Standard output carries nothing else (MCP's stdio binding). A message the output's reader can no longer take is dropped, and the input ends. Only `manytalk mcp` grants the channel. Arguments the process may not read signal `OwnershipError` first; inside a transaction the effect gate signals `TransactionEffectError` before any effect (§30.1). | No channel granted, a message holding a line feed or a carriage return, the output closed → `Error` (`SystemStdio class >> writeLine:`). | external effect |
 
 ## Who calls what
 
@@ -65,8 +69,9 @@ semantics, failure, effect category (§30.1).
 | `SystemClock` | `clockMonotonicMillis`, `clockWallMillis`, `clockSleepMillis` |
 | `SystemEntropy` | `entropyBytes` |
 | `SystemFile` | `fileRead`, `fileWrite` |
+| `SystemStdio` | `stdioReadLine`, `stdioWriteLine` |
 
-Nothing else in `Web-Server`, `Web-Assets` or `Web-Tools` touches a primitive; everything above
-the five wrapper classes is ordinary Smalltalk (`Sha1`, `Base64`, `Json`, HTTP and WebSocket
-framing), tested with RFC vectors against `MemorySocket` so that the suite runs without a
-network.
+Nothing else in `Web-Server`, `Web-Assets`, `Web-Tools` or `Mcp-Server` touches a primitive;
+everything above the six wrapper classes is ordinary Smalltalk (`Sha1`, `Base64`, `Json`, HTTP
+and WebSocket framing, the MCP endpoint), tested with RFC vectors against `MemorySocket` so that
+the suite runs without a network.

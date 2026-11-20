@@ -72,6 +72,9 @@ Commands:
                                   its image afresh first; serve lets the browser write its
                                   sources alone, test runs its tests, lint reports its findings
                                   (ADR-035 B)
+  mcp [--project <dir> [--kernel <dir>]] [--web-port <n> --token-file <file>] [--list-tools]
+                                  serve the image's MCP endpoint over standard input and output,
+                                  for Claude Code or another MCP client (ADR-035 C.3)
   pack                            build a parcel                              (from M10)
   version                         print the version and the image format, bytecode and runtime
                                   layout versions this build expects (also --version, -V)
@@ -448,9 +451,49 @@ pub const SERVE_USAGE: &str =
 pub const SERVE_USAGE: &str =
     serve_usage!("a console", "NUL", "its input from NUL", "cmd /c start");
 
+/// Help of `manytalk mcp` (ADR-035 C.3; slice WS-MC1b).
+pub const MCP_USAGE: &str = "\
+Usage: manytalk mcp [--project <dir> [--kernel <dir>] | --image <image>]
+                    [--web-port <n> --token-file <file>] [runtime options]
+       manytalk mcp --list-tools [--project <dir> [--kernel <dir>] | --image <image>]
+
+Serves the image's MCP endpoint (corpus/Mcp-Server, ADR-035) over standard input and standard
+output: the client — Claude Code, or any MCP client — starts the command and owns the image. Each
+message is one line of JSON-RPC on standard input or standard output; standard output carries the
+endpoint's messages alone, and everything else — the build's messages, the Transcript, the
+command's own notes — goes to standard error. Both eras of MCP are served: the modern revision
+2026-07-28 statelessly, the legacy ones through initialize. No port is bound and no token is made
+or printed unless --web-port asks.
+
+With --project <dir> and a project.st there, the command takes the project's lock
+(<dir>/build/mcp.lock: a second manytalk mcp for the project is refused, naming the holder; a lock
+whose holder is gone is taken over), removes the temporary files an interrupted write left in the
+sources root, builds the project's image afresh from the kernel's corpus and the project's sources
+root, and lets the endpoint's code tools write the project's sources root alone (ADR-035 B.5).
+Without a project.st it serves the kernel image with no write grant and takes no lock.
+
+The end of standard input, SIGINT and SIGTERM stop it cleanly: every workspace's evaluation
+cancelled and every workspace closed, the Transcript drained, the lock released, exit status 0.
+
+Options:
+  --project <dir>            the application project to build and serve (the plugin passes
+                             the Claude Code project's directory); not with --image
+  --kernel <dir>             the kernel's corpus the project is built over (default: the one
+                             this command finds)
+  --image <image>            without --project: the image to serve instead of the kernel image
+  --web-port <n>             also serve the browser tools on 127.0.0.1:<n> (0 picks a free port)
+                             on the same image, so that the developer watches the agent's work;
+                             needs --token-file
+  --token-file <file>        with --web-port: the file the browser tools' URL, with its token,
+                             is written to — created afresh, readable by its user alone, removed
+                             at a clean stop; standard error names the file, never the token
+  --list-tools               print the tool table of a fresh image — the tools/list definitions,
+                             one JSON object a line, in the table's order — and exit
+";
+
 /// The subcommands the CLI knows about, in the order they become available.
 pub const COMMANDS: &[&str] = &[
-    "build", "inspect", "verify", "run", "serve", "test", "convert", "lint", "pack",
+    "build", "inspect", "verify", "run", "serve", "test", "convert", "lint", "mcp", "pack",
 ];
 
 /// Arguments of `manytalk build`.
@@ -500,6 +543,8 @@ pub enum Command {
     Test(TestArgs),
     /// `serve`.
     Serve(ServeArgs),
+    /// `mcp` (ADR-035 C.3).
+    Mcp(crate::mcp::McpArgs),
     /// `convert` (ADR-012 §7).
     Convert(crate::convert::ConvertArgs),
     /// `lint` (ADR-012 §7).
@@ -784,11 +829,15 @@ fn parse_runtime_flag(
 /// The usage error of a runtime option given to a command it changes nothing for (slice WS-K25;
 /// ADR-011 A's amendment of 2026-11-19): it names the option, as given, and where it applies.
 fn not_an_option(flag: &str, command: &str) -> String {
-    let article = if command.starts_with('i') { "an" } else { "a" };
+    let article = if command.starts_with('i') || command == "mcp" {
+        "an"
+    } else {
+        "a"
+    };
     let applies = match flag {
         "--seeds" | "--timeout" => "it applies to `test` alone (ADR-011 A.1)",
         _ => {
-            "the runtime options apply to `run`, `test`, `serve` and `verify --fixpoint` \
+            "the runtime options apply to `run`, `test`, `serve`, `mcp` and `verify --fixpoint` \
              (ADR-011 A)"
         }
     };
@@ -893,6 +942,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "run" => parse_run(&rest, runtime),
         "test" => parse_test(&rest, runtime),
         "serve" => parse_serve(&rest, runtime),
+        "mcp" => parse_mcp(&rest, runtime),
         "convert" => without_session(
             "convert",
             crate::convert::parse(&rest)
@@ -1183,6 +1233,54 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
     Ok(Command::Serve(serve))
 }
 
+/// Parses `manytalk mcp`'s arguments (ADR-035 C.3; slice WS-MC1b).
+fn parse_mcp(args: &[&String], runtime: RuntimeOptions) -> Result<Command, String> {
+    let mut mcp = crate::mcp::McpArgs {
+        runtime,
+        ..crate::mcp::McpArgs::default()
+    };
+    let mut i = 0;
+    while i < args.len() {
+        if mcp.project.parse_flag(args, &mut i)? {
+            i += 1;
+            continue;
+        }
+        match args[i].as_str() {
+            "--image" => mcp.image = Some(PathBuf::from(value(args, &mut i, "--image")?)),
+            "--web-port" => {
+                let text = value(args, &mut i, "--web-port")?;
+                mcp.web_port = Some(
+                    text.parse()
+                        .map_err(|_| format!("`{text}` is not a port number (0–65535)"))?,
+                );
+            }
+            "--token-file" => {
+                mcp.token_file = Some(PathBuf::from(value(args, &mut i, "--token-file")?));
+            }
+            "--list-tools" => mcp.list_tools = true,
+            flag if is_help(flag) => return Ok(Command::Help(Some("mcp".into()))),
+            flag => {
+                if !parse_runtime_flag(args, &mut i, &mut mcp.runtime)? {
+                    return Err(format!("unknown mcp option `{flag}`"));
+                }
+            }
+        }
+        i += 1;
+    }
+    refuse_test_options(&mcp.runtime, "mcp")?;
+    refuse_image_with_project(&mcp.project, mcp.image.as_deref())?;
+    if mcp.web_port.is_some() != mcp.token_file.is_some() {
+        return Err(
+            "`--web-port` and `--token-file` go together: standard output carries MCP messages alone, so the browser tools' URL, with its token, goes to the file (ADR-035 C.3, D.3)"
+                .to_string(),
+        );
+    }
+    if mcp.list_tools && mcp.web_port.is_some() {
+        return Err("`--list-tools` prints the tool table and serves nothing".to_string());
+    }
+    Ok(Command::Mcp(mcp))
+}
+
 /// `--project` and `--kernel` checked, and `--image` refused beside `--project`: a project's
 /// image is the one its build makes (ADR-035 B.3).
 fn refuse_image_with_project(project: &ProjectArgs, image: Option<&Path>) -> Result<(), String> {
@@ -1230,6 +1328,10 @@ pub fn run(command: Command) -> ExitCode {
                 out!("{SERVE_USAGE}");
                 ExitCode::SUCCESS
             }
+            "mcp" => {
+                out!("{MCP_USAGE}");
+                ExitCode::SUCCESS
+            }
             "convert" => {
                 out!("{}", crate::convert::CONVERT_USAGE);
                 ExitCode::SUCCESS
@@ -1273,6 +1375,7 @@ pub fn run(command: Command) -> ExitCode {
         Command::Run(args) => crate::run::run(&args),
         Command::Test(args) => crate::test::run(&args),
         Command::Serve(args) => crate::serve::run(&args),
+        Command::Mcp(args) => crate::mcp::run(&args),
         Command::Convert(args) => crate::convert::run(&args),
         Command::Lint(args) => crate::lint::run(&args),
         Command::NotImplemented { name, reference } => {
@@ -1932,6 +2035,77 @@ mod tests {
             parse(&args(&["--verbose", "build"])).unwrap_err(),
             "unknown global option `--verbose`"
         );
+    }
+
+    #[test]
+    fn parses_mcp_options() {
+        // ADR-035 C.3 (slice WS-MC1b).
+        use crate::mcp::McpArgs;
+        assert_eq!(
+            parse(&args(&["mcp"])).unwrap(),
+            Command::Mcp(McpArgs::default())
+        );
+        let Command::Mcp(mcp) = parse(&args(&[
+            "mcp",
+            "--project",
+            "app",
+            "--kernel",
+            "k",
+            "--web-port",
+            "0",
+            "--token-file",
+            "t",
+            "--reference",
+        ]))
+        .unwrap() else {
+            panic!("not mcp");
+        };
+        assert_eq!(mcp.project.project, Some(PathBuf::from("app")));
+        assert_eq!(mcp.project.kernel, Some(PathBuf::from("k")));
+        assert_eq!(mcp.web_port, Some(0));
+        assert_eq!(mcp.token_file, Some(PathBuf::from("t")));
+        let Command::Mcp(mcp) = parse(&args(&["mcp", "--list-tools", "--image", "i"])).unwrap()
+        else {
+            panic!("not mcp");
+        };
+        assert!(mcp.list_tools);
+        assert_eq!(mcp.image, Some(PathBuf::from("i")));
+        assert_eq!(
+            parse(&args(&["mcp", "--help"])).unwrap(),
+            Command::Help(Some("mcp".into()))
+        );
+        for (refused, says) in [
+            (&["mcp", "--web-port", "0"][..], "go together"),
+            (&["mcp", "--token-file", "t"], "go together"),
+            (
+                &["mcp", "--web-port", "x", "--token-file", "t"],
+                "not a port number",
+            ),
+            (
+                &["mcp", "--project", "a", "--image", "i"],
+                "not a --project option",
+            ),
+            (&["mcp", "--kernel", "k"], "needs `--project`"),
+            (
+                &["mcp", "--seed", "1", "--seeds", "1..2"],
+                "is not an mcp option",
+            ),
+            (&["mcp", "--frob"], "unknown mcp option"),
+            (
+                &[
+                    "mcp",
+                    "--list-tools",
+                    "--web-port",
+                    "0",
+                    "--token-file",
+                    "t",
+                ],
+                "serves nothing",
+            ),
+        ] {
+            let error = parse(&args(refused)).unwrap_err();
+            assert!(error.contains(says), "{refused:?}: {error}");
+        }
     }
 
     #[test]
@@ -2906,8 +3080,8 @@ mod tests {
                 "k.mtimage"
             ]))
             .unwrap_err(),
-            "`--seed` is not a build option: the runtime options apply to `run`, `test`, `serve` \
-             and `verify --fixpoint` (ADR-011 A)"
+            "`--seed` is not a build option: the runtime options apply to `run`, `test`, `serve`, \
+             `mcp` and `verify --fixpoint` (ADR-011 A)"
         );
         assert_eq!(
             parse(&args(&["--timeout", "3", "inspect", "k.mtimage"])).unwrap_err(),
