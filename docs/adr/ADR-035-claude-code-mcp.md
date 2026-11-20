@@ -1939,8 +1939,10 @@ progress, cancellation and bound (E.2, E.4, E.6), and the journal's seam for a t
 - **Tests** (both executors, the release binary):
   - *`TestRunnerTest`*, 7 new legs over `TestRunnerLimitFixture`: the selection, the limit, the
     hooks, the hygiene, a cancelled run leaving no process behind, the served skip;
-  - *`McpEndpointTest`*, 6 new legs over `McpRunTestsFixture` and the recording channel:
+  - *`McpEndpointTest`*, 7 new legs over `McpRunTestsFixture` and the recording channel:
     - a run in both eras;
+    - the default selection under a project, the application's packages' tests, forwarded to the
+      evaluator by name;
     - the refusals and the empty default;
     - the armed run: a failure with its stack, a test ended at its limit while the run goes on,
       progress while it parks, a test that changes the image under the hygiene, the `#testRun`
@@ -1950,7 +1952,10 @@ progress, cancellation and bound (E.2, E.4, E.6), and the journal's seam for a t
     - the bound over a thousand tests;
   - *`ToolSessionTest`*, 2 new legs: a run with its journal entry, and the refusals.
 
-  The corpus suite: 1 928 tests, 1 798 passed and 130 skipped under both executors.
+  The corpus suite: 1 929 tests, 1 799 passed and 130 skipped under both executors; the slice's
+  legs pass too under the debug binary with either Level 0 form and under `barrier-verify` with
+  `MANYTALK_GC_STRESS=10000` (reference, 15 workers, `--gc-compact always`), where the limits are
+  real time and leave room for the slower builds.
 
 **Departures and decisions of the slice, each with its reason.**
 
