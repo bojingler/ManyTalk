@@ -259,12 +259,13 @@ mod tests {
         // behind `RuntimeDiagnostics copyThreads`, a diagnostic. ADR-034 B.4 (slice WS-RC2):
         // `collectGarbageCompacting` and `compactionStats`, diagnostics as `collectGarbage` is.
         // Slice WS-E10.2: `heapStats`, `schedulerSeed`, `copyThreadsSet` and `compactionSet`,
-        // the System reporter's diagnostics.
+        // the System reporter's diagnostics. Slice WS-MC2 (ADR-035 E.3): `scheduleInstalled`
+        // and `faultClear`, the test runner's hygiene in the image, diagnostics.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 262);
+        assert_eq!(entries.len(), 264);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -272,7 +273,7 @@ mod tests {
         assert_eq!(
             classes,
             BTreeMap::from([
-                ("diagnostic", 38),
+                ("diagnostic", 40),
                 ("forbidden", 74),
                 ("transactional", 150),
             ])

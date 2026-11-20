@@ -1567,8 +1567,9 @@ mod tests {
         // WS-E9.2's `workersSnapshot` (ADR-022 J row 9), and ADR-028 R.1's
         // `level0ResetPredictor`, slice M9.0's placeholder, built by slice WS-L2.3; slice
         // WS-E10.2's four of the System reporter: `heapStats`, `schedulerSeed`, `copyThreadsSet`
-        // and `compactionSet`.
-        assert_eq!(PRIMITIVES.len(), 137 + 20 + 13 + 12 + 3 + 1 + 1 + 4);
+        // and `compactionSet`; slice WS-MC2's two of the test runner's hygiene in the image,
+        // `scheduleInstalled` and `faultClear` (ADR-035 E.3).
+        assert_eq!(PRIMITIVES.len(), 137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());
