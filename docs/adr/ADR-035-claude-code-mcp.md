@@ -2057,6 +2057,16 @@ progress, cancellation and bound (E.2, E.4, E.6), and the journal's seam for a t
   `tools/gc_checks.py` reads: `test.rs` runs `runCase` itself, not `TestRunner` (n7). A kernel
   test's own child processes still report their unhandled exceptions, in a served image to every
   session's Transcript.
+- A script installed through `ScheduleScript >> primInstall:checkpoints:orders:` directly, not
+  `install`, records no installer, so the hygiene never attributes it to its test and it stays
+  installed after the test.
+- The cap of a whole run counts from the moment the call reaches its workspace's session
+  (`McpCall >> markSent`), as the per-test deadline does: a call queued behind another in its
+  workspace waits outside it.
+- The limit stated where it is used: `run_tests`' description, `docs/web-tools.md` and the
+  CHANGELOG say that kernel tests need `manytalk test`'s fresh process and that their failures
+  in a live image are expected (the re-check of the review: in a served image `Kernel-Tests` reads
+  872 passed, 40 failed, 3 errors, 95 skipped).
 - The kernel's tests add no authority beyond D.1's (n8): what they change in the kernel shows as
   changes not written and `#installed` entries. A cancel that arrives inside the journal's call
   loses the run's entry, as it loses an evaluation's (n9).

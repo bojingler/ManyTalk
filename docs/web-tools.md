@@ -1829,7 +1829,9 @@ served by `manytalk serve` — and by `manytalk mcp` once its entry marks the im
 beServed`, with WS-MC1b's host) —, `TestCase >> runSchedule:during:` skips: a schedule
 script would steer every process of the image, its listener and every session among them, so such a
 test is `skipped` with the reason "schedule scripts steer every process of a served image: run this
-test with manytalk test --project". A run is not the conformance runner: it uses the session's
+test with manytalk test --project". A run is not the conformance runner: kernel tests need
+`manytalk test`'s fresh process, and their failures in a live image are expected — in a served
+image `Kernel-Tests` reads 872 passed, 40 failed, 3 errors and 95 skipped. It uses the session's
 image with its changes, under its executor, with no seeds, and what a test leaves behind stays in
 the image. Refusals, before any test runs: `badRequest` for a mistyped argument, `notFound` for a
 class that is no test class, a package the image lacks, a selector no selected test has. The run

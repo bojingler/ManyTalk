@@ -100,11 +100,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `run_tests` (toolset 1, now 28 tools) maps onto it, reports the tests done as progress, extends
   its deadline at each test's end up to a cap for the whole run, answers a run its cap or a cancel
   ends with its partial counts, and keeps its reply within Claude Code's 50 000 characters; every
-  run passes the change journal's seam as a `#testRun` entry. `TestRunner` gains the selection, the limit (a watchdog over the test task's cancellation
-  capability), the hygiene and hooks before and after each test, and records an isolated test's
-  failure as data without the report of an unhandled exception. In an image served by `serve` (and
-  `mcp`, once its entry marks it) `runSchedule:during:` skips: a schedule script would steer every
-  process of the image. Two primitives: `scheduleInstalled` and `faultClear`.
+  run passes the change journal's seam as a `#testRun` entry. It is the application's quick
+  check: kernel tests need `manytalk test`'s fresh process, and their failures in a live image are
+  expected. `TestRunner` gains the selection, the limit (a watchdog over the test task's
+  cancellation capability), the hygiene and hooks before and after each test, and records an
+  isolated test's failure as data without the report of an unhandled exception. In an image served
+  by `serve` (and `mcp`, once its entry marks it) `runSchedule:during:` skips: a schedule script
+  would steer every process of the image. Two primitives: `scheduleInstalled` and `faultClear`.
 
 ### Changed
 
