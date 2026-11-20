@@ -2,9 +2,9 @@
 §21.6, §34.1, §34.2): the read-only record StagedConformance current, a value built at boot and
 sealed with the class side (ADR-014), so that a program — and StagedConformanceTest, the tests of
 Conformance-Statement — can ask the image what it is. The normative text is the section 'The
-staged-conformance statement of ManyTalk 0.4' of docs/conformance.md; README.md carries a pointer.
+staged-conformance statement of ManyTalk 0.5' of docs/conformance.md; README.md carries a pointer.
 
-ManyTalk 0.4 is a conforming implementation of the reference language: ManyTalk with Level 0
+ManyTalk 0.5 is a conforming implementation of the reference language: ManyTalk with Level 0
 disabled (§21.1), which retains explicit concurrency, transactions, ownership, cancellation, logical
 reflection and external-effect semantics. Every execution without manytalk --level0 is a reference
 execution, so §21.4's refinement obligation holds by construction; with the flag the session runs
@@ -12,11 +12,11 @@ restricted Level 0 (stage 7), whose committed projection refines the reference l
 A.3), and with --level0=broad broader Level 0 (stage 8; ADR-028 A.4): segments over the
 continuation, coordinated release and recovery that preserve the irrevocable prefix, and fallback by
 inline execution, its committed projection refining the reference language too. My fields, each a
-Symbol, an Array of Symbols or Integers, or a String, name what 0.4 provides and what it leaves out,
+Symbol, an Array of Symbols or Integers, or a String, name what 0.5 provides and what it leaves out,
 each refusal tested by the row named (rows R-21.1-01 to R-21.1-08 of the conformance matrix):
 
-- version: the release version, '0.4.0' (ADR-021 G.2; ADR-032 H, the owner's decision D94,
-  question 11) — the version manytalk --version prints; no primitive answers the binary's version
+- version: the release version, '0.5.0' (ADR-021 G.2; ADR-034 F.3, the administrator's word of
+  2026-11-20) — the version manytalk --version prints; no primitive answers the binary's version
   in the image, so the record states it and crates/manytalk/tests/statement.rs checks the two
   agree;
 - stages: the §34 stages the image implements under both executors, #(1 2 3 4 5 6);
@@ -78,7 +78,7 @@ StagedConformance class >> initialize [
 	the image (ADR-021 A.2, slice D7.1), and crates/manytalk/tests/statement.rs checks the record
 	against manytalk --version."
 	Current := self basicNew
-		setVersion: '0.4.0'
+		setVersion: '0.5.0'
 		stages: #(1 2 3 4 5 6)
 		levelZero: #disabled
 		replay: #absent
@@ -209,7 +209,7 @@ StagedConformance >> platforms [
 
 { #category : #printing }
 StagedConformance >> printOn: aStream [
-	"'ManyTalk 0.4.0 (the reference language, stages 1 to 6, Level 0 disabled)', or under
+	"'ManyTalk 0.5.0 (the reference language, stages 1 to 6, Level 0 disabled)', or under
 	manytalk --level0 '..., restricted Level 0 (--level0))' (ADR-022 A.3), under --level0=broad
 	'..., broader Level 0 (--level0=broad))' (ADR-028 A.4)."
 	aStream

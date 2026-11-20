@@ -1,7 +1,7 @@
 "Fixture of StagedConformanceTest (row R-21.1-05; ADR-016 §3, §4; ADR-021 A.2): a report-like
 identity object with a declarative export projection over its source text, and a would-be
 describer, describeForExport, which records every run in the shared probe cell it was given.
-Describers are an extension 0.4 leaves out, as 0.1 to 0.3 did: a failure field declared #described is
+Describers are an extension 0.5 leaves out, as 0.1 to 0.4 did: a failure field declared #described is
 exported through this projection, and the probe shows the describer was never sent. The probe is
 not named by the projection, so the encoder never reads it."
 Class {
