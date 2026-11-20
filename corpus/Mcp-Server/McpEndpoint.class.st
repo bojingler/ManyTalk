@@ -382,6 +382,12 @@ McpEndpoint >> receive: aText exchange: anExchangeOrNil session: aSessionKeyOrNi
 ]
 
 { #category : #receiving }
+McpEndpoint >> refuseOversizeLine: aLength [
+	"A message the carrier dropped for its length (manytalk mcp takes lines of at most 1 MiB, the HTTP body's bound; slice WS-MC1b): answered as JSON-RPC's parse error, its id unknown, so that the client learns why its request is never answered; the stream goes on."
+	^ self respondError: nil code: -32700 message: 'Parse error: the message is ', aLength printString, ' bytes long, longer than the 1 MiB a line may be' data: (Dictionary new at: 'length' put: aLength; yourself) exchange: nil
+]
+
+{ #category : #receiving }
 McpEndpoint >> notification: aMethod params: someParams session: aKey [
 	"A notification: notifications/initialized completes a legacy session's handshake, notifications/cancelled cancels its client's call (C.5's rule: the call under its own scope), anything else is ignored, as notifications are."
 	aMethod = 'notifications/initialized' ifTrue: [

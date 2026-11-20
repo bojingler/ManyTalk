@@ -25,7 +25,7 @@
 //! | `entropyBytes` | count | `entropy(count)` | `ByteArray` |
 //! | `fileRead` (submitted) | path (String) | `Operation::ReadFile` | `ByteArray` |
 //! | `fileWrite` (submitted) | path (String), contents (String or ByteArray) | `Operation::WriteFile` | SmallInteger count written |
-//! | `stdioReadLine` | — | the line channel's input ([`crate::channel::Inbox::take`]; `manytalk mcp` alone) | `ByteArray` of the next line, `nil` when none waits, an empty `ByteArray` at the end of the input |
+//! | `stdioReadLine` | — | the line channel's input ([`crate::channel::Inbox::take`]; `manytalk mcp` alone) | `ByteArray` of the next line, `nil` when none waits, a SmallInteger for a line too long that was dropped (its length), an empty `ByteArray` at the end of the input |
 //! | `stdioWriteLine` | message (String or ByteArray, no line end) | the line channel's output ([`crate::channel::Outbox::write_line`]; `manytalk mcp` alone) | `nil` |
 //!
 //! The pool's completion waker is the scheduler's `service_completed`, so a parked process
@@ -1008,6 +1008,8 @@ impl Host for CliHost {
             // ADR-035 C.3 (slice WS-MC1b): `manytalk mcp`'s line channel, refused elsewhere.
             "stdioReadLine" => match self.channel()?.input.take() {
                 crate::channel::Line::Text(bytes) => self.byte_array(heap, roots, &bytes),
+                // A line too long, dropped: its length, which no line's answer is.
+                crate::channel::Line::TooLong(length) => small(length as u64),
                 crate::channel::Line::Waiting => Ok(nil),
                 crate::channel::Line::End => self.byte_array(heap, roots, &[]),
             },

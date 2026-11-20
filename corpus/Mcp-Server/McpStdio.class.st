@@ -71,9 +71,12 @@ McpStdio >> serve [
 
 { #category : #inbox }
 McpStdio >> isEmpty [
-	"Whether no line waits now (the inbox protocol McpEndpoint >> serveFrom: reads); false once the input has ended, so that next answers the end mark."
+	"Whether no line waits now (the inbox protocol McpEndpoint >> serveFrom: reads); false once the input has ended, so that next answers the end mark. A line the host dropped for its length is answered here, a parse error, and the reading goes on (M1 of the slice's review)."
 	ended ifTrue: [ ^ false ].
-	pending isNil ifTrue: [ pending := SystemStdio readLine ].
+	[ pending isNil ifTrue: [ pending := SystemStdio readLine ].
+	(pending isInteger and: [ pending > 0 ]) ] whileTrue: [
+		endpoint refuseOversizeLine: pending.
+		pending := nil ].
 	^ pending isNil
 ]
 

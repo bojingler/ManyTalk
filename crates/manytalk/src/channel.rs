@@ -10,8 +10,9 @@
 //!
 //! - **The input** ([`Inbox`]): a reader thread — the host's watcher thread of C.3 — reads the
 //!   lines, each without its line end, and queues them; blank lines are skipped, and a line longer
-//!   than [`MAX_LINE`] is read to its end, dropped and replaced by an empty text, which the
-//!   endpoint answers as a parse error (`-32700`), the drop named on standard error. The image
+//!   than [`MAX_LINE`] is read to its end and dropped, and its place in the queue says so
+//!   ([`Line::TooLong`], never the end of the input), so that the endpoint answers it as a parse
+//!   error (`-32700`) and reads on; the drop is named on standard error. The image
 //!   takes them one at a time through the host primitive `stdioReadLine` between its slices
 //!   ([`Inbox::take`]). The input **ends** at the end of the reader (the client closed standard
 //!   input: Windows' stop, and a supervisor's), when the termination flag is set (`SIGINT` or
@@ -53,6 +54,8 @@ pub const MAX_LINE: usize = 1 << 20;
 pub enum Line {
     /// The next line's bytes, without its line end.
     Text(Vec<u8>),
+    /// A line longer than [`MAX_LINE`] was dropped here: its length in bytes. The input goes on.
+    TooLong(usize),
     /// No line waits now.
     Waiting,
     /// The input has ended: nothing more comes.
@@ -70,9 +73,15 @@ pub enum Ended {
     Output,
 }
 
+/// One place of the input's queue: a line, or a line too long that was dropped.
+enum Queued {
+    Line(Vec<u8>),
+    TooLong(usize),
+}
+
 /// The channel's input: the lines the reader thread queued.
 pub struct Inbox {
-    lines: Mutex<VecDeque<Vec<u8>>>,
+    lines: Mutex<VecDeque<Queued>>,
     end_of_input: AtomicBool,
     output_broken: Arc<AtomicBool>,
     termination: Option<&'static AtomicBool>,
@@ -91,14 +100,17 @@ impl Inbox {
         {
             return Line::End;
         }
-        if let Some(line) = self
+        if let Some(queued) = self
             .lines
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .pop_front()
         {
             self.taken.fetch_add(1, Ordering::Relaxed);
-            return Line::Text(line);
+            return match queued {
+                Queued::Line(line) => Line::Text(line),
+                Queued::TooLong(length) => Line::TooLong(length),
+            };
         }
         if self.end_of_input.load(Ordering::Acquire) {
             Line::End
@@ -132,11 +144,11 @@ impl Inbox {
         self.taken.load(Ordering::Relaxed)
     }
 
-    fn push(&self, line: Vec<u8>) {
+    fn push(&self, queued: Queued) {
         self.lines
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push_back(line);
+            .push_back(queued);
     }
 }
 
@@ -324,8 +336,8 @@ impl Channel {
 }
 
 /// The reader thread's loop: every line queued, each without its line end, blank lines skipped,
-/// an overlong one replaced by an empty text; the end of the input marked at the reader's end or
-/// at a read error.
+/// an overlong one's place kept as [`Queued::TooLong`]; the end of the input marked at the
+/// reader's end or at a read error.
 fn read_lines<R: Read>(reader: R, inbox: &Inbox, traced: Option<&Arc<Trace>>) {
     let mut reader = BufReader::new(reader);
     loop {
@@ -336,7 +348,7 @@ fn read_lines<R: Read>(reader: R, inbox: &Inbox, traced: Option<&Arc<Trace>>) {
                 }
                 if !line.iter().all(u8::is_ascii_whitespace) {
                     trace(traced, '<', &line);
-                    inbox.push(line);
+                    inbox.push(Queued::Line(line));
                 }
             }
             Ok(Some(Read1::TooLong(length))) => {
@@ -348,7 +360,7 @@ fn read_lines<R: Read>(reader: R, inbox: &Inbox, traced: Option<&Arc<Trace>>) {
                     '<',
                     format!("(a line of {length} bytes, dropped)").as_bytes(),
                 );
-                inbox.push(Vec::new());
+                inbox.push(Queued::TooLong(length));
             }
             Ok(None) | Err(_) => break,
         }
@@ -507,6 +519,21 @@ mod tests {
         let mut reader = Cursor::new(b"abcd\nabcd".to_vec());
         assert!(matches!(read_line(&mut reader, 4), Ok(Some(Read1::Line(l))) if l == b"abcd\n"));
         assert!(matches!(read_line(&mut reader, 4), Ok(Some(Read1::Line(l))) if l == b"abcd"));
+    }
+
+    #[test]
+    fn a_line_too_long_keeps_its_place_and_the_input_goes_on() {
+        // M1 of the slice's review: a dropped line is never the end of the input.
+        let mut input = vec![b'x'; MAX_LINE + 5];
+        input.extend_from_slice(b"\n{\"after\":1}\n");
+        let channel = Channel::over(Cursor::new(input), Sink::default(), None, None);
+        assert_eq!(
+            until_ended(&channel.input),
+            vec![
+                Line::TooLong(MAX_LINE + 5),
+                Line::Text(b"{\"after\":1}".to_vec())
+            ]
+        );
     }
 
     #[test]

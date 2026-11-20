@@ -434,7 +434,7 @@ fn a_scripted_client_in_both_eras_over_real_pipes_and_the_end_of_input_stop() {
 
 /// The responses of a parse error carry `"id":null`; `response(0)` would never match it.
 #[test]
-fn a_malformed_line_is_answered_with_a_parse_error() {
+fn a_malformed_line_and_a_line_over_a_mebibyte_are_answered_with_a_parse_error() {
     let Some(image) = kernel("malformed") else {
         return;
     };
@@ -449,6 +449,30 @@ fn a_malformed_line_is_answered_with_a_parse_error() {
         }
     };
     assert!(line.contains("\"id\":null"), "{line}");
+    // A line over 1 MiB (M1 of the slice's review): dropped, answered as a parse error naming the
+    // bound, and the next request is answered — the session goes on.
+    let padding = "a".repeat((1 << 20) + 100);
+    mcp.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"evaluate","arguments":{{"source":"{padding}"}},{META}}}}}"#
+    ));
+    let too_long = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let line = mcp
+            .lines
+            .recv_timeout(left)
+            .expect("an answer to the long line");
+        if line.contains("-32700") {
+            break line;
+        }
+    };
+    assert!(too_long.contains("1 MiB"), "{too_long}");
+    assert!(too_long.contains("\"id\":null"), "{too_long}");
+    let after = mcp.ask(
+        4,
+        &format!(r#"{{"jsonrpc":"2.0","id":4,"method":"server/discover","params":{{{META}}}}}"#),
+    );
+    assert!(after.contains("supportedVersions"), "{after}");
+    mcp.stderr_until("longer than");
     mcp.close();
     let (status, lines, errors) = mcp.exit_within(Duration::from_secs(30));
     assert!(status.success(), "{errors}");
