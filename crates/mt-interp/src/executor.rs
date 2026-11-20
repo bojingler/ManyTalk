@@ -699,15 +699,16 @@ impl<'vm> Executor<'vm> {
         };
         if let Some(pending) = self.interp.world.take_settlement(pid.0) {
             // A settlement held at a checkpoint resumes on the hold's release alone (C.3; slice
-            // WS-K28). The parallel executor leaves a moot wake for the process's next park
-            // (`Scheduler::wake`; B.2, A.2), so a held settlement can be picked while its hold
-            // still stands; re-running the assembly then could take a branch that never arrives
-            // at the checkpoint again — a receiver abandoned meanwhile sends the unit to managed
-            // discard before `#escrowPublishBeforeAcceptance` (F-34.3-011) —, so it parks there
-            // again instead. A release between this look and the park is the park's
-            // `WokenMeanwhile`, never lost.
+            // WS-K28). Any other wake makes it runnable while its hold still stands — the moot
+            // wake the parallel executor leaves for the process's next park (`Scheduler::wake`;
+            // B.2, A.2), a cancellation request under either executor —; re-running the assembly
+            // then could take a branch that never arrives at the checkpoint again — a receiver
+            // abandoned meanwhile sends the unit to managed discard before
+            // `#escrowPublishBeforeAcceptance` (F-34.3-011) —, and a hold at `#escrowPublished`
+            // resumes past it, so it parks at its own checkpoint again instead. A release between
+            // this look and the park is the park's `WokenMeanwhile`, never lost.
             if let Some(id) = pending.hold
-                && self.sched.holds_at_checkpoint(pid)
+                && self.sched.holds_at_checkpoint(pid, id)
             {
                 self.interp.world.stash_settlement(pid.0, pending);
                 let _ = self.sched.park(pid, process, WaitReason::Checkpoint(id));

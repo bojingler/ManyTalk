@@ -3699,22 +3699,34 @@ impl Scheduler {
         lock(&self.checkpoints).script.is_some()
     }
 
-    /// Whether `pid` holds at a declared checkpoint whose hold is not released yet (ADR-011 A.1):
-    /// it is on the hold list, which a release and an uninstall clear before they wake its
-    /// processes, and the next install clears. The executor asks before it resumes a settlement
-    /// parked at a hold (C.3; slice WS-K28), because a moot wake left for a park (parallel mode,
-    /// [`wake`]) makes such a process runnable while its hold still stands. A helper's hold entry
-    /// is never `pid`.
+    /// Whether `pid` still holds at the declared checkpoint `id` (the id `reach` answered with its
+    /// `Reach::Hold`; ADR-011 A.1): the hold list names `pid` at that checkpoint, an entry that a
+    /// release and an uninstall remove before they wake its process, and the next install
+    /// clears. The executor asks before it resumes a settlement parked at a hold (C.3; slice
+    /// WS-K28), because any wake but the release — a moot wake left for a park in parallel mode
+    /// ([`wake`]), a cancellation request — makes such a process runnable while its hold still
+    /// stands. Only the hold's own checkpoint counts: a process cancelled while held elsewhere
+    /// keeps that entry (the cancellation is delivered without a re-arrival), and its later
+    /// settlement hold must not wait for that checkpoint's release (the WS-K28 review's m1). A
+    /// helper's hold entry is never `pid`.
     ///
     /// [`wake`]: Self::wake
-    pub fn holds_at_checkpoint(&self, pid: Pid) -> bool {
+    pub fn holds_at_checkpoint(&self, pid: Pid, id: CheckpointId) -> bool {
         if !self.script_installed.load(Ordering::SeqCst) {
             return false;
         }
-        lock(&self.checkpoints)
-            .held
-            .iter()
-            .any(|(held, _)| *held == pid)
+        let state = lock(&self.checkpoints);
+        let Some(installed) = &state.script else {
+            return false;
+        };
+        let script = installed.progress.validated();
+        state.held.iter().any(|(held, name)| {
+            *held == pid
+                && script.index_of(name).map(|index| {
+                    // `reach_as`'s id of a declared name.
+                    CheckpointId(index.min(usize::from(u16::MAX - 1)) as u16)
+                }) == Some(id)
+        })
     }
 
     /// Whether a script is installed, without the checkpoint lock: one load, for a hot path that

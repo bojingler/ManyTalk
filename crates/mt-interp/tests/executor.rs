@@ -750,6 +750,56 @@ fn a_held_settlement_woken_before_its_release_holds_again() {
 }
 
 #[test]
+fn a_cancelled_hold_does_not_hold_a_later_settlement_hold() {
+    // Slice WS-K28 (the review's m1; ADR-011 A.1, C.3; ADR-018 I): a borrower held at a declared
+    // Smalltalk checkpoint (#k28rHeld, ordered after #k28rLate, which nobody reaches) is cancelled
+    // there — its sibling fails and the scope cancels it (§10.5). The cancellation is delivered
+    // at the re-sent primitive without a re-arrival, so its hold-list entry at #k28rHeld stays.
+    // Its settlement then holds at #leaseReturnBeforeAcceptance, ordered after #k28rGate, and
+    // #k28rGate's release must resume it: the settlement looks for its hold at that checkpoint,
+    // not at any. Answer 1: not settled before the gate (0), settled after it (1).
+    let mut s = Session::open(1, None);
+    assert_eq!(
+        s.int("Smalltalk at: #K28R put: (SharedStorage size: 4 initial: 9). 0"),
+        0
+    );
+    let answer = s.int(
+        "| script region data | script := ScheduleScript named: #k28r. \
+         script checkpoint: #k28rHeld for: 'k28rb'. \
+         script checkpoint: #k28rLate. \
+         script checkpoint: #leaseReturnBeforeAcceptance for: 'k28rb'. \
+         script checkpoint: #k28rGate. \
+         script order: #k28rLate before: #k28rHeld. \
+         script order: #k28rGate before: #leaseReturnBeforeAcceptance. \
+         script install. \
+         region := OwnedRegion create. \
+         data := region allocateDuring: [ Array new: 2 ]. \
+         [ TaskScope run: [ :scope | | borrower failer | \
+             borrower := scope \
+               fork: [ Processor activeProcess name: 'k28rb'. data at: 1 put: 1. \
+                       Checkpoint reach: #k28rHeld. 7 ] \
+               under: (BorrowRequest exclusive: region control wholeRegionFootprint). \
+             failer := scope fork: [ Processor activeProcess name: 'k28rf'. \
+               Checkpoint await: #k28rHeld. Error signal: 'the sibling fails' ]. \
+             Checkpoint await: #leaseReturnBeforeAcceptance. \
+             K28R at: 1 put: (borrower isSettled ifTrue: [ 1 ] ifFalse: [ 0 ]). \
+             Checkpoint reach: #k28rGate. \
+             1 to: 500 do: [ :i | borrower isSettled ifFalse: [ Processor yield ] ]. \
+             K28R at: 2 put: (borrower isSettled ifTrue: [ 1 ] ifFalse: [ 0 ]). \
+             (ScheduleScript named: #k28r) uninstall. \
+             scope join ] ] on: ScopeFailure do: [ :e | e return: nil ]. \
+         (K28R at: 1) * 10 + (K28R at: 2)",
+    );
+    assert_eq!(
+        answer,
+        1,
+        "the borrower's settlement resumes on #k28rGate's release (10 * before + after): {:?}",
+        s.trace()
+    );
+    assert!(!s.sched.has_script());
+}
+
+#[test]
 fn diagnostics_answer_processes_and_ledger_counts() {
     let mut s = Session::open(1, None);
     assert_eq!(
