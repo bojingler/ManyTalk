@@ -116,7 +116,8 @@ Json class >> renderControl: code on: writer [
 
 { #category : #initialization }
 Json >> setText: aString [
-	text := aString.
+	"Read the UTF-8 bytes of aString, not its characters (slice WS-MC1a): a String's at: is not constant-time once it holds a character beyond ASCII (corpus/PRIMITIVES.md, stringAt), which made parsing such a text quadratic in its length — the MCP endpoint parses every reply of its workspaces' sessions. JSON's structure is ASCII, and a string's bytes beyond ASCII are copied as they are and decoded with the string (parseString)."
+	text := (aString isKindOf: String) ifTrue: [ aString utf8Encoded ] ifFalse: [ aString ].
 	position := 1
 ]
 
@@ -241,7 +242,7 @@ Json >> parseString [
 			ifTrue: [ self parseEscapeOn: writer ]
 			ifFalse: [
 				code < 32 ifTrue: [ ^ self error: 'control character in JSON string' ].
-				writer nextPutCodePoint: code ].
+				writer nextPut: code ].
 		code := self nextCode ].
 	^ writer contents utf8Decoded
 ]
