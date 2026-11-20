@@ -46,17 +46,16 @@ TestResult >> recordOutcome: anOutcome for: aTestCase [
 	is an error naming its code."
 	anOutcome isSucceeded ifTrue: [ passed add: aTestCase. ^ self ].
 	anOutcome isCancelled ifTrue: [ errors add: aTestCase -> 'the test was cancelled'. ^ self ].
-	[ :description |
-		description isInteger
-			ifTrue: [ errors add: aTestCase -> (self textOf: description) ]
-			ifFalse: [
-				description tag == #TestSkipped
-					ifTrue: [ skipped add: aTestCase -> (self textOf: description) ]
-					ifFalse: [
-						description tag == #TestFailure
-							ifTrue: [ failures add: aTestCase -> (self textOf: description) ]
-							ifFalse: [ errors add: aTestCase -> (self textOf: description) ] ] ] ]
-		value: anOutcome failureDescription
+	self recordDescription: anOutcome failureDescription for: aTestCase
+]
+
+{ #category : #running }
+TestResult >> recordDescription: aDescription for: aTestCase [
+	"Record aTestCase from the safe description of its failure (a FailureDescription, or a SmallInteger-encoded minimal failure, §27.6.4): a skip for the tag #TestSkipped, a failure for #TestFailure, an error otherwise — as recordOutcome:for: records a failed Outcome, and as TestRunner records the description its isolated test's handler made (slice WS-MC2)."
+	aDescription isInteger ifTrue: [ ^ errors add: aTestCase -> (self textOf: aDescription) ].
+	aDescription tag == #TestSkipped ifTrue: [ ^ skipped add: aTestCase -> (self textOf: aDescription) ].
+	aDescription tag == #TestFailure ifTrue: [ ^ failures add: aTestCase -> (self textOf: aDescription) ].
+	errors add: aTestCase -> (self textOf: aDescription)
 ]
 
 { #category : #running }

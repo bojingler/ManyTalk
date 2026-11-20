@@ -20,11 +20,16 @@ A Task owns each test's scope (TestRunner class >> outcomeOfCase:selector:stackI
 runner awaits the task's outcome as data (§9.8): a scope delivers its child's cancellation to its
 owner as outcome-mediated cancellation (§10.7, §8.8), so a test whose fork ends cancelled cancels
 that task and is recorded as an error, while the run goes on; a test that observes a cancelled
-future with value fails with ProducerCancelled instead (§9.3), an error too. The fork's handler
-also writes the logical stack a failure or an error was signalled from into a shared cell, as
-text — the frames from the signal outward to the test's performTest, the assertion machinery's
-leading frames left out, at most stackLimit —, before the exception goes on unchanged
-(Exception >> pass), so that the outcome stays the fork's own and the stack is data too.
+future with value fails with ProducerCancelled instead (§9.3), an error too. Since slice WS-MC2
+the fork's handler records a skip, a failure or an error as data in a shared cell the runner made
+— its safe FailureDescription, which the trusted encoder makes as a settlement would
+(FailureDescription of:), and for a failure or an error the logical stack it was signalled from,
+as text: the frames from the signal outward to the test's performTest, the signal's and the
+assertion machinery's leading frames left out, at most stackLimit — and the case returns, its
+tearDown run on the way, so that the outcome is recorded as before (TestResult >>
+recordDescription:for:, as recordOutcome:for: records a failed outcome) without the report of an
+unhandled exception (§8.3), which in a served image would reach the Transcript of every session
+for every failing or skipped test.
 
 What a tool needs (ADR-035 E.3; slice WS-MC2, for ToolSession's test.run):
 - The selection: TestRunner class >> testClassesIn: the concrete test classes of the packages
@@ -143,21 +148,22 @@ TestRunner class >> outcomeOfCase: testClass selector: aSymbol stackInto: aCellO
 
 { #category : #running }
 TestRunner class >> runCase: testClass selector: aSymbol stackInto: aCellOrNil [
-	"The fork's body: (testClass selector: aSymbol) runCase; a TestFailure or an Error that leaves
-	it has its logical stack written into aCellOrNil's first cell, as text, and goes on unchanged
-	(pass), so that the fork fails with it as before."
+	"The fork's body: (testClass selector: aSymbol) runCase. With aCellOrNil a TestSkipped, a
+	TestFailure or an Error that leaves it is recorded as data in the cell — its safe description
+	in the third cell (FailureDescription of:, the encoder a settlement runs), a failure's or an
+	error's logical stack in the first, as text — and the case returns, its tearDown run on the
+	way: the fork ends as it would have, its failure recorded the same, without the report of an
+	unhandled exception (§8.3), which a served image writes on the Transcript of every session.
+	Without a cell the exception stays unhandled and the fork fails with it."
 	| case |
 	case := testClass selector: aSymbol.
 	aCellOrNil isNil ifTrue: [ ^ case runCase ].
-	^ [ [ case runCase ]
-		on: TestFailure
-		do: [ :failure |
-			aCellOrNil at: 1 put: (self stackTextOf: failure in: case).
-			failure pass ] ]
-		on: Error
-		do: [ :error |
-			aCellOrNil at: 1 put: (self stackTextOf: error in: case).
-			error pass ]
+	^ [ case runCase ]
+		on: TestSkipped, TestFailure, Error
+		do: [ :exception |
+			(exception isKindOf: TestSkipped) ifFalse: [ aCellOrNil at: 1 put: (self stackTextOf: exception in: case) ].
+			aCellOrNil at: 3 put: (FailureDescription of: exception).
+			exception return: nil ]
 ]
 
 { #category : #stacks }
@@ -370,14 +376,15 @@ TestRunner >> runCase: aTestCase [
 { #category : #running }
 TestRunner >> runCaseIsolated: aTestCase [
 	"Run a fresh case of aTestCase's class and selector as the single fork of its own TaskScope
-	and record the fork's Outcome (§9.8, §10.3; ADR-018 F.7); answer the lines of the stack its
-	failure was signalled from, or nil. The task owning the scope answers that Outcome; a task that
+	and record the fork's Outcome (§9.8, §10.3; ADR-018 F.7) — or the safe description of the
+	failure the fork's handler recorded in the shared cell, as data too —; answer the lines of the
+	stack its failure was signalled from, or nil. The task owning the scope answers that Outcome; a task that
 	ended cancelled — the fork's cancellation delivered to it — is recorded from its own outcome,
 	as an error, and one the limit's watchdog cancelled as an error naming the limit. Whatever
 	ends the wait — a cancel of the runner's own process among them —, the test's task and the
 	watchdog are cancelled if still running and awaited, so that neither outlives the runner."
 	| cell task watchdog var outcome |
-	cell := SharedStorage size: 2 initial: nil.
+	cell := SharedStorage size: 3 initial: nil.
 	task := self spawnCase: aTestCase class selector: aTestCase selector stackInto: cell.
 	watchdog := (limitMillis isNil or: [ clock isNil ])
 		ifTrue: [ nil ]
@@ -391,12 +398,15 @@ TestRunner >> runCaseIsolated: aTestCase [
 			watchdog isNil ifFalse: [
 				watchdog cancel.
 				TestRunner settle: watchdog ] ].
-	(outcome isCancelled and: [ (cell at: 2) == true ])
-		ifTrue: [ result recordError: 'the test passed its limit of ', limitMillis printString, ' milliseconds and was cancelled' for: aTestCase ]
-		ifFalse: [
+	(outcome isCancelled and: [ (cell at: 2) == true ]) ifTrue: [
+		result recordError: 'the test passed its limit of ', limitMillis printString, ' milliseconds and was cancelled' for: aTestCase.
+		^ TestRunner stackLinesOf: (cell at: 1) ].
+	(cell at: 3) isNil
+		ifTrue: [
 			result
 				recordOutcome: (outcome isSucceeded ifTrue: [ outcome result ] ifFalse: [ outcome ])
-				for: aTestCase ].
+				for: aTestCase ]
+		ifFalse: [ result recordDescription: (cell at: 3) for: aTestCase ].
 	^ TestRunner stackLinesOf: (cell at: 1)
 ]
 
