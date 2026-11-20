@@ -900,12 +900,7 @@ pub fn collect_garbage_compacting(
 /// `failAt:...during:` block open does not refuse the next test's injection; answers whether a
 /// governor was installed (`false` without the `fault-injection` feature). `TestRunner`'s hygiene
 /// sends it after each test of a run in the image.
-pub fn fault_clear(
-    interp: &mut Interpreter,
-    _: &mut Heap,
-    _: &mut Process,
-    _: &PrimCall,
-) -> Out {
+pub fn fault_clear(interp: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
     let installed = mt_ledger::has_governor();
     interp.clear_fault_scope();
     ret(interp.boolean(installed))
