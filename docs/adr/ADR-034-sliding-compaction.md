@@ -2704,9 +2704,11 @@ copy B.2's test does not choose. n4 (the tables' commit can pass the counted sha
 region's share and three pages, more after a refused touch ahead, until the next give-back) and
 n5 (a refused commit of the tables almost always means the commit limit, where the fallback copy
 needs far more and reports out of memory; any change is the administrator's design) stand as
-documented. The new test's run on the administrator's Windows machine, and the serial rerun of
-the failures at the commit limit below (n7), wait for that machine; the release machine's macOS
-clippy and `scripts/check.sh` for WS-Z3r's holds.
+documented. On the administrator's Windows machine at 3a833fc9, on 2026-11-20 from 03:18, in
+worktrees of their own: `cargo fmt --check` and clippy `-D warnings` for x86-64 and
+`aarch64-pc-windows-msvc`, default and all features, clean; `arm_tests` 6 passed, the new test
+among them; `cargo test -p mt-heap` 202 passed. The release machine's macOS clippy and
+`scripts/check.sh` wait for WS-Z3r's holds.
 
 **Findings, not WS-RC3's.**
 
@@ -2726,8 +2728,9 @@ clippy and `scripts/check.sh` for WS-Z3r's holds.
   `filtered_suite_passes_and_writes_valid_results` fail at their start ("the system refused to
   reserve 4294967296 bytes for the heap's two semispaces"): that build commits every process's
   semispaces at once, and the test processes running side by side reach the system's commit
-  limit. Not rerun on main; the semispaces' path under that feature is off the arm, which WS-RC3
-  does not change.
+  limit. One at a time (`cargo test -p manytalk --features manytalk/zeroed-semispaces --test
+  serve --test test_cmd -- --test-threads=1`, the review's n7) they pass, at 3a833fc9 and at main
+  bbb12601 alike: `serve` 20 passed, `test_cmd` 5 passed.
 - The repository's `rust-toolchain.toml` selects `stable`, which there holds no
   `aarch64-pc-windows-msvc` standard library; the toolchain `1.99.1`, the same rustc, does, so
   clippy for that target ran as `cargo +1.99.1 clippy`.
