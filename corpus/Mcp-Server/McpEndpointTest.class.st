@@ -872,9 +872,9 @@ McpEndpointTest >> testRunTestsRefusesWhatItCannotSelect [
 
 { #category : #'tests - tests' }
 McpEndpointTest >> testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene [
-	"The armed fixture's run (ADR-035 E.3, E.4, E.6, J.9): a failure with its message and stack, a test parked past its limit ended as an error naming the limit while the run goes on, progress notifications while it parks — the tests done of those selected, increasing, the running test named —, and a test that changes the image under the hygiene: the script it left installed is uninstalled, its Transcript output drained into the endpoint's buffer, and the method it installed stays in the live image, reported as not written and journaled as installed for the workspace; the run's #testRun entry carries the selection, the counts and the workspace; the reply keeps its bound, and the workspace goes on."
+	"The armed fixture's run (ADR-035 E.3, E.4, E.6, J.9): a failure with its message and stack, a test parked past its limit ended as an error naming the limit while the run goes on, progress notifications while it parks — the tests done of those selected, increasing, the running test named —, and a test that changes the image under the hygiene: the script it left installed is uninstalled, its Transcript output drained into the endpoint's buffer, and the method it installed stays in the live image, reported as not written and journaled as installed for the workspace; the run's #testRun entry carries the selection, the counts and the workspace; the reply keeps its bound, and the workspace goes on. The limit is a second of real time under the parallel executor — room for a debug build's compile —, of virtual time under the reference executor."
 	| handle journal var response var result var structured var byName var entries var run var progress |
-	endpoint millisPerSecond: 100; progressIntervalMillis: 0.
+	endpoint progressIntervalMillis: 0.
 	handle := self open: 'armed'.
 	journal := SharedQueue new: 256 producers: #many consumers: #one.
 	self removeFixtureSelector: #mcpRunTestsChange.
@@ -882,7 +882,7 @@ McpEndpointTest >> testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene [
 	ChangeJournal install: journal reference.
 	[ self request: 'tools/call' params: (Dictionary new
 			at: 'name' put: 'run_tests';
-			at: 'arguments' put: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpRunTestsFixture'; at: 'timeoutSeconds' put: 2; yourself);
+			at: 'arguments' put: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpRunTestsFixture'; at: 'timeoutSeconds' put: 1; yourself);
 			at: '_meta' put: (Dictionary new at: 'progressToken' put: 'runs'; yourself);
 			yourself) id: 921.
 	  response := self awaitResponse: 921 ]
@@ -898,7 +898,7 @@ McpEndpointTest >> testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene [
 	  self assert: 'armed: the fixture fails on purpose' equals: ((byName at: 'testFailsWhenArmed') at: 'message').
 	  self assert: 'McpRunTestsFixture >> testFailsWhenArmed' equals: ((byName at: 'testFailsWhenArmed') at: 'stack') first.
 	  self assert: 'error' equals: ((byName at: 'testParksWhenArmed') at: 'outcome').
-	  self assert: (((byName at: 'testParksWhenArmed') at: 'message') includesSubstring: 'limit of 200 milliseconds').
+	  self assert: (((byName at: 'testParksWhenArmed') at: 'message') includesSubstring: 'limit of 1000 milliseconds').
 	  self assert: 'passed' equals: ((byName at: 'testPasses') at: 'outcome').
 	  self assert: ((self text: result) includesSubstring: 'FAILED Mcp-Server.McpRunTestsFixture>>testFailsWhenArmed').
 	  self deny: McpRunTestsFixture isParked.
@@ -998,4 +998,18 @@ McpEndpointTest >> testARunsReplyKeepsItsBound [
 	self assert: (listed select: [ :each | (each at: 'outcome') = 'failed' ]) size > 0.
 	self assert: ((listed collect: [ :each | each at: 'name' ]) asArray) equals: ((tests select: [ :each | listed includes: each ]) collect: [ :each | each at: 'name' ]) asArray.
 	self assert: (text includesSubstring: 'not listed')
+]
+
+{ #category : #'tests - tests' }
+McpEndpointTest >> testTheDefaultSelectionIsTheApplicationsPackages [
+	"Under a project (ADR-035 B.4, E.3) the workspace's evaluator, which holds no sources writer, runs the application's packages' tests by default: the session forwards their names with the request. Here the application is Mcp-Server and a selector narrows the default to one test; the kernel's are left out."
+	| writer handle structured |
+	writer := SourcesWriter spawnOn: '/granted-never-written' applicationPackages: #(#'Mcp-Server') asReadOnlyCopy.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	handle := self open: 'application'.
+	structured := self structured: (self runTests: #(#('selector' 'testPasses')) in: handle).
+	self assert: 1 equals: (structured at: 'selected').
+	self assert: 'Mcp-Server.McpRunTestsFixture>>testPasses' equals: ((structured at: 'tests') first at: 'name').
+	self assert: 'passed' equals: ((structured at: 'tests') first at: 'outcome')
 ]

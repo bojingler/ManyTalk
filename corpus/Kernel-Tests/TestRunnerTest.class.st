@@ -161,15 +161,15 @@ TestRunnerTest >> testTheSelectionNamesPackagesClassesAndSelectors [
 
 { #category : #'tests - tools' }
 TestRunnerTest >> testALimitEndsAParkedTestAndTheRunGoesOn [
-	"The limit (ADR-035 E.3): a test parked far past 50 ms is cancelled by the watchdog and recorded as an error naming the limit; its process is gone and the next test runs and passes."
+	"The limit (ADR-035 E.3): a test parked far past 500 ms is cancelled by the watchdog and recorded as an error naming the limit; its process is gone and the next test runs and passes. The limit leaves room for a debug build's slower steps, since under the parallel executor it is real time."
 	| runner result |
 	TestRunnerLimitFixture arm.
-	runner := TestRunner isolated limitMillis: 50 clock: SystemClock.
+	runner := TestRunner isolated limitMillis: 500 clock: SystemClock.
 	result := runner runCases: (Array with: (TestRunnerLimitFixture selector: #testParksWhenArmed) with: (TestRunnerLimitFixture selector: #testPasses)).
 	self assert: 1 equals: result errorCount.
 	self assert: 1 equals: result passedCount.
 	self assert: #testParksWhenArmed equals: result errors first key selector.
-	self assert: (result errors first value includesSubstring: 'limit of 50 milliseconds').
+	self assert: (result errors first value includesSubstring: 'limit of 500 milliseconds').
 	self deny: TestRunnerLimitFixture isParked
 ]
 
