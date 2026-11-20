@@ -145,8 +145,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   system's refusal there ends the process inside the copy instead of before it; a carve's commit
   step stops at its limit. A pause within the ceiling gives nothing back. Under
   `--zeroed-semispaces` each semispace is half the ceiling, so its commit is the ceiling's (2 GiB
-  at most, where it was 4.3 GiB) and the live set it holds stays below half the ceiling. Nothing
-  changes on macOS and Linux, nor under `--heap-fixed`.
+  at most, where it was 4.3 GiB), with the side tables' 1.1 % of it above once the heap has
+  compacted (D126), and the live set it holds stays below half the ceiling. Nothing changes on
+  macOS and Linux, nor under `--heap-fixed`.
 
 ### Fixed
 

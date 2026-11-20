@@ -693,6 +693,9 @@ amendment, C.6).
   the live set the switch holds lies below half the ceiling (about 1 GiB at its 2 GiB, where the
   threshold reached about 1.96 GiB). The side tables are made over the semispace's share, about
   22.5 MiB at 2 GiB, committed whole at the first compaction beside the ceiling's commit (C.6).
+  *Amended 2026-11-20 (the administrator's decision D126, "Keep half, document it"):* the
+  semispaces stay exactly half the ceiling; so once the heap has compacted, its side tables'
+  share, about 1.1 % of the ceiling, is committed above it, until they are given back and freed.
 - *Two zones*: ADR-033 A.8's reservations; the side tables cover the old zone's semispaces.
 
 **C.5 Pages given back, and touched** (ADR-032 E.3 and F item 3's work between rounds).
@@ -823,7 +826,8 @@ design's two questions "Halve its semispaces" for `--zeroed-semispaces` and "Cap
 - *`--zeroed-semispaces`* (D125, "Halve its semispaces"): its semispaces are allocations committed
   whole, which no give-back lowers, so neither check runs; each semispace is half the ceiling
   instead (C.4's amendment), its commit the ceiling's from the start and, once a compaction has
-  made them, its side tables' allocation beside it, about 1.1 % of the ceiling.
+  made them, its side tables' allocation above it, about 1.1 % of the ceiling (D126, "Keep half,
+  document it": the semispaces stay exactly half, the tables' share stated, not held within).
 - *macOS and Linux* charge touched pages, and the marks bound the heap already (B.2, E.8): nothing
   changes there. Every item is the arm's (`cfg(all(windows, not(feature = "zeroed-semispaces")))`)
   but the ladder's arithmetic (`mt_heap::charge`), tested on every platform, and `GcStats`' four
@@ -3091,7 +3095,8 @@ arm, `cfg(all(windows, not(feature = "zeroed-semispaces")))`, but the arithmetic
 - *The side tables under the switch* lie beside the ceiling's commit once a compaction has made
   them: about 1.1 % of the ceiling (22.5 MiB at 2 GiB), an allocation over the halved semispace's
   share. D125 read "each semispace C/2"; holding the tables within the ceiling too would need
-  semispaces of about 0.4946 of it. Stated in C.4's and C.6's amendments; the integrator's to rule.
+  semispaces of about 0.4946 of it. Asked, the administrator chose "Keep half, document it
+  (Recommended)" (D126): stated in C.4's and C.6's amendments and in `docs/cli.md`.
 - *The side tables are no rung* of the ladder: C.1's C′ budgets them, so their share of any top
   within C′ lies within the ceiling; RC3's n4 surplus (a region's share and three pages) stays the
   bound's slack.
