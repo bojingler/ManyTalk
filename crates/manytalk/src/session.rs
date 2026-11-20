@@ -1159,7 +1159,9 @@ impl Session {
             shared.ensure_workers(workers.max(1));
             // ADR-024's section "Windows' processor groups for the workers" (slice WS-N5): on
             // Windows each worker is given its processor group once the workers, a secondary
-            // pool's counted, outnumber what one group holds; nothing elsewhere.
+            // pool's counted, outnumber what one group holds; nothing elsewhere. A refused call
+            // leaves that worker where Windows puts it, never fatal; the counts of given and
+            // refused (`outcomes`) are read by the measuring build's line alone (the review's n3).
             #[cfg(windows)]
             let groups = mt_platform::WorkerPlacement::new(
                 &mt_platform::topology(),
@@ -1702,8 +1704,9 @@ mod tests {
     use super::*;
 
     /// ADR-024's section "Windows' processor groups for the workers", item 5 (slice WS-N5): the
-    /// three options of the default worker count on the administrator's Windows machine (one group
-    /// of 64 processors and 32 cores, 128 in all), and on a machine of one group (16 processors).
+    /// three options of the default worker count on the administrator's Windows machine (two
+    /// groups, each of 64 processors and 32 cores, 128 in all), and on a machine of one group (16
+    /// processors).
     #[test]
     fn the_worker_default_options() {
         use mt_platform::{GroupSpread, ProcessorGroup, assign_groups};

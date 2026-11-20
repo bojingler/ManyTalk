@@ -2251,4 +2251,4 @@ itself. Linux ships nothing (ADR-034's notes), and the assignment answers no spr
 - Documents: B.0's amendment, ADR-007's note, ADR-032 D.3's statement as built, ADR-028 M row 3b's
   status, `docs/cli.md`'s `--parallel` and `--workers` rows and the executors' paragraph, the
   variable and the feature, `docs/development.md`, `docs/architecture.md` and a CHANGELOG line
-  (`--workers 127` and above now spread on Windows).
+  (`--workers 65` and above now spread on Windows, `--workers 127` among them).
