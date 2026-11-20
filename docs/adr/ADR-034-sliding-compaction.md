@@ -3198,3 +3198,74 @@ afterwards; nothing of the slice is left on the machine.
   That carve is what commits, what B.2 counts as the copy's worst case — why `auto` compacts in m6
   where the copy would fit (D118's m6) —, and what C.6 can give back only once a copy has carved
   it. A smaller first copy chunk for a label, doubling as a mutator's does, would shrink all three.
+
+## Implementation notes of slice WS-P11 (ADR-034 F.3; the §34.4 baseline of 0.5.0; 2026-11-20)
+
+The §34.4 baseline of 0.5.0, measured on its release candidate, main d8f129a0 (the administrator,
+2026-11-20: "Cut from main now" and "Both gates now."), as WS-P9.3 measured 0.4.0's: every category
+of ADR-021 E.1 at L0, the bytes that ship, and L1, `-C metadata=placement-1`, the three D38 checks
+among them (D46), 0.4.0's numbers beside every row, and Part 2, the flag's idle rows the release
+states. The sections are `benches/RESULTS.md`'s "ManyTalk 0.5: the §34.4 baseline (release candidate
+d8f129a0)", the one `tools/baseline_check.py` reads from now on, and "ManyTalk 0.5: restricted's and
+broad's idle rows on the release candidate (d8f129a0)". Measuring and documents only; no code
+changed.
+
+**The builds** (2026-11-20, 15:03 to 15:06, each a `git archive` of d8f129a0 in a tree of its own,
+without the lock): L0 `e72bc801…` (5 572 624 bytes, code sections `7e018b9f…`, `step::<Plain>` at
+page offset 9 460); L1 `d4e0c208…`, the seed moving `step::<Plain>` to 13 236 (3 776 bytes; 0.4.0's
+moved 4) and `send_at::<Plain>` from 7 552 to 7 680, so L1 is the reseeded build and `fn-32` is not
+needed; the fault-injection builds `dd846f09…` and `1b346b3e…`, the measuring build `a72301b9…`;
+every tree's image `904923d8…`, 14 164 576 bytes against 0.4.0's 13 111 976 (+8.0 %, the corpus);
+e4b4bfb and its image byte for byte 0.4.0's, the toolchain 0.4.0's; the placements for G1, `-C
+metadata=placement-2` to `-4`, beside them. Every command of the plan passed a `--quick` smoke
+before the first hold.
+
+**The holds** (the plan the integrator approved: WS-P9.3's four holds as five, every command the
+driver may repeat projected at 1.75 times its estimate, so that each projects at most 48 minutes;
+Part 2 in a hold of its own; the chain keeping the round's quiet-wanted file from its first quiet
+start to its end): H1 18:19–18:51 (32.0 min, floor 2.87 %), H2 18:58–19:36 (37.4, 3.61 %), H3
+19:44–20:07 (23.7, 3.86 %), H4 20:19–20:41 (22.0, 3.06 %), H5 21:58–22:28 (29.6, 2.71 %), G1
+22:37–23:06 (28.5, 3.02 %); 173.1 minutes of the lock, every command exit 0, nothing deferred, so no
+remainder hold. H1's quiet start waited 157 minutes (the administrator's session and macOS's
+mediaanalysisd, left alone; at the 45-minute mark the administrator chose "Keep waiting"). H5's
+first try was voided at 21:22 by macOS's own background work (its XProtect remediators, duetexpertd,
+media-indexer, syspolicyd): two settle guards in a row found no quiet reading; its records were set
+aside unread and H5 ran again once, as the rules allow; its second try's first floor and G1's were
+refused once (9.96 % and 6.95 %), the lock taken again after a new quiet start (21:58, 22:37). Kept
+marked after two tries: `tm_costs@L0` (H1) alone.
+
+**The checks** (D39, D46), the recorded `measured` numbers cold at L0: **9.90×, 8.87×, 6.12×**
+against 8×, 7× and 5×; at L1, the reshuffle, reported and never checked, 10.09×, 8.92×, 6.01×; warm
+11.05×, 9.17×, 6.15× (10.72×, 9.00×, 6.20×). 0.4.0's candidate read 9.66×, 8.84×, 5.27× (9.99×,
+8.63×, 4.93×). `tools/baseline_check.py`: green without `--with-benches`; with it, on the release
+machine under the lock after the holds (23:13 to 23:17), its rerun of the gate's `family_costs
+--runs 3 --only scaling` reads 9.49×, 9.16× and 5.90×, each passing (CPU 1.8 % at the bench's
+start). `python3 -I tools/docs_check.py` green.
+
+**Part 2** (Hold G1; RESULTS.md's section of its own): G.5 (ii), `restricted`'s idle cost on the
+`Plain` loop, **+2.98 %**, the median of five placements (+2.46 to +4.29 % per placement; L0
++4.29 %, L1 +3.06 %), against 0.4.0's +3.29 % (+3.14 to +3.80 %): the ranges meet; by D82 reported,
+not a condition of the release. `idle-broad` on the `Plain` loop, `broad` against `restricted`,
+−0.61 to +0.28 % over three sizes and two layouts (0.4.0's −4.00 to +0.13 %), within L.5 (ii)'s 2 %.
+
+**Rows beyond 0.4.0's range** (named in the section's list, never explained away, D75): of the 537
+values put beside 0.4.0's, **184 lie beyond their range, 61 of them by 3 % or more** — 38 up, 23
+down —, against 94 and 14 that 0.4.0's own two runs on the same binaries put beyond each other's,
+read by the same code. The largest groups: the collector's root-set pauses at the base, 8 to 14 %
+longer row by row, and the soak's fewer, longer collections (327 against 438 at 1.58 against 1.10 ms
+each, its share 2.14 % against 2.03 %), named beside the image's 8 % growth; and the members' rows
+inside a transaction, an empty member 0.80 µs against 1.03 at window 16 and D38's row 6.12× against
+5.27×, no slice timing them (WS-K23 changed the start under a window of 0 alone). At the default
+ceiling `auto`'s test chose no compaction in any of the counted samples WS-P10.1 and WS-RC2d read
+(E.5 (ii)). The stack band's rows read 0.969 to 1.025 of 0.4.0's at the same layout, the `Plain`
+loop through e4b4bfb 0.928 to 1.007 (0.943 to 1.016 at L1): no layout landed in the band.
+
+**For ADR-025 D.4's question 2** (the evidence WS-Z3r recorded; the rule unchanged): the driver's
+reading after a command read 5 % or more after 13 of the 74 tries, before none, where WS-Z3r's
+evening read 83 of 93 after; this driver repeats a bench on its own marked sections alone, so those
+readings repeated nothing.
+
+**Departures**, each in the section: the five holds and their grouping (the plan, approved); G.5
+(ii) over five placements, WS-P9.3's approved departure kept so that 0.4.0's reading compares; the
+barrier counts' rows without their test counts, which grow with the corpus. **Findings**: none that
+needs code.
