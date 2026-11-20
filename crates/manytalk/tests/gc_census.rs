@@ -58,6 +58,11 @@ fn rung1(n: u64) -> String {
     )
 }
 
+/// The sends of rung 1's loop body per iteration: `ByteBuffer new:`, `at:put:`, `bitAnd:`, `at:` and
+/// `+` — the bound of its method lookups per iteration (one per send at most: a direct-mapped
+/// cache's collision, never a storm).
+const RUNG1_SENDS: i64 = 5;
+
 /// Rung 2's sample (ADR-031 H row 2, its text as the brief fixes it) at `n` iterations.
 fn rung2(n: u64) -> String {
     format!(
@@ -356,11 +361,23 @@ fn the_census_reproduces_the_hand_counts_of_rungs_one_and_two() {
             ),
         ],
     );
-    // Rungs 1 and 2 keep their exact totals: no method lookup per iteration (slice WS-R1P.1).
+    // Rung 1's method lookups are bounded, not forbidden (the integrator's ruling, 2026-11-20, in
+    // line with D75: layout-dependent interpreter costs are reported, not chased). The method cache
+    // is direct-mapped and indexed by (ClassIndex, selector oop address), so a change of the
+    // corpus's layout can make two of the loop's sends share an entry and miss at every send:
+    // slice WS-MC1a's corpus did, 2 lookups an iteration and 87 lookup loads. At most one lookup
+    // per send of the loop is a collision; more would be a lookup storm.
+    let lookups_per_iteration = lookups1.get("lookups").copied().unwrap_or(0);
+    if lookups_per_iteration > 0 {
+        eprintln!(
+            "rung 1: {lookups_per_iteration} method lookups per iteration (reported, bounded by its {RUNG1_SENDS} sends): {lookups1:?}"
+        );
+    }
     assert!(
-        lookups1.is_empty(),
-        "rung 1: lookups per iteration {lookups1:?}"
+        lookups_per_iteration <= RUNG1_SENDS,
+        "rung 1: {lookups_per_iteration} lookups per iteration, more than its {RUNG1_SENDS} sends: {lookups1:?}"
     );
+    // Rung 2 keeps its exact totals: no method lookup per iteration (slice WS-R1P.1).
     assert!(
         lookups2.is_empty(),
         "rung 2: lookups per iteration {lookups2:?}"

@@ -1419,7 +1419,11 @@ Untimed throughout: no hold, no timed table (WS-P9.1 reads).
 **The interpreter pays nothing: the proof, untimed** (A.1; the brief).
 
 - `gc-census`: rungs 1 and 2 match their hand counts exactly, with no method lookup per
-  iteration; rungs 4 and 10 match on execution's counts.
+  iteration; rungs 4 and 10 match on execution's counts. *Amended (slice WS-MC1a, 2026-11-20; the
+  integrator's ruling, in line with D75):* rung 1's lookups are bounded by its five sends an
+  iteration and reported rather than forbidden: the method cache, direct-mapped by (ClassIndex,
+  selector oop address), made two of its sends collide once WS-MC1a's corpus moved the layout —
+  2 lookups an iteration, 87 lookup loads; execution's counts stay exact.
 - The default build's `__TEXT,__text`, by normalised disassembly (addresses and immediates dropped,
   call targets by name; `objdump -d -C`), against main 79938907's: `mt_interp::exec::step::<M>` for
   every mode (`Plain`, `InAttempt`, `Level0`, `Level0Chain`, `Speculative`), `send_at::<M>` and the
