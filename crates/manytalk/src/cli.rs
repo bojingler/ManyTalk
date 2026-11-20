@@ -168,9 +168,11 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
 #[cfg(windows)]
 pub const ZEROED_SEMISPACES_USAGE: &str = concat!(
     "  --zeroed-semispaces       the heap's two semispaces as zeroed allocations, which Windows\n",
-    "                            commits at once: about 4 GiB of commit per process from its start,\n",
-    "                            where by default the heap commits as it fills (ADR-027 B.2, D62;\n",
-    "                            `run`, `test`, `serve`, `verify --fixpoint`; not `build`)\n",
+    "                            commits at once: the ceiling's commit per process from its start,\n",
+    "                            at most 2G, each semispace half of it, so that the live set it\n",
+    "                            holds stays below half the ceiling (ADR-027 B.2, D62; ADR-034 C.6,\n",
+    "                            D125), where by default the heap commits as it fills (`run`,\n",
+    "                            `test`, `serve`, `verify --fixpoint`; not `build`)\n",
 );
 
 /// Help of `manytalk build`.
@@ -588,8 +590,9 @@ fn parse_heap_size(text: &str, what: &str, reserved: u64, below: &str) -> Result
 
 /// The heap options that exclude each other (ADR-032 E.8), checked whichever comes second: a
 /// ceiling and a fixed heap together, and on Windows with `--zeroed-semispaces`, whose
-/// reservation stays 2 GiB a semispace (the review's N3), a ceiling above 2 GiB or a fixed heap
-/// above 1 GiB (its reservation twice it; WS-R1P.3's review, m3).
+/// semispaces are committed whole — half the ceiling each since the administrator's decision
+/// D125 (ADR-034 C.6), at most 2 GiB a semispace (the review's N3) —, a ceiling above 2 GiB or a
+/// fixed heap above 1 GiB (its reservation twice it; WS-R1P.3's review, m3).
 fn check_heap_options(runtime: &RuntimeOptions) -> Result<(), String> {
     if runtime.heap_limit_words.is_some() && runtime.heap_fixed_words.is_some() {
         return Err(
@@ -605,8 +608,8 @@ fn check_heap_options(runtime: &RuntimeOptions) -> Result<(), String> {
             .is_some_and(|words| words > crate::session::ZEROED_CEILING_WORDS)
     {
         return Err(
-            "`--heap-limit` above 2G with `--zeroed-semispaces`, whose reservation stays 2 GiB a \
-             semispace (ADR-032 E.8)"
+            "`--heap-limit` above 2G with `--zeroed-semispaces`, whose semispaces, half the \
+             ceiling each, are committed whole (ADR-032 E.8, ADR-034 C.6)"
                 .to_string(),
         );
     }
@@ -2248,15 +2251,13 @@ mod tests {
             for words in [after, before] {
                 let runtime = runtime_of(&words);
                 assert!(runtime.zeroed_semispaces, "{words:?}");
-                // ADR-032 E.8 (N3): the reservation stays 2 GiB a semispace, the ceiling at most
-                // that.
+                // ADR-032 E.8 (N3): the ceiling at most 2 GiB; ADR-034 C.6 (D125): each
+                // semispace half of it, so that both, committed whole, stay within it.
                 let config = runtime.heap_config();
                 assert!(config.zeroed_semispaces, "{words:?}");
-                assert_eq!(config.max_words, 1 << 28, "{words:?}");
-                assert!(
-                    config.ceiling_words.is_some_and(|c| c <= 1 << 28),
-                    "{words:?}"
-                );
+                let ceiling = config.ceiling_words.expect("a ceiling");
+                assert!(ceiling <= 1 << 28, "{words:?}");
+                assert_eq!(config.max_words, ceiling / 2, "{words:?}");
             }
             assert!(!runtime_of(command).zeroed_semispaces, "{command:?}");
         }
@@ -2304,7 +2305,24 @@ mod tests {
             );
         }
         let limit = runtime_of(&["--zeroed-semispaces", "--heap-limit", "2G", "test"]);
-        assert_eq!(limit.heap_config().max_words, 1 << 28);
+        assert_eq!(limit.heap_config().max_words, 1 << 27);
+        // ADR-034 C.6 (D125, "Halve its semispaces"): at 1G each semispace 512 MiB, and the
+        // threshold's bound half the ceiling under every setting, without C′.
+        for setting in ["auto", "always", "never"] {
+            let runtime = runtime_of(&[
+                "--zeroed-semispaces",
+                "--heap-limit",
+                "1G",
+                "--gc-compact",
+                setting,
+                "test",
+            ]);
+            let config = runtime.heap_config();
+            assert_eq!(config.max_words, 1 << 26, "{setting}");
+            assert_eq!(config.ceiling_words, Some(1 << 27), "{setting}");
+            assert_eq!(config.compacting_bound_words(), 1 << 26, "{setting}");
+            assert_eq!(config.bound_words(), 1 << 26, "{setting}");
+        }
         let fixed = runtime_of(&["--zeroed-semispaces", "--heap-fixed", "1G", "test"]);
         let config = fixed.heap_config();
         assert!(config.zeroed_semispaces);
@@ -2326,7 +2344,7 @@ mod tests {
         assert!(!USAGE.contains("--zeroed-semispaces"));
         assert!(
             ZEROED_SEMISPACES_USAGE.starts_with("  --zeroed-semispaces ")
-                && ZEROED_SEMISPACES_USAGE.contains("about 4 GiB of commit")
+                && ZEROED_SEMISPACES_USAGE.contains("the ceiling's commit per process")
         );
         assert!(
             ZEROED_SEMISPACES_USAGE

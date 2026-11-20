@@ -121,6 +121,10 @@ mod background;
 #[cfg(feature = "barrier-verify")]
 pub mod barrier_verify;
 pub mod census;
+// ADR-034 C.6 (the administrator's decisions D124, D125; slice WS-RC4): the commit charge held
+// within the ceiling on Windows' reservation arm — the arithmetic, tested on every platform.
+#[cfg(any(test, all(windows, not(feature = "zeroed-semispaces"))))]
+mod charge;
 mod classes;
 // ADR-034 A (slice WS-RC1): the sliding compaction, `--gc-compact always`.
 pub mod compact;

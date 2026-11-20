@@ -970,6 +970,8 @@ impl SharedHeap {
             #[cfg(any(feature = "gc-log", feature = "gc-census"))]
             labelled: 0,
             side: None,
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            side_committed: self.side_committed_words(),
         });
         let target = placed.capacity;
         self.place_threshold(target, 0, placed.bound);
@@ -1008,6 +1010,7 @@ impl SharedHeap {
             // the module documentation's "What it counts"). `mark_rescans` stays: the oracle's
             // marking stack is unbounded and never overflows.
             stats.compactions += 1;
+            stats.note_charge(&placed);
             stats.words_moved += moved;
             stats.last_dense_prefix_words = dense_prefix_words;
             stats.last_compaction_pause = stop;

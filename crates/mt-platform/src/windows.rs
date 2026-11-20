@@ -361,18 +361,23 @@ impl Reservation {
 
     /// Carves `words` words off the bump pointer, below `limit` words and the reservation's own,
     /// committing them first — the pages up to the carve's end and `step` words beyond, within the
-    /// reservation, or the carve's own words alone when the system refuses the step —, and answers
-    /// the carve's first word (ADR-027 B.1 (ii); the carve of ADR-024 B.6). `None`, with nothing
-    /// carved, when the words do not fit below the limit or the system refuses to commit even the
-    /// carve's own. Several threads may carve at once: each carve is one compare-and-swap of the
-    /// bump pointer, made after its words were committed, so every word below the pointer lies in
-    /// the committed prefix.
+    /// limit and the reservation, or the carve's own words alone when the system refuses the step
+    /// —, and answers the carve's first word (ADR-027 B.1 (ii); the carve of ADR-024 B.6). `None`,
+    /// with nothing carved, when the words do not fit below the limit or the system refuses to
+    /// commit even the carve's own. Several threads may carve at once: each carve is one
+    /// compare-and-swap of the bump pointer, made after its words were committed, so every word
+    /// below the pointer lies in the committed prefix.
+    ///
+    /// The step stops at the limit (ADR-034 C.6, ADR-024 B.6 as amended; the administrator's
+    /// decision D124, slice WS-RC4): no carve can pass the limit, so nothing past it is committed
+    /// ahead of one — the heap's mutators carve below their threshold, whose commit charge between
+    /// two collections stays within what the rule step counted.
     pub fn carve(&self, words: usize, limit: usize, step: usize) -> Option<usize> {
         let limit = limit.min(self.bytes / WORD);
         let mut start = self.carved.load(Ordering::Relaxed);
         loop {
             let end = start.checked_add(words)?;
-            if end > limit || !self.commit_below(end, step) {
+            if end > limit || !self.commit_below(end, step, limit) {
                 return None;
             }
             match self
@@ -385,19 +390,20 @@ impl Reservation {
         }
     }
 
-    /// Whether the words below `end` (at most the reservation's) are committed, committing them
-    /// and `step` words beyond first unless the prefix holds them.
+    /// Whether the words below `end` (at most `limit`, itself at most the reservation's) are
+    /// committed, committing them and `step` words beyond, within `limit`, first unless the
+    /// prefix holds them.
     #[inline]
-    fn commit_below(&self, end: usize, step: usize) -> bool {
-        end * WORD <= self.committed.load(Ordering::Acquire) || self.commit_ahead(end, step)
+    fn commit_below(&self, end: usize, step: usize, limit: usize) -> bool {
+        end * WORD <= self.committed.load(Ordering::Acquire) || self.commit_ahead(end, step, limit)
     }
 
-    /// Commits the words below `end` and `step` words beyond within the reservation, or the words
-    /// below `end` alone when the system refuses the step; whether the words below `end` are
-    /// committed.
+    /// Commits the words below `end` and `step` words beyond within `limit` (at most the
+    /// reservation's), or the words below `end` alone when the system refuses the step; whether
+    /// the words below `end` are committed.
     #[cold]
-    fn commit_ahead(&self, end: usize, step: usize) -> bool {
-        let stepped = end.saturating_add(step).min(self.bytes / WORD);
+    fn commit_ahead(&self, end: usize, step: usize, limit: usize) -> bool {
+        let stepped = end.saturating_add(step).min(limit);
         self.commit_to(stepped * WORD).is_ok()
             || (stepped > end && self.commit_to(end * WORD).is_ok())
     }
@@ -888,13 +894,13 @@ pub(crate) mod placement {
         }
 
         /// Carves `words` words off the bump pointer below `limit`, committing ahead first, as
-        /// the default's `carve` does from its base.
+        /// the default's `carve` does from its base, the step within the limit (ADR-034 C.6).
         pub fn carve(&self, words: usize, limit: usize, step: usize) -> Option<usize> {
             let limit = limit.min(self.bytes / WORD);
             let mut start = self.carved.load(Ordering::Relaxed);
             loop {
                 let end = start.checked_add(words)?;
-                if end > limit || !self.commit_below(end, step) {
+                if end > limit || !self.commit_below(end, step, limit) {
                     return None;
                 }
                 match self.carved.compare_exchange_weak(
@@ -911,14 +917,15 @@ pub(crate) mod placement {
 
         /// The default's `commit_below`.
         #[inline]
-        fn commit_below(&self, end: usize, step: usize) -> bool {
-            end * WORD <= self.committed.load(Ordering::Acquire) || self.commit_ahead(end, step)
+        fn commit_below(&self, end: usize, step: usize, limit: usize) -> bool {
+            end * WORD <= self.committed.load(Ordering::Acquire)
+                || self.commit_ahead(end, step, limit)
         }
 
         /// The default's `commit_ahead`.
         #[cold]
-        fn commit_ahead(&self, end: usize, step: usize) -> bool {
-            let stepped = end.saturating_add(step).min(self.bytes / WORD);
+        fn commit_ahead(&self, end: usize, step: usize, limit: usize) -> bool {
+            let stepped = end.saturating_add(step).min(limit);
             self.commit_to(stepped * WORD).is_ok()
                 || (stepped > end && self.commit_to(end * WORD).is_ok())
         }
@@ -1303,6 +1310,35 @@ mod tests {
         );
         // SAFETY: more than the reservation holds is refused before anything is done.
         assert!(unsafe { reservation.decommit_from(17 * MIB) }.is_err());
+    }
+
+    /// ADR-034 C.6, ADR-024 B.6 as amended (the administrator's decision D124; slice WS-RC4): a
+    /// carve's commit step stops at the carve's limit — no carve passes it, so nothing past it is
+    /// committed ahead of one —, and a later carve under a higher limit steps again.
+    #[test]
+    fn a_carves_commit_step_stops_at_its_limit() {
+        const MIB: usize = 1 << 20;
+        let step = MIB / 8;
+        let reservation = Reservation::new(16 * MIB).unwrap();
+        assert_eq!(reservation.carve(100, 1000, step), Some(0));
+        assert_eq!(reservation.committed(), 1000 * 8, "the step stops at the limit");
+        assert_eq!(reservation.carve(900, 1000, step), Some(100));
+        assert_eq!(reservation.committed(), 1000 * 8, "inside the prefix: no commit");
+        assert_eq!(reservation.carve(1, 1000, step), None, "past the limit");
+        assert_eq!(reservation.carve(1, 2 * step, step), Some(1000));
+        assert_eq!(
+            reservation.committed(),
+            2 * step * 8,
+            "a higher limit, the step up to it"
+        );
+        assert_eq!(reservation.carve(1, usize::MAX, step), Some(1001));
+        assert_eq!(reservation.committed(), 2 * step * 8, "inside the prefix");
+        assert_eq!(reservation.carve(2 * step, usize::MAX, step), Some(1002));
+        assert_eq!(
+            reservation.committed(),
+            (1002 + 3 * step) * 8,
+            "without a limit below the reservation, a whole step beyond the carve"
+        );
     }
 
     /// ADR-027 B.1 (ii): eight threads carve chunks off one reservation at once, each carve
