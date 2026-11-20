@@ -3260,9 +3260,13 @@ the MCP work ships in a release of its own (D119). Asked when the gates run: "Bo
 **The failures, each with its cause.**
 
 1. *Step 5, "re-measure"* (both machines): `tools/baseline_check.py`'s commit is 0.4.0's baseline,
-   2db0c934, and the code has changed since. Slice WS-P11 measures 0.5.0's §34.4 baseline on the
-   candidate; step 5 is then rerun alone with `--with-benches` on the quiet release machine. <open:
-   step 5's rerun>
+   2db0c934, and the code has changed since. Slice WS-P11 measured 0.5.0's §34.4 baseline on the
+   candidate (its notes below). On the final candidate, 7188cf6e, step 5 ran alone with
+   `--with-benches` on the release machine, 2026-11-20 23:23 to 23:40, under the measuring lock and
+   with the other slices asked to leave the machine quiet (2.7 % at the start; the bench's run 4.6 %
+   before and 3.1 % after it, not marked): it passed, the baseline measured on that tree, the
+   recorded checks 9.90×, 8.87× and 6.12× and the benches' rerun 10.50×, 8.97× and 5.78×, against
+   8×, 7× and 5×.
 2. *Step 4, `--inspect`* (both, 14 of 15 legs passed): the leg's verdict asked for six main-menu
    tabs ending in the inspector (WS-E8.3's check), and WS-E10.2 added the System view, a seventh;
    every sub-check of the leg passed. The check is fixed by slice WS-K27 (4fe96592).
@@ -3280,20 +3284,31 @@ the MCP work ships in a release of its own (D119). Asked when the gates run: "Bo
    63 workers; 1 033 tests, 950 passed, 1 failed, 82 skipped), its 1000 seeds passing in the stage-6
    and stage-8 soaks there and in all three on the release machine; with it the stage-7
    differential's one disagreement and the stage-7 and stage-8 judges (291 of 292 and 299 of 300
-   rows). <open: WS-K28's report on the test and the rerun of stage 7's runs and judging>
+   rows). Slice WS-K28 found the cause in the test harness's scripted checkpoints, not in the
+   runtime: a leftover wake lets a process pass a hold that a test's `ScheduleScript` set, under
+   `--level0` only and in scripted tests only, about once in 30 000 to 90 000 seed runs, and 0.4.0
+   has it too. The administrator chose to ship 0.5.0 as gated, the bypass a known limit and its fix
+   merged after the tag (D128). On int-050's tip 32701f45 (WS-K27's three commits, the runtime and
+   corpus d8f129a0's) the stage-7 runs and their judge, and the stage-8 judge over the gate's own
+   stage-8 runs, passed on that machine, 17:10 to 18:49: the soak's 1 033 tests, 951 passed, 0
+   failed and 82 skipped over 1000 seeds on 63 workers, the differential of 3 532 test outcomes, 65
+   traces and 400 workload runs none disagreeing, all 292 and all 300 rows.
 5. *Windows' step 7*: three tests of `tools/tests/test_serve_soak.py` (WS-Z1) failed with
    `WinError 193`: their stub server is a `#!` script, which `tools/serve_soak.py` started directly
    and Windows cannot execute; every other part of `scripts/check.sh` passed (402 s). WS-K27
-   (19ee0842) starts the server through `proctree.args`. <open: check.sh's rerun on the final
-   candidate>
+   (19ee0842) starts the server through `proctree.args`, and on 32701f45 `scripts/check.sh` passed
+   whole on that machine, 16:55 to 17:10, the tools' 549 tests among it.
 
 **The reruns on int-050** (9542dde6: d8f129a0 with WS-K27's first two commits, its runtime and
 corpus d8f129a0's byte for byte), counts and not timings, so neither the measuring lock nor a quiet
 window: step 4 passed all 15 legs on both machines; step 1d's `gc-aligned-suite` and
 `gc-aligned-suite-compact` with the seven exclusions passed on both, the oracle repeating all 983
 collections and every count (1, 4, 8 and 15; 1, 4, 8, 63 and 127) equal to it over all 983, every
-one compacted in the second form. The cause of failure 3 is confirmed. <open: the final candidate's
-reruns>
+one compacted in the second form. The cause of failure 3 is confirmed. With the reruns on 32701f45
+(items 4 and 5), from which the final candidate 7188cf6e differs in documents alone, and step 5 on
+7188cf6e (item 1), every step of both gates passes on the final candidate's code, the one seed of
+item 4 excepted as D128's known limit; the administrator's Windows machine has no rerun of step 5,
+whose checks bind the release machine alone (D39).
 
 **The archives** (local; published only on the administrator's acceptance):
 `manytalk-0.5.0-macos-arm64.tar.gz`, 10 889 989 bytes, SHA-256
