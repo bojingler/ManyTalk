@@ -1802,9 +1802,10 @@ session's evaluator actor — so that **Cancel…** in a Processes view and `ser
 cancel it as an evaluation —, each with `TestRunner isolated`, the fork of a `TaskScope` of its
 own, under a time limit (`timeoutMillis`, 10 000 by default, `manytalk test`'s under
 `--parallel`), with `manytalk test`'s hygiene between tests: Level 0's predictor started afresh
-before each test, and after it a schedule script it left installed uninstalled, the
-fault-injection scope cleared and the `Transcript` service drained, also when the run is
-cancelled. The page has no Tests view yet; the MCP tool `run_tests` is its client.
+before each test, and after it a schedule script the test installed uninstalled (never one
+installed before it or by another process), the fault-injection scope cleared, the change
+journal's recorder the test found put back and the `Transcript` service drained, also when the run
+is cancelled. The page has no Tests view yet; the MCP tool `run_tests` is its client.
 
 ```text
 { "id": 30, "op": "test.run", "args": { "class": "ShapeTest" } }
@@ -1824,7 +1825,8 @@ kernel package's or class's too; `selector` narrows the selected classes to that
 signalled from — the test's own first, the assertion machinery left out — as text, `null` for a
 pass or a skip; a test past its limit is an `error` naming the limit while the run goes on. At most
 1 000 tests are listed, every one that did not pass first; the counts cover every test. In an image
-served by `manytalk serve` or `manytalk mcp`, `TestCase >> runSchedule:during:` skips: a schedule
+served by `manytalk serve` — and by `manytalk mcp` once its entry marks the image served (`TestCase
+beServed`, with WS-MC1b's host) —, `TestCase >> runSchedule:during:` skips: a schedule
 script would steer every process of the image, its listener and every session among them, so such a
 test is `skipped` with the reason "schedule scripts steer every process of a served image: run this
 test with manytalk test --project". A run is not the conformance runner: it uses the session's

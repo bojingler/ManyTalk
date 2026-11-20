@@ -827,19 +827,20 @@ McpEndpointTest >> runTests: someArguments in: aHandle [
 
 { #category : #'tests - tests' }
 McpEndpointTest >> testRunTestsRunsInAWorkspaceInBothEras [
-	"run_tests (ADR-035 E.2, E.3; slice WS-MC2): in a workspace, a class's tests run and are listed by name, Package.Class>>selector, in their order, with the counts and a text the model reads; a selector narrows them; the tool states its hints, none true, and the read-only profile leaves it out. Under the legacy era the same call answers in the revision's shape, a package's test with the selector."
-	| handle result structured narrowed response legacyResult row |
+	"In a served image the fixture's schedule test is skipped, which the counts expect. run_tests (ADR-035 E.2, E.3; slice WS-MC2): in a workspace, a class's tests run and are listed by name, Package.Class>>selector, in their order, with the counts and a text the model reads; a selector narrows them; the tool states its hints, none true, and the read-only profile leaves it out. Under the legacy era the same call answers in the revision's shape, a package's test with the selector."
+	| skips handle result structured narrowed response legacyResult row |
+	skips := TestCase isServed ifTrue: [ 1 ] ifFalse: [ 0 ].
 	handle := self open: 'tests'.
 	result := self runTests: #(#('class' 'McpRunTestsFixture')) in: handle.
 	structured := self structured: result.
 	self assert: false equals: (result at: 'isError').
 	self assert: 'complete' equals: (result at: 'resultType').
 	self assert: 5 equals: (structured at: 'selected').
-	self assert: 5 equals: (structured at: 'passed').
-	self assert: #(0 0 0) equals: { structured at: 'failed'. structured at: 'errors'. structured at: 'skipped' }.
+	self assert: 5 - skips equals: (structured at: 'passed').
+	self assert: { 0. 0. skips } equals: { structured at: 'failed'. structured at: 'errors'. structured at: 'skipped' }.
 	self assert: #('Mcp-Server.McpRunTestsFixture>>testChangesTheImageWhenArmed' 'Mcp-Server.McpRunTestsFixture>>testFailsWhenArmed' 'Mcp-Server.McpRunTestsFixture>>testParksWhenArmed' 'Mcp-Server.McpRunTestsFixture>>testPasses' 'Mcp-Server.McpRunTestsFixture>>testRunsASchedule') equals: ((structured at: 'tests') collect: [ :each | each at: 'name' ]) asArray.
-	self assert: ((structured at: 'tests') allSatisfy: [ :each | (each at: 'outcome') = 'passed' and: [ (each at: 'millis') isInteger ] ]).
-	self assert: ((self text: result) includesSubstring: '5 tests: 5 passed, 0 failed, 0 errors, 0 skipped').
+	self assert: ((structured at: 'tests') allSatisfy: [ :each | ((each at: 'outcome') = 'passed' or: [ skips = 1 and: [ (each at: 'outcome') = 'skipped' ] ]) and: [ (each at: 'millis') isInteger ] ]).
+	self assert: ((self text: result) includesSubstring: '5 tests: ', (5 - skips) printString, ' passed, 0 failed, 0 errors, ', skips printString, ' skipped').
 	narrowed := self structured: (self runTests: #(#('class' 'McpRunTestsFixture') #('selector' 'testPasses')) in: handle).
 	self assert: 1 equals: (narrowed at: 'selected').
 	self assert: 'Mcp-Server.McpRunTestsFixture>>testPasses' equals: ((narrowed at: 'tests') first at: 'name').
@@ -874,8 +875,9 @@ McpEndpointTest >> testRunTestsRefusesWhatItCannotSelect [
 
 { #category : #'tests - tests' }
 McpEndpointTest >> testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene [
-	"The armed fixture's run (ADR-035 E.3, E.4, E.6, J.9): a failure with its message and stack, a test parked past its limit ended as an error naming the limit while the run goes on, progress notifications while it parks — the tests done of those selected, increasing, the running test named —, and a test that changes the image under the hygiene: the script it left installed is uninstalled, its Transcript output drained into the endpoint's buffer, and the method it installed stays in the live image, reported as not written and journaled as installed for the workspace; the run's #testRun entry carries the selection, the counts and the workspace; the reply keeps its bound, and the workspace goes on. The limit is a second of real time under the parallel executor — room for a debug build's compile —, of virtual time under the reference executor."
-	| handle journal var response var result var structured var byName var entries var run var progress |
+	"In a served image (run_tests with kernel true) the fixture's schedule test is skipped, which the counts expect. The armed fixture's run (ADR-035 E.3, E.4, E.6, J.9): a failure with its message and stack, a test parked past its limit ended as an error naming the limit while the run goes on, progress notifications while it parks — the tests done of those selected, increasing, the running test named —, and a test that changes the image under the hygiene: the script it left installed is uninstalled, its Transcript output drained into the endpoint's buffer, and the method it installed stays in the live image, reported as not written and journaled as installed for the workspace; the run's #testRun entry carries the selection, the counts and the workspace; the reply keeps its bound, and the workspace goes on. The limit is a second of real time under the parallel executor — room for a debug build's compile —, of virtual time under the reference executor."
+	| counts handle journal var response var result var structured var byName var entries var run var progress |
+	counts := TestCase isServed ifTrue: [ #(2 1 1 1) ] ifFalse: [ #(3 1 1 0) ].
 	endpoint progressIntervalMillis: 0.
 	handle := self open: 'armed'.
 	journal := SharedQueue new: 256 producers: #many consumers: #one.
@@ -895,7 +897,7 @@ McpEndpointTest >> testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene [
 	  structured := self structured: result.
 	  byName := Dictionary new.
 	  (structured at: 'tests') do: [ :each | byName at: ((each at: 'name') copyFrom: 'Mcp-Server.McpRunTestsFixture>>' size + 1 to: (each at: 'name') size) put: each ].
-	  self assert: #(3 1 1 0) equals: { structured at: 'passed'. structured at: 'failed'. structured at: 'errors'. structured at: 'skipped' }.
+	  self assert: counts equals: { structured at: 'passed'. structured at: 'failed'. structured at: 'errors'. structured at: 'skipped' }.
 	  self assert: 'failed' equals: ((byName at: 'testFailsWhenArmed') at: 'outcome').
 	  self assert: 'armed: the fixture fails on purpose' equals: ((byName at: 'testFailsWhenArmed') at: 'message').
 	  self assert: 'McpRunTestsFixture >> testFailsWhenArmed' equals: ((byName at: 'testFailsWhenArmed') at: 'stack') first.
@@ -920,7 +922,7 @@ McpEndpointTest >> testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene [
 	  run := entries detect: [ :each | each kind == #testRun ] ifNone: [ nil ].
 	  self assert: run notNil.
 	  self assert: ((run source) includesSubstring: '"class":"McpRunTestsFixture"').
-	  self assert: #(3 1 1 0) equals: run counts asArray.
+	  self assert: counts equals: run counts asArray.
 	  self assert: #succeeded equals: run outcome.
 	  self assert: handle equals: run workspace.
 	  self assert: (entries anySatisfy: [ :each | each kind == #installed and: [ each change selector == #mcpRunTestsChange and: [ each workspace = handle ] ] ]).

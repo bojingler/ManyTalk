@@ -10,6 +10,7 @@ image needs: the selection (testClassesIn:, casesOf:selector:, runCases:), a tim
 (limitMillis:clock:, a watchdog over the test task's cancellation capability — a shared cell
 carries its firing and a failure's stack as text, Kernel-Shared's SharedStorage), manytalk test's
 hygiene between tests (beHygienic) and hooks before and after each test (whenStarting:,
-whenEnded:); and in an image served by manytalk serve or manytalk mcp (TestCase class >> beServed)
-runSchedule:during: skips, a script steering every process of the image."
+whenEnded:); and in an image marked served (TestCase class >> beServed: WebTools' serving entries
+for manytalk serve, manytalk mcp's entry once slice WS-MC1b's host sends it) runSchedule:during:
+skips, a script steering every process of the image."
 Package { #name : #SUnit, #requires : [ #System, #'Kernel-Structured', #'Kernel-Shared' ] }

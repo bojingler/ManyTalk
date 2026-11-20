@@ -2349,9 +2349,12 @@ test as the fork of a `TaskScope` that a `Task` owns, as before; a watchdog `Tas
 test task's `CancellationCapability` ends a test at its limit, the fork's handler records a
 failure's safe description and stack in a shared cell as data, and between tests the runner keeps
 `manytalk test`'s hygiene in the image — the scheduler's script and the fault governor are the
-runtime's, so a script a test left is uninstalled (`scheduleInstalled`, `scheduleUninstall`) and
-the governor cleared (`faultClear`) —, its cleanup awaiting the test's task and the watchdog on
+runtime's, so a script the test installed — known by the install's number and the installer token
+the test's processes inherit — is uninstalled (`scheduleInstalled`, `scheduleUninstall`), the
+governor cleared (`faultClear`) and the change journal's recorder the test found put back —, its
+cleanup awaiting the test's task and the watchdog on
 every exit, a cancel's included, so that no process of the run outlives it. A workspace's
 evaluator writes the run's progress into the control cell it shares with the endpoint, which
-extends the call's deadline at each test's end. In a served image `runSchedule:during:` skips: a
+extends the call's deadline at each test's end up to a cap for the whole run, and answers a run
+its cap or a cancel ends with the counts so far. In a served image `runSchedule:during:` skips: a
 schedule script is runtime-wide (ADR-011 A.1) and would steer the listener and every session.

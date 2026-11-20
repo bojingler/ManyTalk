@@ -232,23 +232,18 @@ TestRunner class >> stackLinesOf: aTextOrNil [
 ]
 
 { #category : #limits }
-TestRunner class >> watch: aCancellationCapability for: milliseconds on: aClock into: aCell [
-	"A watchdog Task: it sleeps milliseconds on aClock, then marks aCell's second cell true and
-	cancels the test through aCancellationCapability (a bearer capability, which passes every
-	boundary). The block imports the arguments alone."
+TestRunner class >> watch: aCancellationCapability for: milliseconds on: aClock into: aCell named: aName [
+	"A watchdog Task, its process named aName: it sleeps milliseconds on aClock, then marks aCell's
+	second cell true and cancels the test through aCancellationCapability (a bearer capability,
+	which passes every boundary). The block imports the arguments alone."
 	^ Task execute: [
-		Processor activeProcess name: TestRunner watchdogName.
+		Processor activeProcess name: aName.
 		aClock sleepMillis: milliseconds.
 		aCell at: 2 put: true.
 		aCancellationCapability cancel.
 		true ]
 ]
 
-{ #category : #limits }
-TestRunner class >> watchdogName [
-	"The name of a watchdog's process, as RuntimeDiagnostics processes shows it."
-	^ 'TestRunner watchdog'
-]
 
 { #category : #limits }
 TestRunner class >> settle: aTask [
@@ -405,7 +400,7 @@ TestRunner >> runCaseIsolated: aTestCase [
 	outcome := nil.
 	[ task := self spawnCase: aTestCase class selector: aTestCase selector stackInto: cell.
 	  (limitMillis isNil or: [ clock isNil ]) ifFalse: [
-		watchdog := TestRunner watch: task cancellation for: limitMillis on: clock into: cell ].
+		watchdog := TestRunner watch: task cancellation for: limitMillis on: clock into: cell named: self watchdogName ].
 	  outcome := task observation awaitOutcome ]
 		ensure: [
 			(outcome isNil and: [ task notNil ]) ifTrue: [
@@ -453,6 +448,12 @@ TestRunner >> cleanUpAfterTest: aToken recorder: aRecorderOrNil [
 	self clearFaultScope.
 	ChangeJournal recorder == aRecorderOrNil ifFalse: [ ChangeJournal install: aRecorderOrNil ].
 	Transcript flush
+]
+
+{ #category : #limits }
+TestRunner >> watchdogName [
+	"The name of my watchdogs' processes, as RuntimeDiagnostics processes shows them: mine apart from another runner's."
+	^ 'TestRunner watchdog ', self identityHash printString
 ]
 
 { #category : #hygiene }

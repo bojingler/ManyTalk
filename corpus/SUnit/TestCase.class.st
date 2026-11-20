@@ -18,7 +18,8 @@ browser session and every agent's workspaces: there runSchedule:during: signals 
 instead, with servedScheduleReason, and the test's runner is manytalk test, which runs each test
 in a fresh process. Served is a var class variable (ADR-014 §2), a Boolean every process reads;
 its writers are my class-side initialize (false at boot), beServed — sent by the serving entry
-points, WebTools spawnListenerOn:... for serve and the entry manytalk mcp runs — and served:,
+points, WebTools spawnListenerOn:... for serve and, once slice WS-MC1b's host sends it, the entry
+manytalk mcp runs — and served:,
 which the tests use to set and restore it. qualifiedName is a test's name as manytalk test and
 the tools report it, Package.Class>>selector.
 

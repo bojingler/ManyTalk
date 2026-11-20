@@ -180,7 +180,7 @@ TestRunnerTest >> testALimitEndsAParkedTestAndTheRunGoesOn [
 	self assert: #testParksWhenArmed equals: result errors first key selector.
 	self assert: (result errors first value includesSubstring: 'limit of 500 milliseconds').
 	self deny: TestRunnerLimitFixture isParked.
-	self deny: (RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = TestRunner watchdogName ])
+	self deny: (RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = runner watchdogName ])
 ]
 
 { #category : #'tests - tools' }
@@ -245,18 +245,18 @@ TestRunnerTest >> testACancelledRunLeavesNoProcessBehind [
 
 { #category : #'tests - tools' }
 TestRunnerTest >> testAServedImageSkipsScheduleScripts [
-	"In an image served by manytalk serve or manytalk mcp (TestCase class >> beServed) runSchedule:during: skips with its reason and installs nothing (ADR-035 E.3); unserved, the same test passes. The flag is set and restored either way, so that the test passes in a served image too (run_tests with kernel true)."
+	"In an image served by manytalk serve or manytalk mcp (TestCase class >> beServed) runSchedule:during: skips with its reason and installs nothing (ADR-035 E.3); unserved, the same test passes — checked only where the image is not served and no script is installed: the test never clears the flag, which in a served image would let a schedule script steer it meanwhile, so that it passes in a served image too (run_tests with kernel true)."
 	| var served var unserved previous |
+	unserved := nil.
 	previous := TestCase served: true.
-	[ served := TestRunner isolated runCases: (Array with: (TestRunnerLimitFixture selector: #testRunsASchedule)).
-	  found isNil ifTrue: [
-		TestCase served: false.
-		unserved := TestRunner isolated runCases: (Array with: (TestRunnerLimitFixture selector: #testRunsASchedule)) ] ]
+	[ served := TestRunner isolated runCases: (Array with: (TestRunnerLimitFixture selector: #testRunsASchedule)) ]
 		ensure: [ TestCase served: previous ].
+	(previous or: [ found notNil ]) ifFalse: [
+		unserved := TestRunner isolated runCases: (Array with: (TestRunnerLimitFixture selector: #testRunsASchedule)) ].
 	self assert: 1 equals: served skippedCount.
 	self assert: TestCase servedScheduleReason equals: served skipped first value.
 	self assert: found equals: ScheduleScript installedSerial.
-	found isNil ifTrue: [ self assert: 1 equals: unserved passedCount ]
+	unserved isNil ifFalse: [ self assert: 1 equals: unserved passedCount ]
 ]
 
 { #category : #'tests - tools' }

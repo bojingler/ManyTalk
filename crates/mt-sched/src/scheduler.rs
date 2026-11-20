@@ -3711,7 +3711,10 @@ impl Scheduler {
     /// without a script (`scheduleInstalled`; slice WS-MC2, ADR-035 E.3): which script is
     /// installed, as the image's test runner compares it before and after a test.
     pub fn installed_serial(&self) -> Option<u64> {
-        lock(&self.checkpoints).script.as_ref().map(|installed| installed.serial)
+        lock(&self.checkpoints)
+            .script
+            .as_ref()
+            .map(|installed| installed.serial)
     }
 
     /// Whether a script is installed, without the checkpoint lock: one load, for a hot path that
