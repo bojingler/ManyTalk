@@ -454,7 +454,8 @@ pub const SERVE_USAGE: &str =
 /// Help of `manytalk mcp` (ADR-035 C.3; slice WS-MC1b).
 pub const MCP_USAGE: &str = "\
 Usage: manytalk mcp [--project <dir> [--kernel <dir>] | --image <image>]
-                    [--web-port <n> --token-file <file>] [runtime options]
+                    [--web-port <n> --token-file <file>] [--trace-file <file>]
+                    [runtime options]
        manytalk mcp --list-tools [--project <dir> [--kernel <dir>] | --image <image>]
 
 Serves the image's MCP endpoint (corpus/Mcp-Server, ADR-035) over standard input and standard
@@ -487,6 +488,10 @@ Options:
   --token-file <file>        with --web-port: the file the browser tools' URL, with its token,
                              is written to — created afresh, readable by its user alone, removed
                              at a clean stop; standard error names the file, never the token
+  --trace-file <file>        copy every line read and written, after the milliseconds since the
+                             start and < or >, to <file> (created afresh, readable by its user
+                             alone): what the client sent and was answered — sources and print
+                             strings among them
   --list-tools               print the tool table of a fresh image — the tools/list definitions,
                              one JSON object a line, in the table's order — and exit
 ";
@@ -1257,6 +1262,9 @@ fn parse_mcp(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
             "--token-file" => {
                 mcp.token_file = Some(PathBuf::from(value(args, &mut i, "--token-file")?));
             }
+            "--trace-file" => {
+                mcp.trace_file = Some(PathBuf::from(value(args, &mut i, "--trace-file")?));
+            }
             "--list-tools" => mcp.list_tools = true,
             flag if is_help(flag) => return Ok(Command::Help(Some("mcp".into()))),
             flag => {
@@ -1275,7 +1283,7 @@ fn parse_mcp(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
                 .to_string(),
         );
     }
-    if mcp.list_tools && mcp.web_port.is_some() {
+    if mcp.list_tools && (mcp.web_port.is_some() || mcp.trace_file.is_some()) {
         return Err("`--list-tools` prints the tool table and serves nothing".to_string());
     }
     Ok(Command::Mcp(mcp))
@@ -2055,6 +2063,8 @@ mod tests {
             "0",
             "--token-file",
             "t",
+            "--trace-file",
+            "trace",
             "--reference",
         ]))
         .unwrap() else {
@@ -2064,6 +2074,7 @@ mod tests {
         assert_eq!(mcp.project.kernel, Some(PathBuf::from("k")));
         assert_eq!(mcp.web_port, Some(0));
         assert_eq!(mcp.token_file, Some(PathBuf::from("t")));
+        assert_eq!(mcp.trace_file, Some(PathBuf::from("trace")));
         let Command::Mcp(mcp) = parse(&args(&["mcp", "--list-tools", "--image", "i"])).unwrap()
         else {
             panic!("not mcp");

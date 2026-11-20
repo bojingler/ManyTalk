@@ -26,13 +26,22 @@
 //!
 //! Nothing but the endpoint's messages reaches the output: the host's own messages and the
 //! Transcript go to standard error ([`crate::host::HostSettings::transcript_to_stderr`]).
+//!
+//! **The trace** (`manytalk mcp --trace-file <file>`), when asked for, copies every line the
+//! reader queued and every message the writer wrote to a file of its own, each on a line of its own
+//! after the milliseconds since the channel's start and `<` (in) or `>` (out): what a client sent and
+//! was answered, for reading a client's behaviour — whether it sends a `progressToken`, how it
+//! probes the eras (ADR-035's "What the record does not settle") — and for a report. The file holds
+//! whatever the messages hold, sources and print strings among them; it holds no token, since stdio
+//! has none ([`Trace`]).
 
 use std::collections::VecDeque;
+use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The longest input line handed to the image, in bytes: a request body's bound over HTTP
 /// (ADR-035 D.3's bounds), the same for stdio. A longer line is dropped and answered as a parse
@@ -200,6 +209,46 @@ impl Outbox {
     }
 }
 
+/// The channel's trace (the module documentation): each line in and out, after the milliseconds
+/// since the start and its direction. A write that fails ends the trace, never the channel.
+pub struct Trace {
+    file: Mutex<Option<File>>,
+    origin: Instant,
+}
+
+impl Trace {
+    /// A trace into `file`.
+    pub fn into(file: File) -> Arc<Trace> {
+        Arc::new(Trace {
+            file: Mutex::new(Some(file)),
+            origin: Instant::now(),
+        })
+    }
+
+    /// Notes one line: `direction` `<` for a line read, `>` for a message written.
+    fn note(&self, direction: char, line: &[u8]) {
+        let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(out) = file.as_mut() else {
+            return;
+        };
+        let millis = self.origin.elapsed().as_millis();
+        let written = write!(out, "{millis} {direction} ")
+            .and_then(|()| out.write_all(line))
+            .and_then(|()| out.write_all(b"\n"))
+            .and_then(|()| out.flush());
+        if written.is_err() {
+            *file = None;
+        }
+    }
+}
+
+/// Notes `line` in `trace`, when there is one.
+fn trace(trace: Option<&Arc<Trace>>, direction: char, line: &[u8]) {
+    if let Some(trace) = trace {
+        trace.note(direction, line);
+    }
+}
+
 /// The line channel: its input and its output (the module documentation).
 pub struct Channel {
     /// The input.
@@ -220,8 +269,14 @@ impl std::fmt::Debug for Channel {
 
 impl Channel {
     /// A channel over `reader` and `writer`, its two threads started; `termination`, when given,
-    /// is the flag whose setting ends the input at once (`SIGINT` and `SIGTERM`).
-    pub fn over<R, W>(reader: R, writer: W, termination: Option<&'static AtomicBool>) -> Arc<Self>
+    /// is the flag whose setting ends the input at once (`SIGINT` and `SIGTERM`); `traced`, when
+    /// given, the trace every line in and out is copied to.
+    pub fn over<R, W>(
+        reader: R,
+        writer: W,
+        termination: Option<&'static AtomicBool>,
+        traced: Option<Arc<Trace>>,
+    ) -> Arc<Self>
     where
         R: Read + Send + 'static,
         W: Write + Send + 'static,
@@ -246,9 +301,10 @@ impl Channel {
             },
         });
         let reading = Arc::clone(&channel);
+        let reading_trace = traced.clone();
         let started = std::thread::Builder::new()
             .name("mcp-input".to_string())
-            .spawn(move || read_lines(reader, &reading.input));
+            .spawn(move || read_lines(reader, &reading.input, reading_trace.as_ref()));
         if started.is_err() {
             errln!("manytalk mcp: cannot read standard input; the session ends");
             channel.input.end_of_input.store(true, Ordering::Release);
@@ -256,7 +312,7 @@ impl Channel {
         let started = std::thread::Builder::new()
             .name("mcp-output".to_string())
             .spawn(move || {
-                write_lines(writer, &messages, &broken, &written);
+                write_lines(writer, &messages, &broken, &written, traced.as_ref());
                 let _ = done.send(());
             });
         if started.is_err() {
@@ -270,7 +326,7 @@ impl Channel {
 /// The reader thread's loop: every line queued, each without its line end, blank lines skipped,
 /// an overlong one replaced by an empty text; the end of the input marked at the reader's end or
 /// at a read error.
-fn read_lines<R: Read>(reader: R, inbox: &Inbox) {
+fn read_lines<R: Read>(reader: R, inbox: &Inbox, traced: Option<&Arc<Trace>>) {
     let mut reader = BufReader::new(reader);
     loop {
         match read_line(&mut reader, MAX_LINE) {
@@ -279,12 +335,18 @@ fn read_lines<R: Read>(reader: R, inbox: &Inbox) {
                     line.pop();
                 }
                 if !line.iter().all(u8::is_ascii_whitespace) {
+                    trace(traced, '<', &line);
                     inbox.push(line);
                 }
             }
             Ok(Some(Read1::TooLong(length))) => {
                 errln!(
                     "manytalk mcp: an input line of {length} bytes is longer than {MAX_LINE}; it is dropped and answered as a parse error"
+                );
+                trace(
+                    traced,
+                    '<',
+                    format!("(a line of {length} bytes, dropped)").as_bytes(),
                 );
                 inbox.push(Vec::new());
             }
@@ -348,6 +410,7 @@ fn write_lines<W: Write>(
     messages: &Receiver<Vec<u8>>,
     broken: &AtomicBool,
     written: &AtomicU64,
+    traced: Option<&Arc<Trace>>,
 ) {
     for message in messages {
         let done = writer
@@ -358,6 +421,7 @@ fn write_lines<W: Write>(
             broken.store(true, Ordering::Release);
             return;
         }
+        trace(traced, '>', &message);
         written.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -413,7 +477,7 @@ mod tests {
     #[test]
     fn the_lines_arrive_without_their_line_ends_and_the_end_follows_them() {
         let input = b"{\"a\":1}\r\n\n   \n{\"b\":2}\n{\"c\":3}".to_vec();
-        let channel = Channel::over(Cursor::new(input), Sink::default(), None);
+        let channel = Channel::over(Cursor::new(input), Sink::default(), None, None);
         assert_eq!(
             until_ended(&channel.input),
             vec![
@@ -449,7 +513,7 @@ mod tests {
     fn a_signal_ends_the_input_at_once() {
         static FLAG: AtomicBool = AtomicBool::new(false);
         let (reader, _keep) = std::io::pipe().unwrap();
-        let channel = Channel::over(reader, Sink::default(), Some(&FLAG));
+        let channel = Channel::over(reader, Sink::default(), Some(&FLAG), None);
         assert_eq!(channel.input.take(), Line::Waiting);
         assert_eq!(channel.input.ended(), None);
         FLAG.store(true, Ordering::Release);
@@ -460,7 +524,19 @@ mod tests {
     #[test]
     fn messages_are_written_one_a_line_and_a_line_end_is_refused() {
         let sink = Sink::default();
-        let channel = Channel::over(Cursor::new(Vec::new()), sink.clone(), None);
+        let traced = std::env::temp_dir().join(format!("manytalk-trace-{}", std::process::id()));
+        let trace_file = File::create(&traced).unwrap();
+        let channel = Channel::over(
+            Cursor::new(b"{\"in\":1}\n".to_vec()),
+            sink.clone(),
+            None,
+            Some(Trace::into(trace_file)),
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while channel.input.take() != Line::Text(b"{\"in\":1}".to_vec()) {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
         channel.output.write_line(b"{\"id\":1}").unwrap();
         channel.output.write_line(b"{\"id\":2}").unwrap();
         assert_eq!(
@@ -471,12 +547,20 @@ mod tests {
         assert_eq!(&*sink.0.lock().unwrap(), b"{\"id\":1}\n{\"id\":2}\n");
         assert_eq!(channel.output.written(), 2);
         assert_eq!(channel.output.write_line(b"{}"), Err(Refused::Closed));
+        // The trace holds the line in and both messages out, each after its time and direction.
+        let text = std::fs::read_to_string(&traced).unwrap();
+        let lines: Vec<&str> = text
+            .lines()
+            .map(|line| line.split_once(' ').unwrap().1)
+            .collect();
+        assert_eq!(lines, ["< {\"in\":1}", "> {\"id\":1}", "> {\"id\":2}"]);
+        let _ = std::fs::remove_file(&traced);
     }
 
     #[test]
     fn an_output_whose_reader_went_away_ends_the_input() {
         let (reader, _keep) = std::io::pipe().unwrap();
-        let channel = Channel::over(reader, Gone, None);
+        let channel = Channel::over(reader, Gone, None, None);
         channel.output.write_line(b"{}").unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while !channel.output.is_broken() {

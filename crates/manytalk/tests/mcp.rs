@@ -308,7 +308,13 @@ fn handle_of(reply: &str) -> String {
 #[test]
 fn a_scripted_client_in_both_eras_over_real_pipes_and_the_end_of_input_stop() {
     let Some(image) = kernel("eras") else { return };
-    let mut mcp = Mcp::start(&["--image", image.to_str().unwrap()]);
+    let trace = image.with_file_name("trace.log");
+    let mut mcp = Mcp::start(&[
+        "--image",
+        image.to_str().unwrap(),
+        "--trace-file",
+        trace.to_str().unwrap(),
+    ]);
     // The modern era: discovery, the tool table, a workspace's evaluation with Transcript output.
     let discover = mcp.ask(
         1,
@@ -386,6 +392,31 @@ fn a_scripted_client_in_both_eras_over_real_pipes_and_the_end_of_input_stop() {
         "the Transcript reached standard output outside a reply"
     );
     assert!(!errors.contains("token="), "{errors}");
+    // The trace holds every line in and every message out, after the time and the direction.
+    let traced = std::fs::read_to_string(&trace).unwrap();
+    assert!(
+        traced
+            .lines()
+            .any(|line| line.contains(" < ") && line.contains("server/discover")),
+        "{traced}"
+    );
+    assert!(
+        traced
+            .lines()
+            .any(|line| line.contains(" > ") && line.contains("supportedVersions")),
+        "{traced}"
+    );
+    assert_eq!(
+        traced.lines().filter(|line| line.contains(" > ")).count(),
+        lines.len(),
+        "every message out is traced"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&trace).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "the trace is its user's alone");
+    }
 }
 
 /// The responses of a parse error carry `"id":null`; `response(0)` would never match it.

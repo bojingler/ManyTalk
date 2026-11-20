@@ -119,6 +119,8 @@ pub struct McpArgs {
     pub web_port: Option<u16>,
     /// `--token-file FILE`: where the browser tools' URL with its token goes (with `--web-port`).
     pub token_file: Option<PathBuf>,
+    /// `--trace-file FILE`: every line in and out copied to the file ([`crate::channel::Trace`]).
+    pub trace_file: Option<PathBuf>,
     /// The runtime flags.
     pub runtime: RuntimeOptions,
 }
@@ -298,7 +300,19 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
     if cfg!(unix) && !mt_platform::on_termination(&TERMINATION) {
         errln!("manytalk mcp: cannot catch SIGINT and SIGTERM; they end the process at once");
     }
-    let channel = Channel::over(std::io::stdin(), std::io::stdout(), Some(&TERMINATION));
+    let trace = match &args.trace_file {
+        Some(path) => Some(crate::channel::Trace::into(create_private_file(
+            path,
+            "--trace-file",
+        )?)),
+        None => None,
+    };
+    let channel = Channel::over(
+        std::io::stdin(),
+        std::io::stdout(),
+        Some(&TERMINATION),
+        trace,
+    );
     let progress = HostProgress::default();
     let config = Body {
         project,
@@ -534,10 +548,11 @@ fn setup_source(
     ))
 }
 
-/// Writes the browser tools' URL to `path` (D.3): created afresh, readable by its user alone.
-fn write_token_file(path: &Path, url: &str) -> Result<(), String> {
-    let failed =
-        |error: std::io::Error| format!("cannot write --token-file {}: {error}", path.display());
+/// A file created afresh at `path` for `flag`, readable by its user alone (mode 0600 on POSIX; on
+/// Windows the directory's ACL, which WS-MC4 verifies): an old file there is removed first, a
+/// missing parent directory created.
+fn create_private_file(path: &Path, flag: &str) -> Result<File, String> {
+    let failed = |error: std::io::Error| format!("cannot write {flag} {}: {error}", path.display());
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -555,10 +570,15 @@ fn write_token_file(path: &Path, url: &str) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(path).map_err(failed)?;
+    options.open(path).map_err(failed)
+}
+
+/// Writes the browser tools' URL to `path` (D.3): created afresh, readable by its user alone.
+fn write_token_file(path: &Path, url: &str) -> Result<(), String> {
+    let mut file = create_private_file(path, "--token-file")?;
     writeln!(file, "{url}")
         .and_then(|()| file.sync_all())
-        .map_err(failed)
+        .map_err(|error| format!("cannot write --token-file {}: {error}", path.display()))
 }
 
 /// The slots of the setup doit's answer: `{ carrier. url or nil. listener or nil }`.
