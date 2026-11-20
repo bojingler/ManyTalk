@@ -179,8 +179,8 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | Option | Value | Default | Environment | Commands | Meant for | What it does | Reference |
 |---|---|---|---|---|---|---|---|
 | `--reference` | — | the default | — | all four | test | The deterministic reference executor: one worker, every scheduling decision drawn from the seed | [ADR-011 A.1](adr/ADR-011-m2-runtime-interfaces.md) |
-| `--parallel` | — | off | — | all four | use | The parallel executor: cores − 1 worker threads over the shared heap, the real clock | ADR-011 A.2 |
-| `--workers N` | 1 to 4 096 | cores − 1 with `--parallel` | — | all four | use | The parallel executor with N worker threads, the calling thread one of them (1: the parallel scheduler on one thread) | ADR-011 A.2 |
+| `--parallel` | — | off | — | all four | use | The parallel executor: the processors less one worker threads (`available_parallelism` − 1) over the shared heap, the real clock; on Windows one processor group's processors less one (63 on two groups of 64), placed by Windows (the administrator's decision D123) | ADR-011 A.2; [ADR-024](adr/ADR-024-windows-version.md) (the workers' groups), item 5 |
+| `--workers N` | 1 to 4 096 | the processors − 1 with `--parallel` | — | all four | use | The parallel executor with N worker threads, the calling thread one of them (1: the parallel scheduler on one thread); on Windows the system places them at any count (D123) | ADR-011 A.2; ADR-024 (the workers' groups) |
 | `--seed N` | integer | 1 | — | all four | test | The seed of every scheduling decision under the reference executor; under the parallel one a label of the repetition | ADR-011 A.1 |
 | `--seeds A..B` | A ≤ B | — | — | `test` | test | Each selected test once per seed, the worst outcome counted | ADR-011 A.1, ADR-022 J row 8 |
 | `--timeout S` | seconds > 0 | none under the reference executor, 10 s under the parallel one | — | `test` | test | The wall-clock limit of one test | ADR-011 A.1, A.2 |
@@ -213,12 +213,20 @@ replays from its seed. `--parallel`, or `--workers N`, runs the **parallel execu
 less one, over the shared heap; nothing is drawn from the seed, which labels a repetition.
 `--secondary-pool N` configures the secondary pool of `Task execute:on: #secondary` (§6.6): N
 worker threads of its own beside the default pool's under the parallel executor, while the
-reference executor's one worker serves both. Under `test` (and `build`'s boot phase) the
-reference executor sleeps on a virtual clock, so that a sleep ends as soon as nothing else can
-run and replays with the seed; `run`, `serve` and `verify --fixpoint` sleep on the monotonic
-clock, so `SystemClock sleepMillis:` lasts its duration under either executor (ADR-011 notes
-"WS-K3"). The debugging guide, [development.md](development.md#debugging-and-fault-injection),
-says more on reference mode, parallel mode and the capacities.
+reference executor's one worker serves both. **On Windows** `available_parallelism` answers one
+processor group's processors, so the default is that group's less one (63 on the administrator's
+machine of two groups of 64), which Windows itself placed over both groups, one to a core, in the
+readings of 2026-11-20 (ADR-024's section, item 9). By the administrator's decision D123 the
+default stays and Windows places the workers at every count, `--workers 65` and above included;
+only the measuring build `worker-groups` gives each worker but the first its whole group
+(`SetThreadGroupAffinity`), by the rule `MANYTALK_WORKER_GROUPS` names
+([ADR-024](adr/ADR-024-windows-version.md)'s section "Windows' processor groups for the workers").
+Under `test` (and `build`'s boot phase) the reference executor sleeps on a virtual clock, so that a
+sleep ends as soon as nothing else can run and replays with the seed; `run`, `serve` and
+`verify --fixpoint` sleep on the monotonic clock, so `SystemClock sleepMillis:` lasts its duration
+under either executor (ADR-011 notes "WS-K3"). The debugging guide,
+[development.md](development.md#debugging-and-fault-injection), says more on reference mode,
+parallel mode and the capacities.
 
 ### Level 0
 
@@ -709,6 +717,7 @@ any other value names a file the lines are appended to, unset nothing.
 | `MT_PLACEMENT` | `placement` | `shift=00,offset=none,pad=0000`: moves the image's base, the semispaces and the executors' stacks (ADR-025 H.4, H.5); malformed options fail the run |
 | `MT_CACHE_SIMS=on` | `placement` | Feeds every method-cache lookup to simulations of ADR-026 B.5's candidate caches |
 | `MANYTALK_COMPACT_REGION_WORDS` | `compact-regions` | Read when the binary is **compiled**: the compaction's region size, a power of two from 512 to 8 192 words, 2 048 when unset |
+| `MANYTALK_WORKER_GROUPS` | `worker-groups`, Windows | The rule the parallel executor's workers are given their processor groups by: `processors` (past one group's processors: 127 spread), `cores` (past one group's cores: 63 spread) or `none` (Windows' own at any count, as unset and in a shipped build, D123); a line `worker-groups: …` on standard error reports the assignment; another value is reported and ignored |
 
 A malformed count-up knob stops the start too. The count-up knobs are read for every plan the
 count-up makes.
@@ -744,6 +753,7 @@ and what it measures). The default build compiles none of them.
 | `placement` | measuring | `MT_PLACEMENT`, `MANYTALK_PLACEMENT_REPORT`, `MT_CACHE_SIMS` | ADR-025 H.4, H.5; ADR-026 B.5 |
 | `timer-period` | measuring, Windows | Nothing to give: a 1 ms system timer for the process's life; changes nothing elsewhere | ADR-025 V3 |
 | `zeroed-semispaces` | measuring, Windows | Nothing to give: the zeroed semispaces always (the option `--zeroed-semispaces` asks for them per run); changes nothing elsewhere | ADR-025 V4 |
+| `worker-groups` | measuring, Windows | `MANYTALK_WORKER_GROUPS`: the workers' processor groups by a rule of the reading's, the only build that sets them (D123); changes nothing elsewhere | ADR-024 (the workers' groups) |
 | `copier-oracle` | test | `--gc-threads 0` and `MANYTALK_GC_THREADS=0`: every collection, the save and the load copied by the serial copy, the collector's oracle | ADR-032 A.2, G.4 |
 | `heap-verify` | test | `MANYTALK_SLIDE_ORACLE=1`; the heap verifier after every collection, a fault a panic naming it | ADR-034 E.4, ADR-033 D.4 |
 | `barrier-verify` | test | Nothing to give: each collection checks that no oop slot changed without the store site; one line on standard error as the command returns | ADR-033 B.8 |

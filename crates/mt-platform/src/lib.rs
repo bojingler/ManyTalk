@@ -18,6 +18,13 @@
 //!   —, the order around the processor of the thread that makes the pool, which leads the
 //!   count-up's copies ([`current_processor`]: Linux's `/proc/thread-self/stat`, read as a file;
 //!   Windows' `GetCurrentProcessorNumberEx`, since the owner's decision D98 of 2026-11-13).
+//! - [`WorkerPlacement`]: the parallel executor's workers given Windows' processor groups when
+//!   they outnumber what one group holds ([`assign_groups`], [`GroupSpread`]; ADR-024's section
+//!   "Windows' processor groups for the workers", slice WS-N5) — a worker's whole group through
+//!   `SetThreadGroupAffinity`, the copy threads' function; nothing on macOS and Linux, which have
+//!   no processor groups —, and [`active_processors`], every group's processors
+//!   (`GetActiveProcessorCount` on Windows), the count the default worker count's option (b)
+//!   takes.
 //! - [`give_back`] and [`take_back`]: pages of the heap's idle semispace given back to the system
 //!   and taken back before their reuse (ADR-032 E.3) — `madvise` on macOS and Linux, nothing
 //!   elsewhere; on Windows the reservation's `decommit_from` (`VirtualFree` with
@@ -85,6 +92,7 @@
 // foreign calls alone; every block carries its `// SAFETY:` comment.
 #![allow(unsafe_code)]
 
+mod groups;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -94,6 +102,7 @@ mod pages;
 mod placement;
 mod topology;
 
+pub use groups::{GroupSpread, ProcessorGroup, WorkerPlacement, active_processors, assign_groups};
 pub use memory::{Memory, memory, physical_memory};
 pub use pages::{Atomics, GRANULE, advise_huge_pages, give_back, take_back};
 pub use placement::ThreadPlacement;

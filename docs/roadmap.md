@@ -40,7 +40,7 @@ section 5; D82, D99).
 | 6 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | not started; after the JIT's first release | whether it pays, which depends on the floor |
 | 7 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81); after the JIT's first release | a larger corpus, the calibration fixed first |
 | 8 | M10 Extensions (stage 9) | none yet | not started; after the JIT's first release | its design round |
-| any time | Windows' processor groups | ADR-028 M row 3b | not started | the administrator's Windows machine |
+| any time | Windows' processor groups | ADR-028 M row 3b; [ADR-024](adr/ADR-024-windows-version.md)'s section "Windows' processor groups for the workers" | done 2026-11-20 (slice WS-N5; the administrator's decision D123): the default 63 and Windows' own placement at every count; the spread in the measuring build `worker-groups` alone | — |
 
 ### Stream R's remainder (items 1 to 3)
 

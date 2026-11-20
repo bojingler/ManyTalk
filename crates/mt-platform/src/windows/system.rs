@@ -6,7 +6,9 @@
 //! for a copy thread's placement in either group (D.3); since the owner's decision D98
 //! (2026-11-13: "Ok for GetCurrentProcessorNumberEx on Windows.") `GetCurrentProcessorNumberEx`
 //! for the processor of the thread that leads the copies, around which the copy threads' order is
-//! made (D.3's amendment; slice WS-R1P.6).
+//! made (D.3's amendment; slice WS-R1P.6). Since slice WS-N5 `SetThreadGroupAffinity` also gives a
+//! parallel executor's worker its whole processor group (ADR-024's section "Windows' processor
+//! groups for the workers"): the same function, a second wrapper.
 
 use std::ffi::c_void;
 use std::os::windows::io::AsRawHandle;
@@ -222,12 +224,32 @@ pub(crate) fn active_processor_count() -> Option<usize> {
 /// whether Windows took it. A thread may be placed in either group, so that the copy threads reach
 /// the group the default workers leave nearly idle.
 pub(crate) fn pin_thread<T>(thread: &std::thread::JoinHandle<T>, processor: Processor) -> bool {
-    if processor.number >= usize::BITS {
+    if processor.number >= u64::BITS {
+        return false;
+    }
+    set_group_affinity(thread, processor.group, 1u64 << processor.number)
+}
+
+/// Restricts `thread` to the processors of `mask` in processor group `group`
+/// (`SetThreadGroupAffinity`), which also makes `group` the thread's primary group (Microsoft's
+/// remarks for Windows 11): whether Windows took it. A worker of the parallel executor is given its
+/// whole group this way (ADR-024's section "Windows' processor groups for the workers"), a copy
+/// thread one processor ([`pin_thread`]). An empty mask, or one wider than the system's
+/// `KAFFINITY`, is refused without a call.
+pub(crate) fn set_group_affinity<T>(
+    thread: &std::thread::JoinHandle<T>,
+    group: u16,
+    mask: u64,
+) -> bool {
+    let Ok(mask) = usize::try_from(mask) else {
+        return false;
+    };
+    if mask == 0 {
         return false;
     }
     let affinity = GroupAffinity {
-        mask: 1usize << processor.number,
-        group: processor.group,
+        mask,
+        group,
         reserved: [0; 3],
     };
     // SAFETY: the handle is the thread's own, which `thread` keeps open while it is borrowed for
@@ -292,6 +314,43 @@ mod tests {
         assert!(pin_thread(&thread, first));
         go.send(()).unwrap();
         thread.join().unwrap();
+    }
+
+    /// Slice WS-N5: a thread given a whole group (`set_group_affinity`, the group's mask as
+    /// `Topology::groups` reads it), woken after the call and made to wait once more, runs in that
+    /// group — in every group the machine has; an empty mask is refused without a call.
+    #[test]
+    fn a_thread_given_a_group_runs_in_it() {
+        let topology = crate::topology::windows_topology(
+            &processor_information().expect("GetLogicalProcessorInformationEx"),
+        )
+        .expect("cores");
+        let groups = topology.groups();
+        assert_eq!(
+            groups.iter().map(|g| g.processors).sum::<usize>(),
+            topology.processors()
+        );
+        for group in &groups {
+            assert_eq!(group.mask.count_ones() as usize, group.processors);
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let thread = std::thread::spawn(move || {
+                wait.recv().ok();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                current_processor_number()
+            });
+            assert!(
+                set_group_affinity(&thread, group.group, group.mask),
+                "{group:?}"
+            );
+            go.send(()).unwrap();
+            let processor = thread.join().unwrap();
+            assert_eq!(processor.group, group.group);
+            assert!(group.mask >> processor.number & 1 == 1, "{processor:?}");
+        }
+        let thread = std::thread::spawn(|| ());
+        assert!(!set_group_affinity(&thread, 0, 0));
+        thread.join().unwrap();
+        println!("{} group(s) given to a thread", groups.len());
     }
 
     /// D98: `GetCurrentProcessorNumberEx`'s number is the topology's. A thread pinned to each of

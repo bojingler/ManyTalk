@@ -404,7 +404,12 @@ On Linux one thread a core copies *less* than eight threads (106.3 against 152.4
   fixed.
 
 **D.3 Placement, per platform.** Only copy threads are placed; the workers are not pinned (their
-placement is scheduler work, ADR-028 M row 3b).
+placement is scheduler work, ADR-028 M row 3b). *Amendment 2026-11-20 (slice WS-N5, ADR-024's
+section "Windows' processor groups for the workers"; the administrator's decision D123):* shipped
+builds leave the workers' placement to Windows at every count; only the measuring build
+`worker-groups` places them by group (each given a whole group, never a processor, Windows placing
+it within the group), by the rule `MANYTALK_WORKER_GROUPS` names. The copy threads' placement here
+is unchanged.
 
 - *macOS.* No hard affinity for a user process. Copy threads run at the QoS class
   `QOS_CLASS_USER_INTERACTIVE` (D.8), which the system schedules on performance cores first; the
@@ -446,6 +451,26 @@ collections copy serially (Windows' reservation arm until WS-R1P.2, `PARALLEL_CO
 default placement is `none`: its one copy thread does the work between rounds alone. And no
 processor appears twice in an order, whatever `/sys`'s lists say. *(Ended 2026-11-13 with the serial
 arm: since WS-R1P.2 the arm counts up and places as every platform does; `PARALLEL_COPY` is gone.)*
+*As built (slice WS-N5, 2026-11-19; ADR-024's section "Windows' processor groups for the workers",
+item 4; a statement, no code changed):* **at the default workers no copy thread is woken.** A
+collection offers k − 1 seats and wakes only the copy threads the stopped workers leave
+(`SharedHeap::copy_threads_wanted`: k − 1 less the stopped workers), and the count-up's cap, min(the
+cores, the processors `available_parallelism` answers) less one (D.4's amendment), is at most the
+default workers, so its k − 1 seats never outnumber the default's stopped workers: at most 62 seats
+against 62 stopped workers on the administrator's Windows machine, 62 against 126 on the
+administrator's Linux machine, 14 against 14 on the release machine. So under the parallel executor
+at its default the stopped workers copy alone, where the workers run: on Windows packed into one
+processor group in N2.1's reading (ADR-024's notes of N2.1), four of the eight L3 slices — over
+both groups, one to a core, in the readings of 2026-11-20 (ADR-024's section on the workers' groups,
+item 9). **The premise above, a copy
+thread in "the processor group the default 63 workers leave nearly idle", does not hold as built**:
+the copy threads copy under the reference executor and in runs with fewer workers than the knee,
+where at most a few workers run, and under `compact`, the count-up's default, a knee of 8 or 16 (46
+of WS-P9.2's 48 counting starts) places every one of them in the leader's group, the other group
+reached only by `spread` or a knee above 31. Spreading the workers over the groups (ADR-028 M row
+3b; ADR-024's section) would carry the parallel executor's copies to both groups; by D123 only the
+measuring build `worker-groups` does, and Windows' own placement put the default 63 over both groups
+in the readings of 2026-11-20.
 
 **D.4 The tune-in prelude: a count-up of cores at every start** (the administrator, 2026-11-11
 23:47: "Tune-in should be a simple count-up of cores, eventually pinned to chiplets. This should not

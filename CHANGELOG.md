@@ -108,6 +108,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   under `--gc-compact auto` with a ceiling (the default) a collection whose copy the system
   refuses to commit compacts instead of ending the process out of memory (ADR-034 A.9, B.2, C.4,
   C.5; slice WS-RC3). Under `--zeroed-semispaces` they are allocations committed whole.
+- On Windows the parallel executor's workers stay where Windows places them at every count, and
+  the default stays one processor group's processors less one (63 on two groups of 64): the
+  administrator's decision D123, after the readings of ADR-024's section "Windows' processor groups
+  for the workers" (ADR-028 M row 3b; slice WS-N5), in which Windows placed the default 63 over
+  both groups itself and no spread was faster. The measuring build `worker-groups` gives each worker
+  but the first its whole group by the rule `MANYTALK_WORKER_GROUPS` names, for later readings.
 
 ### Fixed
 
