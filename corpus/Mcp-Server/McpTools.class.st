@@ -1,0 +1,255 @@
+"The MCP endpoint's tool table, toolset 1 (ADR-035 E.1, E.2, E.10; slice WS-MC1a): one row per tool, each a ToolSession operation or two renamed to the tool's schema, or the endpoint's own. A new operation of the browser becomes a tool by one row here and one method of McpEndpoint, so the browser and an agent never disagree on what an operation does.
+
+A row (rows) is { name. title. kind. hints. profile. handler. description. properties. required }: the tool's name (snake_case, MCP's character set), its title; kind #endpoint (answered by McpEndpoint itself: the workspaces, the transcript, image_info), #session (answered by the endpoint's own ToolSession, which evaluates nothing: browsing, the code changes, the diagnostics) or #workspace (answered by the durable session of the workspace its handle names: evaluate, inspect, release); hints, the annotations stated true among #readOnly, #destructive and #idempotent — every tool states all four, openWorldHint false: the image reaches nothing beyond the host's grants (D.6); profile #read when the read-only profile lists the tool (D.5: browsing, the transcript, image_info, the diagnostics), #all otherwise; handler, the McpEndpoint selector that answers a call; the description the model reads; the properties, each { name. type. description } with type #string, #integer, #boolean, #integers, #strings, #methods or an Array of the strings an enum allows; and the names required. Tools are listed in this order, which never depends on anything but the release (E.10: deterministic). toolset is 1: a tool or an optional argument added keeps it; a tool removed or renamed, an argument made required or a result's shape changed increments it, with a CHANGELOG line.
+
+WS-MC2 adds run_tests (test.run) to toolset 1, WS-RJ1 checkpoint, replay_entry, replay_unit and rewind_image."
+Class {
+	#name : #McpTools,
+	#superclass : #ValueObject,
+	#kind : #abstract,
+	#category : 'Mcp-Server'
+}
+
+{ #category : #constants }
+McpTools class >> toolset [
+	"The tool set's own version (ADR-035 E.10)."
+	^ 1
+]
+
+{ #category : #constants }
+McpTools class >> diagnosticViews [
+	"The views the diagnostics tool reads (ADR-035 E.2), each a ToolSession operation: section 31's observations, labelled so."
+	^ #('processes' 'workers' 'actors' 'waitChains' 'attempts' 'levelZero' 'grants' 'collections' 'system' 'regions' 'sessionActors' 'evaluations')
+]
+
+{ #category : #constants }
+McpTools class >> operationOfView: aView [
+	"The ToolSession operation of a diagnostics view, or nil."
+	| index |
+	index := self diagnosticViews indexOf: aView.
+	index = 0 ifTrue: [ ^ nil ].
+	^ #('diag.processes' 'diag.workers' 'diag.actors' 'diag.waitChains' 'diag.attempts' 'diag.levelZero' 'diag.grants' 'diag.collections' 'diag.system' 'lifecycle.regions' 'lifecycle.actors' 'server.evaluations') at: index
+]
+
+{ #category : #table }
+McpTools class >> rows [
+	"Every tool of toolset 1, in the order tools/list answers them."
+	| workspace optionalWorkspace side |
+	workspace := #('workspace' #string 'The workspace handle open_workspace answered.').
+	optionalWorkspace := #('workspace' #string 'Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.').
+	side := { 'side'. #('instance' 'class'). 'instance for the class''s own methods, class for its class side.' }.
+	^ {
+		{ 'image_info'. 'Image information'. #endpoint. #(#readOnly #idempotent). #read. #imageInfo:.
+			'What this image is: the ManyTalk release, the executor, the project and its application packages, the write grant, the changes made by evaluation that no file holds, the open workspaces, the toolset and the protocol revision. Call it first.'.
+			#(). #() }.
+		{ 'open_workspace'. 'Open a workspace'. #endpoint. #(). #all. #openWorkspace:.
+			'Open a workspace: a session of its own that evaluates and holds the objects its evaluations answered. Answers the handle that evaluate, inspect and release take. At most 8 are open; one idle for an hour is closed. Close it when done.'.
+			#(#('name' #string 'Optional: a name shown in the Processes view and image_info.')). #() }.
+		{ 'close_workspace'. 'Close a workspace'. #endpoint. #(#destructive #idempotent). #all. #closeWorkspace:.
+			'Close a workspace: its running evaluation is cancelled and its inspected objects released; its handle answers closed afterwards.'.
+			{ workspace }. #('workspace') }.
+		{ 'evaluate'. 'Evaluate Smalltalk'. #workspace. #(#destructive). #all. #evaluate:.
+			'Evaluate a Smalltalk expression in a workspace and answer its print string (cut at 10 000 characters), its class and a handle for a value with state, with the compiler''s warnings and the transcript written meanwhile; a failure answers its text and logical stack. With arguments the source is a block, [:shape | shape area], valued with the objects of those handles. Never change code here: use the code tools, whose changes are written to the files.'.
+			{ workspace. #('source' #string 'The Smalltalk expression, or with arguments a block taking them.'). #('arguments' #integers 'Optional: handles of this workspace''s objects, the block''s arguments.'). #('timeoutSeconds' #integer 'Optional: the limit, 60 seconds by default; the evaluation is cancelled when it passes.') }.
+			#('workspace' 'source') }.
+		{ 'inspect'. 'Inspect an object'. #workspace. #(#readOnly #idempotent). #all. #inspect:.
+			'Inspect an object a workspace holds: its class, kind, hashes and descriptor, its fields with handles, a page of its indexed elements and its owner (a diagnostic).'.
+			{ workspace. #('handle' #integer 'The object''s handle, from evaluate or an earlier inspect.'). #('from' #integer 'Optional: the first indexed element, 1 by default.'). #('limit' #integer 'Optional: how many elements, 64 by default, at most 256.') }.
+			#('workspace' 'handle') }.
+		{ 'release'. 'Release handles'. #workspace. #(#idempotent). #all. #release:.
+			'Release objects a workspace holds; their handles answer notFound afterwards. A workspace keeps 64 objects at most, the oldest released first.'.
+			{ workspace. #('handles' #integers 'The handles to release.') }.
+			#('workspace' 'handles') }.
+		{ 'transcript'. 'Read the transcript'. #endpoint. #(#readOnly #idempotent). #read. #transcript:.
+			'A page of the image''s Transcript output after a cursor, from any process: at most 10 000 characters, the next cursor and whether more follows.'.
+			#(#('since' #integer 'Optional: the cursor a previous call answered; 0 or absent for all that is kept.')). #() }.
+		{ 'list_packages'. 'List packages'. #session. #(#readOnly #idempotent). #read. #listPackages:.
+			'The packages of the image with their class counts, each the application''s or the kernel''s.'.
+			{ optionalWorkspace }. #() }.
+		{ 'list_classes'. 'List classes'. #session. #(#readOnly #idempotent). #read. #listClasses:.
+			'The classes of a package with their superclass, the superclass''s package, kind, version and whether retired.'.
+			{ #('package' #string 'The package name.'). optionalWorkspace }. #('package') }.
+		{ 'find_class'. 'Find a class'. #session. #(#readOnly #idempotent). #read. #findClass:.
+			'Classes whose name matches a pattern: exactly, as a prefix, by its capitals (OC finds OrderedCollection) or as a substring, with their packages.'.
+			{ #('pattern' #string 'The pattern.'). #('limit' #integer 'Optional: at most this many, 50 by default.'). optionalWorkspace }. #('pattern') }.
+		{ 'describe_class'. 'Describe a class'. #session. #(#readOnly #idempotent). #read. #describeClass:.
+			'A class''s Tonel header, comment, kind, descriptor or schema, and its protocols with their selectors on both sides.'.
+			{ #('class' #string 'The class name.'). #('identityHash' #integer 'Optional: a retired version''s identity hash, as list_classes answers it.'). optionalWorkspace }. #('class') }.
+		{ 'method_source'. 'Read a method'. #session. #(#readOnly #idempotent). #read. #methodSource:.
+			'A method''s source, category, primitive and pragmas, and the epoch that save_method takes back.'.
+			{ #('class' #string 'The class name.'). side. #('selector' #string 'The selector.'). optionalWorkspace }. #('class' 'side' 'selector') }.
+		{ 'implementors'. 'Implementors'. #session. #(#readOnly #idempotent). #read. #implementors:.
+			'The classes that define a selector, a page at a time.'.
+			{ #('selector' #string 'The selector.'). #('from' #integer 'Optional: the first, 1 by default.'). #('limit' #integer 'Optional: how many, 100 by default.'). optionalWorkspace }. #('selector') }.
+		{ 'senders'. 'Senders'. #session. #(#readOnly #idempotent). #read. #senders:.
+			'The methods that send a selector (by their literals: special and inlined selectors are named so), a page at a time.'.
+			{ #('selector' #string 'The selector.'). #('from' #integer 'Optional: the first, 1 by default.'). #('limit' #integer 'Optional: how many, 100 by default.'). optionalWorkspace }. #('selector') }.
+		{ 'class_references'. 'Class references'. #session. #(#readOnly #idempotent). #read. #classReferences:.
+			'The methods that refer to a class, a page at a time.'.
+			{ #('class' #string 'The class name.'). #('from' #integer 'Optional: the first, 1 by default.'). #('limit' #integer 'Optional: how many, 100 by default.'). optionalWorkspace }. #('class') }.
+		{ 'export_tonel'. 'Export Tonel'. #session. #(#readOnly #idempotent). #read. #exportTonel:.
+			'The Tonel text of a class or of a package, as its files hold it.'.
+			{ #('class' #string 'A class name (or package).'). #('package' #string 'A package name (or class).'). optionalWorkspace }. #() }.
+		{ 'classify_class'. 'Classify a class header'. #session. #(#readOnly #idempotent). #read. #classifyClass:.
+			'The dry run of a class header edit: whether it changes nothing, is ordinary, changes the descriptor (a new version) or is refused, with the deciding properties. Changes nothing.'.
+			{ #('definition' #string 'The Tonel class header.'). #('package' #string 'Optional: the package the class would be in.'). #('class' #string 'Optional: the class the header edits.'). optionalWorkspace }. #('definition') }.
+		{ 'save_method'. 'Save a method'. #session. #(#destructive #idempotent). #all. #saveMethod:.
+			'Compile and install a method and write it to the project''s files. A method that exists needs the epoch method_source answered: a method changed since is refused as stale, never overwritten unseen. Under a project a kernel method is never saved over; add a selector of your own under an extension category of an application package (*Package).'.
+			{ #('class' #string 'The class name.'). side. #('source' #string 'The method''s source.'). #('category' #string 'Optional: the protocol.'). #('epoch' #integer 'The epoch method_source answered, for a method that exists.'). optionalWorkspace }. #('class' 'side' 'source') }.
+		{ 'remove_method'. 'Remove a method'. #session. #(#destructive #idempotent). #all. #removeMethod:.
+			'Remove a method and rewrite its files.'.
+			{ #('class' #string 'The class name.'). side. #('selector' #string 'The selector.'). optionalWorkspace }. #('class' 'side' 'selector') }.
+		{ 'remove_protocol'. 'Remove a protocol'. #session. #(#destructive #idempotent). #all. #removeProtocol:.
+			'Remove every method of a protocol and rewrite the files.'.
+			{ #('class' #string 'The class name.'). side. #('protocol' #string 'The protocol.'). #('selectors' #strings 'Optional: the methods expected in it; another set is refused as stale.'). optionalWorkspace }. #('class' 'side' 'protocol') }.
+		{ 'define_class'. 'Define a class'. #session. #(#destructive). #all. #defineClass:.
+			'Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written.'.
+			{ #('package' #string 'The package.'). #('definition' #string 'The Tonel class header.'). #('comment' #string 'Optional: the class comment.'). #('newVersion' #boolean 'Optional: true for a new version of an existing class.'). #('methods' #methods 'Optional: the methods, each { side, source, category }.'). optionalWorkspace }. #('package' 'definition') }.
+		{ 'remove_class'. 'Remove a class'. #session. #(#destructive #idempotent). #all. #removeClass:.
+			'Remove a class; the reply names its file to delete by hand.'.
+			{ #('class' #string 'The class name.'). optionalWorkspace }. #('class') }.
+		{ 'define_package'. 'Define a package'. #session. #(#destructive). #all. #definePackage:.
+			'Define a package and write its package.st.'.
+			{ #('name' #string 'The package name.'). #('requires' #strings 'Optional: the packages it requires.'). #('comment' #string 'Optional: the package comment.'). optionalWorkspace }. #('name') }.
+		{ 'remove_package'. 'Remove a package'. #session. #(#destructive). #all. #removePackage:.
+			'Remove a package without classes; the reply names its directory to delete by hand.'.
+			{ #('name' #string 'The package name.'). optionalWorkspace }. #('name') }.
+		{ 'diagnostics'. 'Diagnostics'. #session. #(#readOnly #idempotent). #read. #diagnostics:.
+			'One diagnostic view: implementation observations (section 31) that decide nothing: processes, workers, actors, waitChains, attempts, levelZero, grants, collections, system, regions, sessionActors, evaluations.'.
+			{ { 'view'. self diagnosticViews. 'The view.' }. #('limit' #integer 'Optional: at most this many records, for actors, waitChains, grants and attempts.'). optionalWorkspace }. #('view') }.
+		{ 'cancel_evaluation'. 'Cancel an evaluation'. #session. #(#idempotent). #all. #cancelEvaluation:.
+			'Cancel the evaluation that runs in a process, as the evaluations view lists it: a workspace''s or a browser tab''s. The session goes on.'.
+			#(#('pid' #integer 'The pid of the process running the evaluation.')). #('pid') }.
+		{ 'collect_garbage'. 'Collect garbage'. #session. #(#idempotent). #all. #collectGarbage:.
+			'Run one collection and answer its pause and the heap before and after.'.
+			#(#('compacting' #boolean 'Optional: true for a compacting collection.')). #() }
+	}
+]
+
+{ #category : #table }
+McpTools class >> rowNamed: aName [
+	"The row of the tool aName, or nil."
+	^ self rows detect: [ :each | (each at: 1) = aName ] ifNone: [ nil ]
+]
+
+{ #category : #table }
+McpTools class >> rowsFor: aProfile [
+	"The rows the profile lists: every row under #all, the reading ones under #read (ADR-035 D.5)."
+	aProfile == #read ifFalse: [ ^ self rows ].
+	^ self rows select: [ :each | (each at: 5) == #read ]
+]
+
+{ #category : #rendering }
+McpTools class >> definitionOf: aRow [
+	"The tool definition tools/list answers for aRow: name, title, description, inputSchema (JSON Schema 2020-12, no further properties), annotations with every hint stated, and for export_tonel the _meta key Claude Code reads to keep a package's text inline (E.6)."
+	| hints definition |
+	hints := aRow at: 4.
+	definition := Dictionary new
+		at: 'name' put: (aRow at: 1);
+		at: 'title' put: (aRow at: 2);
+		at: 'description' put: (aRow at: 7);
+		at: 'inputSchema' put: (self schemaOf: (aRow at: 8) required: (aRow at: 9));
+		at: 'annotations' put: (Dictionary new
+			at: 'title' put: (aRow at: 2);
+			at: 'readOnlyHint' put: (hints includes: #readOnly);
+			at: 'destructiveHint' put: (hints includes: #destructive);
+			at: 'idempotentHint' put: (hints includes: #idempotent);
+			at: 'openWorldHint' put: false;
+			yourself);
+		yourself.
+	(aRow at: 1) = 'export_tonel' ifTrue: [
+		definition at: '_meta' put: (Dictionary new at: 'anthropic/maxResultSizeChars' put: 200000; yourself) ].
+	^ definition
+]
+
+{ #category : #rendering }
+McpTools class >> schemaOf: someProperties required: someNames [
+	"An object schema of someProperties ({ name. type. description }), someNames required, no other property."
+	| properties schema |
+	properties := Dictionary new.
+	someProperties do: [ :each | properties at: (each at: 1) put: (self schemaOfType: (each at: 2) description: (each at: 3)) ].
+	schema := Dictionary new
+		at: 'type' put: 'object';
+		at: 'properties' put: properties;
+		at: 'additionalProperties' put: false;
+		yourself.
+	someNames isEmpty ifFalse: [ schema at: 'required' put: someNames asArray ].
+	^ schema
+]
+
+{ #category : #rendering }
+McpTools class >> schemaOfType: aType description: aString [
+	"The schema of one property."
+	| schema |
+	schema := Dictionary new.
+	(aType isKindOf: Array)
+		ifTrue: [ schema at: 'type' put: 'string'; at: 'enum' put: aType ]
+		ifFalse: [
+			aType == #string ifTrue: [ schema at: 'type' put: 'string' ].
+			aType == #integer ifTrue: [ schema at: 'type' put: 'integer' ].
+			aType == #boolean ifTrue: [ schema at: 'type' put: 'boolean' ].
+			aType == #integers ifTrue: [ schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new at: 'type' put: 'integer'; yourself) ].
+			aType == #strings ifTrue: [ schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new at: 'type' put: 'string'; yourself) ].
+			aType == #methods ifTrue: [
+				schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new
+					at: 'type' put: 'object';
+					at: 'properties' put: (Dictionary new
+						at: 'side' put: (Dictionary new at: 'type' put: 'string'; at: 'enum' put: #('instance' 'class'); yourself);
+						at: 'source' put: (Dictionary new at: 'type' put: 'string'; yourself);
+						at: 'category' put: (Dictionary new at: 'type' put: 'string'; yourself);
+						yourself);
+					at: 'required' put: #('source');
+					yourself) ] ].
+	schema at: 'description' put: aString.
+	^ schema
+]
+
+{ #category : #checking }
+McpTools class >> problemOf: someArguments for: aRow [
+	"Why someArguments, a call's arguments object, do not fit aRow's schema — a required property missing, an unknown one, a value of another type —, or nil: the tool execution error the model corrects itself from (MCP's input validation errors are tool results, isError true)."
+	| properties |
+	properties := aRow at: 8.
+	(aRow at: 9) do: [ :name |
+		(someArguments includesKey: name) ifFalse: [
+			name = 'workspace' ifTrue: [ ^ (aRow at: 1), ' runs in a workspace: open a workspace (open_workspace) and pass its handle as workspace' ].
+			^ (aRow at: 1), ' needs the argument ', name ] ].
+	someArguments keysAndValuesDo: [ :key :value | | property |
+		property := properties detect: [ :each | (each at: 1) = key ] ifNone: [ nil ].
+		property isNil ifTrue: [ ^ (aRow at: 1), ' takes no argument ', key printString ].
+		(value isNil or: [ self value: value fits: (property at: 2) ]) ifFalse: [
+			^ 'the argument ', key, ' of ', (aRow at: 1), ' must be ', (self wordOf: (property at: 2)) ] ].
+	^ nil
+]
+
+{ #category : #checking }
+McpTools class >> value: anObject fits: aType [
+	"Whether anObject, a parsed JSON value, has the property type aType."
+	(aType isKindOf: Array) ifTrue: [ ^ aType includes: anObject ].
+	aType == #string ifTrue: [ ^ anObject isKindOf: String ].
+	aType == #integer ifTrue: [ ^ anObject isInteger ].
+	aType == #boolean ifTrue: [ ^ anObject == true or: [ anObject == false ] ].
+	aType == #integers ifTrue: [ ^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each | each isInteger ] ] ].
+	aType == #strings ifTrue: [ ^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each | each isKindOf: String ] ] ].
+	aType == #methods ifTrue: [ ^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each | each isKindOf: Dictionary ] ] ].
+	^ false
+]
+
+{ #category : #checking }
+McpTools class >> wordOf: aType [
+	"The words a type's refusal uses."
+	(aType isKindOf: Array) ifTrue: [ ^ 'one of ', (aType inject: '' into: [ :text :each | text isEmpty ifTrue: [ each ] ifFalse: [ text, ', ', each ] ]) ].
+	aType == #integers ifTrue: [ ^ 'an array of integers' ].
+	aType == #strings ifTrue: [ ^ 'an array of strings' ].
+	aType == #methods ifTrue: [ ^ 'an array of { side, source, category } objects' ].
+	aType == #integer ifTrue: [ ^ 'an integer' ].
+	aType == #boolean ifTrue: [ ^ 'true or false' ].
+	^ 'a string'
+]
+
+{ #category : #checking }
+McpTools class >> isValidName: aString [
+	"Whether aString is a tool name as MCP has it: 1 to 128 of A-Z a-z 0-9 _ - . (the tests check every row)."
+	(aString isKindOf: String) ifFalse: [ ^ false ].
+	(aString size between: 1 and: 128) ifFalse: [ ^ false ].
+	^ aString allSatisfy: [ :each | each isLetter or: [ each isDigit or: [ '_-.' includes: each ] ] ]
+]

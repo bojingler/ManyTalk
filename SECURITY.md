@@ -119,6 +119,33 @@ The baseline protections, as implemented in milestones M1 to M9:
   application's build refuses a method the kernel defines, an extension that would override one a
   kernel superclass defines, and a class or `#globals` entry naming a global the kernel binds, so
   no override and no rebinding reaches the image from the files.
+- **The MCP endpoint in the image** (ADR-035 C, D.5, E, J.9; the administrator's decisions D119
+  and D122; slice WS-MC1a). The corpus package `Mcp-Server` holds the handler through which an MCP
+  client — Claude Code — works in the image; no command carries it yet (`manytalk mcp`, standard
+  input and output, is slice WS-MC1b's; `/mcp` over HTTP with a token of its own, WS-MC3's), and
+  whoever reaches it controls the image as a browser tab does: evaluation is remote code execution
+  by design. Its **read-only profile** (`--mcp-tools read` once a carrier offers it) lists and
+  answers browsing, the transcript, `image_info` and the diagnostics alone — no workspace, no
+  evaluation, no code change, no collection, no cancel —; over standard input it is a profile, not
+  a boundary (D.5). Its **workspaces** are durable tool sessions opened by handle (`w` and 16 hex
+  digits of operating-system entropy): a handle is a name, not a capability — every client of one
+  endpoint may name every workspace — and each workspace's evaluator holds its inspected objects
+  under its own authority, which another workspace cannot read (§28.2); at most eight are open and
+  one idle for an hour is closed. Results are data: a print string, a source or transcript text may
+  carry text an application took from outside, and the endpoint marks nothing as an instruction.
+  A method an evaluation installs, or a global it binds, reaches no file and is listed as not
+  written (F.3). Every change made through the tools and the package manager, every evaluation —
+  with its source and outcome — and every change record passes one seam, `ChangeJournal record:`,
+  which records nothing until slice WS-RJ1 builds the journal — whose file will keep the sources of
+  evaluations and their print strings, whatever an agent typed or an evaluation printed (J.8). What
+  an evaluation changes through a code-modification primitive announces nothing and is not itemized
+  — `SystemDictionary >> primAt:put:` and `primRemoveKey:`, `Behavior >>
+  primAddSelector:withMethod:` and `primRemoveSelector:`, `Behavior class >> primDefine:`,
+  `Class >> primBind` and `primUpdate:`, `ValueClass class >> primNamed:fields:…` —: the
+  evaluation is recorded, its effects through those primitives are not, and WS-RJ1 detects them
+  by the code-modification epoch. An evaluation can also uninstall the recorder or bind another
+  workspace's origin: the journal is a record for recovery, not a boundary against the endpoint's
+  client.
 - **An application's code never runs privileged** (ADR-035 B.7, D119 question 5 (a)). `manytalk
   build --project` boots the kernel alone — the privileged boot process initialises and seals the
   kernel's classes and sends no message to an application class, whose methods are not installed

@@ -1,0 +1,233 @@
+"One tools/call in flight at the MCP endpoint (ADR-035 C.2, E.4, J.5, J.9; slice WS-MC1a), from its request until its reply — the endpoint counts these as its calls in flight, and a moment with none is a quiet point. I keep what the reply needs: the request's id and scope (the legacy session or the exchange that scopes its id, nil for the stdio stream: a notifications/cancelled cancels its own client's call, never another's that used the same id), the exchange the transport routes the reply and progress to, the era and revision it speaks (#modern or #legacy), the tool's row and arguments, the workspace it names, its progress token, when it started, its deadline (evaluate's timeoutSeconds), the ids of the requests it sent to a workspace's session and their replies, the transcript's cursor when it started, and why it is being cancelled (#client — the client's cancel: no reply is sent — or #timeout — the reply is a tool error naming the limit)."
+Class {
+	#name : #McpCall,
+	#superclass : #IdentityObject,
+	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progressCount', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'sent', 'limitMillis' ],
+	#category : 'Mcp-Server'
+}
+
+{ #category : #'instance creation' }
+McpCall class >> id: anId scope: aScope exchange: anExchange era: anEra version: aVersion row: aRow arguments: someArguments progressToken: aTokenOrNil [
+	^ self basicNew setId: anId scope: aScope exchange: anExchange era: anEra version: aVersion row: aRow arguments: someArguments progressToken: aTokenOrNil
+]
+
+{ #category : #initialization }
+McpCall >> setId: anId scope: aScope exchange: anExchange era: anEra version: aVersion row: aRow arguments: someArguments progressToken: aTokenOrNil [
+	id := anId.
+	scope := aScope.
+	exchange := anExchange.
+	era := anEra.
+	version := aVersion.
+	row := aRow.
+	arguments := someArguments.
+	progressToken := aTokenOrNil.
+	started := SystemClock monotonicMillis.
+	lastProgress := started.
+	progressCount := 0.
+	requestIds := OrderedCollection new.
+	replies := Dictionary new.
+	cancelHanded := false
+]
+
+{ #category : #accessing }
+McpCall >> id [
+	^ id
+]
+
+{ #category : #accessing }
+McpCall >> scope [
+	^ scope
+]
+
+{ #category : #accessing }
+McpCall >> exchange [
+	^ exchange
+]
+
+{ #category : #accessing }
+McpCall >> era [
+	^ era
+]
+
+{ #category : #accessing }
+McpCall >> version [
+	^ version
+]
+
+{ #category : #accessing }
+McpCall >> row [
+	^ row
+]
+
+{ #category : #accessing }
+McpCall >> toolName [
+	^ row at: 1
+]
+
+{ #category : #accessing }
+McpCall >> arguments [
+	^ arguments
+]
+
+{ #category : #accessing }
+McpCall >> argument: aKey [
+	"The argument aKey, or nil."
+	^ arguments at: aKey ifAbsent: [ nil ]
+]
+
+{ #category : #accessing }
+McpCall >> workspace [
+	"The McpWorkspace the call names, or nil."
+	^ workspace
+]
+
+{ #category : #accessing }
+McpCall >> workspace: anMcpWorkspaceOrNil [
+	workspace := anMcpWorkspaceOrNil
+]
+
+{ #category : #accessing }
+McpCall >> kind [
+	"What the call does in its workspace's session: #evaluate, #inspect, #release; nil otherwise."
+	^ kind
+]
+
+{ #category : #accessing }
+McpCall >> kind: aSymbol [
+	kind := aSymbol
+]
+
+{ #category : #accessing }
+McpCall >> progressToken [
+	^ progressToken
+]
+
+{ #category : #accessing }
+McpCall >> started [
+	^ started
+]
+
+{ #category : #accessing }
+McpCall >> elapsedMillis [
+	^ SystemClock monotonicMillis - started
+]
+
+{ #category : #deadlines }
+McpCall >> limitSeconds [
+	^ limitSeconds
+]
+
+{ #category : #deadlines }
+McpCall >> limitSeconds: anInteger millis: someMillis [
+	"A limit of anInteger seconds — someMillis on the monotonic clock — from the moment the call reaches its workspace's session (markSent); past it the endpoint cancels the evaluation (E.4)."
+	limitSeconds := anInteger.
+	limitMillis := someMillis
+]
+
+{ #category : #deadlines }
+McpCall >> markSent [
+	"The call's requests went to its workspace's session now: its deadline and its progress count from here."
+	sent := SystemClock monotonicMillis.
+	lastProgress := sent.
+	limitMillis isNil ifFalse: [ deadline := sent + limitMillis ]
+]
+
+{ #category : #deadlines }
+McpCall >> sentMillis [
+	"How long ago the call reached its session, or 0 before."
+	sent isNil ifTrue: [ ^ 0 ].
+	^ SystemClock monotonicMillis - sent
+]
+
+{ #category : #deadlines }
+McpCall >> isPastDeadline [
+	^ deadline notNil and: [ SystemClock monotonicMillis >= deadline ]
+]
+
+{ #category : #progress }
+McpCall >> isProgressDue: anIntervalMillis [
+	"Whether a progress notification is due: the call asked for progress, reached its session and anIntervalMillis passed since the last."
+	^ progressToken notNil and: [ sent notNil and: [ SystemClock monotonicMillis - lastProgress >= anIntervalMillis ] ]
+]
+
+{ #category : #progress }
+McpCall >> noteProgress [
+	"A progress notification was sent now; answers its count."
+	lastProgress := SystemClock monotonicMillis.
+	progressCount := progressCount + 1.
+	^ progressCount
+]
+
+{ #category : #progress }
+McpCall >> progressCount [
+	^ progressCount
+]
+
+{ #category : #requests }
+McpCall >> addRequestId: anInteger [
+	requestIds add: anInteger
+]
+
+{ #category : #requests }
+McpCall >> requestIds [
+	^ requestIds
+]
+
+{ #category : #requests }
+McpCall >> includesRequestId: anInteger [
+	^ requestIds includes: anInteger
+]
+
+{ #category : #requests }
+McpCall >> reply: aReply forRequest: anInteger [
+	replies at: anInteger put: aReply
+]
+
+{ #category : #requests }
+McpCall >> isComplete [
+	"Whether every request sent has its reply."
+	^ requestIds notEmpty and: [ requestIds allSatisfy: [ :each | replies includesKey: each ] ]
+]
+
+{ #category : #requests }
+McpCall >> replies [
+	"The replies in the order of the requests."
+	^ (requestIds collect: [ :each | replies at: each ]) asArray
+]
+
+{ #category : #cancelling }
+McpCall >> cancelling [
+	"nil, #client or #timeout."
+	^ cancelling
+]
+
+{ #category : #cancelling }
+McpCall >> cancel: aReason [
+	"Mark the call cancelled for aReason (#client or #timeout); the first reason stays."
+	cancelling isNil ifTrue: [ cancelling := aReason ]
+]
+
+{ #category : #cancelling }
+McpCall >> isCancelHanded [
+	^ cancelHanded
+]
+
+{ #category : #cancelling }
+McpCall >> cancelHanded [
+	cancelHanded := true
+]
+
+{ #category : #transcript }
+McpCall >> transcriptCursor [
+	^ transcriptCursor
+]
+
+{ #category : #transcript }
+McpCall >> transcriptCursor: anInteger [
+	transcriptCursor := anInteger
+]
+
+{ #category : #printing }
+McpCall >> printOn: aStream [
+	aStream nextPutAll: 'an McpCall('; nextPutAll: self toolName; space; print: id; nextPut: $)
+]

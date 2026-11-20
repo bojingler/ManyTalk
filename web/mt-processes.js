@@ -70,6 +70,11 @@
 // through the session that started it (another tab's through the listener actor). The rows of
 // another session's front process keep their "Cancel…" (server.cancelConnection), which ends that
 // session, as a connection task's row does.
+// MCP workspaces (ADR-035 C.4; slice WS-MC1a): an agent's workspace is a durable session too, its
+// front process named "session <n> mcp <name>" and its evaluator "session <n> evaluations"; the
+// row shows the role word mcp with the workspace's name, and an evaluation of such a session says
+// so. A workspace is the MCP endpoint's, not a connection of the listener: its row has no
+// server.cancelConnection, while its evaluation's row keeps Cancel… (server.cancelEvaluation).
 // The view refreshes on demand ("Refresh") and, when the checkbox is on, every second while the
 // view is shown and the connection is up. The row of this connection's own task (the name
 // lifecycle.self answers) is marked, so two tabs show each other as "session <n>" rows.
@@ -114,6 +119,9 @@
 
 import { client } from './app.js';
 import { describeTally, formatValue, processLabel, tableOf } from './mt-regions.js';
+
+// The name of an MCP workspace's front process (ToolSession class >> processNameFor:role:name:).
+const MCP_SESSION = /^session (\d+) mcp (.+)$/;
 
 const COLUMNS = [
   ['pid', 'Pid'],
@@ -709,6 +717,14 @@ class MtProcesses extends HTMLElement {
 
     const processes = Array.isArray(diagnostics && diagnostics.processes) ? diagnostics.processes : [];
     this.#processData = processes;
+    // The sessions that are MCP workspaces, by number (slice WS-MC1a): their role word.
+    const workspaces = new Map();
+    for (const row of processes) {
+      const match = typeof row.name === 'string' ? MCP_SESSION.exec(row.name) : null;
+      if (match !== null) {
+        workspaces.set(Number(match[1]), match[2]);
+      }
+    }
     this.#rows.replaceChildren();
     for (const row of processes) {
       const tr = document.createElement('tr');
@@ -725,6 +741,8 @@ class MtProcesses extends HTMLElement {
       tr.dataset.self = String(isSelf);
       const evaluation = this.#evaluationOf(row.pid);
       tr.dataset.evaluation = evaluation === null ? '' : evaluation.own ? 'own' : 'other';
+      const workspace = typeof row.name === 'string' ? MCP_SESSION.exec(row.name) : null;
+      tr.dataset.role = workspace !== null ? 'mcp' : '';
       if (isSelf) {
         tr.title = 'This connection';
       }
@@ -746,10 +764,15 @@ class MtProcesses extends HTMLElement {
         } else {
           td.textContent = value === null || value === undefined ? (key === 'name' ? '(unnamed)' : '') : String(value);
         }
+        if (key === 'name' && workspace !== null) {
+          td.textContent = `session ${workspace[1]}  [mcp] ${workspace[2]}`;
+          td.title = `The MCP workspace ${workspace[2]}: an agent's durable session (role mcp), the MCP endpoint's`;
+        }
         if (key === 'name' && isSelf) {
           td.textContent += '  ← this connection';
         } else if (key === 'name' && evaluation !== null) {
-          td.textContent += evaluation.own ? '  ← this tab\'s evaluation' : `  ← session ${evaluation.session}'s evaluation`;
+          const role = workspaces.has(evaluation.session) ? ` [mcp] ${workspaces.get(evaluation.session)}` : '';
+          td.textContent += evaluation.own ? '  ← this tab\'s evaluation' : `  ← session ${evaluation.session}${role}'s evaluation`;
         }
         tr.append(td);
       }

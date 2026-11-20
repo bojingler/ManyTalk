@@ -6,11 +6,12 @@ Behavior >> addSelector: aSymbol withMethod: aCompiledMethod [
 	rejected with ProtectedSemanticsError when aSymbol is a protected semantic operation of a
 	value class and with TransactionEffectError inside a transaction, before any effect. Once
 	installed, the change is announced to SystemChangeNotifier (ADR-014 §5, ADR-017 J) as
-	#methodAdded, or #methodChanged when the selector had a method."
+	#methodAdded, or #methodChanged when the selector had a method; since slice WS-MC1a the record
+	names the method installed (ADR-035 J.9), so that a reader takes its source from the record."
 	| kind |
 	kind := (self includesSelector: aSymbol) ifTrue: [ #methodChanged ] ifFalse: [ #methodAdded ].
 	self primAddSelector: aSymbol withMethod: aCompiledMethod.
-	SystemChangeNotifier notify: (SystemChange kind: kind behavior: self selector: aSymbol)
+	SystemChangeNotifier notify: (SystemChange kind: kind behavior: self selector: aSymbol method: aCompiledMethod)
 ]
 
 { #category : #'*System' }

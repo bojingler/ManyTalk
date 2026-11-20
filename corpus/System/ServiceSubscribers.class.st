@@ -3,11 +3,13 @@
 - an ActorReference: publish: sends it the one-way message I was created with (sending: #transcriptOutput:, sending: #systemChanged:) with the published value as the argument. A subscriber whose actor is no longer accepting is dropped at the next publication (ActorUnavailable); one whose bounded mailbox rejects (MailboxFull) misses that value. A subscriber actor whose mailbox admits by waiting would make the service wait: give subscriber actors an unbounded or a rejecting mailbox.
 - the SharedReference of a SharedQueue (SharedQueue >> reference): I build the producer facade over it (SharedQueue on:) and put each value on the queue when it has room; a full queue misses the value, because a service never waits for a subscriber. The service's turns are the queue's one producer — they run one at a time — and the subscriber is its one consumer (SharedQueue class comment).
 
+A queue subscribed with addCounting: (since slice WS-MC1a: the MCP endpoint's feed of change records, ADR-035 J.9) counts what it misses, so that no value is lost silently: before the next value it is offered, and at every flushGaps, the count of the values it missed since is put on it as an Integer — a gap mark, in its place in the order — as soon as it has room; its consumer reads a gap there rather than nothing.
+
 add: and remove: take either kind; adding a subscriber twice keeps one entry, and anything else signals InvalidArgument. dropped counts the values a subscriber missed (full queue or mailbox, or a failed delivery), size the subscribers. Published values must be admissible for the subscribers (values, shared references, protocol objects): the services publish Strings and SystemChange values."
 Class {
 	#name : #ServiceSubscribers,
 	#superclass : #IdentityObject,
-	#instVars : [ 'selector', 'actors', 'queues', 'dropped' ],
+	#instVars : [ 'selector', 'actors', 'queues', 'dropped', 'counting' ],
 	#category : 'System'
 }
 
@@ -29,7 +31,8 @@ ServiceSubscribers >> setSelector: aSymbol [
 	selector := aSymbol.
 	actors := OrderedCollection new.
 	queues := OrderedCollection new.
-	dropped := 0
+	dropped := 0.
+	counting := IdentityDictionary new
 ]
 
 { #category : #accessing }
@@ -73,6 +76,25 @@ ServiceSubscribers >> add: aSubscriber [
 ]
 
 { #category : #subscribing }
+ServiceSubscribers >> addCounting: aQueueReference [
+	"Subscribe the SharedReference of a SharedQueue that counts what it misses and is told so by a gap mark, an Integer put on it before the next value it gets (the class comment; slice WS-MC1a). Answers aQueueReference."
+	| queue |
+	((self class isSubscriber: aQueueReference) and: [ (aQueueReference isKindOf: ActorReference) not ])
+		ifFalse: [ ^ InvalidArgument signal: 'a counting subscriber is the read-write SharedReference of a SharedQueue' ].
+	(self includes: aQueueReference) ifTrue: [ ^ aQueueReference ].
+	queue := SharedQueue on: aQueueReference.
+	queues add: queue.
+	counting at: queue put: 0.
+	^ aQueueReference
+]
+
+{ #category : #publishing }
+ServiceSubscribers >> flushGaps [
+	"Put every counting queue's pending gap mark that it has room for (SystemChangeNotifier flush asks it, so that a gap is told even when no value follows)."
+	counting keysDo: [ :each | self putGapOn: each ]
+]
+
+{ #category : #subscribing }
 ServiceSubscribers >> remove: aSubscriber [
 	"Withdraw aSubscriber; answers whether it was listed."
 	| queue |
@@ -82,6 +104,7 @@ ServiceSubscribers >> remove: aSubscriber [
 	queue := queues detect: [ :each | each reference == aSubscriber ] ifNone: [ nil ].
 	queue isNil ifTrue: [ ^ false ].
 	queues remove: queue.
+	counting removeKey: queue ifAbsent: [ nil ].
 	^ true
 ]
 
@@ -108,15 +131,31 @@ ServiceSubscribers >> send: aValue to: anActorReference [
 
 { #category : #private }
 ServiceSubscribers >> put: aValue on: aSharedQueue [
-	"Producer side of a queue subscriber: put aValue when there is room, never wait."
-	aSharedQueue isFull ifTrue: [
-		dropped := dropped + 1.
-		^ self ].
+	"Producer side of a queue subscriber: put aValue when there is room, never wait; a counting queue gets its pending gap mark first, and counts the value when it misses it."
+	| isCounting |
+	isCounting := counting includesKey: aSharedQueue.
+	isCounting ifTrue: [ self putGapOn: aSharedQueue ].
+	aSharedQueue isFull ifTrue: [ ^ self miss: aSharedQueue counting: isCounting ].
 	[ aSharedQueue nextPut: aValue ]
 		on: Error
-		do: [ :e |
-			dropped := dropped + 1.
-			e return: nil ]
+		do: [ :e | e return: (self miss: aSharedQueue counting: isCounting) ]
+]
+
+{ #category : #private }
+ServiceSubscribers >> miss: aSharedQueue counting: aBoolean [
+	"A value aSharedQueue missed: counted, and for a counting queue added to its pending gap."
+	dropped := dropped + 1.
+	aBoolean ifTrue: [ counting at: aSharedQueue put: (counting at: aSharedQueue) + 1 ]
+]
+
+{ #category : #private }
+ServiceSubscribers >> putGapOn: aSharedQueue [
+	"A counting queue's pending gap — how many values it missed since its last mark —, put on it as an Integer when it has one and there is room."
+	| missed |
+	missed := counting at: aSharedQueue ifAbsent: [ 0 ].
+	(missed > 0 and: [ aSharedQueue isFull not ]) ifFalse: [ ^ self ].
+	aSharedQueue nextPut: missed.
+	counting at: aSharedQueue put: 0
 ]
 
 { #category : #printing }

@@ -69,6 +69,26 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   understand, and none of its classes or `#globals` naming a kernel global; under `serve
   --project` the browser's write-back confined to the application's packages, every change of the
   kernel's code refused before effect (reason `kernel`); the example project `examples/shapes`.
+- The MCP endpoint in the image (ADR-035 C, D.5, E, J.9; the administrator's decisions D119 and
+  D122; slice WS-MC1a): the corpus package `Mcp-Server`, a JSON-RPC 2.0 handler over `Json` that
+  no carrier runs yet (WS-MC1b gives it standard input and output, WS-MC3 HTTP). It serves both
+  eras of MCP — 2026-07-28 statelessly with `server/discover`, 2025-11-25 and 2025-06-18 through
+  `initialize` with a legacy session that scopes request ids —, toolset 1 (27 tools, each one
+  `ToolSession` operation or a few, every annotation stated), the resources (`manytalk://image`,
+  `manytalk://transcript`, a class's and a package's Tonel text), the instructions, progress,
+  cancellation, the transcript's buffer and the read-only profile. Workspaces are durable tool
+  sessions with the role `mcp` over in-image channels, opened and closed by handle, at most eight,
+  closed after an hour idle, each a `session <n> mcp <name>` row in the Processes view; evaluate's
+  limit (60 s by default) cancels a runaway evaluation; each reply to a call naming a workspace
+  reports the changes made elsewhere, and the changes made by evaluation are listed as not
+  written. `eval.evaluate` takes `arguments` (handles, the arguments of the block the source is)
+  and `printLimit`. The change journal's one seam, `ChangeJournal record:` (a no-op until WS-RJ1):
+  `PackageManager`'s turn records each change it applies under a sequence number of its own, the
+  session the files written for it and every evaluation, the endpoint every change record the
+  tools did not make and a gap entry for records its feed missed (`SystemChangeNotifier
+  subscribeCountingGaps:`, never silent); `SystemChange` names the installed method, its workspace
+  and whether a tool's request made it. A change an evaluation makes through a code-modification
+  primitive is not itemized (the evaluation is).
 
 ### Changed
 

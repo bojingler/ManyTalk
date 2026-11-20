@@ -4642,7 +4642,7 @@ customElements.define(''mt-browser'', MtBrowser);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 83009 bytes, in 11 literals of at most 8192 bytes."
+	"web/mt-processes.js, 84501 bytes, in 11 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
 // docs/web-tools.md). Two kinds of facts, labelled as such in the page:
@@ -4716,6 +4716,11 @@ WebAssets class >> mtProcessesJs [
 // through the session that started it (another tab''s through the listener actor). The rows of
 // another session''s front process keep their "Cancel…" (server.cancelConnection), which ends that
 // session, as a connection task''s row does.
+// MCP workspaces (ADR-035 C.4; slice WS-MC1a): an agent''s workspace is a durable session too, its
+// front process named "session <n> mcp <name>" and its evaluator "session <n> evaluations"; the
+// row shows the role word mcp with the workspace''s name, and an evaluation of such a session says
+// so. A workspace is the MCP endpoint''s, not a connection of the listener: its row has no
+// server.cancelConnection, while its evaluation''s row keeps Cancel… (server.cancelEvaluation).
 // The view refreshes on demand ("Refresh") and, when the checkbox is on, every second while the
 // view is shown and the connection is up. The row of this connection''s own task (the name
 // lifecycle.self answers) is marked, so two tabs show each other as "session <n>" rows.
@@ -4729,14 +4734,14 @@ WebAssets class >> mtProcessesJs [
 //   diag.workers     {}  → { executor, total, busy, attempts, spinning, sleeping, pools: [{ pool,
 //                             workers, busy, attempts, spinning, sleeping }] }   counts only
 //   lifecycle.actors {}  → { kept, limit, actors: [{ ref, name, role, state, turn, control,
-//                             closable, reason }] }
+'.
+		'//                             closable, reason }] }
 //   lifecycle.closeActor { ref } → { ref, state }
 // diag.processes'' rows carry `workers` — the workers active for the process: the one running it,
 // those running its speculative attempts, those running the members of its structured operations —
 // and `workerParts { running, attempts, members }`; the Workers column shows the number (its title
 // the parts), the line above the table the busy workers of the total, and a process another worker
-'.
-		'// runs is listed with its name and steps. "This session''s actors" (badge lifecycle) lists the
+// runs is listed with its name and steps. "This session''s actors" (badge lifecycle) lists the
 // session''s evaluator, the listener and the actors its evaluations answered, each one row with the
 // pid of its current turn, and Close… (lifecycle.closeActor, after a confirmation) where the
 // session may close it (§15.7: its spawning process or the actor itself, ADR-017 E.2).
@@ -4761,6 +4766,9 @@ WebAssets class >> mtProcessesJs [
 
 import { client } from ''./app.js'';
 import { describeTally, formatValue, processLabel, tableOf } from ''./mt-regions.js'';
+
+// The name of an MCP workspace''s front process (ToolSession class >> processNameFor:role:name:).
+const MCP_SESSION = /^session (\d+) mcp (.+)$/;
 
 const COLUMNS = [
   [''pid'', ''Pid''],
@@ -4906,7 +4914,8 @@ const LEVEL0_FORMS = {
 };
 
 /**
- * diag.levelZero''s record as the Level 0 line says it (ADR-022 N.1, N.3; slice WS-E9.2): the
+'.
+		' * diag.levelZero''s record as the Level 0 line says it (ADR-022 N.1, N.3; slice WS-E9.2): the
  * session''s counts in the record''s order, the drops by their non-zero causes, after the form''s
  * name. Empty unless the mode is a form of Level 0 — restricted, or since slice WS-K12 broad.
  */
@@ -4918,8 +4927,7 @@ export function describeLevelZero(record) {
   const number = (key) => (Number.isInteger(record[key]) ? record[key] : 0);
   const parts = LEVEL0_COUNTS.map(([key, one, many]) => {
     let text = counted(number(key), one, many);
-'.
-		'    if (key === ''dropped'') {
+    if (key === ''dropped'') {
       const causes = LEVEL0_DROP_CAUSES.filter(([cause]) => number(cause) > 0)
         .map(([cause, words]) => `${number(cause)} ${words}`);
       if (causes.length > 0) {
@@ -5077,7 +5085,8 @@ class MtProcesses extends HTMLElement {
   #ledger = null;
   #actorRows = null;
   #chains = null;
-  #actorsStatus = null;
+'.
+		'  #actorsStatus = null;
   #actorsCount = null;
   #actorData = [];
   #actorTotals = null;
@@ -5107,8 +5116,7 @@ class MtProcesses extends HTMLElement {
   #sessionActorData = [];
   #levelZeroData = null;
   #level0Line = null;
-'.
-		'  #level0Badge = null;
+  #level0Badge = null;
 
   connectedCallback() {
     if (this.#rows === null) {
@@ -5316,7 +5324,8 @@ class MtProcesses extends HTMLElement {
       if (client.isConnected) {
         this.refresh();
       }
-      this.#schedule();
+'.
+		'      this.#schedule();
     } else {
       this.#stopTimer();
     }
@@ -5348,8 +5357,7 @@ class MtProcesses extends HTMLElement {
   }
 
   #render(self, diagnostics) {
-'.
-		'    this.#selfName = self && typeof self.name === ''string'' ? self.name : null;
+    this.#selfName = self && typeof self.name === ''string'' ? self.name : null;
     const name = this.#selfName ?? ''(unnamed)'';
     const priority = self && self.priority !== undefined && self.priority !== null ? `, priority ${self.priority}` : '''';
     const evaluator = client.session?.evaluator;
@@ -5359,6 +5367,14 @@ class MtProcesses extends HTMLElement {
 
     const processes = Array.isArray(diagnostics && diagnostics.processes) ? diagnostics.processes : [];
     this.#processData = processes;
+    // The sessions that are MCP workspaces, by number (slice WS-MC1a): their role word.
+    const workspaces = new Map();
+    for (const row of processes) {
+      const match = typeof row.name === ''string'' ? MCP_SESSION.exec(row.name) : null;
+      if (match !== null) {
+        workspaces.set(Number(match[1]), match[2]);
+      }
+    }
     this.#rows.replaceChildren();
     for (const row of processes) {
       const tr = document.createElement(''tr'');
@@ -5375,6 +5391,8 @@ class MtProcesses extends HTMLElement {
       tr.dataset.self = String(isSelf);
       const evaluation = this.#evaluationOf(row.pid);
       tr.dataset.evaluation = evaluation === null ? '''' : evaluation.own ? ''own'' : ''other'';
+      const workspace = typeof row.name === ''string'' ? MCP_SESSION.exec(row.name) : null;
+      tr.dataset.role = workspace !== null ? ''mcp'' : '''';
       if (isSelf) {
         tr.title = ''This connection'';
       }
@@ -5396,10 +5414,15 @@ class MtProcesses extends HTMLElement {
         } else {
           td.textContent = value === null || value === undefined ? (key === ''name'' ? ''(unnamed)'' : '''') : String(value);
         }
+        if (key === ''name'' && workspace !== null) {
+          td.textContent = `session ${workspace[1]}  [mcp] ${workspace[2]}`;
+          td.title = `The MCP workspace ${workspace[2]}: an agent''s durable session (role mcp), the MCP endpoint''s`;
+        }
         if (key === ''name'' && isSelf) {
           td.textContent += ''  ← this connection'';
         } else if (key === ''name'' && evaluation !== null) {
-          td.textContent += evaluation.own ? ''  ← this tab\''s evaluation'' : `  ← session ${evaluation.session}''s evaluation`;
+          const role = workspaces.has(evaluation.session) ? ` [mcp] ${workspaces.get(evaluation.session)}` : '''';
+          td.textContent += evaluation.own ? ''  ← this tab\''s evaluation'' : `  ← session ${evaluation.session}${role}''s evaluation`;
         }
         tr.append(td);
       }
@@ -5475,7 +5498,8 @@ class MtProcesses extends HTMLElement {
   /**
    * Cancels the evaluation of pid (server.cancelEvaluation, slice WS-E9.0), after a confirmation
    * unless confirmed is true; answers whether the image accepted it. The evaluation alone ends:
-   * its session, its tab and the inspector''s other objects go on.
+'.
+		'   * its session, its tab and the inspector''s other objects go on.
    */
   async cancelEvaluation(pid, evaluation = null, confirmed = false) {
     const known = evaluation ?? this.#evaluationOf(pid);
@@ -5505,8 +5529,7 @@ class MtProcesses extends HTMLElement {
    */
   async cancelConnection(pid, name, confirmed = false) {
     const label = typeof name === ''string'' ? name : `process ${pid}`;
-'.
-		'    if (!confirmed && !window.confirm(`Cancel ${label}? Its session ends, an evaluation it runs with it, and its tab reconnects to a new session.`)) {
+    if (!confirmed && !window.confirm(`Cancel ${label}? Its session ends, an evaluation it runs with it, and its tab reconnects to a new session.`)) {
       return false;
     }
     this.#setStatus(`Cancelling ${label}`, ''busy'');
@@ -5645,7 +5668,8 @@ class MtProcesses extends HTMLElement {
       dt.textContent = COLLECTION_LABELS[key] ?? key;
       const dd = document.createElement(''dd'');
       const value = collections[key];
-      dd.textContent = typeof value === ''number'' && !Number.isInteger(value) ? value.toFixed(3) : formatValue(value);
+'.
+		'      dd.textContent = typeof value === ''number'' && !Number.isInteger(value) ? value.toFixed(3) : formatValue(value);
       dd.dataset.key = key;
       this.#collections.append(dt, dd);
     }
@@ -5673,8 +5697,7 @@ class MtProcesses extends HTMLElement {
       this.#attemptsStatus.textContent = `diag.attempts: ${failedAnswer ? (attempts.error.message || attempts.error) : ''no answer''}`;
       this.#attemptsStatus.hidden = false;
       return;
-'.
-		'    }
+    }
     this.#attemptsStatus.hidden = true;
     const total = Number.isInteger(attempts.total) ? attempts.total : records.length;
     const retries = Number.isInteger(attempts.retries) ? attempts.retries : null;
@@ -5806,7 +5829,8 @@ class MtProcesses extends HTMLElement {
     if (cell !== null) {
       const mode = document.createElement(''span'');
       mode.className = ''mt-kind mt-mode'';
-      mode.dataset.mode = String(row.mode ?? '''');
+'.
+		'      mode.dataset.mode = String(row.mode ?? '''');
       mode.textContent = String(row.mode ?? ''member'');
       mode.title = row.mode === ''candidate''
         ? ''A candidate: started ahead of its predecessors\'' establishment (ADR-020 C.3); validated at its turn''
@@ -5835,8 +5859,7 @@ class MtProcesses extends HTMLElement {
     tr.dataset.doomed = String(family.doomed === true);
     const td = document.createElement(''td'');
     td.className = ''mt-table-cell mt-family-cell'';
-'.
-		'    td.colSpan = width;
+    td.colSpan = width;
     const badge = document.createElement(''span'');
     badge.className = ''mt-kind mt-family-kind'';
     badge.textContent = ''family'';
@@ -6012,7 +6035,8 @@ class MtProcesses extends HTMLElement {
         const item = document.createElement(''li'');
         item.className = ''mt-chain-edge'';
         item.dataset.known = String(edge.known === true);
-        item.dataset.waitKind = String(edge.waitKind ?? '''');
+'.
+		'        item.dataset.waitKind = String(edge.waitKind ?? '''');
         if (edge.waitKind === ''access'') {
           accessEdges += 1;
         }
@@ -6054,8 +6078,7 @@ class MtProcesses extends HTMLElement {
     let hidden = 0;
     for (const tr of this.#rows.children) {
       const ended = tr.dataset.state === ''terminal'';
-'.
-		'      tr.hidden = ended && !show;
+      tr.hidden = ended && !show;
       if (tr.hidden) {
         hidden += 1;
       }
@@ -6181,7 +6204,8 @@ class MtProcesses extends HTMLElement {
     tableHeading.append('' '', this.#kindBadge());
     const note = document.createElement(''p'');
     note.className = ''mt-processes-note'';
-    note.textContent = ''Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every tab\''s session runs in a task named session <n>, which serves its connection and every tool, and its evaluations in the turns of an actor named session <n> evaluations, which holds its inspector\''s objects (a connection runs in a task named connection <handle> until its session takes it). Cancel… on an evaluation\''s row — this tab\''s too — cancels that evaluation alone (server.cancelEvaluation): its session and its objects go on. Cancel… on another session\''s row cancels that task (server.cancelConnection): the session ends, and its tab reconnects to a new one. Workers counts the workers active for a process now — the one running it, those running its speculative attempts and those running the members of its structured operations, at any depth, so an evaluation running a parallelCollect: over fifteen workers shows 15 —, and the line above the table the busy workers of the total; a process another worker runs is listed with its name and steps. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.'';
+'.
+		'    note.textContent = ''Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every tab\''s session runs in a task named session <n>, which serves its connection and every tool, and its evaluations in the turns of an actor named session <n> evaluations, which holds its inspector\''s objects (a connection runs in a task named connection <handle> until its session takes it). Cancel… on an evaluation\''s row — this tab\''s too — cancels that evaluation alone (server.cancelEvaluation): its session and its objects go on. Cancel… on another session\''s row cancels that task (server.cancelConnection): the session ends, and its tab reconnects to a new one. Workers counts the workers active for a process now — the one running it, those running its speculative attempts and those running the members of its structured operations, at any depth, so an evaluation running a parallelCollect: over fifteen workers shows 15 —, and the line above the table the busy workers of the total; a process another worker runs is listed with its name and steps. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.'';
     const table = document.createElement(''table'');
     table.className = ''mt-table'';
     const thead = document.createElement(''thead'');
@@ -6190,8 +6214,7 @@ class MtProcesses extends HTMLElement {
       const th = document.createElement(''th'');
       th.scope = ''col'';
       th.className = `mt-table-head mt-table-${key}`;
-'.
-		'      th.textContent = title;
+      th.textContent = title;
       headRow.append(th);
     }
     const controlHead = document.createElement(''th'');
@@ -6267,7 +6290,8 @@ class MtProcesses extends HTMLElement {
     const actorsHead = document.createElement(''thead'');
     const actorsHeadRow = document.createElement(''tr'');
     for (const [key, title] of ACTOR_COLUMNS) {
-      const th = document.createElement(''th'');
+'.
+		'      const th = document.createElement(''th'');
       th.scope = ''col'';
       th.className = `mt-table-head mt-table-${key}`;
       th.textContent = title;
@@ -6301,8 +6325,7 @@ class MtProcesses extends HTMLElement {
     collectionsHeading.textContent = ''Collections'';
     collectionsHeading.append('' '', this.#kindBadge(''diag.collections''));
     const collectionsNote = document.createElement(''p'');
-'.
-		'    collectionsNote.className = ''mt-processes-note'';
+    collectionsNote.className = ''mt-processes-note'';
     collectionsNote.textContent = ''Diagnostics (§29.1, §31): the stop-the-world collector\''s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited; counts only.'';
     this.#collections = document.createElement(''dl'');
     this.#collections.className = ''mt-collections-counters'';

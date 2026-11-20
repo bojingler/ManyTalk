@@ -212,3 +212,10 @@ would write ourselves.
 - Early milestones write a few things by hand (argument parsing, a Chase–Lev deque, SHA-1 for
   the WebSocket handshake lives in the corpus) in exchange for a fully auditable runtime.
 - Dependency decisions are visible in version control as ADR amendments.
+
+## Note (ADR-035; slice WS-MC1a, 2026-11-20): the MCP endpoint adds no dependency
+
+The image's MCP endpoint (`corpus/Mcp-Server`, ADR-035 C.1) is corpus code over the corpus's own
+`Json`: JSON-RPC, both eras of the protocol, the tool table and the workspaces are Smalltalk, and
+no crate, no MCP SDK and no JSON library is added. The carriers that follow (WS-MC1b's standard
+input and output, WS-MC3's HTTP) move lines and bytes in the host's existing crates.

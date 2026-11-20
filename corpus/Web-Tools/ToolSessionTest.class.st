@@ -3393,3 +3393,96 @@ ToolSessionTest >> testSetsTheCollectorSettingsAtRunTimeAndRefusesBeforeAnyChang
 				ensure: [ RuntimeDiagnostics compactionSetting: setting asSymbol ] ].
 	self assert: setting equals: (RuntimeDiagnostics compactions at: 8) asString
 ]
+
+{ #category : #'tests - mcp workspaces' }
+ToolSessionTest >> testEvaluateTakesArgumentsAndCutsThePrintString [
+	"eval.evaluate's optional arguments and printLimit (slice WS-MC1a; ADR-035 E.2, E.6): handles of the session's inspected objects become the arguments of the block the source answers; an unknown handle is notFound, arguments that are no Array of Integers a badRequest, a source that answers no block of that many arguments a failed evaluation; printLimit cuts the print string with a mark saying how much was cut and adds printStringSize."
+	| replies cut |
+	connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "Array new: 3"}}'.
+	connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "[ :each | each size + 1 ]", "arguments": [1]}}'.
+	connection queue: '{"id": 3, "op": "eval.evaluate", "args": {"source": "[ :each | each size ]", "arguments": [77]}}'.
+	connection queue: '{"id": 4, "op": "eval.evaluate", "args": {"source": "3", "arguments": "one"}}'.
+	connection queue: '{"id": 5, "op": "eval.evaluate", "args": {"source": "''abcdefghij''", "printLimit": 5}}'.
+	connection queue: '{"id": 6, "op": "eval.evaluate", "args": {"source": "3 + 4", "arguments": [1]}}'.
+	replies := self runSession.
+	self assert: 1 equals: (((replies at: 1) at: 'result') at: 'object').
+	self assert: '4' equals: (((replies at: 2) at: 'result') at: 'printString').
+	self assert: 'notFound' equals: (((replies at: 3) at: 'error') at: 'tag').
+	self assert: 'badRequest' equals: (((replies at: 4) at: 'error') at: 'tag').
+	cut := (replies at: 5) at: 'result'.
+	self assert: 12 equals: (cut at: 'printStringSize').
+	self assert: ((cut at: 'printString') beginsWith: '''abcd').
+	self assert: ((cut at: 'printString') includesSubstring: '7 more characters cut').
+	self assert: 'evaluationFailed' equals: (((replies at: 6) at: 'error') at: 'tag')
+]
+
+{ #category : #'tests - mcp workspaces' }
+ToolSessionTest >> testEveryEvaluationPassesTheJournalsSeam [
+	"The change journal's one seam in the session (ADR-035 J.3, J.9; slice WS-MC1a): every evaluation records its source, its outcome and its print string or failure text with the session's origin — an MCP workspace's handle (beWorkspace:named:, role mcp) —, and the change records its evaluation makes carry that origin and name the installed method, unmanaged (the direct path)."
+	| journal records var session var entries var changes |
+	journal := SharedQueue new: 16 producers: #many consumers: #one.
+	records := SharedQueue new: 16.
+	SystemChangeNotifier flush.
+	SystemChangeNotifier subscribe: records reference.
+	ChangeJournal install: journal reference.
+	[ connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "3 + 4"}}'.
+	connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "1 / 0"}}'.
+	connection queue: '{"id": 3, "op": "eval.evaluate", "args": {"source": "ToolSessionEditFixture addSelector: #toolJournalSeam withMethod: (Compiler compile: ''toolJournalSeam ^ 1'' in: ToolSessionEditFixture classified: nil). 5"}}'.
+	session := ToolSession on: connection.
+	session beWorkspace: 'wtoolsessiontest' named: 'probe'.
+	session run.
+	SystemChangeNotifier flush ]
+		ensure: [
+			ChangeJournal uninstall.
+			SystemChangeNotifier unsubscribe: records reference.
+			self removeSelector: #toolJournalSeam from: ToolSessionEditFixture ].
+	entries := OrderedCollection new.
+	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
+	changes := OrderedCollection new.
+	[ records isEmpty ] whileFalse: [ changes add: records next ].
+	self assert: #mcp equals: session role.
+	self assert: #(#succeeded #failed #succeeded) equals: (entries collect: [ :each | each outcome ]) asArray.
+	self assert: '5' equals: (entries at: 3) printed.
+	self assert: (entries allSatisfy: [ :each | each kind == #evaluation and: [ each workspace = 'wtoolsessiontest' ] ]).
+	self assert: '7' equals: entries first printed.
+	self assert: ((entries at: 2) printed includesSubstring: 'zero') description: (entries at: 2) printed.
+	self assert: 0 equals: entries first handles.
+	self assert: (changes anySatisfy: [ :each |
+		each selector == #toolJournalSeam and: [ each origin = 'wtoolsessiontest' and: [ each isThroughTools not and: [ each method notNil ] ] ] ]) description: changes printString
+]
+
+{ #category : #'tests - mcp workspaces' }
+ToolSessionTest >> testACodeChangeAndItsFilesAreTwoEntriesOfTheSeam [
+	"Under a sources writer (ADR-035 J.3, J.9; the integrator's ruling within D122): a save is PackageManager's #codeChange entry, recorded in its turn with the session's origin, its sequence number and files #follow, and the session's #filesWritten entry of the same sequence number naming the files the writer wrote; a removal the same; without a writer the manager's entry says no files follow, and none does."
+	| files path journal var session var entries var plain |
+	files := RecordingFiles new.
+	path := '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
+	files at: path put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
+	journal := SharedQueue new: 32 producers: #many consumers: #one.
+	ChangeJournal install: journal reference.
+	[ session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files); origin: 'wpaired'.
+	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolJournalPaired ^ 1' category: 'checks' epoch: nil).
+	connection queue: '{"id": 2, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "toolJournalPaired"}}'.
+	session step; step.
+	connection := RecordingConnection new.
+	plain := ToolSession on: connection.
+	connection queue: (self saveRequest: 3 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolJournalPaired ^ 2' category: 'checks' epoch: nil).
+	plain step ]
+		ensure: [
+			ChangeJournal uninstall.
+			self removeSelector: #toolJournalPaired from: ToolSessionEditFixture ].
+	entries := OrderedCollection new.
+	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
+	self assert: #(#codeChange #filesWritten #codeChange #filesWritten #codeChange) equals: (entries collect: [ :each | each kind ]) asArray.
+	self assert: (entries at: 1) sequence equals: (entries at: 2) sequence.
+	self assert: (entries at: 3) sequence equals: (entries at: 4) sequence.
+	self assert: (entries at: 1) sequence < (entries at: 3) sequence.
+	self assert: ((entries copyFrom: 1 to: 4) allSatisfy: [ :each | each workspace = 'wpaired' ]).
+	self assert: (entries at: 1) filesFollow.
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (entries at: 2) files.
+	self assert: #absent equals: (entries at: 1) prior.
+	self assert: 'toolJournalPaired ^ 1' equals: (entries at: 3) prior.
+	self deny: (entries at: 5) filesFollow.
+	self assert: #() equals: ((ChangeJournal attributionIn: entries) at: 'unattributed')
+]

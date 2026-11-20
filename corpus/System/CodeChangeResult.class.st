@@ -16,14 +16,14 @@ defined, n + 1 for the new version of a class of version n; PackageManager versi
 { name, kind, version, epoch } of code.defineClass — and package (the class's package after the
 change; for a removal the package it was in, which the unbound name no longer finds, for the
 sources writer's classRemoved:package: hook of WS-E8.4), nil otherwise. isRefusal answers false: a
-CodeChangeRefusal is the other reply. I am a value of Symbols, Integers and a read-only Array of
+CodeChangeRefusal is the other reply. Since slice WS-MC1a (ADR-035 J.9) sequence is the change's number in the change journal, which the manager's turn assigns, one per change it applies, and with which the requester keys the files entry it records (withSequence: answers the result with it). I am a value of Symbols, Integers and a read-only Array of
 Strings, so I cross out of the manager's turn as the request's reply (the read-only Array keeps me
 from the reference-free mark of ADR-016 §2; every element is validated when I cross)."
 Class {
 	#name : #CodeChangeResult,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #kind, #className, #side, #selector, #category, #epoch, #warnings, #classKind, #version, #package ],
+	#fields : [ #kind, #className, #side, #selector, #category, #epoch, #warnings, #classKind, #version, #package, #sequence ],
 	#category : 'System'
 }
 
@@ -70,6 +70,30 @@ CodeChangeResult >> setKind: aKind className: aName side: aSide selector: aSelec
 	classKind := aClassKind.
 	version := anInteger.
 	package := aPackageName
+]
+
+{ #category : #copying }
+CodeChangeResult >> withSequence: anInteger [
+	"The same result with the journal's sequence number anInteger (slice WS-MC1a)."
+	^ self class basicNew
+		setKind: kind className: className side: side selector: selector category: category epoch: epoch
+			warnings: warnings
+			classKind: classKind
+			version: version
+			package: package;
+		setSequence: anInteger;
+		complete
+]
+
+{ #category : #initialization }
+CodeChangeResult >> setSequence: anInteger [
+	sequence := anInteger
+]
+
+{ #category : #accessing }
+CodeChangeResult >> sequence [
+	"The change's sequence number in the change journal, the manager's, or nil (ADR-035 J.9)."
+	^ sequence
 ]
 
 { #category : #accessing }

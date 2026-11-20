@@ -950,7 +950,9 @@ The proposal is (d) (question J1). What (a) and (c) recover:
     (`MethodSave` with class, side, selector, category and source; `MethodRemoval`; a protocol's
     removal; `ClassSave`, `ClassUpdate`, a new version, `ClassRemoval`; `PackageDefinition`,
     `PackageRemoval`), the **prior state** of its target (the method's source hash or "absent", the
-    class definition's hash) and the files the writer wrote for it with their new hashes;
+    class definition's hash) and the files the writer wrote for it with their new hashes — those in
+    a second entry of the same sequence number, which the session that asked the writer appends
+    (J.9);
   - the methods evaluations installed (F.3), marked `byEvaluation`, taken from
     `SystemChangeNotifier`'s record of the change, whose installed method gives the source — never a
     lookup that a later change could overtake;
@@ -1124,12 +1126,29 @@ writer's snapshot and restoration), `corpus/Web-Server/PRIMITIVES.md` (`fileAppe
 
 *What WS-MC1a must already provide*, so that recovery is no rewrite later: `PackageManager`'s apply
 path calls a journal interface after each apply, in its turn, with the request, its target's prior
-state, its epoch and the files written — a no-op until WS-RJ1; `SystemChangeNotifier`'s records name
-the method an installation installed; every evaluation and test run passes one seam in the session
-with its source and outcome; entries carry workspace handles; the endpoint counts its calls in
-flight and knows its quiet points; and every tool reply waits for its journal entries to be
-appended. WS-MC1b keeps the channel apart from the image's body, so that the body runs unchanged as
-a child, and its host loop exposes the progress the watchdog reads.
+state, a sequence number the manager's turn assigns (one per change), its epoch, the workspace
+handle and whether a files entry follows — a no-op until WS-RJ1. The files written cannot be in
+that call: the sources writer is asked after the manager's turn, and the writer's turns ask
+`PackageManager` (`packageNames`, `packageNamed:`), so a manager's turn waiting on the writer would
+deadlock. The session that asked the writer records them through the same interface, keyed by the
+change's sequence number — not its epoch, which a package change does not advance — and carrying
+the workspace handle, an empty list included, and a change that writes no file says so in the
+manager's entry, so that a missing files entry always means a crash between the two (the
+integrator's ruling within D122, 2026-11-20; WS-MC1a's notes). `SystemChangeNotifier`'s records
+name the method an installation installed; every evaluation and test run passes one seam in the
+session with its source and outcome; entries carry workspace handles; a change record the
+journal's feed missed is a gap entry, never lost silently; the endpoint counts its calls in flight
+and knows its quiet points; and every tool reply waits for its journal entries to be appended.
+The seam's boundary (the integrator's ruling within D122, 2026-11-20): every change made through
+the tools and the package manager passes it as a change; an evaluation passes it as an evaluation,
+with its source and outcome, so that recovery offers it (J.4, question J2 (a)); what an evaluation
+changes through a code-modification primitive — `SystemDictionary >> primAt:put:` and
+`primRemoveKey:`, `Behavior >> primAddSelector:withMethod:` and `primRemoveSelector:`, `Behavior
+class >> primDefine:`, `Class >> primBind` and `primUpdate:`, `ValueClass class >>
+primNamed:fields:…` — announces nothing and is not itemized: WS-RJ1 detects it by comparing the
+code-modification epoch's advances with the entries it saw. WS-MC1b keeps the channel apart from
+the image's body, so that the body runs unchanged as a child, and its host loop exposes the
+progress the watchdog reads.
 
 Order: after WS-MC2 and WS-MC3, before WS-CC1 closes, since WS-CC1 ships the hooks and the command.
 
@@ -1626,3 +1645,220 @@ B.7; the administrator's decision D119, questions 3 to 5).
   whether `examples/shapes`, which is the tests' fixture and shows several ManyTalk features at once
   (value classes, a `local` binding, an assign-once `var`), is simple enough for a first example is
   WS-CC2's to settle with the guide (D6); it stays as the fixture.
+
+## Implementation notes of slice WS-MC1a (2026-11-20)
+
+ADR-035 I's second slice and its largest: the MCP endpoint in the corpus, the workspaces and the
+change journal's seam (C, D.5, E, J.9; the administrator's decisions D119 and D122). No carrier
+runs the endpoint yet: WS-MC1b gives it standard input and output, WS-MC3 HTTP.
+
+**What was built.**
+
+- **`Mcp-Server`**, a new corpus package over `Json`, no dependency added (ADR-007's note).
+  `McpEndpoint` is the transport-free handler: a carrier hands it each message
+  (`receive:exchange:session:`, the HTTP exchange and the legacy session id `nil` under stdio) and
+  it sends through the carrier's `send:exchange:`, one line of JSON each; `serveSlice` does its
+  work between messages, and `serve:` is the loop over a queue of the host's lines that WS-MC1b
+  runs it in. It runs in one process, whose are the Tasks of the workspaces' front processes.
+- **Both eras** (C.2). A request whose `params._meta` carries
+  `io.modelcontextprotocol/protocolVersion` is modern and needs
+  `io.modelcontextprotocol/clientCapabilities` (else `-32602`); another version than 2026-07-28 is
+  `UnsupportedProtocolVersionError` (`-32022`, `data { supported, requested }`); every modern result
+  carries `resultType: "complete"` and `_meta`'s `io.modelcontextprotocol/serverInfo`, and the
+  cacheable ones `ttlMs` and `cacheScope: "private"` — an hour for `server/discover` and the lists,
+  0 for `resources/read`. `initialize` opens a legacy session (2025-11-25 or 2025-06-18; another
+  requested revision is answered 2025-11-25) under the carrier's session key, `#stdio` for the
+  stream; its requests carry no version and are answered in the negotiated revision's shape, with
+  no modern field; `notifications/initialized`, `ping` and `mintLegacySession` (32 hex digits of
+  operating-system entropy, for WS-MC3's `Mcp-Session-Id`) are the legacy half. A call is kept
+  under `{ scope. id }`, its scope the legacy session or a modern HTTP request's exchange, so a
+  `notifications/cancelled` cancels its own client's call alone; `cancelExchange:` is the modern
+  HTTP cancel's entry and `endLegacySession:` the `DELETE`'s.
+- **The tools** (E.1, E.2, E.10): `McpTools`, toolset 1 — `image_info`, `open_workspace`,
+  `close_workspace`, `evaluate`, `inspect`, `release`, `transcript`, `list_packages`,
+  `list_classes`, `find_class`, `describe_class`, `method_source`, `implementors`, `senders`,
+  `class_references`, `export_tonel`, `classify_class`, `save_method`, `remove_method`,
+  `remove_protocol`, `define_class`, `remove_class`, `define_package`, `remove_package`,
+  `diagnostics`, `cancel_evaluation`, `collect_garbage`: 27 tools in a fixed order, each row the
+  tool's schema (JSON Schema 2020-12, `additionalProperties: false`), its four hints
+  (`openWorldHint` false) and its handler; `export_tonel` declares
+  `_meta["anthropic/maxResultSizeChars"]` of 200 000. `run_tests` is WS-MC2's (a tool added keeps
+  the toolset), `checkpoint` and the replays WS-RJ1's. An unknown tool is `-32602`; arguments
+  that do not fit the schema are a tool execution error (`badRequest`), as MCP has input
+  validation. A result is `structuredContent` with a text rendering, a source or Tonel text as
+  plain text; a `ToolSession` error tag is a tool error with the tag, the text and, for a failed
+  evaluation, the logical stack. The browsing and the code tools are answered by the endpoint's own
+  `ToolSession` over an `McpReplyCapture`, at once in the endpoint's process; the workspace a call
+  names is that session's origin for the call.
+- **The resources** (E.7): `manytalk://image` and `manytalk://transcript` listed, the templates
+  `manytalk://class/{name}` and `manytalk://package/{name}`; a resource that does not exist is
+  `-32602` (modern) or `-32002` (legacy) with its `uri`. **The instructions** (E.9): 1 048
+  characters without a project (its name is added when the host gives one), the toolset named.
+- **The workspaces** (C.4; `McpWorkspace`, `McpChannel`): `open_workspace` spawns a Task whose
+  process is named `session <n> mcp <name>` (`ToolSession class >> processNameFor:role:name:`) and
+  runs a `ToolSession` made a workspace (`beWorkspace:named:`: the role `mcp`, the name, the origin
+  — the handle) and durable (`serveAs:token:queue:control:`, its evaluator
+  `session <n> evaluations`) over a channel of two `SharedQueue`s, with no listener and no grace
+  period; the control cell has a fourth cell, the handle, from which the evaluator reads its
+  origin. The handle is `w` and 16 hex digits of operating-system entropy, the name the caller's
+  made safe (letters, digits, space, `-`, `_`, `.`, 40 at most) or the number. One call at a time
+  is in a workspace's session, the rest queued; `close_workspace`, the bound (8, the least recently
+  used idle one closed, else refused naming them) and the idle close (an hour) end the channel —
+  the session retires once no evaluation runs, closing its evaluator — after handing the session
+  the cancel of a running request, and cancel the front process if it has not ended within two
+  seconds — without waiting for it: the endpoint's slices watch the closed workspaces
+  (`serveClosing`), and a stop waits for them. A missing, unknown or closed handle is a tool error
+  naming the fix. The session's number
+  is the listener's next when one is given (`HttpServer >> reserveSessionNumber`).
+- **Evaluate, cancellation, progress** (E.2, E.4, E.6): `eval.evaluate { source, arguments?,
+  printLimit: 10 000 }`; `timeoutSeconds` (60 by default, at most 1 500, `timeoutMaximum:` for
+  WS-MC3's 240) counts from the moment the call reaches the session and cancels the evaluation
+  through the session's own request (`SessionRequest #cancelEvaluation`, once the evaluator
+  recorded the pid), the reply a tool error `timeout` naming the limit; `notifications/cancelled`
+  cancels the same way and nothing is sent for the request; a queued call is dropped. A call with a
+  `progressToken` gets `notifications/progress` every 5 s while it evaluates, `progress` increasing,
+  its message the seconds and the turn's steps (`RuntimeDiagnostics processes`). Every other
+  workspace call has the default limit, 60 s: a workspace's evaluator records the pid of every
+  request's turn (`ToolEvaluator >> recordingTurn:`) and its session cancels the running request,
+  so an inspection whose `printOn:` never returns is cancelled as an evaluation is. The ping of the
+  legacy era is answered; under 2026-07-28, which removed it, `ping` is a method not found.
+- **The reports**: a reply to a call naming a workspace carries `changesElsewhere` — kind, class,
+  side, selector, epoch, workspace, package — of every change record made since its last reply
+  whose origin is not that workspace (C.4); every reply carries `notWritten`, the changes made by
+  evaluation since the last reply, which `image_info`'s `changesNotWritten` lists until a save
+  through the tools of the same method takes one off (F.3, D119 question 6 (b)) — a change an
+  evaluation makes by its own `PackageManager apply:` is not written and is listed. The transcript
+  (E.5): one subscription, a buffer of 64 KiB of numbered pieces (`McpTranscript`); evaluate's
+  reply carries the latest 4 000 characters written meanwhile, by any process and so labelled,
+  once, the characters cut before them counted, and `transcript { since }` answers pages of at most
+  10 000 characters with the next cursor, so that a reply stays within E.6's bound (Claude Code's
+  50 000 characters); each piece is handed to a carrier that answers `transcript:` (WS-MC1b:
+  standard error). For the same bound a report lists the latest 20 changes, one per method or
+  global, a gap always among them, and counts the rest, and `image_info` lists the latest 50.
+- **`ToolSession`** (I's row): `eval.evaluate`'s `arguments` (`valueOf:with:`) and `printLimit`
+  (`describe:printLimit:`, with `printStringSize`); the role (`role`, `tab` by default, in
+  `session.attached`), the workspace's name and the origin. **The Processes view**: a row named
+  `session <n> mcp <name>` shows `session <n> [mcp] <name>`, and an evaluation of it says so
+  (`web/mt-processes.js`; `WebAssets` regenerated once).
+- **The journal's seam** (J.9): `ChangeJournal` (`System`) is the one interface, `record:` of a
+  `ChangeJournalEntry` value, a no-op until WS-RJ1 installs a recorder (`install:` an actor's
+  reference or a `SharedQueue`'s; the tests install a queue). Its parties: `PackageManager >>
+  apply:origin:filesFollow:throughTools:` after each apply that changed something, in its turn —
+  the request, its target's prior state read before the apply (`priorStateOf:`, only while a
+  recorder is installed), a sequence number of the manager's, one per change, which the
+  `CodeChangeResult` carries (`sequence`), the epoch after it, the workspace handle and whether a
+  files entry follows; the session — `applyCodeChange:` sends the tool's request
+  (`apply:origin:filesFollow:ifRefused:`) with the origin and the flag, and
+  `journalFilesOf:change:` records the files the writer wrote, an empty list included, under the
+  change's sequence number —; every evaluation (`journalEvaluation:handles:outcome:printed:`:
+  source, the number of handles, outcome, print string or failure text, before the reply and on a
+  cancellation as the turn unwinds) and the test runs' entry point for WS-MC2
+  (`journalTestRun:counts:outcome:`); and the endpoint, which records every change record the tools
+  did not make as an `#installed` entry holding the record, and a `#gap` entry for records its feed
+  missed. `SystemChange` gains `method` (the installed `CompiledMethod`), `origin` (the
+  `ChangeJournal origin` binding of the building process: a workspace's evaluation and the
+  manager's turn for a workspace's request run under it) and `tools` (`isThroughTools`: made in the
+  manager's turn for a tool's request; an evaluation's own `apply:`, which carries its origin but no
+  tool's flag, is not). The feed (`SystemChangeNotifier subscribeCountingGaps:`, 1 024 records)
+  counts what it misses: `ServiceSubscribers` puts the count on it as an Integer gap mark in the
+  records' place, before the next record and at every `flush`, so a record past its capacity is
+  never lost silently — the gap is a `#gap` entry, each workspace's next report and the next
+  reply's `notWritten` say that changes were lost and to re-read, and `image_info` counts them
+  (`changesLost`). The endpoint counts its calls in flight (`callsInFlight`) and knows its quiet
+  points (`quietPoints`, `lastQuietMillis`, `isQuiet`), and every reply waits for the feed drained,
+  `SystemChangeNotifier flush`, the feed drained again and `ChangeJournal settle` — and a call that
+  is not read-only for `Transcript flush` too. The stub of J.4's reader, `ChangeJournal
+  attributionIn:`, tells the attributed files, the unattributed changes and the unmatched files
+  entries.
+- **`Json` parses over the text's UTF-8 bytes** (`Web-Server`): it read a `String`'s characters,
+  whose `at:` is not constant-time once the text holds one beyond ASCII, so a long reply with an
+  em dash parsed in quadratic time — 11.8 s for 136 000 characters on the release build, 0.45 s
+  now. The endpoint parses every reply of its workspaces' sessions.
+- **Tests**: `McpEndpointTest` (29 tests over `McpRecordingTransport`, in both eras: discovery,
+  the version and metadata refusals, the legacy handshake and shapes, the tool table, the
+  read-only profile, a workspace's evaluate, inspect and release, the block's arguments and the
+  print cut, the handles' errors, two workspaces evaluating side by side with their Processes
+  rows, the bound and the idle close, the client's cancel, two legacy sessions' equal ids, the
+  timeout with progress, the code tools' change reports and the epoch rule, the changes not
+  written, the transcript, the resources, the calls in flight, the journal's seam, its files
+  pair, the crash case's attribution, the seam's structural test, serve:, and after the review a
+  probe of 1 100 bindings and an install with every record journaled or counted by a gap, a feed
+  of 16 records leaving a gap entry the replies report, an evaluation's own `apply:` not written,
+  a reply within its bound, an inspection cancelled at its limit), and three new
+  `ToolSessionTest` tests (`arguments` and `printLimit`; every evaluation's entry with its origin
+  and the change records it carries; a code change's two entries under a sources writer).
+  `Mcp-Server`, `Web-Tools`, `Web-Server` and `Kernel-Tests` (1 230 tests) pass on the release
+  binary under both executors.
+
+**Departures and decisions of the slice, each with its reason.**
+
+1. *The files written are a second entry of the seam* (the integrator's ruling within D122,
+   2026-11-20; J.9 amended). J.9 asked for the files in the manager's call; the manager's turn
+   cannot ask the sources writer, whose turns ask the manager. The session that asked the writer
+   records them, keyed by the change's sequence number — not its epoch, which a package change
+   does not advance (m2 of the review) —, with the workspace handle, an empty list included;
+   the manager's entry says `files #follow` when a files entry follows and an empty Array when none
+   will (no sources writer, a direct `apply:`), so a `#follow` without its files entry is always the
+   crash between the two, which J.4's reading treats as unattributed (`attributionIn:`, tested).
+2. *The print string is cut by `ToolSession` at the endpoint's request* (`printLimit`): E.6 makes
+   the cut the MCP layer's and I's row puts it in `ToolSession`; the endpoint asks for 10 000, so a
+   print string of megabytes never crosses from the evaluator as a reply.
+3. *The role is in the front process's name*, `session <n> mcp <name>`: the Processes view knows the
+   other sessions by their processes' names alone, and `lifecycle.self` stays the lifecycle facts of
+   §8.11.7 (its tests assert exactly name and priority).
+4. *`save_method` needs the epoch of a method that exists in the MCP layer*: E.2 requires it, while
+   `code.save` keeps it optional for the browser, whose page always sends it.
+5. *One call at a time per workspace, in the endpoint*: E.4's "a second `evaluate` in a workspace
+   waits for the first", extended to `inspect` and `release`, so a queued call is cancelled by
+   dropping it; a call naming no workspace is never held up.
+6. *Era edges*: a request without either era's marks is `-32602` (a legacy `ping` answered); a
+   modern `ping` is `-32601`, 2026-07-28 having removed it; a modern
+   request naming a legacy revision is `-32022`, the legacy revisions served through `initialize`
+   alone; `resources/read` carries `ttlMs` 0, C.2's "none" read under 2026-07-28's rule that every
+   cacheable result carries hints.
+7. *The changes not written* list every direct-path change, whatever its package — a kernel
+   method an evaluation recompiled among them (WS-AP1's open n4) — each with its package.
+8. *`image_info`'s formats come from the host* (`host:`), since no primitive answers them; the
+   release is the image's statement (`StagedConformance`) unless the host names it.
+9. *A workspace's session gets no listener*: its `server.*` operations are the endpoint's, and it
+   retires without asking a listener.
+10. *Knobs for the tests*, `millisPerSecond:`, `progressIntervalMillis:` and
+    `changeQueueCapacity:`: under `manytalk test`'s reference executor a sleep is virtual while
+    `SystemClock monotonicMillis` is real.
+11. *A Task an evaluation spawns outlives the evaluation's timeout and `close_workspace`* (m4 of the
+    review): the cancel ends the evaluator's turn and the close its actor, but an independent child
+    the evaluation spawned is its own; killing them would mean tracking every child of a turn, which
+    the session does not, so the slice leaves it.
+12. *A browser tab's Cancel… of a workspace's evaluation answers `notFound`* (m5 of the review):
+    C.4 promises it, but a tab's `server.cancelEvaluation` of another session's evaluation goes to
+    the listener, which holds no workspace. It becomes reachable with WS-MC1b's `--web-port`, whose
+    listener must hand such a cancel to the endpoint.
+13. *Legacy session keys* (n5 of the review): a carrier that hands no session key is the stdio
+    stream's (`#stdio`); WS-MC3 mints an HTTP session's key (`mintLegacySession`) before it hands
+    the `initialize`.
+14. *A cancelled evaluation's entry* (n3 of the review) is recorded while its turn unwinds; with a
+    recorder actor that parks the unwinding turn, the entry may be lost — WS-RJ1's recorder answers
+    `record:` at once.
+
+**Answered from "What the record does not settle"**: *a durable session without a listener* runs
+`ToolSession`'s served mode unchanged over an in-image channel: with no listener its retirement asks
+none, and with a grace period of 0 it retires once its channel has ended and no evaluation runs.
+
+**Findings.**
+
+- *The seam's boundary* (M2 of the review; the integrator's ruling within D122, J.9 amended). Every
+  change made through the tools and the package manager passes the seam as a change, and an
+  evaluation passes it as an evaluation, with its source and outcome, so that recovery offers it
+  (J.4, J2 (a)). What an evaluation changes through a code-modification primitive announces nothing
+  and is not itemized: `SystemDictionary >> primAt:put:` and `primRemoveKey:`, `Behavior >>
+  primAddSelector:withMethod:` and `primRemoveSelector:`, `Behavior class >> primDefine:`, `Class >>
+  primBind` and `primUpdate:`, `ValueClass class >> primNamed:fields:…`. WS-RJ1 detects such a
+  change by comparing the code-modification epoch's advances with the entries it saw. Outside the
+  test packages the corpus sends the method primitives only from `Behavior >>
+  addSelector:withMethod:`, `removeSelector:` and `PackageManager`, `applyIn:` only from
+  `PackageManager`, and the manager's
+  apply requests only from `ToolSession >> applyCodeChange:` (`testTheSeamHasNoSecondPath`).
+- *An evaluation can uninstall the recorder or bind another origin* (n4 of the review): within D.1's
+  threat model, since evaluation is remote code execution by design; `SECURITY.md` says so.
+- `ScheduleScript`'s checkpoint holds its first arrival alone: two evaluations held at once need
+  two checkpoints (`holding:and:until:`).

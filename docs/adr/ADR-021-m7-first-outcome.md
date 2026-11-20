@@ -449,6 +449,27 @@ operation uses. Inside a transaction every step is refused before effect (`Trans
 as today); a request to the manager from inside one is a service request, refused before effect
 (ADR-019 H.4).
 
+*Amendment (ADR-035 J.3, J.9; the administrator's decision D122; slice WS-MC1a, 2026-11-20): the
+change journal's seam.* After each apply that changed something — no refusal, no `#noChange` —
+the manager's turn records the change through `ChangeJournal record:` (`System`; a no-op until
+WS-RJ1 installs a recorder) as a `#codeChange` entry: the request, the prior state of its target
+read before the apply (only while a recorder is installed), a sequence number of the manager's,
+one per change, which the result carries (`CodeChangeResult >> sequence`), the epoch after the
+change, the workspace handle the request came with and whether a files entry follows. The
+journal's order is the manager's apply order. `PackageManager apply: aCodeChange origin:
+aHandleOrNil filesFollow: aBoolean ifRefused: aBlock` is a tool's request, carrying the handle and
+the flag;
+`apply:` and `apply:ifRefused:` carry the requesting process's origin, say that no file is written
+and are no tool's request. The turn applies the change with `ChangeJournal origin` bound to the
+handle, so the change records its installs announce carry it (`SystemChange >> origin`), and say
+whether they were a tool's request (`isThroughTools`): an evaluation's own `apply:` is the image's
+alone (ADR-035 F.3). The files the sources writer writes are not in the manager's entry: the
+writer is asked after the turn and its own turns ask the manager (`packageNames`, `packageNamed:`),
+so the manager's turn cannot wait on it without deadlock. The session that asked the writer
+records them instead, through the same seam, as a `#filesWritten` entry keyed by the change's
+sequence number — a package change advances no epoch —, an empty list included (the integrator's
+ruling within D122).
+
 **C.2 One method change, end to end** (the browser's save, D.1): `code.save` → the session's
 task sends `PackageManager apply: (MethodSave class: C side: s source: text category: cat
 epoch: e)` → in the manager's turn: (1) `MethodCompiler compile: text in: C` (or `C class`)

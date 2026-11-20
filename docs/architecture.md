@@ -2321,3 +2321,23 @@ through `fileWrite`, which the host confines to the Tonel files of the directory
 (`mt_net::sources`; §4, "System services and the web listener as actors"). `manytalk build` and
 `manytalk verify` from the directory then see the change, and the bootstrap fixpoint (§8) proves
 that the in-image compiler, which compiled it, agrees with the Rust compiler on every method.
+
+*The MCP endpoint and the change journal's seam (ADR-035 C, E, J.9; slice WS-MC1a, 2026-11-20).*
+`corpus/Mcp-Server`'s `McpEndpoint` answers the Model Context Protocol's JSON-RPC in both eras —
+2026-07-28 statelessly, the legacy revisions through `initialize` — over whatever carries its lines
+(standard input and output from WS-MC1b, HTTP from WS-MC3), corpus code over `Json`, the host moving
+bytes only. Each tool is one `ToolSession` operation or a few, so the browser and an agent share one
+implementation: the browsing and the code tools are answered by the endpoint's own session, which
+evaluates nothing, and `evaluate`, `inspect` and `release` by the durable session of the workspace
+their handle names — a tab's two processes over an in-image channel instead of a WebSocket, its
+front process named `session <n> mcp <name>`, bounded and closed when idle. Every change made
+through the tools and the package manager, every evaluation and every change record passes one
+seam, `ChangeJournal record:` (a no-op until WS-RJ1): `PackageManager`'s turn records each change in
+apply order under a sequence number of its own, the session the files its writer wrote for it under
+that number (the writer's turns ask the manager, so the manager's turn cannot wait on it) and every
+evaluation with its source and outcome, the endpoint each change record the tools did not make and
+a gap entry for any its feed missed, and every reply waits for its entries. What an evaluation
+changes through a code-modification primitive (`primAt:put:`, `primRemoveKey:`,
+`primAddSelector:withMethod:`, `primRemoveSelector:`, `primDefine:`, `primBind`, `primUpdate:`,
+`ValueClass primNamed:…`) announces nothing and is not itemized; WS-RJ1 detects it by the
+code-modification epoch.
