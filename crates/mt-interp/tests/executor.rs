@@ -750,6 +750,68 @@ fn a_held_settlement_woken_before_its_release_holds_again() {
 }
 
 #[test]
+fn a_settlement_held_at_escrow_published_woken_before_its_release_holds_again() {
+    // Slice WS-K28 (the review's m2; ADR-011 A.1, C.3): the producer has published — the endpoint
+    // is `Ready` — and its settlement holds at #escrowPublished, to resume at settlement proper;
+    // a wake that is not the hold's release reaches it. It stays held, pending, until
+    // #releasePublication; then it succeeds and the recipient claims the unit. Before the fix the
+    // wake completed the producer at once; a re-park that lost the stashed settlement would re-run
+    // the publication on the release and fail the producer (the endpoint no longer `Pending`).
+    let mut s = Session::open(1, None);
+    assert_eq!(
+        s.int("Smalltalk at: #K28Pub put: (SharedStorage size: 3 initial: nil). 0"),
+        0
+    );
+    let producer = s.int(
+        "| script recipient | script := ScheduleScript named: #k28pub. \
+         script checkpoint: #escrowPublished for: #producer. \
+         script checkpoint: #releasePublication. \
+         script order: #releasePublication before: #escrowPublished. script install. \
+         recipient := Task execute: [ | endpoint | Processor activeProcess name: 'recipient'. \
+            endpoint := TransferReceiver new. K28Pub at: 1 put: endpoint. \
+            K28Pub at: 2 put: (Task execute: [ Processor activeProcess name: 'producer'. \
+               TransferResult build: [ Array new: 3 ] ] transferTo: endpoint) observation. \
+            Checkpoint await: #k28Claim. endpoint claim size ]. \
+         K28Pub at: 3 put: recipient observation. \
+         Checkpoint await: #escrowPublished. \
+         (K28Pub at: 1) isReady ifFalse: [ ^ -1 ]. \
+         (K28Pub at: 2) isPending ifFalse: [ ^ -2 ]. \
+         (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = 'producer' ]) at: 1",
+    );
+    let producer = Pid(u64::try_from(producer).expect("the producer's pid"));
+    let parked = |s: &Session| s.sched.slot(producer).map(|slot| slot.state());
+    assert_eq!(parked(&s), Some(SlotState::Waiting), "the producer holds");
+    // The wake that is not a release.
+    assert!(s.sched.wake(producer), "the producer was parked");
+    assert_eq!(
+        s.int(
+            "| var n | n := 0. [ (K28Pub at: 2) isPending and: [ (n := n + 1) < 100 ] ] \
+             whileTrue: [ Processor yield ]. (K28Pub at: 2) isPending ifTrue: [ 1 ] ifFalse: [ 0 ]"
+        ),
+        1,
+        "the producer still holds after the wake: {:?}",
+        s.trace()
+    );
+    assert_eq!(
+        parked(&s),
+        Some(SlotState::Waiting),
+        "parked at the hold again"
+    );
+    // The release: settlement proper, then the recipient's claim.
+    assert_eq!(
+        s.int(
+            "Checkpoint reach: #releasePublication. \
+             [ (K28Pub at: 2) isPending ] whileTrue: [ Processor yield ]. \
+             Checkpoint reach: #k28Claim. \
+             ((K28Pub at: 2) isCompleted ifTrue: [ 1 ] ifFalse: [ 0 ]) \
+               + ((K28Pub at: 3) value = 3 ifTrue: [ 10 ] ifFalse: [ 0 ]) \
+               + ((ScheduleScript named: #k28pub) uninstall ifTrue: [ 100 ] ifFalse: [ 0 ])"
+        ),
+        111
+    );
+}
+
+#[test]
 fn a_cancelled_hold_does_not_hold_a_later_settlement_hold() {
     // Slice WS-K28 (the review's m1; ADR-011 A.1, C.3; ADR-018 I): a borrower held at a declared
     // Smalltalk checkpoint (#k28rHeld, ordered after #k28rLate, which nobody reaches) is cancelled
