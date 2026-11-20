@@ -4,7 +4,8 @@ Status: Accepted (the administrator's approval 2026-10-18 after the acceptance r
 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks),
 its transaction design stays Proposed until M5; open questions as recommended"); its amendment for
 ADR-024, a third crate that may hold `unsafe`, `mt-platform` (D52), accepted as built on 2026-11-02
-(D53); that crate's macOS and Linux functions by D94 (ADR-032 D.8; the note of 2026-11-12)
+(D53); that crate's macOS and Linux functions by D94 (ADR-032 D.8; the note of 2026-11-12) and
+`signal` by D127 (ADR-035 C.3; the note of 2026-11-20)
 Date: 2026-10-17
 
 ## Context
@@ -204,6 +205,21 @@ would write ourselves.
   `// SAFETY:` comment (the handle the `JoinHandle` keeps open, a `GROUP_AFFINITY` on the caller's
   frame); the Windows system module has seven blocks before and after. No function, no
   slice, no `Send` or `Sync` and no dependency is added; macOS and Linux set nothing.*
+  *Note 2026-11-20 (ADR-035 C.3, the administrator's decision D127; slice WS-MC1b):* the
+  administrator chose "Approve `signal` (Recommended)". One foreign function joins `mt-platform`'s
+  shipped ones on macOS and Linux: `signal` (`unsafe extern "C"`, from `libSystem` and the C
+  library, which every Unix executable links already), behind the safe wrapper `on_termination`
+  (`signals.rs`), so that `SIGINT` and `SIGTERM` set a flag of the caller's and `manytalk mcp`
+  stops cleanly within Claude Code's window. Two `unsafe` blocks, each with its `// SAFETY:`
+  comment: the call of `signal`, which takes a signal number and the address of an `extern "C"`
+  handler that lives for the process and reads no memory of this process; and the handler's store,
+  through a pointer an `AtomicPtr` holds — null, or the address of the `'static AtomicBool` the
+  wrapper was given, which lives for the rest of the process —, an atomic load and an atomic
+  store, neither allocating, locking nor calling the C library, so async-signal-safe. `signal`
+  has BSD semantics on macOS and on glibc and musl: the handler stays installed, and an
+  interrupted read is restarted. Nothing is added on Windows, where Claude Code closes a stdio
+  server's standard input instead (the wrapper answers `false`). No slice, no `Send` or `Sync` and
+  no dependency is added.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

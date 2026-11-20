@@ -32,6 +32,10 @@
 //! - [`advise_huge_pages`]: huge pages over the count-up's scratch heap alone (ADR-032 D.4, D.8;
 //!   the owner's decision D97) — the same `madvise` with `MADV_HUGEPAGE`, on Linux alone; nothing
 //!   elsewhere, and a refusal leaves the pages small.
+//! - [`on_termination`]: `SIGINT` and `SIGTERM` set a flag instead of ending the process, so that
+//!   `manytalk mcp` stops cleanly (ADR-035 C.3; the administrator's decision D127) — `signal` from
+//!   the C library on macOS and Linux, its handler one atomic store; nothing on Windows, where
+//!   Claude Code closes a stdio server's standard input instead.
 //!
 //! On Windows (ADR-024 B; D52):
 //!
@@ -70,7 +74,7 @@
 //! No shipped build compiles it: D52's condition for a shipped call, slice WS-N2.1's probe, asked
 //! for none (ADR-024 B.8).
 //!
-//! # The rule (ADR-007, as amended by D52 and D94)
+//! # The rule (ADR-007, as amended by D52, D94 and D127)
 //!
 //! The workspace denies `unsafe`; `mt-core`, `mt-heap` and this crate opt in at crate level. Here
 //! every foreign function is declared by hand in an `unsafe extern` block — `"system"` with
@@ -100,12 +104,14 @@ mod macos;
 mod memory;
 mod pages;
 mod placement;
+mod signals;
 mod topology;
 
 pub use groups::{GroupSpread, ProcessorGroup, WorkerPlacement, active_processors, assign_groups};
 pub use memory::{Memory, memory, physical_memory};
 pub use pages::{Atomics, GRANULE, advise_huge_pages, give_back, take_back};
 pub use placement::ThreadPlacement;
+pub use signals::on_termination;
 pub use topology::{Core, Placement, Processor, Slice, Topology, current_processor, topology};
 
 #[cfg(windows)]
