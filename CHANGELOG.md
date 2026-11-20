@@ -273,6 +273,13 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
 - The chain's bounds: at most eight segments, 4 096 entries of its logs and 65 536 of its owner's
   steps while it holds a buffered write. No workload measured reached the entries; the bounds are
   constants of the runtime, not options.
+- **A scripted checkpoint can be passed by a leftover wake-up** (D128; slice WS-K28's finding):
+  under `--parallel --level0`, a process that a test's `ScheduleScript` holds at a checkpoint can be
+  resumed by a wake left over from its earlier park and run past the hold. The conformance test
+  `ConformanceTransferTest>>testRecipientTerminatesWhileProducerInsidePublication` then fails with
+  "Assertion failed", about once in 30 000 to 90 000 seeds at 63 workers and more often with fewer;
+  it failed seed 701 of the Windows gate's stage-7 soak. Only tests that install a `ScheduleScript`
+  can see it, programs never; 0.4.0 has it too. The fix follows 0.5.0.
 - On Windows a write blocked on a peer that stopped reading ends at its send timeout, at most 30 s,
   not at a close; the x86_64 archive under ARM64 Windows' emulation is not supported.
 - The tag budget: about 1.3 hours of allocating parallel callbacks on 15 workers without a full
