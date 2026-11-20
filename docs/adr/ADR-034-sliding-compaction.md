@@ -810,7 +810,16 @@ design's two questions "Halve its semispaces" for `--zeroed-semispaces` and "Cap
   the reservation less the from-space's carved words, K15's budget), a copy chunk and one 16 MiB
   step; the pause that passed it returns within it. A save's copy under a compacting heap passes
   it so (C.3). So the promise is "never outside a copy; inside one by at most its live words and a
-  step; within it again by that pause's end".
+  step; within it again by that pause's end". *Two more excesses* (WS-RC4's review, m5), stated
+  rather than given back, since giving back first would not be cheap: **inside a compaction that
+  B.2's test chose with no switch**, the idle semispace keeps its commit — ADR-032's touched
+  pages, which the heap returns to after it — and the side tables are committed beside it for
+  that compaction, so the charge may pass the ceiling by their share, up to about 2.2 % of the
+  carved words (A.3), until the pause gives the tables back (C.5); and **side tables held through
+  a capped copy** (a copy while `auto` has switched the heap, a save's copy under `always`) are in
+  the room's reckoning but not in the copy's tails' budget, so such a copy may carve past the room
+  by their committed words. As read on the administrator's Windows machine (WS-RC4's notes), m6's
+  copies carved past the room by 42 words, a page above the from-space's top.
 - *The refusal inside a copy* (D125; ADR-024 B.6 as amended). The commit ahead stops at the room,
   so a copy that carves past it — `never` near its bound with many open labels, a save's copy under
   a compacting heap — commits on demand, and **a commit the system refuses there ends the process
@@ -3122,11 +3131,53 @@ semispace and C/2 as the bound under each setting.
 **The checks.** On the release machine: clippy `-D warnings` for macOS, for `x86_64-pc-windows-msvc`
 (default and all features) and for `aarch64-pc-windows-msvc`, `mt-heap`, `mt-platform` and
 `manytalk`, all targets, clean; `cargo test -p mt-heap -p mt-platform`, 196 and 35 passed;
-`scripts/check.sh` at e4923512 under the measuring lock, from 08:25 to 08:40: all gates passed. On
-the administrator's Windows machine: prepared (the arm's tests, the m6 row's peak commit, the
-controls; counted readings, no timing), run in a window the integrator asks for; the timed readings
-(a give-back's time in m6's pauses, a never-touched decommit against a touched one) wait for a quiet
-window.
+`scripts/check.sh` at e4923512 under the measuring lock, from 08:25 to 08:40: all gates passed.
+
+**On the administrator's Windows machine** (x86-64, 64 cores, rustc 1.99.1), 2026-11-20 from
+09:13 to 09:35, the administrator's use beside it: builds, tests and counted readings, never a
+timing. The tip 8b89a8ae against the base main 630bab6c, each built there from its own worktree.
+
+- *Tests*: `cargo fmt --check` clean; at 8b89a8ae two of the new tests failed as written and were
+  corrected (4ce639c3): the refusal past the room, whose copy carved past the room by 42 words
+  where the test put its limit halfway, and `mt-platform`'s carve step, whose second limit lay past
+  a whole step; at 4ce639c3 `mt-platform` 46 passed, `arm_tests` 10 passed, `mt-heap` passed,
+  `manytalk`'s binary tests passed. `mt-heap` under the measuring feature `zeroed-semispaces`: 195
+  passed, 3 failed, WS-RC3's known three.
+- *m6* (D118's row, three runs a cell, the process's peak commit from `K32GetProcessMemoryInfo`,
+  MiB; the base's `never` cells read the same day, Part C's beside): under `never` with attempts
+  open at 1G 1 118 to 1 121 at 15 workers and 1 136 to 1 139 at 63, against the base's 2 100 to
+  2 102 (Part C 2 100 to 2 120) — the design's prediction about 1.2 GB —; at 256M 400 to 424
+  against 624 to 648; at 64M 212 to 235 against 244 to 267. The heap's charge in `gc-log`: at its
+  peak 1 040 MiB at 1G (1.016 C), 288 at 256M (1.125 C), 96 at 64M (1.5 C), each after its rule
+  step within the ceiling (1 024, 252 to 253, 64), the give-backs made in 18 to 33 pauses of the
+  run's records; the committed control under `never` lowered too where the base passed the ceiling
+  (256M: 387 to 408 against 611 to 635), and at 1G unchanged (640 to 655). Under `auto` every cell
+  read as Part C's within a few MiB (1G with attempts open 816 to 877 against 790 to 838), but the
+  committed control at 256M, 190 to 201 against 178 to 189: data.
+- *The controls*: `run --eval '3 + 4'` 170.2 to 170.4 MiB of peak commit against the base's
+  170.1 to 180.3; under `--zeroed-semispaces` 2 207.5 to 2 209.0 against 4 260.9 to 4 261.0 (the
+  prediction about 2.2 GB); with `--heap-limit 1G` beside it 1 182.7 to 1 182.8 against 4 261.0 to
+  4 270.5. The working set 92 to 97 MiB in each.
+- *The suite under `--heap-limit 48M`*: four runs at 15 and 63 workers, each exit 0 at 128.8 to
+  131.1 MiB of peak commit; in the `gc-log` build 189 collections, the heap's charge at most 48.0
+  MiB at a pause's peak and 28.7 after its rule step, never past the ceiling.
+
+The timed readings — a give-back's time in m6's pauses, a never-touched decommit against a touched
+one — wait for a quiet window.
+
+**The review's fixes** (WS-RC4's independent review of 4ce639c3: no major finding; merge after
+fixes): m1, the charge read at the top of the rule step as well, so that the pause's peak counts
+a copy's from-space before the switch's or the return's give-backs; m2, the to-space's commit read
+right after the commit ahead (`space::committed_ahead_here`) and the refusal's report sized as a
+carve's, so that a copy without the cap fails both tests; m3, rung 2's line pinned by a case of its
+own; m4, under the halved switch a ceiling below twice the image is refused naming twice the image
+(`image::below`, its `docs/cli.md` line; the test's halved shape on every platform); m5, C.6 states
+the two excesses that remain; m6, a test with the work between rounds on and allocation-led
+collections (`with_the_work_between_rounds_the_charge_stays_within_the_ceiling`); n2, the refusal's
+check of the top, which could race with other copying threads' carves, dropped; n5 to n7, wording.
+n3 stands as stated: a decommit the system refuses leaves the prefix lowered and its pages
+committed, so the charge reads low until a later commit, as before the slice
+(`Reservation::decommit_from`).
 
 **Findings** (stated, not looked into, D75).
 

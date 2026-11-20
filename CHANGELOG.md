@@ -146,8 +146,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   step stops at its limit. A pause within the ceiling gives nothing back. Under
   `--zeroed-semispaces` each semispace is half the ceiling, so its commit is the ceiling's (2 GiB
   at most, where it was 4.3 GiB), with the side tables' 1.1 % of it above once the heap has
-  compacted (D126), and the live set it holds stays below half the ceiling. Nothing changes on
-  macOS and Linux, nor under `--heap-fixed`.
+  compacted (D126), and the live set it holds stays below half the ceiling. Two excesses remain,
+  stated: a compaction that `auto` chose without a switch keeps the idle semispace's commit beside
+  its side tables, up to about 2.2 % of the carved words above the ceiling, and side tables held
+  through a capped copy add to what it may carve past the room. Nothing changes on macOS and
+  Linux, nor under `--heap-fixed`.
 
 ### Fixed
 

@@ -299,7 +299,9 @@ twice 2 GiB at any ceiling: the threshold's bound is half the ceiling under ever
 `--gc-compact` setting, without the compaction's 0.98 of it, so **the live set it holds is below
 half the ceiling** — about 1 GiB at its 2 GiB, where a compacting heap held up to about 1.96 GiB
 under it before —, a compaction holding a live set past a quarter of the ceiling in place that the
-copy's floor of twice it would not. The compaction's side tables are zeroed allocations under it
+copy's floor of twice it would not. So beside it a ceiling below twice the image is a usage error
+under every `--gc-compact` setting, the message naming twice the image as what it needs (WS-RC4's
+review, m4). The compaction's side tables are zeroed allocations under it
 too, about 22.5 MiB at its 2 GiB ceiling, committed whole at the first compaction and freed when
 given back (ADR-034 C.4; slice WS-RC3): **once the heap has compacted they are committed above
 the ceiling**, about 1.1 % of it, since the semispaces stay exactly half the ceiling each (the
