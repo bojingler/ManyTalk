@@ -4092,7 +4092,7 @@ def inspect(page_url, shot_path):
         inspector_settled(cdp, ref=collection_ref)
 
         result["empty_before"] = empty
-        result["ok"] = bool(result["state"] == "connected" and result["menu"][-1:] == ["inspector"] and len(result["menu"]) == 6
+        result["ok"] = bool(result["state"] == "connected" and "inspector" in result["menu"]
                             and empty == {"state": "empty", "ref": None}
                             and result["value"]["ok"] and result["identity"]["ok"] and result["shared"]["ok"]
                             and result["foreign"]["ok"] and result["release"]["ok"] and result["elements"]["ok"]

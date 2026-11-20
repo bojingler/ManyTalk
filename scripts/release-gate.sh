@@ -283,12 +283,16 @@ gc_soak_filters=(
 # WS-E10.2) sets the copy threads and collects only where the run copies with threads, and sets
 # the compaction to always and collects only where the run does not start under never — in the
 # counts' runs, never in the oracle's (Copier, never) —, so with it every count parted from the
-# oracle at that test's first collection, in both forms.
+# oracle at that test's first collection, in both forms. Since 0.5.0's release gate also the class
+# Mcp-Server.McpEndpointTest (slice WS-MC1a), whose helpers serve the endpoint slice by slice,
+# parking a millisecond after an idle slice and looping on the monotonic clock: with it the
+# oracle's two runs parted at collection 991 of 1 172 and agreed again after 1 104.
 gc_aligned_excluded=(
     --exclude 'Kernel-Compiler-Tests.MethodCompilerTest>>testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime'
     --exclude 'Kernel-Compiler-Tests.ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength'
     --exclude 'Kernel-Tests.BorrowTest>>testTenThousandRangeRegistrationsAreQuick'
     --exclude Web-Server.HttpServerTest --exclude Web-Tools.ToolSessionTest
+    --exclude Mcp-Server.McpEndpointTest
     --exclude 'Kernel-Tests.InspectorPrimitivesTest>>testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange'
 )
 # The oversubscription soak's seeds: the stage gates' N up to 100 (a rehearsal's N below it).
