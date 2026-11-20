@@ -2001,6 +2001,25 @@ What follows from this:
   connection's read poll —, so a sleep lasted until the server stopped. After a clean stop, a task
   an evaluation left sleeping is abandoned when the grace period (5 s) ends.
 
+### MCP workspaces: sessions with the role `mcp` (ADR-035 C.4; slice WS-MC1a)
+
+The image's MCP endpoint (`corpus/Mcp-Server`, no carrier yet: WS-MC1b gives it standard input and
+output, WS-MC3 `/mcp`) opens each of an agent's workspaces as a durable session of the two
+processes above, over an in-image channel instead of a WebSocket. Its front process is named
+`session <n> mcp <name>` — the Processes view shows the row as `session <n> [mcp] <name>`, and an
+evaluation of it as that session's —, its evaluator `session <n> evaluations`, as a tab's; its
+number is the listener's next (`HttpServer >> reserveSessionNumber`) when tabs share the image, so
+a tab and a workspace never share one. `session.attached` carries `role`, `tab` or `mcp`. A
+workspace is the endpoint's, not a connection of the listener: its row has no Cancel… of
+`server.cancelConnection`. `eval.evaluate` takes two optional arguments the endpoint uses, which a
+tab may use too: `arguments`, an Array of handles of the session's inspected objects, which become
+the arguments of the block the source answers (`[:shape | shape area]`; `notFound` for a handle
+the table does not hold, `evaluationFailed` when the source answers no block taking that many),
+and `printLimit`, which cuts `printString` at that many characters with a mark saying how many
+were cut and adds `printStringSize`. Every evaluation, and every code change with the files the
+sources writer wrote for it, passes the change journal's one seam (`ChangeJournal record:`, a
+no-op until WS-RJ1; ADR-035 J.9).
+
 ## Developing the page: `--assets-dir`
 
 The page, scripts and style sheet live in `web/` and are embedded into the image as the

@@ -1312,3 +1312,20 @@ answered against the `lifecycle.actors` row's.
   init turn); the test under the reference executor over 3 000 seeds, and under `--level0` and
   `--level0=broad` over 300 seeds of each executor; `Web-Tools` and `Web-Server` (194 tests) under
   both executors.
+
+## Amendment (ADR-035 C.4, D.5; D119; slice WS-MC1a, 2026-11-20): the MCP workspaces
+
+The image gains an MCP endpoint (`corpus/Mcp-Server`), whose workspaces are durable tool sessions
+of this record's two processes (D42) with the role `mcp`. A workspace's front process runs a
+`ToolSession` made a workspace (`beWorkspace:named:`) over an in-image channel (`McpChannel`, two
+`SharedQueue`s of request and reply texts) instead of a WebSocket: it is named `session <n> mcp
+<name>` — the session row the Processes view shows with the role word `mcp` and the workspace's
+name —, its evaluator `session <n> evaluations` as a tab's; `session.attached` gains `role` (`tab`
+or `mcp`). Its number is the listener's next (`HttpServer >> reserveSessionNumber`) when tabs share
+the image, so a tab and a workspace never share a number. A workspace is the endpoint's, not a
+connection of the listener: its row offers no `server.cancelConnection`, and its evaluation is
+cancelled through its own session's request, as a tab's is. The handle naming a workspace (`w` and
+16 hex digits of operating-system entropy) is a name, not a capability (ADR-035 C.4). The read-only
+profile (`--mcp-tools read`, D.5) lists and answers browsing, the transcript, `image_info` and the
+diagnostics alone. No route, token or header changes here: `/mcp`, its token of its own, the
+`Host` and `Origin` checks are WS-MC3's.
