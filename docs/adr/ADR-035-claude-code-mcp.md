@@ -3,8 +3,9 @@
 Status: Proposed (2026-11-19; reviewed and revised the same day, the findings and their resolution
 at the end; its questions decided by the administrator the same day, D119: as recommended, except a
 separate token for `/mcp`, question 9, and several workspaces by handle, question 10; section J,
-recovery, proposed the same day, its questions open). Written at the administrator's request of
-2026-11-19 (Context); documents only, no code changed.
+recovery, proposed the same day, its questions decided on 2026-11-20 by D122: every one as
+recommended). Written at the administrator's request of 2026-11-19 (Context); documents only, no
+code changed.
 Date: 2026-11-19
 Spec: §28.1, §28.2, §28.3, §28.6, §30.1, §31; §9 to §20 for the skills. ADR-005, -007, -008,
 -009, -011, -012, -013, -014, -017, -021, -024; the administrator's decisions D2, D6, D37, D42,
@@ -872,14 +873,15 @@ R's rounds and need no timing. The release is a minor version of its own, the in
 gaining the plugin's check (in `check.sh`); the evals stay advisory and the administrator's
 (question 12).
 
-### J. Recovery: checkpoints and the change journal (Proposed, 2026-11-19)
+### J. Recovery: checkpoints and the change journal (Proposed 2026-11-19; decided 2026-11-20, D122)
 
 The administrator, 2026-11-19 18:13: "We may need to prepare for the case that an image creshes or
 become unresponsive. Claude code should be able to revert to a last fixpoint (image save) and replay
 of the chage log "up to the last step" (which means work unit in claude code not last Smalltalk
-message send)." This section is Proposed and its questions (J.10) are open. It builds on the record
-as the administrator decided it (D119), on WS-AP1 as built (its notes below) and on D121; it was
-reviewed and revised the same day (J.12).
+message send)." This section was proposed on 2026-11-19; its questions (J.10) were decided on
+2026-11-20 by D122, every one as recommended. It builds on the record as the administrator decided
+it (D119), on WS-AP1 as built (its notes below) and on D121; it was reviewed and revised the same
+day (J.12).
 
 **J.1 What fails.** A *crash* ends the image's process: a fatal interpreter error, a panic, the
 memory ceiling, a kill. A *hang* leaves it alive and silent: an evaluation that reaches no send,
@@ -1131,7 +1133,8 @@ a child, and its host loop exposes the progress the watchdog reads.
 
 Order: after WS-MC2 and WS-MC3, before WS-CC1 closes, since WS-CC1 ships the hooks and the command.
 
-**J.10 Questions for the administrator** (open).
+**J.10 Questions for the administrator** (decided on 2026-11-20 by D122: every one as recommended:
+J1 (d), J2 (a), J3 (b), J4 (a), J5 (b), J6 (a), J7 yes, J8 yes).
 
 J1. **The checkpoint** (J.2): (a) a save of the running image at a unit's end, which needs M10's
 non-quiescent images; (b) the session's base and a replay of the journal; (c) a snapshot of the
