@@ -94,6 +94,14 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   and x86-64 (`spikes/gc-barrier`). The measuring builds `gc-log` (each collection's method, a
   compaction's phases, its chains and its words moved), `compact-regions` and `worker-groups`
   (below) never ship.
+- The §34.4 baseline of 0.5.0 (slice WS-P11), measuring only, in
+  `crates/mt-conformance/benches/RESULTS.md`'s section "ManyTalk 0.5: the §34.4 baseline (release
+  candidate d8f129a0)", the one `tools/baseline_check.py` reads: every category with the flag off on
+  the release candidate over two code layouts, written L0 (L1), the criteria binding L0, 0.4.0's
+  numbers beside them. The release gate's three checks cold at L0: 9.90× for 10 µs bodies on 15
+  workers, 8.87× for 100 µs bodies inside one transaction and 6.12× for 10 µs bodies inside one
+  transaction, against 8×, 7× and 5× (10.09×, 8.92× and 6.01× at L1, reported and not checked;
+  11.05×, 9.17× and 6.15× warm).
 - The design records since 0.4.0: ADR-035, Claude Code sessions with a running image, Proposed, its
   questions decided (D119, D122); ADR-033's and ADR-034's amendments by their slices.
 
@@ -266,10 +274,17 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   pure sends separated by stores inside one method, 3.05× for four and 4.84× for eight of 100 µs on
   15 workers, as measured for 0.3; Level 0 needs workers, and under the reference executor it gains
   nothing.
-- **What Level 0 costs with nothing to speculate**, as read for 0.4.0: `--level0`'s idle cost on the
-  dispatch-bound `Plain` loop +3.29 % against ADR-022 G.5's limit of 2 %, which no longer binds a
-  release (D82), and `--level0=broad`'s −4.00 to +0.13 % of `restricted`'s; read again in the tuning
-  after the collector and the JIT (D82).
+- **What Level 0 costs with nothing to speculate.** `--level0`'s idle cost on the dispatch-bound
+  `Plain` loop reads +2.98 % on the release candidate, the median of five placements (+2.46 to
+  +4.29 %; 0.4.0 +3.29 %), against ADR-022 G.5's limit of 2 %, which no longer binds a release
+  (D82), and `--level0=broad`'s `idle-broad` row on the `Plain` loop reads −0.61 to +0.28 % of
+  `restricted`'s over three sizes and two layouts (0.4.0 −4.00 to +0.13 %); read again in the
+  tuning after the collector and the JIT (D82).
+- **The flag-off rows against 0.4.0's.** Of the baseline's 537 values beside 0.4.0's, 184 lie
+  beyond 0.4.0's range, 61 of them by 3 % or more (38 up and 23 down), against 94 and 14 that
+  0.4.0's own two runs on the same binaries put beyond each other's; each is named in
+  `crates/mt-conformance/benches/RESULTS.md`, among them the collector's root-set pauses at the
+  base, 8 to 14 % longer with the image's 8 % growth, and the members inside a transaction, faster.
 - The chain's bounds: at most eight segments, 4 096 entries of its logs and 65 536 of its owner's
   steps while it holds a buffered write. No workload measured reached the entries; the bounds are
   constants of the runtime, not options.
@@ -297,7 +312,8 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   still reaches, a busy actor and two actors in a request cycle stay; any code of the image may
   change the collector's settings at run time (D120); no TLS.
 - The regression check of 10 µs bodies inside one transaction is checked at 5× on the release
-  machine; the administrator's 8× target is closed (D46).
+  machine, 6.12× cold on the release candidate (6.01× at L1); the administrator's 8× target is
+  closed (D46).
 
 ## [0.4.0] - 2026-11-17
 
