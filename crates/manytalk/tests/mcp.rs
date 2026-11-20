@@ -839,6 +839,49 @@ fn sigterm_stops_cleanly_while_an_evaluation_runs() {
     a_signal_stops_cleanly("-TERM", "sigterm");
 }
 
+/// A signal during the start (the slice review's m4): the build runs to its end, then the
+/// command stops before serving with the clean stop's exit, its lock released.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_signal_during_the_start_stops_before_serving() {
+    let Some(project) = shapes("early") else {
+        return;
+    };
+    let kernel = repo_root().join("corpus");
+    let mcp = Mcp::start(&[
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ]);
+    // The lock is taken after the signals are caught: once it names the process, a signal stops.
+    let lock = project.join("build/mcp.lock");
+    let deadline = Instant::now() + PATIENCE;
+    let holder = mcp.pid().to_string();
+    while std::fs::read_to_string(&lock).map_or(true, |text| text.trim() != holder) {
+        assert!(Instant::now() < deadline, "the lock was never taken");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let killed = Command::new("/bin/kill")
+        .arg("-INT")
+        .arg(mcp.pid().to_string())
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(
+        errors.contains("stopped before serving (a signal)"),
+        "{errors}"
+    );
+    assert!(lines.is_empty(), "nothing was served: {lines:?}");
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap(),
+        "",
+        "the lock is released"
+    );
+}
+
 #[test]
 fn list_tools_prints_the_table_one_definition_a_line() {
     let Some(image) = kernel("list") else { return };

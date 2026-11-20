@@ -95,8 +95,17 @@ use crate::session::{Outcome, RuntimeOptions, Session, ensure_image};
 const SLICE: Duration = Duration::from_millis(20);
 
 /// How long the image has to finish its stop after `SIGINT` or `SIGTERM` (C.3): within Claude
-/// Code's 500 ms between `SIGINT` and `SIGKILL`, with a margin for the exit.
-pub const STOP_AFTER_SIGNAL: Duration = Duration::from_millis(350);
+/// Code's 500 ms between `SIGINT` and `SIGKILL`, with a margin for the exit — 350 ms in a release
+/// build. A debug build, which the tests run and Claude Code does not, has a second: its stop
+/// takes 120 to 350 ms on the release machine under a test run's load (the review's n5).
+pub const STOP_AFTER_SIGNAL: Duration = if cfg!(debug_assertions) {
+    Duration::from_millis(1000)
+} else {
+    Duration::from_millis(350)
+};
+
+/// How long the setup — the sources writer, the listener — may take before the start fails.
+const SETUP_LIMIT: Duration = Duration::from_secs(60);
 
 /// How long the image has to finish its stop after the end of its input or a broken output.
 pub const STOP_AFTER_INPUT: Duration = Duration::from_secs(5);
@@ -292,6 +301,12 @@ fn resolve_project(
 }
 
 fn front(args: &McpArgs) -> Result<ExitCode, String> {
+    // D127: SIGINT and SIGTERM end the channel's input instead of the process (nothing on
+    // Windows, where Claude Code closes standard input) — caught first, so that a signal during
+    // the start is a stop too (the review's m4).
+    if cfg!(unix) && !mt_platform::on_termination(&TERMINATION) {
+        errln!("manytalk mcp: cannot catch SIGINT and SIGTERM; they end the process at once");
+    }
     let (project, note) = resolve_project(&args.project)?;
     if let Some(note) = &note {
         errln!("manytalk mcp: {note}");
@@ -307,11 +322,6 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
                 removed.display()
             );
         }
-    }
-    // D127: SIGINT and SIGTERM end the channel's input instead of the process (nothing on
-    // Windows, where Claude Code closes standard input).
-    if cfg!(unix) && !mt_platform::on_termination(&TERMINATION) {
-        errln!("manytalk mcp: cannot catch SIGINT and SIGTERM; they end the process at once");
     }
     let trace = match &args.trace_file {
         Some(path) => Some(crate::channel::Trace::into(create_private_file(
@@ -445,12 +455,17 @@ fn temporary_pid(name: &str) -> Option<u32> {
 }
 
 /// Whether the process `pid` is gone, read without a foreign call: `/proc/<pid>` on Linux; `ps -p`
-/// on macOS; `tasklist` on Windows. `None` when it cannot be told.
+/// on macOS; `tasklist` on Windows. `None` when it cannot be told — a reading that fails, is
+/// denied or says something else than "none" (the review's m3) —, which the caller takes for
+/// alive: a temporary file is removed only when its writer is surely gone.
 fn process_is_gone(pid: u32) -> Option<bool> {
     if pid == std::process::id() {
         return Some(false);
     }
     if cfg!(target_os = "linux") {
+        if !Path::new("/proc/self").exists() {
+            return None;
+        }
         return Some(!Path::new(&format!("/proc/{pid}")).exists());
     }
     if cfg!(windows) {
@@ -459,19 +474,28 @@ fn process_is_gone(pid: u32) -> Option<bool> {
         let output = std::process::Command::new(system_root.join(r"System32\tasklist.exe"))
             .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
             .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
             .output()
             .ok()?;
         let text = String::from_utf8_lossy(&output.stdout);
-        return Some(!text.contains(&format!("\"{pid}\"")));
+        // A row names the pid quoted; "no task" is a line without quotes (its words localised).
+        return match (output.status.success(), output.stderr.is_empty()) {
+            (true, _) if text.contains(&format!("\"{pid}\"")) => Some(false),
+            (true, true) if !text.trim().is_empty() && !text.contains('"') => Some(true),
+            _ => None,
+        };
     }
     let output = std::process::Command::new("/bin/ps")
         .args(["-p", &pid.to_string(), "-o", "pid="])
         .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
         .output()
         .ok()?;
-    Some(String::from_utf8_lossy(&output.stdout).trim().is_empty())
+    let text = String::from_utf8_lossy(&output.stdout);
+    // `ps -p` answers the pid with status 0, nothing with status 1; anything else is unknown.
+    match output.status.code() {
+        Some(0) if text.trim() == pid.to_string() => Some(false),
+        Some(1) if text.trim().is_empty() && output.stderr.is_empty() => Some(true),
+        _ => None,
+    }
 }
 
 /// Removes the temporary files an interrupted write left in the sources root and its package
@@ -645,11 +669,28 @@ pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> E
     code
 }
 
+/// The stop of a start the channel's end overtook (the review's m4): the clean stop's exit, with
+/// nothing served.
+fn stopped_before_serving(ended: Ended) -> ExitCode {
+    let why = match ended {
+        Ended::Signal => "a signal",
+        Ended::Input => "the end of standard input",
+        Ended::Output => "standard output's reader went away",
+    };
+    errln!("manytalk mcp: stopped before serving ({why})");
+    ExitCode::SUCCESS
+}
+
 fn serve_body(
     config: &Body,
     channel: &Arc<Channel>,
     progress: &HostProgress,
 ) -> Result<ExitCode, String> {
+    // The review's m4: the channel's end is read between the start's steps; the build and the
+    // image's load are single steps of the host's and run to their end first (C.3).
+    if let Some(ended) = channel.input.ended() {
+        return Ok(stopped_before_serving(ended));
+    }
     progress.enter(Phase::Building);
     let sources_root = match &config.project {
         Some(project) => Some(
@@ -665,6 +706,9 @@ fn serve_body(
         Some(project) => crate::project::build_for(project, "mcp")?,
         None => ensure_image(config.image.as_deref(), "mcp")?,
     };
+    if let Some(ended) = channel.input.ended() {
+        return Ok(stopped_before_serving(ended));
+    }
     progress.enter(Phase::Loading);
     // Sleeps in real time (ADR-011 notes "WS-K3"), as under `serve`.
     let options = RuntimeOptions {
@@ -673,6 +717,9 @@ fn serve_body(
     };
     let mut session =
         Session::open_with(&image, false, &options).map_err(|error| error.to_string())?;
+    if let Some(ended) = channel.input.ended() {
+        return Ok(stopped_before_serving(ended));
+    }
     session.warn_if_pre_boot("mcp");
     session.settings.discard_transcript.set(true);
     session.settings.transcript_to_stderr.set(true);
@@ -709,13 +756,24 @@ fn serve_body(
         .map_err(|error| error.to_string())?;
     // The channel is this process's alone (the review's m1): no other may read or write a line.
     *session.settings.channel_owner.borrow_mut() = Some(pid.0);
-    let pair = match session.run_bounded(pid) {
-        Outcome::Step(Step::Done(pair)) => pair,
-        other => {
-            return Err(format!(
-                "the endpoint could not start: {}",
-                describe(&other)
-            ));
+    // The setup in slices, the channel's end read between them (the review's m4).
+    let setup_started = Instant::now();
+    let pair = loop {
+        if let Some(ended) = channel.input.ended() {
+            session.stop_workers();
+            return Ok(stopped_before_serving(ended));
+        }
+        let outcome = session.run(pid, None, Some(Instant::now() + SLICE));
+        progress.slice_ended(session.heap.collections());
+        match outcome {
+            Outcome::Timeout if setup_started.elapsed() < SETUP_LIMIT => {}
+            Outcome::Step(Step::Done(pair)) => break pair,
+            other => {
+                return Err(format!(
+                    "the endpoint could not start: {}",
+                    describe(&other)
+                ));
+            }
         }
     };
     let (carrier, url, listener) = setup_answer(&session, pair)?;
@@ -804,6 +862,7 @@ fn serve_body(
                 let _ = session
                     .executor()
                     .run_all_until(None, Some(deadline.min(Instant::now() + SLICE)));
+                progress.slice_ended(session.heap.collections());
             }
         }
     }
