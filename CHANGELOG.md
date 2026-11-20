@@ -284,7 +284,8 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   beyond 0.4.0's range, 61 of them by 3 % or more (38 up and 23 down), against 94 and 14 that
   0.4.0's own two runs on the same binaries put beyond each other's; each is named in
   `crates/mt-conformance/benches/RESULTS.md`, among them the collector's root-set pauses at the
-  base, 8 to 14 % longer with the image's 8 % growth, and the members inside a transaction, faster.
+  base, 8 to 14 % longer, named beside the image's 8 % growth, and the members inside a
+  transaction, faster.
 - The chain's bounds: at most eight segments, 4 096 entries of its logs and 65 536 of its owner's
   steps while it holds a buffered write. No workload measured reached the entries; the bounds are
   constants of the runtime, not options.

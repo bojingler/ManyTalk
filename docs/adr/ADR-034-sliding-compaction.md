@@ -3284,8 +3284,8 @@ the MCP work ships in a release of its own (D119). Asked when the gates run: "Bo
    63 workers; 1 033 tests, 950 passed, 1 failed, 82 skipped), its 1000 seeds passing in the stage-6
    and stage-8 soaks there and in all three on the release machine; with it the stage-7
    differential's one disagreement and the stage-7 and stage-8 judges (291 of 292 and 299 of 300
-   rows). Slice WS-K28 found the cause in the test harness's scripted checkpoints, not in the
-   runtime: a leftover wake lets a process pass a hold that a test's `ScheduleScript` set, under
+   rows). Slice WS-K28 found the cause in the scheduler's scripted checkpoints, which only tests
+   install: a leftover wake lets a process pass a hold that a test's `ScheduleScript` set, under
    `--level0` only and in scripted tests only, about once in 30 000 to 90 000 seed runs, and 0.4.0
    has it too. The administrator chose to ship 0.5.0 as gated, the bypass a known limit and its fix
    merged after the tag (D128). On int-050's tip 32701f45 (WS-K27's three commits, the runtime and
