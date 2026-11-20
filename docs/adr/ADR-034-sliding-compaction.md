@@ -2640,3 +2640,112 @@ reservation's own refusal is what the tests meet):
 | E.4's oracles under `always`: the slide oracle, `heap-verify`, GC stress under both executors | the administrator's Windows machine | pending |
 | the refusal tests (`arm_tests`) | the administrator's Windows machine | pending |
 | the footprint: a requested compaction twice, peak commit | the administrator's Windows machine | pending |
+
+## Implementation notes of slice WS-P10.2, Part C (ADR-034 E.3, E.4, C.5; 2026-11-19 and 20)
+
+The administrator's Windows machine, on branch `ws-p10.2w`: WS-RC3's 5a1e52a5 with this slice's
+measuring commit on it (a755e1f1, its `gc_costs.rs` e25e3d53's). The administrator, 2026-11-19
+22:38: "The Mac, the Windows and the Linux machine are yours."; 22:42: "Windows will not be quite
+from 8am on." These notes are Part C's, beside Part B's (the Linux machine). Every number is in
+`benches/RESULTS.md`, this slice's section, "The administrator's Windows machine". The slice reads;
+it proposes no floor, cap or tolerance (D95, D100).
+
+**What was read.** C, WS-RC3's 5a1e52a5, against the base 0.4.0, each built on the machine from a
+`git archive` at L0, from 2026-11-19 23:57 to 2026-11-20 03:16:
+
+- Seven holds: `compact` at 1, 4, 8, 15, 32, 63 and 127 threads and the count-up's choice with
+  the copy beside each cell (h1, h2); E.1 (d)'s tight grid at the reference executor and the
+  default 63 workers (h3 to h6); m6 (h6); and h7, Windows' arm: the side tables' commit ahead and
+  decommit, `--zeroed-semispaces` at its 2 GiB ceiling, the `switch` row at 1G and 768M and the
+  base `run --eval nil`.
+- 166 minutes under the work directory's lock (projected 249.5), none voided, D55's 1 % at each
+  start (`OocOn=false` before each); four of the benches' 505 bracketed processes kept marked
+  (readings of 1.0 to 6.7 %).
+- Untimed after them: E.4's oracles at 63 and 127 threads, and the suite under `--heap-limit 48M`.
+- The chain ran under a deadline of 07:45 that no hold or run could pass; nothing was dropped.
+
+**E.3's answer (the Windows machine): the slide does not meet the copy's bandwidth.**
+
+- At 1 GiB the compaction takes 2.2 to 2.9 times the copy's pause per live MiB at one thread and
+  1.6 to 3.0 times from 32 threads up: 2.6 to 3.0 with the garbage at the top, where the slide
+  rewrites every slot and grows past 32 threads, 1.6 to 2.1 scattered.
+- The compaction's best, 0.028 ms per live MiB at 63 threads, is about the Linux machine's; the
+  copy's, 0.014, is about twice as fast as there, 0.63 of this machine's copy stream counted three
+  times (ADR-025 S3: 3.37 times the Linux machine's).
+- Below 1 GiB both slow past 32 threads; at 100 MiB the compaction takes 0.84 to 1.37 times the
+  copy at 63 and 127. The two named placements read within 0.94 to 1.07 of each other from 100
+  MiB. The count-up chose 8, 16 or 63 threads, start by start.
+
+**Windows' arm** (A.9, C.4, C.5), as WS-RC3 built it:
+
+- *The side tables' commit ahead* takes the carved share alone: 37 020 words over the kernel
+  image's live set, the peak commit 168.5 to 179.8 MiB at the default ceiling in every case, as
+  WS-RC3 read it beside main bbb12601. Its time falls in the mark.
+- *Their decommit* falls in a requested compaction's pause: 38 925 words in 29 to 39 µs, and
+  under `auto` the second's 37 035 in 23 to 35 µs; under `always` the later collection keeps them.
+- *The switch's decommit of the idle semispace*, 44.7 to 58.8 M words, takes 16.5 to 30.6 ms of
+  the switch's 21 to 42 ms pause, the drop's give-back 26.0 to 34.5 ms: about 1.5 times the Linux
+  machine's time a word, several times the release machine's (Part B's finding).
+- *`--zeroed-semispaces` at its 2 GiB ceiling* commits 4 373 MiB from the start; its tables are
+  allocations, freed when given back.
+
+**E.4 at 63 and 127 threads** (untimed).
+
+- The layout oracle and the copy's oracle pass at both counts (`MT_COPY_COUNTS=63,127`, the arm's
+  five tests among them: 237 passed): E.4's "at 63 and 127 on the administrator's machines" is
+  answered for Windows.
+- The heap verifier and the slide oracle under `always` pass at both counts and both executors;
+  GC stress passes in the release gate's form and in check.sh's (1 742 passed in each of sixteen
+  runs).
+- The aligned comparison of the fixpoint is equal over 2 973 collections.
+- **The aligned comparison of the suite differs exactly as on the Linux machine** (WS-K26's):
+  at collection 850 of 959, 1 700 437 live words against the oracle's 1 700 386, at 63 and 127
+  alike. With the arm here and main bbb12601 there, the same numbers say that the arm does not
+  cause it.
+- The suite under `--heap-limit 48M` passed 10 of 10 (five runs at 15 workers, five at 63).
+
+**E.5 (iii).** Every cell of the tight grid is stated at both executors: the build runs all 44
+down to 1.25 times the peak live words, `never` all 11 at three times; the base runs at three
+times alone, refused in 20 cells below it and out of memory in 13. This machine's peak live words
+lie 0.0 to 4.4 % above the release machine's (ruling 2: none more than 5 % apart).
+
+**m6, stated** (D118; 15 and 63 workers). As on the Linux machine, the open attempts make the new
+`auto` compact where the copy would have fitted: at 256M seven of seven collections, all within
+C/2, against the committed control's one; at 1G three of seven against none. Its longest pause is
+9.2 to 15.5 ms against the control's 6.5 to 17.9, and below `never`'s; every run exits 0; the
+touched memory (the peak working set, 66 to 109 MiB) lies below `never`'s (130 to 212). The
+readings call for no refinement.
+
+**The `switch` row and B.2's open margin.** As on the Linux machine no churn shows: every run at
+1G and 768M, at both executors, switches once and returns once; one pause a run gives pages back
+while switched (the drop's), and in one run also the copy right after the switch.
+
+**Departures** (each accepted by the integrator, on the plan or on its word since):
+
+- *C before WS-RC3's independent review* (the integrator's word): if the review changes the arm's
+  code, the rows it touches are read again (h7, and the `compact` and tight rows where the copy's
+  commit ahead counts). The two Cs differ outside `cfg(windows)` code in form only: WS-RC3's
+  shared lines in `compact.rs`, `gc.rs` and `background.rs`, whose answers off the arm are those
+  of before; the images are byte for byte the same.
+- *63 workers* (ruling 6): no 127-worker cells; the copy threads at 63 and 127 stay.
+- *Memory is the process's peak commit and peak working set* (`K32GetProcessMemoryInfo`), not the
+  heap's touched pages, which `gc-log` does not record (WS-P10.1's D3).
+- *The side tables' commit ahead has no time of its own*: it falls in the mark; its size shows in
+  `sideTableWords` and the peak commit.
+- *The `up` cells mix thread counts*: the count-up chose 8, 16 or 63 threads, start by start.
+- *One layout* (L0): no difference to the base is read as a finding (D75).
+- *base11 is an addition* (the integrator's word, 2026-11-19 23:5x, as on the Linux machine): the
+  base `run --eval nil`, rung 11's share's denominator, timed in h7.
+
+**Findings** (reported, not looked into, D75):
+
+- *The copy is about twice as fast here as on the Linux machine*, the compaction about as fast, so
+  the slide does not meet the copy's bandwidth on this machine while it does on that one.
+- *Giving pages back takes several times the release machine's time on both x86-64 machines*,
+  here a little longer than on Linux: the switch's decommit is its pause's larger part.
+- *A heap that slides nearly whole forms one long chain of waits*, as on the Linux machine: in the
+  `switch` row the longest chains reach 32 197 to 35 402 regions, the slides 159 to 227 ms on 8
+  threads, 0.33 to 0.46 ms per live MiB, near the one-thread rate.
+- *Under `never` at 1G with attempts open (m6) the peak commit is 2 101 to 2 120 MiB*, twice the
+  ceiling, against the committed control's 651 to 655; its working set is 162 to 212 MiB. A
+  commit, not a touch, stated as read.
