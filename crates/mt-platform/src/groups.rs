@@ -339,7 +339,8 @@ mod tests {
         }
     }
 
-    /// Each group's workers, and every prefix within one worker of its proportional share.
+    /// Each group's workers, and every prefix less than one and a half workers from its
+    /// proportional share.
     fn check(groups: &[ProcessorGroup], first: usize, threads: usize, spread: GroupSpread) {
         let out = assign_groups(groups, first, threads, spread);
         assert_eq!(out.len(), threads);
@@ -532,18 +533,32 @@ mod tests {
         assert_eq!(GroupSpread::PastProcessors.name(), "processors");
     }
 
-    /// On this machine: one group or none, so nothing is spread and no call is made.
+    /// On this machine, as the session calls it (the review's m1): with one group or none nothing
+    /// is spread and no call is made; with several (Windows past 64 processors) 127 workers
+    /// spread, worker 1 is given its group through its handle (`on_spawn`), counted as given, and
+    /// — woken after the call and made to wait once more — reads a processor of that group back.
     #[test]
     fn this_machine_spreads_where_it_has_groups() {
         let topology = crate::topology::topology();
         let placement = WorkerPlacement::new(&topology, 127, GroupSpread::PastProcessors);
-        if topology.groups().len() < 2 {
-            assert!(!placement.spreads());
-        }
-        let thread = std::thread::spawn(|| ());
+        let several = topology.groups().len() >= 2;
+        assert_eq!(placement.spreads(), several);
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            wait.recv().ok();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            crate::topology::current_processor()
+        });
         placement.on_spawn(1, &thread);
-        thread.join().unwrap();
-        if !placement.spreads() {
+        go.send(()).unwrap();
+        let processor = thread.join().unwrap();
+        if several {
+            assert_eq!(placement.outcomes(), (1, 0));
+            let group = placement.group(1).expect("worker 1's group");
+            let processor = processor.expect("the processor read back");
+            assert_eq!(processor.group, group.group, "{processor:?} {group:?}");
+            assert!(group.mask >> processor.number & 1 == 1, "{processor:?}");
+        } else {
             assert_eq!(placement.outcomes(), (0, 0));
         }
         assert!(active_processors() >= 1);
