@@ -328,10 +328,11 @@ level two, recycling garbage in place, the forced collection the only stop. The 
 parallel copying alone instead (D93; ADR-032, decided by D94): one stop-the-world collector whose
 copy the stopped workers and the heap's copy threads run together, built since slice WS-R1P.1
 ("Rounds" below), under ADR-032 E's heap rule and ceiling since slice WS-R1P.3, released as
-ManyTalk 0.4. Zoning by age and by provenance (ADR-033) is designed, Proposed, and not built;
-sliding compaction (ADR-034) is built by slices WS-RC0 to WS-RC2, `--gc-compact auto` the
-default since WS-RC2; both come before the JIT's design round (the administrator's decisions D99 and
-D102; the engine plan's rows RZ and RC).*
+ManyTalk 0.4. Zoning by age and by provenance (ADR-033) is designed, Proposed, its prototypes read
+on a branch that never merges, and not built; sliding compaction (ADR-034) is built by slices
+WS-RC0 to WS-RC4, `--gc-compact auto` the default since WS-RC2, and released as ManyTalk 0.5
+(F.3); both come before the JIT's design round (the administrator's decisions D99 and D102; the
+engine plan's rows RZ and RC).*
 
 **The shared heap (M2 slice 2).** One `SharedHeap` serves every worker:
 
@@ -2312,7 +2313,7 @@ callback's unhandled-error report reaches the `Transcript` service instead of st
 `server.cancelConnection` cancels another tab's connection task through the cancellation
 capability the listener holds for it, reading nothing of that process; and since slice WS-E9.0
 `server.cancelEvaluation` cancels an evaluation through the session that started it. The
-staged-conformance statement lists the debugger among what 0.4 leaves out (row `R-21.1-08`).
+staged-conformance statement lists the debugger among what 0.5 leaves out (row `R-21.1-08`).
 
 *The sources (ADR-021 D.6; slices WS-E8.4 and WS-E8.2; D37, question 9).* The browser's changes
 live in the running image and vanish with it — no image is saved at run time (ADR-005) — unless

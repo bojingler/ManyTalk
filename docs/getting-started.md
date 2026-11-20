@@ -2,9 +2,10 @@
 
 This walkthrough takes you from a checkout — or from the release archive — to evaluating ManyTalk
 code in a freshly built image, in the browser, and to changing the image's classes and methods from
-the browser. It describes ManyTalk 0.4 (version `0.4.0`, the build of ADR-032, whose collector
-copies in parallel; section 13), with restricted Level 0 behind `--level0` (section 11) and broader
-Level 0 behind `--level0=broad` (section 12); what 0.4 leaves out is listed at the end.
+the browser. It describes ManyTalk 0.5 (version `0.5.0`, the build of ADR-034, whose collector
+copies in parallel and compacts the heap in place where the copy would not fit; section 13), with
+restricted Level 0 behind `--level0` (section 11) and broader Level 0 behind `--level0=broad`
+(section 12); what 0.5 leaves out is listed at the end.
 
 ## 1. Prerequisites
 
@@ -48,12 +49,12 @@ generation (2013), AMD's Excavator (2015) and, in Intel's Atom line, Gracemont (
 Ryzen has them; some Intel processors sold since still lack AVX. No gate builds or runs one:
 `scripts/package.sh` refuses to build with `RUSTFLAGS` set on Windows.
 
-The release archive is the other way in: `manytalk-0.4.0-macos-arm64.tar.gz` holds the `manytalk`
+The release archive is the other way in: `manytalk-0.5.0-macos-arm64.tar.gz` holds the `manytalk`
 binary, a `kernel.mtimage` built from the `corpus/` it also holds, these documents and the
 specification — nothing to build. Check its digest and unpack it as the README's section [The
 release archive](../README.md#the-release-archive) shows (with its Gatekeeper note), then read
 `target/release/manytalk` below as `./manytalk` in the unpacked directory, which finds the image
-next to itself (section 3). On Windows the archive is `manytalk-0.4.0-windows-x86_64.zip`, with its
+next to itself (section 3). On Windows the archive is `manytalk-0.5.0-windows-x86_64.zip`, with its
 own lines and its SmartScreen note in the same README section.
 
 ## 2. Build the kernel image
@@ -71,7 +72,7 @@ class-side state and global bindings, ADR-014), runs the work the boot left — 
 of the actors it spawned — to quiescence, and writes the image with its idle actors (ADR-017 H)
 to `build/kernel.mtimage` (about 13 MB with the method sources, in about a quarter of a second).
 Two builds of the same sources are byte-identical. An image is read by the binary of its runtime
-layout, 10 since 0.2 (ADR-023 D.2; unchanged in 0.3 and 0.4, ADR-028 P.2, ADR-032 E.9), so an image
+layout, 10 since 0.2 (ADR-023 D.2; unchanged in 0.3 to 0.5, ADR-028 P.2, ADR-032 E.9), so an image
 an older binary built is rebuilt, not reused — `verify` refuses it, and `run`, `test` and `serve`
 do not check.
 
@@ -382,7 +383,7 @@ selection or the current line with **Do it** (Ctrl/Cmd-D) and shows the result; 
 (Ctrl/Cmd-P) inserts it after the selection, and **Inspect it** (Ctrl/Cmd-I) opens it in the
 Inspector. A failed evaluation lists its logical stack under the status line — the class and
 selector of each activation of your evaluation, `[] in` for a block —, which is where a debugger
-would be: 0.4 has none (section 14). The transcript shows what the image writes to `Transcript`:
+would be: 0.5 has none (section 14). The transcript shows what the image writes to `Transcript`:
 evaluate `Transcript show: 'hi'; cr. 3 + 4` and `hi` appears in the transcript pane while `7`
 appears in the workspace; under `serve` it also shows the report of an error a callback did not
 handle. The **Transcript** item shows the same transcript full width. The selected item is
@@ -497,7 +498,7 @@ target/release/manytalk serve --image build/kernel.mtimage --sources-dir corpus/
   (§28.6.1): the pane names the properties and offers **Create new version**, a new class under
   the name with the methods recompiled from their sources; the old class stays listed, marked
   `v1 retired` and read-only, and its instances keep working with it (§28.6.2, §28.6.6). A class
-  with subclasses gets no new version in 0.1 to 0.4 (D37, question 12), and the pane names them. A
+  with subclasses gets no new version in 0.1 to 0.5 (D37, question 12), and the pane names them. A
   rename, `Object` as the superclass and anything beyond the comment and the category of a kernel
   class are refused.
 - **Remove class… / Remove package…:** removes the selected class or package after a confirmation;
@@ -528,7 +529,7 @@ target/release/manytalk verify corpus build/kernel.mtimage
 ```
 
 Only the browser's operations are written: a method installed by evaluating code in the workspace
-changes the image alone. Where a debugger would be, 0.4 has the error-report viewer of section 6 —
+changes the image alone. Where a debugger would be, 0.5 has the error-report viewer of section 6 —
 a failed evaluation's logical stack, a callback's unhandled errors in the Transcript, **Cancel…**
 for an evaluation — and no debugger (D37, question 2). [web-tools.md](web-tools.md) has the
 details, and [SECURITY.md](../SECURITY.md) what `--sources-dir` grants.
@@ -1049,8 +1050,10 @@ every evaluation of the workspace so, the Processes view's Level 0 line opening 
 
 ## 13. The collector
 
-ManyTalk 0.4's collector is the stop-the-world copying collector of the earlier releases, its copy
-now made by several threads at once (ADR-032; the administrator's decisions D93 and D94): when a
+ManyTalk 0.5's collector is the stop-the-world copying collector of the earlier releases, its copy
+made by several threads at once since 0.4 (ADR-032; the administrator's decisions D93 and D94), and
+since 0.5 compacting the heap in place where its copy would not fit under the ceiling (ADR-034;
+the heap rule below): when a
 collection stops the workers, the stopped workers and the heap's own **copy threads** copy the
 survivors together, and the program goes on when the last of them is done. A program sees nothing
 else: allocation, stores and the safepoint poll are as they were, and under the reference executor a
@@ -1148,13 +1151,13 @@ D109); two cases call for the option, each an advice from the readings below, no
   on the release machine", "… on the administrator's Windows machine" and "… on the administrator's
   Linux machine".
 
-## 14. What 0.4 leaves out
+## 14. What 0.5 leaves out
 
-ManyTalk 0.4 is the reference language — stages 1 to 6 of the specification's sequence under both
+ManyTalk 0.5 is the reference language — stages 1 to 6 of the specification's sequence under both
 executors, Level 0 disabled (§21.1) — in every execution without `--level0`, restricted Level 0
 (stage 7) with `--level0` (section 11) and broader Level 0 (stage 8) with `--level0=broad` (section
 12). The staged-conformance statement in
-[conformance.md](conformance.md#the-staged-conformance-statement-of-manytalk-04) lists what it
+[conformance.md](conformance.md#the-staged-conformance-statement-of-manytalk-05) lists what it
 leaves out, each refused before it has any effect and each refusal tested: replay, public
 `become:`, unrestricted native integration, describers, persisted non-quiescent images, parcels
 (`manytalk pack` answers "not implemented yet"), a debugger, platforms other than macOS on Apple
@@ -1170,7 +1173,7 @@ $ target/release/manytalk run --level0=broad --eval 'StagedConformance current l
 #broad
 ```
 
-Beside the statement, the known limits of 0.4:
+Beside the statement, the known limits of 0.5:
 
 - The browser's edits live in the running image unless `manytalk serve --sources-dir` writes them
   to the sources (section 7), and a new version of a class with subclasses is refused (the
@@ -1200,15 +1203,16 @@ Beside the statement, the known limits of 0.4:
   transaction holds every entry strongly (ADR-023 B.2), which the contract allows: no entry is ever
   promised to vanish (section 4).
 - The collector stops the world for every collection, its pause growing with the live heap: at
-  the cores less one a 1 GiB heap paused 18 to 44 ms on the machines read (section 13). The
+  the cores less one a 1 GiB heap's copy paused 18 to 44 ms on the machines read (section 13). The
   count-up's choice falls short of that from about half a GiB live, where `--gc-threads` with the
   cores less one is the advice; a probe that tried more threads on a session's own collections was
-  read and is not shipped (the administrator's decision D109). One attempt's large graph collected
-  while the attempt is open pauses longer with more threads — on the release machine 65 ms at one
-  copy thread and 381 ms at 15 for 128 MiB, where the same graph committed takes 49 down to 5 ms —,
-  the suspected cause the threads' contention on the attempt's shared copy chunk (ADR-032 A.4;
-  WS-P9.1's `shapes` row), not fixed in 0.4. Zoning by age and sliding compaction are designed (ADR-033, ADR-034) and
-  not built.
+  read and is not shipped (the administrator's decision D109). Where the heap compacts, its pause
+  is longer than a copy's would be: on the release machine 2.0 to 2.9 times the copy's at the same
+  collection points with the count-up's threads, about 1.6 times at one thread, and a heap whose
+  words nearly all move slides near one thread's rate (ADR-034's readings; the CHANGELOG's known
+  limits). Each attempt open at a collection takes a copy chunk of its own, 512 KiB at a 1 GiB
+  ceiling, so a thousand open attempts make `auto` compact where the copy would fit. Zoning by age
+  (ADR-033) is designed, its prototypes read on a branch, and not built.
 - The release archive is unsigned and not notarised: the README's Gatekeeper note says what to do.
 
 ## 15. Where to look next

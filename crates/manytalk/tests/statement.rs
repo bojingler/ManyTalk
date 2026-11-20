@@ -304,7 +304,7 @@ fn the_image_carries_the_statement_the_binary_prints() {
             assert_eq!(with(flag, "StagedConformance current levelZero"), mode);
             assert_eq!(
                 with(flag, "StagedConformance current"),
-                format!("ManyTalk 0.4.0 (the reference language, stages 1 to 6, {printed})")
+                format!("ManyTalk 0.5.0 (the reference language, stages 1 to 6, {printed})")
             );
             assert_eq!(with(flag, "RuntimeDiagnostics levelZero first"), mode);
             assert_eq!(with(flag, "RuntimeDiagnostics levelZero size"), "30");

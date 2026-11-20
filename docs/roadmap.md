@@ -12,7 +12,7 @@ text is in the repository's history, `git show v0.4.0:docs/roadmap.md`.
 
 ## Where things stand
 
-**ManyTalk 0.4.0** (2026-11-17) is the current release and the one supported series (D45), for
+**ManyTalk 0.5.0** (2026-11-XX) is the current release and the one supported series (D45), for
 macOS on Apple Silicon and Windows 11 on x86_64, with image format 1, bytecode 2 and runtime
 layout 10. It implements the reference language, stages 1 to 6 under both executors, with
 restricted Level 0 (stage 7) behind `--level0` and broader Level 0 (stage 8) behind
@@ -20,7 +20,12 @@ restricted Level 0 (stage 7) behind `--level0` and broader Level 0 (stage 8) beh
 [ADR-032](adr/ADR-032-parallel-copying.md)'s: every collection still stops the world, its copy made
 by the stopped workers and the heap's copy threads together, a count-up at every start choosing
 how many, and a heap rule keeps pauses near 2.5 % of the time under a ceiling of a quarter of
-physical memory. What it leaves out, stage 9 among it, is refused before effect with a test
+physical memory; with [ADR-034](adr/ADR-034-sliding-compaction.md)'s sliding compaction
+(`--gc-compact auto`, the default) a collection whose copy would not fit under the ceiling compacts
+the heap in place instead, so that the ceiling holds a live set up to about 98 % of itself. Its
+application projects build an application's packages over the kernel (ADR-035 B), and the MCP
+endpoint is in the image, not yet reachable. What it leaves out, stage 9 among it, is refused
+before effect with a test
 ([the staged-conformance statement](conformance.md)). The [README](../README.md) gives the status
 in full and the [CHANGELOG](../CHANGELOG.md) the release's known limits.
 
@@ -31,8 +36,8 @@ section 5; D82, D99).
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | Zoning's evidence round (the engine plan's step RZ), then its build (RZB) if decided | [ADR-033](adr/ADR-033-zoning.md), Proposed, its questions decided (D102, D103) | started 2026-11-18 on the administrator's word: WS-Z0 done (the no-op store site, `scripts/check.sh`'s bypass test; in the first release after 0.4.0, D101); WS-Z1 (the counts and the break-evens) and WS-Z2 (the barrier's costs on both machines; the break-evens now at the release machine's) done; the administrator decided stage I, then stage T (D114): WS-Z3a (the zones and stage I) and WS-Z3b (stage T, and B.4's cards for large holders, D115) done on a branch that never merges, each reviewed independently; WS-Z3r's readings started 2026-11-19 | the administrator, twice: after WS-Z1 and WS-Z2 whether the prototypes are built, after WS-Z4 whether zoning is |
-| 2 | Sliding compaction (step RC), beside the zoning round | [ADR-034](adr/ADR-034-sliding-compaction.md), Proposed, its questions decided (D104) | started 2026-11-18: WS-RC0 (the roots' two visits, the heap verifier, the layout oracle), WS-RC1 (the compaction behind `--gc-compact always`, reviewed) and WS-RC2 (`--gc-compact auto` the default: the copy wherever it fits under the ceiling, the compaction where not, a live set up to about 0.98 of `--heap-limit`; `RuntimeDiagnostics collectGarbageCompacting` and `compactions`; reviewed) and WS-RC2b (D113: a switched heap returns once the copy fits again) done; WS-P10.1 (the readings on the release machine) done, the administrator deciding on them D116 (`auto` takes `budget`'s meaning), D117 (`collectGarbageCompacting` kept) and D118; WS-RC2c (the side tables kept and their pages given back, where remaking them zero-filled the reservation's share, a defect P10.1 found; reviewed) done; WS-RC2d (D116: `auto`'s bound C′ from the start, `budget` retired; a return's give-back the review found missing; reviewed) done 2026-11-19; WS-RC3 (Windows' reservation arm, on the administrator's Windows machine; reviewed) and WS-P10.2 (the readings on both x86-64 machines) done 2026-11-20, with WS-K26 (the release gate's aligned comparison leaves out a test that branches on the run's settings); WS-RC4 (D124 to D126: on Windows the ceiling bounds the commit charge too, the copy's commit ahead within the room, `--zeroed-semispaces` halved; reviewed) built, its Windows readings taken; next the release (WS-RCH) | built whatever zoning's outcome (D102); its release by the gates on both machines |
+| 1 | Zoning's evidence round (the engine plan's step RZ), then its build (RZB) if decided | [ADR-033](adr/ADR-033-zoning.md), Proposed, its questions decided (D102, D103) | started 2026-11-18 on the administrator's word: WS-Z0 done (the no-op store site, `scripts/check.sh`'s bypass test; released in 0.5.0, D101); WS-Z1 (the counts and the break-evens) and WS-Z2 (the barrier's costs on both machines; the break-evens now at the release machine's) done; the administrator decided stage I, then stage T (D114): WS-Z3a (the zones and stage I) and WS-Z3b (stage T, and B.4's cards for large holders, D115) done on a branch that never merges, each reviewed independently; WS-Z3r's readings started 2026-11-19 | the administrator, twice: after WS-Z1 and WS-Z2 whether the prototypes are built, after WS-Z4 whether zoning is |
+| 2 | Sliding compaction (step RC), beside the zoning round | [ADR-034](adr/ADR-034-sliding-compaction.md), Proposed, its questions decided (D104) | released as ManyTalk 0.5.0 (2026-11-XX; the release WS-RCH, ADR-034 F.3): WS-RC0 to WS-RC4 built and each reviewed — the roots' two visits, the heap verifier and the layout oracle, the compaction, `--gc-compact auto` the default with its bound C′ from the start (D113, D116), `collectGarbageCompacting` (D117), Windows' reservation arm and its commit charge within the ceiling (D124 to D126) —, read on the release machine (WS-P10.1) and on both x86-64 machines (WS-P10.2), D118's findings answered; its known limits in the CHANGELOG's entry | built whatever zoning's outcome (D102); released by the gates on both machines |
 | beside 1 and 2 | Claude Code sessions with a running image, for application development (MCP in the image, application projects, the plugin `manytalk` with its skills and a guide) | [ADR-035](adr/ADR-035-claude-code-mcp.md), Proposed, its questions decided (D119; section J, recovery, D122) | decided 2026-11-19; first WS-AP1 (application projects) after WS-E10.2, then WS-MC1a to WS-MC4, WS-CC1 and WS-CC2, WS-RJ1 and WS-RJ2 (recovery, D122), about XL | a minor release of its own; the administrator's Claude Code for two sessions and Windows machine for about two hours |
 | 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines, not looked into; nothing built | the administrator's word, any look bounded (D75) |
 | 4 | The JIT compiler, steps J0 to J5 (stream J) | [the engine plan](engine-plan.md), section 6; J0 writes its ADR | not started; after RZ, RZB if built, and RC | J0's questions to the administrator and its go/no-go; J5's go/no-go for the default |
@@ -59,9 +64,9 @@ Zoning and sliding compaction come before the JIT's design round J0 (D99; ADR-03
   outcome, since the memory constraints of real applications are not known (D102). Its slices:
   WS-RC0 the roots' two visits and the heap verifier, WS-RC1 the compaction, WS-RC2 when it runs
   and its memory, WS-RC3 Windows' reservation arm on the administrator's Windows machine, the
-  readings WS-P10.1 on the release machine and WS-P10.2 on both x86-64 machines, and the release
-  WS-RCH, a minor version (F.3). Objects move only in a stop and no barrier is added; J0 takes the
-  roots' two visits as an input.
+  readings WS-P10.1 on the release machine and WS-P10.2 on both x86-64 machines, WS-RC4 the commit
+  charge on Windows, and the release WS-RCH, a minor version (F.3): ManyTalk 0.5.0. Objects move
+  only in a stop and no barrier is added; J0 takes the roots' two visits as an input.
 - **Waiting workers beside the copy.** On the administrator's Linux machine a collection with 127 −
   k workers waiting beside k copy threads paused 11 to 46 % longer than with none, on the
   administrator's Windows machine 0 to 13 % at 63 workers (ADR-032's notes of WS-P9.2). A reading:
@@ -150,6 +155,7 @@ age, in full in the release's tag) and `git show v0.4.0:docs/roadmap.md`.
 | M9 Broader Level 0 (stage 8) | 0.3.0 | 2026-11-10 | ADR-028 | `--level0=broad` |
 | The Level 0 levers | — | 2026-11-10 | ADR-029 | a study, closed and nothing built (D81) |
 | The collector's evidence round and build (steps R0, R1P) | 0.4.0 | 2026-11-17 | ADR-030 and ADR-030A (both parked), ADR-031, ADR-032 | parallel copying alone (D93): the count-up, the heap rule and its ceiling |
-| The checks side by side (WS-K22) | unreleased | 2026-11-17 | ADR-021's WS-K22 amendment | `scripts/check.sh` in lanes, the release gate in phases, the same coverage; 1000 seeds kept (D112) |
-| 0.4.0's leftovers in tests and comments (WS-K21) | unreleased | 2026-11-17 | ADR-028's and ADR-032's WS-K21 notes | three mt-heap tests robust under `--release`; three Level 0 tests hardened; comments cite decisions by number |
-| One attempt's large graph (WS-R1P.10) | unreleased | 2026-11-17 | ADR-032 A.4's WS-R1P.10 amendment and notes | batch claims of a label's objects: inside its attempt the 128 MiB graph pauses 5.19 ms at 15 copy threads, where 0.4.0 paused 375 ms; on x86-64 4.6 ms at 63, where 0.4.0 paused 53 ms |
+| The checks side by side (WS-K22) | 0.5.0 | 2026-11-17 | ADR-021's WS-K22 amendment | `scripts/check.sh` in lanes, the release gate in phases, the same coverage; 1000 seeds kept (D112) |
+| 0.4.0's leftovers in tests and comments (WS-K21) | 0.5.0 | 2026-11-17 | ADR-028's and ADR-032's WS-K21 notes | three mt-heap tests robust under `--release`; three Level 0 tests hardened; comments cite decisions by number |
+| One attempt's large graph (WS-R1P.10) | 0.5.0 | 2026-11-17 | ADR-032 A.4's WS-R1P.10 amendment and notes | batch claims of a label's objects: inside its attempt the 128 MiB graph pauses 5.19 ms at 15 copy threads, where 0.4.0 paused 375 ms; on x86-64 4.6 ms at 63, where 0.4.0 paused 53 ms |
+| Sliding compaction (step RC) | 0.5.0 | 2026-11-XX | ADR-034 | a full collection compacts the heap in place where its copy would not fit under the ceiling, `--gc-compact auto` the default: a live set up to about 98 % of `--heap-limit`; on Windows the commit charge within the ceiling |
