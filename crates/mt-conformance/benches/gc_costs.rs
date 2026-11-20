@@ -157,7 +157,14 @@
 //!   base (`base-ref-1`); and `refheld`/`refheld-<n>` the reference executor held at WS-P8.5's heap.
 //!   `--footprint on` runs every command under `/usr/bin/time -l` (macOS) and prints its peak
 //!   memory footprint and maximum resident set (`footprint_b`, `rss_b`; E.1's memory); `--timed
-//!   off` reads the cells from their `gc-log` runs alone (no warm-up, no timed round).
+//!   off` reads the cells from their `gc-log` runs alone (no warm-up, no timed round). Since slice
+//!   WS-P10.2 (ADR-034 E.3) `--footprint on` reads Linux's maximum resident set too (GNU time's
+//!   `/usr/bin/time -v`, for both numbers), and `--footprint-wrapper "PROGRAM ARGS…"` (its words
+//!   separated by `|` where a path holds a space) runs every such command under a wrapper of the
+//!   caller's whose standard error reports the peak in `/usr/bin/time -l`'s two lines — on Windows
+//!   the process's peak private commit as its footprint and its peak working set as its resident
+//!   set, read with `GetProcessMemoryInfo` after it exits; the `m6` and `switch` rows read it as
+//!   well.
 //! - `prelude` (slice WS-P9.1; ADR-032 G.2, D.4, D96, D97, question 5): over `--starts N` starts,
 //!   the session's count-up as `RuntimeDiagnostics copyThreads` reports it (its time, knee, V₀,
 //!   why it ended, its steps and a collection's threads), `run --eval nil` with the count-up and
@@ -191,11 +198,23 @@
 //!   build `gc-log` (`--manytalk-log`), whose records give the phases, the dense prefix, the words
 //!   moved and the longest chain of waits; `--compact-reps` (`--compact-reps-large` from 512 MiB)
 //!   measured compactions a process; with `--region-logs NAME=PATH,…` the measuring builds
-//!   `gc-log,compact-regions` at other region sizes (`--region-mibs`, `--region-threads`).
+//!   `gc-log,compact-regions` at other region sizes (`--region-mibs`, `--region-threads`). Since
+//!   slice WS-P10.2 (ADR-034 E.3): `--compact-threads a,b,…` names the thread settings — a count,
+//!   `cap` or `up` (the count-up's choice), each optionally `:compact`, `:spread` or `:none`
+//!   (`--gc-placement`) — in place of the grid's counts; `--compact-copy on` sets the copy beside
+//!   each cell, the same doit, binary, threads and placement under `--gc-compact never`
+//!   (`rawcopy:` lines, the table's copy columns and the compaction's pause per live MiB over the
+//!   copy's: whether the slide meets the copy's bandwidth, ADR-032 D.2).
 //! - `switch` (ADR-034 E.2's `switch` row, B.2, B.4, C.5; slice WS-P10.1): `auto`'s switch and return
 //!   over the `rule` row's sample under `--switch-limits` (768M; `--switch-grow`, `--switch-drop`
 //!   size the sample), and the first copy after a requested compaction over rung 10's retained heaps
 //!   of `--switch-mibs`, every record from `gc-log`.
+//! - `m6` (WS-RC2's m6, the administrator's decision D118; ADR-034 B.2, E.3; slice WS-P10.2): the
+//!   `shapes` row's thousand attempts open at a collection against the same objects committed,
+//!   under `--heap-limit` at `--m6-limits` (64M, 256M, 1G), the parallel executor at `--m6-workers`
+//!   (15, 127) with as many copy threads, under `--m6-settings` (`auto`; `never`, `always`),
+//!   `--m6-runs` `gc-log` runs (3) a cell: the switches, the compactions against the control's,
+//!   the pauses, the outcome and, under `--footprint on`, the peak memory against the ceiling.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench gc_costs --
 //! --runs 5` (`--quick` is the smoke run; `--only heap,roots,rate,serial,burst,soak,ladder`; `--sizes 10,100,1000`;
@@ -4084,6 +4103,17 @@ fn main() {
         "ADR-021 E.1: garbage collection against live heap, roots, workers and allocation (mt-conformance bench `gc_costs`)",
         &args,
     );
+    // Slice WS-P10.2: `--footprint on` for every row that reads it, and its wrapper.
+    let _ = FOOTPRINT.set(args.option("footprint") == Some("on"));
+    if let Some(w) = args.option("footprint-wrapper") {
+        // `|` separates the words where a path holds a space; spaces otherwise.
+        let words: Vec<String> = if w.contains('|') {
+            w.split('|').map(str::to_string).collect()
+        } else {
+            w.split_whitespace().map(str::to_string).collect()
+        };
+        let _ = FOOTPRINT_WRAPPER.set(words);
+    }
     let image = [
         "heap",
         "rate",
@@ -4098,6 +4128,7 @@ fn main() {
         "oversubscribed",
         "compact",
         "switch",
+        "m6",
     ]
     .iter()
     .any(|s| args.wants(s));
@@ -4169,6 +4200,10 @@ fn main() {
         }
         if args.wants("switch") {
             switch_row(cli, &args);
+        }
+        // WS-RC2's m6 (slice WS-P10.2, D118).
+        if args.wants("m6") {
+            m6_row(cli, &args);
         }
     }
 }
@@ -6206,9 +6241,9 @@ fn g1_doit_run(
 
 /// What a run of grids G10 and G11 left besides its answer (slice WS-P10.1; ADR-034 E.1, E.5
 /// (iii)): its exit status, the peak memory footprint and the maximum resident set that
-/// `/usr/bin/time -l` reported (bytes; NaN where not read, without `--footprint on` or off macOS),
-/// and its standard output's last line and standard error's last lines (a refusal's or an out of
-/// memory's report).
+/// `/usr/bin/time -l` reported (bytes; NaN where not read, without `--footprint on` or where no
+/// wrapper runs: [`footprint_prefix`], slice WS-P10.2), and its standard output's last line and
+/// standard error's last lines (a refusal's or an out of memory's report).
 #[derive(Clone, Debug)]
 struct G1Exit {
     status: i32,
@@ -6229,7 +6264,7 @@ impl G1Exit {
                 .text
                 .lines()
                 .rev()
-                .find(|l| !l.trim().is_empty() && !l.starts_with(' '))
+                .find(|l| !l.trim().is_empty() && !l.starts_with(char::is_whitespace))
                 .unwrap_or("")
                 .chars()
                 .take(160)
@@ -6241,32 +6276,64 @@ impl G1Exit {
 }
 
 /// Whether `--footprint on` asked every run of grids G10 and G11 for its peak memory footprint
-/// (macOS's `/usr/bin/time -l`; slice WS-P10.1, E.1's memory).
+/// (macOS's `/usr/bin/time -l`; slice WS-P10.1, E.1's memory). Since slice WS-P10.2 also the
+/// `m6` and `switch` rows' runs, and on Linux and Windows ([`footprint_prefix`]).
 static FOOTPRINT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
-fn footprint_on() -> bool {
-    cfg!(target_os = "macos") && FOOTPRINT.get().copied().unwrap_or(false)
+/// `--footprint-wrapper "PROGRAM ARGS…"` (slice WS-P10.2): its words separated by `|` where it has
+/// one (a path with a space), else by spaces.
+static FOOTPRINT_WRAPPER: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// The command that runs a binary under `--footprint on`, its program and the arguments before the
+/// binary (slice WS-P10.2; ADR-034 E.1's memory on x86-64): `--footprint-wrapper`'s where given —
+/// on Windows the slice's `peakmem.py`, whose standard error reports the process's peak private
+/// commit as `/usr/bin/time -l`'s peak memory footprint and its peak working set as its maximum
+/// resident set (`GetProcessMemoryInfo` after it exits) —, else `/usr/bin/time -l` on macOS (its
+/// peak memory footprint and maximum resident set) and `/usr/bin/time -v` on Linux (GNU time's
+/// maximum resident set, for both); `None` elsewhere or without the program.
+fn footprint_prefix() -> Option<(PathBuf, Vec<String>)> {
+    if let Some((program, rest)) = FOOTPRINT_WRAPPER.get().and_then(|w| w.split_first()) {
+        return Some((PathBuf::from(program), rest.to_vec()));
+    }
+    let flag = if cfg!(target_os = "macos") {
+        "-l"
+    } else if cfg!(target_os = "linux") {
+        "-v"
+    } else {
+        return None;
+    };
+    let time = PathBuf::from("/usr/bin/time");
+    time.exists().then(|| (time, vec![flag.to_string()]))
 }
 
-/// `/usr/bin/time -l`'s peak memory footprint and maximum resident set size (bytes) in `text`;
-/// NaN for either not there.
+/// Whether runs read their peak memory: `--footprint on` and a wrapper for this system.
+fn footprint_on() -> bool {
+    FOOTPRINT.get().copied().unwrap_or(false) && footprint_prefix().is_some()
+}
+
+/// A command for `binary`, under [`footprint_prefix`]'s wrapper when [`footprint_on`] (slice
+/// WS-P10.2): the caller adds the binary's own arguments.
+fn footprint_command(binary: &Path) -> std::process::Command {
+    match footprint_prefix().filter(|_| footprint_on()) {
+        Some((program, args)) => {
+            let mut c = std::process::Command::new(program);
+            c.args(args).arg(binary);
+            c
+        }
+        None => std::process::Command::new(binary),
+    }
+}
+
+/// The peak memory footprint and maximum resident set size (bytes) the wrapper reported in `text`
+/// ([`time_memory`]: macOS's `-l` lines, the Windows wrapper's in their form, Linux's `-v` maximum
+/// resident set for both); NaN for either not there.
 fn time_l(text: &str) -> (f64, f64) {
-    let read = |name: &str| {
-        text.lines()
-            .find(|l| l.trim_end().ends_with(name))
-            .and_then(|l| l.split_whitespace().next())
-            .and_then(|n| n.parse::<f64>().ok())
-            .unwrap_or(f64::NAN)
-    };
-    (
-        read("peak memory footprint"),
-        read("maximum resident set size"),
-    )
+    time_memory(text)
 }
 
 /// [`g1_doit_run`] without its assertion (slice WS-P10.1): the integers of the answer's last line
-/// and the run's [`G1Exit`], under `/usr/bin/time -l` with `--footprint on`. A tight condition's
-/// run may end out of memory or refused (E.1 (d)).
+/// and the run's [`G1Exit`], under [`footprint_prefix`]'s wrapper with `--footprint on`. A tight
+/// condition's run may end out of memory or refused (E.1 (d)).
 fn g1_doit_status(
     manytalk: &Path,
     image: &Path,
@@ -6276,12 +6343,13 @@ fn g1_doit_status(
     log: Option<&Path>,
 ) -> (Vec<f64>, G1Exit) {
     let timed = footprint_on();
-    let (mut run, warmed) = if timed {
-        let (mut r, w) = Doit::new(Path::new("/usr/bin/time"), doit);
-        r.command().arg("-l").arg(manytalk);
-        (r, w)
-    } else {
-        Doit::new(manytalk, doit)
+    let (mut run, warmed) = match footprint_prefix().filter(|_| timed) {
+        Some((program, args)) => {
+            let (mut r, w) = Doit::new(&program, doit);
+            r.command().args(args).arg(manytalk);
+            (r, w)
+        }
+        None => Doit::new(manytalk, doit),
     };
     run.command()
         .arg("run")
@@ -6737,13 +6805,7 @@ fn g11_run(
     // Slice WS-P10.1: under `/usr/bin/time -l` with `--footprint on` (E.1's memory), and a tight
     // condition's ceiling from the program's peak (`peak`; none for the base `run --eval nil`).
     let timed = footprint_on();
-    let mut c = if timed {
-        let mut c = std::process::Command::new("/usr/bin/time");
-        c.arg("-l").arg(binary);
-        c
-    } else {
-        std::process::Command::new(binary)
-    };
+    let mut c = footprint_command(binary);
     c.args(program.argv(&b.image, &b.corpus))
         .args(cond.flags(None, peak));
     for (k, v) in cond.env() {
@@ -6998,6 +7060,33 @@ fn g2_command(binary: &Path, argv: &[String], env: &[(&str, &str)]) -> (f64, Str
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     (ms, text, out.status.success())
+}
+
+/// [`g2_command`] under `--footprint on`'s wrapper ([`footprint_command`]; slice WS-P10.2, the
+/// `switch` row's peak memory on x86-64, the Windows arm's peak commit): also the peak memory
+/// footprint and maximum resident set the wrapper reported (bytes; NaN without it).
+fn g2_command_footprint(
+    binary: &Path,
+    argv: &[String],
+    env: &[(&str, &str)],
+) -> (f64, String, bool, (f64, f64)) {
+    let mut c = footprint_command(binary);
+    c.args(argv);
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    let started = Instant::now();
+    let out = c.output().expect("the command runs");
+    let ms = started.elapsed().as_secs_f64() * 1e3;
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let err = String::from_utf8_lossy(&out.stderr);
+    text.push_str(&err);
+    let memory = if footprint_on() {
+        time_l(&err)
+    } else {
+        (f64::NAN, f64::NAN)
+    };
+    (ms, text, out.status.success(), memory)
 }
 
 /// The prelude's doit (G.2's `prelude` row): one requested collection of the image's heap after
@@ -8968,6 +9057,82 @@ fn log_number(fields: &[(&str, &str)], name: &str) -> f64 {
         .unwrap_or(f64::NAN)
 }
 
+/// A thread setting of the `compact` row (slice WS-P10.2; ADR-034 E.3, fixed before any reading):
+/// a copy-thread count, `--gc-threads N`, or the count-up's choice, no `--gc-threads`; and the copy
+/// threads' placement, `--gc-placement NAME` (ADR-032 D.3), `None` the session's own for that
+/// setting (`spread` under `--gc-threads`, `compact` with the count-up).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CompactThreads {
+    /// `Some(n)`: `--gc-threads n`; `None`: the count-up's choice.
+    count: Option<u32>,
+    /// `--gc-placement`'s name, or the session's default.
+    placement: Option<&'static str>,
+}
+
+impl CompactThreads {
+    /// The setting as the lines and the table name it: `15`, `up`, `63 spread`, `up compact`.
+    fn label(&self) -> String {
+        let count = self
+            .count
+            .map_or_else(|| "up".to_string(), |n| n.to_string());
+        match self.placement {
+            Some(p) => format!("{count} {p}"),
+            None => count,
+        }
+    }
+
+    /// The `run` options of the setting.
+    fn flags(&self) -> Vec<String> {
+        let mut f = Vec::new();
+        if let Some(n) = self.count {
+            f.extend(["--gc-threads".to_string(), n.to_string()]);
+        }
+        if let Some(p) = self.placement {
+            f.extend(["--gc-placement".to_string(), p.to_string()]);
+        }
+        f
+    }
+}
+
+/// The `compact` row's thread settings (slice WS-P10.2): `--compact-threads a,b,…`, each a count
+/// of 1 to [`mt_heap::MAX_COPY_THREADS`], `cap` ([`g1_count`]) or `up` (the count-up's choice),
+/// optionally followed by `:compact`, `:spread` or `:none`, the copy threads' placement
+/// (`63:spread`, `up:compact`); without it WS-P10.1's form, the counts of `--gc-grid` at the
+/// session's placement.
+fn compact_threads(args: &Args) -> Vec<CompactThreads> {
+    let Some(list) = args.option("compact-threads") else {
+        return g1_grid(args)
+            .into_iter()
+            .map(|n| CompactThreads {
+                count: Some(n),
+                placement: None,
+            })
+            .collect();
+    };
+    let cap = g1_cap();
+    list.split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(|token| {
+            let (count, placement) = match token.split_once(':') {
+                Some((c, p)) => (c, Some(p)),
+                None => (token, None),
+            };
+            CompactThreads {
+                count: (count != "up").then(|| g1_count(count, cap)),
+                placement: placement.map(|p| match p {
+                    "compact" => "compact",
+                    "spread" => "spread",
+                    "none" => "none",
+                    _ => panic!(
+                        "--compact-threads: {token:?}: a placement is compact, spread or none"
+                    ),
+                }),
+            }
+        })
+        .collect()
+}
+
 /// ADR-034 E.2's `compact` row (slice WS-P10.1, fixed before any reading): the sliding compaction's
 /// pause per live MiB over heaps of `--compact-mibs` (10, 100 and 1 024 MiB of graph; the largest
 /// first) at live fractions `--fractions` (0.5, 0.9, 0.99, 0.999 of the graph's words) with the
@@ -8981,9 +9146,17 @@ fn log_number(fields: &[(&str, &str)], name: &str) -> f64 {
 /// built with `MANYTALK_COMPACT_REGION_WORDS` (the region size is no knob in the shipped build) —
 /// the same at `--region-mibs` (100 and 1 024) and `--region-threads` (1 and 15). Prints
 /// `rawcompact:` lines, one per measured compaction, and a table of medians.
+///
+/// Slice WS-P10.2 (ADR-034 E.3, fixed before any reading): `--compact-threads` names the thread
+/// settings instead of `--gc-grid`'s counts — any count, the count-up's choice and a placement
+/// each ([`compact_threads`]) —; and `--compact-copy on` sets **the copy beside each cell**: the
+/// same doit, binary, threads and placement under `--gc-compact never`, run right after the
+/// compaction's process, its measured collection a copy of the same live words (`rawcopy:`
+/// lines; the table's copy columns and the compaction's pause per live MiB over the copy's), E.3's
+/// question whether the slide meets the bandwidth the copy meets (ADR-032 D.2).
 fn compact_row(cli: &Cli, args: &Args) {
     let section = Section::start(
-        "the sliding compaction's pause per live MiB (ADR-034 E.2 `compact`, A.1 to A.4): heaps of 10 MiB to 1 GiB at live fractions 0.5 to 0.999, the garbage at the top and scattered, at 1 to 15 threads and regions of 512, 2 048 and 8 192 words",
+        "the sliding compaction's pause per live MiB (ADR-034 E.2 `compact`, E.3, A.1 to A.4): heaps of 10 MiB to 1 GiB at live fractions 0.5 to 0.999, the garbage at the top and scattered, at the thread settings and regions of 512, 2 048 and 8 192 words, the copy beside",
     );
     let list = |key: &str, default: &str| -> Vec<String> {
         args.option(key)
@@ -9027,30 +9200,36 @@ fn compact_row(cli: &Cli, args: &Args) {
         .option("compact-reps-large")
         .and_then(|v| v.parse().ok())
         .unwrap_or(reps);
-    let grid = g1_grid(args);
+    // Slice WS-P10.2: the copy beside each cell of the main build (not the region builds').
+    let copy_beside = args.option("compact-copy") == Some("on");
+    let settings = compact_threads(args);
     let main_log = PathBuf::from(
         args.option("manytalk-log")
             .expect("the `compact` row runs the measuring build `gc-log` (--manytalk-log)"),
     );
-    // (the regions' label, its words, the binary, the sizes, the threads): `2048` the measuring build
-    // `gc-log` itself; `--region-logs` names each region build by its words, a suffix telling a
-    // second build of the same size apart (`2048r`, the region builds' own 2 048).
-    type RegionBuild = (String, u64, PathBuf, Vec<u64>, Vec<u32>);
+    // (the regions' label, its words, the binary, the sizes, the thread settings): `2048` the
+    // measuring build `gc-log` itself; `--region-logs` names each region build by its words, a
+    // suffix telling a second build of the same size apart (`2048r`, the region builds' own
+    // 2 048).
+    type RegionBuild = (String, u64, PathBuf, Vec<u64>, Vec<CompactThreads>);
     let mut binaries: Vec<RegionBuild> = vec![(
         "2048".to_string(),
         2048,
         main_log,
         mibs.clone(),
-        grid.clone(),
+        settings.clone(),
     )];
     let region_mibs = {
         let mut v = numbers("region-mibs", "100,1024");
         v.sort_unstable_by(|a, b| b.cmp(a));
         v
     };
-    let region_threads: Vec<u32> = numbers("region-threads", "1,15")
+    let region_threads: Vec<CompactThreads> = numbers("region-threads", "1,15")
         .iter()
-        .map(|&n| u32::try_from(n).expect("a thread count"))
+        .map(|&n| CompactThreads {
+            count: Some(u32::try_from(n).expect("a thread count")),
+            placement: None,
+        })
         .collect();
     for (name, words, path) in list("region-logs", "").iter().filter_map(|kv| {
         let (k, v) = kv.split_once('=')?;
@@ -9065,8 +9244,14 @@ fn compact_row(cli: &Cli, args: &Args) {
             region_threads.clone(),
         ));
     }
+    let shown = |s: &[CompactThreads]| {
+        s.iter()
+            .map(CompactThreads::label)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     println!(
-        "\nThe sample: per process {reps} repetitions ({reps_large} from 512 MiB); graphs {mibs:?} MiB; live fractions {} of the graph's words; placements {}; `--gc-compact always`, the reference executor, `--gc-threads N` with the copy threads made with the heap; regions {}.",
+        "\nThe sample: per process {reps} repetitions ({reps_large} from 512 MiB); graphs {mibs:?} MiB; live fractions {} of the graph's words; placements {}; `--gc-compact always`, the reference executor, `--gc-threads N` (or the count-up's choice, `up`) with the copy threads made with the heap, `--gc-placement` where named; regions {}; the copy beside each cell of the 2 048-word build: {}.",
         fractions
             .iter()
             .map(|f| format!("{:.3}", *f as f64 / 1000.0))
@@ -9076,21 +9261,29 @@ fn compact_row(cli: &Cli, args: &Args) {
         binaries
             .iter()
             .map(|(name, w, p, m, t)| format!(
-                "{name}: {w} words ({}; {m:?} MiB at {t:?} threads)",
-                p.display()
+                "{name}: {w} words ({}; {m:?} MiB at the thread settings {})",
+                p.display(),
+                shown(t)
             ))
             .collect::<Vec<_>>()
-            .join("; ")
+            .join("; "),
+        if copy_beside {
+            "the same doit, binary, threads and placement under `--gc-compact never`, right after"
+        } else {
+            "off"
+        }
     );
     let scratch = std::env::temp_dir().join(format!("mt-compact-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).expect("the scratch directory");
     let file = scratch.join("compact.gclog");
     let mut br = Bracketer::from_args(args);
     let mut brackets: LadderBrackets = Vec::new();
-    // (regions, MiB, permille, top, threads) -> per repetition (pause ms, ms per live MiB, mark,
-    // summary, slide, clear, install ms, dense prefix share, chain, threads, live fraction).
-    type Key = (String, u64, u64, bool, u32);
-    let mut table: Vec<(Key, Vec<[f64; 11]>)> = Vec::new();
+    // (regions, MiB, permille, top, thread setting) -> per repetition (pause ms, ms per live MiB,
+    // mark, summary, slide, clear, install ms, dense prefix share, chain, threads, live fraction),
+    // and the copy's per repetition (pause ms, ms per live MiB, threads).
+    type Key = (String, u64, u64, bool, String);
+    type Cells = (Vec<[f64; 11]>, Vec<[f64; 3]>);
+    let mut table: Vec<(Key, Cells)> = Vec::new();
     for (words, _, binary, sizes, threads) in &binaries {
         for &mib in sizes {
             let pages = args
@@ -9106,20 +9299,27 @@ fn compact_row(cli: &Cli, args: &Args) {
                     );
                     let place = if top { "top" } else { "scattered" };
                     let mut row = Vec::new();
-                    for &n in threads {
-                        let flags = vec![
-                            "--gc-compact".to_string(),
-                            "always".to_string(),
-                            "--gc-threads".to_string(),
-                            n.to_string(),
-                        ];
-                        let env = [("MANYTALK_GC_EAGER", "1")];
-                        let ((values, text), bracket) = br.run(|| {
-                            let _ = std::fs::remove_file(&file);
-                            let v =
-                                g1_doit_run(binary, &cli.image, &flags, &env, &doit, Some(&file));
-                            (v, std::fs::read_to_string(&file).unwrap_or_default())
-                        });
+                    for setting in threads {
+                        let label = setting.label();
+                        let run = |method: &str, br: &mut Bracketer| {
+                            let mut flags = vec!["--gc-compact".to_string(), method.to_string()];
+                            flags.extend(setting.flags());
+                            let env = [("MANYTALK_GC_EAGER", "1")];
+                            let ((values, text), bracket) = br.run(|| {
+                                let _ = std::fs::remove_file(&file);
+                                let v = g1_doit_run(
+                                    binary,
+                                    &cli.image,
+                                    &flags,
+                                    &env,
+                                    &doit,
+                                    Some(&file),
+                                );
+                                (v, std::fs::read_to_string(&file).unwrap_or_default())
+                            });
+                            (values, text, bracket)
+                        };
+                        let (values, text, bracket) = run("always", &mut br);
                         row.push(bracket);
                         let records: Vec<Vec<(&str, &str)>> =
                             par_log_lines(&text).into_iter().map(log_fields).collect();
@@ -9158,7 +9358,7 @@ fn compact_row(cli: &Cli, args: &Args) {
                                 live / carved,
                             ];
                             println!(
-                                "rawcompact: regions {words} | {mib} MiB | f {:.3} | {place} | {n} threads | rep {r} | live0 {live0} live1 {live1} dropped {dropped} carved_words {carved} live_words {live} f_heap {:.4} pause_ns {} per_live_mib_ms {per_mib:.4} mark_ns {} summary_ns {} slide_ns {} clear_ns {} install_ns {} dense_prefix_words {} moved_words {} chain {} rescans {} threads {} planned {} doit_pause_us {} | bracket {}",
+                                "rawcompact: regions {words} | {mib} MiB | f {:.3} | {place} | {label} threads | rep {r} | live0 {live0} live1 {live1} dropped {dropped} carved_words {carved} live_words {live} f_heap {:.4} pause_ns {} per_live_mib_ms {per_mib:.4} mark_ns {} summary_ns {} slide_ns {} clear_ns {} install_ns {} dense_prefix_words {} moved_words {} chain {} rescans {} threads {} planned {} doit_pause_us {} | bracket {}",
                                 permille as f64 / 1000.0,
                                 live / carved,
                                 get("pause_ns"),
@@ -9178,7 +9378,52 @@ fn compact_row(cli: &Cli, args: &Args) {
                             );
                             cells.push(cell);
                         }
-                        table.push(((words.clone(), mib, permille, top, n), cells));
+                        // The copy beside (slice WS-P10.2): the same process under `never`, its
+                        // measured collection a copy of the same live words.
+                        let mut copies = Vec::new();
+                        if copy_beside && words == "2048" {
+                            let (values, text, bracket) = run("never", &mut br);
+                            row.push(bracket);
+                            let records: Vec<Vec<(&str, &str)>> =
+                                par_log_lines(&text).into_iter().map(log_fields).collect();
+                            for (r, v) in values.chunks(10).enumerate() {
+                                if v.len() < 10 {
+                                    break;
+                                }
+                                let (live1, c0) = (v[1], v[3]);
+                                let rec = records
+                                    .iter()
+                                    .find(|f| log_number(f, "n") == c0)
+                                    .unwrap_or_else(|| panic!("no gc-log record n={c0}"));
+                                let get = |k: &str| log_number(rec, k);
+                                assert_eq!(
+                                    rec.iter().find(|(k, _)| *k == "method").map(|(_, v)| *v),
+                                    Some("copy"),
+                                    "the copy beside copies"
+                                );
+                                let live = get("copied_words");
+                                let pause_ms = get("pause_ns") / 1e6;
+                                let per_mib = pause_ms / (live * 8.0 / f64::from(1u32 << 20));
+                                println!(
+                                    "rawcopy: regions {words} | {mib} MiB | f {:.3} | {place} | {label} threads | rep {r} | live1 {live1} carved_words {} live_words {live} pause_ns {} per_live_mib_ms {per_mib:.4} threads {} planned {} roots_ns {} scan_ns {} weak_ns {} join_ns {} install_ns {} lane_words_min {} lane_words_max {} | bracket {}",
+                                    permille as f64 / 1000.0,
+                                    get("used_words"),
+                                    get("pause_ns"),
+                                    get("threads"),
+                                    get("planned"),
+                                    get("roots_ns"),
+                                    get("scan_ns"),
+                                    get("weak_ns"),
+                                    get("join_ns"),
+                                    get("install_ns"),
+                                    get("lane_words_min"),
+                                    get("lane_words_max"),
+                                    bracket.shown()
+                                );
+                                copies.push([pause_ms, per_mib, get("threads")]);
+                            }
+                        }
+                        table.push(((words.clone(), mib, permille, top, label), (cells, copies)));
                     }
                     brackets.push((
                         format!(
@@ -9193,13 +9438,30 @@ fn compact_row(cli: &Cli, args: &Args) {
     }
     let _ = std::fs::remove_dir_all(&scratch);
     println!(
-        "\n**The compactions** (medians over the repetitions; ms; the dense prefix a share of the live words; f_heap the live words over the carved words, the image's included):\n"
+        "\n**The compactions** (medians over the repetitions; ms; the dense prefix a share of the live words; f_heap the live words over the carved words, the image's included{}):\n",
+        if copy_beside {
+            "; the copy beside: the same cell under `--gc-compact never`, and the compaction's pause per live MiB over the copy's"
+        } else {
+            ""
+        }
+    );
+    let copy_head = if copy_beside {
+        " copy pause | copy ms per live MiB | copy threads | compaction ÷ copy |"
+    } else {
+        ""
+    };
+    let copy_rule = if copy_beside {
+        "---:|---:|---:|---:|"
+    } else {
+        ""
+    };
+    println!(
+        "| regions | graph MiB | f | garbage | threads | pause | ms per live MiB | mark | summary | slide | clear | install | dense prefix | longest chain | threads that worked | f_heap |{copy_head}"
     );
     println!(
-        "| regions | graph MiB | f | garbage | threads | pause | ms per live MiB | mark | summary | slide | clear | install | dense prefix | longest chain | threads that worked | f_heap |"
+        "|---:|---:|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|{copy_rule}"
     );
-    println!("|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
-    for ((words, mib, permille, top, n), cells) in &table {
+    for ((words, mib, permille, top, label), (cells, copies)) in &table {
         let med = |i: usize| -> f64 {
             let mut v: Vec<f64> = cells.iter().map(|c| c[i]).collect();
             if v.is_empty() {
@@ -9208,8 +9470,27 @@ fn compact_row(cli: &Cli, args: &Args) {
                 median(&mut v)
             }
         };
+        let cmed = |i: usize| -> f64 {
+            let mut v: Vec<f64> = copies.iter().map(|c| c[i]).collect();
+            if v.is_empty() {
+                f64::NAN
+            } else {
+                median(&mut v)
+            }
+        };
+        let copy_cols = if copy_beside {
+            format!(
+                " {} | {} | {:.0} | {} |",
+                f2(cmed(0)),
+                f3(cmed(1)),
+                cmed(2),
+                f2(med(1) / cmed(1))
+            )
+        } else {
+            String::new()
+        };
         println!(
-            "| {words} | {mib} | {:.3} | {} | {n} | {} | {} | {} | {} | {} | {} | {} | {} | {:.0} | {:.0} | {} |",
+            "| {words} | {mib} | {:.3} | {} | {label} | {} | {} | {} | {} | {} | {} | {} | {} | {:.0} | {:.0} | {} |{copy_cols}",
             *permille as f64 / 1000.0,
             if *top { "top" } else { "scattered" },
             f2(med(0)),
@@ -9352,14 +9633,15 @@ fn switch_row(cli: &Cli, args: &Args) {
                 argv.extend(["--eval".to_string(), doit.clone()]);
                 let _ = std::fs::remove_file(&file);
                 let env = [("MANYTALK_GC_LOG", file.to_str().expect("a path"))];
-                let ((ms, text, ok), bracket) = br.run(|| g2_command(&log, &argv, &env));
+                let ((ms, text, ok, (footprint, rss)), bracket) =
+                    br.run(|| g2_command_footprint(&log, &argv, &env));
                 row.push(bracket);
                 let values = integers(text.lines().next().unwrap_or(""));
                 let log_text = std::fs::read_to_string(&file).unwrap_or_default();
                 let lines = par_log_lines(&log_text);
                 let count = |k: &str| lines.iter().filter(|l| l.contains(k)).count();
                 println!(
-                    "rawswitch: {limit} | {exe} | run {r} | ok {ok} wall_ms {ms:.0} collections {} compactions {} switches {} returns {} values {:?} | bracket {}",
+                    "rawswitch: {limit} | {exe} | run {r} | ok {ok} wall_ms {ms:.0} collections {} compactions {} switches {} returns {} values {:?} footprint_b {footprint} rss_b {rss} | bracket {}",
                     lines.len(),
                     count("method=compact"),
                     count(" switched=1"),
@@ -9425,6 +9707,253 @@ fn switch_row(cli: &Cli, args: &Args) {
         }
     }
     let _ = std::fs::remove_dir_all(&scratch);
+    print_brackets(&brackets, &br);
+    section.end();
+}
+
+// ------------------------------------------------------------------------------------------
+// WS-RC2's m6 (D118; ADR-034 B.2's copying bound, E.3; slice WS-P10.2): many open attempts and
+// the copying bound
+// ------------------------------------------------------------------------------------------
+
+/// The ceiling `limit` (`64M`, `1G`, `512K`, a number of bytes) in words, as `--heap-limit` reads
+/// it; NaN for another form.
+fn limit_words(limit: &str) -> f64 {
+    let (digits, unit) = limit.split_at(
+        limit
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(limit.len()),
+    );
+    let scale = match unit {
+        "" => 1.0,
+        "K" | "k" => 1024.0,
+        "M" | "m" => 1024.0 * 1024.0,
+        "G" | "g" => 1024.0 * 1024.0 * 1024.0,
+        _ => f64::NAN,
+    };
+    digits.parse::<f64>().map_or(f64::NAN, |n| n * scale / 8.0)
+}
+
+/// WS-RC2's m6 (the re-check's finding; the administrator's decision D118 gives it to slice
+/// WS-P10.2, fixed before any reading): the copying bound reserves half a copy chunk for each
+/// attempt label open at a collection (B.2's test counting a chunk's tail for each, though a
+/// label's tail is untouched address space), so many open attempts may lower it until the heap
+/// switches where the copy would fit. Under the new `auto` (D116) the copying bound decides the
+/// switch alone, the threshold's bound C′ from the start.
+///
+/// The sample is the `shapes` row's ([`shapes_list`]): `attempts open`, a thousand attempts open
+/// at five requested collections, each holding a hundred 16-slot Arrays, and its control, the same
+/// Arrays committed (no label open), each under `--heap-limit` at every ceiling of `--m6-limits`
+/// (64M, 256M and 1G), the parallel executor at every count of `--m6-workers` (15 and 127) with as
+/// many copy threads (`--gc-threads`, made with the heap: the copying bound reserves a lane chunk
+/// for each), under every setting of `--m6-settings` (`auto`, the default; `never` and `always`
+/// read as `--gc-compact`), `--m6-runs` runs (3) each of the measuring build `gc-log`
+/// (`--manytalk-log`), under `--footprint on`'s wrapper where given. A run may end out of memory,
+/// which its line records. Prints `rawm6:` lines (one a run: its status, the collections,
+/// compactions, switches and returns, the longest and summed pauses, the largest carved and live
+/// words against half the ceiling, the peak memory) and `logm6:` lines (every record), and a
+/// table of medians: whether the heap switches, how many collections compact where the control at
+/// the same ceiling copies, the pauses, the outcome and the memory against the ceiling.
+fn m6_row(cli: &Cli, args: &Args) {
+    let section = Section::start(
+        "many open attempts and the copying bound (WS-RC2's m6, D118; ADR-034 B.2, E.3): a thousand attempts open at a collection against the same objects committed, under --heap-limit, at the parallel executor's workers",
+    );
+    let list = |key: &str, default: &str| -> Vec<String> {
+        args.option(key)
+            .unwrap_or(default)
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    let limits = list("m6-limits", "64M,256M,1G");
+    let cap = g1_cap();
+    let workers: Vec<u32> = list("m6-workers", "15,127")
+        .iter()
+        .map(|w| g1_count(w, cap))
+        .collect();
+    let settings = list("m6-settings", "auto");
+    for s in &settings {
+        assert!(
+            ["auto", "never", "always"].contains(&s.as_str()),
+            "--m6-settings takes auto, never and always, not {s:?}"
+        );
+    }
+    let runs: usize = args
+        .option("m6-runs")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(if args.quick { 1 } else { 3 });
+    let log = PathBuf::from(
+        args.option("manytalk-log")
+            .expect("the `m6` row runs the measuring build `gc-log` (--manytalk-log)"),
+    );
+    let times = 5;
+    let shapes: Vec<Shape> = shapes_list(|x| args.scaled(x))
+        .into_iter()
+        .filter(|s| s.name.starts_with("attempts"))
+        .collect();
+    println!(
+        "\nThe sample: the `shapes` row's {} (built, one settling collection, {times} requested collections), under `--heap-limit` {}, `--parallel --workers W --gc-threads W` at W = {:?} (the copy threads made with the heap), `--gc-compact` {}, {runs} `gc-log` run(s) a cell{}.",
+        shapes
+            .iter()
+            .map(|s| format!("`{}`", s.name))
+            .collect::<Vec<_>>()
+            .join(" and "),
+        limits.join(", "),
+        workers,
+        settings.join(", "),
+        if footprint_on() {
+            ", the peak memory from `--footprint on`'s wrapper"
+        } else {
+            ""
+        }
+    );
+    let scratch = std::env::temp_dir().join(format!("mt-m6-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).expect("the scratch directory");
+    let file = scratch.join("m6.gclog");
+    let mut br = Bracketer::from_args(args);
+    let mut brackets: LadderBrackets = Vec::new();
+    // (ceiling, workers, setting, shape) -> per run (status, collections, compactions, switches,
+    // returns, longest pause ms, summed pauses ms, largest carved words over half the ceiling,
+    // footprint MiB, resident MiB).
+    type Key = (String, u32, String, String);
+    let mut table: Vec<(Key, Vec<[f64; 10]>)> = Vec::new();
+    for limit in &limits {
+        let half = limit_words(limit) / 2.0;
+        for &w in &workers {
+            for setting in &settings {
+                for s in &shapes {
+                    let doit = shape_doit(s, times);
+                    let mut flags = vec![
+                        "--parallel".to_string(),
+                        "--workers".to_string(),
+                        w.to_string(),
+                        "--gc-threads".to_string(),
+                        w.to_string(),
+                        "--heap-limit".to_string(),
+                        limit.clone(),
+                    ];
+                    if setting != "auto" {
+                        flags.extend(["--gc-compact".to_string(), setting.clone()]);
+                    }
+                    let env = [("MANYTALK_GC_EAGER", "1")];
+                    let mut row = Vec::new();
+                    let mut cells = Vec::new();
+                    for r in 0..runs {
+                        let ((values, exit, text), bracket) = br.run(|| {
+                            let _ = std::fs::remove_file(&file);
+                            let (v, e) =
+                                g1_doit_status(&log, &cli.image, &flags, &env, &doit, Some(&file));
+                            (v, e, std::fs::read_to_string(&file).unwrap_or_default())
+                        });
+                        row.push(bracket);
+                        let lines = par_log_lines(&text);
+                        let records: Vec<Vec<(&str, &str)>> =
+                            lines.iter().copied().map(log_fields).collect();
+                        let has = |rec: &[(&str, &str)], k: &str, v: &str| {
+                            rec.iter().any(|(a, b)| *a == k && *b == v)
+                        };
+                        let count = |k: &str, v: &str| {
+                            records.iter().filter(|rec| has(rec, k, v)).count() as f64
+                        };
+                        let pauses: Vec<f64> = records
+                            .iter()
+                            .map(|rec| log_number(rec, "pause_ns") / 1e6)
+                            .collect();
+                        let longest = pauses.iter().copied().fold(0.0, f64::max);
+                        let summed: f64 = pauses.iter().sum();
+                        let carved = records
+                            .iter()
+                            .map(|rec| log_number(rec, "used_words"))
+                            .fold(0.0, f64::max);
+                        let live = records
+                            .iter()
+                            .map(|rec| log_number(rec, "copied_words"))
+                            .fold(0.0, f64::max);
+                        // The compactions whose carved words lie within half the ceiling: there
+                        // the copy's own words would fit but for the tails the bound reserves.
+                        let within_half = records
+                            .iter()
+                            .filter(|rec| {
+                                has(rec, "method", "compact")
+                                    && log_number(rec, "used_words") <= half
+                            })
+                            .count();
+                        let cell = [
+                            f64::from(exit.status),
+                            records.len() as f64,
+                            count("method", "compact"),
+                            count("switched", "1"),
+                            count("returned", "1"),
+                            longest,
+                            summed,
+                            carved / half,
+                            exit.footprint / f64::from(1u32 << 20),
+                            exit.rss / f64::from(1u32 << 20),
+                        ];
+                        println!(
+                            "rawm6: {limit} | {w} workers | {setting} | {} | run {r} | {} collections {} compactions {} compactions_within_half {within_half} switches {} returns {} longest_pause_ms {longest:.3} pauses_ms {summed:.3} carved_max_words {carved} live_max_words {live} half_ceiling_words {half} values {:?} | bracket {}",
+                            s.name,
+                            exit.shown(),
+                            cell[1],
+                            cell[2],
+                            cell[3],
+                            cell[4],
+                            values.get(..1).unwrap_or(&[]),
+                            bracket.shown()
+                        );
+                        for line in &lines {
+                            println!(
+                                "logm6: {limit} | {w} workers | {setting} | {} | run {r} | {line}",
+                                s.name
+                            );
+                        }
+                        cells.push(cell);
+                    }
+                    brackets.push((
+                        format!("{limit} | {w} workers | {setting} | {}", s.name),
+                        row,
+                    ));
+                    table.push((
+                        (limit.clone(), w, setting.clone(), s.name.to_string()),
+                        cells,
+                    ));
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+    println!(
+        "\n**Open attempts and the copying bound** (medians over the runs; `ok` the runs that exited 0; the largest carved words a share of half the ceiling; memory the wrapper's peak, MiB):\n"
+    );
+    println!(
+        "| ceiling | workers | setting | shape | ok | collections | compactions | switches | returns | longest pause, ms | pauses, ms | carved ÷ C/2 | footprint | resident |"
+    );
+    println!("|---|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    for ((limit, w, setting, shape), cells) in &table {
+        let med = |i: usize| -> f64 {
+            let mut v: Vec<f64> = cells.iter().map(|c| c[i]).collect();
+            if v.is_empty() {
+                f64::NAN
+            } else {
+                median(&mut v)
+            }
+        };
+        let ok = cells.iter().filter(|c| c[0] == 0.0).count();
+        println!(
+            "| {limit} | {w} | {setting} | {shape} | {ok}/{} | {:.0} | {:.0} | {:.0} | {:.0} | {} | {} | {} | {} | {} |",
+            cells.len(),
+            med(1),
+            med(2),
+            med(3),
+            med(4),
+            f2(med(5)),
+            f2(med(6)),
+            f3(med(7)),
+            f2(med(8)),
+            f2(med(9))
+        );
+    }
     print_brackets(&brackets, &br);
     section.end();
 }
