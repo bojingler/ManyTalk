@@ -339,7 +339,9 @@ cancellation rule.
   and queues each line; the endpoint's carrier (`McpStdio`) takes them one at a time between its
   slices through a read primitive, and writes each outgoing message through a write primitive,
   which a writer thread of the host puts on standard output — the two host primitives
-  `stdioReadLine` and `stdioWriteLine` (`SystemStdio`), granted under `manytalk mcp` alone. The
+  `stdioReadLine` and `stdioWriteLine` (`SystemStdio`), granted under `manytalk mcp` alone and to
+  the process that serves the endpoint alone: no evaluation, tab or test writes a forged message
+  to the client or takes one of its requests (`Host::admits`; the slice's review, m1). The
   first draft had the host hand each line, between two executor slices, to the endpoint's queue, as
   it hands the reports of unhandled errors to the `Transcript` service; the image takes the lines
   instead, which needs no doit or process per message and keeps their order (the slice's notes).
@@ -347,8 +349,10 @@ cancellation rule.
   only"). The channel is built over any reader and writer, so that the image's body runs unchanged
   as a supervisor's child over the pipe pair to its parent (J.6, J.9).
 - *Output.* Transcript output goes to the endpoint's buffer (E.5) and to standard error, never to
-  standard output — the host's transcript device copies it there. The token, which stdio does not
-  need, is printed nowhere. `--trace-file <file>` (WS-MC1b) copies every line in and out to a file
+  standard output — the host's transcript device copies it there. Standard error passes a writer
+  thread through a bounded queue: what a client does not read is dropped and counted, and a closed
+  standard error ends nothing (the review's m2). The token, which stdio does not need, is printed
+  nowhere. `--trace-file <file>` (WS-MC1b) copies every line in and out to a file
   readable by its user alone, for reading a client's behaviour.
 - *Stop.* The end of standard input, and `SIGINT` or `SIGTERM`, are a clean stop: every workspace's
   evaluation cancelled and every workspace closed, the `Transcript` service drained, the lock
@@ -358,7 +362,10 @@ cancellation rule.
   the C library, behind `mt-platform`'s safe wrapper (the administrator's decision D127,
   2026-11-20; ADR-007's note of that day): its handler only sets a flag, which ends the channel's
   input; the image then has 350 ms for its stop, after the end of the input 5 s, and a stop it does
-  not finish in time exits 1, the lock released all the same (WS-MC1b). A stop the kill overtakes loses nothing a
+  not finish in time exits 1, the lock released all the same (WS-MC1b). A signal during the start
+  is acted on between its steps; the build and the image's load are single steps of the host's and
+  run to their end first, after which the command stops before serving, exit 0 (the review's m4).
+  A stop the kill overtakes loses nothing a
   clean stop would keep: the image is never saved (A7), and every file is whole, since `fileWrite`
   writes a temporary file and renames it over the target (ADR-021 D.8). A change that rewrites
   several files — a class's file and its extension files — writes all its temporaries first and
@@ -1161,7 +1168,11 @@ class >> primDefine:`, `Class >> primBind` and `primUpdate:`, `ValueClass class 
 primNamed:fields:…` — announces nothing and is not itemized: WS-RJ1 detects it by comparing the
 code-modification epoch's advances with the entries it saw. WS-MC1b keeps the channel apart from
 the image's body, so that the body runs unchanged as a child, and its host loop exposes the
-progress the watchdog reads.
+progress the watchdog reads. As built (`mcp::HostProgress`; WS-MC1b's review, n2), the progress is
+read within one process — the phase, the slices that ended, including the setup's and the stop's,
+and the collections —; WS-RJ2 adds the side channel by which a parent reads a child's (a health
+line over the pipe pair), the child's own disposition of `SIGINT` (the parent catches it), and a
+flag of `mt-heap`'s for a collection in progress.
 
 Order: after WS-MC2 and WS-MC3, before WS-CC1 closes, since WS-CC1 ships the hooks and the command.
 
@@ -2018,3 +2029,37 @@ ran Claude Code (H.5).
   names "another process" rather than the pid (WS-MC4).
 - MCP's stdio binding gives standard error to logging, and a client may keep it in its logs: the
   Transcript, and so whatever an evaluation prints, may reach them (SECURITY.md says so).
+
+**After the review** (the independent review of the slice and the integrator's rulings,
+2026-11-20).
+
+- **M1, a line over 1 MiB ended the session**: its place in the queue was an empty text, which
+  `stdioReadLine` answered as the end of the input. The queue now keeps a place of its own for it,
+  the primitive answers the line's length — a SmallInteger, never the end's empty ByteArray —, and
+  the carrier has the endpoint answer `-32700` naming the bound (`refuseOversizeLine:`) and reads
+  on. Tested over the binary: an oversize line, then a request that is answered.
+- **m1, the channel was the whole image's**: an evaluation could write a forged response or a
+  `sampling/createMessage` to the client, or take one of its requests. The host records the serving
+  process at the grant and admits no other to the two primitives (`HostSettings::channel_owner`, a
+  new `Host::admits` asked by `mt-interp`'s `host_operation` before effect). Tested over the
+  binary; SECURITY.md and `corpus/Web-Server/PRIMITIVES.md` state the rule.
+- **m2, an unread standard error held the image up**, and a closed one ended it with 141 before the
+  clean stop: `crate::output::divert_stderr` sends every `err!` and `errln!` of `manytalk mcp` to a
+  writer thread through a queue of at most 1 MiB, dropping and counting what does not fit, and
+  stops writing when the reader went away. A line after a Transcript piece that ended none begins
+  a line of its own (n3). Tested over the binary with 3 000 Transcript lines, standard error unread
+  and closed.
+- **m3**: `ps` and `tasklist` read a pid as gone only when they say so plainly; a failing or denied
+  reading is alive, and `/proc` counts only where `/proc/self` exists.
+- **m4**: the signals are caught before anything else, and the start reads the channel's end
+  between its steps and in the setup's slices; C.3 says which steps run to their end. Tested.
+- **n1** (reading): a tab is told `#cancelled` once the pid is on the endpoint's queue; if the
+  evaluation ended meanwhile, or the workspace's request queue was full, the endpoint drops the
+  cancel without a word — the evaluation it named is over or will be cancelled by its own limit.
+- **n2**: J.9's paragraph names what WS-RJ2 adds to `HostProgress`.
+- **n3**: the usage lines, `docs/cli.md` (`--image`, `--trace-file`, status 141 never `mcp`'s),
+  the roadmap, the README and `docs/architecture.md`.
+- **n4**: `--token-file` and `--trace-file` replace only an empty file or one the command wrote
+  there; anything else is a usage error. `--list-tools --project` builds under the project's lock.
+- **n5**: a debug build has a second for its stop after a signal, which the tests run under load; a
+  release build still 350 ms.

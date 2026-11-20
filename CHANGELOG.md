@@ -106,8 +106,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   0600, removed at the stop), and a tab's **Cancel…** of a workspace's evaluation reaches the
   endpoint; `--trace-file <file>` copies every line in and out to a private file. The image
   reaches the channel through two host primitives, `stdioReadLine` and `stdioWriteLine`
-  (`SystemStdio`); the command keeps its image's body apart from the channel and reports its host
-  loop's progress, so that WS-RJ2's supervisor can run it as a child.
+  (`SystemStdio`), which only the process serving the endpoint may use; a line over 1 MiB is
+  answered as a parse error, and standard error passes a bounded writer thread, so that a client
+  that does not read it never holds the image up. The command keeps its image's body apart from
+  the channel and reports its host loop's progress, so that WS-RJ2's supervisor can run it as a
+  child.
 
 ### Changed
 

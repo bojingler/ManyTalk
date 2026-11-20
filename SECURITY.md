@@ -155,19 +155,20 @@ The baseline protections, as implemented in milestones M1 to M9:
   and every other process — an evaluation, a browser tab's session, an application's test — is
   refused its two primitives before effect, so that none writes a forged response or request
   (`sampling/createMessage`, say) to the client or reads one of its requests. Everything else goes
-  to standard error — the build's messages, the
-  command's notes and the **Transcript**, whatever an evaluation prints, secrets included —, which
-  an MCP client may keep in its logs. With `--web-port <n> --token-file <file>` the browser tools
-  serve the same image on 127.0.0.1, and the URL with the page's token goes to that file alone:
-  created afresh, readable by its user alone (mode 0600 on POSIX; on Windows the directory's ACL),
-  removed at a clean stop; standard error names the file, never the token. Keep the file outside
-  every project, since an agent reads files under its working directory. `--trace-file <file>`
-  copies every message in and out — sources, print strings and transcript text among them — to a
-  file created the same way; it holds no token, since stdio has none. Under `--project` the command
-  takes the project's lock (`build/mcp.lock`, the operating system's lock on the file, its pid
-  inside) and removes only the temporary files of writes whose process is gone. `SIGINT` and
-  `SIGTERM` are caught by a handler that stores one flag (`signal`, behind `mt-platform`'s
-  `on_termination`; ADR-007's note of 2026-11-20).
+  to standard error — the build's messages, the command's notes and the **Transcript**, whatever an
+  evaluation prints, secrets included —, which an MCP client may keep in its logs; standard error
+  passes a bounded writer thread, which drops what a client does not read, so that no client holds
+  the image up by not reading it. With `--web-port <n> --token-file <file>` the browser tools serve
+  the same image on 127.0.0.1, and the URL with the page's token goes to that file alone: created
+  afresh, readable by its user alone (mode 0600 on POSIX; on Windows the directory's ACL), removed
+  at a clean stop; standard error names the file, never the token. Keep the file outside every
+  project, since an agent reads files under its working directory. `--trace-file <file>` copies
+  every message in and out — sources, print strings and transcript text among them — to a file
+  created the same way; it holds no token, since stdio has none. Under `--project` the command takes
+  the project's lock (`build/mcp.lock`, the operating system's lock on the file, its pid inside) and
+  removes only the temporary files of writes whose process is gone. `SIGINT` and `SIGTERM` are
+  caught by a handler that stores one flag (`signal`, behind `mt-platform`'s `on_termination`;
+  ADR-007's note of 2026-11-20).
 - **An application's code never runs privileged** (ADR-035 B.7, D119 question 5 (a)). `manytalk
   build --project` boots the kernel alone — the privileged boot process initialises and seals the
   kernel's classes and sends no message to an application class, whose methods are not installed

@@ -9,7 +9,7 @@
 //! | `verify <corpus-dir> <image> [--fixpoint [--package <name>]]` | M1b; `--fixpoint` M7 (ADR-021 B.4) |
 //! | `run --eval <expression> [--image <image>]` / `run <image>` | M1 |
 //! | `serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>] [--open]` | M1; `--sources-dir` and `--open` M7 (ADR-021 D.6, G.4) |
-//! | `mcp [--project <dir> [--kernel <dir>] \| --image <image>] [--web-port <n> --token-file <file>] [--list-tools]` | ADR-035 C.3 (slice WS-MC1b) |
+//! | `mcp [--project <dir> [--kernel <dir>] \| --image <image>] [--web-port <n> --token-file <file>] [--trace-file <file>] [--list-tools]` | ADR-035 C.3 (slice WS-MC1b) |
 //! | `test [--image <image>] [--filter <substring>] [--coverage -o <results.json>]` | M1 |
 //! | `convert <dir> [--in-place \| --out <dir>] [--to-classic] [--initialised]` | ADR-012 |
 //! | `lint <corpus-dir> [--fix]` | ADR-012 / ADR-013; the checks of the sources M7 (ADR-021 C.2, F.6) |

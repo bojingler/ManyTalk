@@ -72,7 +72,8 @@ Commands:
                                   its image afresh first; serve lets the browser write its
                                   sources alone, test runs its tests, lint reports its findings
                                   (ADR-035 B)
-  mcp [--project <dir> [--kernel <dir>]] [--web-port <n> --token-file <file>] [--list-tools]
+  mcp [--project <dir> [--kernel <dir>] | --image <image>] [--web-port <n> --token-file <file>]
+      [--trace-file <file>] [--list-tools]
                                   serve the image's MCP endpoint over standard input and output,
                                   for Claude Code or another MCP client (ADR-035 C.3)
   pack                            build a parcel                              (from M10)
