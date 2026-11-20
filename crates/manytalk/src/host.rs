@@ -619,6 +619,7 @@ impl Host for CliHost {
         // ADR-035 C.3 (slice WS-MC1b): under `manytalk mcp` the Transcript goes to standard
         // error, never to standard output, which carries the endpoint's messages alone.
         if self.settings.transcript_to_stderr.get() {
+            // Through `crate::output`'s diverted standard error (the review's m2): never waits.
             let text = String::from_utf8_lossy(&line_feeds(bytes)).into_owned();
             err!("{text}");
         }

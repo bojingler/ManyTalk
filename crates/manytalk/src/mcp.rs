@@ -239,8 +239,21 @@ pub struct Body {
 /// The termination flag `SIGINT` and `SIGTERM` set (D127).
 static TERMINATION: AtomicBool = AtomicBool::new(false);
 
+/// How much text standard error holds for its writer thread before it drops what comes (the
+/// review's m2; [`crate::output::divert_stderr`]).
+const STDERR_LIMIT: usize = 1 << 20;
+
 /// Runs the command: the front.
 pub fn run(args: &McpArgs) -> ExitCode {
+    // The review's m2: the interpreter never waits on standard error, a client that does not read
+    // it drops text, and one that closed it ends nothing.
+    let stderr = crate::output::divert_stderr(STDERR_LIMIT);
+    let code = run_diverted(args);
+    let _ = stderr.close(Duration::from_millis(200));
+    code
+}
+
+fn run_diverted(args: &McpArgs) -> ExitCode {
     if args.list_tools {
         return match list_tools(args) {
             Ok(code) => code,

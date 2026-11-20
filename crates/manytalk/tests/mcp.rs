@@ -479,6 +479,86 @@ fn a_malformed_line_and_a_line_over_a_mebibyte_are_answered_with_a_parse_error()
     assert_only_messages(&lines);
 }
 
+/// What a test does with the command's standard error.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stderr {
+    /// Piped and never read: the pipe fills.
+    Unread,
+    /// Piped and its read end closed at once: every write fails.
+    Closed,
+}
+
+/// `manytalk mcp` on `image` whose standard error the test leaves unread or closes, its standard
+/// output read line by line; its standard error is collected by no one.
+fn start_with_stderr(image: &Path, stderr: Stderr) -> (Mcp, Option<std::process::ChildStderr>) {
+    let mut child = manytalk()
+        .args(["mcp", "--image", image.to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    let held = child.stderr.take();
+    let held = match stderr {
+        Stderr::Unread => held,
+        Stderr::Closed => {
+            drop(held);
+            None
+        }
+    };
+    let (send, lines) = mpsc::channel();
+    let all = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&all);
+    std::thread::spawn(move || {
+        for line in stdout.lines().map_while(Result::ok) {
+            kept.lock().unwrap().push(line.clone());
+            let _ = send.send(line);
+        }
+    });
+    let mcp = Mcp {
+        child,
+        stdin,
+        lines,
+        stdout: all,
+        stderr: Arc::new(Mutex::new(String::new())),
+    };
+    (mcp, held)
+}
+
+/// Standard error never blocks the image (the slice review's m2): with it unread, 3 000 lines of
+/// Transcript output and the next request are answered and the end of input stops cleanly; with
+/// it closed, the same, exit 0 and not 141.
+#[test]
+fn an_unread_or_closed_standard_error_never_holds_up_the_image() {
+    let Some(image) = kernel("stderr") else {
+        return;
+    };
+    for mode in [Stderr::Unread, Stderr::Closed] {
+        let (mut mcp, _held) = start_with_stderr(&image, mode);
+        let opened = mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"noisy"}"#));
+        let handle = handle_of(&opened);
+        let noisy = mcp.ask(
+            2,
+            &modern_call(
+                2,
+                "evaluate",
+                &format!(
+                    r#"{{"workspace":"{handle}","source":"1 to: 3000 do: [ :i | Transcript show: 'a line of the Transcript, number ', i printString; cr ]. 3 + 4"}}"#
+                ),
+            ),
+        );
+        assert!(noisy.contains("\"printString\":\"7\""), "{noisy}");
+        let next = mcp.ask(3, &modern_call(3, "image_info", "{}"));
+        assert!(next.contains("\"transport\":\"stdio\""), "{next}");
+        mcp.close();
+        let (status, lines, _) = mcp.exit_within(Duration::from_secs(30));
+        assert!(status.success(), "{status:?}");
+        assert_only_messages(&lines);
+    }
+}
+
 /// The channel is the serving process's alone (the slice review's m1): an evaluation that writes
 /// a forged response or request to standard output, or reads a line of the input, is refused
 /// before effect, and the client's next request is answered.
