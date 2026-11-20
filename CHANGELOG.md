@@ -57,6 +57,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   read 0 —, and a transcript text longer than the transcript tool's page of 10 000 characters is
   kept as several pieces, so that every page takes whole pieces and its tail, which the cursor
   passed unread, is read too (ADR-035 E.5, E.6; WS-MC1a's re-check; slice WS-MC1b).
+- A settlement held at a scripted checkpoint resumes on the hold's release only (ADR-011 C.3's fix
+  notes; slice WS-K28; 0.5.0's known limit). Any other wake could resume a publication held at
+  `#escrowPublishBeforeAcceptance` or `#escrowPublished` before its release — under the parallel
+  executor a wake left over for the producer's next park (under `--level0` the one a helper sends
+  after its owner went on), under either executor a cancellation request —: from `#escrowPublished`
+  the producer went on to settlement, and from `#escrowPublishBeforeAcceptance`, once the recipient
+  had abandoned the endpoint, it completed without arriving at the hold again. The latter failed
+  `ConformanceTransferTest>>testRecipientTerminatesWhileProducerInsidePublication` about one seed
+  in 30 000 to 90 000 at 63 workers under `--level0`, in 0.4.0 and 0.5.0 alike. A program
+  without a `ScheduleScript` runs as before.
 
 ## [0.5.0] - 2026-11-21
 

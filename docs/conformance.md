@@ -901,7 +901,11 @@ The stage-2 tests of `corpus/Conformance-Concurrency`, `-Transfer`, `-Closures`,
   `#escrowPublishBeforeAcceptance` is the only way to put a producer "inside publication" while
   the recipient acts: parked at an application checkpoint the producer is a cancellation target
   of the abandonment (§4.20.2). A late publication that finds its endpoint abandoned re-validates
-  and discards without ever passing `#escrowPublished`.
+  and discards without ever passing `#escrowPublished`. A held settlement runs again only on its
+  hold's release: one picked before it — after a moot wake of the parallel executor or a
+  cancellation request — parks at its checkpoint again (slice WS-K28; until then the producer
+  could complete before the release once the recipient had abandoned, about one seed in 30 000 to
+  90 000 under `--parallel --level0`).
 - **Producer observation.** `futureTransferTo:` answers the receiver (§8.11.3), so a test that
   asserts the producer's outcome spawns it with `Task execute:transferTo:` inside the recipient
   and logs `task observation`, a `Future` that crosses as a protocol object.

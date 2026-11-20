@@ -683,6 +683,185 @@ fn scripts_force_both_orders_and_roles_filter_arrivals() {
 }
 
 #[test]
+fn a_held_settlement_woken_before_its_release_holds_again() {
+    // Slice WS-K28 (ADR-011 A.1, C.3; F-34.3-011, ConformanceTransferTest >>
+    // testRecipientTerminatesWhileProducerInsidePublication): the producer's settlement holds at
+    // #escrowPublishBeforeAcceptance, the recipient terminates and abandons the endpoint, and a
+    // wake that is not the hold's release reaches the held producer — the moot wake the parallel
+    // executor leaves for a process's next park (`Scheduler::wake`). The settlement stays held:
+    // before the fix its re-run assembly found the endpoint abandoned and sent the unit to managed
+    // discard without arriving at the checkpoint again, so the producer completed before
+    // #releasePublication (1 seed in about 30,000 of the parallel soak).
+    let mut s = Session::open(1, None);
+    assert_eq!(
+        s.int("Smalltalk at: #K28Log put: (SharedStorage size: 2 initial: nil). 0"),
+        0
+    );
+    let producer = s.int(
+        "| script recipient | script := ScheduleScript named: #k28. \
+         script checkpoint: #escrowPublishBeforeAcceptance for: #producer. \
+         script checkpoint: #recipientReturns for: #recipient. \
+         script checkpoint: #releasePublication. \
+         script order: #escrowPublishBeforeAcceptance before: #recipientReturns. \
+         script order: #releasePublication before: #escrowPublishBeforeAcceptance. script install. \
+         recipient := Task execute: [ | endpoint | Processor activeProcess name: 'recipient'. \
+            endpoint := TransferReceiver new. K28Log at: 1 put: endpoint. \
+            K28Log at: 2 put: (Task execute: [ Processor activeProcess name: 'producer'. \
+               TransferResult build: [ Array new: 3 ] ] transferTo: endpoint) observation. \
+            Checkpoint reach: #recipientReturns. #returned ]. \
+         recipient observation value == #returned ifFalse: [ ^ -1 ]. \
+         (K28Log at: 1) isAbandoned ifFalse: [ ^ -2 ]. \
+         (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = 'producer' ]) at: 1",
+    );
+    let producer = Pid(u64::try_from(producer).expect("the producer's pid"));
+    let parked = |s: &Session| s.sched.slot(producer).map(|slot| slot.state());
+    assert_eq!(parked(&s), Some(SlotState::Waiting), "the producer holds");
+    let discarded = s.interp.ledger.counts().discarded_units;
+    // The wake that is not a release: the held producer becomes runnable.
+    assert!(s.sched.wake(producer), "the producer was parked");
+    assert_eq!(
+        s.int(
+            "| var n | n := 0. [ (K28Log at: 2) isPending and: [ (n := n + 1) < 100 ] ] \
+             whileTrue: [ Processor yield ]. (K28Log at: 2) isPending ifTrue: [ 1 ] ifFalse: [ 0 ]"
+        ),
+        1,
+        "the producer still holds after the wake: {:?}",
+        s.trace()
+    );
+    assert_eq!(
+        parked(&s),
+        Some(SlotState::Waiting),
+        "parked at the hold again"
+    );
+    assert_eq!(s.interp.ledger.counts().discarded_units, discarded);
+    // The release: the publication re-validates the endpoint, the unit goes to managed discard
+    // and the producer succeeds (§4.20.2).
+    assert_eq!(
+        s.int(
+            "Checkpoint reach: #releasePublication. \
+             [ (K28Log at: 2) isPending ] whileTrue: [ Processor yield ]. \
+             ((K28Log at: 2) isCompleted ifTrue: [ 1 ] ifFalse: [ 0 ]) \
+               + ((K28Log at: 1) isAbandoned ifTrue: [ 10 ] ifFalse: [ 0 ]) \
+               + ((ScheduleScript named: #k28) uninstall ifTrue: [ 100 ] ifFalse: [ 0 ])"
+        ),
+        111
+    );
+    assert_eq!(s.interp.ledger.counts().discarded_units, discarded + 1);
+}
+
+#[test]
+fn a_settlement_held_at_escrow_published_woken_before_its_release_holds_again() {
+    // Slice WS-K28 (the review's m2; ADR-011 A.1, C.3): the producer has published — the endpoint
+    // is `Ready` — and its settlement holds at #escrowPublished, to resume at settlement proper;
+    // a wake that is not the hold's release reaches it. It stays held, pending, until
+    // #releasePublication; then it succeeds and the recipient claims the unit. Before the fix the
+    // wake completed the producer at once; a re-park that lost the stashed settlement would re-run
+    // the publication on the release and fail the producer (the endpoint no longer `Pending`).
+    let mut s = Session::open(1, None);
+    assert_eq!(
+        s.int("Smalltalk at: #K28Pub put: (SharedStorage size: 3 initial: nil). 0"),
+        0
+    );
+    let producer = s.int(
+        "| script recipient | script := ScheduleScript named: #k28pub. \
+         script checkpoint: #escrowPublished for: #producer. \
+         script checkpoint: #releasePublication. \
+         script order: #releasePublication before: #escrowPublished. script install. \
+         recipient := Task execute: [ | endpoint | Processor activeProcess name: 'recipient'. \
+            endpoint := TransferReceiver new. K28Pub at: 1 put: endpoint. \
+            K28Pub at: 2 put: (Task execute: [ Processor activeProcess name: 'producer'. \
+               TransferResult build: [ Array new: 3 ] ] transferTo: endpoint) observation. \
+            Checkpoint await: #k28Claim. endpoint claim size ]. \
+         K28Pub at: 3 put: recipient observation. \
+         Checkpoint await: #escrowPublished. \
+         (K28Pub at: 1) isReady ifFalse: [ ^ -1 ]. \
+         (K28Pub at: 2) isPending ifFalse: [ ^ -2 ]. \
+         (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = 'producer' ]) at: 1",
+    );
+    let producer = Pid(u64::try_from(producer).expect("the producer's pid"));
+    let parked = |s: &Session| s.sched.slot(producer).map(|slot| slot.state());
+    assert_eq!(parked(&s), Some(SlotState::Waiting), "the producer holds");
+    // The wake that is not a release.
+    assert!(s.sched.wake(producer), "the producer was parked");
+    assert_eq!(
+        s.int(
+            "| var n | n := 0. [ (K28Pub at: 2) isPending and: [ (n := n + 1) < 100 ] ] \
+             whileTrue: [ Processor yield ]. (K28Pub at: 2) isPending ifTrue: [ 1 ] ifFalse: [ 0 ]"
+        ),
+        1,
+        "the producer still holds after the wake: {:?}",
+        s.trace()
+    );
+    assert_eq!(
+        parked(&s),
+        Some(SlotState::Waiting),
+        "parked at the hold again"
+    );
+    // The release: settlement proper, then the recipient's claim.
+    assert_eq!(
+        s.int(
+            "Checkpoint reach: #releasePublication. \
+             [ (K28Pub at: 2) isPending ] whileTrue: [ Processor yield ]. \
+             Checkpoint reach: #k28Claim. \
+             ((K28Pub at: 2) isCompleted ifTrue: [ 1 ] ifFalse: [ 0 ]) \
+               + ((K28Pub at: 3) value = 3 ifTrue: [ 10 ] ifFalse: [ 0 ]) \
+               + ((ScheduleScript named: #k28pub) uninstall ifTrue: [ 100 ] ifFalse: [ 0 ])"
+        ),
+        111
+    );
+}
+
+#[test]
+fn a_cancelled_hold_does_not_hold_a_later_settlement_hold() {
+    // Slice WS-K28 (the review's m1; ADR-011 A.1, C.3; ADR-018 I): a borrower held at a declared
+    // Smalltalk checkpoint (#k28rHeld, ordered after #k28rLate, which nobody reaches) is cancelled
+    // there — its sibling fails and the scope cancels it (§10.5). The cancellation is delivered
+    // at the re-sent primitive without a re-arrival, so its hold-list entry at #k28rHeld stays.
+    // Its settlement then holds at #leaseReturnBeforeAcceptance, ordered after #k28rGate, and
+    // #k28rGate's release must resume it: the settlement looks for its hold at that checkpoint,
+    // not at any. Answer 1: not settled before the gate (0), settled after it (1).
+    let mut s = Session::open(1, None);
+    assert_eq!(
+        s.int("Smalltalk at: #K28R put: (SharedStorage size: 4 initial: 9). 0"),
+        0
+    );
+    let answer = s.int(
+        "| script region data | script := ScheduleScript named: #k28r. \
+         script checkpoint: #k28rHeld for: 'k28rb'. \
+         script checkpoint: #k28rLate. \
+         script checkpoint: #leaseReturnBeforeAcceptance for: 'k28rb'. \
+         script checkpoint: #k28rGate. \
+         script order: #k28rLate before: #k28rHeld. \
+         script order: #k28rGate before: #leaseReturnBeforeAcceptance. \
+         script install. \
+         region := OwnedRegion create. \
+         data := region allocateDuring: [ Array new: 2 ]. \
+         [ TaskScope run: [ :scope | | borrower failer | \
+             borrower := scope \
+               fork: [ Processor activeProcess name: 'k28rb'. data at: 1 put: 1. \
+                       Checkpoint reach: #k28rHeld. 7 ] \
+               under: (BorrowRequest exclusive: region control wholeRegionFootprint). \
+             failer := scope fork: [ Processor activeProcess name: 'k28rf'. \
+               Checkpoint await: #k28rHeld. Error signal: 'the sibling fails' ]. \
+             Checkpoint await: #leaseReturnBeforeAcceptance. \
+             K28R at: 1 put: (borrower isSettled ifTrue: [ 1 ] ifFalse: [ 0 ]). \
+             Checkpoint reach: #k28rGate. \
+             1 to: 500 do: [ :i | borrower isSettled ifFalse: [ Processor yield ] ]. \
+             K28R at: 2 put: (borrower isSettled ifTrue: [ 1 ] ifFalse: [ 0 ]). \
+             (ScheduleScript named: #k28r) uninstall. \
+             scope join ] ] on: ScopeFailure do: [ :e | e return: nil ]. \
+         (K28R at: 1) * 10 + (K28R at: 2)",
+    );
+    assert_eq!(
+        answer,
+        1,
+        "the borrower's settlement resumes on #k28rGate's release (10 * before + after): {:?}",
+        s.trace()
+    );
+    assert!(!s.sched.has_script());
+}
+
+#[test]
 fn diagnostics_answer_processes_and_ledger_counts() {
     let mut s = Session::open(1, None);
     assert_eq!(

@@ -583,8 +583,9 @@ reached from the executor through `Interpreter::set_failure_encoder`, since the 
 above `mt-interp` — and delivered typed or as `IndependentFailure` by `futureValue`, which moved to
 `mt-facilities` with `futureException` and `futureAwaitOutcome`; a cancelled child publishes a
 `CancellationDescription`; a transfer-mode child's `TransferResult` is published into escrow by a
-resumable settlement that parks at `#escrowPublishBeforeAcceptance`/`#escrowPublished`, claimed
-through `TransferReceiver` (`claim_escrow`), abandoned into managed discard (`discard`), and
+resumable settlement that parks at `#escrowPublishBeforeAcceptance`/`#escrowPublished` — and,
+since slice WS-K28, parks there again when any wake but the release picks it —, claimed through
+`TransferReceiver` (`claim_escrow`), abandoned into managed discard (`discard`), and
 abandoned with its unit discarded when the recipient terminates; the cancellation capability is
 a bearer handle over the child record. Settlement proper still allocates nothing. The corpus protocol of H landed with WS-C the same day: `SharedQueue`, `SharedDictionary`, `Generator` over a producer task, `TestRunner isolated`, `TransferResult build:` and `Context >> tempNames`.
 

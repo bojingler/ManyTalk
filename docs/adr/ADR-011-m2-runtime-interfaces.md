@@ -3784,3 +3784,90 @@ go-ahead on 2026-11-19 at 13:37 ("Yes, please still start what can be prepared")
   `--workers N`, the help and version forms after a runtime option); `tests/cli.rs` checks six of
   the refusals end to end: exit status 2, the message and the help on standard error, nothing on
   standard output.
+
+## Fix notes (WS-K28, after 0.5.0): a held settlement woken before its release (2026-11-20)
+
+0.5.0's release gate, on the administrator's x86_64 Windows machine, failed
+`ConformanceTransferTest>>testRecipientTerminatesWhileProducerInsidePublication` (F-34.3-011) for
+one seed of its stage-7 soak (`--parallel --level0 --seeds 1..1000`, 63 workers): "Assertion
+failed", the third plain assertion, `producer isPending`. The test was unchanged since 0.4.0, and
+so were the code paths below; 0.4.0 fails the same way. The administrator's decision D128: 0.5.0
+ships its runtime as gated, with the failure as a known limit since 0.4.0, and the fix merges after
+the tag, once reviewed.
+
+### The window
+
+The producer's settlement arrives at `#escrowPublishBeforeAcceptance` and holds there (C.3); its
+arrival releases the recipient, which returns, and its termination abandons the endpoint before
+its outcome becomes visible (§4.20.4). The test then asserts the producer still pending and
+releases the publication with `#releasePublication`, which re-validates the endpoint and sends the
+unit to managed discard. The parallel executor leaves a moot wake for a process's next park
+(`Scheduler::wake`; B.2, A.2) — under `--level0` the wake a helper sends after its owner went on
+without parking (ADR-022 C.5's `wake_level0`) is one, and the producer's own transfer block issues
+and drops an attempt —, so the settlement's park at the hold could answer `WokenMeanwhile` and the
+executor resumed the settlement from its stash. A resumed settlement re-runs its assembly, which is
+what a release needs, but the assembly reads the endpoint's state before it arrives at the
+checkpoint: once the recipient had abandoned, the abandoned branch sent the unit to managed discard
+and the producer succeeded without arriving at the hold again. The test saw the producer completed,
+the receiver abandoned and one more discarded unit before `#releasePublication`. The publication
+itself was a permitted order (§4.20.2); the script's hold was what broke. The reference executor
+clears a moot wake of its own, so the soaks' leftover wakes never reached its holds; but any wake
+that is not the release reaches a held settlement under either executor — a cancellation request,
+`Task cancel` on the held producer, wakes it (`request_cancel`'s callers) — and took the same
+branch, and a hold at `#escrowPublished`, resumed, went on past it to settlement proper.
+
+### Fix
+
+`PendingSettlement` records the checkpoint a held settlement parked at (`hold`), and the
+executor, about to resume a stashed settlement with a hold, asks `Scheduler::holds_at_checkpoint`
+whether the process is still on the hold list at that checkpoint — an entry that a release and an
+uninstall remove before they wake its process, and that an install, which wakes nobody, clears —
+and parks it at the hold again if so, whatever the wake was. A release between the look and the
+park is that park's `WokenMeanwhile`. Only the hold's own checkpoint counts (the review's m1): a
+process cancelled while held at another declared checkpoint keeps that entry, since the
+cancellation is delivered at the re-sent primitive without a re-arrival, and its settlement's later
+hold — `#leaseReturnBeforeAcceptance` for a borrower — must resume on its own release. A
+settlement parked for another reason (ADR-018 D.6, ADR-020 H.3) checks its reason again, as
+before. Nothing changes without a script: a settlement holds only under one.
+
+### Tests
+
+In `mt-interp`'s executor tests, each driving the reference executor and waking the held process
+from the host with a wake that is not the release:
+`a_held_settlement_woken_before_its_release_holds_again` — the test's script and the recipient's
+termination; the producer stays pending and its unit undiscarded until `#releasePublication`, then
+succeeds into managed discard;
+`a_settlement_held_at_escrow_published_woken_before_its_release_holds_again` — the producer has
+published and holds at `#escrowPublished`; it stays pending until the release, then succeeds and
+the recipient claims the unit (a re-park that lost the stashed settlement fails it);
+`a_cancelled_hold_does_not_hold_a_later_settlement_hold` — the review's probe: a borrower
+cancelled while held at a Smalltalk checkpoint, whose settlement then holds at
+`#leaseReturnBeforeAcceptance`, settles on that hold's release. The first two fail without the fix;
+the third passes without it and failed with the fix's first form, which looked at the pid alone.
+
+### Evidence
+
+WS-K28's runs on the administrator's Windows machine, data and not measurements: rounds of 1000
+seeds of the test and of a copy whose assertions name themselves, the narrowed stage-7 soak
+(`--parallel --level0 --seeds 1..1000 --test-budget 100`), one process at a time or eight side by
+side. Every failure of the copy was the third assertion with the producer completed, the receiver
+abandoned and one more discarded unit.
+
+| Runtime, setting | Failing seeds |
+|---|---|
+| 0.5.0's candidate, 63 workers, one process at a time | 1 in 90 000 |
+| 0.4.0, 63 workers, one process at a time | 1 in 30 000 |
+| 0.5.0's candidate, eight side by side: 63 workers | 9 in 640 000 |
+| the same, 8 workers / 2 workers | 8 / 36 in 400 000 |
+| the same, `--gc-compact never` / `always` | 4 / 4 in 400 000 |
+| the same, without `--level0` | 0 in 400 000 |
+| 0.4.0, eight side by side, 63 workers, with / without `--level0` | 5 / 0 in 400 000 |
+| the reference executor, `--level0`, seeds 1..1000 | 0 |
+| the fix, eight side by side, 63 workers | 0 in 640 000 |
+
+A diagnostic build — the fix with a line for every held settlement picked before its release —
+counted such picks: 6 in 160 000 seeds at 63 workers and 15 at 8 workers under `--level0`, none in
+160 000 without it. The moot wake comes with Level 0; that it is `wake_level0`'s, the one wake
+Level 0 documents as stale, is read from the code. With the fix, the image's suite passes under
+the reference executor with and without `--level0`, as do the tests of `mt-sched`, `mt-interp` and
+`mt-facilities`.
