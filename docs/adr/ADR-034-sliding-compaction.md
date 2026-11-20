@@ -3049,3 +3049,85 @@ while switched (the drop's), and in one run also the copy right after the switch
 - *Under `never` at 1G with attempts open (m6) the peak commit is 2 101 to 2 120 MiB*, twice the
   ceiling, against the committed control's 651 to 655; its working set is 162 to 212 MiB. A
   commit, not a touch, stated as read.
+
+## Implementation notes of slice WS-RC4 (ADR-034 C.3, C.6; D124, D125; 2026-11-20)
+
+On branch `ws-rc4` from main c6d68b45 (the administrator's decisions D124, 2026-11-20 07:3x, and
+D125, 07:5x, on the design the slice sent first). What C.6 says, built on Windows' reservation
+arm, `cfg(all(windows, not(feature = "zeroed-semispaces")))`, but the arithmetic.
+
+**What was built.**
+
+- *The charge, read cheaply*: `Space::committed_words` (the reservation's committed prefix, one
+  acquire load; a plain allocation's length) and `SideTables::committed_words` (three loads),
+  `SharedHeap::side_committed_words` taking the tables' lock, never under the rule's — a copy reads
+  it before its commit ahead and before its rule step, a compaction from the tables it holds
+  (`Readings::side_committed`).
+- *`mt_heap::charge`*, compiled and tested on every platform: `cuts`, the rule step's ladder (C.6's
+  three rungs, the excess alone, at whole pages, at most one cut a semispace), and `copy_cuts`, the
+  commit ahead's check and cap.
+- *At a copy's commit ahead*: `SharedHeap::fit_copy_commit`, asked by `copy_commit_granted` (B.2's
+  test under `auto`) and by `collect_world` before every copy, the chunks not yet taken; the cap
+  kept in `RuleCell::copy_cap`, which `copy_parallel` and the oracle's `copy_serial` read
+  (`copy_bound(…).min(cap)`); an image's load has none. `Space::carve_for_copy` carves a copy's
+  chunk on both arms: on the reservation's arm a commit the system refuses there is the process's
+  out-of-memory report (`handle_alloc_error` with the words asked), where the copy's `.expect`
+  stood; a carve past the reservation stays the panic.
+- *At the rule step*: `fit_charge`, the last of `rule_after`'s pages, `cut_charge` giving back by
+  the committed prefix (`give_back_now`'s argument, not gated on the touched mark), the idle
+  semispace's planned touch clipped in the pending task where rung 3 cut below it.
+- *The carve's step within its limit*: `Reservation::carve` (and the measuring build `placement`'s
+  copy of it) commits `step` beyond the carve's end only up to the carve's limit.
+- *Counts*: `GcStats::charge_give_backs`, `charge_given_back_words`, `last_charge_words`,
+  `peak_charge_words` (0 off the arm); `gc-log`'s `charge_peak_words=` and `charge_words=` on the
+  arm.
+- *`--zeroed-semispaces` halved* (D125): `RuntimeOptions::heap_config` sets `max_words` to half the
+  ceiling under the switch; `HeapConfig::compacting_bound_words` caps C′ by the reservation
+  already, so the threshold's bound is C/2 under every setting. The help, the usage error's text,
+  `docs/cli.md`, `docs/getting-started.md` and `docs/architecture.md` say what it holds now.
+
+**Departures, each named.**
+
+- *The side tables under the switch* lie beside the ceiling's commit once a compaction has made
+  them: about 1.1 % of the ceiling (22.5 MiB at 2 GiB), an allocation over the halved semispace's
+  share. D125 read "each semispace C/2"; holding the tables within the ceiling too would need
+  semispaces of about 0.4946 of it. Stated in C.4's and C.6's amendments; the integrator's to rule.
+- *The side tables are no rung* of the ladder: C.1's C′ budgets them, so their share of any top
+  within C′ lies within the ceiling; RC3's n4 surplus (a region's share and three pages) stays the
+  bound's slack.
+- *`GcStats`' four counts and `Placed`'s two fields exist on every platform*, 0 off the arm: the
+  statistics read them in one text; no call or load is added off the arm.
+
+**Tests.** On every platform, `charge`'s six: below the ceiling no cut; the excess alone from the
+top down; the cheapest pages first, rung by rung; the heap's own need never cut; cuts at whole
+pages; the copy's commit ahead within the room. On the arm (`arm_tests.rs`), four new and one
+changed: `m6s_open_labels_keep_the_charge_within_the_ceiling` (m6's shape scaled to a 256 MiB
+ceiling, 256 labels whose copy chunks are half of it, six requested collections under `never`,
+`auto` and `always`: the charge within the ceiling after every one, the peak within C + the live
+words + a copy chunk + a step, under `never` the give-backs fired and the peak past C),
+`below_the_ceiling_the_heap_makes_no_give_back_call`, `a_copys_commit_ahead_stays_within_the_room`,
+`a_refused_commit_past_the_room_ends_the_process_inside_the_copy` (D125's case: the to-space
+refuses commits halfway between the room and what the copy carves, read from a run without the
+limit, the heap deterministic; a child process ends with the out-of-memory report), and
+`under_zeroed_semispaces_the_side_tables_are_allocations_and_the_threshold_stays_within_half`
+(RC3's test, now at D125's halved semispaces). `mt-platform`'s
+`a_carves_commit_step_stops_at_its_limit`. `manytalk`'s switch test reads half the ceiling a
+semispace and C/2 as the bound under each setting.
+
+**The checks.** On the release machine: clippy `-D warnings` for macOS, for `x86_64-pc-windows-msvc`
+(default and all features) and for `aarch64-pc-windows-msvc`, `mt-heap`, `mt-platform` and
+`manytalk`, all targets, clean; `cargo test -p mt-heap -p mt-platform`, 196 and 35 passed;
+`scripts/check.sh` at e4923512 under the measuring lock, from 08:25 to 08:40: all gates passed. On
+the administrator's Windows machine: prepared (the arm's tests, the m6 row's peak commit, the
+controls; counted readings, no timing), run in a window the integrator asks for; the timed readings
+(a give-back's time in m6's pauses, a never-touched decommit against a touched one) wait for a quiet
+window.
+
+**Findings** (stated, not looked into, D75).
+
+- *The deeper lever is the copy's chunk for every open label* (ADR-032 A.4; the integrator's word:
+  not this slice's). In m6 every one of a thousand labels gets a 512 KiB copy chunk at a 1 GiB
+  ceiling: about 500 MiB carved for 28 MiB live, each copy's to-space carved to half the ceiling.
+  That carve is what commits, what B.2 counts as the copy's worst case — why `auto` compacts in m6
+  where the copy would fit (D118's m6) —, and what C.6 can give back only once a copy has carved
+  it. A smaller first copy chunk for a label, doubling as a mutator's does, would shrink all three.
