@@ -3741,7 +3741,10 @@ slice WS-K26 also the one test whose allocation depends on the run's own setting
 WS-E10.2): it sets the copy threads and requests a collection only where the run copies with
 threads, and sets the compaction to `always` and requests one only where the run does not start
 under `never` — in the counts' runs, never in the oracle's —, so with it every count parted from
-the oracle at that test's first collection in both forms, while the oracle repeated itself.
+the oracle at that test's first collection in both forms, while the oracle repeated itself. Since
+0.5.0's release gate also the class `McpEndpointTest` (slice WS-MC1a), whose helpers serve the
+endpoint slice by slice, parking a millisecond after an idle slice and looping on the monotonic
+clock: with it the oracle's two runs parted at collection 991 of 1 172 on the release machine.
 `manytalk test` selects by substring and excludes nothing, so the tool selects every other test
 class of the corpus by `--filter Package.Class>>`, and the other tests of a class with an excluded
 one by name;
