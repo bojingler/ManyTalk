@@ -94,6 +94,19 @@ fn shapes(name: &str) -> Option<PathBuf> {
     Some(dir)
 }
 
+/// The pid of a process that has exited: `manytalk version`, run to its end (a pid reused since
+/// would only keep what the test expects removed).
+fn gone_pid() -> u32 {
+    let mut gone = manytalk()
+        .arg("version")
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = gone.id();
+    gone.wait().unwrap();
+    pid
+}
+
 /// The modern request's `_meta` (2026-07-28).
 const META: &str = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"mcp.rs","version":"1"}}"#;
 
@@ -451,12 +464,7 @@ fn a_project_is_locked_its_leftovers_removed_and_its_changes_written() {
     let sources = project.join("src/Shapes");
     // A process that has exited: the leftover of its write is removed at the start, named on
     // standard error; one of a live process (this test's) stays.
-    let mut gone = Command::new("/bin/sh")
-        .args(["-c", "exit 0"])
-        .spawn()
-        .unwrap();
-    let gone_pid = gone.id();
-    gone.wait().unwrap();
+    let gone_pid = gone_pid();
     let leftover = sources.join(format!(".Shape.class.st.writing-{gone_pid}-0"));
     let live = sources.join(format!(".Shape.class.st.writing-{}-0", std::process::id()));
     std::fs::write(&leftover, b"half a file").unwrap();
@@ -535,12 +543,7 @@ fn a_lock_a_gone_process_left_is_taken_over() {
         return;
     };
     let kernel = repo_root().join("corpus");
-    let mut gone = Command::new("/bin/sh")
-        .args(["-c", "exit 0"])
-        .spawn()
-        .unwrap();
-    let gone_pid = gone.id();
-    gone.wait().unwrap();
+    let gone_pid = gone_pid();
     std::fs::create_dir_all(project.join("build")).unwrap();
     std::fs::write(project.join("build/mcp.lock"), format!("{gone_pid}\n")).unwrap();
     let mut mcp = Mcp::start(&[
