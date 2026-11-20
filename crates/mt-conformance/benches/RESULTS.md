@@ -42078,11 +42078,11 @@ cell (the doits' medians of 5 at an environment of 0 bytes, D46):
 | the same doits at 1 280; 2 560 bytes | 5.48× (5.57×); 5.61× (5.35×) | 5.62× (5.01×); 5.60× (5.51×) | 6.08× (6.17×); 6.03× (5.94×) |
 | `family_costs --runs 3 --only scaling --warm`, the scaling table's cold row, medians of 3; inline / operation | 5.55× (5.32×): 872 / 157 ms (862 / 162) | 5.53× (5.43×): 891 / 161 ms (864 / 159) | 5.89× (6.03×): 878 / 149 ms (880 / 146) |
 | warm: `scaling --warm`'s operations 2 and 3; the warm doits, medians of 5 | 5.98× (5.88×); the doits' 6.01× (5.89×) | 6.01× (5.79×); the doits' 5.94× (5.82×) | 6.15× (6.20×); the doits' 6.15× (6.31×) |
-| `tools/baseline_check.py --with-benches`: the gate's command, `family_costs --runs 3 --only scaling --brackets off` in the worktree's own release build (L0), medians of 3 | 5.24× (the other two 9.77×, 8.79×; CPU 1.1 % at the bench's start; the lock 15:31 to 15:35) | 5.54× (the other two 9.85×, 8.71×; CPU 1.6 % at the bench's start; the lock 07:29 to 07:33) | not run |
+| `tools/baseline_check.py --with-benches`: the gate's command, `family_costs --runs 3 --only scaling --brackets off` in the worktree's own release build (L0), medians of 3 | 5.24× (the other two 9.77×, 8.79×; CPU 1.1 % at the bench's start; the lock 15:31 to 15:35) | 5.54× (the other two 9.85×, 8.71×; CPU 1.6 % at the bench's start; the lock 07:29 to 07:33) | 5.90× (the other two 9.49×, 9.16×; CPU 1.8 % at the bench's start; the lock 23:13 to 23:17) |
 | when | 2026-11-15: the doits 11:41, the scaling 13:38 (L0) and 13:14 (L1) | 2026-11-16: the doits 04:20, the scaling 05:27 (L0) and 05:14 (L1) | 2026-11-20: the doits 18:19, the scaling 19:23 (L0) and 19:11 (L1) |
 
 **The spread**: this run's cold readings at L0 and its rerun of the gate's command read D38's row at
-5.89× to 6.12× (4 readings), at L1 5.94× to 6.17×; 0.4.0's two runs read it at 5.24× to 5.62× at L0
+5.89× to 6.12× (5 readings), at L1 5.94× to 6.17×; 0.4.0's two runs read it at 5.24× to 5.62× at L0
 (10 readings), and the release gate on ae519580 reran it at 4.96× (D110: a gate's rerun under 5×
 accepted as noise at the limit while the recorded baseline's check passes, every reading published).
 The `measured` cell, which `tools/baseline_check.py` checks, reads 6.12× in this run, 5.27× on
@@ -42895,7 +42895,12 @@ by the same code, and against "Rows beyond 0.4.0's range" above:
 
 ### `tools/baseline_check.py` on this section (J.1 step 5)
 
-Without `--with-benches`: PENDING. With `--with-benches`: PENDING.
+Without `--with-benches`: "the §34.4 baseline is present, measured on this tree, every check holds"
+— d8f129a0 an ancestor of `HEAD` with nothing measured changed since, the release machine, the nine
+categories, the recorded checks 9.90×, 8.87× and 6.12× with the warm 11.05×, 9.17× and 6.15× and the
+reshuffle 10.09×, 8.92× and 6.01× beside them, reported and never checked. With `--with-benches`, on
+the release machine after the holds, under the lock: the same verdict, the gate's rerun of
+`family_costs --runs 3 --only scaling` reading 9.49×, 9.16×, 5.90×, each passing.
 
 ## ManyTalk 0.5: restricted's and broad's idle rows on the release candidate (d8f129a0)
 
