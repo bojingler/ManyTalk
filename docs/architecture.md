@@ -2330,9 +2330,14 @@ bytes only. Each tool is one `ToolSession` operation or a few, so the browser an
 implementation: the browsing and the code tools are answered by the endpoint's own session, which
 evaluates nothing, and `evaluate`, `inspect` and `release` by the durable session of the workspace
 their handle names — a tab's two processes over an in-image channel instead of a WebSocket, its
-front process named `session <n> mcp <name>`, bounded and closed when idle. Every code change,
-evaluation and change record passes one seam, `ChangeJournal record:` (a no-op until WS-RJ1):
-`PackageManager`'s turn records each change in apply order, the session the files its writer wrote
-for it (the writer's turns ask the manager, so the manager's turn cannot wait on it) and every
-evaluation, the endpoint each change record the manager did not make, and every reply waits for its
-entries.
+front process named `session <n> mcp <name>`, bounded and closed when idle. Every change made
+through the tools and the package manager, every evaluation and every change record passes one
+seam, `ChangeJournal record:` (a no-op until WS-RJ1): `PackageManager`'s turn records each change in
+apply order under a sequence number of its own, the session the files its writer wrote for it under
+that number (the writer's turns ask the manager, so the manager's turn cannot wait on it) and every
+evaluation with its source and outcome, the endpoint each change record the tools did not make and
+a gap entry for any its feed missed, and every reply waits for its entries. What an evaluation
+changes through a code-modification primitive (`primAt:put:`, `primRemoveKey:`,
+`primAddSelector:withMethod:`, `primRemoveSelector:`, `primDefine:`, `primBind`, `primUpdate:`,
+`ValueClass primNamed:…`) announces nothing and is not itemized; WS-RJ1 detects it by the
+code-modification epoch.

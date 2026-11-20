@@ -83,9 +83,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   reports the changes made elsewhere, and the changes made by evaluation are listed as not
   written. `eval.evaluate` takes `arguments` (handles, the arguments of the block the source is)
   and `printLimit`. The change journal's one seam, `ChangeJournal record:` (a no-op until WS-RJ1):
-  `PackageManager`'s turn records each change it applies, the session the files written for it
-  and every evaluation, the endpoint every change record the manager did not make;
-  `SystemChange` names the installed method, its workspace and whether the manager made it.
+  `PackageManager`'s turn records each change it applies under a sequence number of its own, the
+  session the files written for it and every evaluation, the endpoint every change record the
+  tools did not make and a gap entry for records its feed missed (`SystemChangeNotifier
+  subscribeCountingGaps:`, never silent); `SystemChange` names the installed method, its workspace
+  and whether a tool's request made it. A change an evaluation makes through a code-modification
+  primitive is not itemized (the evaluation is).
 
 ### Changed
 

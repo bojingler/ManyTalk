@@ -134,10 +134,18 @@ The baseline protections, as implemented in milestones M1 to M9:
   one idle for an hour is closed. Results are data: a print string, a source or transcript text may
   carry text an application took from outside, and the endpoint marks nothing as an instruction.
   A method an evaluation installs, or a global it binds, reaches no file and is listed as not
-  written (F.3). Every code change, evaluation and change record passes one seam, `ChangeJournal
-  record:`, which records nothing until slice WS-RJ1 builds the journal — whose file will keep the
-  sources of evaluations and their print strings, whatever an agent typed or an evaluation printed
-  (J.8).
+  written (F.3). Every change made through the tools and the package manager, every evaluation —
+  with its source and outcome — and every change record passes one seam, `ChangeJournal record:`,
+  which records nothing until slice WS-RJ1 builds the journal — whose file will keep the sources of
+  evaluations and their print strings, whatever an agent typed or an evaluation printed (J.8). What
+  an evaluation changes through a code-modification primitive announces nothing and is not itemized
+  — `SystemDictionary >> primAt:put:` and `primRemoveKey:`, `Behavior >>
+  primAddSelector:withMethod:` and `primRemoveSelector:`, `Behavior class >> primDefine:`,
+  `Class >> primBind` and `primUpdate:`, `ValueClass class >> primNamed:fields:…` —: the
+  evaluation is recorded, its effects through those primitives are not, and WS-RJ1 detects them
+  by the code-modification epoch. An evaluation can also uninstall the recorder or bind another
+  workspace's origin: the journal is a record for recovery, not a boundary against the endpoint's
+  client.
 - **An application's code never runs privileged** (ADR-035 B.7, D119 question 5 (a)). `manytalk
   build --project` boots the kernel alone — the privileged boot process initialises and seals the
   kernel's classes and sends no message to an application class, whose methods are not installed
