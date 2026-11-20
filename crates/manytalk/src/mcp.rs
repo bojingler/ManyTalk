@@ -263,6 +263,18 @@ pub fn run(args: &McpArgs) -> ExitCode {
 }
 
 fn run_diverted(args: &McpArgs) -> ExitCode {
+    // The review's n4: a file the command would replace is one it wrote, or an empty one.
+    for (path, flag, kind) in [
+        (&args.token_file, "--token-file", Written::TokenFile),
+        (&args.trace_file, "--trace-file", Written::Trace),
+    ] {
+        if let Some(path) = path
+            && let Err(message) = replaceable(path, flag, kind)
+        {
+            errln!("manytalk mcp: {message}");
+            return ExitCode::from(2);
+        }
+    }
     if args.list_tools {
         return match list_tools(args) {
             Ok(code) => code,
@@ -278,6 +290,72 @@ fn run_diverted(args: &McpArgs) -> ExitCode {
             errln!("manytalk mcp: {message}");
             ExitCode::from(1)
         }
+    }
+}
+
+/// What a file the command writes holds, by which an old one is known as the command's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Written {
+    /// `--token-file`: one line, `http://127.0.0.1:<port>/?token=<hex digits>`.
+    TokenFile,
+    /// `--trace-file`: lines of milliseconds, `<` or `>` and a message.
+    Trace,
+}
+
+/// Whether `text`, a file's first bytes, is what the command writes as `kind`.
+fn is_written_as(text: &[u8], kind: Written) -> bool {
+    let Ok(text) = std::str::from_utf8(text) else {
+        return false;
+    };
+    let first = text.lines().next().unwrap_or("");
+    match kind {
+        Written::TokenFile => first
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|rest| rest.split_once("/?token="))
+            .is_some_and(|(port, token)| {
+                !port.is_empty()
+                    && port.bytes().all(|b| b.is_ascii_digit())
+                    && !token.is_empty()
+                    && token.bytes().all(|b| b.is_ascii_hexdigit())
+            }),
+        Written::Trace => first.split_once(' ').is_some_and(|(millis, rest)| {
+            !millis.is_empty()
+                && millis.bytes().all(|b| b.is_ascii_digit())
+                && (rest.starts_with("< ") || rest.starts_with("> "))
+        }),
+    }
+}
+
+/// Whether the command may replace what is at `path` for `flag` (the review's n4): nothing, an
+/// empty regular file, or a regular file the command wrote as `kind` — never a link, a
+/// directory or another file, which is a usage error.
+fn replaceable(path: &Path, flag: &str, kind: Written) -> Result<(), String> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("cannot use {flag} {}: {error}", path.display())),
+    };
+    if !meta.file_type().is_file() {
+        return Err(format!(
+            "{flag} {} is not a regular file; refused (name a file the command may write)",
+            path.display()
+        ));
+    }
+    if meta.len() == 0 {
+        return Ok(());
+    }
+    let mut head = vec![0u8; 512];
+    let read = File::open(path)
+        .and_then(|mut file| file.read(&mut head))
+        .map_err(|error| format!("cannot read {flag} {}: {error}", path.display()))?;
+    head.truncate(read);
+    if is_written_as(&head, kind) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{flag} {} holds a file manytalk mcp did not write; refused (remove it, or name another)",
+            path.display()
+        ))
     }
 }
 
@@ -911,6 +989,11 @@ fn serve_body(
 /// `--list-tools` (H.5): the tool table of a fresh image, one definition a line.
 fn list_tools(args: &McpArgs) -> Result<ExitCode, String> {
     let (project, _) = resolve_project(&args.project)?;
+    // The review's n4: a project's image is built into its build directory under its lock.
+    let lock = match &project {
+        Some(project) => Some(ProjectLock::take(&project.project.dir.join("build"))?),
+        None => None,
+    };
     let image = match &project {
         Some(project) => crate::project::build_for(project, "mcp")?,
         None => ensure_image(args.image.as_deref(), "mcp")?,
@@ -939,6 +1022,9 @@ fn list_tools(args: &McpArgs) -> Result<ExitCode, String> {
     };
     session.forget(pid);
     session.stop_workers();
+    if let Some(lock) = lock {
+        lock.release();
+    }
     out!("{text}");
     Ok(ExitCode::SUCCESS)
 }
@@ -1088,6 +1174,36 @@ mod tests {
         ] {
             assert_eq!(Phase::of(phase as u8), phase);
         }
+    }
+
+    #[test]
+    fn only_a_file_the_command_wrote_is_replaced() {
+        let dir = scratch("replace");
+        let token = dir.join("page.token");
+        let trace = dir.join("trace.log");
+        assert!(replaceable(&token, "--token-file", Written::TokenFile).is_ok());
+        std::fs::write(&token, "").unwrap();
+        assert!(replaceable(&token, "--token-file", Written::TokenFile).is_ok());
+        std::fs::write(&token, "http://127.0.0.1:8796/?token=00ff\n").unwrap();
+        assert!(replaceable(&token, "--token-file", Written::TokenFile).is_ok());
+        std::fs::write(&trace, "12 < {\"jsonrpc\":\"2.0\"}\n13 > {}\n").unwrap();
+        assert!(replaceable(&trace, "--trace-file", Written::Trace).is_ok());
+        for (path, kind) in [(&token, Written::Trace), (&trace, Written::TokenFile)] {
+            let error = replaceable(path, "--x", kind).unwrap_err();
+            assert!(error.contains("did not write"), "{error}");
+        }
+        std::fs::write(&token, "my notes\n").unwrap();
+        assert!(replaceable(&token, "--token-file", Written::TokenFile).is_err());
+        let error = replaceable(&dir, "--trace-file", Written::Trace).unwrap_err();
+        assert!(error.contains("not a regular file"), "{error}");
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.token");
+            std::os::unix::fs::symlink(&trace, &link).unwrap();
+            let error = replaceable(&link, "--token-file", Written::Trace).unwrap_err();
+            assert!(error.contains("not a regular file"), "{error}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
