@@ -297,6 +297,30 @@ mod tests {
         let cut = cuts([idle, active], 0, 500 * P);
         assert_eq!(cut.from, [Some(200 * P), None], "rung 3 below keep");
         assert_eq!(cut.idle_touch, None, "the planned touch kept");
+        // Rung 2's line is the marks' part below `keep` (WS-RC4's review, m3): the active
+        // semispace's touched pages above its `keep` go at rung 2, before rung 3 touches the idle
+        // one's planned touch; with the marks whole as the line, rung 3 would cut the idle one.
+        let idle_planned = Semispace {
+            committed: 300 * P,
+            marked: 300 * P,
+            need: 300 * P,
+            floor: 0,
+            keep: 500 * P,
+        };
+        let active_kept = Semispace {
+            committed: 500 * P,
+            marked: 500 * P,
+            need: 300 * P,
+            floor: 200 * P,
+            keep: 350 * P,
+        };
+        let cut = cuts([idle_planned, active_kept], 0, 700 * P);
+        assert_eq!(
+            cut.from,
+            [None, Some(400 * P)],
+            "rung 2 on the active semispace"
+        );
+        assert_eq!((cut.idle_touch, cut.planned), (None, 700 * P));
         // Rung 3 clips the idle semispace's planned touch where it cuts below it.
         let cut = cuts([idle, active], 0, 320 * P);
         assert_eq!(cut.from, [Some(20 * P), None]);

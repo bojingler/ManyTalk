@@ -360,6 +360,21 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+#[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+thread_local! {
+    /// The words the last copy's to-space held committed right after its commit ahead on this
+    /// thread ([`committed_ahead_here`]).
+    static COMMITTED_AHEAD: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// The words the last copy led on this thread held committed in its to-space right after its
+/// commit ahead, before anything moved (ADR-034 C.6; WS-RC4's review, m2): the tests of the commit
+/// ahead within the room.
+#[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
+pub(crate) fn committed_ahead_here() -> Option<usize> {
+    COMMITTED_AHEAD.with(std::cell::Cell::get)
+}
+
 /// Has the spaces this thread makes at `base` refuse every commit past `words` words, as the
 /// system refuses one at its commit limit, or none (`None`): the tests of a refused commit on the
 /// reservation's arm (ADR-034 B.2: a copy whose commit ahead is refused compacts; slice WS-RC3).
@@ -821,6 +836,9 @@ impl Space {
         if let Err(asked) = words::commit(&self.words, end) {
             std::alloc::handle_alloc_error(words::layout(asked));
         }
+        // The tests of the commit ahead within the room (ADR-034 C.6; WS-RC4's review, m2).
+        #[cfg(test)]
+        COMMITTED_AHEAD.with(|c| c.set(Some(words::committed(&self.words))));
     }
 
     /// The words this space holds committed (ADR-034 C.6; the administrator's decision D124,
@@ -847,18 +865,16 @@ impl Space {
     /// slice WS-RC4): the copy commits ahead only within the room the ceiling leaves, so a carve
     /// past it commits on demand, and **a commit the system refuses there ends the process
     /// inside the copy** with the out-of-memory report the commit ahead gives before anything
-    /// moves (`std::alloc::handle_alloc_error` with the words asked). A carve past the
-    /// reservation is the copy's broken bound, its tails' budget spent wrongly: a panic, as off
-    /// the arm.
+    /// moves (`std::alloc::handle_alloc_error` with the words asked). The copy's tails' budget —
+    /// the reservation less the from-space's carved words — keeps its carves within the
+    /// reservation, so a refusal is the system's; the report names it so whatever another copying
+    /// thread carved meanwhile (WS-RC4's review, n2: a check of the top after the refusal could
+    /// race with their carves and panic instead).
     #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
     pub(crate) fn carve_for_copy(&self, words: usize) -> usize {
         if let Some(start) = self.acquire(words, usize::MAX) {
             return start;
         }
-        assert!(
-            self.top().saturating_add(words) <= self.max_words(),
-            "to-space holds at most the live data plus chunk tails"
-        );
         std::alloc::handle_alloc_error(words::layout(words))
     }
 

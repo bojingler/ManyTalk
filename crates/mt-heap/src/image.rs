@@ -667,9 +667,15 @@ fn below(config: &HeapConfig, words: usize) -> Option<ImageError> {
             image_bytes: bytes(words),
             fixed: true,
         }),
+        // Twice the image under `never`, and where a semispace reserves half the ceiling alone —
+        // `--zeroed-semispaces` since the administrator's decision D125 (ADR-034 C.4, C.6), whose
+        // bound is C/2 under every setting (WS-RC4's review, m4) —; else the image and its side
+        // tables (ADR-034 C.3).
         (None, Some(ceiling)) => Some(ImageError::BelowHeapLimit {
             limit_bytes: bytes(ceiling),
-            image_bytes: if config.compaction == crate::Compaction::Never {
+            image_bytes: if config.compaction == crate::Compaction::Never
+                || config.max_words.saturating_mul(2) <= ceiling
+            {
                 bytes(words).saturating_mul(2)
             } else {
                 bytes(words.saturating_add(crate::gc::side_table_words(words)))

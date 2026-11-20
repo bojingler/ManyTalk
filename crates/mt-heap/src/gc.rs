@@ -1268,10 +1268,11 @@ impl SharedHeap {
     }
 
     /// The ceiling the heap's commit charge is held within on Windows' reservation arm (ADR-034
-    /// C.6; the administrator's decision D124): the ceiling — `--heap-limit`, or the default a
-    /// quarter of memory —; none for a fixed heap or a heap without one, and none under
-    /// `--zeroed-semispaces`, whose semispaces are allocations committed whole, half the ceiling
-    /// each (D125), which no give-back can lower.
+    /// C.6; the administrator's decision D124): `HeapConfig::ceiling_words` — `--heap-limit`, or
+    /// the default a quarter of memory —; none for a heap without one, a fixed heap among them
+    /// (`HeapConfig::fixed` sets none, and `SharedHeap::try_new` refuses both together), and none
+    /// under `--zeroed-semispaces`, whose semispaces are allocations committed whole, half the
+    /// ceiling each (D125), which no give-back can lower.
     #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
     fn charge_ceiling(&self) -> Option<usize> {
         self.config
@@ -1795,6 +1796,16 @@ impl SharedHeap {
     pub(crate) fn rule_after(&self, r: Readings<'_>) -> Placed {
         let mut state = lock(&self.rule.state);
         self.fold_done(&mut state);
+        // C.6 (WS-RC4's review, m1): the charge as the rule step finds it, before the give-backs
+        // below — the switch's, a compacting heap's idle semispace, the return's, a requested
+        // compaction's —, for the pause's peak: a copy's from-space is in it here.
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        if self.charge_ceiling().is_some() {
+            let held = self.spaces[0].committed_words()
+                + self.spaces[1].committed_words()
+                + r.side_committed;
+            state.charge_seen = state.charge_seen.max(held);
+        }
         let carved = r.carved_to.saturating_sub(state.last_top);
         let mutator = match self.config.clock {
             RuleClock::Off => 0.0,
