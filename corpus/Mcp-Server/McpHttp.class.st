@@ -1,0 +1,184 @@
+"The MCP endpoint's carrier under manytalk serve --mcp (ADR-035 C.1, C.5, D.3, J.9; slice WS-MC3): Streamable HTTP at /mcp, beside the browser tools' page and /ws on the same listener and image. Each POST is a connection task, as every request is (McpHttpExchange); it puts its message on my inbox — a queue of many producers, the connection tasks and the listener, and one consumer, me — with the reference of a reply queue of its own, whose one producer I am, and waits for its reply there while it polls its socket. I hand each message to the endpoint (receive:exchange:session:, the exchange its id) and put every message the endpoint sends for an exchange on its reply queue, the response last (send:exchange:final:): so the endpoint stays transport-free, and its tools, workspaces, progress and cancellation are the stdio carrier's.
+
+The host evaluates serveOn:assetsDir:sourcesDir:applicationPackages:pageToken:mcpToken:profile:host: first, in a fresh process: the sources writer over the granted sources root, the listener on 127.0.0.1 with the page's token and the route of /mcp (HttpMcpRoute: the MCP token, my inbox, McpHttpExchange) — both tokens made by the host and handed in, so that a supervisor can hold them across children (J.6, J.9) —, the image marked served, and me, answered as { the carrier. the listener's reference. the page's URL }. The host writes the token files and re-arms the same process with my serve, so that the endpoint and its workspaces are that process's.
+
+The legacy era (C.2): an initialize opens a session under a key I mint (McpEndpoint >> mintLegacySession), whose id I put on the exchange's reply queue before its response, for the Mcp-Session-Id header; a later legacy message naming a session the endpoint does not hold is answered #unknownSession (404); DELETE ends a session. A modern message is scoped by its exchange. A client's closing of a modern response stream comes as #cancel: the endpoint cancels the exchange's call (cancelExchange:) and nothing more is sent for it; a legacy client's leaving as #gone, which cancels nothing. Messages for an exchange whose connection task is gone, or whose reply queue is full, are dropped: I never wait on a connection task.
+
+serve runs the endpoint until the listener's stop puts #end on the inbox — the stop line, the end of a watched standard input, Stop server… —, then stops it: every workspace closed with the server (C.5), every exchange still waiting ended. Process-owned."
+Class {
+	#name : #McpHttp,
+	#superclass : #IdentityObject,
+	#instVars : [ 'endpoint', 'inbox', 'exchanges', 'holding', 'holdingFor', 'sourcesWriter', 'listener', 'url', 'profile', 'host' ],
+	#category : 'Mcp-Server'
+}
+
+{ #category : #constants }
+McpHttp class >> inboxCapacity [
+	"How many exchanges the endpoint's inbox holds before a connection task waits to put its own."
+	^ 64
+]
+
+{ #category : #'instance creation' }
+McpHttp class >> serveOn: aPort assetsDir: anAssetsDirOrNil sourcesDir: aSourcesPathOrNil applicationPackages: someNamesOrNil pageToken: aPageTokenText mcpToken: aMcpTokenText profile: aProfile host: somePairs [
+	"The setup of manytalk serve --mcp, in the process that then serves the endpoint (ADR-035 C.5): with aSourcesPathOrNil the sources writer, confined to someNamesOrNil (B.4, B.5); the listener on 127.0.0.1 at aPort (0 picks a free port), bound here — a port that cannot be bound signals NetError —, serving the browser tools with aPageTokenText and /mcp with aMcpTokenText, each a token of its own (D.3); the image marked served (E.3); and the carrier, its endpoint's profile aProfile (#all or #read, D.5) and somePairs the host's words for image_info. Answers { the carrier. the listener's reference. the page's URL }."
+	| queue var writer server reference carrier |
+	queue := SharedQueue new: self inboxCapacity producers: #many consumers: #one.
+	writer := nil.
+	aSourcesPathOrNil isNil ifFalse: [ writer := SourcesWriter spawnOn: aSourcesPathOrNil applicationPackages: someNamesOrNil ].
+	server := HttpServer on: aPort token: (SessionToken withText: aPageTokenText).
+	server assetsDir: anAssetsDirOrNil.
+	server sessionClass: ToolSession.
+	server sourcesWriter: writer.
+	server mcpRoute: (HttpMcpRoute token: aMcpTokenText inbox: queue reference exchangeClass: McpHttpExchange).
+	server start.
+	TestCase beServed.
+	reference := server spawnListener.
+	carrier := self basicNew setInbox: queue sourcesWriter: writer listener: reference url: server url profile: aProfile host: somePairs.
+	^ { carrier. reference. server url }
+]
+
+{ #category : #initialization }
+McpHttp >> setInbox: aQueue sourcesWriter: aWriterOrNil listener: aListener url: aUrl profile: aProfile host: somePairs [
+	inbox := aQueue.
+	sourcesWriter := aWriterOrNil.
+	listener := aListener.
+	url := aUrl.
+	profile := aProfile.
+	host := Dictionary new.
+	somePairs do: [ :pair | host at: (pair at: 1) put: (pair at: 2) ].
+	exchanges := Dictionary new
+]
+
+{ #category : #accessing }
+McpHttp >> endpoint [
+	^ endpoint
+]
+
+{ #category : #accessing }
+McpHttp >> url [
+	"The page's URL with its token, which the host prints once (ADR-008)."
+	^ url
+]
+
+{ #category : #serving }
+McpHttp >> serve [
+	"Run the endpoint over my inbox until the end of serving, then stop it — every workspace closed, its evaluation cancelled — and end every exchange still waiting. Should I fail, the listener is stopped too, so that no request waits on an endpoint that is gone. The entry of manytalk serve --mcp's endpoint process."
+	| var ended |
+	ended := false.
+	endpoint := McpEndpoint on: self.
+	endpoint host: host; sourcesWriter: sourcesWriter; listener: listener; profile: profile; timeoutMaximum: McpEndpoint httpTimeoutMaximum.
+	[ endpoint start.
+	  [ self serveRound ] whileTrue.
+	  ended := true ] ensure: [
+		endpoint stop.
+		self endExchanges.
+		ended ifFalse: [ [ listener send: #stop ] on: Error do: [ :error | error return: nil ] ] ].
+	^ nil
+]
+
+{ #category : #serving }
+McpHttp >> serveRound [
+	"One round: the inbox's items taken, a slice of the endpoint served, a park when there was nothing to do. False at the end of serving."
+	| var any |
+	any := false.
+	[ inbox isEmpty ] whileFalse: [
+		any := true.
+		(self take: inbox next) ifFalse: [ ^ false ] ].
+	(endpoint serveSlice or: [ any ]) ifFalse: [ SystemClock sleepMillis: McpEndpoint pollMillis ].
+	^ true
+]
+
+{ #category : #serving }
+McpHttp >> take: anItem [
+	"One item of the inbox; false for the end of serving."
+	| kind |
+	kind := anItem kind.
+	kind == #end ifTrue: [ ^ false ].
+	kind == #cancel ifTrue: [
+		exchanges removeKey: anItem exchange ifAbsent: [ nil ].
+		endpoint cancelExchange: anItem exchange.
+		^ true ].
+	kind == #gone ifTrue: [
+		exchanges removeKey: anItem exchange ifAbsent: [ nil ].
+		^ true ].
+	kind == #delete ifTrue: [
+		self answerDelete: anItem.
+		^ true ].
+	self deliver: anItem.
+	^ true
+]
+
+{ #category : #serving }
+McpHttp >> answerDelete: anItem [
+	"DELETE of a legacy session: ended when the endpoint holds it (#deleted), else #unknownSession."
+	| queue |
+	queue := SharedQueue on: anItem reply.
+	(endpoint hasLegacySession: anItem session)
+		ifTrue: [
+			endpoint endLegacySession: anItem session.
+			self put: (McpHttpItem kind: #deleted) on: queue ]
+		ifFalse: [ self put: (McpHttpItem kind: #unknownSession) on: queue ]
+]
+
+{ #category : #serving }
+McpHttp >> deliver: anItem [
+	"A message (#request, #initialize, #notification): handed to the endpoint under its scope — an initialize under a session key minted now, a legacy message under its session (#unknownSession when the endpoint holds none), a modern one under its exchange —, what the endpoint sends meanwhile held, so that an initialize's session id goes before its response, and a notification answered #accepted."
+	| queue key failed held |
+	queue := SharedQueue on: anItem reply.
+	key := anItem isModern
+		ifTrue: [ anItem exchange ]
+		ifFalse: [ anItem kind == #initialize ifTrue: [ endpoint mintLegacySession ] ifFalse: [ anItem session ] ].
+	(anItem isModern not and: [ anItem kind ~~ #initialize and: [ (endpoint hasLegacySession: key) not ] ]) ifTrue: [
+		^ self put: (McpHttpItem kind: #unknownSession) on: queue ].
+	anItem kind == #notification ifFalse: [ exchanges at: anItem exchange put: queue ].
+	holding := OrderedCollection new.
+	holdingFor := anItem exchange.
+	failed := [ endpoint receive: anItem text exchange: anItem exchange session: key. false ] on: Error do: [ :error | error return: true ].
+	held := holding.
+	holding := nil.
+	holdingFor := nil.
+	failed ifTrue: [
+		"A failure of the endpoint itself ends this exchange alone, as a connection's failure ends its task alone."
+		exchanges removeKey: anItem exchange ifAbsent: [ nil ].
+		^ self put: (McpHttpItem kind: #ended) on: queue ].
+	(anItem kind == #initialize and: [ endpoint hasLegacySession: key ]) ifTrue: [ self put: (McpHttpItem kind: #session text: key) on: queue ].
+	held do: [ :each | self put: each on: queue ].
+	anItem kind == #notification ifTrue: [ self put: (McpHttpItem kind: #accepted) on: queue ]
+]
+
+{ #category : #carrying }
+McpHttp >> send: aText exchange: anExchangeOrNil final: aBoolean [
+	"One message of the endpoint for an exchange: put on its reply queue — held while the endpoint receives that exchange's own message — as an #event, or the #response that ends the exchange. A message for an exchange gone or unknown is dropped."
+	| queue item |
+	anExchangeOrNil isNil ifTrue: [ ^ self ].
+	item := McpHttpItem kind: (aBoolean ifTrue: [ #response ] ifFalse: [ #event ]) text: aText.
+	(holding notNil and: [ holdingFor = anExchangeOrNil ]) ifTrue: [
+		holding add: item.
+		aBoolean ifTrue: [ exchanges removeKey: anExchangeOrNil ifAbsent: [ nil ] ].
+		^ self ].
+	queue := exchanges at: anExchangeOrNil ifAbsent: [ ^ self ].
+	aBoolean ifTrue: [ exchanges removeKey: anExchangeOrNil ].
+	self put: item on: queue
+]
+
+{ #category : #carrying }
+McpHttp >> abandon: anExchange [
+	"The endpoint gave up the exchange's call for its client's cancel (a legacy notifications/cancelled, the end of its session): its connection task's wait ends without a reply."
+	| queue |
+	queue := exchanges at: anExchange ifAbsent: [ ^ self ].
+	exchanges removeKey: anExchange.
+	self put: (McpHttpItem kind: #ended) on: queue
+]
+
+{ #category : #carrying }
+McpHttp >> put: anItem on: aQueue [
+	"Put anItem on a reply queue as its one producer, never waiting: dropped when the queue is full (its connection task, which takes every item within a poll, is gone)."
+	aQueue isFull ifFalse: [ aQueue nextPut: anItem ]
+]
+
+{ #category : #serving }
+McpHttp >> endExchanges [
+	"At the end of serving: every exchange still waiting ended."
+	exchanges valuesDo: [ :queue | self put: (McpHttpItem kind: #ended) on: queue ].
+	exchanges := Dictionary new
+]

@@ -2,11 +2,13 @@
 
 I hold the token, the assets directory and the session class only — a value, a String or nil, and a class, each admissible at a task boundary — so a ConnectionTask builds its own handler from what crossed into its task, and the acceptor never shares an object with a connection.
 
-Since slice WS-E9.0 (the owner's decision D42; ADR-008 as amended) an upgrade request may also carry the id of the tool session its page belongs to, as the session query parameter beside the token (/ws?token=…&session=…): presentedSession answers it after the upgrade — a String or nil, never printed —, and the ConnectionTask asks the listener whether a live session presents it (HttpServer >> attach:handle:queue:token:). The id is checked only after the token: without the right token the answer stays 403, whatever id is presented, so the id grants nothing the token does not."
+Since slice WS-E9.0 (the owner's decision D42; ADR-008 as amended) an upgrade request may also carry the id of the tool session its page belongs to, as the session query parameter beside the token (/ws?token=…&session=…): presentedSession answers it after the upgrade — a String or nil, never printed —, and the ConnectionTask asks the listener whether a live session presents it (HttpServer >> attach:handle:queue:token:). The id is checked only after the token: without the right token the answer stays 403, whatever id is presented, so the id grants nothing the token does not.
+
+The Host and Origin rules and /mcp (ADR-035 C.5, D.3; slice WS-MC3). Every request — the page, the assets, /ws and /mcp — must name the server in its Host header, 127.0.0.1:<port> or localhost:<port> (port: the bound port), else it is refused 403 before anything else is read: a page that DNS rebinding pointed at the loopback names its own host and fails before any token is looked at. A /ws upgrade that carries an Origin other than the server's own (http://127.0.0.1:<port> or http://localhost:<port>; browsers send one on every upgrade) is refused 403, before its token. With an MCP route (mcpRoute:, manytalk serve --mcp) /mcp is served: an Origin other than the server's is 403 (MCP's MUST; MCP clients send none), then the MCP token, presented as Authorization: Bearer and compared in constant time, decides — a missing or wrong one, the page's token among them, is 401 with WWW-Authenticate: Bearer —; GET is 405, POST and DELETE are handed to the route's exchange class, which runs the exchange in the calling connection task. Each token opens its own routes alone: the page and /ws compare the page's token, /mcp the MCP token, so the MCP token on the page or /ws is a wrong token there (403), as the page's is on /mcp (401). Without an MCP route /mcp is no route of mine (405 for a POST, as for every path)."
 Class {
 	#name : #HttpRequestHandler,
 	#superclass : #IdentityObject,
-	#instVars : [ 'token', 'assetsDir', 'sessionClass', 'presentedSession' ],
+	#instVars : [ 'token', 'assetsDir', 'sessionClass', 'presentedSession', 'port', 'mcpRoute', 'mcpToken' ],
 	#category : 'Web-Server'
 }
 
@@ -67,6 +69,29 @@ HttpRequestHandler >> sessionClass: aClassOrNil [
 ]
 
 { #category : #accessing }
+HttpRequestHandler >> port [
+	"The bound port the Host and Origin rules name, or nil before it is known: then no Host is the server's, and every request is refused."
+	^ port
+]
+
+{ #category : #accessing }
+HttpRequestHandler >> port: anIntegerOrNil [
+	port := anIntegerOrNil
+]
+
+{ #category : #accessing }
+HttpRequestHandler >> mcpRoute [
+	"The route of /mcp (an HttpMcpRoute) under manytalk serve --mcp, or nil: no /mcp."
+	^ mcpRoute
+]
+
+{ #category : #accessing }
+HttpRequestHandler >> mcpRoute: anHttpMcpRouteOrNil [
+	mcpRoute := anHttpMcpRouteOrNil.
+	mcpToken := anHttpMcpRouteOrNil isNil ifTrue: [ nil ] ifFalse: [ SessionToken withText: anHttpMcpRouteOrNil token ]
+]
+
+{ #category : #accessing }
 HttpRequestHandler >> presentedSession [
 	"The session query parameter of the request this handler upgraded — the id of the tool session the page belongs to (slice WS-E9.0) — or nil: no upgrade yet, or no id presented. Never printed or logged."
 	^ presentedSession
@@ -96,6 +121,7 @@ HttpRequestHandler >> serve: aSocket [
 			^ nil ].
 	request isNil ifTrue: [ ^ nil ].
 	response := self routeRequest: request.
+	response == #mcp ifTrue: [ ^ self serveMcp: request on: aSocket ].
 	response isNil ifTrue: [ ^ self upgrade: request on: aSocket ].
 	self respond: response on: aSocket.
 	^ nil
@@ -116,10 +142,12 @@ HttpRequestHandler >> readRequestFrom: aSocket [
 
 { #category : #routing }
 HttpRequestHandler >> routeRequest: aRequest [
-	"The response for aRequest, or nil for a valid, authenticated WebSocket upgrade of /ws."
+	"The response for aRequest, nil for a valid, authenticated WebSocket upgrade of /ws, or #mcp for a request of /mcp the MCP token authenticates (ADR-035 C.5, D.3). The Host rule comes first, on every route."
 	| path |
-	aRequest method = 'GET' ifFalse: [ ^ HttpResponse methodNotAllowed ].
+	(self isOwnHost: (aRequest headerAt: 'host')) ifFalse: [ ^ HttpResponse forbidden: 'the Host header must name this server: 127.0.0.1:<port> or localhost:<port>' ].
 	path := aRequest path.
+	(path = '/mcp' and: [ mcpRoute notNil ]) ifTrue: [ ^ (self mcpRefusal: aRequest) ifNil: [ #mcp ] ].
+	aRequest method = 'GET' ifFalse: [ ^ HttpResponse methodNotAllowed ].
 	path = '/ws' ifTrue: [ ^ self upgradeRefusal: aRequest ].
 	path = '/favicon.ico' ifTrue: [ ^ HttpResponse status: 204 reason: 'No Content' ].
 	((self isPagePath: path) and: [ (token matches: (aRequest queryAt: 'token')) not ]) ifTrue: [ ^ HttpResponse forbidden ].
@@ -153,9 +181,56 @@ HttpRequestHandler >> assetAt: aPath [
 
 { #category : #routing }
 HttpRequestHandler >> upgradeRefusal: aRequest [
-	"The error response for a GET /ws that must not be upgraded, or nil when it may be. The token is checked first: no token, no service."
+	"The error response for a GET /ws that must not be upgraded, or nil when it may be. An Origin other than the server's is refused first (ADR-035 D.3: browsers send one on every upgrade), then the token is checked: no token, no service."
+	(self isOwnOriginOrNone: (aRequest headerAt: 'origin')) ifFalse: [ ^ HttpResponse forbidden: 'a WebSocket upgrade from another origin is refused' ].
 	(token matches: (aRequest queryAt: 'token')) ifFalse: [ ^ HttpResponse forbidden ].
 	aRequest isWebSocketUpgrade ifFalse: [ ^ HttpResponse badRequest: 'expected a WebSocket upgrade' ].
+	^ nil
+]
+
+{ #category : #routing }
+HttpRequestHandler >> mcpRefusal: aRequest [
+	"The refusal of a request to /mcp, or nil when the route serves it (ADR-035 C.5, D.3): an Origin other than the server's is 403 (MCP's MUST), a missing or wrong MCP token 401 with WWW-Authenticate: Bearer — the page's token is a wrong token here —, a GET 405 (no stream of the server's own: subscriptions/listen is not offered, E.7), any method but POST and DELETE 405."
+	(self isOwnOriginOrNone: (aRequest headerAt: 'origin')) ifFalse: [ ^ HttpResponse forbidden: 'a request to /mcp from another origin is refused' ].
+	(mcpToken matches: (self bearerOf: aRequest)) ifFalse: [ ^ HttpResponse unauthorized ].
+	(aRequest method = 'POST' or: [ aRequest method = 'DELETE' ]) ifFalse: [ ^ HttpResponse methodNotAllowed: 'POST, DELETE' text: '/mcp takes POST (and DELETE to end a legacy session)' ].
+	^ nil
+]
+
+{ #category : #routing }
+HttpRequestHandler >> bearerOf: aRequest [
+	"The token of the request's Authorization: Bearer <token> header (the scheme in any case), or nil. Never printed."
+	| value |
+	value := aRequest headerAt: 'authorization'.
+	value isNil ifTrue: [ ^ nil ].
+	value size > 7 ifFalse: [ ^ nil ].
+	(value copyFrom: 1 to: 7) asLowercase = 'bearer ' ifFalse: [ ^ nil ].
+	^ WebText trim: (value copyFrom: 8 to: value size)
+]
+
+{ #category : #routing }
+HttpRequestHandler >> isOwnHost: aHostOrNil [
+	"Whether a Host header names this server: 127.0.0.1:<port> or localhost:<port>, the name in any case (ADR-035 D.3, the second line against DNS rebinding). False without a header or a known port."
+	| host |
+	(port isNil or: [ aHostOrNil isNil ]) ifTrue: [ ^ false ].
+	host := aHostOrNil asLowercase.
+	^ host = ('127.0.0.1:', port printString) or: [ host = ('localhost:', port printString) ]
+]
+
+{ #category : #routing }
+HttpRequestHandler >> isOwnOriginOrNone: anOriginOrNil [
+	"Whether a request may go on as far as its Origin header goes: none (MCP clients send none, nor do our own tests), or the server's own, http://127.0.0.1:<port> or http://localhost:<port> (ADR-035 D.3). Any other — another site's, null — is refused."
+	| origin |
+	anOriginOrNil isNil ifTrue: [ ^ true ].
+	port isNil ifTrue: [ ^ false ].
+	origin := anOriginOrNil asLowercase.
+	^ origin = ('http://127.0.0.1:', port printString) or: [ origin = ('http://localhost:', port printString) ]
+]
+
+{ #category : #serving }
+HttpRequestHandler >> serveMcp: aRequest on: aSocket [
+	"Run the exchange of a request the MCP route serves, in the calling connection task (ADR-035 C.5): the route's exchange class hands its message to the endpoint and writes the reply, a JSON object or an event stream, on aSocket. Answers nil: the socket is closed afterwards."
+	mcpRoute exchangeClass serve: aRequest on: aSocket route: mcpRoute port: port.
 	^ nil
 ]
 

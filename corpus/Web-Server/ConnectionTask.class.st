@@ -2,7 +2,9 @@
 
 Nothing of the server reaches me: the handler is mine, built from the token text; the socket is mine, built from the handle; the listener is reached only through its reference, by messages. For the tests I am also built over a MemorySocket and a ready handler (onSocket:handler:controlReference:), which exercises everything but the spawn; headTimeoutMillis: shortens the head wait there.
 
-Durable tool sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). With a listener, an upgraded connection whose session can be durable (a ToolSession: it answers serveAs:token:queue:control:) is not simply run: I ask the listener to attach it (HttpServer >> attach:handle:queue:token:, a request), presenting the session id the page sent (HttpRequestHandler >> presentedSession), my handle, the reference of a fresh request queue (sessionQueueCapacity requests) and a fresh SessionToken. When a live session presents that id, the listener hands it my socket and answers #attached: I leave the socket open — the session's front process serves it now — and end. Otherwise the answer is the number of the new session my record became: I name my process 'session <number>', record #session and my pid, and run the session as its front process (ToolSession >> serveAs:token:queue:control:, then run), handing it the queue and the control cell. A refusal (#busy, #unknown, no listener answering) closes the socket; the page then reconnects."
+Durable tool sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). With a listener, an upgraded connection whose session can be durable (a ToolSession: it answers serveAs:token:queue:control:) is not simply run: I ask the listener to attach it (HttpServer >> attach:handle:queue:token:, a request), presenting the session id the page sent (HttpRequestHandler >> presentedSession), my handle, the reference of a fresh request queue (sessionQueueCapacity requests) and a fresh SessionToken. When a live session presents that id, the listener hands it my socket and answers #attached: I leave the socket open — the session's front process serves it now — and end. Otherwise the answer is the number of the new session my record became: I name my process 'session <number>', record #session and my pid, and run the session as its front process (ToolSession >> serveAs:token:queue:control:, then run), handing it the queue and the control cell. A refusal (#busy, #unknown, no listener answering) closes the socket; the page then reconnects.
+
+Since slice WS-MC3 (ADR-035 C.5, D.3) my handler knows the bound port (port:), which its Host and Origin rules name, and under manytalk serve --mcp the route of /mcp (mcpRoute:): an exchange of /mcp runs in my process, its message handed to the endpoint's inbox and its reply awaited while I poll the socket, so an MCP request, like every request, is one connection task."
 Class {
 	#name : #ConnectionTask,
 	#superclass : #IdentityObject,
@@ -82,6 +84,18 @@ ConnectionTask >> sourcesWriter [
 { #category : #accessing }
 ConnectionTask >> sourcesWriter: aWriterReferenceOrNil [
 	sourcesWriter := aWriterReferenceOrNil
+]
+
+{ #category : #accessing }
+ConnectionTask >> port: anIntegerOrNil [
+	"The bound port, for my handler's Host and Origin rules (ADR-035 D.3)."
+	handler port: anIntegerOrNil
+]
+
+{ #category : #accessing }
+ConnectionTask >> mcpRoute: anHttpMcpRouteOrNil [
+	"The route of /mcp under manytalk serve --mcp (ADR-035 C.5), or nil."
+	handler mcpRoute: anHttpMcpRouteOrNil
 ]
 
 { #category : #accessing }

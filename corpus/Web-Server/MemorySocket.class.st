@@ -29,7 +29,19 @@ MemorySocket >> beSilent [
 { #category : #reading }
 MemorySocket >> poll: milliseconds [
 	"Input is always waiting (the remaining bytes, or the end of the data), except on a silent socket."
-	^ silent not
+	^ silent ~~ true
+]
+
+{ #category : #reading }
+MemorySocket >> hasClosedWithin: milliseconds [
+	"As NetSocket's: whether the peer closed; a memory socket's peer closes once a test says so (bePeerClosed), never by itself."
+	^ silent == #closed
+]
+
+{ #category : #initialization }
+MemorySocket >> bePeerClosed [
+	"Behave like a peer that has closed the connection: hasClosedWithin: answers true from now on."
+	silent := #closed
 ]
 
 { #category : #reading }

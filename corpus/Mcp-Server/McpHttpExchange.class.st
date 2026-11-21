@@ -1,0 +1,328 @@
+"One exchange of /mcp under manytalk serve --mcp (ADR-035 C.5, D.3, E.4; slice WS-MC3), run in the connection task that read the request, after HttpRequestHandler checked its Host, its Origin and the MCP token. I read the body — one JSON-RPC request or notification, at most the handler's 1 MiB —, check it and its protocol headers, hand it to the endpoint's inbox (an McpHttpItem with a fresh reply queue of my own, whose one consumer I am) and wait for the reply on that queue while I poll the socket, then write it: a single JSON object, or — once a notification of the request (its progress) comes before the response and the client accepts text/event-stream — a Server-Sent Events stream of those notifications and then the response (X-Accel-Buffering: no), the connection closed at its end. A notification is answered 202.
+
+The checks before anything is handed on: a body that is no JSON is 400 with -32700, a batch or a response 400 with -32600. A modern request — its params._meta carries io.modelcontextprotocol/protocolVersion, or its MCP-Protocol-Version header names a modern revision — must carry MCP-Protocol-Version equal to the body's revision, Mcp-Method equal to its method and, for tools/call, resources/read and prompts/get, Mcp-Name equal to params.name or params.uri (decoded from its =?base64?…?= form), each in visible ASCII: else 400 with HeaderMismatch (-32020, 2026-07-28's Server Validation). A legacy request — the 2025-11-25 and 2025-06-18 revisions, served in a legacy session (C.2) — opens its session with initialize, whose response carries the Mcp-Session-Id the carrier minted (McpEndpoint >> mintLegacySession), and names it on every later request: without it a request is 400, with one the endpoint does not hold 404, as that revision says; its MCP-Protocol-Version, when sent, must be a revision served (else 400). DELETE with the session's id ends it (200; 404 for one not held).
+
+The reply's status: a modern response whose error is -32601 (method not found) is 404, one whose error is HeaderMismatch or UnsupportedProtocolVersionError 400, as 2026-07-28 asks; every other response is 200, the legacy era's always.
+
+Cancellation (C.5, E.4): under the modern revision the client's closing of its response stream cancels the request — I read the end of the input while I wait and put #cancel on the inbox, and the endpoint cancels the call and sends nothing more for it; under the legacy one a disconnect is no cancellation (#gone: the call goes on, its reply dropped), and notifications/cancelled, a POST of its own, cancels. A call the endpoint gives up for its client's cancel ends my wait without a word (#ended). I never print the token, a session id or a message."
+Class {
+	#name : #McpHttpExchange,
+	#superclass : #IdentityObject,
+	#instVars : [ 'request', 'socket', 'route', 'port', 'reply', 'exchange', 'session', 'streaming', 'streams', 'modern', 'finished' ],
+	#category : 'Mcp-Server'
+}
+
+{ #category : #'instance creation' }
+McpHttpExchange class >> serve: anHttpRequest on: aSocket route: anHttpMcpRoute port: aPort [
+	"Run the exchange of anHttpRequest (POST or DELETE on /mcp, its token checked) on aSocket in the calling connection task. Answers nil."
+	(self basicNew setRequest: anHttpRequest socket: aSocket route: anHttpMcpRoute port: aPort) serve.
+	^ nil
+]
+
+{ #category : #constants }
+McpHttpExchange class >> endOfServing [
+	"What the listener's stop puts on the endpoint's inbox (HttpServer >> endMcp): the end of serving."
+	^ McpHttpItem kind: #end
+]
+
+{ #category : #constants }
+McpHttpExchange class >> replyCapacity [
+	"How many items an exchange's reply queue holds: a progress notification every five seconds, the response and the marks; I take each within a poll."
+	^ 64
+]
+
+{ #category : #constants }
+McpHttpExchange class >> namedMethods [
+	"The methods whose Mcp-Name header mirrors params.name or params.uri (2026-07-28's Standard Request Headers)."
+	^ #('tools/call' 'resources/read' 'prompts/get')
+]
+
+{ #category : #constants }
+McpHttpExchange class >> headerMismatchCode [
+	"HeaderMismatch, 2026-07-28's Server Validation."
+	^ -32020
+]
+
+{ #category : #constants }
+McpHttpExchange class >> longestWaitMillis [
+	"The longest I wait for a reply: the endpoint bounds every call far below it (E.4: 240 s over HTTP and the run's margins), so only an endpoint that no longer serves meets it."
+	^ 900000
+]
+
+{ #category : #initialization }
+McpHttpExchange >> setRequest: anHttpRequest socket: aSocket route: anHttpMcpRoute port: aPort [
+	request := anHttpRequest.
+	socket := aSocket.
+	route := anHttpMcpRoute.
+	port := aPort.
+	streaming := false.
+	finished := false.
+	modern := false.
+	streams := WebText includesToken: 'text/event-stream' in: (request headerAt: 'accept')
+]
+
+{ #category : #serving }
+McpHttpExchange >> serve [
+	"A DELETE ends a legacy session; a POST is one message."
+	request method = 'DELETE' ifTrue: [ ^ self serveDelete ].
+	^ self servePost
+]
+
+{ #category : #serving }
+McpHttpExchange >> servePost [
+	"Check the message and its headers, hand it to the endpoint and write its reply."
+	| text message method problem kind |
+	text := [ request body utf8Decoded ] on: Error do: [ :error | error return: nil ].
+	text isNil ifTrue: [ ^ self refuse: 400 code: -32700 message: 'Parse error: the body is not UTF-8 text' id: nil ].
+	message := [ Json parse: text ] on: Error do: [ :error | error return: #unreadable ].
+	message == #unreadable ifTrue: [ ^ self refuse: 400 code: -32700 message: 'Parse error: the body is not JSON' id: nil ].
+	(message isKindOf: Dictionary) ifFalse: [ ^ self refuse: 400 code: -32600 message: 'Invalid Request: one JSON-RPC request or notification per POST (no batches)' id: nil ].
+	method := message at: 'method' ifAbsent: [ nil ].
+	(method isKindOf: String) ifFalse: [ ^ self refuse: 400 code: -32600 message: 'Invalid Request: a POST carries a JSON-RPC request or notification, never a response' id: (message at: 'id' ifAbsent: [ nil ]) ].
+	modern := self isModern: message.
+	problem := modern
+		ifTrue: [ (message includesKey: 'id') ifTrue: [ self headerProblemOf: message method: method ] ifFalse: [ nil ] ]
+		ifFalse: [ self legacyProblemOf: method ].
+	(problem notNil and: [ modern ]) ifTrue: [ ^ self refuse: 400 code: self class headerMismatchCode message: 'Header mismatch: ', problem id: (message at: 'id') ].
+	problem isNil ifFalse: [ ^ self refuse: 400 code: -32600 message: problem id: (message at: 'id' ifAbsent: [ nil ]) ].
+	kind := (message includesKey: 'id')
+		ifTrue: [ (modern not and: [ method = 'initialize' ]) ifTrue: [ #initialize ] ifFalse: [ #request ] ]
+		ifFalse: [ #notification ].
+	session := (modern or: [ kind == #initialize ]) ifTrue: [ nil ] ifFalse: [ request headerAt: 'mcp-session-id' ].
+	self hand: kind text: text.
+	self await
+]
+
+{ #category : #serving }
+McpHttpExchange >> serveDelete [
+	"The end of a legacy session (C.5): its id, else 400; the endpoint answers whether it held it (200) or not (404)."
+	session := request headerAt: 'mcp-session-id'.
+	session isNil ifTrue: [ ^ self refuse: 400 code: -32600 message: 'Invalid Request: DELETE names the legacy session to end in Mcp-Session-Id' id: nil ].
+	self hand: #delete text: nil.
+	self await
+]
+
+{ #category : #checking }
+McpHttpExchange >> isModern: aMessage [
+	"Whether aMessage speaks the modern revision: its params._meta names a protocol version, or its MCP-Protocol-Version header a modern revision."
+	^ (self bodyVersionOf: aMessage) notNil or: [ McpEndpoint modernVersions includes: (request headerAt: 'mcp-protocol-version') ]
+]
+
+{ #category : #checking }
+McpHttpExchange >> bodyVersionOf: aMessage [
+	"The io.modelcontextprotocol/protocolVersion of aMessage's params._meta, or nil."
+	| params meta |
+	params := aMessage at: 'params' ifAbsent: [ nil ].
+	(params isKindOf: Dictionary) ifFalse: [ ^ nil ].
+	meta := params at: '_meta' ifAbsent: [ nil ].
+	(meta isKindOf: Dictionary) ifFalse: [ ^ nil ].
+	^ meta at: 'io.modelcontextprotocol/protocolVersion' ifAbsent: [ nil ]
+]
+
+{ #category : #checking }
+McpHttpExchange >> headerProblemOf: aMessage method: aMethod [
+	"What is wrong with a modern request's protocol headers against its body, or nil (2026-07-28's Request Metadata and Server Validation)."
+	| version params expected raw named |
+	version := self bodyVersionOf: aMessage.
+	(self problemOfHeader: 'MCP-Protocol-Version' expected: version) ifNotNil: [ :problem | ^ problem ].
+	(self problemOfHeader: 'Mcp-Method' expected: aMethod) ifNotNil: [ :problem | ^ problem ].
+	(self class namedMethods includes: aMethod) ifFalse: [ ^ nil ].
+	params := aMessage at: 'params' ifAbsent: [ nil ].
+	(params isKindOf: Dictionary) ifFalse: [ ^ 'the body has no params to name' ].
+	expected := (aMethod = 'tools/call' or: [ aMethod = 'prompts/get' ])
+		ifTrue: [ params at: 'name' ifAbsent: [ nil ] ]
+		ifFalse: [ params at: 'uri' ifAbsent: [ nil ] ].
+	raw := request headerAt: 'mcp-name'.
+	(self problemOfValue: raw header: 'Mcp-Name' expected: raw) ifNotNil: [ :problem | ^ problem ].
+	named := self decodedName: raw.
+	named == #invalid ifTrue: [ ^ 'the Mcp-Name header is not valid Base64 UTF-8 text' ].
+	named = expected ifFalse: [ ^ 'the Mcp-Name header does not match the body' ].
+	^ nil
+]
+
+{ #category : #checking }
+McpHttpExchange >> problemOfHeader: aName expected: aValue [
+	"Whether the header aName is present, in visible ASCII and equal to aValue."
+	^ self problemOfValue: (request headerAt: aName) header: aName expected: aValue
+]
+
+{ #category : #checking }
+McpHttpExchange >> problemOfValue: aHeaderValueOrNil header: aName expected: aValue [
+	aHeaderValueOrNil isNil ifTrue: [ ^ 'the ', aName, ' header is missing' ].
+	(aHeaderValueOrNil allSatisfy: [ :each | each asInteger = 9 or: [ each asInteger between: 32 and: 126 ] ]) ifFalse: [
+		^ 'the ', aName, ' header holds a character that is not visible ASCII (a name beyond it is sent as =?base64?…?=)' ].
+	aHeaderValueOrNil = aValue ifFalse: [ ^ 'the ', aName, ' header does not match the body' ].
+	^ nil
+]
+
+{ #category : #checking }
+McpHttpExchange >> decodedName: aHeaderValueOrNil [
+	"The Mcp-Name header's value, decoded when it is in the Base64 sentinel form =?base64?…?= (2026-07-28's Value Encoding); #invalid for a sentinel that does not decode."
+	| inner |
+	aHeaderValueOrNil isNil ifTrue: [ ^ nil ].
+	(aHeaderValueOrNil size >= 11 and: [ (WebText does: aHeaderValueOrNil startWith: '=?base64?') and: [ (aHeaderValueOrNil copyFrom: aHeaderValueOrNil size - 1 to: aHeaderValueOrNil size) = '?=' ] ]) ifFalse: [ ^ aHeaderValueOrNil ].
+	inner := aHeaderValueOrNil copyFrom: 10 to: aHeaderValueOrNil size - 2.
+	^ [ (Base64 decode: inner) utf8Decoded ] on: Error do: [ :error | error return: #invalid ]
+]
+
+{ #category : #checking }
+McpHttpExchange >> legacyProblemOf: aMethod [
+	"What keeps a legacy message from its session, or nil: a revision the header names that is not served, or a message after the handshake without its session's id."
+	| version |
+	version := request headerAt: 'mcp-protocol-version'.
+	(version notNil and: [ (McpEndpoint supportedVersions includes: version) not ]) ifTrue: [
+		^ 'Invalid Request: MCP-Protocol-Version ', version, ' is not served; the revisions served are ', (McpEndpoint supportedVersions inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]) ].
+	aMethod = 'initialize' ifTrue: [ ^ nil ].
+	(request headerAt: 'mcp-session-id') isNil ifTrue: [
+		^ 'Invalid Request: a legacy request after initialize names its session in Mcp-Session-Id, and a modern request carries _meta io.modelcontextprotocol/protocolVersion' ].
+	^ nil
+]
+
+{ #category : #handing }
+McpHttpExchange >> hand: aKind text: aTextOrNil [
+	"Put the exchange on the endpoint's inbox, with a fresh reply queue of mine and an id of 16 hex digits of operating-system entropy."
+	reply := SharedQueue new: self class replyCapacity.
+	exchange := Hex encode: (SystemEntropy bytes: 8).
+	(SharedQueue on: route inbox) nextPut: (McpHttpItem
+		kind: aKind
+		exchange: exchange
+		text: aTextOrNil
+		session: session
+		reply: reply reference
+		modern: modern)
+]
+
+{ #category : #waiting }
+McpHttpExchange >> await [
+	"Take the reply's items as they come, polling the socket between them for the client's end, until the exchange is finished (or the longest wait passed)."
+	| deadline |
+	deadline := SystemClock monotonicMillis + self class longestWaitMillis.
+	[ finished ] whileFalse: [
+		[ finished not and: [ reply notEmpty ] ] whileTrue: [ self take: reply next ].
+		finished ifFalse: [
+			(socket hasClosedWithin: HttpServer pollTimeoutMillis) ifTrue: [ ^ self peerClosed ].
+			SystemClock monotonicMillis > deadline ifTrue: [ ^ self peerClosed ] ] ]
+]
+
+{ #category : #waiting }
+McpHttpExchange >> peerClosed [
+	"The client went away before the reply: under the modern revision the request's cancellation (C.5), under the legacy one no cancellation — the call goes on and its reply is dropped."
+	finished := true.
+	(SharedQueue on: route inbox) nextPut: (McpHttpItem kind: (modern ifTrue: [ #cancel ] ifFalse: [ #gone ]) exchange: exchange)
+]
+
+{ #category : #waiting }
+McpHttpExchange >> take: anItem [
+	"One item of the reply queue."
+	| kind |
+	kind := anItem kind.
+	kind == #session ifTrue: [ ^ session := anItem text ].
+	kind == #event ifTrue: [ ^ self event: anItem text ].
+	kind == #response ifTrue: [ ^ self response: anItem text ].
+	finished := true.
+	kind == #accepted ifTrue: [ ^ self respond: (HttpResponse status: 202 reason: 'Accepted') ].
+	kind == #deleted ifTrue: [ ^ self respond: (HttpResponse status: 200 reason: 'OK') ].
+	kind == #unknownSession ifTrue: [ ^ self respond: (self errorResponse: 404 reason: 'Not Found' code: -32001 message: 'Session not found: open a new one with initialize' id: nil) ].
+	"#ended: the endpoint gave the exchange up for its client's cancel; the stream, if any, just ends."
+	streaming ifTrue: [ self endStream ]
+]
+
+{ #category : #writing }
+McpHttpExchange >> event: aText [
+	"A notification of the request — its progress — before the response: the stream begins with the first, when the client takes one; otherwise it is dropped (the response alone follows)."
+	streams ifFalse: [ ^ self ].
+	streaming ifFalse: [
+		(self write: (HttpResponse eventStreamHeadFor: self sessionHeaders)) ifFalse: [ ^ self ].
+		streaming := true ].
+	self writeEvent: aText
+]
+
+{ #category : #writing }
+McpHttpExchange >> response: aText [
+	"The response that ends the exchange: the last event of a stream, or a JSON object with its status."
+	| status response |
+	finished := true.
+	streaming ifTrue: [
+		self writeEvent: aText.
+		^ self endStream ].
+	status := self statusOf: aText.
+	response := HttpResponse status: status reason: (self reasonOf: status) body: aText utf8Encoded contentType: 'application/json'.
+	self sessionHeaders do: [ :pair | response headerAt: (pair at: 1) put: (pair at: 2) ].
+	self respond: response
+]
+
+{ #category : #writing }
+McpHttpExchange >> reasonOf: aStatus [
+	aStatus = 200 ifTrue: [ ^ 'OK' ].
+	aStatus = 404 ifTrue: [ ^ 'Not Found' ].
+	^ 'Bad Request'
+]
+
+{ #category : #writing }
+McpHttpExchange >> statusOf: aText [
+	"The status of a JSON response (2026-07-28): a modern error -32601 is 404, HeaderMismatch and UnsupportedProtocolVersionError 400; every other response, and every legacy one, 200. Only a short text is read: an error response is a few hundred characters, a result can be 200 000."
+	| message error code |
+	modern ifFalse: [ ^ 200 ].
+	aText size > 8192 ifTrue: [ ^ 200 ].
+	message := [ Json parse: aText ] on: Error do: [ :failure | failure return: nil ].
+	(message isKindOf: Dictionary) ifFalse: [ ^ 200 ].
+	error := message at: 'error' ifAbsent: [ nil ].
+	(error isKindOf: Dictionary) ifFalse: [ ^ 200 ].
+	code := error at: 'code' ifAbsent: [ nil ].
+	code = -32601 ifTrue: [ ^ 404 ].
+	(code = self class headerMismatchCode or: [ code = -32022 ]) ifTrue: [ ^ 400 ].
+	^ 200
+]
+
+{ #category : #writing }
+McpHttpExchange >> sessionHeaders [
+	"The Mcp-Session-Id an initialize opened, to be named on the response that answers it."
+	^ session isNil ifTrue: [ #() ] ifFalse: [ { { 'Mcp-Session-Id'. session } } ]
+]
+
+{ #category : #writing }
+McpHttpExchange >> writeEvent: aText [
+	"One Server-Sent Event, the message on one data line (Json renders no line end)."
+	| writer |
+	writer := ByteWriter new.
+	writer nextPutUtf8: 'event: message'; nextPut: 10.
+	writer nextPutUtf8: 'data: '; nextPutUtf8: aText; nextPut: 10; nextPut: 10.
+	self write: writer contents
+]
+
+{ #category : #writing }
+McpHttpExchange >> endStream [
+	finished := true.
+	[ socket shutdown ] on: NetError do: [ :error | error return: nil ]
+]
+
+{ #category : #writing }
+McpHttpExchange >> write: aByteArray [
+	"Write on the socket; a client gone meanwhile ends the exchange as its leaving does (peerClosed). Answers whether it was written."
+	^ [ socket write: aByteArray. true ] on: NetError do: [ :error |
+		finished ifFalse: [ self peerClosed ].
+		error return: false ]
+]
+
+{ #category : #writing }
+McpHttpExchange >> respond: anHttpResponse [
+	finished := true.
+	(self write: anHttpResponse asBytes) ifTrue: [ self endStream ]
+]
+
+{ #category : #writing }
+McpHttpExchange >> refuse: aStatus code: aCode message: aString id: anIdOrNil [
+	"A refusal before anything is handed on: aStatus with a JSON-RPC error."
+	self respond: (self errorResponse: aStatus reason: (self reasonOf: aStatus) code: aCode message: aString id: anIdOrNil)
+]
+
+{ #category : #writing }
+McpHttpExchange >> errorResponse: aStatus reason: aReason code: aCode message: aString id: anIdOrNil [
+	| error |
+	error := Dictionary new
+		at: 'jsonrpc' put: '2.0';
+		at: 'id' put: anIdOrNil;
+		at: 'error' put: (Dictionary new at: 'code' put: aCode; at: 'message' put: aString; yourself);
+		yourself.
+	^ HttpResponse status: aStatus reason: aReason body: (Json render: error) utf8Encoded contentType: 'application/json'
+]

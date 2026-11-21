@@ -1,4 +1,4 @@
-"An HTTP/1.1 response: status, reason, ordered headers and a ByteArray body, serialised by asBytes. Every ordinary response carries the tool-page security headers of ADR-008 (Content-Security-Policy default-src self, no caching, nosniff, no referrer) and closes the connection; the 101 answer of a WebSocket handshake carries only the headers RFC 6455 requires."
+"An HTTP/1.1 response: status, reason, ordered headers and a ByteArray body, serialised by asBytes. Every ordinary response carries the tool-page security headers of ADR-008 (Content-Security-Policy default-src self, no caching, nosniff, no referrer) and closes the connection; the 101 answer of a WebSocket handshake carries only the headers RFC 6455 requires. Since slice WS-MC3 (ADR-035 D.3) forbidden: names why a request is refused (the Host or Origin rule), unauthorized is the 401 of /mcp with WWW-Authenticate: Bearer, MCP's status for a missing or wrong MCP token, and eventStreamHeadFor: is the head of a Server-Sent Events reply (text/event-stream, X-Accel-Buffering: no, no length: the stream ends with the connection)."
 Class {
 	#name : #HttpResponse,
 	#superclass : #IdentityObject,
@@ -44,6 +44,36 @@ HttpResponse class >> badRequest: aString [
 { #category : #'instance creation' }
 HttpResponse class >> forbidden [
 	^ self status: 403 reason: 'Forbidden' text: 'a valid session token is required'
+]
+
+{ #category : #'instance creation' }
+HttpResponse class >> forbidden: aString [
+	"A 403 naming why the request is refused (ADR-035 D.3: the Host rule on every route, the Origin rule on /ws and /mcp)."
+	^ self status: 403 reason: 'Forbidden' text: aString
+]
+
+{ #category : #'instance creation' }
+HttpResponse class >> unauthorized [
+	"The 401 of /mcp (ADR-035 D.3): the MCP token, presented as Authorization: Bearer, is missing or wrong — the page's token there is a wrong token —, with WWW-Authenticate: Bearer, MCP's status, after which a client's headers helper reads the token's file again."
+	^ (self status: 401 reason: 'Unauthorized' text: 'the MCP token is required, as Authorization: Bearer') headerAt: 'WWW-Authenticate' put: 'Bearer'; yourself
+]
+
+{ #category : #'instance creation' }
+HttpResponse class >> methodNotAllowed: anAllowedList text: aString [
+	"A 405 whose Allow header lists anAllowedList (/mcp: POST, DELETE)."
+	^ (self status: 405 reason: 'Method Not Allowed' text: aString) headerAt: 'Allow' put: anAllowedList; yourself
+]
+
+{ #category : #'instance creation' }
+HttpResponse class >> eventStreamHeadFor: someHeaderPairs [
+	"The head of a Server-Sent Events reply (ADR-035 C.5; slice WS-MC3): 200, text/event-stream, no caching, X-Accel-Buffering: no — so that no proxy holds the events back —, nosniff, and the connection closed at the stream's end, which is the response's end (no Content-Length); someHeaderPairs add { name. value } each (Mcp-Session-Id)."
+	| writer |
+	writer := ByteWriter new.
+	writer nextPutUtf8: 'HTTP/1.1 200 OK'; nextPut: 13; nextPut: 10.
+	({ { 'Content-Type'. 'text/event-stream' }. { 'Cache-Control'. 'no-store' }. { 'X-Accel-Buffering'. 'no' }. { 'X-Content-Type-Options'. 'nosniff' }. { 'Connection'. 'close' } }, someHeaderPairs) do: [ :pair |
+		writer nextPutUtf8: (pair at: 1); nextPutUtf8: ': '; nextPutUtf8: (pair at: 2); nextPut: 13; nextPut: 10 ].
+	writer nextPut: 13; nextPut: 10.
+	^ writer contents
 ]
 
 { #category : #'instance creation' }

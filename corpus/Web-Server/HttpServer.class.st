@@ -4,11 +4,13 @@ Only values, shared references, actor references and a class cross into a connec
 
 What follows: several tabs are served concurrently, and an evaluation that does not return blocks its own connection only; a stop takes effect within one slice (acceptTimeoutMillis). A plain server object (not an actor) keeps the M2 table protocol for the tests: accepted:, pruneFinished, shutDown, connectionCount, sessionCount.
 
-Durable tool sessions (the administrator's decision D42, slice WS-E9.0; ADR-008 as amended). The connection table is also the table of the tool sessions: a connection task that upgraded to a WebSocket asks attach:handle:queue:token: — a request served between two slices — with the session id its page presented (or nil), its socket handle, the reference of a fresh request queue and a fresh SessionToken. A live session that presents that id (compared in constant time over every record, ServerConnection >> presents:) is handed the socket as a SessionRequest #attach on its queue — a reload reattaches to its session, and a second tab presenting the id takes it over — and the answer is #attached: the asking task leaves the socket open and ends. Otherwise — no id, an unknown one, a retired one — the asking task's own record becomes a new session (beSession:number:queue:) under the next session number, which is the answer; the task then runs the session. retireSession: forgets a session's id when its grace period has ended (its front process asks, ToolSession), cancelConnection: forgets it before it cancels the task, and cancelEvaluation: (server.cancelEvaluation, ADR-021 D.5's kind) hands a #cancelEvaluation to the session whose evaluation runs in the given process — its evaluator recorded the pid in cell 3 of the control cell — so that the session cancels its own evaluation: the cancellation capability of an evaluation stays with the session's front process, which made the request (ADR-011 C.5), and a session never holds another session's capability. reserveSessionNumber (slice WS-MC1a) hands the MCP endpoint the next session number for a workspace, so the tabs and the workspaces are numbered together. Under manytalk mcp --web-port (slice WS-MC1b) the endpoint also announces its workspaces (addMcpWorkspace:control:, removeMcpWorkspace:) and a queue for their cancels (adoptMcpCancels:), so that a tab's Cancel… of a workspace's evaluation, which no connection of mine runs, goes on that queue (cancelMcpEvaluation:) and the endpoint hands it to the workspace's session."
+Durable tool sessions (the administrator's decision D42, slice WS-E9.0; ADR-008 as amended). The connection table is also the table of the tool sessions: a connection task that upgraded to a WebSocket asks attach:handle:queue:token: — a request served between two slices — with the session id its page presented (or nil), its socket handle, the reference of a fresh request queue and a fresh SessionToken. A live session that presents that id (compared in constant time over every record, ServerConnection >> presents:) is handed the socket as a SessionRequest #attach on its queue — a reload reattaches to its session, and a second tab presenting the id takes it over — and the answer is #attached: the asking task leaves the socket open and ends. Otherwise — no id, an unknown one, a retired one — the asking task's own record becomes a new session (beSession:number:queue:) under the next session number, which is the answer; the task then runs the session. retireSession: forgets a session's id when its grace period has ended (its front process asks, ToolSession), cancelConnection: forgets it before it cancels the task, and cancelEvaluation: (server.cancelEvaluation, ADR-021 D.5's kind) hands a #cancelEvaluation to the session whose evaluation runs in the given process — its evaluator recorded the pid in cell 3 of the control cell — so that the session cancels its own evaluation: the cancellation capability of an evaluation stays with the session's front process, which made the request (ADR-011 C.5), and a session never holds another session's capability. reserveSessionNumber (slice WS-MC1a) hands the MCP endpoint the next session number for a workspace, so the tabs and the workspaces are numbered together. Under manytalk mcp --web-port (slice WS-MC1b) the endpoint also announces its workspaces (addMcpWorkspace:control:, removeMcpWorkspace:) and a queue for their cancels (adoptMcpCancels:), so that a tab's Cancel… of a workspace's evaluation, which no connection of mine runs, goes on that queue (cancelMcpEvaluation:) and the endpoint hands it to the workspace's session.
+
+Under manytalk serve --mcp (ADR-035 C.5, D.3; slice WS-MC3) I carry the route of /mcp (mcpRoute:, an HttpMcpRoute: the MCP token's text, the endpoint inbox's reference, the exchange class) into the listener actor and every connection task, whose handler serves /mcp beside the page and /ws, and every handler knows the bound port, which its Host and Origin rules name. stop also puts the end of serving on the endpoint's inbox, without waiting, so that the endpoint closes every workspace with the server."
 Class {
 	#name : #HttpServer,
 	#superclass : #IdentityObject,
-	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections', 'sourcesWriter', 'lastSession', 'mcpWorkspaces', 'mcpCancels' ],
+	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections', 'sourcesWriter', 'lastSession', 'mcpWorkspaces', 'mcpCancels', 'mcpRoute' ],
 	#category : 'Web-Server'
 }
 
@@ -31,6 +33,7 @@ HttpServer class >> newActorBehaviour: anHttpListenerSpec [
 		assetsDir: anHttpListenerSpec assetsDir;
 		sourcesWriter: anHttpListenerSpec sourcesWriter;
 		sessionClass: anHttpListenerSpec sessionClass;
+		mcpRoute: anHttpListenerSpec mcpRoute;
 		beginServing;
 		yourself
 ]
@@ -57,6 +60,7 @@ HttpServer class >> pollTimeoutMillis [
 HttpServer >> setPort: aPort token: aSessionToken [
 	port := aPort.
 	handler := HttpRequestHandler token: aSessionToken.
+	handler port: aPort.
 	running := false.
 	connections := OrderedCollection new.
 	mcpWorkspaces := OrderedCollection new
@@ -127,6 +131,19 @@ HttpServer >> sessionClass: aClassOrNil [
 ]
 
 { #category : #accessing }
+HttpServer >> mcpRoute [
+	"The route of /mcp under manytalk serve --mcp (an HttpMcpRoute), or nil."
+	^ mcpRoute
+]
+
+{ #category : #accessing }
+HttpServer >> mcpRoute: anHttpMcpRouteOrNil [
+	"Serve /mcp through anHttpMcpRouteOrNil (ADR-035 C.5): the handler and every connection task's check the MCP token and hand each exchange to the endpoint's inbox; nil serves no /mcp."
+	mcpRoute := anHttpMcpRouteOrNil.
+	handler mcpRoute: anHttpMcpRouteOrNil
+]
+
+{ #category : #accessing }
 HttpServer >> connectionCount [
 	"How many connections the table holds: tasks spawned and not yet forgotten."
 	^ connections size
@@ -155,7 +172,8 @@ HttpServer >> start [
 	"Bind the listener on 127.0.0.1 (port 0 picks a free one, which port then answers); nothing happens when it is bound already. Answers the receiver."
 	listener isNil ifTrue: [
 		listener := NetListener on: port.
-		port := listener port ]
+		port := listener port.
+		handler port: port ]
 ]
 
 { #category : #lifecycle }
@@ -163,7 +181,7 @@ HttpServer >> spawnListener [
 	"Bind if not yet started, then hand the bound listener to a new listener actor (ADR-017 J) named listenerName, and answer the actor's reference: what #stop is sent to. Its spec carries values only (HttpListenerSpec); I keep nothing of the listener, which the actor closes when it stops."
 	| spec reference |
 	self start.
-	spec := HttpListenerSpec handle: listener handle port: port token: handler token text assetsDir: handler assetsDir sourcesWriter: sourcesWriter sessionClass: handler sessionClass.
+	spec := HttpListenerSpec handle: listener handle port: port token: handler token text assetsDir: handler assetsDir sourcesWriter: sourcesWriter sessionClass: handler sessionClass mcpRoute: mcpRoute.
 	reference := (Actor spawn: self class with: (ActorSpec build: [ :actorSpec |
 		actorSpec name: self class listenerName; arguments: spec ])) reference.
 	listener := nil.
@@ -194,9 +212,19 @@ HttpServer >> serveOnce [
 
 { #category : #lifecycle }
 HttpServer >> stop [
-	"Stop serving (ADR-008, ADR-017 J): mark the server stopped and shut it down — every connection task is cancelled and the listener closed. Sent as a message to the listener actor (manytalk serve on a stop line or the end of its input, the server.stop operation), it is served between two slices, and the slice queued behind it closes the actor."
+	"Stop serving (ADR-008, ADR-017 J): mark the server stopped and shut it down — every connection task is cancelled and the listener closed. Sent as a message to the listener actor (manytalk serve on a stop line or the end of its input, the server.stop operation), it is served between two slices, and the slice queued behind it closes the actor. Under --mcp the endpoint is told the end of serving (endMcp), so that it closes every workspace with the server (ADR-035 C.5)."
 	running := false.
-	self shutDown
+	self shutDown.
+	self endMcp
+]
+
+{ #category : #lifecycle }
+HttpServer >> endMcp [
+	"Put the end of serving on the MCP endpoint's inbox (the route's exchange class names it), as one of its producers, without waiting: an inbox left full by an endpoint that no longer reads is not waited for, and the host's grace ends that endpoint with the process."
+	mcpRoute isNil ifTrue: [ ^ self ].
+	[ | inbox |
+	  inbox := SharedQueue on: mcpRoute inbox.
+	  inbox isFull ifFalse: [ inbox nextPut: mcpRoute exchangeClass endOfServing ] ] on: Error do: [ :error | error return: nil ]
 ]
 
 { #category : #lifecycle }
@@ -360,15 +388,23 @@ HttpServer >> accepted: aHandle [
 		control: control
 		sessionClass: handler sessionClass
 		listener: Actor current
-		sourcesWriter: sourcesWriter).
+		sourcesWriter: sourcesWriter
+		port: port
+		mcpRoute: mcpRoute).
 	connections add: record.
 	^ record
 ]
 
 { #category : #accepting }
 HttpServer >> spawnTaskOn: aHandle token: aTokenText assetsDir: aPathStringOrNil control: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil sourcesWriter: aWriterOrNil [
-	"The connection's Task (ADR-011 H.5). The spawned block imports my arguments only — immutable bindings holding a SmallInteger, a String, a String or nil, a SharedReference, a class or nil and two ActorReferences or nil, all admissible at the boundary (ADR-011 C.5, ADR-017 A.1) — and never self; the task builds its own ConnectionTask over them."
-	^ Task execute: [ (ConnectionTask onHandle: aHandle token: aTokenText assetsDir: aPathStringOrNil controlReference: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil sourcesWriter: aWriterOrNil) run ]
+	"As spawnTaskOn:token:assetsDir:control:sessionClass:listener:sourcesWriter:port:mcpRoute: with my port and no MCP route."
+	^ self spawnTaskOn: aHandle token: aTokenText assetsDir: aPathStringOrNil control: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil sourcesWriter: aWriterOrNil port: port mcpRoute: nil
+]
+
+{ #category : #accepting }
+HttpServer >> spawnTaskOn: aHandle token: aTokenText assetsDir: aPathStringOrNil control: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil sourcesWriter: aWriterOrNil port: aPort mcpRoute: aRouteOrNil [
+	"The connection's Task (ADR-011 H.5). The spawned block imports my arguments only — immutable bindings holding a SmallInteger, a String, a String or nil, a SharedReference, a class or nil, two ActorReferences or nil, the bound port and the route of /mcp (a value) or nil, all admissible at the boundary (ADR-011 C.5, ADR-017 A.1) — and never self; the task builds its own ConnectionTask over them."
+	^ Task execute: [ ((ConnectionTask onHandle: aHandle token: aTokenText assetsDir: aPathStringOrNil controlReference: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil sourcesWriter: aWriterOrNil) port: aPort; mcpRoute: aRouteOrNil; yourself) run ]
 ]
 
 { #category : #serving }
