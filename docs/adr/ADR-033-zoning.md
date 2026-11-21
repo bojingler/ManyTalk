@@ -5,7 +5,9 @@ at the end; its questions decided by the administrator the same day, D102 and D1
 match, "The administrator's decisions (D102, 2026-11-13)" at the end, D103 with them; its
 outcome stated on 2026-11-21 by slice WS-Z4, "Outcome (WS-Z4, 2026-11-21)" at the end, the
 integrator's recommendation awaiting the administrator's decision whether zoning is built, which
-waits for a frozen code region's readings, D133). Written
+waits for a frozen code region's readings, D133; that region designed as a third stage, C, on
+2026-11-21, "Stage C, the frozen code region" at the end, and prototyped by slice WS-Z5 on a branch
+that never merges). Written
 by the administrator's decisions D99, D100 and D101, taken on a review of
 two papers (VisualWorks' memory management and arXiv 2512.23768). Documents only; no code changed.
 Date: 2026-11-13. Spec: §3.2, §4.10, §27.6.8, §28.4, §28.5, §29, §29.1, §34.4. ADR-001, -005, -011,
@@ -2709,3 +2711,178 @@ a build would be expected near the base's 2.5 to 3.6 ms, with or without the sha
 12 to 14 ms; the shadows bound the near-whole slides of large heaps (the `switch` row's chains of
 1 217 to 35 453 regions, WS-RC5 and WS-RC6), not this one. G.2's shapes' full collections (1.01 to
 1.51 times the base's) may hold the same serial slide; that bench does not separate it.
+
+## Stage C, the frozen code region (the administrator's decision D133; an amendment of 2026-11-21)
+
+*The administrator, 2026-11-21 (D133), shown WS-Z4's outcome: "Please prototype and measure this to
+have a better decision base." And the same day, on a replaced method left in such a region: the
+region needs a collector that reclaims it and re-forms it (VisualWorks' perm space and its perm save
+the analogue).* A third stage of A.1, beside I and T and independent of them: it needs no zone, no
+store barrier and no remembered set. Designed and prototyped by slice WS-Z5 on a branch that never
+merges (its notes below), read by D.5's form against the base, stages I and T beside, by WS-Z5r. The
+integrator's word of 2026-11-21 on the check-in: build it as designed (the feature `frozen`, the
+default build's text the base's), price the re-form without building it, freeze every completed
+value of the image (the code-only variant a census row), read E's rule on the semispace's own live
+words with the region counted in the floor as one row for S and the `serve` soak, and fix the forged
+receivers the census found as a slice of their own (WS-K33).
+
+**G.1 What the region holds, and when it is made.**
+
+- *The rule* (`mt_heap::frozen::select`, over the words the load placed): seeds every
+  `CompiledMethod` and `CompiledBlock`, every `Symbol`, `nil`, `true` and `false`, and after the
+  code's closure every completed value of the image (value branch, COMPLETED: §1.3, never written
+  after completion); from a code object's header slots `TEMPS`, `PRAGMAS`, `PRIMITIVE`, a block's
+  `MANIFEST` and `SOURCE`, the target and recursively the `Array`s and `CaptureManifest`s of tag 0
+  or 1 it holds (the code's inner objects: the lowering writes them before the method exists for
+  anyone else, and only code refers to them); from a code object's literal slots, the read-only
+  literals (`Array`s and `CapturePlan`s of tag 1) that are **no binding**. Excluded by name: the
+  globals' and every class's class-variable bindings (698 on the census's image), which code
+  modification rebinds in place (`globalAtPut`'s `rebind`) though a sealed binding carries tag 1:
+  for an identity object "tag 1" is not "immutable".
+- *What that is*: on the census's image (main c5ec27cd, 13.72 MiB walked) 163 750 objects, 13.00
+  MiB, 94.7 % of the image's words; on the prototype's (1bddb627, 13.87 MiB) 165 541 objects, 13.15
+  MiB, 94.8 %. The code-only variant (no value but those code reaches): 12.05 and 12.19 MiB, 87.8 %.
+  What stays copied: about 0.72 MiB — method dictionaries and their arrays, class and metaclass
+  objects, bindings, the symbol table's array, the globals table, the runtime's tables.
+- *When*: at every session's load (`Heap::load_configured` where `HeapConfig::frozen` asks; `run`,
+  `test`, `serve`, `verify`, `mcp`), never at the image's build. Image format 1, bytecode 2 and
+  runtime layout 10 unchanged. *Not built, a format question*: the build lays the region out and the
+  image carries it as a segment, so that a load could map it without the rule's walk.
+
+**G.2 Where it lies, and the address test.**
+
+- The region is a space of its own at `base + 2·SPACE_STRIDE`, a mapping of exactly the selected
+  words (`mt_platform::Mapping`, as the semispaces' since D130), filled once at the load, never
+  carved, flipped or given back until the heap is dropped. `locate` masks `(off >> SPACE_SHIFT) & 3`
+  over four spaces (the semispaces 0 and 1, the region 2, an empty 3; `SharedHeap` declared
+  `repr(C)` so that `active` stays where an acquire load reaches it, as WS-Z3a found); the
+  count-up's scratch heap moves to `base + 4·SPACE_STRIDE` (A.2's move). Windows compiles it off.
+- *The address test*, wherever the collector meets a reference: the reference lies in the region's
+  stride (`space::in_region_range`, a precise range, so that a corrupt reference elsewhere still
+  fails the from-space's index assertion) — then it is left as it is.
+- *The heap rule* (ADR-032 E) reads the semispace's own readings: L the words the copy copied, the
+  region's excluded, as stage I's young zone reads its own (A.8). The floor `max(L, initial − L)`
+  falls from about the image's words to `initial` less L, so collections at the floor come about
+  twice as often, each copying a fraction of today's; the measuring row
+  `MANYTALK_FROZEN_FLOOR=region` counts the region's words in the floor (and in E.5's threshold
+  after the load), so that collections fall where the base's do. A ceiling and a fixed heap count
+  the region's words once (`HeapConfig::region_words`), so that held cells compare with the base's.
+
+**G.3 How a collection treats it.**
+
+| | Every collection, a copy or a compaction |
+|---|---|
+| Copies | The semispace's reached objects as today; nothing of the region |
+| Roots | Every root holder as today, and **the outward list's slots** |
+| The region | Neither copied, marked nor traced; references into it left as they are by the address test |
+| Weak objects and ephemerons | As today; a referent or a key in the region counts as reached |
+| Symbol table | Weak and compacted as today; a Symbol in the region is kept |
+| `IdTable` | Rebuilt as today; the region's entries carried over unchanged (their keys never move) |
+| Tag census | As today: the region holds tags 0 and 1 only, which no census counts |
+| Discarded chunks | As today; a region object is the image's committed state, in no chunk (`attempt_of` answers none) |
+| Method and operation caches | Emptied as today; the method cache's index, by the selector's address, is stable for the image's selectors (a layout effect, reported, D75) |
+
+- *The outward list* replaces the remembered set: made at the load, the region's slots that refer
+  out of it — 19 496 on the prototype's image, to 1 426 objects: the methods' `CLASS` slots (to
+  class and metaclass objects) and the bindings (sealed ones of tag 1, `var` ones of region 0), held
+  by methods, blocks and a few package values. A slot of the list is a root of every collection: the
+  copy forwards it and stores the new address into the region (the collector's own store, inside the
+  stop), a compaction's `Mark` visit marks its target and its `Rewrite` visit maps it. Since nothing
+  else stores into the region (G.4), the list never changes after the load, and no region slot ever
+  refers to an object newer than the load.
+- *At the load* the region is formed before the heap: the selected objects are laid out in address
+  order, each one's from-space header made a forwarding one to its region address, and every oop
+  slot of the region is a root of the load's copy, which relocates it in place — a selected object
+  answered at its region address, any other copied —; then the outward list and the region's
+  `IdTable` entries.
+
+**G.4 Why no barrier.** Nothing stores into the region after the load (the census's proof, the notes
+of WS-Z5): the barrier refuses a tag-1 store (`Immutable`) and a tag-0 store (`Ownership`) of
+Smalltalk code, its byte and word paths too; the trusted writers refuse tag 1 and write a tag-0 code
+object only while the lowering builds it; the in-image compiler's install writes the method
+dictionary, never the method; a method's category or source changes only by a new method
+(`MethodSave`); retagging needs ownership, which no tag-0 or tag-1 object has; Level 0's guarded
+mode refuses every tag-0 and tag-1 write; a rollback restores only slots a transaction wrote through
+the barrier; the image is saved only by `manytalk build`, whose heap has no region. Three trusted
+primitives took their targets from a forged receiver (the census's finding; fixed by WS-K33). Of the
+headers only HAS_ID is ever set in the region (`objectId`), with its `IdTable` entry. So B's store
+site stays the shipped no-op (D101): stage C adds nothing to a mutator's path but `locate`'s wider
+mask.
+
+**G.5 A full collection, the image's save, a method replaced, `become:`, the class table.** There is
+one kind of collection, and every one skips the region, requested ones too (stage I's stay full,
+C.3). Only `manytalk build` saves, from a heap no load gave a region (the prototype asserts it); a
+running image's save (M10) would copy the region's live objects as from-space objects, the image
+format 1, the next load forming a fresh region — the re-form at a save (G.7). A replaced method (an
+install, a `MethodSave`, a class reshaped, a package removed) and what only it reaches stay in the
+region as floating garbage, its outward slots keeping their targets alive (an old class after a
+reshape); bounded by G.6. `become:` (§28.5, M10) is not built: should it be, a region object is
+never its argument, and a `become:` of an outward target is a stop that rewrites the outward slots
+as every other reference. The class table's `name_symbol` (in the region) and `class_object`
+(outside) are traced as today; a method's `CLASS` slot follows its class through the outward list.
+
+**G.6 Where new code lives, and the region's garbage.** New code lives in the ordinary heap, copied
+as anything else (a method with its blocks and literals about 1.6 KiB). So **the region never grows,
+and its garbage is bounded by its own words (13.15 MiB on the prototype's image), whatever the code
+churn**: a method compiled after the load never enters it, and a second replacement frees ordinary
+heap. Read untimed, by the measuring build `frozen-census` (the rule's selection followed through
+the base's collections by forwarding headers) and again by the region verifier's mark on the
+prototype:
+
+| workload | saves | region garbage after the first pass | after the last pass |
+|---|---:|---|---|
+| `Kernel-Collections` re-saved whole (20 classes, 357 methods), 5 passes | 1 785 | 0.20 MiB (26 553 words, 3 174 objects) | the same |
+| `Kernel-Compiler` re-saved whole (48 classes, 919 methods), 3 passes | 2 757 | 0.78 MiB (102 057 words, 9 991 objects) | the same |
+| the `serve` soak, 10 minutes, 4 sessions, 15 workers | 2 626 | none (its saves are new code) | none |
+
+*Not taken*: new code appended to the region, which would need a promotion step a copy cannot decide
+by an object's header (the code's inner `Array`s are told apart only by the path that reaches them)
+and would grow with the churn, a re-form then necessary.
+
+**G.7 The re-form, priced and not built.** In one stop: a full mark of the heap from the roots, the
+region traced as any object and the outward list no root; the region's marked objects slid down in
+address order (ADR-034's summary and slide over its range); every reference into it — the
+semispace's slots, the roots, the region's own — mapped by the slide's offsets; should new code be
+folded in, the rule run over the live semispace from its live code and those objects copied above
+the slid top with forwarding headers; then the stop's copy of the semispace, whose `fwd` maps region
+references through the slide; the outward list remade by a walk of the new region. Its cost is a
+full mark of the live heap and a slide of at most the region's words beside the copy a full
+collection makes anyway: about a compaction of the whole heap. *When*, with no threshold fixed
+before readings (D102): at the image's build or save (free: the next load re-forms); at an explicit
+request, `RuntimeDiagnostics collectCodeGarbage` (D6: a class-side selector beside
+`collectGarbage`); under a ceiling, where the region's garbage would make the heap compact or report
+out of memory (ADR-034 B.2's physical test, the garbage in its count). None without a ceiling: the
+garbage is bounded (G.6). Building it is about M (the mark over two spaces, the region's slide and
+mapping inside the copy, the fold-in, its verifier and seeded defects, the request's primitive), no
+format change; whether it is built is part of the administrator's decision. Its timed upper bound is
+WS-Z5r's row: the base's requested compaction of each counted sample's heap.
+
+**G.8 The verifiers.** The heap verifier (`heap-verify`) knows the region: a reference may reach an
+object's first word in it; its headers valid, none forwarded or marked; every region slot an
+immediate, a region object's or an active one's first word; the slide's check skips region
+references. The region verifier (the test build `frozen-verify`, with the heap verifier): a write
+guard in every physical store; after every collection the region against its load's snapshot (only
+the outward slots and HAS_ID may differ), the outward list exactly the region's oop slots that refer
+out of it, and the symbol table holding every region Symbol it held at the load; and, under
+`MANYTALK_FROZEN_REPORT`, before a requested collection (or every collection,
+`MANYTALK_FROZEN_MARK=every`) a mark of the whole heap that counts the region's garbage. Seeded
+defects (`MANYTALK_FROZEN_DEFECT`), each caught by its verifier: a store into a region slot (the
+guard); an outward slot left out of the list (the heap verifier: a region slot refers outside the
+active semispace after the next copy); the region's `IdTable` entries dropped (the heap verifier's
+`IdTable` check); a region Symbol dropped from the symbol table (the region verifier's count).
+
+**G.9 D.5 for stage C.** The same criteria (i) to (v) against the base, stated per sample beside
+stages I and T (WS-Z3r's readings, their own base 5369a32e). The base is the same commit at two
+settings, Z3a's pattern: the branch's default build, whose `__TEXT,__text` is main's with WS-K33
+byte for byte, and its build with `frozen`. Read beside: the load's time with the rule's walk; the
+outward list's trace (`gc-log`'s roots); the region's garbage on G.6's workloads; the re-form's
+priced row; the method cache's lookups. *What the record lets one expect* (derived): every
+collection skips 13 MiB of the image's 13.9, requested ones too, so rung 11 and the `serve` soak
+copy a fraction of the base's MiB and their pauses lose the image's copy; rung 10 saves 1 to 8 % of
+its MiB and its pause number stays the retained heap's copy; §34.4 meets no barrier, `locate`'s mask
+and the stable method cache index its only change on the interpreter's side; the footprint loses a
+semispace's copy of the image.
+
+**G.10 What stage C does not do.** No zone, no tenuring, no barrier, no remembered set, no header
+bit, no format change. It composes with stages I and T — the region outside both zones, stage I's
+old zone then holding the image's 0.72 MiB of mutable objects — and is not built with them here.

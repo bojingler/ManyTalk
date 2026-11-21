@@ -44061,7 +44061,7 @@ objects by a mark of the whole heap; both read the same:
 |---|---:|---|---|
 | `Kernel-Collections` re-saved whole (20 classes, 357 methods), 5 passes, `collectGarbage` after each | 1 785 | 26 553 words, 0.20 MiB, 3 174 objects (459 methods and blocks) | the same |
 | `Kernel-Compiler` re-saved whole (48 classes, 919 methods), 3 passes | 2 757 | 102 057 words, 0.78 MiB, 9 991 objects (1 271 methods and blocks) | the same |
-| the `serve` soak, 10 minutes, 4 sessions, 15 workers (`frozen-census`) | 2 626 | none: its saves are new code | none over 315 collections |
+| the `serve` soak, 10 minutes, 4 sessions, 15 workers: `frozen-census`; the region verifier, a mark at each of 551 collections (`MANYTALK_FROZEN_MARK=every`) | 2 626; 2 441 | none: its saves are new code | none over 315 collections; the values state's 4 words alone over 552 |
 | every run | | the values state's `ByteArray` (persisted root 0, 4 words), dead once restored | |
 
 With new code in the ordinary heap the region's garbage is bounded by the region's own 13.15 MiB
