@@ -109,9 +109,12 @@ errors go to standard error. The token appears nowhere else (SECURITY.md).
 
 ## URL and token flow
 
-1. The image generates the token at start: `SessionToken generate`, 16 bytes of
-   operating-system entropy (`entropyBytes`, §30.4) as 32 lowercase hex digits. The CLI reads
-   the server's `url` inside the server's own process and prints it once. `SessionToken` is a
+1. The token is made at start: 16 bytes of operating-system entropy as 32 lowercase hex digits —
+   since slice WS-MC3 by `manytalk serve` itself, apart from the image's body (ADR-035 J.9), and
+   handed to the image (`SessionToken withText:`); from Smalltalk (`WebTools serveOn:`) by
+   `SessionToken generate` (`entropyBytes`, §30.4). The CLI reads the server's `url` inside the
+   server's own process and prints it once (with `--token-file` it also writes it to that
+   file). `SessionToken` is a
    value class (ADR-021 F.7, slice C8.0): one field, `text`, compared by content, built by
    `withText:` over `basicNew`, `setText:` and `complete`, no `=`, `hash` or `new` of its own;
    being reference-free it could cross a boundary as data, though the connection task builds its
@@ -140,6 +143,13 @@ errors go to standard error. The token appears nowhere else (SECURITY.md).
 
 Restarting `serve` rotates the token; an old URL then answers `403`, and the ids of the old
 server's sessions are unknown to the new one.
+
+Since slice WS-MC3 (ADR-035 D.3) every request must name the server in its `Host` header —
+`127.0.0.1:<port>` or `localhost:<port>`, as a browser on the printed URL does —, else `403`
+before its token is read; and a `/ws` upgrade whose `Origin` is not the server's own
+(`http://127.0.0.1:<port>`, `http://localhost:<port>`) is `403`. Under `serve --mcp` the MCP
+endpoint's token is a second token, which opens `/mcp` alone ("The MCP endpoint at /mcp",
+below): on the page or `/ws` it is a wrong token.
 
 ## The tools
 
@@ -1861,9 +1871,16 @@ sockets against the built binary, two tabs at once.
 | `GET /ws?token=…&session=<id>` with the RFC 6455 headers | `101`, the socket handed to the live session the id names (a reload, a takeover), else a new session (since WS-E9.0) |
 | `GET /ws` without the right token | `403` (checked first) |
 | `GET /ws?token=…` without the upgrade headers | `400` |
+| any request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>` | `403`, before anything else (since WS-MC3) |
+| `GET /ws` with an `Origin` other than the server's | `403`, before the token (since WS-MC3) |
+| `POST /mcp` under `serve --mcp`, with `Authorization: Bearer <the MCP token>` | the MCP endpoint's reply: `200` with a JSON object or an event stream, `202` for a notification, `400`, `404` (since WS-MC3; below) |
+| `DELETE /mcp` with the MCP token and a legacy `Mcp-Session-Id` | `200`, the session ended; `404` for one the endpoint does not hold |
+| `POST /mcp` without the MCP token (the page's token among the wrong ones) | `401` with `WWW-Authenticate: Bearer` |
+| `POST /mcp` with an `Origin` other than the server's | `403`, before the token |
+| `GET /mcp` with the MCP token | `405` with `Allow: POST, DELETE` |
 | `GET /favicon.ico` | `204`, no icon yet (keeps the browser console quiet) |
 | any other path | `404` |
-| any other method | `405` with `Allow: GET` |
+| any other method | `405` with `Allow: GET` (`/mcp` without `--mcp` among them) |
 | a malformed head, a body above 1 MiB, a head above 16 KiB | `400` |
 
 Every ordinary response carries the tool-page security headers and closes the connection:
@@ -2052,8 +2069,9 @@ What follows from this:
 
 ### MCP workspaces: sessions with the role `mcp` (ADR-035 C.4; slice WS-MC1a)
 
-The image's MCP endpoint (`corpus/Mcp-Server`, no carrier yet: WS-MC1b gives it standard input and
-output, WS-MC3 `/mcp`) opens each of an agent's workspaces as a durable session of the two
+The image's MCP endpoint (`corpus/Mcp-Server`; carried over standard input and output by
+`manytalk mcp`, slice WS-MC1b, and over HTTP at `/mcp` by `manytalk serve --mcp`, slice WS-MC3)
+opens each of an agent's workspaces as a durable session of the two
 processes above, over an in-image channel instead of a WebSocket. Its front process is named
 `session <n> mcp <name>` — the Processes view shows the row as `session <n> [mcp] <name>`, and an
 evaluation of it as that session's —, its evaluator `session <n> evaluations`, as a tab's; its
@@ -2071,6 +2089,33 @@ sources writer wrote for it, passes the change journal's one seam (`ChangeJourna
 no-op until WS-RJ1; ADR-035 J.9). A workspace's evaluator writes a test run's progress — the tests
 done, the tests selected, the running test's name — into its control cell, from which the endpoint
 reports `run_tests`' progress.
+
+### The MCP endpoint at `/mcp` (ADR-035 C.5, D.3; slice WS-MC3)
+
+Under `manytalk serve --mcp` the listener routes `/mcp` beside the page and `/ws`: the handler
+checks `Host`, then `Origin` (an MCP client sends none; another site's is `403`), then the MCP
+token as `Authorization: Bearer` (`401` with `WWW-Authenticate: Bearer`), and hands a `POST` or a
+`DELETE` to `McpHttpExchange`, which runs the exchange in the connection task, as every request is
+one (`Connection: close`). It reads the body — one JSON-RPC request or notification, 1 MiB at most
+—, checks a modern request's `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` against it (`400`
+with `HeaderMismatch`, -32020) or a legacy one's `Mcp-Session-Id` (`400` without, `404` for one not
+held), and puts it on the endpoint's inbox (`McpHttpItem`, a value: the text, an exchange id of 16
+hex digits of entropy, the session, the reference of a reply queue of the task's own), a queue of
+many producers — the connection tasks and the listener, whose `stop` puts the end of serving — and
+one consumer, the endpoint's carrier `McpHttp`, which runs in the process `serve` re-armed after
+its setup doit (`McpHttp serveOn:…`). `McpHttp` hands the message to the endpoint and puts what it
+sends for the exchange on the reply queue: `#event` (a notification of the request: its progress),
+`#response` (the end), `#session` (a legacy session's id, before its `initialize`'s response, for
+the `Mcp-Session-Id` header), `#accepted`, `#unknownSession`, `#deleted` or `#ended` (a call its
+client cancelled). The task waits for those while it polls its socket every 20 ms
+(`NetSocket >> hasClosedWithin:`): the response is a JSON object, unless a notification came first
+and the client's `Accept` takes `text/event-stream` — then an event stream of `event: message`
+and one `data:` line each, the response last, `X-Accel-Buffering: no`. A modern client's closing
+of the stream is its request's cancellation (`#cancel`; the endpoint's `cancelExchange:`); a
+legacy client's leaving is none (`#gone`). The carrier never waits on a task: a reply queue that
+is full, or whose task is gone, drops what comes. Each workspace an agent opens is a session row
+with the role `mcp` ("MCP workspaces", above), so a tab sees the agents' evaluations and cancels
+one with **Cancel…**; **Stop server…** closes every workspace with the server.
 
 ## Developing the page: `--assets-dir`
 

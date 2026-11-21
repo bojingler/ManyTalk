@@ -38,7 +38,7 @@ manytalk --help | -h | --version | -V
   makes an unknown option); `--level0=broad` is one word. Counts, seeds, `--salt` and `--id-key` are
   decimal or `0x` hexadecimal; `--gc-threads` and `--port` decimal; `--timeout` a decimal number of
   seconds, fractions allowed; sizes a positive integer with `K`, `M` or `G` (powers of 1 024; `64M`,
-  `2G`; upper case only); `--web-port` decimal.
+  `2G`; upper case only); `--web-port` decimal; `--mcp-tools` `all` or `read`.
 
 | Command | What it does | Arguments | Reference |
 |---|---|---|---|
@@ -49,8 +49,8 @@ manytalk --help | -h | --version | -V
 | `verify` | Recompiles the corpus and compares it with the image's header; with `--fixpoint` the bootstrap fixpoint | `<corpus-dir> [<root>…] <image>`, `--project <dir>` | [ADR-021 B.4, B.5](adr/ADR-021-m7-first-outcome.md), ADR-035 B.3 |
 | `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result | `--eval <expression>`, `[--image] <image>` | [ADR-011 A](adr/ADR-011-m2-runtime-interfaces.md) |
 | `test` | Runs the image's SUnit tests, one process per test and seed | `--filter`, `--seeds`, `--coverage -o` | ADR-011 A.1, ADR-022 J row 8 |
-| `serve` | Serves the browser tools on 127.0.0.1 and prints their URL | `--port`, `--open`, `--sources-dir` | [ADR-008](adr/ADR-008-web-protocol-and-security.md), ADR-021 D.6, G.4 |
-| `mcp` | Serves the image's MCP endpoint over standard input and standard output, for Claude Code or another MCP client; with a project, its image built afresh and its sources root the endpoint's write grant ([below](#mcp)) | `--project <dir>` or `--image <image>`, `--web-port`, `--trace-file`, `--list-tools` | [ADR-035 C.3](adr/ADR-035-claude-code-mcp.md), D127 |
+| `serve` | Serves the browser tools on 127.0.0.1 and prints their URL; with `--mcp` also the image's MCP endpoint at `/mcp` over Streamable HTTP, with a token of its own ([below](#the-mcp-endpoint-at-mcp)) | `--port`, `--open`, `--sources-dir`, `--token-file`, `--mcp` | [ADR-008](adr/ADR-008-web-protocol-and-security.md), ADR-021 D.6, G.4, [ADR-035 C.5, D.3](adr/ADR-035-claude-code-mcp.md) |
+| `mcp` | Serves the image's MCP endpoint over standard input and standard output, for Claude Code or another MCP client; with a project, its image built afresh and its sources root the endpoint's write grant ([below](#mcp)); `mcp header` prints the `Authorization` header of a `serve --mcp` for a client's headers helper | `--project <dir>` or `--image <image>`, `--web-port`, `--trace-file`, `--mcp-tools`, `--list-tools`; `header --token-file <file>` or `header --port <n>` | [ADR-035 C.3, D.3](adr/ADR-035-claude-code-mcp.md), D127 |
 | `convert` | Converts Tonel sources between classic Smalltalk and ManyTalk's defaults | `<dir> [--in-place \| --out <dir>]` | [ADR-012 §7](adr/ADR-012-immutable-temporaries-by-default.md), ADR-014 §6 |
 | `lint` | Reports capture-plan findings and the checks of the sources | `<corpus-dir> [--fix]`, `--project <dir>` | [ADR-013](adr/ADR-013-one-plan-per-operation-under.md), ADR-021 C.2, F.6 |
 | `pack` | Known to the parser, not implemented (parcels, M10): `manytalk pack: not implemented yet; see docs/roadmap.md`, exit 2 (`help pack` says the same, exit 0) | — | [roadmap](roadmap.md) |
@@ -592,9 +592,13 @@ executor and the seeds, not the Level 0 flag, so name the file after the run.
 `manytalk serve [--image <image>] [options] [runtime options]` loads the image as `run` does,
 starts the image's web server (`WebTools`, [ADR-008](adr/ADR-008-web-protocol-and-security.md)) on
 127.0.0.1 with a fresh session token, prints one line
-`serving http://127.0.0.1:<port>/?token=<token>` — the token is shown nowhere else — and serves
-the browser tools until it is stopped. The server never binds another address; Transcript output
-is shown in the browser, not on the terminal.
+`serving http://127.0.0.1:<port>/?token=<token>` — the token is shown nowhere else, but in the
+file `--token-file` names — and serves the browser tools until it is stopped. The server never
+binds another address, and since slice WS-MC3 it answers only a request whose `Host` header names
+it, `127.0.0.1:<port>` or `localhost:<port>` (else 403;
+[ADR-035 D.3](adr/ADR-035-claude-code-mcp.md)), and refuses a WebSocket upgrade from another
+`Origin`. Transcript output is shown in the browser,
+not on the terminal.
 
 | Option | What it does |
 |---|---|
@@ -604,6 +608,10 @@ is shown in the browser, not on the terminal.
 | `--sources-dir <dir>` | Lets the browser's edits rewrite the Tonel files of the directory, a working copy of `corpus/` ([ADR-021 D.6](adr/ADR-021-m7-first-outcome.md); [web-tools.md](web-tools.md)) |
 | `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and serves it, the browser's write-back granted the project's sources root and confined to the application's packages ([below](#serving-a-project)); not with `--image` or `--sources-dir` |
 | `--open` | After the serving line, launches the default browser on the URL: `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows (ADR-021 G.4, slice WS-E8.1; ADR-024 B.3). Off by default: the URL carries the session token ([SECURITY.md](../SECURITY.md)), so opening it is opt-in |
+| `--token-file <file>` | Also writes the URL with the page's token to the file, for a script (ADR-035 D.3; slice WS-MC3): created afresh, readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the serving line and removed at a clean stop. It replaces only an empty file or one manytalk wrote; a link, a directory or another file at the path is refused, exit 1 |
+| `--mcp` | Also serves the image's MCP endpoint at `/mcp` ([below](#the-mcp-endpoint-at-mcp)) |
+| `--mcp-token-file <file>` | With `--mcp`: the file the MCP token is written to, alone — by default `~/.manytalk/tokens/<port>.mcp.token`, in the user's home and outside every project —, under `--token-file`'s rules; standard error names the file, never the token. Without `--mcp` a usage error |
+| `--mcp-tools all\|read` | With `--mcp`: every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md)) — browsing, the transcript, `image_info` and the diagnostics alone —, a boundary here: no request on `/mcp` evaluates, changes code or cancels, and the MCP token opens nothing else. Without `--mcp` a usage error |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 Both directories must exist and be directories (else exit 1). Under `--sources-dir` the image may
@@ -638,6 +646,39 @@ class into a kernel package, moving one into it, changing a kernel class's heade
 version of it, removing a kernel class or a kernel package; a class named like a global the image
 binds (`Transcript`). Without `--project` nothing changes.
 
+#### The MCP endpoint at `/mcp`
+
+Under `--mcp` ([ADR-035 C.5, D.3](adr/ADR-035-claude-code-mcp.md); slice WS-MC3) the server also
+serves the image's MCP endpoint (`corpus/Mcp-Server`) at `http://127.0.0.1:<port>/mcp` over
+Streamable HTTP, beside the page and `/ws` on the same image: Claude Code, or any MCP client,
+attaches to the running image, which a browser tab may share — under `--project` the endpoint's
+code tools write the project's sources root, as the browser does. Standard error names the MCP
+token's file once, `manytalk serve: the MCP endpoint serves http://127.0.0.1:<port>/mcp; its token
+is in <file>`.
+
+- **The MCP token**, a token of its own, made afresh at every start as the page's is, is presented
+  only as `Authorization: Bearer <token>` on `/mcp`: a missing or wrong one — the page's among them
+  — is 401 with `WWW-Authenticate: Bearer`, and the MCP token on the page or `/ws` is 403. It goes
+  to its file alone, never to standard output, standard error or a log; a client reads it from
+  there through `manytalk mcp header`, which Claude Code's `headersHelper` runs on every
+  connection, so that a restarted server, whose tokens are new, is reached without an edit.
+- **Each `POST`** carries one JSON-RPC request or notification. The modern revision 2026-07-28 is
+  served statelessly: `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call` and
+  `resources/read`, `Mcp-Name` (its `=?base64?…?=` form decoded) must match the body, else 400
+  with `HeaderMismatch` (-32020); an unknown method is 404, an unsupported revision 400. The
+  legacy revisions 2025-11-25 and 2025-06-18 are served in a session: `initialize`'s response names
+  its `Mcp-Session-Id`, which every later request names (else 400; a session the endpoint does not
+  hold, 404), and `DELETE` with it ends the session. A notification is answered 202, `GET` 405.
+- **The reply** is a JSON object, or — when the request carried a `progressToken` and a
+  notification of it comes before the response — an event stream (`text/event-stream`,
+  `X-Accel-Buffering: no`) of its `notifications/progress` and then the response.
+- **Limits** ([ADR-035 E.4, E.6](adr/ADR-035-claude-code-mcp.md)): a body of at most 1 MiB; an
+  evaluation's `timeoutSeconds` and a test run's cap at most 240 s, below Claude Code's idle window
+  on HTTP. **Cancelling**: under the modern revision a client's closing of the response stream
+  cancels its request; under the legacy one a disconnect does not, `notifications/cancelled` does.
+- **Stopping** the server — a `stop` line, the end of a watched standard input, the page's Stop
+  server button — closes every workspace with it and removes both token files.
+
 ### `mcp`
 
 `manytalk mcp [--project <dir> [--kernel <dir>] | --image <image>] [--web-port <n> --token-file
@@ -658,6 +699,7 @@ or printed unless `--web-port` asks (D.2).
 | `--web-port <n>` | Also serves the browser tools on 127.0.0.1 at the port (0 picks a free one) on the same image, sharing its sources writer, so that the developer watches the agent's work; a tab's **Cancel…** of a workspace's evaluation reaches the endpoint. Needs `--token-file` |
 | `--token-file <file>` | With `--web-port`: the file the browser tools' URL, with the page's token, is written to — created afresh, readable by its user alone (mode 0600 on POSIX), removed at a clean stop; standard error names the file, never the token ([SECURITY.md](../SECURITY.md)). It replaces only an empty file or one it wrote; a link, a directory or another file at the path is a usage error |
 | `--trace-file <file>` | Copies every line read and every message written, each after the milliseconds since the start and `<` or `>`, to the file, created afresh and readable by its user alone: what the client sent and was answered, sources and print strings among them. It replaces only an empty file or a trace; anything else at the path is a usage error |
+| `--mcp-tools all\|read` | Every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md); slice WS-MC3): browsing, the transcript, `image_info` and the diagnostics alone. Over stdio a profile, not a boundary: the process that starts the image owns it |
 | `--list-tools` | Prints the tool table of a fresh image — the `tools/list` definitions, one JSON object a line, in the table's order — and exits 0, serving nothing (ADR-035 H.5); with `--project` it builds the project's image under the project's lock, as a start does; not with `--web-port` or `--trace-file` |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
@@ -680,6 +722,14 @@ requests ([SECURITY.md](../SECURITY.md)). **Standard error never holds the image
 written to it passes a writer thread through a queue of at most 1 MiB, and what does not fit — a
 client that does not read standard error — is dropped and counted in a last line; a standard error
 whose reader went away ends nothing, and the clean stop runs.
+
+**`manytalk mcp header --token-file <file>`** (or **`--port <n>`**, the default file of the server
+on that port, `~/.manytalk/tokens/<n>.mcp.token`; [ADR-035 D.3](adr/ADR-035-claude-code-mcp.md);
+slice WS-MC3) prints `{"Authorization": "Bearer <token>"}` from the MCP token's file of a
+`manytalk serve --mcp`, exit 0: the header a client presents on `/mcp`, for Claude Code's
+`headersHelper` — the token is in no configuration file, and `--port` keeps a project's committed
+`.mcp.json` free of the user's home path. A file that cannot be read or holds no token is a message
+on standard error naming the file, exit 1. It takes no runtime option.
 
 ### `convert`
 

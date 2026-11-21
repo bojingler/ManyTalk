@@ -37,6 +37,12 @@ McpHttp class >> serveOn: aPort assetsDir: anAssetsDirOrNil sourcesDir: aSources
 	^ { carrier. reference. server url }
 ]
 
+{ #category : #'instance creation' }
+McpHttp class >> inbox: aQueue profile: aProfile [
+	"A carrier over aQueue with no listener and no sources writer, for the tests (McpHttpTest)."
+	^ self basicNew setInbox: aQueue sourcesWriter: nil listener: nil url: nil profile: aProfile host: #()
+]
+
 { #category : #initialization }
 McpHttp >> setInbox: aQueue sourcesWriter: aWriterOrNil listener: aListener url: aUrl profile: aProfile host: somePairs [
 	inbox := aQueue.
@@ -65,15 +71,21 @@ McpHttp >> serve [
 	"Run the endpoint over my inbox until the end of serving, then stop it — every workspace closed, its evaluation cancelled — and end every exchange still waiting. Should I fail, the listener is stopped too, so that no request waits on an endpoint that is gone. The entry of manytalk serve --mcp's endpoint process."
 	| var ended |
 	ended := false.
-	endpoint := McpEndpoint on: self.
-	endpoint host: host; sourcesWriter: sourcesWriter; listener: listener; profile: profile; timeoutMaximum: McpEndpoint httpTimeoutMaximum.
-	[ endpoint start.
+	[ self startEndpoint.
 	  [ self serveRound ] whileTrue.
 	  ended := true ] ensure: [
 		endpoint stop.
 		self endExchanges.
 		ended ifFalse: [ [ listener send: #stop ] on: Error do: [ :error | error return: nil ] ] ].
 	^ nil
+]
+
+{ #category : #serving }
+McpHttp >> startEndpoint [
+	"Make and start the endpoint over me: the host's words, the sources writer, the listener, the profile and HTTP's bound of a call (E.4: 240 s). Answers it."
+	endpoint := McpEndpoint on: self.
+	endpoint host: host; sourcesWriter: sourcesWriter; listener: listener; profile: profile; timeoutMaximum: McpEndpoint httpTimeoutMaximum.
+	^ endpoint start
 ]
 
 { #category : #serving }

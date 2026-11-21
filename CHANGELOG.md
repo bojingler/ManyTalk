@@ -49,6 +49,32 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   isolated test's failure as data without the report of an unhandled exception. In an image served
   by `serve` or `mcp`, `runSchedule:during:` skips: a schedule script would steer every process of
   the image. Two primitives: `scheduleInstalled` and `faultClear`.
+- Streamable HTTP for the MCP endpoint, `manytalk serve --mcp` (ADR-035 C.5, D.3, D.5, E.4; the
+  administrator's decisions D119 and D122; slice WS-MC3): `POST /mcp` beside the browser tools on
+  the same image, so that Claude Code attaches to a running image a browser tab may share. Both
+  eras are served — 2026-07-28 statelessly, its `MCP-Protocol-Version`, `Mcp-Method` and
+  `Mcp-Name` checked against the body (`400` with `HeaderMismatch`), and the legacy revisions in a
+  session named by `Mcp-Session-Id` (`DELETE` ends it) —; a request with a `progressToken` is
+  answered as an event stream of its progress and then the response, and a modern client's closing
+  of the stream cancels the request. The endpoint has **a token of its own**, the MCP token,
+  presented only as `Authorization: Bearer` on `/mcp` and written alone to `--mcp-token-file` (by
+  default `~/.manytalk/tokens/<port>.mcp.token`, mode 0600, removed at a clean stop); each token is
+  refused on the other's routes (`401` with `WWW-Authenticate: Bearer` on `/mcp`, `403` on the page
+  and `/ws`). `manytalk mcp header (--token-file <file> | --port <n>)` prints the header for
+  Claude Code's `headersHelper`; `--mcp-tools read` serves the read-only profile, over HTTP a
+  boundary, and `manytalk mcp --mcp-tools read` the same profile over stdio; `serve --token-file`
+  writes the page's URL with its token to a private file. An evaluation's limit and a test run's
+  cap are at most 240 s over HTTP. Both tokens are now made by the command, apart from the image's
+  body, so that a supervisor can hold them (J.9).
+
+### Changed
+
+- **The `Host` and `Origin` rules** (ADR-035 D.3; slice WS-MC3): every request to `manytalk
+  serve` — the page, the assets, `/ws` and `/mcp` — must name the server in its `Host` header,
+  `127.0.0.1:<port>` or `localhost:<port>`, else `403`, and a `/ws` upgrade or a request to
+  `/mcp` carrying another `Origin` than the server's is `403`, both before any token is read: a
+  page that DNS rebinding points at the loopback fails first. Browsers on the printed URL send
+  both as required; a script that sends `Host: 127.0.0.1` without the port is refused.
 
 ### Fixed
 
