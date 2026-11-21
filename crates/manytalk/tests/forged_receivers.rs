@@ -381,3 +381,85 @@ fn the_legitimate_paths_still_work() {
          allocation paths are unchanged",
     );
 }
+
+#[test]
+fn a_copied_closure_writes_no_compiled_method() {
+    // The sweep (WS-K34): `blockValue` took a closure by its class, and a closure is its
+    // creator's own object, so a `shallowCopy` of a real one could name any object as its outer
+    // context — here an Array whose PROCESS slot is the running process and whose OUTER slot is a
+    // `CompiledMethod` —, and the block's store into an outer temporary wrote that method's first
+    // literal slot.
+    check(
+        "| var pad var t var target outer inner copy fake before r | \
+         Base64Test methodDictionary keysAndValuesDo: [ :s :cm | \
+             (target isNil and: [ cm literals size > 1 ]) ifTrue: [ target := cm ] ]. \
+         before := target literals copy. \
+         pad := 0. outer := [ [ :x | pad. t := x ] ]. \
+         inner := outer value. \
+         copy := inner shallowCopy. \
+         fake := Array new: 10. \
+         fake at: 1 put: Processor activeProcess. \
+         fake at: 7 put: target. \
+         r := [ copy basicAt: 2 put: fake. copy value: 42. #ran ] on: Error do: [ :e | #refused ]. \
+         { r. target literals = before. (inner value: 7) = 7 }",
+        "#(#refused true true)",
+        "a closure whose outer context is not a context the runtime made is not activated, and \
+         the real closure still is",
+    );
+}
+
+#[test]
+fn a_forged_closure_runs_no_unverified_code() {
+    // The sweep (WS-K34; §28.3): a `BlockClosure basicNew: 3` over a `CompiledBlock basicNew:`
+    // ran its bytecodes — nothing verified them — until the interpreter met a stack underflow and
+    // ended the run with a fatal error.
+    check(
+        "| fb cb r | fb := BlockClosure basicNew: 3. cb := CompiledBlock basicNew: 12. \
+         cb basicAt: 1 put: 0. cb basicAt: 2 put: 0. cb basicAt: 3 put: 4. \
+         cb basicAt: 7 put: #[1 2 3 4 5 6 7 8 9 200 201 202]. \
+         fb basicAt: 1 put: cb. \
+         r := [ fb value. #ran ] on: Error do: [ :e | #refused ]. \
+         { r. [ 3 + 4 ] value }",
+        "#(#refused 7)",
+        "a closure over a block the runtime did not make is not activated",
+    );
+}
+
+#[test]
+fn capability_look_alikes_act_on_nothing() {
+    // The sweep (WS-K34): the handles of leases, tasks and cancellation took their identity from
+    // their class, their length and a holder or principal slot their maker fills, so a
+    // `basicNew:` look-alike naming the caller and any record index was returned, cancelled or
+    // had its target cancelled (here an index no record has: before the slice each answered as
+    // the real handle's no-op does). The runtime allocates every handle runtime-protected.
+    check(
+        "| me lease task cap r1 r2 r3 | \
+         me := (RuntimeDiagnostics ownerOf: (Array new: 1)) at: 2. \
+         lease := BorrowLease basicNew: 5. lease basicAt: 1 put: 12345. lease basicAt: 2 put: me. \
+         r1 := [ lease return. #returned ] on: Error do: [ :e | #refused ]. \
+         task := Task basicNew: 6. task basicAt: 1 put: 12345. task basicAt: 2 put: me. \
+         r2 := [ task cancel. #cancelled ] on: Error do: [ :e | #refused ]. \
+         cap := CancellationCapability basicNew: 3. cap basicAt: 1 put: 12345. \
+         r3 := [ cap cancel. #cancelled ] on: Error do: [ :e | #refused ]. \
+         { r1. r2. r3 }",
+        "#(#refused #refused #refused)",
+        "leaseReturn, taskCancel and cancellationCancel refuse a handle the runtime did not make",
+    );
+}
+
+#[test]
+fn a_forged_superclass_defines_nothing() {
+    // The sweep (WS-K34): `classDefine` took its superclass by `is_class_object`, so a forged
+    // class — given, or bound under a name by `Smalltalk at:put:` — became a recorded class's
+    // SUPERCLASS, and the new class's lookup would walk the forged method dictionary.
+    check(
+        &format!(
+            "| f r | {FORGED_CLASS} f instVarAt: 1 put: Object. f instVarAt: 10 put: 1. \
+             r := [ Behavior primDefine: {{ #name -> #K34Evil. #superclass -> f }}. #defined ] \
+                 on: Error do: [ :e | #refused ]. \
+             {{ r }}"
+        ),
+        "#(#refused)",
+        "classDefine refuses a superclass the class table does not record",
+    );
+}
