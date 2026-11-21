@@ -4,7 +4,8 @@ Status: Proposed (2026-11-13; reviewed and revised the same day, the findings an
 at the end; its questions decided by the administrator the same day, D102 and D103; amended to
 match, "The administrator's decisions (D102, 2026-11-13)" at the end, D103 with them; its
 outcome stated on 2026-11-21 by slice WS-Z4, "Outcome (WS-Z4, 2026-11-21)" at the end, the
-integrator's recommendation awaiting the administrator's decision whether zoning is built). Written
+integrator's recommendation awaiting the administrator's decision whether zoning is built, which
+waits for a frozen code region's readings, D133). Written
 by the administrator's decisions D99, D100 and D101, taken on a review of
 two papers (VisualWorks' memory management and arXiv 2512.23768). Documents only; no code changed.
 Date: 2026-11-13. Spec: §3.2, §4.10, §27.6.8, §28.4, §28.5, §29, §29.1, §34.4. ADR-001, -005, -011,
@@ -2424,8 +2425,11 @@ sample came near its reservation (the largest footprint, rung 10's base at 1 GiB
 
 ## Outcome (WS-Z4, 2026-11-21)
 
-**Status: the outcome stated; the integrator's recommendation below is a draft, awaiting the
-administrator's decision whether zoning is built** (F; D100: no pass mark). Written by slice WS-Z4,
+**Status: the outcome stated; the integrator's recommendation below is a draft. The administrator's
+decision whether zoning is built waits (D133, 2026-11-21) for a third stage's readings: a frozen
+code region, the image's immutable code objects in a region no collection copies or traces, its
+re-forming priced, prototyped and read by D.5's form (slices WS-Z5 and WS-Z5r)** (F; D100: no pass
+mark). Written by slice WS-Z4,
 documents only, from WS-Z3r's readings (its notes above; `crates/mt-conformance/benches/RESULTS.md`,
 "Zoning: the release machine's readings (WS-Z3r)") and the records behind them; no reading was
 taken. Every quantity is in MiB copied (D102). The base is main 5369a32e (D.4's "main at 0.4.0",
@@ -2621,7 +2625,7 @@ executor; 0.28 to 1.37 times at 15 workers). The `serve` soak collects in the yo
 every zoned setting, its pauses summing to 5 to 83 ms against 391, the longest 0.11 to 1.52 ms
 against 2.28.
 
-### The integrator's recommendation (a draft of WS-Z4, awaiting the administrator's decision)
+### The integrator's recommendation (a draft of WS-Z4; the decision deferred by D133)
 
 D.5's table gives neither stage "Build" (each harms some counted sample) and, by D.1's method,
 neither "Leave it out" (no D92 number fails where its base passed, and (iv) holds). For both stages

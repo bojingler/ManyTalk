@@ -56,7 +56,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   executors, rung 3 and the `serve` soak beside, §34.4's baseline at two layouts, ADR-032 G.3's
   guard rows and G.2's shapes —; in ADR-033 the notes of slices WS-Z3a, WS-Z3b and WS-Z3r and the
   outcome by D.5's table, both stages in its row "None: the trade stated per sample", with the
-  integrator's recommendation awaiting the administrator's decision whether zoning is built.
+  integrator's recommendation; the administrator's decision whether zoning is built waits for a
+  frozen code region's prototype and readings (D133).
 
 ### Fixed
 
