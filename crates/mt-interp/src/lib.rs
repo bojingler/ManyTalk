@@ -300,6 +300,11 @@ pub enum VmError {
     /// lexical cell (§6.8.1, §6.8.11; ADR-018 A9.1): refused before its body begins, and the send
     /// signals `OwnershipError` in the evaluating process.
     ForeignEnvironment,
+    /// The activation of a closure over a block or an outer context the runtime did not make
+    /// (slice WS-K34; §28.2, §28.3): a `BlockClosure basicNew:`, or a closure's copy given other
+    /// slots, refused before anything is read through them; the block primitives fail into their
+    /// method bodies.
+    ForgedClosure,
 }
 
 impl From<AllocError> for VmError {
@@ -341,6 +346,9 @@ impl std::fmt::Display for VmError {
             VmError::ForeignEnvironment => f.write_str(
                 "a block created by another process whose environment holds a mutable cell",
             ),
+            VmError::ForgedClosure => {
+                f.write_str("a closure over a block or a context the runtime did not make")
+            }
         }
     }
 }

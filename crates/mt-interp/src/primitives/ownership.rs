@@ -2446,6 +2446,12 @@ fn lease_handle_slots(
     handle: Oop,
 ) -> Option<(usize, usize, usize, bool)> {
     use mt_core::layout::{allocation_lease as al, borrow_lease as bl};
+    // Slice WS-K34: the runtime's own handle (runtime-protected, as every constructor allocates
+    // it), never a `basicNew` look-alike whose HOLDER names the caller and whose LEASE names
+    // another's lease, which `leaseReturn` returned.
+    if !handle.is_reference() || heap.tag(handle) != Tag::RUNTIME {
+        return None;
+    }
     if interp.is_instance_of_well_known(heap, handle, well_known_classes::BORROW_LEASE)
         && heap.len(handle) >= bl::SLOT_COUNT
     {
@@ -2885,8 +2891,11 @@ pub fn shared_storage_footprint(
 ) -> Out {
     use mt_core::layout::{shared_reference as sr, shared_storage_control as sc};
     let control = call.receiver(process);
+    // Slice WS-K34: the runtime's own control (runtime-protected), never a look-alike whose
+    // STORAGE names any object the lending would then mark and write as shared cells.
     if !interp.is_instance_of_well_known(heap, control, well_known_classes::SHARED_STORAGE_CONTROL)
         || heap.len(control) < sc::SLOT_COUNT
+        || heap.tag(control) != Tag::RUNTIME
     {
         return Ok(PrimResult::Fail);
     }
@@ -3330,6 +3339,9 @@ pub fn shared_region_create(
 }
 
 /// The shared region a `SharedRegion` object names, `None` for anything else (ADR-019 A.2).
+/// Slice WS-K34 (M4): the capability the runtime made — `shared_region_create` allocates it
+/// runtime-protected —, never a `SharedRegion basicNew:` naming a region's id, which
+/// `allocationDomainSelect` would otherwise take for the region's capability (§4.14.5, J.1–J.2).
 fn shared_region_of(
     interp: &Interpreter,
     heap: &Heap,
@@ -3338,6 +3350,7 @@ fn shared_region_of(
     use mt_core::layout::shared_region as sr;
     if !interp.is_instance_of_well_known(heap, shared, well_known_classes::SHARED_REGION)
         || heap.len(shared) < sr::SLOT_COUNT
+        || heap.tag(shared) != Tag::RUNTIME
     {
         return Ok(None);
     }

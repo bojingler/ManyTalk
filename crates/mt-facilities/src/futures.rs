@@ -52,8 +52,12 @@ use crate::support::{
 /// The runtime-internal checkpoint a future's observer arrives at before it parks (ADR-011 B.2).
 const AWAIT_PARKED: Option<&str> = Some("awaitOutcomeParked");
 
+/// Whether `oop` is a `Future` the runtime made (runtime-protected since slice WS-K34: a
+/// `Future basicNew` named any child to wait on).
 fn is_future(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
-    is_well_known(interp, heap, oop, w::FUTURE) && heap.len(oop) >= fo::SLOT_COUNT
+    is_well_known(interp, heap, oop, w::FUTURE)
+        && heap.len(oop) >= fo::SLOT_COUNT
+        && heap.tag(oop) == Tag::RUNTIME
 }
 
 /// Parks the observer on a pending `future` (B.2) — or on a pending `ScopedResult`, whose first

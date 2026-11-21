@@ -143,9 +143,12 @@ fn ret(v: Oop) -> Out {
 // Handles
 // ---------------------------------------------------------------------------------------------
 
+/// Whether `oop` is a `TaskScope` the runtime made (runtime-protected since slice WS-K34: a
+/// `TaskScope basicNew` naming another process's scope id and pid forked into or joined it).
 fn is_task_scope(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     interp.is_instance_of_well_known(heap, oop, w::TASK_SCOPE)
         && heap.len(oop) >= task_scope::SLOT_COUNT
+        && heap.tag(oop) == Tag::RUNTIME
 }
 
 /// The pid a handle's owner slot names (`task_scope::OWNER`, `scoped_result::OWNER`).

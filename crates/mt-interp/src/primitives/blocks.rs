@@ -23,8 +23,33 @@ fn ret(v: Oop) -> Out {
     Ok(PrimResult::Return(v))
 }
 
+/// Whether `oop` is a `BlockClosure`. Since slice WS-K34 its activation
+/// ([`Interpreter::activate_block`]) refuses one over a block or an outer context the runtime did
+/// not make ([`VmError::ForgedClosure`], which the block primitives answer as a failure): a
+/// `BlockClosure basicNew:` naming a `CompiledBlock basicNew:` ran bytecodes nothing verified
+/// (§28.3), and a closure's copy given a forged outer context had the block's outer stores write
+/// whatever that context's slots named. `safeCallableCreate` takes such a closure no more than any
+/// capture does (`capture::resolve`).
 fn is_block(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     interp.is_instance_of_well_known(heap, oop, well_known_classes::BLOCK_CLOSURE)
+}
+
+/// Signals an `Error` naming the refusal of a closure over a block or an outer context the runtime
+/// did not make ([`VmError::ForgedClosure`]; slice WS-K34), before anything is read through them:
+/// the method body's arity message would name a mismatch there was none of.
+fn refuse_forged_closure(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    interp.signal_from_primitive(
+        heap,
+        process,
+        call,
+        "Error",
+        "a closure over a block or a context the runtime did not make is not evaluated (§28.3)",
+    )
 }
 
 /// `BlockClosure >> value` ... `value:value:value:value:` (arity from the sending method).
@@ -46,6 +71,7 @@ pub fn block_value(
             Ok(PrimResult::Pushed)
         }
         Err(VmError::WrongArity { .. }) => Ok(PrimResult::Fail),
+        Err(VmError::ForgedClosure) => refuse_forged_closure(interp, heap, process, call),
         Err(e) => Err(e),
     }
 }
@@ -72,6 +98,11 @@ pub fn block_value_with_arguments(
         Ok(arguments) => arguments,
         Err(f) => return Ok(fault(interp, heap, process, call, f)),
     };
+    // Slice WS-K34: a forged closure is refused before the arguments replace the Array.
+    let closure = call.receiver(process);
+    if !interp.is_runtime_closure(heap, closure) {
+        return refuse_forged_closure(interp, heap, process, call);
+    }
     process.stack.truncate(call.base);
     process.stack.extend(arguments);
     interp.activate_block(heap, process, closure, n)?;
@@ -104,7 +135,12 @@ pub fn block_compiled_block(
     if !is_block(interp, heap, closure) {
         return Ok(PrimResult::Fail);
     }
-    ret(rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?)
+    // Slice WS-K34: the block of a closure the runtime made, as every block row takes it.
+    let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
+    if !interp.is_runtime_block(heap, cb) {
+        return Ok(PrimResult::Fail);
+    }
+    ret(cb)
 }
 
 fn compiled_block_slot(
@@ -115,7 +151,11 @@ fn compiled_block_slot(
     slot: usize,
 ) -> Out {
     let cb = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, cb, well_known_classes::COMPILED_BLOCK) {
+    // Slice WS-K34: a block the runtime made, not a `CompiledBlock basicNew:` (whose slots name
+    // whatever its maker stored), nor any object a method naming the primitive is sent to.
+    if !interp.is_instance_of_well_known(heap, cb, well_known_classes::COMPILED_BLOCK)
+        || !interp.is_runtime_code(heap, cb)
+    {
         return Ok(PrimResult::Fail);
     }
     ret(rt_slot(heap, cb, slot)?)
@@ -159,7 +199,10 @@ fn method_slot(
     slot: usize,
 ) -> Out {
     let m = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, m, well_known_classes::COMPILED_METHOD) {
+    // Slice WS-K34: a method the runtime made ([`Interpreter::is_runtime_code`]).
+    if !interp.is_instance_of_well_known(heap, m, well_known_classes::COMPILED_METHOD)
+        || !interp.is_runtime_code(heap, m)
+    {
         return Ok(PrimResult::Fail);
     }
     ret(rt_slot(heap, m, slot)?)
@@ -225,7 +268,10 @@ pub fn method_primitive_name(
     call: &PrimCall,
 ) -> Out {
     let m = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, m, well_known_classes::COMPILED_METHOD) {
+    // Slice WS-K34: a method the runtime made, whose declaration the name is read from.
+    if !interp.is_instance_of_well_known(heap, m, well_known_classes::COMPILED_METHOD)
+        || !interp.is_runtime_code(heap, m)
+    {
         return Ok(PrimResult::Fail);
     }
     let declaration = rt_slot(heap, m, method::PRIMITIVE)?;
@@ -247,7 +293,10 @@ pub fn method_pragmas(
     call: &PrimCall,
 ) -> Out {
     let m = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, m, well_known_classes::COMPILED_METHOD) {
+    // Slice WS-K34: a method the runtime made, whose pragma objects the pairs are read from.
+    if !interp.is_instance_of_well_known(heap, m, well_known_classes::COMPILED_METHOD)
+        || !interp.is_runtime_code(heap, m)
+    {
         return Ok(PrimResult::Fail);
     }
     let Some(association) = interp.global_class(heap, global_names::ASSOCIATION) else {
@@ -292,8 +341,12 @@ pub fn method_pragmas(
     ret(result)
 }
 
+/// Whether `oop` is a `SafeCallable` the runtime made: since slice WS-K34 runtime-protected too,
+/// as `safeCallableCreate` and structured execution allocate it — a `SafeCallable basicNew:`
+/// would name any code to run and any template to read (§6.9.3, §28.3).
 fn is_safe_callable(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     interp.is_instance_of_well_known(heap, oop, well_known_classes::SAFE_CALLABLE)
+        && heap.tag(oop) == Tag::RUNTIME
 }
 
 /// `SafeCallable >> value` ... `value:value:value:` (§6.9.4–6.9.5).

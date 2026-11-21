@@ -61,12 +61,10 @@ fn is_runtime_behavior(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
         && heap.len(oop) >= class_object::SLOT_COUNT
 }
 
-/// Whether `oop` is a compiled method or block the runtime protects (`Tag::RUNTIME`).
+/// Whether `oop` is a compiled method or block the runtime protects (`Tag::RUNTIME`;
+/// [`Interpreter::is_runtime_code`], which the rows' own functions ask too since slice WS-K34).
 fn is_runtime_code(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
-    oop.is_reference()
-        && heap.tag(oop) == Tag::RUNTIME
-        && (interp.is_instance_of_well_known(heap, oop, well_known_classes::COMPILED_METHOD)
-            || interp.is_instance_of_well_known(heap, oop, well_known_classes::COMPILED_BLOCK))
+    interp.is_runtime_code(heap, oop)
 }
 
 /// A column that runs the row's `fun` once the receiver passes `test`, a guard otherwise.

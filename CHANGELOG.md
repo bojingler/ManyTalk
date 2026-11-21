@@ -176,7 +176,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   without arriving there again — its cancellation accepted, the scope settled; and a scope's join
   held there that a wake other than the release reaches stays held until the release, as a held
   settlement does since WS-K28.
-- Three trusted primitives no longer write through a forged receiver (§28.1, §28.3, §4.13.3;
+- Three trusted primitives no longer write through a forged receiver (§28.2, §28.3, §4.13.3;
   slice WS-K33, found by the frozen code region's store audit, ADR-033 stage C, D133):
   `behaviorInstallMethod` and `behaviorRemoveSelector` refuse a receiver the class table does not
   record — an instance of a metaclass made by `basicNew` and filled through the barrier passed
@@ -195,6 +195,30 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   proportion to what arrived, never to what a peer declared: on the release machine 128 KB is read
   in 0.08 s, 512 KiB in 0.28 s and 1 MiB in 0.55 s (release build, indicative). In every release
   since 0.1.0.
+- The remaining trusted primitives that took a class, compiled code, a closure, a region or a
+  capability by its class or shape take it by positive identity (§28.2, §28.3, §4.14.5; slice
+  WS-K34, WS-K33's review and its sweep): a behavior only when the class table records it, compiled
+  code, a closure's outer context and every runtime capability only when runtime-protected. Before
+  it, a class forged by `basicNew` made what its `CLASS_VARIABLES` named read-only (`classSeal`),
+  was bound and linked into `Object`'s subclasses (`classBind`), rewrote the real `Object class`'s
+  package and declarations record (`classUpdate`), became a defined class's superclass
+  (`classDefine`), instantiated `Boolean` (`basicNew`) and made `methodDictionary` and
+  `classVariableNames` answer a `RegionControl`'s protected slots; a `SharedRegion basicNew:`
+  naming a region's id allocated into it; a `CompiledMethod basicNew:` was installed unverified and
+  a `BlockClosure basicNew:` over a `CompiledBlock basicNew:` ran unverified bytecodes; a
+  `shallowCopy` of a closure given a forged outer context wrote a method's literal; and look-alike
+  lease, task, cancellation, transfer-receiver, scope, shared-reference and actor handles returned,
+  cancelled or claimed what their slots named. A method may name any primitive, so the behavior
+  rows now refuse any receiver but a recorded class (`behaviorSuperclass` compiled into `Object`
+  answered a real `RegionControl`'s region id). The review added three: a forged closure's
+  `numArgs` and a `Context basicNew:`'s context rows answered what their slots named, and a
+  `FailureDescription basicNew` reconstructed a `Boolean` (`failureReconstruct` now takes the
+  encoder's descriptions and recorded `Exception` classes alone). Each path has a test that failed
+  before the fix (`crates/manytalk/tests/forged_receivers.rs`). Known limit: a closure is taken
+  when its block and outer context are each the runtime's, not the pair it was made over, so a
+  closure's copy given another context of its own process writes that context's argument slots
+  (§6.8.1, §6.8.4); binding a block to its outer code changes a layout (ADR-005), a follow-up.
+  WS-K33's fix commit cited §28.1; §28.2, the protected runtime objects, is the section.
 
 ## [0.5.0] - 2026-11-21
 

@@ -228,12 +228,53 @@ impl Interpreter {
         Ok(closure)
     }
 
-    /// The arity of a `BlockClosure`, or `None` for anything else.
+    /// Whether the `BlockClosure` `closure` closes over code and a context the runtime made (slice
+    /// WS-K34; §28.2, §28.3): its `COMPILED_BLOCK` a runtime-protected `CompiledBlock`
+    /// ([`Interpreter::is_runtime_code`]) and its `OUTER_CONTEXT` `nil` or a runtime-protected
+    /// `Context`, as [`Interpreter::create_block`] fills them. A closure is the creating process's
+    /// own object and `BlockClosure basicNew:` makes one with any slots: over a `CompiledBlock
+    /// basicNew:` its activation ran bytecodes nothing verified, and over a forged outer context
+    /// the block's outer accesses would read the object named there. The block primitives and
+    /// [`Interpreter::invoke_block`] activate such a closure only.
+    pub fn is_runtime_closure(&self, heap: &Heap, closure: Oop) -> bool {
+        let Ok(cb) = rt_slot(heap, closure, block_closure::COMPILED_BLOCK) else {
+            return false;
+        };
+        let Ok(outer) = rt_slot(heap, closure, block_closure::OUTER_CONTEXT) else {
+            return false;
+        };
+        self.is_runtime_block(heap, cb)
+            && (outer.is_null() || outer == self.nil || self.is_runtime_context(heap, outer))
+    }
+
+    /// Whether `oop` is a `CompiledBlock` the runtime made: its class `CompiledBlock` and its tag
+    /// `Tag::RUNTIME`, header reads alone (slice WS-K34): what a closure's block must be.
+    pub fn is_runtime_block(&self, heap: &Heap, oop: Oop) -> bool {
+        oop.is_reference()
+            && heap.tag(oop) == Tag::RUNTIME
+            && self.is_instance_of_well_known(heap, oop, well_known_classes::COMPILED_BLOCK)
+    }
+
+    /// Whether `oop` is a `Context` the runtime made (runtime-protected, as
+    /// [`Interpreter::materialise`] allocates every one; slice WS-K34): what a closure's outer
+    /// context must be.
+    pub fn is_runtime_context(&self, heap: &Heap, oop: Oop) -> bool {
+        oop.is_reference()
+            && heap.tag(oop) == Tag::RUNTIME
+            && self.is_instance_of_well_known(heap, oop, well_known_classes::CONTEXT)
+    }
+
+    /// The arity of a `BlockClosure`, or `None` for anything else — since slice WS-K34 also for a
+    /// closure over a block the runtime did not make ([`Interpreter::is_runtime_block`]), whose
+    /// `NUM_ARGS` would be whatever slot 0 of the object its maker named holds.
     pub fn block_arity(&self, heap: &Heap, block: Oop) -> Option<usize> {
         if !self.is_instance_of_well_known(heap, block, well_known_classes::BLOCK_CLOSURE) {
             return None;
         }
         let cb = rt_slot(heap, block, block_closure::COMPILED_BLOCK).ok()?;
+        if !self.is_runtime_block(heap, cb) {
+            return None;
+        }
         usize::try_from(rt_int(heap, cb, block::NUM_ARGS).ok()?).ok()
     }
 
@@ -242,7 +283,11 @@ impl Interpreter {
     /// created is activated only when its environment holds no mutable lexical cell
     /// ([`VmError::ForeignEnvironment`] otherwise; §6.8.1, §6.8.11; ADR-018 A9.1): a captured
     /// cell is managed storage of its creator's activation, which a closure's representation
-    /// grants no authority over, while immutable bindings read as values.
+    /// grants no authority over, while immutable bindings read as values. Since slice WS-K34 a
+    /// closure over a block or an outer context the runtime did not make is refused the same way,
+    /// before anything is read through them ([`VmError::ForgedClosure`]; what
+    /// [`Interpreter::is_runtime_closure`] asks, checked here on the slots the activation loads
+    /// anyway, so that an activation reads nothing more).
     pub fn activate_block(
         &mut self,
         heap: &Heap,
@@ -251,6 +296,9 @@ impl Interpreter {
         nargs: usize,
     ) -> Result<(), VmError> {
         let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
+        if !self.is_runtime_block(heap, cb) {
+            return Err(VmError::ForgedClosure);
+        }
         let num_args = rt_int(heap, cb, block::NUM_ARGS)?;
         if num_args != nargs as i64 {
             return Err(VmError::WrongArity {
@@ -296,7 +344,14 @@ impl Interpreter {
         cb: Oop,
     ) -> Result<bool, VmError> {
         let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
-        if outer.is_null() || outer == self.nil || process.object.is_null() {
+        if outer.is_null() || outer == self.nil {
+            return Ok(false);
+        }
+        // Slice WS-K34: an outer context the runtime made, before anything is read through it.
+        if !self.is_runtime_context(heap, outer) {
+            return Err(VmError::ForgedClosure);
+        }
+        if process.object.is_null() {
             return Ok(false);
         }
         if rt_slot(heap, outer, context::PROCESS)? == process.object {
@@ -359,7 +414,13 @@ impl Interpreter {
         if self.is_instance_of_well_known(heap, block, well_known_classes::BLOCK_CLOSURE) {
             match self.activate_block(heap, process, block, args.len()) {
                 Ok(()) => return Step::Continue,
-                Err(VmError::WrongArity { .. } | VmError::ForeignEnvironment) => {}
+                // Slice WS-K34: a forged closure is sent `value`, whose primitive refuses it the
+                // same way.
+                Err(
+                    VmError::WrongArity { .. }
+                    | VmError::ForeignEnvironment
+                    | VmError::ForgedClosure,
+                ) => {}
                 Err(e) => return Step::Error(e),
             }
         }

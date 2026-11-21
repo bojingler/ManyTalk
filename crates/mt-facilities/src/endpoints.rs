@@ -62,8 +62,13 @@ use crate::support::{
     signal_named, signal_well_known, small,
 };
 
+/// Whether `oop` is a `TransferReceiver` the runtime made: since slice WS-K34 runtime-protected
+/// too, as `receiverCreate` allocates it — a `TransferReceiver basicNew` naming another
+/// process's pid and endpoint claimed, abandoned or bound that endpoint (§4.21, F-34.3).
 fn is_receiver(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
-    is_well_known(interp, heap, oop, w::TRANSFER_RECEIVER) && heap.len(oop) >= tr::SLOT_COUNT
+    is_well_known(interp, heap, oop, w::TRANSFER_RECEIVER)
+        && heap.len(oop) >= tr::SLOT_COUNT
+        && heap.tag(oop) == Tag::RUNTIME
 }
 
 fn is_recipient(heap: &Heap, receiver: Oop, process: &Process) -> bool {

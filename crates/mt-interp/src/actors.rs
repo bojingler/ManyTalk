@@ -248,8 +248,10 @@ impl Interpreter {
     /// `None` for it and the caller treats the actor as terminated (§15.8; ADR-017 amendment
     /// "M4 slice 0").
     pub fn actor_of_reference(&self, heap: &Heap, oop: Oop) -> Option<ActorId> {
+        // Slice WS-K34: the runtime's own reference (runtime-protected), never a look-alike.
         if !self.is_instance_of_well_known(heap, oop, well_known_classes::ACTOR_REFERENCE)
             || heap.len(oop) < actor_reference::SLOT_COUNT
+            || heap.tag(oop) != Tag::RUNTIME
         {
             return None;
         }
