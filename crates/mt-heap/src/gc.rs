@@ -532,7 +532,7 @@ pub(crate) fn settle_symbols(
         // test build's seeded defect drops it, G.8).
         #[cfg(all(feature = "frozen", not(windows)))]
         let frozen = w.is_reference() && crate::space::in_region_range(from.base, w.raw());
-        #[cfg(feature = "frozen-verify")]
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
         if frozen && crate::frozen::region::defect() == Some(crate::frozen::region::Defect::Symbols)
         {
             dropped += 1;
@@ -2403,7 +2403,7 @@ impl SharedHeap {
         if self.method_for(cause, threads) == Method::Compact {
             // ADR-033 stage C (measuring build `frozen-census`): no forwarding header follows the
             // selection through a slide.
-            #[cfg(feature = "frozen-census")]
+            #[cfg(all(feature = "frozen-census", not(windows)))]
             crate::frozen::census::compacted();
             // B.4: a requested compaction gives the idle semispace's pages back before the side
             // tables are touched; since slice WS-E10.2 (the review's n2) every compaction under
@@ -2508,7 +2508,7 @@ impl SharedHeap {
         self.barrier_verify_check(from);
         // ADR-033 stage C (test build `frozen-verify`, G.6, G.8): the region's garbage counted
         // before a requested collection when the report asks; the seeded store into the region.
-        #[cfg(feature = "frozen-verify")]
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
         {
             // `MANYTALK_FROZEN_MARK=every`: at every collection (a workload without requests).
             let every = std::env::var_os("MANYTALK_FROZEN_MARK").is_some_and(|v| v == "every");
@@ -2541,7 +2541,7 @@ impl SharedHeap {
         crate::gc_census::zones::copied(from);
         // ADR-033 stage C (measuring build `frozen-census`; slice WS-Z5): the selected objects
         // followed by their forwarding headers, read before from-space is reset.
-        #[cfg(feature = "frozen-census")]
+        #[cfg(all(feature = "frozen-census", not(windows)))]
         crate::frozen::census::copied(from, &format!("{cause:?}"));
         // ADR-033 A.8, D.2 (measuring builds; slice WS-Z1): U, the words of labelled objects the
         // copy placed, its label chunks holding them back to back, and those chunks' ranges.
@@ -2560,9 +2560,9 @@ impl SharedHeap {
         let collected = {
             let mut collected = collected;
             // The test build's seeded defect: the region's entries dropped (G.8).
-            #[cfg(feature = "frozen-verify")]
+            #[cfg(all(feature = "frozen-verify", not(windows)))]
             let keep = crate::frozen::region::defect() != Some(crate::frozen::region::Defect::Ids);
-            #[cfg(not(feature = "frozen-verify"))]
+            #[cfg(not(all(feature = "frozen-verify", not(windows))))]
             let keep = true;
             for (o, id) in old_ids.iter() {
                 if keep && self.in_region(o) {

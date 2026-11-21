@@ -261,7 +261,7 @@ const LOCATE_SPAN: u64 = 2 * SPACE_STRIDE;
 #[cfg(all(feature = "frozen", not(windows)))]
 const LOCATE_SPAN: u64 = 3 * SPACE_STRIDE;
 /// The write guard's fault (ADR-033 stage C, G.8), out of line.
-#[cfg(feature = "frozen-verify")]
+#[cfg(all(feature = "frozen-verify", not(windows)))]
 #[cold]
 #[inline(never)]
 fn region_store_fault(oop: Oop) -> ! {
@@ -1316,7 +1316,7 @@ impl SharedHeap {
     /// The region verifier's write guard (ADR-033 stage C, G.8; test build `frozen-verify`): a
     /// physical store into the frozen region is a fault — nothing but the collector's update of
     /// the outward slots, which does not pass here, ever writes it.
-    #[cfg(feature = "frozen-verify")]
+    #[cfg(all(feature = "frozen-verify", not(windows)))]
     #[inline]
     fn guard_region(&self, oop: Oop) {
         if self.in_region(oop) {
@@ -1505,7 +1505,7 @@ impl SharedHeap {
     /// the quiescence handshake there).
     pub fn set_tag(&self, oop: Oop, tag: Tag) {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(feature = "frozen-verify")]
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
         self.guard_region(oop);
         let (space, i) = self.locate(oop);
         space.store(
@@ -1546,7 +1546,7 @@ impl SharedHeap {
     /// slice WS-W2.2): the collector writes it, so it is never a value's.
     pub fn complete_value(&self, oop: Oop, semantic_hash: u32) -> Result<(), CompletionError> {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(feature = "frozen-verify")]
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
         self.guard_region(oop);
         let (space, i, shape) = self.object(oop);
         let h0 = shape.header;
@@ -1679,7 +1679,7 @@ impl SharedHeap {
     #[inline]
     pub fn set_slot(&self, oop: Oop, index: usize, value: Oop) {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(feature = "frozen-verify")]
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
         self.guard_region(oop);
         debug_assert!(
             !value.is_deferred(),
@@ -1712,7 +1712,7 @@ impl SharedHeap {
     #[inline]
     pub fn set_slot_seqcst(&self, oop: Oop, index: usize, value: Oop) {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(feature = "frozen-verify")]
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
         self.guard_region(oop);
         debug_assert!(!value.is_deferred());
         let (space, b) = self.oop_body(oop, index);
@@ -1733,7 +1733,7 @@ impl SharedHeap {
     ) -> Result<Oop, Oop> {
         debug_assert!(!new.is_deferred());
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(feature = "frozen-verify")]
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
         self.guard_region(oop);
         let (space, b) = self.oop_body(oop, index);
         let exchanged = space.words[b + index]
@@ -1798,7 +1798,7 @@ impl SharedHeap {
     #[inline]
     pub fn set_word(&self, oop: Oop, index: usize, value: u64) {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(feature = "frozen-verify")]
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
         self.guard_region(oop);
         let (space, b) = self.body(oop, &[Format::Words], index);
         // ADR-031 I.2 (measuring build `gc-census`).
@@ -1823,7 +1823,7 @@ impl SharedHeap {
     /// completion vouched for — debug builds check it; a completed value's bytes never change.
     pub fn set_byte(&self, oop: Oop, index: usize, value: u8) {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(feature = "frozen-verify")]
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
         self.guard_region(oop);
         debug_assert!(
             !self.header0(oop).ascii(),
@@ -1948,7 +1948,7 @@ impl SharedHeap {
     /// Panics on a length mismatch or a wrong format.
     pub fn set_bytes(&self, oop: Oop, data: &[u8]) {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(feature = "frozen-verify")]
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
         self.guard_region(oop);
         let (space, i, shape) = self.object(oop);
         assert_eq!(shape.format, Format::Bytes, "{oop:?} is not a byte object");

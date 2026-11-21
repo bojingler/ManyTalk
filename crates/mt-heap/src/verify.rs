@@ -420,7 +420,7 @@ impl SharedHeap {
             panic!("heap-verify (ADR-034 E.4) after {what}: {fault}");
         }
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier with it.
-        #[cfg(feature = "frozen-verify")]
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
         self.verify_region(what);
     }
 }
@@ -432,7 +432,7 @@ impl SharedHeap {
 /// requested collection, under `MANYTALK_FROZEN_REPORT`, a mark of the whole heap from the roots
 /// with the region traced as any object, the outward list no root, which counts the region's
 /// garbage (G.6's second reading).
-#[cfg(feature = "frozen-verify")]
+#[cfg(all(feature = "frozen-verify", not(windows)))]
 impl SharedHeap {
     /// The region's Symbols the symbol table holds.
     pub(crate) fn region_table_symbols(&self) -> u64 {

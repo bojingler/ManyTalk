@@ -666,7 +666,7 @@ impl Heap {
                 let outward = slots.outward(region);
                 // ADR-033 stage C (test build `frozen-verify`, G.8): the seeded defect of an
                 // outward slot left out of the list.
-                #[cfg(feature = "frozen-verify")]
+                #[cfg(all(feature = "frozen-verify", not(windows)))]
                 let outward = if crate::frozen::region::defect()
                     == Some(crate::frozen::region::Defect::Outward)
                 {
@@ -676,7 +676,7 @@ impl Heap {
                 };
                 let _ = state.outward.set(outward);
                 let _ = state.starts.set(starts.into_boxed_slice());
-                #[cfg(feature = "frozen-verify")]
+                #[cfg(all(feature = "frozen-verify", not(windows)))]
                 {
                     let _ = state
                         .snapshot
@@ -704,7 +704,7 @@ impl Heap {
         shared.loaded_range(0, top);
         // ADR-033 stage C (measuring build `frozen-census`; slice WS-Z5): the rule's selection over
         // the relocated image, followed through the session's collections.
-        #[cfg(feature = "frozen-census")]
+        #[cfg(all(feature = "frozen-census", not(windows)))]
         crate::frozen::census::loaded(
             shared.active_space(),
             shared.spaces[0].base,
