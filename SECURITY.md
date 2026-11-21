@@ -327,6 +327,15 @@ SSH) and treat the tunnel as granting shell-equivalent access.
   in a directory you do not trust, or name the image with `--image`. Whoever can replace
   `kernel.mtimage` or `corpus/` next to `manytalk` runs code in your image — the same trust as
   replacing the binary itself —, so keep the unpacked archive where only you can write.
+- **Code an image runs keeps out of the runtime's own structures, not out of your machine.** An
+  evaluation, a test or an application runs with all its process's authority, and any method may
+  name any primitive. What the runtime guarantees is its internals' integrity (§28.2, §28.3):
+  classes, method dictionaries, compiled code, contexts, region controls and the handles of
+  leases, tasks, transfers, scopes, shared storage and actors are taken by the primitives that
+  use them only when the runtime made them, so an object forged by `basicNew:` to look like one
+  neither reads nor writes what it names, and no method is installed or block run whose bytecodes
+  the verifier did not accept (slices WS-K33, WS-K34). It is not a sandbox: the host primitives an
+  image may use are the boundary, as above.
 - **The release archive** `manytalk-<version>-macos-arm64.tar.gz` (`scripts/package.sh`) is
   unsigned and not notarised (the administrator's decision D37, question 15); its SHA-256 is
   published beside it (`<archive>.sha256`). Check the digest before you remove the quarantine

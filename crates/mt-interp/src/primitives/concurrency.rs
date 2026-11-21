@@ -1002,8 +1002,11 @@ pub fn fault_inject(
 
 // --- independent creation (C.4 `childCreate`) ---
 
+/// Whether `oop` is a `Task` the runtime made (runtime-protected since slice WS-K34: a
+/// `Task basicNew` naming the caller as principal cancelled any child, `taskCancel`).
 fn is_task(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     interp.is_instance_of_well_known(heap, oop, well_known_classes::TASK)
+        && heap.tag(oop) == Tag::RUNTIME
 }
 
 /// `BlockClosure >> privateSpawnUnder: aCapturePlan transferTo: receiverOrNil on: poolOrNil
@@ -1017,7 +1020,10 @@ pub fn child_create(
 ) -> Out {
     let nil = interp.nil;
     let closure = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, closure, well_known_classes::BLOCK_CLOSURE) {
+    // Slice WS-K34: a closure over the runtime's code and context (`is_runtime_closure`).
+    if !interp.is_instance_of_well_known(heap, closure, well_known_classes::BLOCK_CLOSURE)
+        || !interp.is_runtime_closure(heap, closure)
+    {
         return Ok(PrimResult::Fail);
     }
     if process.txn.is_some() {
@@ -1039,8 +1045,11 @@ pub fn child_create(
     let endpoint = if transfer == nil {
         None
     } else {
+        // Slice WS-K34: the runtime's own receiver (runtime-protected), never a look-alike naming
+        // the caller's pid as its recipient and another's endpoint.
         if !interp.is_instance_of_well_known(heap, transfer, well_known_classes::TRANSFER_RECEIVER)
             || heap.len(transfer) < transfer_receiver::SLOT_COUNT
+            || heap.tag(transfer) != Tag::RUNTIME
         {
             return Ok(PrimResult::Fail);
         }

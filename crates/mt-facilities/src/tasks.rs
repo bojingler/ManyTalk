@@ -46,8 +46,13 @@ use crate::support::{
     signal_well_known, small, sym,
 };
 
+/// Whether `oop` is a `Task` the runtime made (runtime-protected since slice WS-K34: a
+/// `Task basicNew` naming the caller's pid as its principal reprioritised or cancelled any
+/// child).
 fn is_task(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
-    is_well_known(interp, heap, oop, w::TASK) && heap.len(oop) >= task_object::SLOT_COUNT
+    is_well_known(interp, heap, oop, w::TASK)
+        && heap.len(oop) >= task_object::SLOT_COUNT
+        && heap.tag(oop) == Tag::RUNTIME
 }
 
 fn task_principal_ok(heap: &Heap, task: Oop, process: &Process) -> bool {
@@ -55,8 +60,12 @@ fn task_principal_ok(heap: &Heap, task: Oop, process: &Process) -> bool {
         .is_ok_and(|p| p == mt_core::Pid(process.pid).as_small())
 }
 
+/// Whether `oop` is a `CancellationCapability` the runtime made (runtime-protected since slice
+/// WS-K34: a `basicNew` look-alike cancelled any child by its index, §8.11.5).
 fn is_capability(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
-    is_well_known(interp, heap, oop, w::CANCELLATION_CAPABILITY) && heap.len(oop) >= cc::SLOT_COUNT
+    is_well_known(interp, heap, oop, w::CANCELLATION_CAPABILITY)
+        && heap.len(oop) >= cc::SLOT_COUNT
+        && heap.tag(oop) == Tag::RUNTIME
 }
 
 /// The child record the capability targets, if the index is still live.

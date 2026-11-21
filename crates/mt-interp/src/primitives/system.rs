@@ -694,7 +694,8 @@ pub fn compiler_evaluate(
 /// is answered, and `Behavior >> addSelector:withMethod:` installs it (§28.3). A syntax, scope
 /// or policy error signals `CompilationError` with the compiler's own message, as `evaluate:`
 /// does. Fails into the method body — which signals the generic `CompilationError` — for a
-/// source that is not a String, a scope that is neither a class nor a metaclass object, a
+/// source that is not a String, a scope that is neither a class nor a metaclass object the class
+/// table records (slice WS-K34), a
 /// category that is neither a Symbol nor `nil`, and a host without a compiler. Reflective
 /// modification, forbidden in a transaction (§28.3): the effect gate signals
 /// `TransactionEffectError` before the primitive runs, and the primitive fails if reached.
@@ -712,9 +713,12 @@ pub fn compiler_compile(
     {
         return Ok(PrimResult::Fail);
     }
+    // Slice WS-K34: a recorded class or metaclass, never one forged by `basicNew`, whose slots
+    // the host would read as the scope's instance variables and class-variable bindings and lower
+    // into a runtime-protected method the install primitive then trusts.
     let is_behavior = interp.is_class_object(heap, scope)
         || interp.is_instance_of_well_known(heap, scope, well_known_classes::METACLASS);
-    if !is_behavior {
+    if !is_behavior || !interp.is_recorded_behavior(heap, scope) {
         return Ok(PrimResult::Fail);
     }
     let category = if category == interp.nil {
@@ -1066,7 +1070,9 @@ fn authorize_definition_reads(
     let mut seen = std::collections::HashSet::new();
     let mut queue = std::collections::VecDeque::from([(argument, 0usize)]);
     while let Some((oop, step)) = queue.pop_front() {
-        if !oop.is_reference() || !seen.insert(oop) || interp.is_class_object(heap, oop) {
+        // Slice WS-K34: a recorded class alone is skipped; a forged one is authorized as the
+        // process's storage it is.
+        if !oop.is_reference() || !seen.insert(oop) || interp.is_recorded_behavior(heap, oop) {
             continue;
         }
         if seen.len() > super::GRAPH_READ_NODES {
@@ -1405,13 +1411,18 @@ fn export_projection_of(
 /// The class object a `#superclass` entry names: a class object, or the Symbol of a bound
 /// class.
 fn superclass_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Result<Oop, String> {
-    if interp.is_class_object(heap, oop) {
+    // Slice WS-K34: a class the class table records — a forged one, given or bound under a name
+    // by `Smalltalk at:put:`, would become the new class's SUPERCLASS, and the new class's
+    // lookup would walk its method dictionary.
+    let is_class =
+        |oop: Oop| interp.is_class_object(heap, oop) && interp.is_recorded_behavior(heap, oop);
+    if is_class(oop) {
         return Ok(oop);
     }
     if is_symbol(interp, heap, oop) {
         let name = String::from_utf8_lossy(heap.bytes(oop)).into_owned();
         return match interp.global(heap, &name) {
-            Some(class) if interp.is_class_object(heap, class) => Ok(class),
+            Some(class) if is_class(class) => Ok(class),
             _ => Err(format!("superclass: #{name} is not the name of a class")),
         };
     }
@@ -1880,8 +1891,9 @@ fn is_published(interp: &Interpreter, heap: &Heap, class: Oop) -> Result<bool, V
 /// so no published binding is ever unsealed (C.8) — re-using `bindingsSeal`'s mechanism
 /// ([`seal_class_side`]): under the world stop every class-variable binding not declared `var`
 /// becomes read-only (tag 1), then the declarations record. Answers the receiver; idempotent.
-/// Fails into the body for anything but an unpublished class (a bound name, a linked subclass:
-/// the boot process keeps `bindingsSeal` for the corpus) and inside a transaction.
+/// Fails into the body for anything but an unpublished class the class table records (a bound
+/// name, a linked subclass: the boot process keeps `bindingsSeal` for the corpus; a class forged
+/// by `basicNew`, slice WS-K34) and inside a transaction.
 pub fn class_seal(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1889,7 +1901,13 @@ pub fn class_seal(
     call: &PrimCall,
 ) -> Out {
     let class = call.receiver(process);
-    if process.txn.is_some() || !interp.is_class_object(heap, class) {
+    // Slice WS-K34 (M1): a class the class table records, never one forged by `basicNew`, whose
+    // CLASS_VARIABLES would name the objects the seal makes read-only and whose metaclass — a real
+    // one — would receive the record.
+    if process.txn.is_some()
+        || !interp.is_class_object(heap, class)
+        || !interp.is_recorded_behavior(heap, class)
+    {
         return Ok(PrimResult::Fail);
     }
     let Some(declarations) = class_side_declarations(interp, heap, class)? else {
@@ -1926,8 +1944,8 @@ pub fn class_seal(
 /// `SUBCLASSES` Arrays, the binding and larger globals arrays are allocated first, outside the
 /// stop, and the preparation is redone when another publication made it stale. Answers the
 /// class; the caller announces `#globalBound` or `#classDefined` (WS-C8.2's `PackageManager`).
-/// Fails into the body for a receiver that is not a class, a class whose class side is not
-/// sealed (ADR-014 §1: every published class side is sealed — `classSeal` first), one already
+/// Fails into the body for a receiver that is not a class the class table records (slice WS-K34),
+/// a class whose class side is not sealed (ADR-014 §1: every published class side is sealed — `classSeal` first), one already
 /// linked, or a name bound to something that is not a class; inside a transaction the effect
 /// gate refuses before effect.
 pub fn class_bind(
@@ -1937,7 +1955,14 @@ pub fn class_bind(
     call: &PrimCall,
 ) -> Out {
     let class = call.receiver(process);
-    if process.txn.is_some() || !interp.is_class_object(heap, class) {
+    // Slice WS-K34 (M2): a class the class table records, never one forged by `basicNew`, which
+    // would be bound under the name its NAME slot holds and linked into the SUBCLASSES of the
+    // superclass its SUPERCLASS slot names (and its metaclass, a real one, into that one's
+    // metaclass's).
+    if process.txn.is_some()
+        || !interp.is_class_object(heap, class)
+        || !interp.is_recorded_behavior(heap, class)
+    {
         return Ok(PrimResult::Fail);
     }
     let name = rt_slot(heap, class, class_object::NAME)?;
@@ -2194,7 +2219,8 @@ fn class_side_name_visible(
 /// (tag 1) unless `var`, and the declarations record gains their `{ name. form }` pairs with its
 /// sealed state kept. Every refusal is `InvalidDeclaration` (a boundary problem
 /// `BoundaryViolation`) before effect. Answers the receiver; fails into the body for a receiver
-/// that is not a class, and when another update of the class's variables won the race.
+/// that is not a class the class table records (slice WS-K34), and when another update of the
+/// class's variables won the race.
 pub fn class_update(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2203,8 +2229,12 @@ pub fn class_update(
 ) -> Out {
     let class = call.receiver(process);
     let update = call.arg(process, 0);
+    // Slice WS-K34 (m3): a class the class table records, never an instance of a metaclass forged
+    // by `basicNew`, whose metaclass — a real one — would have its package, declarations record
+    // and method dictionary rewritten under the stop.
     if process.txn.is_some()
         || !interp.is_class_object(heap, class)
+        || !interp.is_recorded_behavior(heap, class)
         || !is_array(interp, heap, update)
     {
         return Ok(PrimResult::Fail);
@@ -2618,7 +2648,9 @@ pub fn global_binding(
         let bindings = rt_slot(heap, globals, globals_table::BINDINGS)?;
         return Ok(PrimResult::Return(rt_slot(heap, bindings, i)?));
     }
-    if !interp.is_class_object(heap, receiver) {
+    // Slice WS-K34: a recorded class, never a forged one whose CLASS_VARIABLES and SUPERCLASS
+    // chain would name the objects whose first slot the walk reads as a binding's key.
+    if !interp.is_class_object(heap, receiver) || !interp.is_recorded_behavior(heap, receiver) {
         return Ok(PrimResult::Fail);
     }
     let mut at = receiver;

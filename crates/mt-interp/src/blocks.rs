@@ -228,6 +228,30 @@ impl Interpreter {
         Ok(closure)
     }
 
+    /// Whether the `BlockClosure` `closure` closes over code and a context the runtime made (slice
+    /// WS-K34; §28.2, §28.3): its `COMPILED_BLOCK` a runtime-protected `CompiledBlock`
+    /// ([`Interpreter::is_runtime_code`]) and its `OUTER_CONTEXT` `nil` or a runtime-protected
+    /// `Context`, as [`Interpreter::create_block`] fills them. A closure is the creating process's
+    /// own object and `BlockClosure basicNew:` makes one with any slots: over a `CompiledBlock
+    /// basicNew:` its activation ran bytecodes nothing verified, and over a forged outer context
+    /// the block's outer accesses would read the object named there. The block primitives and
+    /// [`Interpreter::invoke_block`] activate such a closure only.
+    pub fn is_runtime_closure(&self, heap: &Heap, closure: Oop) -> bool {
+        let Ok(cb) = rt_slot(heap, closure, block_closure::COMPILED_BLOCK) else {
+            return false;
+        };
+        let Ok(outer) = rt_slot(heap, closure, block_closure::OUTER_CONTEXT) else {
+            return false;
+        };
+        self.is_instance_of_well_known(heap, cb, well_known_classes::COMPILED_BLOCK)
+            && self.is_runtime_code(heap, cb)
+            && (outer.is_null()
+                || outer == self.nil
+                || (outer.is_reference()
+                    && heap.tag(outer) == Tag::RUNTIME
+                    && self.is_instance_of_well_known(heap, outer, well_known_classes::CONTEXT)))
+    }
+
     /// The arity of a `BlockClosure`, or `None` for anything else.
     pub fn block_arity(&self, heap: &Heap, block: Oop) -> Option<usize> {
         if !self.is_instance_of_well_known(heap, block, well_known_classes::BLOCK_CLOSURE) {
@@ -356,7 +380,11 @@ impl Interpreter {
     ) -> Step {
         process.stack.push(block);
         process.stack.extend_from_slice(args);
-        if self.is_instance_of_well_known(heap, block, well_known_classes::BLOCK_CLOSURE) {
+        // Slice WS-K34: a closure over the runtime's code and context alone; any other is sent
+        // `value`, whose primitive refuses it the same way.
+        if self.is_instance_of_well_known(heap, block, well_known_classes::BLOCK_CLOSURE)
+            && self.is_runtime_closure(heap, block)
+        {
             match self.activate_block(heap, process, block, args.len()) {
                 Ok(()) => return Step::Continue,
                 Err(VmError::WrongArity { .. } | VmError::ForeignEnvironment) => {}

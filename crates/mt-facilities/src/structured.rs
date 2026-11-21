@@ -20,8 +20,8 @@
 //! the effect gate before their functions run, so their trusted accesses never run inside an
 //! attempt.
 
-use mt_core::Pid;
 use mt_core::layout::{scoped_result as sr, well_known_classes as w};
+use mt_core::{Pid, Tag};
 use mt_heap::Heap;
 use mt_interp::{Interpreter, PrimCall, PrimResult, VmError, primitives, structured};
 use mt_process::{FaultCompletion, Process};
@@ -88,7 +88,11 @@ fn owner_check(
     call: &PrimCall,
 ) -> Result<Option<PrimResult>, VmError> {
     let handle = call.receiver(process);
-    if !is_well_known(interp, heap, handle, w::SCOPED_RESULT) || heap.len(handle) < sr::SLOT_COUNT {
+    // Slice WS-K34: the runtime's own handle (runtime-protected), never a look-alike.
+    if !is_well_known(interp, heap, handle, w::SCOPED_RESULT)
+        || heap.len(handle) < sr::SLOT_COUNT
+        || heap.tag(handle) != Tag::RUNTIME
+    {
         return fail().map(Some);
     }
     let owner = rt_slot(heap, handle, sr::OWNER)?

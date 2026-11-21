@@ -472,15 +472,45 @@ impl Interpreter {
     /// through the barrier, which has the layout and passes [`Interpreter::is_class_object`] — has
     /// no record of its own, so a primitive that writes through a behavior's runtime structures
     /// (its method dictionary's arrays) refuses it rather than write whatever those slots name.
+    ///
+    /// Since slice WS-K34 every primitive that takes a behavior as its receiver or an argument
+    /// asks it — the class-definition primitives (`classSeal`, `classBind`, `classUpdate`), the
+    /// behavior reflection (`methodDictionary`, `classVariableNames`, `superclass`, …), `basicNew`
+    /// and the compilers' scopes —, because a method may name any primitive, so a primitive's
+    /// receiver is never known by the class its method is installed in (§28.2).
     pub fn is_recorded_behavior(&self, heap: &Heap, oop: Oop) -> bool {
+        self.recorded_behavior_index(heap, oop).is_some()
+    }
+
+    /// The class index of `oop` when it is a recorded class or metaclass
+    /// ([`Interpreter::is_recorded_behavior`]), `None` otherwise: `basicNew`'s one lookup of the
+    /// class table (slice WS-K34).
+    pub fn recorded_behavior_index(&self, heap: &Heap, oop: Oop) -> Option<ClassIndex> {
+        if !oop.is_reference()
+            || heap.format(oop) != mt_core::Format::Pointers
+            || heap.len(oop) < class_object::SLOT_COUNT
+        {
+            return None;
+        }
+        let index = self.class_index_of_class(heap, oop).ok()?;
+        heap.classes()
+            .get(index)
+            .is_some_and(|record| record.class_object == oop)
+            .then_some(index)
+    }
+
+    /// Whether `oop` is a `CompiledMethod` or `CompiledBlock` the runtime made (slice WS-K34;
+    /// §28.2, §28.3): runtime-protected (`Tag::RUNTIME`), as the boot's and the compilers'
+    /// lowering (`mt_boot::CodeLowerer`) allocates every method and block after the verifier
+    /// (`mt_bytecode::verify_method`) accepted it. A `CompiledMethod basicNew:` filled through the
+    /// barrier has the class but the process's tag: the install primitive refuses it as a method
+    /// (unverified code), and the compiled-code reflection as a receiver, which it would read by
+    /// trusted access. The speculative column checks the same (`primitives::speculative`).
+    pub fn is_runtime_code(&self, heap: &Heap, oop: Oop) -> bool {
         oop.is_reference()
-            && heap.format(oop) == mt_core::Format::Pointers
-            && heap.len(oop) >= class_object::SLOT_COUNT
-            && self
-                .class_index_of_class(heap, oop)
-                .ok()
-                .and_then(|index| heap.classes().get(index))
-                .is_some_and(|record| record.class_object == oop)
+            && heap.tag(oop) == Tag::RUNTIME
+            && (self.is_instance_of_well_known(heap, oop, well_known_classes::COMPILED_METHOD)
+                || self.is_instance_of_well_known(heap, oop, well_known_classes::COMPILED_BLOCK))
     }
 
     /// Whether `oop` is an instance of well-known class `position`.

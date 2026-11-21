@@ -92,6 +92,11 @@ pub enum PlanError {
     Allocating,
     /// The plan is neither `nil`, an Array of Symbols nor a `CapturePlan`.
     NotAPlan,
+    /// The block is not a closure over the runtime's code and context
+    /// ([`Interpreter::is_runtime_closure`]; slice WS-K34): a `BlockClosure basicNew:` naming a
+    /// `CompiledBlock basicNew:` would carry bytecodes nothing verified into a child or a safe
+    /// callable (§28.3).
+    NotARuntimeBlock,
 }
 
 /// Why a template could not be built.
@@ -190,6 +195,9 @@ pub fn plan_failure_text(heap: &Heap, site: CaptureSite, error: PlanError) -> St
         }
         PlanError::NotAPlan => {
             format!("{prefix}: the plan is neither nil, an Array of Symbols nor a CapturePlan")
+        }
+        PlanError::NotARuntimeBlock => {
+            format!("{prefix}: the block is not a closure the runtime made over compiled code")
         }
     }
 }
@@ -343,6 +351,11 @@ fn resolve(
     plan: Oop,
     structured: bool,
 ) -> Result<Result<ResolvedPlan, PlanError>, VmError> {
+    // Slice WS-K34: every capture — a child's, a structured operation's, a safe callable's —
+    // takes a closure over the runtime's code and context alone.
+    if !interp.is_runtime_closure(heap, closure) {
+        return Ok(Err(PlanError::NotARuntimeBlock));
+    }
     let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
     let mut has_nlr = rt_slot(heap, cb, block::CONTAINS_NLR)? == interp.true_object;
     let manifest = rt_slot(heap, cb, block::MANIFEST)?;
