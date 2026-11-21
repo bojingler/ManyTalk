@@ -1945,9 +1945,9 @@ pub fn class_seal(
 /// stop, and the preparation is redone when another publication made it stale. Answers the
 /// class; the caller announces `#globalBound` or `#classDefined` (WS-C8.2's `PackageManager`).
 /// Fails into the body for a receiver that is not a class the class table records (slice WS-K34),
-/// a class whose class side is not sealed (ADR-014 §1: every published class side is sealed — `classSeal` first), one already
-/// linked, or a name bound to something that is not a class; inside a transaction the effect
-/// gate refuses before effect.
+/// a class whose class side is not sealed (ADR-014 §1: every published class side is sealed —
+/// `classSeal` first), one already linked, or a name bound to something that is not a class;
+/// inside a transaction the effect gate refuses before effect.
 pub fn class_bind(
     interp: &mut Interpreter,
     heap: &mut Heap,

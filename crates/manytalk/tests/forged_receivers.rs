@@ -109,7 +109,7 @@ fn run(image: &Path, doit: &str) -> String {
 /// its first literal, and `f` a forged behavior — an instance of `Object class` made by `basicNew`
 /// —, its method dictionary a three-slot `Array` whose `METHODS` array is `target` and whose
 /// selectors name `#zork` at the twelfth entry, so that the entry's index is `target`'s first
-/// literal slot (`LITERALS_START`, 11).
+/// literal slot (`LITERALS_START`, 11), and its `CLASS_INDEX` `Object`'s, 0 ([`FORGED_CLASS`]).
 const FORGED_BEHAVIOR: &str = "| var target before sels dict f r | \
      Base64Test methodDictionary keysAndValuesDo: [ :s :cm | \
          (target isNil and: [ cm literals notEmpty ]) ifTrue: [ target := cm ] ]. \
@@ -120,7 +120,7 @@ const FORGED_BEHAVIOR: &str = "| var target before sels dict f r | \
      dict := Array with: sels with: target with: 12. \
      f := Object class basicNew. \
      f instVarAt: 2 put: dict. \
-     f instVarAt: 11 put: 0. ";
+     f instVarAt: 10 put: 0. f instVarAt: 11 put: 0. ";
 
 #[test]
 fn a_forged_behavior_installs_nothing_into_a_compiled_method() {
@@ -202,8 +202,11 @@ fn check(doit: &str, expected: &str, why: &str) {
 /// The prelude of the forged-class doits: `f`, an instance of `Object class` made by `basicNew`,
 /// every slot `nil` until the doit stores into it through the barrier (`instVarAt:put:` index =
 /// the class layout's slot + 1: 1 SUPERCLASS, 2 METHOD_DICTIONARY, 4 NAME, 6 CLASS_VARIABLES,
-/// 10 CLASS_INDEX, 11 KIND).
-const FORGED_CLASS: &str = "f := Object class basicNew. ";
+/// 10 CLASS_INDEX, 11 KIND) — but its `CLASS_INDEX`, `Object`'s own, 0 (the first class the boot
+/// defines), so that the class table has a record at the index and only
+/// `is_recorded_behavior`'s comparison of the record's class object with `f` refuses it (the
+/// review of slice WS-K34, m4: with the slot `nil` the index read alone refused it).
+const FORGED_CLASS: &str = "f := Object class basicNew. f instVarAt: 10 put: 0. ";
 
 #[test]
 fn a_forged_class_seals_nothing() {
@@ -230,7 +233,6 @@ fn a_forged_class_binds_nothing() {
     check(
         &format!(
             "| f r | {FORGED_CLASS} f instVarAt: 1 put: Object. f instVarAt: 4 put: #Zork. \
-             f instVarAt: 10 put: 7. \
              r := [ f primBind. #bound ] on: Error do: [ :e | #refused ]. \
              {{ r. Smalltalk includesKey: #Zork. Object subclasses includes: f. \
                 Class subclasses includes: Object class }}"
@@ -412,13 +414,16 @@ fn a_copied_closure_writes_no_compiled_method() {
 fn a_forged_closure_runs_no_unverified_code() {
     // The sweep (WS-K34; §28.3): a `BlockClosure basicNew: 3` over a `CompiledBlock basicNew:`
     // ran its bytecodes — nothing verified them — until the interpreter met a stack underflow and
-    // ended the run with a fatal error.
+    // ended the run with a fatal error. The refusal names itself (the review's n2: the method
+    // body's arity message named a mismatch there was none of).
     check(
         "| fb cb r | fb := BlockClosure basicNew: 3. cb := CompiledBlock basicNew: 12. \
          cb basicAt: 1 put: 0. cb basicAt: 2 put: 0. cb basicAt: 3 put: 4. \
          cb basicAt: 7 put: #[1 2 3 4 5 6 7 8 9 200 201 202]. \
          fb basicAt: 1 put: cb. \
-         r := [ fb value. #ran ] on: Error do: [ :e | #refused ]. \
+         r := [ fb value. #ran ] on: Error do: [ :e | \
+             (e messageText includesSubstring: 'the runtime did not make') \
+                 ifTrue: [ #refused ] ifFalse: [ e messageText ] ]. \
          { r. [ 3 + 4 ] value }",
         "#(#refused 7)",
         "a closure over a block the runtime did not make is not activated",
@@ -454,12 +459,52 @@ fn a_forged_superclass_defines_nothing() {
     // SUPERCLASS, and the new class's lookup would walk the forged method dictionary.
     check(
         &format!(
-            "| f r | {FORGED_CLASS} f instVarAt: 1 put: Object. f instVarAt: 10 put: 1. \
+            "| f r | {FORGED_CLASS} f instVarAt: 1 put: Object. \
              r := [ Behavior primDefine: {{ #name -> #K34Evil. #superclass -> f }}. #defined ] \
                  on: Error do: [ :e | #refused ]. \
              {{ r }}"
         ),
         "#(#refused)",
         "classDefine refuses a superclass the class table does not record",
+    );
+}
+
+#[test]
+fn forged_closures_and_contexts_answer_nothing() {
+    // The review of slice WS-K34, m3: `blockNumArgs` took its closure's block by the closure's
+    // class (a forged closure over a real `RegionControl` answered the control's region id as its
+    // arity), and the context rows took their receiver by class (a `Context basicNew: 14` answered
+    // its slots as an activation's). A closure's block and a context are the runtime's alone now.
+    check(
+        "| ctl fb c r1 r2 r3 | ctl := OwnedRegion create control. \
+         fb := BlockClosure basicNew: 3. fb basicAt: 1 put: ctl. \
+         r1 := [ fb numArgs ] on: Error do: [ :e | #refused ]. \
+         c := Context basicNew: 14. \
+         c basicAt: 1 put: Processor activeProcess. c basicAt: 3 put: ctl. \
+         r2 := [ c tempAt: 1 ] on: Error do: [ :e | #refused ]. \
+         r3 := [ c method ] on: Error do: [ :e | #refused ]. \
+         { r1. r2. r3. [ :a :b | a ] numArgs. thisContext method notNil }",
+        "#(#refused #refused #refused 2 true)",
+        "blockNumArgs and the context rows refuse what the runtime did not make, and still \
+         answer for what it did",
+    );
+}
+
+#[test]
+fn a_forged_failure_description_reconstructs_nothing() {
+    // The review of slice WS-K34, m2: `failureReconstruct` took its description by class and the
+    // schema's class by its shape, then allocated an instance of that class raw and
+    // runtime-protected — a `FailureDescription basicNew` whose schema named `Boolean` answered a
+    // Boolean, which `Boolean basicNew` refuses. The description must be the encoder's (tag 1) and
+    // the class a recorded `Exception` class; the encoder's own still reconstructs.
+    check(
+        "| d s r e | s := Array new: 7. s at: 1 put: Boolean. \
+         d := FailureDescription basicNew. \
+         d instVarAt: 2 put: s. d instVarAt: 4 put: #typed. \
+         r := [ d reconstruct class name ] on: Error do: [ :x | #refused ]. \
+         e := (FailureDescription of: (ZeroDivide new messageText: 'k34'; yourself)) reconstruct. \
+         { r. e isNil or: [ e isKindOf: Exception ] }",
+        "#(#refused true)",
+        "failureReconstruct refuses a description the encoder did not make",
     );
 }

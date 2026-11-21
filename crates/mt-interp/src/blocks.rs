@@ -243,9 +243,16 @@ impl Interpreter {
         let Ok(outer) = rt_slot(heap, closure, block_closure::OUTER_CONTEXT) else {
             return false;
         };
-        self.is_instance_of_well_known(heap, cb, well_known_classes::COMPILED_BLOCK)
-            && self.is_runtime_code(heap, cb)
+        self.is_runtime_block(heap, cb)
             && (outer.is_null() || outer == self.nil || self.is_runtime_context(heap, outer))
+    }
+
+    /// Whether `oop` is a `CompiledBlock` the runtime made: its class `CompiledBlock` and its tag
+    /// `Tag::RUNTIME`, header reads alone (slice WS-K34): what a closure's block must be.
+    pub fn is_runtime_block(&self, heap: &Heap, oop: Oop) -> bool {
+        oop.is_reference()
+            && heap.tag(oop) == Tag::RUNTIME
+            && self.is_instance_of_well_known(heap, oop, well_known_classes::COMPILED_BLOCK)
     }
 
     /// Whether `oop` is a `Context` the runtime made (runtime-protected, as
@@ -257,12 +264,17 @@ impl Interpreter {
             && self.is_instance_of_well_known(heap, oop, well_known_classes::CONTEXT)
     }
 
-    /// The arity of a `BlockClosure`, or `None` for anything else.
+    /// The arity of a `BlockClosure`, or `None` for anything else — since slice WS-K34 also for a
+    /// closure over a block the runtime did not make ([`Interpreter::is_runtime_block`]), whose
+    /// `NUM_ARGS` would be whatever slot 0 of the object its maker named holds.
     pub fn block_arity(&self, heap: &Heap, block: Oop) -> Option<usize> {
         if !self.is_instance_of_well_known(heap, block, well_known_classes::BLOCK_CLOSURE) {
             return None;
         }
         let cb = rt_slot(heap, block, block_closure::COMPILED_BLOCK).ok()?;
+        if !self.is_runtime_block(heap, cb) {
+            return None;
+        }
         usize::try_from(rt_int(heap, cb, block::NUM_ARGS).ok()?).ok()
     }
 
@@ -284,9 +296,7 @@ impl Interpreter {
         nargs: usize,
     ) -> Result<(), VmError> {
         let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
-        if !self.is_runtime_code(heap, cb)
-            || !self.is_instance_of_well_known(heap, cb, well_known_classes::COMPILED_BLOCK)
-        {
+        if !self.is_runtime_block(heap, cb) {
             return Err(VmError::ForgedClosure);
         }
         let num_args = rt_int(heap, cb, block::NUM_ARGS)?;

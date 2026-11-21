@@ -140,9 +140,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   lease, task, cancellation, transfer-receiver, scope, shared-reference and actor handles returned,
   cancelled or claimed what their slots named. A method may name any primitive, so the behavior
   rows now refuse any receiver but a recorded class (`behaviorSuperclass` compiled into `Object`
-  answered a real `RegionControl`'s region id). Each path has a test that failed before the fix
-  (`crates/manytalk/tests/forged_receivers.rs`). WS-K33's entry above and its fix commit cited
-  §28.1; §28.2, the protected runtime objects, is the section.
+  answered a real `RegionControl`'s region id). The review added three: a forged closure's
+  `numArgs` and a `Context basicNew:`'s context rows answered what their slots named, and a
+  `FailureDescription basicNew` reconstructed a `Boolean` (`failureReconstruct` now takes the
+  encoder's descriptions and recorded `Exception` classes alone). Each path has a test that failed
+  before the fix (`crates/manytalk/tests/forged_receivers.rs`). Known limit: a closure is taken
+  when its block and outer context are each the runtime's, not the pair it was made over, so a
+  closure's copy given another context of its own process writes that context's argument slots
+  (§6.8.1, §6.8.4); binding a block to its outer code changes a layout (ADR-005), a follow-up.
+  WS-K33's entry above and its fix commit cited §28.1; §28.2, the protected runtime objects, is
+  the section.
 
 ## [0.5.0] - 2026-11-21
 

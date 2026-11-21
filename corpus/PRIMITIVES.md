@@ -60,7 +60,12 @@ Conventions:
   method body before any effect: a forged behavior's slots named a `RegionControl`'s protected
   slots and the objects a seal made read-only, a forged method or closure ran unverified
   bytecodes, a copied closure's forged outer context had a method's literal written, a look-alike
-  handle returned, cancelled or claimed what another holds.
+  handle returned, cancelled or claimed what another holds. A failure description is taken only
+  as the encoder completed it (tag 1). **One gap stays open**: a closure is taken when its block
+  and its outer context are the runtime's, not when they are the pair it was made over, so a
+  closure's copy given another context of its own process writes that context's argument slots,
+  which `contextTempAtPut` refuses (§6.8.1, §6.8.4). Binding a block to its outer code changes
+  the closure's or the block's layout (ADR-005), a follow-up of its own.
 - An access, a structural operation (`regionRegister*`, `regionUnregister`, `basicResize`, a
   completion) or a borrow establishment (`scopeFork` and the structured operations' plans) that
   only another transaction's **transaction-local grant** excludes — otherwise authorized
@@ -251,13 +256,13 @@ above every other number; `==` compares representations (`1 == 1.0` false).
 | `processSetName` | `Process >> name: aString` | Relabels the receiver; only the receiver itself (intrinsic authority). | not a String; another process → body signals `OwnershipError` | process state |
 | `processPriority` | `Process >> priority` | Base priority Integer (§6.6), the band the scheduler holds for the process now (inherited from the creator, changed by its task's principal through `Task >> priority:`, §8.11.6); receiver must be the active process or the caller must hold an inspection capability (stage 2). Inside a transaction another process's receiver signals `TransactionEffectError` before effect (ADR-019 H.1: another execution's state). | no authority → body signals `OwnershipError` before inspection | process state |
 | `processIsTerminated` | `Process >> isTerminated` | Whether a terminal outcome is established (§8.5); same authority rule. Inside a transaction another process's receiver signals `TransactionEffectError` before effect, as for `processPriority` (ADR-019 H.1). | no authority → `OwnershipError` | process state |
-| `contextSender` | `Context >> sender` | The logical sender activation, or nil at the bottom (§28.1); never a physical frame. | never | process state |
-| `contextMethod` | `Context >> method` | The CompiledMethod or CompiledBlock executing. | never | process state |
-| `contextReceiver` | `Context >> receiver` | The receiver of the activation. | never | process state |
-| `contextPC` | `Context >> pc` | Bytecode offset of the next instruction. | never | process state |
-| `contextHome` | `Context >> home` | The method activation of a block activation (itself for a method); descriptive, no return authority. | never | process state |
-| `contextTempAt` | `Context >> tempAt: index` | Argument or temporary `index` (arguments first) through the barrier; another process's activation signals `OwnershipError` (§6.8.1, §28.1; ADR-018 A9.1). | index out of range | managed read |
-| `contextTempAtPut` | `Context >> tempAt: index put: anObject` | Stores a temporary; an argument slot signals `ImmutableError` (§6.8.4, ADR-004), another process's activation `OwnershipError` (ADR-018 A9.1). | index out of range | managed write |
+| `contextSender` | `Context >> sender` | The logical sender activation, or nil at the bottom (§28.1); never a physical frame. | a receiver the runtime did not make (a `Context basicNew:`, slice WS-K34) | process state |
+| `contextMethod` | `Context >> method` | The CompiledMethod or CompiledBlock executing. | a receiver the runtime did not make (a `Context basicNew:`, slice WS-K34) | process state |
+| `contextReceiver` | `Context >> receiver` | The receiver of the activation. | a receiver the runtime did not make (a `Context basicNew:`, slice WS-K34) | process state |
+| `contextPC` | `Context >> pc` | Bytecode offset of the next instruction. | a receiver the runtime did not make (a `Context basicNew:`, slice WS-K34) | process state |
+| `contextHome` | `Context >> home` | The method activation of a block activation (itself for a method); descriptive, no return authority. | a receiver the runtime did not make (a `Context basicNew:`, slice WS-K34) | process state |
+| `contextTempAt` | `Context >> tempAt: index` | Argument or temporary `index` (arguments first) through the barrier; another process's activation signals `OwnershipError` (§6.8.1, §28.1; ADR-018 A9.1). | index out of range, a receiver the runtime did not make (a `Context basicNew:`, slice WS-K34) | managed read |
+| `contextTempAtPut` | `Context >> tempAt: index put: anObject` | Stores a temporary; an argument slot signals `ImmutableError` (§6.8.4, ADR-004), another process's activation `OwnershipError` (ADR-018 A9.1). | index out of range, a receiver the runtime did not make (a `Context basicNew:`, slice WS-K34) | managed write |
 | `dynamicBindingIsBound` | `DynamicBinding >> isBound` | Whether the current process has a binding for the receiver. | never | process state |
 | `dynamicBindingValue` | `DynamicBinding >> privateValue` | The current process's binding. | unbound | process state |
 | `dynamicBindingBind` | `DynamicBinding >> privateBind: anObject` | Sets the current process's binding (tentative inside a transaction, §17.3). | never | process state |
@@ -270,10 +275,10 @@ above every other number; `==` compares representations (`1 == 1.0` false).
 
 | Name | Receiver / arguments | Semantics | Failure | Effect |
 |---|---|---|---|---|
-| `blockValue` | `BlockClosure >> value`, `value:`, ..., `value:value:value:value:` | Activates the block with the method's arguments, synchronously in the current process; a `^` in the block returns from its home if that home is live in this process, otherwise signals `CannotReturn` (§5.4). A block another process created whose environment holds a mutable lexical cell is not activated: `OwnershipError` before the body begins (§6.8.1, §6.8.11; ADR-018 A9.1); one over immutable bindings runs with the caller's authority. | arity mismatch (body signals an error), a closure over a block or an outer context the runtime did not make (slice WS-K34) | (that of the block) |
-| `blockValueWithArguments` | `BlockClosure >> valueWithArguments: anArray` | As `blockValue` with the elements of `anArray`, read through the barrier with the caller's authority (`OwnershipError` before the activation). | arity mismatch, not an Array | (that of the block) |
-| `blockNumArgs` | `BlockClosure >> numArgs` | The arity. | never | immutable read |
-| `blockCompiledBlock` | `BlockClosure >> compiledBlock` | The CompiledBlock of the closure. | never | immutable read |
+| `blockValue` | `BlockClosure >> value`, `value:`, ..., `value:value:value:value:` | Activates the block with the method's arguments, synchronously in the current process; a `^` in the block returns from its home if that home is live in this process, otherwise signals `CannotReturn` (§5.4). A block another process created whose environment holds a mutable lexical cell is not activated: `OwnershipError` before the body begins (§6.8.1, §6.8.11; ADR-018 A9.1); one over immutable bindings runs with the caller's authority. | arity mismatch (body signals an error); a closure over a block or an outer context the runtime did not make signals an `Error` naming the refusal (slice WS-K34) | (that of the block) |
+| `blockValueWithArguments` | `BlockClosure >> valueWithArguments: anArray` | As `blockValue` with the elements of `anArray`, read through the barrier with the caller's authority (`OwnershipError` before the activation). | arity mismatch, not an Array; a closure over a block or an outer context the runtime did not make signals an `Error` naming the refusal (slice WS-K34) | (that of the block) |
+| `blockNumArgs` | `BlockClosure >> numArgs` | The arity. | a closure over a block the runtime did not make (slice WS-K34) | immutable read |
+| `blockCompiledBlock` | `BlockClosure >> compiledBlock` | The CompiledBlock of the closure. | a closure over a block the runtime did not make (slice WS-K34) | immutable read |
 | `compiledBlockNumArgs` | `CompiledBlock >> numArgs` | The arity. | never | immutable read |
 | `compiledBlockMethod` | `CompiledBlock >> method` | The enclosing CompiledMethod. | never | immutable read |
 | `compiledBlockManifest` | `CompiledBlock >> captureManifest` | The CaptureManifest (an immutable-content identity object, one per CompiledBlock): immutable bindings, mutable cells, self use, home descriptor, nested manifests, non-local-return flag (§6.8.3). | never | immutable read |
@@ -438,7 +443,7 @@ sealed global, as code modification.
 | `cancellationIsRequested` | `CancellationCapability >> isRequested` | Whether a cancellation request is recorded against the still-live target; `false` once it is terminal. | never | process state |
 | `boundaryAssess` | `Object >> boundaryAssessmentFor: recipient mode: mode` | `#admissible`, `#inadmissible` or `#requiresValidation` from the boundary engine in assessment mode (Companion §5; ADR-011 D.2): `recipient` is `#child`, `#shared` or a `Future`/`Task`; `mode` is `#repeatedSharing` or `#transfer`. No grant, no reservation. | unknown recipient or mode → body signals `InvalidArgument` | process state |
 | `failureEncode` | `FailureDescription class >> of: anException` | The trusted encoder (ADR-011 F.2): the description for repeated observation through the exact class's escape schema, fields read by position, values and surviving references admitted (a reference-free `#completedValue` in O(1), ADR-016 §2), texts, sequences and the cause chain bounded; a field declared `#projection` or `#described` encoded as a value where admissible, else as a fresh `ProjectedDescription` through the object's class's export projection (ADR-016 §3: raw slot reads under the caller's read authority, explicit `#truncated`, `#cycle`, `#unreadable`, `#noProjection` and `#inherited` marks, the projection's limits capped by the export's); a SmallInteger-encoded minimal failure when the description cannot be allocated (§27.6.4). **Shared storage (ADR-019 L.3; WS-X1.2):** a field or projected slot of a region-0 or shared region's object is read through the process's mode — outside a transaction the committed value, inside one the attempt's view (its own tentative write first, the read joining its read set) —, and a read the attempt cannot keep retries the transaction instead of answering. | not an Exception the caller may read → body signals `InvalidArgument` | managed write |
-| `failureReconstruct` | `FailureDescription >> reconstruct` | A fresh, non-resumable exception of the schema's class with the decoded fields and omission defaults installed by position and `signalContext` nil (ADR-011 F.3); `nil` for a descriptive or minimal description. | never | managed write |
+| `failureReconstruct` | `FailureDescription >> reconstruct` | A fresh, non-resumable exception of the schema's class with the decoded fields and omission defaults installed by position and `signalContext` nil (ADR-011 F.3); `nil` for a descriptive or minimal description. | a description the encoder did not make (one made by `basicNew`, whose schema named `Boolean`, answered a Boolean), a schema class that is not an `Exception` class the class table records (slice WS-K34) | managed write |
 
 ## Actors (M3, ADR-017 G; `mt-facilities`)
 

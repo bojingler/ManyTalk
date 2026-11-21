@@ -207,7 +207,12 @@ positive identity, never by class, shape or length, because any method may name 
 records it (`Interpreter::is_recorded_behavior`), compiled code, contexts and the runtime's
 capabilities (controls, shared regions, lease, task, cancellation, transfer-receiver, scope,
 shared-reference and actor handles, safe callables) only when runtime-protected, as only the
-runtime's constructors allocate them (slices WS-K33, WS-K34; §28.2, §28.3).
+runtime's constructors allocate them, and a failure description only as the encoder completed it
+(slices WS-K33, WS-K34; §28.2, §28.3). The rule takes a closure's block and outer context each
+as the runtime's, not as the pair the closure was made over: a closure's copy given another
+context of its own process writes that context's argument slots, which `Context >> tempAt:put:`
+refuses (§6.8.1, §6.8.4). Closing that needs the closure's or the block's layout to bind the
+block to its outer code (ADR-005), a follow-up.
 
 **The caches measured, slice WS-P1.2 (ADR-021 E.4 a, c; 2026-10-27).** The sets stay
 direct-mapped, a tag's way `tag & 15`: the measuring build (`--features barrier-stats`, never

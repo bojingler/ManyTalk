@@ -334,8 +334,10 @@ SSH) and treat the tunnel as granting shell-equivalent access.
   leases, tasks, transfers, scopes, shared storage and actors are taken by the primitives that
   use them only when the runtime made them, so an object forged by `basicNew:` to look like one
   neither reads nor writes what it names, and no method is installed or block run whose bytecodes
-  the verifier did not accept (slices WS-K33, WS-K34). It is not a sandbox: the host primitives an
-  image may use are the boundary, as above.
+  the verifier did not accept (slices WS-K33, WS-K34). One gap is open: a closure's copy given
+  another context of its own process, both the runtime's, writes that context's argument slots,
+  which reflection refuses (§6.8.1, §6.8.4) — within the process's own activations. It is not a
+  sandbox: the host primitives an image may use are the boundary, as above.
 - **The release archive** `manytalk-<version>-macos-arm64.tar.gz` (`scripts/package.sh`) is
   unsigned and not notarised (the administrator's decision D37, question 15); its SHA-256 is
   published beside it (`<archive>.sha256`). Check the digest before you remove the quarantine
