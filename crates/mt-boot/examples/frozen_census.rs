@@ -54,7 +54,10 @@ fn mib(words: u64) -> f64 {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let image = PathBuf::from(args.next().expect("usage: frozen_census <image> [--tsv <dir>]"));
+    let image = PathBuf::from(
+        args.next()
+            .expect("usage: frozen_census <image> [--tsv <dir>]"),
+    );
     let mut tsv: Option<PathBuf> = None;
     while let Some(a) = args.next() {
         if a == "--tsv" {
@@ -230,7 +233,12 @@ fn main() {
             for s in 0..o.slots {
                 let (c, t) = describe(slot(o, s));
                 *roles
-                    .entry((if is_method { "method" } else { "block" }, role(is_method, s), c, t))
+                    .entry((
+                        if is_method { "method" } else { "block" },
+                        role(is_method, s),
+                        c,
+                        t,
+                    ))
                     .or_default() += 1;
             }
         }
@@ -276,7 +284,10 @@ fn main() {
             }
         }
     }
-    println!("\n## Bindings excluded (globals and class variables): {}", bindings.len());
+    println!(
+        "\n## Bindings excluded (globals and class variables): {}",
+        bindings.len()
+    );
     let is_code = |k: usize| objs[k].class == cm || objs[k].class == cb;
     let is_value = |k: usize| objs[k].value && objs[k].completed;
     let mut frozen = vec![false; objs.len()];
@@ -309,7 +320,9 @@ fn main() {
         let o = &objs[k];
         let code = is_code(k);
         for s in 0..o.slots {
-            let Some(t) = target(slot(o, s)) else { continue };
+            let Some(t) = target(slot(o, s)) else {
+                continue;
+            };
             if frozen[t] {
                 continue;
             }
@@ -470,7 +483,9 @@ fn main() {
     let with_id = objs
         .iter()
         .enumerate()
-        .filter(|(k, o)| frozen[*k] && Header0::from_raw(words[(o.oop.raw() - base) as usize / 8]).has_id())
+        .filter(|(k, o)| {
+            frozen[*k] && Header0::from_raw(words[(o.oop.raw() - base) as usize / 8]).has_id()
+        })
         .count();
     let values = objs
         .iter()
