@@ -585,6 +585,14 @@ impl RuntimeOptions {
             serial_copies: !self.is_parallel() && self.level0.is_on(),
             ..config
         };
+        // ADR-033 stage C (the prototype's feature `frozen`, D133; never shipped): every load of
+        // the session forms the frozen code region; `MANYTALK_FROZEN=0` keeps the heap of one
+        // space for a diagnosis.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let config = mt_heap::HeapConfig {
+            frozen: std::env::var_os("MANYTALK_FROZEN").is_none_or(|v| v != "0"),
+            ..config
+        };
         // ADR-032 E.8 (the review's N3): the switch commits both semispaces whole when the heap is
         // made, so the ceiling stays at most 2 GiB; ADR-034 C.6 (the administrator's decision
         // D125, "Halve its semispaces"; slice WS-RC4): each semispace half the ceiling, so that

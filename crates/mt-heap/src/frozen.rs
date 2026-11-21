@@ -83,7 +83,9 @@ impl Selection {
 
     /// Whether the object at word `i` is selected.
     pub(crate) fn get(&self, i: usize) -> bool {
-        self.bits.get(i / 64).is_some_and(|w| w & (1 << (i % 64)) != 0)
+        self.bits
+            .get(i / 64)
+            .is_some_and(|w| w & (1 << (i % 64)) != 0)
     }
 
     fn set(&mut self, i: usize) {
@@ -153,7 +155,12 @@ fn index_of_class(classes: &ClassTable, class: Oop) -> Option<ClassIndex> {
 
 /// The classes the rule names, read from the image root's well-known classes and, for
 /// `CapturePlan` (no well-known class), the class table's names.
-pub(crate) fn rule_classes(space: &Space, top: usize, root: Oop, classes: &ClassTable) -> RuleClasses {
+pub(crate) fn rule_classes(
+    space: &Space,
+    top: usize,
+    root: Oop,
+    classes: &ClassTable,
+) -> RuleClasses {
     let well_known = |k: usize| -> Option<ClassIndex> {
         let r = index_of(space, top, root)?;
         let rh = head(space, r);
@@ -379,7 +386,9 @@ pub(crate) mod census {
         let Some(path) = std::env::var_os("MANYTALK_FROZEN_CENSUS") else {
             return;
         };
-        let mut state = STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = STATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.is_some() {
             return;
         }
@@ -420,7 +429,9 @@ pub(crate) mod census {
     /// After a copying collection of the tracked heap, its from-space still intact: each followed
     /// object forwarded is followed at its new address, each other one is dead.
     pub(crate) fn copied(from: &Space, cause: &str) {
-        let mut guard = STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = STATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(state) = guard.as_mut() else {
             return;
         };
@@ -460,10 +471,286 @@ pub(crate) mod census {
     /// A compacting collection of the tracked heap: the followed objects can no longer be mapped
     /// by forwarding headers; the census stops, saying so.
     pub(crate) fn compacted() {
-        let mut guard = STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = STATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(state) = guard.as_mut() {
             let _ = writeln!(state.out, "compacted\tthe census stops here");
         }
         *guard = None;
+    }
+}
+
+/// **The frozen code region** (ADR-033 stage C, G.2 to G.8; the prototype's feature `frozen`,
+/// never shipped, never on Windows): a space of its own at `base + 2·SPACE_STRIDE`, made at the
+/// session's load from the rule's selection and never copied, traced, carved or given back; its
+/// slots that refer out of it, the **outward list**, are roots of every collection, the copy
+/// forwarding them and the compaction marking and rewriting them; every other reference into it
+/// is left as it is by the address test.
+#[cfg(feature = "frozen")]
+pub(crate) mod region {
+    use std::cell::RefCell;
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use mt_core::{Header0, Oop};
+
+    use crate::classes::ClassTable;
+    use crate::gc::{Roots, Visit};
+    use crate::space::{Chunk, SPACE_STRIDE, Space, loader_words, words_mut};
+
+    /// The region's base above a heap's.
+    pub(crate) const fn base_of(heap_base: u64) -> u64 {
+        heap_base + 2 * SPACE_STRIDE
+    }
+
+    /// What a heap knows of its region, beside its space (`SharedHeap::spaces[REGION]`).
+    #[derive(Default)]
+    pub(crate) struct Region {
+        /// The outward list (G.3): the region's word indices whose oop refers out of it, set once
+        /// after the load's copy; empty for a heap the load gave no region.
+        pub(crate) outward: OnceLock<Box<[u32]>>,
+        /// The region's objects' first words, ascending (the report and the verifier).
+        pub(crate) starts: OnceLock<Box<[u32]>>,
+        /// The region's words as the load left them (the region verifier's snapshot, G.8).
+        #[cfg(feature = "frozen-verify")]
+        pub(crate) snapshot: OnceLock<Box<[u64]>>,
+        /// The nanoseconds the load spent on the rule and the region's layout.
+        pub(crate) form_ns: AtomicU64,
+        /// The collections that traced the outward list, and the nanoseconds it took them.
+        pub(crate) traces: AtomicU64,
+        pub(crate) trace_ns: AtomicU64,
+        /// The region verifier's marks (G.8) and the region's garbage the last one found.
+        pub(crate) garbage_marks: AtomicU64,
+        pub(crate) garbage_objects: AtomicU64,
+        pub(crate) garbage_words: AtomicU64,
+        /// The region's Symbols in the symbol table after the load (the region verifier's count).
+        #[cfg(feature = "frozen-verify")]
+        pub(crate) table_symbols: AtomicU64,
+    }
+
+    impl Region {
+        /// The outward list, empty before the load set it.
+        pub(crate) fn outward(&self) -> &[u32] {
+            self.outward.get().map_or(&[], |b| b)
+        }
+    }
+
+    thread_local! {
+        /// The region the loader formed, for the heap it is about to make on this thread
+        /// (`SharedHeap::try_with_copiers` takes it).
+        static PENDING: RefCell<Option<Space>> = const { RefCell::new(None) };
+    }
+
+    /// Hands `region` to the next heap this thread makes.
+    pub(crate) fn set_pending(region: Space) {
+        PENDING.with(|p| *p.borrow_mut() = Some(region));
+    }
+
+    /// The region pending for a heap at `heap_base`, or an empty one there.
+    pub(crate) fn take_pending(heap_base: u64) -> Space {
+        PENDING
+            .with(|p| p.borrow_mut().take())
+            .filter(|r| r.base == base_of(heap_base))
+            .unwrap_or_else(|| Space::over(base_of(heap_base), Vec::new()))
+    }
+
+    /// The region a load forms (G.1, G.3) over the saved words `from` (every word below `used`
+    /// an object's, in `chunks`): the rule's selection laid out in address order in a mapping of
+    /// its own at `region_base`, each selected object's from-space header made a forwarding one to
+    /// its region address, so that the load's copy answers it there; and every oop slot of the
+    /// region, the load's roots, which the copy relocates in place.
+    pub(crate) fn form(
+        from: &Space,
+        used: usize,
+        chunks: &[Chunk],
+        nil: Oop,
+        root: Oop,
+        classes: &ClassTable,
+        region_base: u64,
+    ) -> Formed {
+        let sel = super::select(from, used, chunks, nil, root, classes);
+        let mut words = loader_words(sel.words);
+        let mut slots = Vec::new();
+        let mut starts = Vec::with_capacity(sel.objects);
+        {
+            let region = words_mut(&mut words);
+            let mut r = 0usize;
+            for i in sel.starts() {
+                let h = super::head(from, i);
+                for k in 0..h.words {
+                    region[r + k] = from.load(i + k);
+                }
+                if h.format.holds_oops() {
+                    let body = r + (h.body - i);
+                    slots.extend((body..body + h.len).map(|s| s as u32));
+                }
+                starts.push(r as u32);
+                from.store(i, Header0::forwarding(region_base + 8 * r as u64).raw());
+                r += h.words;
+            }
+            debug_assert_eq!(r, sel.words);
+        }
+        Formed {
+            space: Space::loaded(region_base, words, sel.words),
+            slots: LoadSlots { slots },
+            starts,
+        }
+    }
+
+    /// A load's formed region, before the heap holds it.
+    pub(crate) struct Formed {
+        pub(crate) space: Space,
+        pub(crate) slots: LoadSlots,
+        pub(crate) starts: Vec<u32>,
+    }
+
+    /// Every oop slot of a forming region, a root of the load's copy (and of that copy alone).
+    pub(crate) struct LoadSlots {
+        pub(crate) slots: Vec<u32>,
+    }
+
+    impl LoadSlots {
+        /// The slots of the region's space at `region` that refer out of it after the copy: the
+        /// outward list.
+        pub(crate) fn outward(&self, region: &Space) -> Box<[u32]> {
+            self.slots
+                .iter()
+                .copied()
+                .filter(|&k| {
+                    let o = Oop::from_raw(region.load(k as usize));
+                    o.is_reference() && !region.covers(o.raw())
+                })
+                .collect()
+        }
+
+        /// The load's visit of the region's slots, through the region's space.
+        pub(crate) fn roots<'a>(&'a self, region: &'a Space) -> SlotRoots<'a> {
+            SlotRoots {
+                region,
+                slots: &self.slots,
+            }
+        }
+    }
+
+    /// Region slots as roots: each visited once and, where the visit rewrites, stored back by the
+    /// collector (its own store, inside the stop; never a mutator's).
+    pub(crate) struct SlotRoots<'a> {
+        pub(crate) region: &'a Space,
+        pub(crate) slots: &'a [u32],
+    }
+
+    impl Roots for SlotRoots<'_> {
+        fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+            for &k in self.slots {
+                let mut o = Oop::from_raw(self.region.load(k as usize));
+                visitor(&mut o);
+                if visit.rewrites() {
+                    self.region.store(k as usize, o.raw());
+                }
+            }
+        }
+    }
+
+    /// The region's line of the report (`MANYTALK_FROZEN_REPORT`).
+    pub(crate) fn report_line(region: &Space, state: &Region) -> String {
+        format!(
+            "frozen: region_words={} objects={} outward_slots={} form_ns={} traces={} trace_ns={} \
+             garbage_marks={} garbage_objects={} garbage_words={}",
+            region.top(),
+            state.starts.get().map_or(0, |s| s.len()),
+            state.outward().len(),
+            state.form_ns.load(Ordering::Relaxed),
+            state.traces.load(Ordering::Relaxed),
+            state.trace_ns.load(Ordering::Relaxed),
+            state.garbage_marks.load(Ordering::Relaxed),
+            state.garbage_objects.load(Ordering::Relaxed),
+            state.garbage_words.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Whether the report is asked for (`MANYTALK_FROZEN_REPORT`, read once).
+    pub(crate) fn report_wanted() -> bool {
+        static WANTED: OnceLock<bool> = OnceLock::new();
+        *WANTED.get_or_init(|| std::env::var_os("MANYTALK_FROZEN_REPORT").is_some())
+    }
+
+    /// The last report line of the session's heap, kept for the report at the command's return.
+    static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+    /// Notes the heap's line, when the report is asked for.
+    pub(crate) fn note(region: &Space, state: &Region) {
+        if report_wanted() && region.top() > 0 {
+            *LAST
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(report_line(region, state));
+        }
+    }
+
+    /// Writes the report as the command returns (`MANYTALK_FROZEN_REPORT`: `1` or `stderr` for
+    /// standard error, else a file appended to), as the other measuring builds report.
+    pub fn report_from_env(label: &str) {
+        let Some(target) = std::env::var_os("MANYTALK_FROZEN_REPORT") else {
+            return;
+        };
+        let line = LAST
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .unwrap_or_else(|| "frozen: no region".to_owned());
+        let text = format!("frozen: command {label}\n{line}\n");
+        if target == "1" || target == "stderr" {
+            eprint!("{text}");
+        } else if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(target)
+        {
+            use std::io::Write;
+            let _ = f.write_all(text.as_bytes());
+        }
+    }
+
+    /// The words the heap rule's floor counts beyond the semispace's live ones
+    /// (`MANYTALK_FROZEN_FLOOR=region`: the region's, a measuring row; G.2): 0 otherwise.
+    pub(crate) static FLOOR_EXTRA: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
+
+    /// Sets [`FLOOR_EXTRA`] at a load that formed a region of `words` words, when asked.
+    pub(crate) fn set_floor(words: usize) {
+        if std::env::var_os("MANYTALK_FROZEN_FLOOR").is_some_and(|v| v == "region") {
+            FLOOR_EXTRA.store(words, Ordering::Relaxed);
+        }
+    }
+
+    /// The seeded defects of the test build (`MANYTALK_FROZEN_DEFECT`; G.8), each one a verifier
+    /// must catch.
+    #[cfg(feature = "frozen-verify")]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Defect {
+        /// A store into a region slot at the first collection (the write guard).
+        Store,
+        /// An outward slot left out of the list (the heap verifier: a stale reference).
+        Outward,
+        /// The region's `IdTable` entries dropped at a collection (the heap verifier's `IdTable`).
+        Ids,
+        /// A region Symbol dropped from the symbol table (the region verifier's count).
+        Symbols,
+    }
+
+    /// The defect seeded, read once.
+    #[cfg(feature = "frozen-verify")]
+    pub(crate) fn defect() -> Option<Defect> {
+        static SEEDED: OnceLock<Option<Defect>> = OnceLock::new();
+        *SEEDED.get_or_init(
+            || match std::env::var("MANYTALK_FROZEN_DEFECT").ok().as_deref() {
+                Some("store") => Some(Defect::Store),
+                Some("outward") => Some(Defect::Outward),
+                Some("ids") => Some(Defect::Ids),
+                Some("symbols") => Some(Defect::Symbols),
+                _ => None,
+            },
+        )
     }
 }

@@ -107,6 +107,13 @@ count-up-knobs = ["mt-heap/count-up-knobs", "mt-interp/count-up-knobs"]
 # A measuring binary (ADR-033 stage C, the administrator's decision D133; slice WS-Z5; never
 # shipped): `mt-heap`'s frozen census under `MANYTALK_FROZEN_CENSUS=<file>`.
 frozen-census = ["mt-heap/frozen-census"]
+# The prototype (ADR-033 stage C, D133; slice WS-Z5; never shipped, never on Windows): every
+# session's load forms the frozen code region; `MANYTALK_FROZEN_REPORT` (`1` or `stderr`: standard
+# error; else a file to append to) reports it as the command returns, and `MANYTALK_FROZEN_FLOOR=
+# region` counts the region's words in the heap rule's floor (a measuring row).
+frozen = ["mt-heap/frozen"]
+# The prototype's test binary (ADR-033 stage C, G.8): the region verifier with the heap verifier.
+frozen-verify = ["frozen", "mt-heap/frozen-verify", "heap-verify"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }

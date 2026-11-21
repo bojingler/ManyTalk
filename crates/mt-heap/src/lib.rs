@@ -142,7 +142,7 @@ pub mod ephemeron;
 mod gc;
 // ADR-033 stage C (the administrator's decision D133; slice WS-Z5): the frozen code region's rule,
 // and the measuring build `frozen-census`'s count of what a region would keep as garbage.
-#[cfg(any(feature = "frozen", feature = "frozen-census"))]
+#[cfg(all(any(feature = "frozen", feature = "frozen-census"), not(windows)))]
 mod frozen;
 // ADR-032 G.4 (slices WS-R1P.1, WS-R1P.2): the parallel copy against the oracle, `Copier`, on every
 // platform.
@@ -242,6 +242,45 @@ compile_error!(
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mt_core::sync::lock(mutex)
 }
+
+/// The spaces [`SharedHeap`]'s `locate` tells apart by one mask: the two semispaces; in the
+/// prototype of ADR-033's stage C (the feature `frozen`, never shipped, never on Windows) also the
+/// frozen code region at `base + 2·SPACE_STRIDE` and an empty fourth, so that the mask is two bits
+/// (`& 3`) where it is one (G.2).
+#[cfg(not(all(feature = "frozen", not(windows))))]
+const SPACES: usize = 2;
+#[cfg(all(feature = "frozen", not(windows)))]
+const SPACES: usize = 4;
+/// The frozen region's place among the spaces (ADR-033 stage C, G.2).
+#[cfg(all(feature = "frozen", not(windows)))]
+pub(crate) const REGION: usize = 2;
+/// What `locate` accepts above a heap's base: its two semispaces' strides, and the frozen region's
+/// in the prototype of ADR-033's stage C.
+#[cfg(not(all(feature = "frozen", not(windows))))]
+const LOCATE_SPAN: u64 = 2 * SPACE_STRIDE;
+#[cfg(all(feature = "frozen", not(windows)))]
+const LOCATE_SPAN: u64 = 3 * SPACE_STRIDE;
+/// The write guard's fault (ADR-033 stage C, G.8), out of line.
+#[cfg(feature = "frozen-verify")]
+#[cold]
+#[inline(never)]
+fn region_store_fault(oop: Oop) -> ! {
+    mt_core::no_alloc::disarm();
+    panic!(
+        "frozen-verify (ADR-033 stage C, G.8): a store into {oop:?}, an object of the frozen region"
+    );
+}
+
+/// The frozen region's report as the command returns (ADR-033 stage C; `MANYTALK_FROZEN_REPORT`;
+/// the prototype's feature `frozen`).
+#[cfg(all(feature = "frozen", not(windows)))]
+pub fn frozen_report_from_env(label: &str) {
+    frozen::region::report_from_env(label);
+}
+
+/// Whether this build can form the frozen code region (ADR-033 stage C; the feature `frozen`, never
+/// on Windows): a heap forms it at its image's load when [`HeapConfig::frozen`] asks.
+pub const FROZEN: bool = cfg!(all(feature = "frozen", not(windows)));
 
 /// Construction parameters of a heap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -357,6 +396,11 @@ pub struct HeapConfig {
     /// reaches Level 0's decisions (ADR-032 question 2's scope as amended) and a compaction's
     /// layout is its one-thread layout at any count. `false` by default.
     pub serial_copies: bool,
+    /// Whether the image's load forms the frozen code region (ADR-033 stage C, G.1; the
+    /// prototype's feature `frozen`, never shipped): `false` by default — the library's heaps, the
+    /// builder's, the count-up's scratch heap —, set by `manytalk`'s session under the feature.
+    #[cfg(all(feature = "frozen", not(windows)))]
+    pub frozen: bool,
 }
 
 impl HeapConfig {
@@ -476,6 +520,8 @@ impl Default for HeapConfig {
             copy_break_even_words: 0,
             compaction: Compaction::Auto,
             serial_copies: false,
+            #[cfg(all(feature = "frozen", not(windows)))]
+            frozen: false,
         }
     }
 }
@@ -545,8 +591,12 @@ pub(crate) struct FaultPoint {
 /// ARM64 build; there the fields keep their declared order (`repr(C)`): `spaces` first, then
 /// `active` and `threshold`.
 #[cfg_attr(all(windows, not(feature = "zeroed-semispaces")), repr(C))]
+// ADR-033 stage C (the prototype's feature `frozen`): four spaces of 32 bytes would move `active`
+// past an acquire load's reach under the compiler's layout, as WS-Z3a found; the declared order
+// keeps it at 128.
+#[cfg_attr(all(feature = "frozen", not(windows)), repr(C))]
 pub struct SharedHeap {
-    spaces: [Space; 2],
+    spaces: [Space; SPACES],
     active: AtomicUsize,
     /// The index allocation collects at (ADR-032 C.3): the copy's top plus the budget the rule
     /// placed above it ([`SharedHeap::place_threshold`]), read on the allocation path as before.
@@ -612,6 +662,10 @@ pub struct SharedHeap {
     /// boxed as `rule` and `copiers` are; the shipped build has no such field.
     #[cfg(feature = "barrier-verify")]
     verify: Box<barrier_verify::Verifier>,
+    /// The frozen code region's outward list and counts (ADR-033 stage C; the prototype's
+    /// feature `frozen`), boxed as `rule` is; its words are `spaces[REGION]`.
+    #[cfg(all(feature = "frozen", not(windows)))]
+    frozen: Box<frozen::region::Region>,
 }
 
 impl SharedHeap {
@@ -754,8 +808,19 @@ impl SharedHeap {
         // creation, so that a malformed value stops the start.
         #[cfg(any(feature = "gc-log", feature = "gc-census"))]
         let _ = nursery::words();
+        // ADR-033 stage C (the prototype's feature `frozen`): the region the loader formed on
+        // this thread, or an empty one, and an empty fourth space.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let spaces = [
+            first,
+            second,
+            frozen::region::take_pending(config.base),
+            Space::over(config.base + 3 * SPACE_STRIDE, Vec::new()),
+        ];
+        #[cfg(not(all(feature = "frozen", not(windows))))]
+        let spaces = [first, second];
         let heap = SharedHeap {
-            spaces: [first, second],
+            spaces,
             active: AtomicUsize::new(0),
             threshold: AtomicUsize::new(initial),
             capacity: AtomicUsize::new(initial),
@@ -790,6 +855,8 @@ impl SharedHeap {
             probe: Box::new(Mutex::new(count_up::GcProbe::new(count_up::probe_on()))),
             #[cfg(feature = "barrier-verify")]
             verify: Box::new(barrier_verify::Verifier::new()),
+            #[cfg(all(feature = "frozen", not(windows)))]
+            frozen: Box::default(),
         };
         heap.warm_locks();
         // ADR-032 B.4: the tests' heaps that read the copy at N threads from the start.
@@ -1196,9 +1263,86 @@ impl SharedHeap {
     /// `true` when `oop` is a reference into the allocated part of the active semispace.
     pub fn contains(&self, oop: Oop) -> bool {
         let space = self.active_space();
-        oop.is_reference()
+        let active = oop.is_reference()
             && space.covers(oop.raw())
-            && (((oop.raw() - space.base) >> 3) as usize) < space.top()
+            && (((oop.raw() - space.base) >> 3) as usize) < space.top();
+        // ADR-033 stage C: or into the frozen region below its top.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let active = active || self.in_region(oop);
+        active
+    }
+
+    /// Whether `oop` is a reference into the frozen region below its top (ADR-033 stage C, G.2).
+    #[cfg(all(feature = "frozen", not(windows)))]
+    #[inline]
+    pub(crate) fn in_region(&self, oop: Oop) -> bool {
+        let region = &self.spaces[REGION];
+        oop.is_reference()
+            && region.covers(oop.raw())
+            && (((oop.raw() - region.base) >> 3) as usize) < region.top()
+    }
+
+    /// The region verifier's write guard (ADR-033 stage C, G.8; test build `frozen-verify`): a
+    /// physical store into the frozen region is a fault — nothing but the collector's update of
+    /// the outward slots, which does not pass here, ever writes it.
+    #[cfg(feature = "frozen-verify")]
+    #[inline]
+    fn guard_region(&self, oop: Oop) {
+        if self.in_region(oop) {
+            region_store_fault(oop);
+        }
+    }
+
+    /// The frozen region's space (ADR-033 stage C).
+    #[cfg(all(feature = "frozen", not(windows)))]
+    pub(crate) fn region_space(&self) -> &Space {
+        &self.spaces[REGION]
+    }
+
+    /// The frozen region's state (ADR-033 stage C).
+    #[cfg(all(feature = "frozen", not(windows)))]
+    pub(crate) fn region_state(&self) -> &frozen::region::Region {
+        &self.frozen
+    }
+
+    /// The frozen region's words and outward slots (ADR-033 stage C; the prototype's report):
+    /// `(words, objects, outward slots)`.
+    #[cfg(all(feature = "frozen", not(windows)))]
+    pub fn frozen_counts(&self) -> (usize, usize, usize) {
+        (
+            self.spaces[REGION].top(),
+            self.frozen.starts.get().map_or(0, |s| s.len()),
+            self.frozen.outward().len(),
+        )
+    }
+
+    /// The frozen region's report line (ADR-033 stage C; `MANYTALK_FROZEN_REPORT`).
+    #[cfg(all(feature = "frozen", not(windows)))]
+    pub fn frozen_report(&self) -> String {
+        frozen::region::report_line(&self.spaces[REGION], &self.frozen)
+    }
+
+    /// The outward list's visit (ADR-033 stage C, G.3): every slot of the list handed to
+    /// `visitor` once, in the list's order, and stored back where `visit` rewrites — the
+    /// collector's own store into the region, inside the stop.
+    #[cfg(all(feature = "frozen", not(windows)))]
+    pub(crate) fn trace_outward(&self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+        let started = std::time::Instant::now();
+        let region = &self.spaces[REGION];
+        for &k in self.frozen.outward() {
+            let mut o = Oop::from_raw(region.load(k as usize));
+            visitor(&mut o);
+            if visit.rewrites() {
+                region.store(k as usize, o.raw());
+            }
+        }
+        if visit.rewrites() {
+            self.frozen.traces.fetch_add(1, Ordering::Relaxed);
+            self.frozen.trace_ns.fetch_add(
+                u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX),
+                Ordering::Relaxed,
+            );
+        }
     }
 
     /// The space holding `oop` and its word index: on the reservation's arm a view of its words
@@ -1214,14 +1358,21 @@ impl SharedHeap {
         let addr = oop.raw();
         let base = self.spaces[0].base;
         assert!(
-            oop.is_reference() && addr >= base && addr - base < 2 * SPACE_STRIDE,
+            oop.is_reference() && addr >= base && addr - base < LOCATE_SPAN,
             "{oop:?} is not a reference into the heap at {base:#x}"
         );
         let off = addr - base;
-        let which = ((off >> SPACE_SHIFT) & 1) as usize;
+        let which = ((off >> SPACE_SHIFT) & (SPACES as u64 - 1)) as usize;
+        #[cfg(not(all(feature = "frozen", not(windows))))]
         debug_assert_eq!(
             which,
             self.active.load(Ordering::Relaxed),
+            "{oop:?} refers into the inactive semispace"
+        );
+        // ADR-033 stage C: the active semispace or the frozen region (G.2).
+        #[cfg(all(feature = "frozen", not(windows)))]
+        debug_assert!(
+            which == self.active.load(Ordering::Relaxed) || which == REGION,
             "{oop:?} refers into the inactive semispace"
         );
         let space = &self.spaces[which];
@@ -1322,6 +1473,9 @@ impl SharedHeap {
     /// Rewrites the ownership tag (registration and lease consolidation, ADR-002; runs under
     /// the quiescence handshake there).
     pub fn set_tag(&self, oop: Oop, tag: Tag) {
+        // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
+        #[cfg(feature = "frozen-verify")]
+        self.guard_region(oop);
         let (space, i) = self.locate(oop);
         space.store(
             i + 1,
@@ -1360,6 +1514,9 @@ impl SharedHeap {
     /// An ephemeron is refused before any change ([`CompletionError::Ephemeron`]; ADR-023 D.1,
     /// slice WS-W2.2): the collector writes it, so it is never a value's.
     pub fn complete_value(&self, oop: Oop, semantic_hash: u32) -> Result<(), CompletionError> {
+        // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
+        #[cfg(feature = "frozen-verify")]
+        self.guard_region(oop);
         let (space, i, shape) = self.object(oop);
         let h0 = shape.header;
         if h0.branch() != Branch::Value {
@@ -1490,6 +1647,9 @@ impl SharedHeap {
     /// before stage 7).
     #[inline]
     pub fn set_slot(&self, oop: Oop, index: usize, value: Oop) {
+        // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
+        #[cfg(feature = "frozen-verify")]
+        self.guard_region(oop);
         debug_assert!(
             !value.is_deferred(),
             "no deferred reference may be stored before stage 7"
@@ -1520,6 +1680,9 @@ impl SharedHeap {
     /// Writes oop slot `index` with sequentially consistent ordering.
     #[inline]
     pub fn set_slot_seqcst(&self, oop: Oop, index: usize, value: Oop) {
+        // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
+        #[cfg(feature = "frozen-verify")]
+        self.guard_region(oop);
         debug_assert!(!value.is_deferred());
         let (space, b) = self.oop_body(oop, index);
         // ADR-033 B.1, B.8: the store site, a no-op in every shipped build.
@@ -1538,6 +1701,9 @@ impl SharedHeap {
         new: Oop,
     ) -> Result<Oop, Oop> {
         debug_assert!(!new.is_deferred());
+        // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
+        #[cfg(feature = "frozen-verify")]
+        self.guard_region(oop);
         let (space, b) = self.oop_body(oop, index);
         let exchanged = space.words[b + index]
             .compare_exchange(
@@ -1600,6 +1766,9 @@ impl SharedHeap {
     /// Writes raw word `index` of a word object.
     #[inline]
     pub fn set_word(&self, oop: Oop, index: usize, value: u64) {
+        // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
+        #[cfg(feature = "frozen-verify")]
+        self.guard_region(oop);
         let (space, b) = self.body(oop, &[Format::Words], index);
         // ADR-031 I.2 (measuring build `gc-census`).
         #[cfg(feature = "gc-census")]
@@ -1622,6 +1791,9 @@ impl SharedHeap {
     /// a neighbouring byte. Never into a value of the ASCII kind (ADR-021 E.4 b), whose bytes
     /// completion vouched for — debug builds check it; a completed value's bytes never change.
     pub fn set_byte(&self, oop: Oop, index: usize, value: u8) {
+        // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
+        #[cfg(feature = "frozen-verify")]
+        self.guard_region(oop);
         debug_assert!(
             !self.header0(oop).ascii(),
             "writing byte {index} of {oop:?}, a completed value of the ASCII kind"
@@ -1744,6 +1916,9 @@ impl SharedHeap {
     ///
     /// Panics on a length mismatch or a wrong format.
     pub fn set_bytes(&self, oop: Oop, data: &[u8]) {
+        // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
+        #[cfg(feature = "frozen-verify")]
+        self.guard_region(oop);
         let (space, i, shape) = self.object(oop);
         assert_eq!(shape.format, Format::Bytes, "{oop:?} is not a byte object");
         assert_eq!(data.len(), shape.len, "byte length mismatch for {oop:?}");

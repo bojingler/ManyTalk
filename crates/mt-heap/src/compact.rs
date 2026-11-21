@@ -1370,6 +1370,11 @@ impl<'a> Job<'a> {
         if !w.is_reference() {
             return false;
         }
+        // ADR-033 stage C (G.3): the frozen region is neither marked nor traced.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        if !self.space.covers(w.raw()) {
+            return false;
+        }
         let i = self.space.index(w);
         if self.side.marked(i) {
             return false;
@@ -1756,6 +1761,11 @@ impl<'a> Job<'a> {
             if !w.is_reference() {
                 continue;
             }
+            // ADR-033 stage C: a reference into the frozen region stays as it is.
+            #[cfg(all(feature = "frozen", not(windows)))]
+            if !self.space.covers(w.raw()) {
+                continue;
+            }
             let j = self.space.index(w);
             debug_assert!(
                 self.side.marked(j),
@@ -2026,6 +2036,10 @@ fn visit_roots(
         heap.image_root.store(root.raw(), Ordering::Relaxed);
     }
     heap.classes.trace(visitor);
+    // ADR-033 stage C (G.3): the frozen region's outward list, marked in the first visit and
+    // mapped and stored back in the second.
+    #[cfg(all(feature = "frozen", not(windows)))]
+    heap.trace_outward(visit, visitor);
     for r in roots.iter_mut() {
         r.trace(visit, visitor);
     }
@@ -2156,6 +2170,11 @@ impl Leader<'_, '_> {
             return KeyState::Reached;
         }
         let job = self.job;
+        // ADR-033 stage C: a key in the frozen region is always reached.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        if !job.space.covers(key.raw()) {
+            return KeyState::Reached;
+        }
         let ki = job.space.index(key);
         if job.side.marked(ki) {
             return KeyState::Reached;
@@ -2259,6 +2278,11 @@ impl Leader<'_, '_> {
                             if !w.is_reference() {
                                 continue;
                             }
+                            // ADR-033 stage C: a referent in the frozen region is always reached.
+                            #[cfg(all(feature = "frozen", not(windows)))]
+                            if !job.space.covers(w.raw()) {
+                                continue;
+                            }
                             // A referent marked already, or in a discarded chunk, is the weak
                             // pass's; an unmarked value is kept here.
                             let i = job.space.index(w);
@@ -2312,7 +2336,12 @@ impl Leader<'_, '_> {
         let mut kept = 0;
         for i in 0..table.size {
             let w = Oop::from_raw(job.space.load(body + i));
-            if !w.is_reference() || job.side.marked(job.space.index(w)) {
+            // ADR-033 stage C: a Symbol in the frozen region is always kept.
+            #[cfg(all(feature = "frozen", not(windows)))]
+            let frozen = w.is_reference() && !job.space.covers(w.raw());
+            #[cfg(not(all(feature = "frozen", not(windows))))]
+            let frozen = false;
+            if frozen || !w.is_reference() || job.side.marked(job.space.index(w)) {
                 job.space.store(body + kept, w.raw());
                 kept += 1;
             } else {
@@ -2348,6 +2377,11 @@ impl Leader<'_, '_> {
                 .expect("marked objects have valid headers");
             for s in at + shape.body_offset..at + shape.total_words() {
                 let w = Oop::from_raw(job.space.load(s));
+                // ADR-033 stage C: a referent in the frozen region is always reached.
+                #[cfg(all(feature = "frozen", not(windows)))]
+                if w.is_reference() && !job.space.covers(w.raw()) {
+                    continue;
+                }
                 if w.is_reference() && !job.side.marked(job.space.index(w)) {
                     job.space.store(s, job.nil.raw());
                     self.weak_cleared += 1;
@@ -3051,7 +3085,12 @@ impl SharedHeap {
                 }
             }
             let old_nil = job.nil;
-            let new_nil = if old_nil.is_reference() {
+            // ADR-033 stage C: `nil` lies in the frozen region and stays there.
+            #[cfg(all(feature = "frozen", not(windows)))]
+            let in_space = space.covers(old_nil.raw());
+            #[cfg(not(all(feature = "frozen", not(windows))))]
+            let in_space = true;
+            let new_nil = if old_nil.is_reference() && in_space {
                 space.address(side.new_index(space.index(old_nil)))
             } else {
                 old_nil
@@ -3102,6 +3141,12 @@ impl SharedHeap {
             new_ids.clear_for(old_ids.len());
             let mut drop_id = seeded!(switches, IdDropped);
             for (oop, id) in old_ids.iter() {
+                // ADR-033 stage C: the frozen region's objects keep their IDs where they lie.
+                #[cfg(all(feature = "frozen", not(windows)))]
+                if !space.covers(oop.raw()) {
+                    new_ids.insert(oop, id);
+                    continue;
+                }
                 let i = space.index(oop);
                 if side.marked(i) {
                     if drop_id {
