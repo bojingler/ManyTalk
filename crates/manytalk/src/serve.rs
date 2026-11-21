@@ -123,8 +123,8 @@
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use mt_core::{Format, Pid};
@@ -472,20 +472,56 @@ impl Tokens {
     }
 }
 
-/// The token files of a start (D.3), removed at a clean stop — each only while it is still the
+/// The termination flag `SIGINT` and `SIGTERM` set once the handler of
+/// [`mt_platform::on_termination`] is installed, before the first token file is written (the
+/// administrator's decision D134).
+static TERMINATION: AtomicBool = AtomicBool::new(false);
+
+/// How often the termination watcher looks at [`TERMINATION`] (D134): a signal ends the process
+/// at most this much later than it did when nothing caught it.
+const TERMINATION_POLL: Duration = Duration::from_millis(10);
+
+/// The files' list under its lock, even after a thread that held it panicked.
+fn lock_files(files: &Mutex<Vec<crate::mcp::OwnFile>>) -> MutexGuard<'_, Vec<crate::mcp::OwnFile>> {
+    files.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The token files of a start (D.3), removed at a clean stop and at a start that fails — and, since
+/// the administrator's decision D134, at `SIGINT` and `SIGTERM` — each only while it is still the
 /// file this process wrote, holding its token (the review of slice WS-MC3, m2): a second server
-/// given the same path since keeps its own live file.
+/// given the same path since keeps its own live file. The list is shared with the termination
+/// watcher ([`watch_termination`]), which removes the files under the list's lock and ends the
+/// process holding it, so that no file is written after the removal.
 #[derive(Debug, Default)]
 struct TokenFiles {
-    files: Vec<crate::mcp::OwnFile>,
+    files: Arc<Mutex<Vec<crate::mcp::OwnFile>>>,
+    /// Whether the first write catches `SIGINT` and `SIGTERM` (D134): the command's files do; a
+    /// unit test's do not, so that its process keeps the signals' default.
+    catch_signals: bool,
+    /// Whether the signals are caught already.
+    caught: bool,
 }
 
 impl TokenFiles {
+    /// The command's files, whose first write catches `SIGINT` and `SIGTERM` (D134).
+    fn catching_signals() -> TokenFiles {
+        TokenFiles {
+            catch_signals: true,
+            ..TokenFiles::default()
+        }
+    }
+
     /// Writes `line` to `path` for `flag` and keeps the file for its removal; a path one of the
-    /// files written already names is refused, so that the two tokens never share a file.
+    /// files written already names is refused, so that the two tokens never share a file. Before
+    /// the first file is written the signals are caught, so that a signal at any moment after it
+    /// finds the file in the list (D134).
     fn write(&mut self, path: &Path, flag: &str, line: &str) -> Result<(), String> {
-        if let Some(other) = self
-            .files
+        if self.catch_signals && !self.caught {
+            self.caught = true;
+            self.catch_signals();
+        }
+        let mut files = lock_files(&self.files);
+        if let Some(other) = files
             .iter()
             .find(|file| crate::mcp::same_path(file.path(), path))
         {
@@ -495,17 +531,55 @@ impl TokenFiles {
                 other.path().display()
             ));
         }
-        self.files
-            .push(crate::mcp::OwnFile::write(path, flag, line)?);
+        files.push(crate::mcp::OwnFile::write(path, flag, line)?);
         Ok(())
     }
 
     /// Removes the files written that are still this process's.
     fn remove(&mut self) {
-        for file in self.files.drain(..) {
+        for file in lock_files(&self.files).drain(..) {
             file.remove();
         }
     }
+
+    /// D134: on macOS and Linux starts the termination watcher and then installs the handler of
+    /// `SIGINT` and `SIGTERM`, which only sets [`TERMINATION`]; the watcher removes the files and
+    /// ends the process. The watcher comes first, so that no signal is caught without one to act
+    /// on it: a watcher that cannot start leaves the signals' default, as on Windows, where nothing
+    /// is caught (D127's scope: Ctrl-C in a console ends the process at once there and leaves the
+    /// files).
+    fn catch_signals(&self) {
+        if !cfg!(any(target_os = "macos", target_os = "linux")) {
+            return;
+        }
+        let files = Arc::clone(&self.files);
+        let watcher = std::thread::Builder::new()
+            .name("serve-signals".to_string())
+            .spawn(move || watch_termination(&files));
+        if watcher.is_err() || !mt_platform::on_termination(&TERMINATION) {
+            errln!(
+                "manytalk serve: cannot catch SIGINT and SIGTERM; they end the process at once and leave the token files"
+            );
+        }
+    }
+}
+
+/// The termination watcher (the administrator's decision D134): once `SIGINT` or `SIGTERM` has set
+/// [`TERMINATION`], removes the token files this process wrote and still holds — under the list's
+/// lock, held to the end, so that no file is written after it — and ends the process as the
+/// signal ends one that does not catch it ([`mt_platform::end_by`]): the status its parent reads is
+/// the one it read before D134, and nothing else is done — no stop, no message.
+fn watch_termination(files: &Mutex<Vec<crate::mcp::OwnFile>>) {
+    while !TERMINATION.load(Ordering::Acquire) {
+        std::thread::sleep(TERMINATION_POLL);
+    }
+    let mut files = lock_files(files);
+    for file in files.drain(..) {
+        file.remove();
+    }
+    let signal =
+        mt_platform::last_termination_signal().unwrap_or(mt_platform::TerminationSignal::Interrupt);
+    mt_platform::end_by(signal)
 }
 
 /// The port of the URL the doit answered, `http://127.0.0.1:<port>/?token=…`.
@@ -632,12 +706,28 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
         }
     }
     // The front (ADR-035 J.9): what a supervisor would hold across the image's restarts — both
-    // tokens (D.3), made here, apart from the image's body, and the files they are written to.
+    // tokens (D.3), made here, apart from the image's body, the files they are written to and,
+    // under `--project --mcp`, the project's lock.
     let tokens = Tokens::make(args.mcp)?;
-    let mut files = TokenFiles::default();
-    let result = serve_with(args, &tokens, &mut files);
+    let project = crate::project::resolve(&args.project)?;
+    // C.3's lock (slice WS-MC3b; n6 of WS-MC3's review): one MCP endpoint writes a project's
+    // sources, whether `manytalk mcp` serves it over stdio or this command over HTTP — a second
+    // Claude Code session attaches to this server, or is refused by the lock as `manytalk mcp`
+    // refuses it.
+    let lock = match (&project, args.mcp) {
+        (Some(project), true) => Some(crate::mcp::ProjectLock::take(
+            &project.project.dir.join("build"),
+            "serve",
+        )?),
+        _ => None,
+    };
+    let mut files = TokenFiles::catching_signals();
+    let result = serve_with(args, project.as_ref(), &tokens, &mut files);
     // A start that failed leaves no token file behind; a clean stop removes them too.
     files.remove();
+    if let Some(lock) = lock {
+        lock.release();
+    }
     result
 }
 
@@ -645,18 +735,18 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
 /// token files into `files` once the port is known, and serves until the listener stops.
 fn serve_with(
     args: &ServeArgs,
+    project: Option<&crate::project::ResolvedProject>,
     tokens: &Tokens,
     files: &mut TokenFiles,
 ) -> Result<ExitCode, String> {
     let assets_root = args.assets_dir.as_deref().map(assets_root).transpose()?;
-    let project = crate::project::resolve(&args.project)?;
     // ADR-035 B.5: under a project the grant is the project's sources root, confined by the host
     // as `--sources-dir` is, and the image is told the application's packages (B.4).
-    let sources_root = match &project {
+    let sources_root = match project {
         Some(project) => Some(sources_root(&project.project.sources_root())?),
         None => args.sources_dir.as_deref().map(sources_root).transpose()?,
     };
-    let image = match &project {
+    let image = match project {
         Some(project) => crate::project::build_for(project, "serve")?,
         None => ensure_image(args.image.as_deref(), "serve")?,
     };
@@ -678,7 +768,7 @@ fn serve_with(
     *session.settings.file_root.borrow_mut() = assets_root.clone();
     *session.settings.sources_root.borrow_mut() = sources_root.clone();
 
-    let application = project.as_ref().map(|p| p.application.as_slice());
+    let application = project.map(|p| p.application.as_slice());
     let source = if args.mcp {
         let mut host: Vec<(&str, String)> = vec![
             ("release", env!("CARGO_PKG_VERSION").to_string()),
@@ -686,7 +776,7 @@ fn serve_with(
             ("bytecode", mt_bytecode::BYTECODE_VERSION.to_string()),
             ("transport", "http".to_string()),
         ];
-        if let Some(project) = &project {
+        if let Some(project) = project {
             host.push(("project", project.project.name().to_string()));
         }
         if let Some(root) = &sources_root {

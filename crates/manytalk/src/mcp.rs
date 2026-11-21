@@ -506,7 +506,10 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
         errln!("manytalk mcp: {note}");
     }
     let lock = match &project {
-        Some(project) => Some(ProjectLock::take(&project.project.dir.join("build"))?),
+        Some(project) => Some(ProjectLock::take(
+            &project.project.dir.join("build"),
+            "mcp",
+        )?),
         None => None,
     };
     if let Some(project) = &project {
@@ -551,15 +554,20 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
 /// process's life (`File::try_lock`, `flock` on POSIX and `LockFileEx` on Windows) and holding its
 /// pid, so that a second `manytalk mcp` for the project is refused naming the holder, and a lock
 /// whose holder is gone — exited, crashed or killed: the system releases its lock — is taken over.
+/// `manytalk serve --project --mcp` takes the same lock (slice WS-MC3b): one MCP endpoint, over
+/// stdio or over HTTP, writes a project's sources.
 #[derive(Debug)]
 pub struct ProjectLock {
     file: File,
     path: PathBuf,
+    /// The command that holds it, `mcp` or `serve`, which its notes name.
+    command: &'static str,
 }
 
 impl ProjectLock {
-    /// Takes the lock of the project whose build directory is `build` (created when missing).
-    pub fn take(build: &Path) -> Result<ProjectLock, String> {
+    /// Takes the lock of the project whose build directory is `build` (created when missing) for
+    /// `command` (`mcp` or `serve`), whose notes on standard error it names.
+    pub fn take(build: &Path, command: &'static str) -> Result<ProjectLock, String> {
         std::fs::create_dir_all(build)
             .map_err(|error| format!("cannot create {}: {error}", build.display()))?;
         let path = build.join(LOCK_FILE);
@@ -583,7 +591,7 @@ impl ProjectLock {
                         |pid| format!("process {pid}"),
                     );
                 return Err(format!(
-                    "the project's lock {} is held by {holder}, another manytalk mcp serving this project (a second Claude Code session in it?); refused",
+                    "the project's lock {} is held by {holder}, another manytalk serving this project's MCP endpoint (manytalk mcp, or manytalk serve --mcp: a second Claude Code session in it?); refused",
                     path.display()
                 ));
             }
@@ -600,7 +608,7 @@ impl ProjectLock {
             && pid != std::process::id()
         {
             errln!(
-                "manytalk mcp: took over the project's lock {}, which process {pid} left (it is gone)",
+                "manytalk {command}: took over the project's lock {}, which process {pid} left (it is gone)",
                 path.display()
             );
         }
@@ -614,7 +622,11 @@ impl ProjectLock {
                     path.display()
                 )
             })?;
-        Ok(ProjectLock { file, path })
+        Ok(ProjectLock {
+            file,
+            path,
+            command,
+        })
     }
 
     /// The lock file's path.
@@ -629,7 +641,8 @@ impl ProjectLock {
     pub fn release(self) {
         if let Err(error) = self.file.set_len(0) {
             errln!(
-                "manytalk mcp: cannot clear the project's lock {}: {error}",
+                "manytalk {}: cannot clear the project's lock {}: {error}",
+                self.command,
                 self.path.display()
             );
         }
@@ -1206,7 +1219,10 @@ fn list_tools(args: &McpArgs) -> Result<ExitCode, String> {
     let (project, _) = resolve_project(&args.project)?;
     // The review's n4: a project's image is built into its build directory under its lock.
     let lock = match &project {
-        Some(project) => Some(ProjectLock::take(&project.project.dir.join("build"))?),
+        Some(project) => Some(ProjectLock::take(
+            &project.project.dir.join("build"),
+            "mcp",
+        )?),
         None => None,
     };
     let image = match &project {
@@ -1350,20 +1366,20 @@ mod tests {
     #[test]
     fn the_lock_is_held_once_and_released() {
         let build = scratch("lock").join("build");
-        let lock = ProjectLock::take(&build).unwrap();
+        let lock = ProjectLock::take(&build, "mcp").unwrap();
         assert_eq!(
             std::fs::read_to_string(lock.path()).unwrap().trim(),
             std::process::id().to_string()
         );
         // A second take — another open file description, as a second process has — is refused.
-        let error = ProjectLock::take(&build).unwrap_err();
+        let error = ProjectLock::take(&build, "mcp").unwrap_err();
         assert!(
             error.contains("is held by") && error.contains("refused"),
             "{error}"
         );
         lock.release();
         assert_eq!(std::fs::read_to_string(build.join(LOCK_FILE)).unwrap(), "");
-        let again = ProjectLock::take(&build).unwrap();
+        let again = ProjectLock::take(&build, "mcp").unwrap();
         again.release();
         let _ = std::fs::remove_dir_all(build.parent().unwrap());
     }
