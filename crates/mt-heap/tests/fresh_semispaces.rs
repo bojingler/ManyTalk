@@ -79,11 +79,19 @@ fn fill(heap: &mut Heap, objects: usize) -> RootSet {
     let mut roots = RootSet::new();
     for _ in 0..objects {
         let o = heap
-            .alloc(WorkerId(0), &mut roots, AllocRequest::words(class, 32 << 10))
+            .alloc(
+                WorkerId(0),
+                &mut roots,
+                AllocRequest::words(class, 32 << 10),
+            )
             .expect("the allocation");
         roots.push(o);
     }
-    assert_eq!(heap.stats().collections, 0, "nothing collected while filling");
+    assert_eq!(
+        heap.stats().collections,
+        0,
+        "nothing collected while filling"
+    );
     roots
 }
 

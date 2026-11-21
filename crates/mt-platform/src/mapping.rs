@@ -235,7 +235,12 @@ mod tests {
         let mut words = Mapping::new(n).expect("64 MiB");
         assert_eq!(words.len(), n);
         // Fresh: every page reads zero; on macOS and Linux it is page-aligned.
-        assert!(words.iter().step_by(512).all(|w| w.load(Ordering::Relaxed) == 0));
+        assert!(
+            words
+                .iter()
+                .step_by(512)
+                .all(|w| w.load(Ordering::Relaxed) == 0)
+        );
         if cfg!(any(target_os = "macos", target_os = "linux")) {
             assert_eq!(words.as_ptr() as usize % 4096, 0);
         }

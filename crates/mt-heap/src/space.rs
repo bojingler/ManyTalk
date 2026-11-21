@@ -845,7 +845,10 @@ impl Space {
     /// objects as the loader decoded them (`Heap::load_configured`).
     pub(crate) fn loaded(base: u64, words: Words, used: usize) -> Space {
         assert!(base != 0 && base & 7 == 0);
-        assert!(used <= words::reserved(&words), "the loaded words lie in the space");
+        assert!(
+            used <= words::reserved(&words),
+            "the loaded words lie in the space"
+        );
         Space {
             words,
             base,
