@@ -2987,7 +2987,7 @@ prototype (WS-Z5; D133)", has the tables.
   Derived for the check-in on WS-Z3r's base counts (its image 12.5 MiB, about 11.8 MiB a collection
   at 94.8 %), at the base's collection points: S 2 284 → about 160 MiB, T1 199 → 10, F 1 826 → 375,
   rung 10 591, 1 106 and 1 094 → 544, 1 082 and 1 082, the `serve` soak's 4 662 → 260; counted
-  since (below, "The checks"), at the build's default: S 2 820 → 206, F 2 045 → 397.
+  since (below, "The checks"), at the build's default: S 2 820 → 210, F 2 045 → 401.
 - *The region's garbage*: G.6's table — flat after a first pass, bounded by the region's words.
 
 **The checks** (the brief's fourth item) ran on two builds: **1bddb627**, the floor on the
@@ -3007,7 +3007,7 @@ on the default.
 | The fixpoint | `manytalk verify corpus image --fixpoint`, the reference executor | 7 882 methods, 8 669 blocks, 0 differences |
 | The unit tests with the features | `cargo test -p mt-heap --features frozen-verify,frozen-census` | 193 and 35 passed (the library's heaps form no region) |
 | WS-K33's three tests | `crates/manytalk/tests/forged_receivers.rs` | fail on main, pass with the fix |
-| The default build | `otool -t` of the branch's default `manytalk` against main 858ebb13 with WS-K33 | byte for byte, `66ddfe03…` |
+| The default build | `otool -t` of the branch's default `manytalk` against main 858ebb13 with WS-K33; after the review, the code sections' digest (WS-Z3r's `platform_study.py`) of 96e29291's against main da944a21's, archive builds | byte for byte, `66ddfe03…`; again byte for byte, `335d75bc…` (e293280d's was two instructions longer in the heap's constructor, 96e29291 writes it as main does) |
 | Lints and `scripts/check.sh` | clippy `-D warnings`: the workspace by default, `frozen`, `frozen-verify` with `frozen-census`, both Windows targets with every feature; rustdoc `-D warnings`; `tools/cli_doc_check.py`, `tools/docs_check.py`; `scripts/check.sh` under the measuring lock | clean; check.sh green on c8676b46 (16:19:37 to 16:36:05; its run on 9e182365 failed on one rustdoc link to a field the feature alone has, fixed) |
 
 **The counted samples' counts** (untimed, exact under the reference executor: one `gc-log` run a
@@ -3076,6 +3076,44 @@ integrator's word, 2026-11-21 14:00).
   object is committed state.
 - *The default build is the base*: `__TEXT,__text` of the branch's default `manytalk` (1bddb627) is
   main 858ebb13 with WS-K33's (01f95777) byte for byte, `66ddfe03…`, built from archives at paths of
-  the same length; so WS-Z5r's base is this commit's default build, Z3a's two settings.
+  the same length; after the review's merge 96e29291's is main da944a21's (`335d75bc…`, the code
+  sections' digest); so WS-Z5r's base is that commit's default build, Z3a's two settings.
 - *What the region costs a collection*: the outward list's trace, 60 to 90 µs (untimed); the load
   pays 12 to 16 ms for the rule's walk and the layout (untimed).
+
+**The review** (independent, of 4547b4f4; the integrator's message of 2026-11-21 18:28) and what
+was done (b8be6cda, 712d8257, the merge e293280d, b994f488, 96e29291):
+
+- *M1, the load counted the region twice*: E.5's index after the load was max(initial, 2(L + R))
+  over a semispace holding L alone, so that the first budget was the base's and R more; the
+  index is now that less R (`image.rs`), and `the_first_collection_falls_where_the_base_puts_it`
+  (`tests/frozen.rs`) counts `Array new: 1000` to the first collection: 1 777 under the base's
+  placement (`MANYTALK_FROZEN=0`) and at the default, 3 459 before the fix, 932 under the own L.
+  Rung 11 and rung 10 counted again (the table above).
+- *M2, WS-K34's forged closure wrote a region method* (`StoreOuterTemporary`): main da944a21 with
+  WS-K34 merged; the doit answers `#(#refused true true)` under the region verifier's write guard
+  (it stopped on the guard before), and WS-K33's and WS-K34's 18 tests of
+  `tests/forged_receivers.rs` pass in the `frozen-verify` build, a region formed. G.4 states the
+  requirement and WS-K34's open m1.
+- *m1*: B.2's copy-or-compact test (`fits_under`) and `never`'s twice-live check take the ceiling
+  less the region's words. *m2*: `update_unit_seqcst` has the write guard. *m3*: G.6 (what dead
+  region code keeps alive; read as none).
+- *The notes*: the floor's extra is each heap's (`Rule::floor_extra`, set by `RuleCell::loaded`
+  from `HeapConfig::region_words`; the `own` variable read once); G.1 says what the walk takes;
+  `RuntimeDiagnostics` counts the semispace alone (G.2); a refused reservation drops the pending
+  region (`frozen::region::drop_pending`).
+- *Also found*: `cargo clippy --workspace` with `manytalk/frozen` did not compile `mt-values`' test
+  heap, whose `HeapConfig` literal named every field (the lints above were run per package);
+  fixed in b994f488, the workspace then clean in every setting.
+
+The reruns after the fixes, on 96e29291 (the `frozen` binary and its `gc-log` build from the archive
+the holds use, its image, and the worktree's `frozen-verify` build; under the measuring lock 18:56:31
+to 19:02:33, a first time on e293280d 18:41:59 to 18:47:40 with the same results): the region
+verifier and the heap verifier under `MANYTALK_GC_STRESS=10000` at the reference executor, 15
+workers and 15 workers under `--gc-compact always`, 1 958 tests, 1 828 passed, 0 failed, 130 skipped
+each (1 574, 1 532 and 1 533 collections verified); the suite under both executors the same, as the
+base's archive build reads it; C.4's determinism under the rule, seeds 1..300 at one copy thread
+twice, at 15 and under the count-up, 13 972 collections alike. **The stage 6 to 8 gates were not run again**: the fixes move the
+first budget after the load and two ceiling tests no gate's heap has, and add a test build's guard;
+the stage gates' interleavings and their fault injection are the collector's, unchanged (the
+integrator's word, 18:28).
