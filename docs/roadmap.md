@@ -108,9 +108,6 @@ plan's section 3.
   (§4.17–4.20) with the compatibility parcel ([compatibility-plan.md](compatibility-plan.md)),
   persisted non-quiescent images, a Linux VM, debugger edit and restart. Its parcels supply the
   larger corpus the levers want; the collector's rounds and J0 take its features as obligations.
-- **Windows' processor groups**: the workers spread over both groups and the default worker count
-  from one group; scheduler work, which can go any time the administrator's Windows machine is
-  available.
 
 ### Smaller items
 
