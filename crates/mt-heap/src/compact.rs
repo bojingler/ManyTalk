@@ -2570,6 +2570,11 @@ impl SlidePlan for VecPlan<'_> {
     fn set_unblock(&mut self, _j: usize, _from: u32, _to: u32) {}
 }
 
+/// Slice WS-RC5's prototype: a what-if plan's waits, its write ranges' starts and the dead words
+/// its prefix keeps.
+#[cfg(feature = "gc-log")]
+type PrefixPlan = (Vec<(usize, usize)>, Vec<usize>, usize);
+
 /// Slice WS-RC5's prototype (measuring build `gc-log`; never shipped): this compaction's chain of
 /// waits under other choices (ADR-034 A.4, B.6), from its plan alone — nothing slides differently.
 /// `dense` the exact dense prefix in regions. The fields are `gc_log::WHAT_IF_NAMES`'.
@@ -2624,7 +2629,7 @@ fn what_if(
         let next = if j + 1 < n { news[j + 1] } else { end };
         next.saturating_sub(news[j])
     };
-    let mut dw01: Option<(Vec<(usize, usize)>, Vec<usize>, usize)> = None;
+    let mut dw01: Option<PrefixPlan> = None;
     // The prefix never takes the region of the last object: past it lies only garbage, which a
     // prefix would keep for nothing.
     let last = ne[n - 1] as usize;
