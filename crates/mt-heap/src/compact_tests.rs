@@ -27,7 +27,7 @@ use crate::space::Chunk;
 use crate::{AllocRequest, Compaction, Heap, HeapConfig, RootSet};
 
 /// The configuration of [`config`] whose full and requested collections compact.
-fn compacting(threads: u32) -> HeapConfig {
+pub(crate) fn compacting(threads: u32) -> HeapConfig {
     HeapConfig {
         compaction: Compaction::Always,
         ..config(threads)
@@ -37,7 +37,7 @@ fn compacting(threads: u32) -> HeapConfig {
 /// Everything a collection left that the layout is: the active semispace's words below its top,
 /// the chunk table, the `IdTable`, the roots, and what the statistics say it did.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Snapshot {
+pub(crate) struct Snapshot {
     words: Vec<u64>,
     chunks: Vec<Chunk>,
     ids: Vec<(u64, u64)>,
@@ -46,7 +46,7 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn of(heap: &Heap, roots: &RootSet, before: &crate::GcStats) -> Snapshot {
+    pub(crate) fn of(heap: &Heap, roots: &RootSet, before: &crate::GcStats) -> Snapshot {
         let space = heap.shared.active_space();
         let words = (0..space.top()).map(|i| space.load(i)).collect();
         let mut ids: Vec<(u64, u64)> = crate::lock(&heap.shared.ids)
@@ -64,7 +64,7 @@ impl Snapshot {
     }
 
     /// Where `self` differs from `other`, the oracle's: the first word, or the first part.
-    fn difference(&self, other: &Snapshot) -> Option<String> {
+    pub(crate) fn difference(&self, other: &Snapshot) -> Option<String> {
         if self.words != other.words {
             let at = self
                 .words
@@ -466,20 +466,23 @@ fn the_adversarial_order_lays_the_heap_out_as_the_oracle() {
     result.unwrap();
 }
 
-/// A.3: the side tables are 360 bytes per region of 16 KiB — 256 of bitmap, 64 of block offsets,
-/// 40 of record —, about 2.2 % of the words they cover.
+/// A.3: the side tables are 352 bytes per region of 16 KiB since slice WS-RC6 (D132) — 256 of
+/// bitmap, 64 of block offsets, 32 of record —, about 2.15 % of the words they cover; C.1 as
+/// amended: C′ = (C − P) × 16 384 ÷ 16 736, P the shadow pool, a buffer of 4 096 words for each
+/// copy thread the heap may run with (the start's count or the machine's most), at most one 128th
+/// of the ceiling.
 #[test]
-fn the_side_tables_are_360_bytes_a_region() {
-    assert_eq!(size_of::<crate::compact::Region>(), 40);
+fn the_side_tables_are_352_bytes_a_region_and_c_prime_reserves_the_pool() {
+    assert_eq!(size_of::<crate::compact::Region>(), 32);
     let words = 1 << 27;
     let bytes = side_table_bytes(words);
     let regions = words / crate::compact::REGION_WORDS;
     assert!(
-        (bytes - 360 * regions) < 400,
+        (bytes - 352 * regions) < 400,
         "{bytes} for {regions} regions"
     );
     let share = bytes as f64 / (words * 8) as f64;
-    assert!((0.0219..0.0221).contains(&share), "{share}");
+    assert!((0.0214..0.0215).contains(&share), "{share}");
     assert_eq!(Compaction::parse("always"), Some(Compaction::Always));
     assert_eq!(Compaction::parse(" never"), Some(Compaction::Never));
     // Slice WS-RC2 (B.1): `auto`, the default; slice WS-RC2d (B.3, D116): `budget` retired.
@@ -489,18 +492,46 @@ fn the_side_tables_are_360_bytes_a_region() {
     assert_eq!(Compaction::parse("budget"), None);
     assert_eq!(Compaction::Always.name(), "always");
     assert_eq!(Compaction::Auto.name(), "auto");
-    // C.1: C′ = C × 16 384 ÷ 16 744, the threshold and its side tables within the ceiling: the
-    // release machine's default 32 GiB ceiling bounds the threshold at about 31.3 GiB.
-    let ceiling = 32usize << 27;
-    let c_prime = crate::compact::compacting_bound_words(ceiling);
+    // The pool: a buffer for each copy thread, at most a 128th of the memory.
+    let buffers = crate::compact::shadow_buffers;
+    let buffer = crate::compact::SHADOW_BUFFER_WORDS;
+    let gib = 1usize << 27;
+    assert_eq!(buffers(15, 32 * gib), 15);
+    assert_eq!(buffers(63, 32 * gib), 63);
+    assert_eq!(buffers(127, 32 * gib), 127);
+    assert_eq!(buffers(0, 32 * gib), 1, "at least one thread");
     assert_eq!(
-        c_prime,
-        ceiling / 16_744 * 16_384 + ceiling % 16_744 * 16_384 / 16_744
+        buffers(15, 8 << 20),
+        15,
+        "15 of the 16 a 64 MiB ceiling allows"
     );
-    // Within the ceiling but for the tables' one block and one region more (`side_table_bytes`).
-    assert!((c_prime + side_table_bytes(c_prime) / 8).abs_diff(ceiling) < 64);
-    let gib = c_prime as f64 * 8.0 / f64::from(1 << 30);
-    assert!((31.3..31.32).contains(&gib), "{gib} GiB");
+    assert_eq!(buffers(63, 8 << 20), 16, "a 128th of 64 MiB: 16 buffers");
+    assert_eq!(buffers(15, (1 << 19) - 1), 0, "none below 4 MiB");
+    assert_eq!(buffers(15, 1 << 19), 1);
+    for (threads, ceiling) in [
+        (15, 32 * gib),
+        (63, 32 * gib),
+        (127, 32 * gib),
+        (15, 8 << 20),
+    ] {
+        let pool = buffers(threads, ceiling) * buffer;
+        assert!(pool * 128 <= ceiling, "{threads} threads: at most a 128th");
+        let c_prime = crate::compact::compacting_bound_words(ceiling, pool);
+        let plain =
+            (ceiling - pool) / 16_736 * 16_384 + (ceiling - pool) % 16_736 * 16_384 / 16_736;
+        assert_eq!(c_prime, plain, "{threads} threads, {ceiling} words");
+        // The threshold, its tables and the pool within the ceiling but for the tables' one block
+        // and one region more (`side_table_bytes`).
+        assert!(
+            (c_prime + side_table_bytes(c_prime) / 8 + pool).abs_diff(ceiling) < 64,
+            "{threads} threads"
+        );
+    }
+    // The release machine's default 32 GiB ceiling at 15 threads: the pool 480 KiB, the threshold
+    // about 31.3 GiB, as before.
+    let c_prime = crate::compact::compacting_bound_words(32 * gib, 15 * buffer);
+    let threshold = c_prime as f64 * 8.0 / f64::from(1 << 30);
+    assert!((31.3..31.33).contains(&threshold), "{threshold} GiB");
     // Made at the first compaction over the reservation (C.4).
     let (mut heap, survivors) = moving_heap_with(8, Compaction::Always);
     assert_eq!(heap.shared.rule.compactor.side_table_bytes(), 0);
@@ -515,7 +546,7 @@ fn the_side_tables_are_360_bytes_a_region() {
 // The seeded defects (E.4's table).
 
 /// The message of a panic's payload.
-fn message(payload: Box<dyn std::any::Any + Send>) -> String {
+pub(crate) fn message(payload: Box<dyn std::any::Any + Send>) -> String {
     payload
         .downcast_ref::<&str>()
         .map(|s| s.to_string())
@@ -525,7 +556,7 @@ fn message(payload: Box<dyn std::any::Any + Send>) -> String {
 
 /// Runs `f` with `defect` seeded into the one-thread compactions this thread leads, which unwind on
 /// a panic: the panic's message, or `None`.
-fn seeded(defect: Defect, f: impl FnOnce()) -> Option<String> {
+pub(crate) fn seeded(defect: Defect, f: impl FnOnce()) -> Option<String> {
     seed_defect(Some(defect));
     unwind_here(true);
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
@@ -562,20 +593,20 @@ fn caught_against_the_oracle(defect: Defect, rounds_seeded: usize) -> String {
 }
 
 /// Whether `what` names one of the checks E.4 names for a defect.
-fn by_one_of(what: &str, checks: &[&str]) -> bool {
+pub(crate) fn by_one_of(what: &str, checks: &[&str]) -> bool {
     checks.iter().any(|c| what.contains(c))
 }
 
 const LAYOUT_ORACLE: &str = "from the layout oracle's";
 const VERIFIER: &str = "heap-verify (ADR-034";
 const RECORDS: &str = "the roots' records differ between the mark and the rewrite visit";
-const THIRD_VISIT: &str = "the third visit";
+pub(crate) const THIRD_VISIT: &str = "the third visit";
 
 /// What catches a slide that overwrote words another slide had not read: the layout oracle or the
 /// verifier when the heap comes out whole, or, when the overwritten words are read again inside the
 /// slide — a large object's slots rewritten in pieces after another region's slide overwrote them,
 /// a header read where an object lay —, `Space::index`'s assertion or the shape's.
-const OVERWRITTEN: &[&str] = &[
+pub(crate) const OVERWRITTEN: &[&str] = &[
     LAYOUT_ORACLE,
     VERIFIER,
     "valid header",

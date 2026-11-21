@@ -84,6 +84,48 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `/mcp` carrying another `Origin` than the server's is `403`, both before any token is read: a
   page that DNS rebinding points at the loopback fails first. Browsers on the printed URL send
   both as required; a script that sends `Host: 127.0.0.1` without the port is refused.
+- **`manytalk serve` removes its token files on `SIGINT` and `SIGTERM`** (the administrator's
+  decision D134; ADR-035 D.3; slice WS-MC3b): Ctrl-C and `kill` still end the server at once and
+  with the same status, but first remove the files it wrote and still holds — the page's
+  `--token-file` and, under `--mcp`, the MCP token's —, so that `manytalk mcp header --port` no
+  longer prints a dead token after them. The handler is D127's (`signal`, one atomic store each
+  for the signal and the flag); a watcher thread removes the files and ends the process as the
+  signal would have (`mt-platform`'s `end_by`: the default disposition put back, the signal sent
+  again by `/bin/kill`); a signal the process started ignoring, as a script's background job has
+  `SIGINT`, stays ignored. `SIGKILL`, a crash, `SIGHUP` and a Windows console's Ctrl-C still leave
+  the files (ADR-007's note).
+- `manytalk serve --project --mcp` takes the project's lock, `build/mcp.lock`, as `manytalk mcp
+  --project` does (ADR-035 C.3, C.5; slice WS-MC3b): one MCP endpoint writes a project's sources,
+  a second Claude Code session attaches to the server, and a `manytalk mcp --project` or a second
+  `serve --project --mcp` for the project is refused naming the holder.
+- Every route of `manytalk serve` but `/mcp` refuses a request that declares a body before reading
+  it — a `GET` 400, any other method 405 — and on `/mcp` a malformed `Content-Length` is 400 (it
+  was 413), the 413's message the error's own text, `Parse error: request body larger than
+  1048576 bytes …`, where it read `Parse error: Error …` (slice WS-MC3b, the re-check of WS-MC3).
+
+- The compaction's slide bounds its chains of waits (ADR-034 A.4 as amended; the administrator's
+  decision D132; slice WS-RC6): a region whose chain would pass 256 regions becomes a **shadow**,
+  which slides into a buffer of its own, waiting for none, and is copied back once its own waits are
+  done; a shadow whose waits end before a thread takes it slides in place. The buffers are a pool of
+  one 32 KiB buffer for each copy thread the heap may run with — the start's count or the most
+  `RuntimeDiagnostics copyThreads:` takes, the processors less one, whichever is more —, at most a
+  128th of its memory, made and counted with the side tables, whose region record shrank to 32
+  bytes (352 bytes per region): C′ is (the ceiling − the pool) × 16 384 ÷ 16 736, the machine's,
+  the same at every start on one machine — at the release machine's 32 GiB and 15 threads about
+  31.33 GiB (31.31 before); at 64M 8 152 026 words there, where it was 8 208 250.
+  The cap bounds the plan's chains at 257 regions; the buffer a thread bounds the run's, which reads
+  a buffer's reuse as a wait, at about n ÷ T + 256 for n regions slid at T threads (4 160 regions:
+  1 093 at 4 threads, 514 at 15, where one buffer left 2 120). The layout is unchanged at any thread
+  count; the words a shadow buffers are copied twice. 0.5.0's known limit "A heap that slides nearly
+  whole waits in one long chain" is so bounded: on the administrator's Linux machine the `switch`
+  row's longest slides took 0.06 to 0.19 of the base's (265 against 15.8 ms where A.4's chain ran to
+  35 429 regions, at half the base's copy threads) and the `compact` row's at 1 GiB, f 0.999
+  scattered, 0.49 and 0.44 at 63 and 127 threads (16 gain little there: 0.95); what stays of it:
+  regions of objects larger than two regions are never shadowed, so a run of them still waits in one
+  chain, each step one object's move, its slots rewritten in pieces off the chain. The `gc-log`
+  record's `chain=` is the plan's chain with the cut, beside `chain_run=` and the shadows' counts;
+  `MANYTALK_GC_WHATIF=1` adds `chain_uncut=` and WS-RC5's dense-prefix what-ifs, measuring work kept
+  off the measured pause by default.
 
 ### Fixed
 
@@ -116,7 +158,25 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `mt-conformance`'s `tx_grants` 63.6 and 1.6 GiB. The class table's 40 MiB block stays the
   allocator's and is cleared in a later heap (a departure: D130 approved the mappings for the
   semispaces alone). Linux's glibc mapped such blocks afresh already.
-- Three trusted primitives no longer write through a forged receiver (§28.1, §28.3, §4.13.3;
+- `run_tests`' progress names the test that runs, never one that already ended (ADR-035 E.4; slice
+  WS-K31). The workspace's evaluator wrote the count of tests done at a test's end and the next
+  test's name only at that test's start, so a notification could pair the new count with the ended
+  test's name and then name nothing else while the next test ran; it now writes the next test's
+  name before the count, which the endpoint reads first. Under the parallel executor this failed
+  `McpEndpointTest>>testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene` in 3 of 6 runs,
+  and later in 2 of 8, of `manytalk test --filter McpEndpointTest --parallel --level0` on the
+  release machine.
+- A process cancelled while it holds at a scripted checkpoint, or while it waits in `Checkpoint
+  await:`, no longer stays listed there (ADR-011's fix notes "WS-K29"; the WS-K28 review's m1): the
+  deadlock report named the wait it had left once its `ensure:` block waited elsewhere, the
+  checkpoint's release woke it for nothing, and under the parallel executor a cancelled awaiter
+  kept every later checkpoint pass on the checkpoint lock until somebody arrived at its name. An
+  arrival at the same name from the `ensure:` block still holds until the release. The same for
+  a scope's or a transactional operation's owner held at `#scopeJoinParked` whose join ends
+  without arriving there again — its cancellation accepted, the scope settled; and a scope's join
+  held there that a wake other than the release reaches stays held until the release, as a held
+  settlement does since WS-K28.
+- Three trusted primitives no longer write through a forged receiver (§28.2, §28.3, §4.13.3;
   slice WS-K33, found by the frozen code region's store audit, ADR-033 stage C, D133):
   `behaviorInstallMethod` and `behaviorRemoveSelector` refuse a receiver the class table does not
   record — an instance of a metaclass made by `basicNew` and filled through the barrier passed
@@ -125,6 +185,40 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   make (a `RegionControl basicNew:` naming the caller's own region had its `FOOTPRINTS`, a
   `CompiledMethod`, receive the new registration in its arity slot). Each path has a test that
   failed before the fix (`crates/manytalk/tests/forged_receivers.rs`).
+- A request body or a WebSocket payload is read in time proportional to its length (the re-check
+  of slice WS-MC3, m8; slice WS-MC3b). `NetSocket >> fill:` copied the whole buffer again for every
+  4 KiB chunk, so that a body cost the square of its length — 128 KB took 12 to 16 s, 1 MiB about
+  12 minutes of its connection's task, on any route and without any token, since a body was read
+  before the route answered. The buffer is now a `ByteBuffer` whose unconsumed bytes slide to its
+  front or move into one twice as large, and a count longer than a chunk beyond them is read in
+  chunks kept as they arrive and copied once when the last has, so that a read holds memory in
+  proportion to what arrived, never to what a peer declared: on the release machine 128 KB is read
+  in 0.08 s, 512 KiB in 0.28 s and 1 MiB in 0.55 s (release build, indicative). In every release
+  since 0.1.0.
+- The remaining trusted primitives that took a class, compiled code, a closure, a region or a
+  capability by its class or shape take it by positive identity (§28.2, §28.3, §4.14.5; slice
+  WS-K34, WS-K33's review and its sweep): a behavior only when the class table records it, compiled
+  code, a closure's outer context and every runtime capability only when runtime-protected. Before
+  it, a class forged by `basicNew` made what its `CLASS_VARIABLES` named read-only (`classSeal`),
+  was bound and linked into `Object`'s subclasses (`classBind`), rewrote the real `Object class`'s
+  package and declarations record (`classUpdate`), became a defined class's superclass
+  (`classDefine`), instantiated `Boolean` (`basicNew`) and made `methodDictionary` and
+  `classVariableNames` answer a `RegionControl`'s protected slots; a `SharedRegion basicNew:`
+  naming a region's id allocated into it; a `CompiledMethod basicNew:` was installed unverified and
+  a `BlockClosure basicNew:` over a `CompiledBlock basicNew:` ran unverified bytecodes; a
+  `shallowCopy` of a closure given a forged outer context wrote a method's literal; and look-alike
+  lease, task, cancellation, transfer-receiver, scope, shared-reference and actor handles returned,
+  cancelled or claimed what their slots named. A method may name any primitive, so the behavior
+  rows now refuse any receiver but a recorded class (`behaviorSuperclass` compiled into `Object`
+  answered a real `RegionControl`'s region id). The review added three: a forged closure's
+  `numArgs` and a `Context basicNew:`'s context rows answered what their slots named, and a
+  `FailureDescription basicNew` reconstructed a `Boolean` (`failureReconstruct` now takes the
+  encoder's descriptions and recorded `Exception` classes alone). Each path has a test that failed
+  before the fix (`crates/manytalk/tests/forged_receivers.rs`). Known limit: a closure is taken
+  when its block and outer context are each the runtime's, not the pair it was made over, so a
+  closure's copy given another context of its own process writes that context's argument slots
+  (§6.8.1, §6.8.4); binding a block to its outer code changes a layout (ADR-005), a follow-up.
+  WS-K33's fix commit cited §28.1; §28.2, the protected runtime objects, is the section.
 
 ## [0.5.0] - 2026-11-21
 

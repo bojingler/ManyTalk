@@ -4,7 +4,7 @@ I hold the token, the assets directory and the session class only — a value, a
 
 Since slice WS-E9.0 (the administrator's decision D42; ADR-008 as amended) an upgrade request may also carry the id of the tool session its page belongs to, as the session query parameter beside the token (/ws?token=…&session=…): presentedSession answers it after the upgrade — a String or nil, never printed —, and the ConnectionTask asks the listener whether a live session presents it (HttpServer >> attach:handle:queue:token:). The id is checked only after the token: without the right token the answer stays 403, whatever id is presented, so the id grants nothing the token does not.
 
-The Host and Origin rules and /mcp (ADR-035 C.5, D.3; slice WS-MC3). Every request — the page, the assets, /ws and /mcp — must name the server in its Host header, 127.0.0.1:<port> or localhost:<port> (port: the bound port), else it is refused 403 once its head is read, before its token and before any body: a page that DNS rebinding pointed at the loopback names its own host and fails before any token is looked at. A /ws upgrade that carries an Origin other than the server's own (http://127.0.0.1:<port> or http://localhost:<port>; browsers send one on every upgrade) is refused 403, before its token. With an MCP route (mcpRoute:, manytalk serve --mcp) /mcp is served: an Origin other than the server's is 403 (MCP's MUST; MCP clients send none), then the MCP token, presented as Authorization: Bearer and compared in constant time, decides — a missing or wrong one, the page's token among them, is 401 with WWW-Authenticate: Bearer —; GET is 405, POST and DELETE are handed to the route's exchange class, which runs the exchange in the calling connection task. The head is read first and these refusals — Host everywhere, and on /mcp Origin, the token and the method — come before any body is read; a body above maxBodyBytes on /mcp is 413 with JSON-RPC's parse error (the review of slice WS-MC3, m7). Each token opens its own routes alone: the page and /ws compare the page's token, /mcp the MCP token, so the MCP token on the page or /ws is a wrong token there (403), as the page's is on /mcp (401). Without an MCP route /mcp is no route of mine (405 for a POST, as for every path)."
+The Host and Origin rules and /mcp (ADR-035 C.5, D.3; slice WS-MC3). Every request — the page, the assets, /ws and /mcp — must name the server in its Host header, 127.0.0.1:<port> or localhost:<port> (port: the bound port), else it is refused 403 once its head is read, before its token and before any body: a page that DNS rebinding pointed at the loopback names its own host and fails before any token is looked at. A /ws upgrade that carries an Origin other than the server's own (http://127.0.0.1:<port> or http://localhost:<port>; browsers send one on every upgrade) is refused 403, before its token. With an MCP route (mcpRoute:, manytalk serve --mcp) /mcp is served: an Origin other than the server's is 403 (MCP's MUST; MCP clients send none), then the MCP token, presented as Authorization: Bearer and compared in constant time, decides — a missing or wrong one, the page's token among them, is 401 with WWW-Authenticate: Bearer —; GET is 405, POST and DELETE are handed to the route's exchange class, which runs the exchange in the calling connection task. The head is read first and these refusals — Host everywhere, and on /mcp Origin, the token and the method — come before any body is read; a body above maxBodyBytes on /mcp is 413 with JSON-RPC's parse error (the review of slice WS-MC3, m7), a malformed Content-Length 400 (its re-check). Every other route takes no body: a method but GET is 405 and a GET that declares a body 400, before any of it is read (the re-check's m8). Each token opens its own routes alone: the page and /ws compare the page's token, /mcp the MCP token, so the MCP token on the page or /ws is a wrong token there (403), as the page's is on /mcp (401). Without an MCP route /mcp is no route of mine (405 for a POST, as for every path)."
 Class {
 	#name : #HttpRequestHandler,
 	#superclass : #IdentityObject,
@@ -117,7 +117,7 @@ HttpRequestHandler >> serve: aSocket [
 		on: Error
 		do: [:ex |
 			(ex isKindOf: NetError) ifTrue: [ ex pass ].
-			self respond: (HttpResponse badRequest: ex description) on: aSocket.
+			self respond: (HttpResponse badRequest: ex messageText) on: aSocket.
 			^ nil ].
 	request isNil ifTrue: [ ^ nil ].
 	refusal := self refusalBeforeBody: request.
@@ -128,7 +128,7 @@ HttpRequestHandler >> serve: aSocket [
 		on: Error
 		do: [:ex |
 			(ex isKindOf: NetError) ifTrue: [ ex pass ].
-			self respond: (self bodyRefusalOf: request text: ex description) on: aSocket.
+			self respond: (self bodyRefusalOf: request text: ex messageText) on: aSocket.
 			^ nil ].
 	response := self routeRequest: request.
 	response == #mcp ifTrue: [ ^ self serveMcp: request on: aSocket ].
@@ -167,23 +167,41 @@ HttpRequestHandler >> readBodyOf: aRequest from: aSocket [
 
 { #category : #routing }
 HttpRequestHandler >> refusalBeforeBody: aRequest [
-	"The refusal of a request that needs no body to decide, or nil: the Host rule on every route, and on /mcp its Origin, its MCP token and its method (ADR-035 D.3). routeRequest: checks them again with the rest."
+	"The refusal of a request that needs no body to decide, or nil: the Host rule on every route; on /mcp its Origin, its MCP token and its method (ADR-035 D.3); on every other route, which takes no body, any method but GET (405, as without a body) and a GET that declares a body (400) — so that no body is read for a route that has no use for it, whatever its length (the re-check of slice WS-MC3, m8). routeRequest: checks them again with the rest."
 	(self isOwnHost: (aRequest headerAt: 'host')) ifFalse: [ ^ self routeRequest: aRequest ].
 	(aRequest path = '/mcp' and: [ mcpRoute notNil ]) ifTrue: [ ^ self mcpRefusal: aRequest ].
+	aRequest method = 'GET' ifFalse: [ ^ HttpResponse methodNotAllowed ].
+	(self declaresBody: aRequest) ifTrue: [ ^ HttpResponse badRequest: 'a GET request takes no body' ].
 	^ nil
 ]
 
 { #category : #routing }
+HttpRequestHandler >> declaresBody: aRequest [
+	"Whether aRequest announces a body: a Transfer-Encoding header, or a Content-Length other than 0, a malformed one among them."
+	| length |
+	(aRequest headerAt: 'transfer-encoding') isNil ifFalse: [ ^ true ].
+	length := [ aRequest contentLength ] on: Error do: [ :error | error return: nil ].
+	^ length ~= 0
+]
+
+{ #category : #routing }
 HttpRequestHandler >> bodyRefusalOf: aRequest text: aString [
-	"The answer to a request whose body cannot be read (a malformed or oversize Content-Length): on /mcp 413 with JSON-RPC's parse error (-32700), as manytalk mcp answers an oversize line; elsewhere 400."
-	(aRequest path = '/mcp' and: [ mcpRoute notNil ]) ifFalse: [ ^ HttpResponse badRequest: aString ].
+	"The answer to a request whose body cannot be read, aString the error's own text: a malformed Content-Length is 400, one above maxBodyBytes 413 (the re-check of slice WS-MC3); on /mcp each carries JSON-RPC's parse error (-32700), as manytalk mcp answers an oversize line, elsewhere plain text."
+	| oversize status reason |
+	oversize := ([ aRequest contentLength ] on: Error do: [ :error | error return: 0 ]) > self class maxBodyBytes.
+	status := oversize ifTrue: [ 413 ] ifFalse: [ 400 ].
+	reason := oversize ifTrue: [ 'Content Too Large' ] ifFalse: [ 'Bad Request' ].
+	(aRequest path = '/mcp' and: [ mcpRoute notNil ]) ifFalse: [ ^ HttpResponse status: status reason: reason text: aString ].
 	^ HttpResponse
-		status: 413
-		reason: 'Content Too Large'
+		status: status
+		reason: reason
 		body: (Json render: (Dictionary new
 			at: 'jsonrpc' put: '2.0';
 			at: 'id' put: nil;
-			at: 'error' put: (Dictionary new at: 'code' put: -32700; at: 'message' put: 'Parse error: ', aString, ' (a message is at most 1 MiB)'; yourself);
+			at: 'error' put: (Dictionary new
+				at: 'code' put: -32700;
+				at: 'message' put: 'Parse error: ', aString, (oversize ifTrue: [ ' (a message is at most 1 MiB)' ] ifFalse: [ '' ]);
+				yourself);
 			yourself)) utf8Encoded
 		contentType: 'application/json'
 ]

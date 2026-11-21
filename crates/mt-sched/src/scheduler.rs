@@ -3451,10 +3451,14 @@ impl Scheduler {
                     // A held process re-arrives listed already; another attempt of an owner
                     // whose earlier attempt holds the name is held too, under an entry of its
                     // own (ADR-022 F.4) — as is a helper's re-arrival that finds the name held
-                    // again, whose earlier entry the release took off the list.
+                    // again, whose earlier entry the release took off the list. A holder whose
+                    // cancellation withdrew its entry and that arrives again from an `ensure:`
+                    // block is listed again (slice WS-K29, `withdraw_checkpoint_waits`).
                     if let Some(hold) = entry {
                         let made = self.new_level0_hold(hold);
                         state.held.push((made, name.to_owned()));
+                    } else if !state.held.iter().any(|(p, n)| *p == pid && n == name) {
+                        state.held.push((pid, name.to_owned()));
                     }
                     Reach::Hold(id)
                 }
@@ -3599,6 +3603,37 @@ impl Scheduler {
         Reach::Hold(id)
     }
 
+    /// Withdraws `pid` from the checkpoints it waits at (ADR-011 A.1, B.2, B.4; slice WS-K29): a
+    /// cancellation is being delivered to it where a wait resumes, so the wait is left unperformed
+    /// and the process arrives nowhere again — or its join goes on past a hold at
+    /// `#scopeJoinParked` without arriving there again (ADR-018 E.5, ADR-020 D.1). Its hold-list
+    /// entry goes — a held process is listed
+    /// for the one hold it parked at —, and so does its registration among the awaiters, with its
+    /// count: before this a release woke it out of whatever it waited for next, the deadlock
+    /// report named the hold or the await it had left, and a counted awaiter kept parallel mode's
+    /// every unscripted pass on the checkpoint lock. The arrival stays recorded (the script's
+    /// progress and the name's holder): should the process arrive at the name again — from an
+    /// `ensure:` block — it is the holder's re-arrival, held until the release and listed again
+    /// ([`reach`](Self::reach)). A helper's hold entry is never `pid`: the entry of an attempt
+    /// its owner's cancellation abandoned is retired at its release's pick, its token stale
+    /// (ADR-022 C.8, F.4). While a script is installed or any process awaits a checkpoint, the
+    /// checkpoints' lock once; without either, two loads.
+    pub fn withdraw_checkpoint_waits(&self, pid: Pid) {
+        if !self.script_installed.load(Ordering::SeqCst)
+            && self.awaiting.load(Ordering::SeqCst) == 0
+        {
+            return;
+        }
+        let mut state = lock(&self.checkpoints);
+        state.held.retain(|(held, _)| *held != pid);
+        let awaiters = state.awaiters.len();
+        state.awaiters.retain(|(awaiter, _)| *awaiter != pid);
+        let gone = awaiters - state.awaiters.len();
+        if gone > 0 {
+            self.awaiting.fetch_sub(gone, Ordering::SeqCst);
+        }
+    }
+
     /// Installs `script` runtime-wide (`scheduleInstall`); fails while another is installed.
     /// Clears the trace and the arrivals, so `await` sees this run only.
     pub fn install_script(&self, name: &str, script: ValidatedScript) -> Result<(), String> {
@@ -3723,10 +3758,11 @@ impl Scheduler {
     /// clears. The executor asks before it resumes a settlement parked at a hold (C.3; slice
     /// WS-K28), because any wake but the release — a moot wake left for a park in parallel mode
     /// ([`wake`]), a cancellation request — makes such a process runnable while its hold still
-    /// stands. Only the hold's own checkpoint counts: a process cancelled while held elsewhere
-    /// keeps that entry (the cancellation is delivered without a re-arrival), and its later
-    /// settlement hold must not wait for that checkpoint's release (the WS-K28 review's m1). A
-    /// helper's hold entry is never `pid`.
+    /// stands. Only the hold's own checkpoint counts (the WS-K28 review's m1): a process cancelled
+    /// while held elsewhere kept that entry until slice WS-K29 withdrew it at the cancellation's
+    /// delivery ([`withdraw_checkpoint_waits`](Self::withdraw_checkpoint_waits)), and its later
+    /// settlement hold must not wait for that checkpoint's release either way. A helper's hold
+    /// entry is never `pid`.
     ///
     /// [`wake`]: Self::wake
     pub fn holds_at_checkpoint(&self, pid: Pid, id: CheckpointId) -> bool {

@@ -349,9 +349,11 @@ impl Interpreter {
 
     /// What `oop` names as an `AllocationLease` handle, or `None` when it is not one.
     pub fn allocation_lease_of(&self, heap: &Heap, oop: Oop) -> Option<LeaseHandle> {
+        // Slice WS-K34: the runtime's own handle (runtime-protected), never a look-alike.
         if !oop.is_reference()
             || !self.is_instance_of_well_known(heap, oop, well_known_classes::ALLOCATION_LEASE)
             || heap.len(oop) < al::SLOT_COUNT
+            || heap.tag(oop) != Tag::RUNTIME
         {
             return None;
         }

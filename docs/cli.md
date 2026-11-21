@@ -257,13 +257,21 @@ nothing answers; 32 GiB on the release machine). Each semispace reserves the cei
 (`HeapConfig::ceiling_words`), the collection threshold's bound is the ceiling less the
 compaction's side tables, about 0.98 of it, under `--gc-compact auto` and `always` and half of it
 under `never` (ADR-034 B.1, B.3, C.1), and the heap rule (E.2) adapts the threshold below it,
-keeping pauses near 2.5 % of the time. A ceiling below what the
-image needs is a usage error, exit status 2, naming what it needs — under `--gc-compact never` twice
-the image, under `auto` and `always` the image and its side tables, about 1.02 times it (ADR-034
-C.3) —, and so is a ceiling the system refuses to reserve; a refused default ceiling is halved, down
-to 2 GiB, and the lowering said once on standard error. At the bound, a request that still does not
-fit after a collection is what heap exhaustion is without it: `ResourceExhausted` under an
-allocation lease, in plain code the existing fatal error, exit status 1.
+keeping pauses near 2.5 % of the time. **The compacting bound** (C′, below) also reserves the
+compaction's shadow pool (slice WS-RC6): a buffer of 32 KiB for each copy thread the machine
+allows — `RuntimeDiagnostics heap`'s `copyThreadsMaximum`, the processors the process may use less
+one, or the start's `--gc-threads` where higher —, at most a 128th of the ceiling: 480 KiB on the
+release machine (15 copy threads). So the bound is the machine's: the same at every
+start on one machine, whatever the count-up chooses and with or without `--gc-threads`, and
+different on a machine with other processors, by at most the 128th; a bound meant to repeat is
+stated per machine, with its `copyThreadsMaximum` (on a 64M ceiling 8 152 026 words at 15 and
+8 148 016 at 16 or more). A ceiling below what the image needs is a usage error, exit status 2,
+naming what it needs — under `--gc-compact never` twice the image, under `auto` and `always` the
+image and its side tables, about 1.02 times it (ADR-034 C.3) —, and so is a ceiling the system
+refuses to reserve; a refused default ceiling is halved, down to 2 GiB, and the lowering said once
+on standard error. At the bound, a request that still does not fit after a collection is what heap
+exhaustion is without it: `ResourceExhausted` under an allocation lease, in plain code the existing
+fatal error, exit status 1.
 
 **On Windows the ceiling bounds the commit charge too** ([ADR-034
 C.6](adr/ADR-034-sliding-compaction.md); the administrator's decisions D124 and D125; slice
@@ -371,12 +379,15 @@ meaning: V₀'s rule off, every collection copying with at most N threads. N run
 processors the process may use less one (`RuntimeDiagnostics heap`'s `copyThreadsMaximum`); the
 start's `--gc-threads` keeps its range of 1 to 4 096, and setting the start's count again is always
 taken and brings the start's V₀ back. The world is stopped for the change, so it applies from the
-next collection on, never inside one. A higher count's copy threads are made after the stop, where
-the heap makes copy threads at all (past 32 MiB live); a lower count leaves the threads beyond it
-parked. The copying bound counts a copy chunk per thread, so `auto`'s switch is decided again
-(below). The count-up's knee stays reported in `RuntimeDiagnostics copyThreads`;
-`RuntimeDiagnostics heap` reports the count in force. It is refused under the reference executor
-with a Level 0 form, where every copy stays at one thread so that a seed repeats.
+next collection on, never inside one. Every count it can set finds the compaction's shadow buffers
+waiting (slice WS-RC6): the pool is sized at the start by `copyThreadsMaximum`, or the start's
+count where higher, so a raised count neither grows the pool nor moves the compacting bound. A
+higher count's copy threads are made after the stop, where the heap makes copy threads at all (past
+32 MiB live); a lower count leaves the threads beyond it parked. The copying bound counts a copy
+chunk per thread, so `auto`'s switch is decided again (below). The count-up's knee stays reported in
+`RuntimeDiagnostics copyThreads`; `RuntimeDiagnostics heap` reports the count in force. It is
+refused under the reference executor with a Level 0 form, where every copy stays at one thread so
+that a seed repeats.
 
 **Replay.** A change a program makes, `RuntimeDiagnostics copyThreads:` or `compactionSetting:` in
 its own code, is part of the run: under the reference executor it falls where the program and the
@@ -398,9 +409,12 @@ WS-RC2, WS-RC2d) says which full collections compact the heap in place instead o
   compacts. On Windows, where the heap commits its reservation as it fills, the test also asks
   the system for the copy's commit ahead, and a copy whose commit is refused compacts instead of
   ending the process out of memory (ADR-034 B.2; slice WS-RC3). The threshold's bound is C′ from
-  the start (the administrator's decision D116; C′ = the ceiling × 16 384 ÷ 16 744, about 0.978
-  of it: the threshold and its side tables,
-  `HeapConfig::compacting_bound_words`), so that `--heap-limit` holds a live set up to about 0.98
+  the start (the administrator's decision D116; C′ = (the ceiling − the shadow pool) × 16 384 ÷
+  16 736 since slice WS-RC6, about 0.979 of it: the threshold and its side tables, the pool a
+  buffer of 32 KiB for each copy thread the machine allows (`copyThreadsMaximum`, or the start's
+  count where higher), at most a 128th of the ceiling, the bound so the machine's;
+  `HeapConfig::compacting_bound_words`), so that
+  `--heap-limit` holds a live set up to about 0.98
   of itself and a heap whose live words pass about a quarter of the ceiling compacts at the heap
   rule's floor of twice them instead of collecting more often. The **copying bound** — half the
   ceiling less the last copy's tails, a TLAB tail a worker and half the next copy's tails as the
@@ -606,9 +620,9 @@ not on the terminal.
 | `--port <n>` | The port to bind, 0 to 65535: default 8765; 0 picks a free port; a port that cannot be bound exits 1 |
 | `--assets-dir <dir>` | Serves the page, scripts and styles from the files of the directory (the repository's `web/` while developing them) instead of the copies embedded in the image; the image may then read that directory |
 | `--sources-dir <dir>` | Lets the browser's edits rewrite the Tonel files of the directory, a working copy of `corpus/` ([ADR-021 D.6](adr/ADR-021-m7-first-outcome.md); [web-tools.md](web-tools.md)) |
-| `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and serves it, the browser's write-back granted the project's sources root and confined to the application's packages ([below](#serving-a-project)); not with `--image` or `--sources-dir` |
+| `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and serves it, the browser's write-back granted the project's sources root and confined to the application's packages ([below](#serving-a-project)); with `--mcp` it first takes the project's lock, as `manytalk mcp --project` does ([below](#the-mcp-endpoint-at-mcp)); not with `--image` or `--sources-dir` |
 | `--open` | After the serving line, launches the default browser on the URL: `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows (ADR-021 G.4, slice WS-E8.1; ADR-024 B.3). Off by default: the URL carries the session token ([SECURITY.md](../SECURITY.md)), so opening it is opt-in |
-| `--token-file <file>` | Also writes the URL with the page's token to the file, for a script (ADR-035 D.3; slice WS-MC3): created afresh, readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the serving line and removed at a clean stop — only while it is still the file this server wrote, so that a second server given the same path keeps its own. It replaces only an empty file or one manytalk wrote; a link, a directory or another file at the path is refused, exit 1, and so is the path of `--mcp-token-file`: each token has a file of its own |
+| `--token-file <file>` | Also writes the URL with the page's token to the file, for a script (ADR-035 D.3; slice WS-MC3): created afresh, readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the serving line and removed at a clean stop and at `SIGINT` and `SIGTERM` — only while it is still the file this server wrote, so that a second server given the same path keeps its own. It replaces only an empty file or one manytalk wrote; a link, a directory or another file at the path is refused, exit 1, and so is the path of `--mcp-token-file`: each token has a file of its own |
 | `--mcp` | Also serves the image's MCP endpoint at `/mcp` ([below](#the-mcp-endpoint-at-mcp)) |
 | `--mcp-token-file <file>` | With `--mcp`: the file the MCP token is written to, alone — by default `~/.manytalk/tokens/<port>.mcp.token`, in the user's home and outside every project —, under `--token-file`'s rules; standard error names the file, never the token. Without `--mcp` a usage error |
 | `--mcp-tools all\|read` | With `--mcp`: every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md)) — browsing, the transcript, `image_info` and the diagnostics alone —, a boundary here: no request on `/mcp` evaluates, changes code or cancels, and the MCP token opens nothing else. Without `--mcp` a usage error |
@@ -626,7 +640,17 @@ or the end of standard input when it is a terminal (a console on Windows), a pip
 the page's Stop server button (`server.stop`), stops it cleanly, exit 0. Standard input at
 `/dev/null` (`NUL` on Windows) or a file — a script's background job — stops nothing, so `nohup
 manytalk serve … &` keeps serving; start a background job of an interactive shell with
-`< /dev/null`. Ctrl-C ends the process at once.
+`< /dev/null`. Ctrl-C ends the process at once. **Signals** (the administrator's decision D134;
+slice WS-MC3b): with a token file — `--token-file`, or the MCP token's under `--mcp` — `SIGINT`
+(Ctrl-C) and `SIGTERM` remove the files this server wrote and still holds, and the process then
+ends as the signal ended it before, its status the signal's (a shell reports 130 and 143) — the
+signal sent again by `/bin/kill`; where that cannot run (a minimal container without it), the
+process exits at once with 130 or 143 as an exit code, which a parent's `waitpid` tells from a
+signal —; a
+signal the process started ignoring — `SIGINT` in a script's background job — stays ignored, so
+such a job keeps serving through it, as before. `SIGKILL`, a crash and the terminal's closing
+(`SIGHUP`) leave the files; so does Ctrl-C in a Windows console, which ends the process with status
+`0xC000013A` and is not caught there.
 
 #### Serving a project
 
@@ -674,17 +698,27 @@ is in <file>`.
   notification of it comes before the response — an event stream (`text/event-stream`,
   `X-Accel-Buffering: no`) of its `notifications/progress` and then the response.
 - **Limits** ([ADR-035 E.4, E.6](adr/ADR-035-claude-code-mcp.md)): a body of at most 1 MiB (a larger
-  one is 413 with JSON-RPC's parse error, unread; the `Host`, `Origin` and token checks come before
-  any body is read); an evaluation's `timeoutSeconds` and a test run's cap at most 240 s, below
-  Claude Code's idle window on HTTP. **Cancelling**: under the modern revision a client's closing of
-  the response stream cancels its request; under the legacy one a disconnect does not,
-  `notifications/cancelled` does, and the cancelled request's `POST` is answered 202 with no body. A
-  request still waiting when the server stops is answered 503, one the endpoint failed on 500, both
-  with JSON-RPC's internal error (-32603).
+  one is 413 with JSON-RPC's parse error, unread, a malformed `Content-Length` 400, each message
+  the error's own text; the `Host`, `Origin` and token checks come before any body is read; every
+  other route takes no body, and a `GET` that declares one is 400, any other method 405, before a
+  byte of it is read — a body is read in time proportional to its length, about half a second for
+  1 MiB in a release build, since slice WS-MC3b); an evaluation's `timeoutSeconds` and a test
+  run's cap at most 240 s, below Claude Code's idle window on HTTP. **Cancelling**: under the
+  modern revision a client's closing of the response stream cancels its request; under the legacy
+  one a disconnect does not, `notifications/cancelled` does, and the cancelled request's `POST` is
+  answered 202 with no body. A request still waiting when the server stops is answered 503, one
+  the endpoint failed on 500, both with JSON-RPC's internal error (-32603).
 - **Stopping** the server — a `stop` line, the end of a watched standard input, the page's Stop
   server button — closes every workspace with it and removes both token files (each only while it
-  is still this server's). Ctrl-C ends the process at once and leaves them: until the next start
-  on that port `manytalk mcp header --port` prints a token no server accepts.
+  is still this server's). `SIGINT` (Ctrl-C) and `SIGTERM` end the process at once, as before, and
+  remove both files first (D134; [above](#serve)); what ends it otherwise — `SIGKILL`, a crash,
+  `SIGHUP`, a Windows console's Ctrl-C — leaves them, and until the next start on that port
+  `manytalk mcp header --port` prints a token no server accepts.
+- **The project's lock** (slice WS-MC3b): under `--project` the command takes `<dir>/build/mcp.lock`
+  before it builds, as `manytalk mcp --project` does, so that one MCP endpoint writes the project's
+  sources: a second Claude Code session in the project attaches to this server, and a `manytalk mcp
+  --project` or a second `serve --project --mcp` for it is refused at once, exit 1, naming the
+  holder's pid. The clean stop releases it. `serve --project` without `--mcp` takes none.
 
 ### `mcp`
 
@@ -701,7 +735,7 @@ or printed unless `--web-port` asks (D.2).
 
 | Option | What it does |
 |---|---|
-| `--project <dir>`, `--kernel <dir>` | With a `project.st` in the directory: takes the project's lock, `<dir>/build/mcp.lock` — a second `manytalk mcp` for the project is refused at once, exit 1, naming the holder's pid on standard error; a lock whose holder is gone is taken over, since the operating system releases it with its process —, removes the temporary files an interrupted write left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone, each named on standard error), builds the project's image afresh from both roots ([application projects](#application-projects)) and grants the endpoint's code tools the project's sources root, confined as `serve --project` confines the browser's ([serving a project](#serving-a-project)). Without a `project.st` there, the kernel image with no write grant and no lock, which `image_info`'s `note` says; never a failure for want of a project. Not with `--image` |
+| `--project <dir>`, `--kernel <dir>` | With a `project.st` in the directory: takes the project's lock, `<dir>/build/mcp.lock` — a second `manytalk mcp` for the project, or one while `manytalk serve --project --mcp` holds the lock, is refused at once, exit 1, naming the holder's pid on standard error; a lock whose holder is gone is taken over, since the operating system releases it with its process —, removes the temporary files an interrupted write left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone, each named on standard error), builds the project's image afresh from both roots ([application projects](#application-projects)) and grants the endpoint's code tools the project's sources root, confined as `serve --project` confines the browser's ([serving a project](#serving-a-project)). Without a `project.st` there, the kernel image with no write grant and no lock, which `image_info`'s `note` says; never a failure for want of a project. Not with `--image` |
 | `--image <image>` | Without `--project`: the image to serve, found otherwise as `run` finds it ([where the image comes from](#where-the-image-comes-from)) |
 | `--web-port <n>` | Also serves the browser tools on 127.0.0.1 at the port (0 picks a free one) on the same image, sharing its sources writer, so that the developer watches the agent's work; a tab's **Cancel…** of a workspace's evaluation reaches the endpoint. Needs `--token-file` |
 | `--token-file <file>` | With `--web-port`: the file the browser tools' URL, with the page's token, is written to — created afresh, readable by its user alone (mode 0600 on POSIX), removed at a clean stop; standard error names the file, never the token ([SECURITY.md](../SECURITY.md)). It replaces only an empty file or one it wrote; a link, a directory or another file at the path is a usage error |
@@ -832,6 +866,7 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_LEVEL0_BOUND=FILE` | `level0-bound` | Appends the Level 0 levers' census, one JSON report; under a `--level0` form K row 6's no-record candidacies |
 | `MANYTALK_LEVEL0_BOUND_TIMING=FILE` | `level0-bound` | Samples the time inside primitives and collections (ADR-029 A.3's `π`) |
 | `MANYTALK_GC_LOG` | `gc-log` | Report: one record per collection |
+| `MANYTALK_GC_WHATIF=1` | `gc-log` | Adds to each compaction's record the plan's chain without shadows (`chain_uncut=`) and WS-RC5's dense-prefix what-ifs, work the measured pause otherwise does not carry; any other value is off (ADR-034 A.4, B.6; slice WS-RC6) |
 | `MANYTALK_GC_CENSUS` | `gc-census` | Report: the census's counts |
 | `MANYTALK_GC_NURSERY=SIZE` | `gc-log`, `gc-census` | Places the collections every B_Y = max(N_Y, U) words carved above the last copy's top: bytes, or with `K`, `M`, `G`; at least 64K; a malformed value stops the start (ADR-033 D.2) |
 | `MANYTALK_COUNT_UP_SALT=<per mille>` | `count-up-knobs` | The share of the count-up's scratch graph's words in salt, 0 to 700 (D105) |

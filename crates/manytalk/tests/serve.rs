@@ -3857,3 +3857,520 @@ fn a_shared_token_file_is_removed_by_its_last_writer_alone() {
     assert!(!same.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Starts `manytalk serve --port 0 --mcp` on `image` with the page's token in `page_file` and the
+/// MCP token in `mcp_file`, standard input at `/dev/null` — what a background job or a terminal's
+/// `nohup` has —, so that only a signal ends it.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn start_with_token_files(image: &Path, page_file: &Path, mcp_file: &Path) -> Server {
+    Server::start_args(
+        &[
+            "--image",
+            image.to_str().unwrap(),
+            "--mcp",
+            "--token-file",
+            page_file.to_str().unwrap(),
+            "--mcp-token-file",
+            mcp_file.to_str().unwrap(),
+        ],
+        false,
+    )
+}
+
+/// Sends `signal` (`-INT`, `-TERM`) to the process `pid` with `/bin/kill`, run as a process.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn send_signal(signal: &str, pid: u32) {
+    let sent = Command::new("/bin/kill")
+        .arg(signal)
+        .arg(pid.to_string())
+        .status()
+        .expect("/bin/kill runs");
+    assert!(sent.success(), "{signal} {pid}");
+}
+
+/// The status of a process that catches nothing — `/bin/sleep` — ended by `signal`: what `serve`'s
+/// status was before the administrator's decision D134, and must stay. `None` when the signal does
+/// not end it within 10 s: the test's environment ignores the signal (a background job of a
+/// non-interactive shell starts with `SIGINT` ignored), and a server it starts ignores it too.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn status_of_an_uncaught(signal: &str) -> Option<ExitStatus> {
+    let mut sleeper = Command::new("/bin/sleep")
+        .arg("60")
+        .spawn()
+        .expect("/bin/sleep runs");
+    send_signal(signal, sleeper.id());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if let Some(status) = sleeper.try_wait().unwrap() {
+            return Some(status);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+    None
+}
+
+/// Whether `server` is still running half a second after a signal — ten times the termination
+/// watcher's look —, its `/mcp` answering with `token`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn still_serving(server: &mut Server, token: &str) -> bool {
+    std::thread::sleep(Duration::from_millis(500));
+    server.child.try_wait().unwrap().is_none()
+        && modern(server.port, token, 9, "tools/list", None, "").status == 200
+}
+
+/// The administrator's decision D134: `SIGINT` or `SIGTERM` makes `manytalk serve` remove the token
+/// files it wrote and still holds — the page's `--token-file` and the MCP token's file — and end
+/// with the status the signal gave it before (that of a process that catches nothing). Two servers
+/// share one `--mcp-token-file`, the second replacing the first's file (the review of slice
+/// WS-MC3, m2): the first's signal removes its page file and leaves the second's live MCP token,
+/// which still opens `/mcp`; the second's signal removes both of its files. Neither token reaches
+/// an output. Where the test's environment ignores the signal, the server ignores it too, as
+/// before, and keeps its files.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn a_signal_removes_the_token_files(signal: &str, name: &str) {
+    use std::os::unix::process::ExitStatusExt;
+    let Some(image) = kernel(name) else {
+        return;
+    };
+    let dir = image.parent().unwrap().to_path_buf();
+    let (first_page, second_page) = (dir.join("first.page.token"), dir.join("second.page.token"));
+    let shared = dir.join("tokens").join("shared.mcp.token");
+    let mut first = start_with_token_files(&image, &first_page, &shared);
+    let first_token = std::fs::read_to_string(&shared).unwrap();
+    let second = start_with_token_files(&image, &second_page, &shared);
+    let second_token = std::fs::read_to_string(&shared).unwrap();
+    assert!(
+        first_token != second_token && first_page.is_file() && second_page.is_file(),
+        "both servers wrote their files"
+    );
+    let tokens = [
+        first.token.clone(),
+        second.token.clone(),
+        first_token.trim().to_string(),
+        second_token.trim().to_string(),
+    ];
+    let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let Some(uncaught) = status_of_an_uncaught(signal) else {
+        send_signal(signal, first.child.id());
+        assert!(
+            still_serving(&mut first, tokens[3]) && first_page.is_file(),
+            "{signal}, which this environment ignores, ended the server or took its file"
+        );
+        println!("{signal} is ignored here: the server ignores it too, as before");
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    };
+    let expected = if signal == "-INT" { 2 } else { 15 };
+    assert_eq!(uncaught.signal(), Some(expected), "{uncaught:?}");
+
+    let sent = Instant::now();
+    send_signal(signal, first.child.id());
+    let (status, _, err) = first.wait_for_exit();
+    println!(
+        "{signal}: the first server ended in {} ms",
+        sent.elapsed().as_millis()
+    );
+    assert_eq!(
+        status,
+        uncaught,
+        "{signal}: the status is a process's the signal ends: {}",
+        redacted(&err, &tokens)
+    );
+    assert!(
+        !first_page.exists(),
+        "{signal}: the first's page file is removed"
+    );
+    assert!(
+        std::fs::read_to_string(&shared).is_ok_and(|text| text == second_token),
+        "{signal}: the first's signal removed or changed the second's live MCP token file"
+    );
+    let reply = modern(second.port, tokens[3], 1, "tools/list", None, "");
+    assert_eq!(
+        reply.status, 200,
+        "the second server's token still opens /mcp"
+    );
+    assert_no_token(&[&err], &tokens);
+
+    send_signal(signal, second.child.id());
+    let (status, _, err) = second.wait_for_exit();
+    assert_eq!(
+        status,
+        uncaught,
+        "{signal}: the second's status: {}",
+        redacted(&err, &tokens)
+    );
+    assert!(
+        !second_page.exists() && !shared.exists(),
+        "{signal}: the second's signal removes both of its files"
+    );
+    assert_no_token(&[&err], &tokens);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn sigint_removes_the_token_files_and_ends_serve_as_before() {
+    a_signal_removes_the_token_files("-INT", "sigint-files");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn sigterm_removes_the_token_files_and_ends_serve_as_before() {
+    a_signal_removes_the_token_files("-TERM", "sigterm-files");
+}
+
+/// A shell that runs a server as its background job, stopped when dropped — the job by its pid
+/// while the shell still waits for it, so that the pid is still the job's, then the shell —, so
+/// that a failing assertion leaves nothing running (the review of slice WS-MC3b, n4).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+struct ShellJob {
+    shell: Child,
+    job: Option<u32>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl Drop for ShellJob {
+    fn drop(&mut self) {
+        if let (Some(job), Ok(None)) = (self.job, self.shell.try_wait()) {
+            let _ = Command::new("/bin/kill")
+                .arg("-KILL")
+                .arg(job.to_string())
+                .status();
+        }
+        let _ = self.shell.kill();
+        let _ = self.shell.wait();
+    }
+}
+
+/// D134 changes nothing a signal did before: a background job of a non-interactive shell starts
+/// with `SIGINT` ignored, and `manytalk serve … &` in a script went on serving through a `SIGINT`.
+/// It still does, its files in place; `SIGTERM`, which the job does not ignore, removes them and
+/// ends it as it ends `/bin/sleep`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_signal_ignored_at_the_start_stays_ignored() {
+    let Some(image) = kernel("ignored-signal") else {
+        return;
+    };
+    let Some(uncaught) = status_of_an_uncaught("-TERM") else {
+        println!("skipped: SIGTERM is ignored here");
+        return;
+    };
+    let dir = image.parent().unwrap().to_path_buf();
+    let (page_file, mcp_file) = (dir.join("page.token"), dir.join("mcp.token"));
+    // The shell starts the server as a background job, `SIGINT` ignored, and names its pid on
+    // standard error; the server's standard output is the shell's.
+    let shell = common::command_at("/bin/sh")
+        .arg("-c")
+        .arg("\"$@\" < /dev/null & job=$!; echo \"$job\" >&2; wait \"$job\"")
+        .arg("sh")
+        .arg(env!("CARGO_BIN_EXE_manytalk"))
+        .args([
+            "serve",
+            "--port",
+            "0",
+            "--image",
+            image.to_str().unwrap(),
+            "--mcp",
+        ])
+        .args(["--token-file", page_file.to_str().unwrap()])
+        .args(["--mcp-token-file", mcp_file.to_str().unwrap()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("/bin/sh runs");
+    let mut job = ShellJob { shell, job: None };
+    let mut err = BufReader::new(job.shell.stderr.take().unwrap());
+    let mut pid = String::new();
+    err.read_line(&mut pid).unwrap();
+    let pid: u32 = pid
+        .trim()
+        .parse()
+        .unwrap_or_else(|_| panic!("no pid: {pid:?}"));
+    job.job = Some(pid);
+    let mut out = BufReader::new(job.shell.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    let port: u16 = line
+        .trim_end()
+        .strip_prefix("serving http://127.0.0.1:")
+        .and_then(|rest| rest.split('/').next())
+        .and_then(|port| port.parse().ok())
+        .unwrap_or_else(|| panic!("no serving line"));
+    let token = std::fs::read_to_string(&mcp_file)
+        .unwrap()
+        .trim()
+        .to_string();
+
+    send_signal("-INT", pid);
+    std::thread::sleep(Duration::from_millis(500));
+    let reply = modern(port, &token, 1, "tools/list", None, "");
+    assert_eq!(reply.status, 200, "SIGINT, ignored, ended the server");
+    assert!(
+        page_file.is_file() && mcp_file.is_file(),
+        "SIGINT, ignored, took a file"
+    );
+
+    send_signal("-TERM", pid);
+    // The shell's `wait` answers the job's status as a shell reports it, 128 + 15, and the shell
+    // exits with it.
+    let status = job.shell.wait().unwrap();
+    assert_eq!(status.code(), Some(128 + 15), "{status:?}, {uncaught:?}");
+    assert!(
+        !page_file.exists() && !mcp_file.exists(),
+        "SIGTERM removes both files"
+    );
+    let mut rest = String::new();
+    err.read_to_string(&mut rest).unwrap();
+    assert_no_token(&[&rest], &[&token]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The re-check of slice WS-MC3, m8 (slice WS-MC3b): a body is read in time proportional to its
+/// length — before, each 4 KiB chunk copied the whole buffer again, and 128 KB took 12 to 16 s, 1
+/// MiB about 12 minutes. A body of 1 MiB, the most `/mcp` takes, sent whole, is read and answered
+/// (400, not JSON) within a limit far below the quadratic cost even of a debug build; a body of 8
+/// KiB, read past the buffered chunk, reaches the endpoint intact (a `tools/list` whose params
+/// carry it is answered 200). The routes that take no body answer a head that declares 512 KiB at
+/// once, without waiting for it: a GET 400, a POST 405.
+#[test]
+fn a_long_body_is_read_in_linear_time_and_a_route_without_one_refuses_it_unread() {
+    let Some(image) = kernel("long-body") else {
+        return;
+    };
+    let mcp = McpServer::start(&image, &[]);
+    let (port, token) = (mcp.server.port, mcp.token.clone());
+    const LIMIT: Duration = Duration::from_secs(180);
+    let body = vec![b'x'; 1024 * 1024];
+    let mut stream = connect(port);
+    stream.set_read_timeout(Some(LIMIT)).unwrap();
+    stream.set_write_timeout(Some(LIMIT)).unwrap();
+    let head = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    let sent = Instant::now();
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(&body).unwrap();
+    stream.flush().unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).unwrap();
+    let took = sent.elapsed();
+    let reply = parse_reply(&response);
+    assert_eq!(reply.status, 400, "{}", redacted(&reply.body, &[&token]));
+    assert!(reply.body.contains("\"code\":-32700"), "{reply:?}");
+    assert!(reply.body.contains("the body is not JSON"), "{reply:?}");
+    assert!(took < LIMIT, "1 MiB took {took:?}");
+    println!(
+        "a body of 1 MiB read and answered in {} ms",
+        took.as_millis()
+    );
+
+    let pad = "x".repeat(8 * 1024);
+    let padded = modern(
+        port,
+        &token,
+        2,
+        "tools/list",
+        None,
+        &format!(r#""pad":"{pad}""#),
+    );
+    assert_eq!(padded.status, 200, "{}", redacted(&padded.body, &[&token]));
+    assert!(padded.body.contains("\"tools\":["), "{padded:?}");
+
+    for (method, target, status) in [
+        ("GET", format!("/?token={}", mcp.server.token), 400),
+        ("GET", "/web/app.js".to_string(), 400),
+        ("POST", "/nope".to_string(), 405),
+    ] {
+        let mut stream = connect(port);
+        let asked = Instant::now();
+        write!(
+            stream,
+            "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 524288\r\n\r\n"
+        )
+        .unwrap();
+        stream.flush().unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).unwrap();
+        let reply = parse_reply(&response);
+        assert_eq!(
+            reply.status,
+            status,
+            "{method} {}",
+            target.split('?').next().unwrap()
+        );
+        assert!(
+            asked.elapsed() < Duration::from_secs(9),
+            "{method}: the head was answered before its body's 10 s wait ended: {:?}",
+            asked.elapsed()
+        );
+    }
+    let (status, _, err) = mcp.stop();
+    assert_eq!(status.code(), Some(0), "{}", redacted(&err, &[&token]));
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// The output of `command`, which must end within `limit`: else it is killed and the test fails,
+/// so that a refusal that does not come never hangs the test (the review of slice WS-MC3b, n4).
+fn output_within(mut command: Command, limit: Duration) -> std::process::Output {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the manytalk binary runs");
+    let deadline = Instant::now() + limit;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{command:?} did not end within {limit:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.wait_with_output().unwrap()
+}
+
+/// Slice WS-MC3b (n6 of the review of slice WS-MC3): `serve --project --mcp` takes C.3's project
+/// lock, `build/mcp.lock`, holding its pid, as `manytalk mcp --project` does — one MCP endpoint
+/// writes a project's sources —, so that a second `serve --project --mcp` and a `manytalk mcp
+/// --project` for the project are refused at once, naming the holder, before they build; the clean
+/// stop releases the lock.
+#[test]
+fn serve_project_mcp_takes_the_projects_lock() {
+    let corpus = repo_root().join("corpus");
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let corpus = corpus.canonicalize().unwrap();
+    let dir = std::env::temp_dir().join(format!("manytalk-serve-lock-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let project = dir.join("shapes");
+    copy_tree(&repo_root().join("examples/shapes"), &project);
+    let _ = std::fs::remove_dir_all(project.join("build"));
+    let project = project.canonicalize().unwrap();
+    let (p, k) = (project.to_str().unwrap(), corpus.to_str().unwrap());
+    let first_file = dir.join("first.mcp.token");
+    let server = Server::start_args(
+        &[
+            "--project",
+            p,
+            "--kernel",
+            k,
+            "--mcp",
+            "--mcp-token-file",
+            first_file.to_str().unwrap(),
+        ],
+        true,
+    );
+    let lock = project.join("build/mcp.lock");
+    let holder = server.child.id().to_string();
+    assert_eq!(std::fs::read_to_string(&lock).unwrap().trim(), holder);
+    let second_file = dir.join("second.mcp.token");
+    let mut second = manytalk();
+    second
+        .args([
+            "serve",
+            "--port",
+            "0",
+            "--project",
+            p,
+            "--kernel",
+            k,
+            "--mcp",
+        ])
+        .args(["--mcp-token-file", second_file.to_str().unwrap()]);
+    let mut stdio = manytalk();
+    stdio.args(["mcp", "--project", p, "--kernel", k]);
+    let refused = [
+        output_within(second, PATIENCE),
+        output_within(stdio, PATIENCE),
+    ];
+    for output in &refused {
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{err}");
+        assert!(
+            err.contains(&format!("is held by process {holder}")) && err.contains("refused"),
+            "{err}"
+        );
+    }
+    assert!(
+        !second_file.exists(),
+        "a refused start writes no token file"
+    );
+    let mut server = server;
+    let mut stdin = server.stdin.take().unwrap();
+    writeln!(stdin, "stop").unwrap();
+    stdin.flush().unwrap();
+    let (status, _, err) = server.wait_for_exit();
+    drop(stdin);
+    assert_eq!(status.code(), Some(0), "stopped: {}", err.lines().count());
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap(),
+        "",
+        "the clean stop releases the lock"
+    );
+    assert!(
+        !first_file.exists(),
+        "the clean stop removes the token file"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The resident memory of the process `pid` in KiB, read by `ps -o rss=` run as a process.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn resident_kib(pid: u32) -> u64 {
+    let output = Command::new("ps")
+        .args(["-o", "rss=", "-p", &pid.to_string()])
+        .output()
+        .expect("ps runs");
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .unwrap_or_else(|_| panic!("no resident size for {pid}"))
+}
+
+/// The review of slice WS-MC3b, m1: a read holds memory in proportion to what arrived, not to what
+/// a peer declared. Four WebSocket frames each declare a payload of 16 MiB — the most a frame may
+/// carry — and send 16 bytes of it; while their reads wait for the rest, the server's resident
+/// memory grows by less than one declared payload (a buffer of the declared length, allocated
+/// before anything arrived, made it grow by 96 MiB for the four).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_declared_payload_holds_no_memory_before_it_arrives() {
+    let Some(image) = kernel("declared-payload") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let pid = server.child.id();
+    let mut sockets: Vec<TcpStream> = (0..4).map(|_| upgrade(port, &token)).collect();
+    std::thread::sleep(Duration::from_secs(1));
+    let before = resident_kib(pid);
+    let mask = [0x37u8, 0xfa, 0x21, 0x3d];
+    for socket in &mut sockets {
+        // FIN and binary, masked, the 64-bit length 16 MiB, the key, then 16 bytes of the payload.
+        let mut frame = vec![0x82, 0x80 | 127];
+        frame.extend_from_slice(&(16u64 * 1024 * 1024).to_be_bytes());
+        frame.extend_from_slice(&mask);
+        frame.extend((0..16).map(|i| b'x' ^ mask[i % 4]));
+        socket.write_all(&frame).unwrap();
+        socket.flush().unwrap();
+    }
+    std::thread::sleep(Duration::from_secs(2));
+    let after = resident_kib(pid);
+    let grown = after.saturating_sub(before);
+    println!("four declared payloads of 16 MiB: resident {before} KiB, then {after} KiB");
+    assert!(
+        grown < 16 * 1024,
+        "the server grew by {grown} KiB for four payloads it was only told of"
+    );
+    drop(sockets);
+    let _ = server.finish();
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}

@@ -200,6 +200,19 @@ argument or through them, authorizes each read and write under the calling proce
 authority before its first effect. The trusted accessors serve runtime-protected objects and
 completed values, and storage that is fresh or already authorized. The host has no authority
 context, so a host primitive authorizes what the host will read (ADR-002, WS-K1).
+What a trusted primitive reads or writes *through* — a class's method dictionary, a control's
+registrations, a closure's block and outer context, a handle's record index — it takes by
+positive identity, never by class, shape or length, because any method may name any primitive and
+`basicNew:` makes an instance of any class with chosen slots: a behavior only when the class table
+records it (`Interpreter::is_recorded_behavior`), compiled code, contexts and the runtime's
+capabilities (controls, shared regions, lease, task, cancellation, transfer-receiver, scope,
+shared-reference and actor handles, safe callables) only when runtime-protected, as only the
+runtime's constructors allocate them, and a failure description only as the encoder completed it
+(slices WS-K33, WS-K34; §28.2, §28.3). The rule takes a closure's block and outer context each
+as the runtime's, not as the pair the closure was made over: a closure's copy given another
+context of its own process writes that context's argument slots, which `Context >> tempAt:put:`
+refuses (§6.8.1, §6.8.4). Closing that needs the closure's or the block's layout to bind the
+block to its outer code (ADR-005), a follow-up.
 
 **The caches measured, slice WS-P1.2 (ADR-021 E.4 a, c; 2026-10-27).** The sets stay
 direct-mapped, a tag's way `tag & 15`: the measuring build (`--features barrier-stats`, never
@@ -287,7 +300,13 @@ its implementation notes):
 
 - The deques are mutex-protected band queues; Chase–Lev waits for a measurement that shows the
   lock (at M2's exit the queue locks took about 1 % of the samples, so it is not adopted).
-- Cancellation reaches a parked target by a wake, not through the attention word.
+- Cancellation reaches a parked target by a wake, not through the attention word. A target parked
+  at a checkpoint — held there under a script, or in `Checkpoint await:` — leaves the hold list or
+  the awaiters where the cancellation is delivered, before its `ensure:` blocks run
+  (`Scheduler::withdraw_checkpoint_waits`; ADR-011's fix notes "WS-K29"); its arrival stays
+  recorded. A join held at `#scopeJoinParked` whose step goes on without arriving there again —
+  the owner's cancellation accepted, the scope settled — leaves the list too; a scope's join that
+  any other wake reaches parks at the hold again.
 - `--reference` stays the default.
 - `--parallel`/`--workers N` select the parallel executor. On Windows the default is one processor
   group's processors less one, and Windows places the workers at every count: the administrator's
@@ -410,7 +429,19 @@ engine plan's rows RZ and RC).*
   each block of 64 its offset, so that new(A) is three loads and a popcount with no forwarding
   word, the roots visited twice in the stop — to mark, then to rewrite, their records compared in
   every build —, and the regions slid in the order their waits allow, each object's references
-  rewritten as it moves; the dense prefix below the first dead word moves nothing. The survivors
+  rewritten as it moves; the dense prefix below the first dead word moves nothing. **Shadow
+  slides** (ADR-034 A.4 as amended; the administrator's decision D132; slice WS-RC6) bound the
+  chains of those waits: the plan, one sweep, makes a region whose chain would pass 256 regions a
+  shadow where its write range fits two regions; a thread with no other work takes it, lowest
+  first, with a buffer of the shadow pool — a buffer of two regions for each copy thread the heap
+  may run with (the start's count or the machine's most for a run-time setting, whichever is
+  more), at most a 128th of its memory, made and counted with the side tables —, slides it
+  into the buffer, waiting for none, and once its own waits are done copies it back and returns
+  the buffer; a shadow whose waits end first slides in place. The cap bounds the plan's chains;
+  the pool's buffer a thread bounds the run's, about n ÷ T + 256 regions for n regions slid at T
+  threads, where too few buffers would leave about n ÷ (B + 1). So a heap that slides nearly
+  whole no longer waits in one chain, and the layout is unchanged; regions of objects larger than
+  two regions are never shadowed and still chain. The survivors
   lie from the base in address order with no gap, the layout oracle's at any thread count, and the
   collections fall where the copy's fall; the side tables, 2.2 % of the semispace, are made at the
   first compaction. An image's save copies. **When it runs** (ADR-034 B, C; slice WS-RC2):
@@ -2381,7 +2412,9 @@ the test's processes inherit — is uninstalled (`scheduleInstalled`, `scheduleU
 governor cleared (`faultClear`) and the change journal's recorder the test found put back —, its
 cleanup awaiting the test's task and the watchdog on
 every exit, a cancel's included, so that no process of the run outlives it. A workspace's
-evaluator writes the run's progress into the control cell it shares with the endpoint, which
+evaluator writes the run's progress into the control cell it shares with the endpoint — the
+count of tests done last, after the name of the test that runs next, and the endpoint reads the
+count first (slice WS-K31) —, which
 extends the call's deadline at each test's end up to a cap for the whole run, and answers a run
 its cap or a cancel ends with the counts so far. In a served image `runSchedule:during:` skips: a
 schedule script is runtime-wide (ADR-011 A.1) and would steer the listener and every session.
@@ -2396,4 +2429,9 @@ request's cancellation. The endpoint's carrier (`McpHttp`) runs in the process `
 after its setup doit, as `manytalk mcp`'s does; the endpoint stays transport-free, told only which
 message ends an exchange and which call its client gave up. Both tokens are made by the command,
 apart from the image's body, and handed in (J.9); the handler checks `Host` on every route and
-`Origin` on `/ws` and `/mcp` before any token.
+`Origin` on `/ws` and `/mcp` before any token. Since slice WS-MC3b the front also holds C.3's
+project lock under `--project --mcp`, and a watcher thread that, once `SIGINT` or `SIGTERM` has set
+the flag of D127's handler, removes the token files and ends the process as the signal would have
+(the administrator's decision D134); `NetSocket` reads in time proportional to a read's length —
+its buffer slides or doubles, and a long count is read in chunks kept as they arrive, so that its
+memory follows what arrived —, and only `/mcp` reads a body.

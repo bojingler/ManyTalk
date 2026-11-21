@@ -1556,6 +1556,7 @@ pub fn reconstruct_in(
 ) -> Result<Rebuilt, VmError> {
     if !is_well_known(interp, heap, description, w::FAILURE_DESCRIPTION)
         || heap.len(description) < fd::SLOT_COUNT
+        || heap.tag(description) != Tag::VALUE
     {
         return Ok(Rebuilt::Descriptive);
     }
@@ -1565,7 +1566,13 @@ pub fn reconstruct_in(
         return Ok(Rebuilt::Descriptive);
     }
     let class = rt_slot(heap, schema, es::EXCEPTION_CLASS)?;
-    if is_nil(interp, class) || heap.len(class) < class_object::SLOT_COUNT {
+    // Slice WS-K34: an exception class the class table records (§19.11.8: the schema's class),
+    // never `Boolean`, whose instance `Boolean basicNew` refuses, nor a forged class naming any
+    // record — the allocation below is raw and runtime-protected.
+    if is_nil(interp, class)
+        || !interp.is_recorded_behavior(heap, class)
+        || !interp.is_exception_class(heap, class)
+    {
         return Ok(Rebuilt::Unsupported);
     }
     let class_index = interp.class_index_of_class(heap, class)?;
@@ -1709,7 +1716,12 @@ pub fn prim_reconstruct(
     call: &PrimCall,
 ) -> Out {
     let description = call.receiver(process);
-    if !is_well_known(interp, heap, description, w::FAILURE_DESCRIPTION) {
+    // Slice WS-K34: a description the encoder made — it completes every one read-only (tag 1),
+    // and no program can give an identity object that tag —, never a `FailureDescription
+    // basicNew` whose schema names the class to instantiate.
+    if !is_well_known(interp, heap, description, w::FAILURE_DESCRIPTION)
+        || heap.tag(description) != Tag::VALUE
+    {
         return fail();
     }
     match reconstruct(interp, heap, process, description)? {

@@ -164,6 +164,11 @@ pub mod rule;
 // ADR-034 E.4 (slice WS-RC0): the layout oracle against the copy and its seeded defects.
 #[cfg(test)]
 mod settings_tests;
+// ADR-034 A.4 as amended (the administrator's decision D132; slice WS-RC6): the shadow slides —
+// the plan's cut, the pool, the slides into buffers and their copies back — against the layout
+// oracle, and their seeded defects.
+#[cfg(test)]
+mod shadow_tests;
 #[cfg(test)]
 mod slide_tests;
 // ADR-034 E.4 (slice WS-RC0): the layout oracle, a serial sliding compaction, for the tests and
@@ -505,7 +510,8 @@ impl HeapConfig {
     }
 
     /// C′, the threshold's bound in words under `auto` and `always` (ADR-034 B.1, B.3, C.1): the
-    /// ceiling less its side tables, `ceiling × 16 384 ÷ 16 744`, about 0.978 of it; the fixed heap
+    /// ceiling less its shadow pool and its side tables, `(ceiling − pool) × 16 384 ÷ 16 736`
+    /// (slice WS-RC6; before it `ceiling × 16 384 ÷ 16 744`), about 0.979 of it; the fixed heap
     /// (C.3: a compaction holds it as a copy does), or the reservation without either.
     pub fn compacting_bound_words(&self) -> usize {
         #[cfg(all(feature = "frozen", not(windows)))]
@@ -513,9 +519,29 @@ impl HeapConfig {
         #[cfg(not(all(feature = "frozen", not(windows))))]
         let (fixed_words, ceiling_words) = (self.fixed_words, self.ceiling_words);
         match (fixed_words, ceiling_words) {
-            (None, Some(ceiling)) => compact::compacting_bound_words(ceiling).min(self.max_words),
+            (None, Some(ceiling)) => {
+                compact::compacting_bound_words(ceiling, self.shadow_pool_words())
+                    .min(self.max_words)
+            }
             _ => self.bound_words(),
         }
+    }
+
+    /// The words of the compaction's shadow pool (ADR-034 A.4 as amended; slice WS-RC6, the
+    /// integrator's rulings on the review's M1 and the re-check's m1): a buffer of 4 096 words for
+    /// each copy thread the heap may run with — the start's [`copy_threads`](Self::copy_threads)
+    /// or the most a run-time setting takes (`SharedHeap::copy_threads_maximum`, the processors
+    /// less one), whichever is more —, at most one 128th of the heap's memory: the ceiling, else
+    /// the fixed heap, else the reservation (`compact::shadow_buffers`). So it is the machine's,
+    /// the same at every start on one machine. Made with the side tables and counted with them
+    /// against the ceiling; C′ reserves it.
+    pub fn shadow_pool_words(&self) -> usize {
+        let words = self
+            .ceiling_words
+            .or(self.fixed_words)
+            .unwrap_or(self.max_words);
+        let threads = self.copy_threads.max(gc::copy_threads_maximum());
+        compact::shadow_buffers(threads as usize, words) * compact::SHADOW_BUFFER_WORDS
     }
 
     /// Whether a fixed heap or a ceiling bounds allocation below the reservation (the copy's tails
@@ -2873,7 +2899,10 @@ mod tests {
         let config = HeapConfig::with_ceiling(ceiling);
         assert_eq!(config.compaction, Compaction::Auto, "the default");
         let c_prime = config.compacting_bound_words();
-        assert_eq!(c_prime, compact::compacting_bound_words(ceiling));
+        assert_eq!(
+            c_prime,
+            compact::compacting_bound_words(ceiling, config.shadow_pool_words())
+        );
         let mut heap = Heap::new(config);
         let w = heap.worker();
         let class = heap.classes_mut().define(record()).unwrap();
@@ -2912,12 +2941,15 @@ mod tests {
             "the idle semispace given back at the switch"
         );
         let chunk = space::copy_chunk_words_for(ceiling);
-        let memory = active_touched + gc::side_table_words(side);
+        let memory = active_touched + gc::side_table_words(&heap.shared.config, side);
         assert!(
             memory <= ceiling + 2 * chunk,
             "{memory} words against {ceiling}"
         );
-        assert_eq!(stats.side_table_words as usize, gc::side_table_words(side));
+        assert_eq!(
+            stats.side_table_words as usize,
+            gc::side_table_words(&heap.shared.config, side)
+        );
         for (i, &o) in roots.iter().enumerate() {
             assert_eq!(heap.len(o), 100, "survivor {i}");
         }
@@ -3081,7 +3113,7 @@ mod tests {
         // side tables, named so.
         let auto = Heap::load_configured(&image, HeapConfig::with_ceiling(8000)).unwrap();
         assert!(auto.heap.shared.rule.switched(), "loaded switched");
-        let c_prime = compact::compacting_bound_words(8000);
+        let c_prime = compact::compacting_bound_words(8000, 0);
         assert!(auto.heap.capacity_words() <= c_prime);
         assert!(auto.heap.capacity_words() > 4000, "past half the ceiling");
         let mut auto = auto;

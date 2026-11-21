@@ -201,8 +201,11 @@ pub fn storage_create(
 
 /// The storage behind a `SharedReference` receiver, or `None` for anything else.
 fn reference_storage(interp: &Interpreter, heap: &Heap, reference: Oop) -> Option<Oop> {
+    // Slice WS-K34: the runtime's own reference (runtime-protected), never a `basicNew`
+    // look-alike whose STORAGE and MODE slots would name any object to write as shared cells.
     if !is_well_known(interp, heap, reference, w::SHARED_REFERENCE)
         || heap.len(reference) < sr::SLOT_COUNT
+        || heap.tag(reference) != Tag::RUNTIME
     {
         return None;
     }
@@ -1104,8 +1107,10 @@ pub fn control_reference(
     call: &PrimCall,
 ) -> Out {
     let control = call.receiver(process);
+    // Slice WS-K34: the runtime's own control (runtime-protected), never a look-alike.
     if !is_well_known(interp, heap, control, w::SHARED_STORAGE_CONTROL)
         || heap.len(control) < sc::SLOT_COUNT
+        || heap.tag(control) != Tag::RUNTIME
     {
         return fail();
     }

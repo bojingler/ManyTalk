@@ -3,29 +3,75 @@
 //! executable links already — macOS's `libSystem`, Linux's `libc` —, so that `SIGINT` and
 //! `SIGTERM` set a flag instead of ending the process, and the stdio host stops cleanly within
 //! Claude Code's window (`SIGINT`, then `SIGTERM` 100 ms later, then `SIGKILL` 400 ms after that).
+//! Since the administrator's decision D134 (slice WS-MC3b) `manytalk serve` catches them too, to
+//! remove the token files it wrote before it ends as the signal would have ended it.
 //!
-//! [`on_termination`] installs one handler for both signals. The handler does one thing: it
-//! stores `true` into the flag the caller handed over, an atomic store, which is
-//! async-signal-safe (POSIX's list of what a handler may do holds no allocation, lock or I/O; a
-//! lock-free atomic store takes none). `signal` on macOS and on glibc and musl has BSD semantics:
-//! the handler stays installed after it ran, and a system call it interrupts is restarted, so a
-//! thread blocked in a read of standard input goes on reading and a second signal sets the flag
-//! again. Windows has no such signal from Claude Code — it closes standard input, then ends the
-//! process tree 300 ms later — and nothing is added there: [`on_termination`] answers `false`.
+//! [`on_termination`] installs one handler for both signals. The handler does two things: it
+//! stores the signal's number, which [`last_termination_signal`] answers, and `true` into the flag
+//! the caller handed over — two atomic stores, which are async-signal-safe (POSIX's list of what a
+//! handler may do holds no allocation, lock or I/O; a lock-free atomic store takes none). `signal`
+//! on macOS and on glibc and musl has BSD semantics: the handler stays installed after it ran, and
+//! a system call it interrupts is restarted, so a thread blocked in a read of standard input goes
+//! on reading and a second signal sets the flag again. [`on_termination_unless_ignored`] leaves a
+//! signal the process ignores ignored, as a background job of a non-interactive shell has
+//! `SIGINT`. [`end_by`] puts a signal's default
+//! disposition back — `signal` again, with `SIG_DFL` — and sends the signal to the process by
+//! `/bin/kill`, a process and no foreign call, so that the process ends as an uncaught signal ends
+//! it and its parent reads the same status. Windows has no such signal from Claude Code — it
+//! closes standard input, then ends the process tree 300 ms later — and nothing is added there:
+//! [`on_termination`] answers `false`.
 
 use std::sync::atomic::AtomicBool;
+
+/// A termination signal [`on_termination`] catches (D127): `SIGINT` or `SIGTERM`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminationSignal {
+    /// `SIGINT`, 2: a terminal's Ctrl-C.
+    Interrupt,
+    /// `SIGTERM`, 15: `kill`'s default.
+    Terminate,
+}
+
+impl TerminationSignal {
+    /// The signal's number, the same on macOS and on Linux (`signal.h`).
+    pub fn number(self) -> i32 {
+        match self {
+            TerminationSignal::Interrupt => 2,
+            TerminationSignal::Terminate => 15,
+        }
+    }
+
+    /// The signal's name without its `SIG` prefix, as `kill -<name>` takes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            TerminationSignal::Interrupt => "INT",
+            TerminationSignal::Terminate => "TERM",
+        }
+    }
+
+    /// The signal of a number, `None` for any other.
+    pub fn of_number(number: i32) -> Option<TerminationSignal> {
+        [TerminationSignal::Interrupt, TerminationSignal::Terminate]
+            .into_iter()
+            .find(|signal| signal.number() == number)
+    }
+}
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod imp {
     use std::ffi::c_int;
     use std::ptr;
-    use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
     /// `SIGINT` and `SIGTERM`, 2 and 15 on macOS and on Linux alike (`signal.h`).
     const SIGINT: c_int = 2;
     const SIGTERM: c_int = 15;
     /// `SIG_ERR`: `(void (*)(int)) -1`.
     const SIG_ERR: usize = usize::MAX;
+    /// `SIG_DFL`: `(void (*)(int)) 0`, the default disposition (D134).
+    const SIG_DFL: usize = 0;
+    /// `SIG_IGN`: `(void (*)(int)) 1`, the signal ignored (D134).
+    const SIG_IGN: usize = 1;
 
     unsafe extern "C" {
         /// `void (*signal(int sig, void (*func)(int)))(int)`: the previous disposition, or
@@ -37,9 +83,15 @@ mod imp {
     /// [`install`] stored one.
     static FLAG: AtomicPtr<AtomicBool> = AtomicPtr::new(ptr::null_mut());
 
-    /// The handler of both signals: one atomic load and, when a flag is installed, one atomic
-    /// store — async-signal-safe, since neither allocates, locks nor calls the C library.
-    extern "C" fn on_signal(_sig: c_int) {
+    /// The number of the signal the handler ran for last, 0 before it ran (D134).
+    static LAST: AtomicI32 = AtomicI32::new(0);
+
+    /// The handler of both signals: one atomic store of the signal's number, one atomic load and,
+    /// when a flag is installed, one atomic store — async-signal-safe, since none allocates, locks
+    /// nor calls the C library. The number is stored first, so that a reader who sees the flag
+    /// set sees the number too.
+    extern "C" fn on_signal(sig: c_int) {
+        LAST.store(sig, Ordering::Release);
         let flag = FLAG.load(Ordering::Acquire);
         if !flag.is_null() {
             // SAFETY: `FLAG` holds null or the address of a `'static AtomicBool` (`install`), which
@@ -59,6 +111,38 @@ mod imp {
             unsafe { signal(sig, handler) != SIG_ERR }
         })
     }
+
+    /// As [`install`], but a signal the process ignores stays ignored (D134): the textbook order,
+    /// `SIG_IGN` first, whose answer tells the previous disposition, then the handler unless that
+    /// was `SIG_IGN`. Answers whether every signal not ignored was caught.
+    pub(super) fn install_unless_ignored(flag: &'static AtomicBool) -> bool {
+        FLAG.store(ptr::from_ref(flag).cast_mut(), Ordering::Release);
+        let handler = on_signal as extern "C" fn(c_int) as usize;
+        [SIGINT, SIGTERM].into_iter().all(|sig| {
+            // SAFETY: as in `install`: a signal number and `SIG_IGN`, a disposition and no
+            // address of this process.
+            let previous = unsafe { signal(sig, SIG_IGN) };
+            if previous == SIG_ERR {
+                return false;
+            }
+            // SAFETY: as in `install`: `on_signal` lives for the process and is
+            // async-signal-safe.
+            previous == SIG_IGN || unsafe { signal(sig, handler) != SIG_ERR }
+        })
+    }
+
+    /// The number of the signal the handler ran for last, 0 before it ran.
+    pub(super) fn last() -> c_int {
+        LAST.load(Ordering::Acquire)
+    }
+
+    /// Puts `sig`'s default disposition back (D134): whether `signal` took it.
+    pub(super) fn restore_default(sig: c_int) -> bool {
+        // SAFETY: `signal` takes a signal number and `SIG_DFL`, a disposition and no address of
+        // this process: it reads no memory of this process and answers the previous disposition
+        // or `SIG_ERR`.
+        unsafe { signal(sig, SIG_DFL) != SIG_ERR }
+    }
 }
 
 /// Makes `SIGINT` and `SIGTERM` set `flag` instead of ending the process (ADR-035 C.3; D127):
@@ -75,6 +159,73 @@ pub fn on_termination(flag: &'static AtomicBool) -> bool {
         let _ = flag;
         false
     }
+}
+
+/// As [`on_termination`], but a signal this process ignores — a background job of a
+/// non-interactive shell starts with `SIGINT` ignored — stays ignored, so that the caller changes
+/// nothing the signal did before (the administrator's decision D134: `manytalk serve`): whether
+/// every signal not ignored was caught. On Windows nothing is installed and the answer is `false`.
+pub fn on_termination_unless_ignored(flag: &'static AtomicBool) -> bool {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        imp::install_unless_ignored(flag)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = flag;
+        false
+    }
+}
+
+/// The termination signal the handler of [`on_termination`] ran for last (D134), `None` before it
+/// ran — and always on Windows, where nothing is installed.
+pub fn last_termination_signal() -> Option<TerminationSignal> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        TerminationSignal::of_number(imp::last())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// Ends the process as `signal` ends a process that does not catch it (the administrator's
+/// decision D134: `manytalk serve`, once it has removed its token files, ends with the status it
+/// ended with before it caught the signal): on macOS and Linux the signal's default disposition
+/// put back (`signal` with `SIG_DFL`) and the signal sent to this process by `/bin/kill`, run as a
+/// process — no foreign call but `signal` —, after which the process ends at once, its parent
+/// reading "ended by the signal".
+///
+/// **The fallback** (the review of slice WS-MC3b, n1): when the disposition cannot be put back, or
+/// `/bin/kill` cannot be started or answers a failure — a minimal container without it —, the
+/// process exits at once; when the signal was sent and the process still runs two seconds later,
+/// it exits then; and on every other system it exits at once. Each time with 128 and the signal's
+/// number, 130 or 143: what a shell reports for a process the signal ended, but its parent's
+/// `waitpid` then reads an exit code, not the signal — the one case where the status differs
+/// from the one before D134.
+pub fn end_by(signal: TerminationSignal) -> ! {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if imp::restore_default(signal.number()) {
+        use std::process::{Command, Stdio};
+        let sent = Command::new("/bin/kill")
+            .arg(format!("-{}", signal.name()))
+            .arg(std::process::id().to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if sent {
+            // The signal is pending or delivered: the process ends when it is, at the latest as
+            // this thread's next sleep is interrupted by it. Not sent: the fallback, at once.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+    }
+    std::process::exit(128 + signal.number())
 }
 
 #[cfg(test)]
@@ -103,7 +254,29 @@ mod tests {
                 assert!(std::time::Instant::now() < deadline, "{signal} set no flag");
                 std::thread::yield_now();
             }
+            // D134: the handler stored the signal's number before the flag.
+            let expected = if signal == "-TERM" {
+                TerminationSignal::Terminate
+            } else {
+                TerminationSignal::Interrupt
+            };
+            assert_eq!(last_termination_signal(), Some(expected), "{signal}");
         }
+    }
+
+    #[test]
+    fn the_signals_are_named_and_numbered_as_kill_takes_them() {
+        // D134: `end_by` sends `kill -<name>`, and the fallback's status is 128 + the number.
+        for (signal, number, name) in [
+            (TerminationSignal::Interrupt, 2, "INT"),
+            (TerminationSignal::Terminate, 15, "TERM"),
+        ] {
+            assert_eq!(signal.number(), number);
+            assert_eq!(signal.name(), name);
+            assert_eq!(TerminationSignal::of_number(number), Some(signal));
+        }
+        assert_eq!(TerminationSignal::of_number(0), None);
+        assert_eq!(TerminationSignal::of_number(9), None);
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -111,5 +284,6 @@ mod tests {
     fn nothing_is_installed_elsewhere() {
         static FLAG: AtomicBool = AtomicBool::new(false);
         assert!(!on_termination(&FLAG));
+        assert_eq!(last_termination_signal(), None);
     }
 }

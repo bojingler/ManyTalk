@@ -273,7 +273,7 @@ fn pages_of(heap: &Heap) -> usize {
     let a = heap.shared.active.load(Ordering::Acquire);
     touched[a].max(planned[a]).max(heap.shared.spaces[a].top())
         + touched[1 - a].max(planned[1 - a])
-        + crate::gc::side_table_words(side)
+        + crate::gc::side_table_words(&heap.shared.config, side)
 }
 
 /// Garbage of `rounds` collections, quiet ones (counts, E.7), so that E's threshold may shrink.

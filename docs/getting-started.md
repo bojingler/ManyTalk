@@ -430,7 +430,9 @@ connection, closes the listener and exits with status 0 (`manytalk serve: stoppe
   or close the pipe;
 - from the page: **Stop server…** in the Processes view (the `server.stop` operation).
 
-Ctrl-C still ends the process at once. On Windows the hint says
+Ctrl-C still ends the process at once, and on macOS and Linux it first removes the token files a
+server with `--token-file` or `--mcp` wrote (the administrator's decision D134). On Windows the
+hint says
 `type stop to stop the server cleanly; Ctrl-C ends it at once` — the end-of-input key differs
 between consoles (Ctrl-Z and Enter in a Windows console, Ctrl-D in Git Bash) —, `NUL` is Windows'
 `/dev/null`, and Ctrl-C ends the process with status `0xC000013A`. Standard input is watched only

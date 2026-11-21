@@ -143,9 +143,12 @@ fn ret(v: Oop) -> Out {
 // Handles
 // ---------------------------------------------------------------------------------------------
 
+/// Whether `oop` is a `TaskScope` the runtime made (runtime-protected since slice WS-K34: a
+/// `TaskScope basicNew` naming another process's scope id and pid forked into or joined it).
 fn is_task_scope(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     interp.is_instance_of_well_known(heap, oop, w::TASK_SCOPE)
         && heap.len(oop) >= task_scope::SLOT_COUNT
+        && heap.tag(oop) == Tag::RUNTIME
 }
 
 /// The pid a handle's owner slot names (`task_scope::OWNER`, `scoped_result::OWNER`).
@@ -1480,8 +1483,12 @@ impl Interpreter {
         accepts: bool,
     ) -> Result<bool, Step> {
         let mut c_now = false;
-        if accepts && process.cancel.is_requested() && process.cancel.accept_in_join() {
+        let accepted = accepts && process.cancel.is_requested() && process.cancel.accept_in_join();
+        if accepted {
             c_now = !self.cancel_structured(scope, CancelSource::OwnerAccepted);
+        }
+        if let Some(step) = self.resume_join_hold(process, accepted) {
+            return Err(step);
         }
         let ledger = Arc::clone(&self.ledger);
         match ledger.scope_state(scope) {
@@ -1497,6 +1504,34 @@ impl Interpreter {
         }
         // Settled between the check and the registration.
         Ok(c_now)
+    }
+
+    /// A join's or an exit's step after a park at a checkpoint hold — `#scopeJoinParked`, held by
+    /// a script (ADR-011 A.1, B.4; ADR-018 E.5; slice WS-K29): the step looks at the scope before
+    /// it would arrive at the checkpoint again, so a wake that is not the release would end the
+    /// hold once the scope has settled, its hold-list entry left behind. The owner's cancellation,
+    /// `accepted` in the join, ends the hold: its entry is withdrawn
+    /// (`Scheduler::withdraw_checkpoint_waits`), and should the step arrive at the checkpoint
+    /// again, it is held there again. Any other wake finds the hold standing and parks there
+    /// again, as a held settlement does since WS-K28 (`Scheduler::holds_at_checkpoint`); a release
+    /// between the look and the park is that park's `WokenMeanwhile`. Nothing without a
+    /// checkpoint park, and without a script the look is one load.
+    pub(crate) fn resume_join_hold(&self, process: &mut Process, accepted: bool) -> Option<Step> {
+        let Some(WaitReason::Checkpoint(id)) = process.last_wait else {
+            return None;
+        };
+        let pid = Pid(process.pid);
+        if !self.sched.holds_at_checkpoint(pid, id) {
+            // Released, or no hold (an `await:` before the join): the step goes on.
+            process.last_wait = None;
+            return None;
+        }
+        if accepted {
+            process.last_wait = None;
+            self.sched.withdraw_checkpoint_waits(pid);
+            return None;
+        }
+        Some(Step::Parked(WaitReason::Checkpoint(id)))
     }
 
     /// Finishes a scope's exit (E.6, §10.8) once its children have settled: decides the exit's

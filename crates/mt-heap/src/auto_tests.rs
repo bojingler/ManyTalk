@@ -10,7 +10,6 @@ use std::sync::atomic::Ordering;
 
 use mt_core::{Branch, ClassIndex, Format, Oop};
 
-use crate::compact::longest_chain;
 use crate::gc::{copy_unfit_once_here, give_back_min_here, side_table_words};
 use crate::rule::Method;
 use crate::{
@@ -51,7 +50,7 @@ fn memory(heap: &Heap) -> (usize, usize, usize) {
     let ([a, b], side) = heap.shared.rule.touched();
     let active = heap.shared.active.load(Ordering::Acquire);
     let (active, idle) = if active == 0 { (a, b) } else { (b, a) };
-    (idle, active, side_table_words(side))
+    (idle, active, side_table_words(&heap.shared.config, side))
 }
 
 /// ADR-034 B.2 (the switch and the return, each tested; E.2's `switch` row's shape): a heap
@@ -257,7 +256,8 @@ fn a_give_back_keeps_the_side_tables_and_the_next_compaction_makes_none() {
         if KEPT {
             assert_eq!(
                 compactor.side_table_bytes(),
-                crate::compact::side_table_bytes(ceiling),
+                crate::compact::side_table_bytes(ceiling)
+                    + heap.shared.config.shadow_pool_words() * 8,
                 "{compaction:?}: the side tables kept over the reservation"
             );
             let (used, given, bytes) = compactor.side_table_marks();
@@ -649,23 +649,6 @@ fn the_rule_reads_the_pause_per_method() {
     let e = copy.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Copy);
     assert_eq!(d, e);
     assert_eq!(Method::Compact.name(), "compact");
-}
-
-/// B.4's longest chain of waits (`gc-log`): one more than the longest of the regions waited for,
-/// over windows whose bounds rise.
-#[test]
-fn the_longest_chain_of_waits() {
-    let ne = [0u32; 6];
-    // None waits: chains of one.
-    assert_eq!(longest_chain(&ne, |_| (0, 0)), 1);
-    // Each waits for the one before it: a chain through all six.
-    assert_eq!(longest_chain(&ne, |j| (j.saturating_sub(1), j)), 6);
-    // Each waits for the two before it.
-    assert_eq!(longest_chain(&ne, |j| (j.saturating_sub(2), j)), 6);
-    // Two independent runs of three: 0←1←2, 3←4←5.
-    let waits = [(0, 0), (0, 1), (1, 2), (3, 3), (3, 4), (4, 5)];
-    assert_eq!(longest_chain(&ne, |j| waits[j]), 3);
-    assert_eq!(longest_chain(&[], |_| (0, 0)), 0);
 }
 
 // ---- The independent review's findings (2026-11-18), their demonstrations as checks ----

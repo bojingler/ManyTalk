@@ -184,10 +184,11 @@ fn context_receiver_of(
     call: &PrimCall,
     process: &Process,
 ) -> Option<Oop> {
+    // Slice WS-K34: a context the runtime made (runtime-protected, as `materialise` allocates
+    // every one), never a `Context basicNew:` whose CODE and PROCESS slots name what its maker
+    // chose, nor any object a method naming the primitive is sent to.
     let ctx = call.receiver(process);
-    interp
-        .is_instance_of_well_known(heap, ctx, well_known_classes::CONTEXT)
-        .then_some(ctx)
+    interp.is_runtime_context(heap, ctx).then_some(ctx)
 }
 
 /// `Context >> sender`: the next non-native frame below a live context (materialised on

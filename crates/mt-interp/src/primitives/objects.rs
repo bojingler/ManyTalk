@@ -585,6 +585,33 @@ fn class_kind(heap: &Heap, class: Oop) -> Result<i64, VmError> {
     rt_int(heap, class, class_object::KIND)
 }
 
+/// The receiver of a behavior primitive when it is a recorded class or metaclass
+/// ([`Interpreter::is_recorded_behavior`]), `None` otherwise (slice WS-K34; §28.2, §28.3). Every
+/// behavior primitive reads its receiver's slots — and the arrays and objects they name — by
+/// trusted access, and neither the receiver's class nor its shape tells a class: a method may name
+/// any primitive, so the receiver may be any object, a runtime-protected one among them, and an
+/// instance of a metaclass made by `basicNew` has a class's shape with slots its maker chose. Such
+/// a receiver fails into the method body.
+fn recorded_receiver(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &Process,
+    call: &PrimCall,
+) -> Option<Oop> {
+    let class = call.receiver(process);
+    interp.is_recorded_behavior(heap, class).then_some(class)
+}
+
+/// `Ok(PrimResult::Fail)` unless the receiver is a recorded behavior ([`recorded_receiver`]).
+macro_rules! recorded_receiver_or_fail {
+    ($interp:expr, $heap:expr, $process:expr, $call:expr) => {
+        match recorded_receiver($interp, $heap, $process, $call) {
+            Some(class) => class,
+            None => return Ok(PrimResult::Fail),
+        }
+    };
+}
+
 /// `Behavior >> basicNew`.
 pub fn basic_new(
     interp: &mut Interpreter,
@@ -616,17 +643,14 @@ fn new_instance(
     indexed: usize,
 ) -> Out {
     let class = call.receiver(process);
-    if !class.is_reference() || heap.len(class) < class_object::SLOT_COUNT {
-        return Ok(PrimResult::Fail);
-    }
-    let Ok(index) = interp.class_index_of_class(heap, class) else {
+    // Slice WS-K34 (m4): a recorded class or metaclass, never one forged by `basicNew`, whose
+    // `CLASS_INDEX` would name the class to instantiate and whose `KIND` would say it is not
+    // abstract (a forged class naming `Boolean`'s index answered a Boolean).
+    let Some(index) = interp.recorded_behavior_index(heap, class) else {
         return Ok(PrimResult::Fail);
     };
     let abstract_root = interp.well_known_class(well_known_classes::OBJECT) == Some(index);
-    if abstract_root
-        || class_kind(heap, class)? == class_object::KIND_ABSTRACT
-        || heap.classes().get(index).is_none()
-    {
+    if abstract_root || class_kind(heap, class)? == class_object::KIND_ABSTRACT {
         return Ok(PrimResult::Fail);
     }
     let tag = interp.instance_tag(heap, process, class)?;
@@ -639,28 +663,26 @@ fn new_instance(
     ret(object)
 }
 
-/// `Behavior >> superclass`.
+/// `Behavior >> superclass` (a recorded behavior only, slice WS-K34).
 pub fn behavior_superclass(
-    _: &mut Interpreter,
+    interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    ret(rt_slot(
-        heap,
-        call.receiver(process),
-        class_object::SUPERCLASS,
-    )?)
+    let class = recorded_receiver_or_fail!(interp, heap, process, call);
+    ret(rt_slot(heap, class, class_object::SUPERCLASS)?)
 }
 
-/// `Behavior >> name`: the name Symbol, or `'Foo class'` for a metaclass.
+/// `Behavior >> name`: the name Symbol, or `'Foo class'` for a metaclass (a recorded behavior
+/// only, slice WS-K34).
 pub fn behavior_name(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let class = call.receiver(process);
+    let class = recorded_receiver_or_fail!(interp, heap, process, call);
     let name = rt_slot(heap, class, class_object::NAME)?;
     if !name.is_null() && name != interp.nil {
         return ret(name);
@@ -690,14 +712,14 @@ fn fresh_copy_of_array_slot(
     ret(interp.copy_array(heap, process, array, len)?)
 }
 
-/// `Behavior >> instanceVariableNames`.
+/// `Behavior >> instanceVariableNames` (a recorded behavior only, slice WS-K34).
 pub fn behavior_inst_var_names(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let class = call.receiver(process);
+    let class = recorded_receiver_or_fail!(interp, heap, process, call);
     fresh_copy_of_array_slot(
         interp,
         heap,
@@ -715,17 +737,15 @@ pub fn behavior_inst_var_names(
 /// named and indexed slots alike: `#normal` and
 /// `#variable` lower to the one format (`mt_boot::heap_format`), and nothing records which of the
 /// two a header declared. A metaclass answers its class side's shape, `#pointers`. An immutable
-/// read of runtime metadata; fails for a receiver that is not a class or metaclass object.
+/// read of runtime metadata; fails for a receiver that is not a recorded class or metaclass
+/// object (slice WS-K34).
 pub fn behavior_instance_shape(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let class = call.receiver(process);
-    if !class.is_reference() || heap.len(class) < class_object::SLOT_COUNT {
-        return Ok(PrimResult::Fail);
-    }
+    let class = recorded_receiver_or_fail!(interp, heap, process, call);
     let Some((format, _)) = rt_int(heap, class, class_object::FORMAT)
         .ok()
         .and_then(class_object::decode)
@@ -764,14 +784,14 @@ pub fn behavior_instance_shape(
 /// installs a fresh, longer Array under the world stop and never writes one in place, so the
 /// Array whose reference [`fresh_copy_of_array_slot`] takes before its allocation is immutable
 /// from then on, and the copy's length and entries come from that one Array whatever is
-/// published meanwhile.
+/// published meanwhile. A recorded behavior only (slice WS-K34).
 pub fn behavior_subclasses(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let class = call.receiver(process);
+    let class = recorded_receiver_or_fail!(interp, heap, process, call);
     fresh_copy_of_array_slot(interp, heap, process, class, class_object::SUBCLASSES)
 }
 
@@ -786,17 +806,16 @@ pub fn behavior_subclasses(
 /// the dictionary, its arrays and its size are the ones the Array was sized for
 /// ([`snapshot_method_dictionary`]). The sends then read the copy only, so an installation or
 /// removal between two of them cannot leave a selector without its method, a `nil` key or a size
-/// that is not the count in the snapshot.
+/// that is not the count in the snapshot. A recorded behavior only (slice WS-K34, M3): a forged
+/// one's `METHOD_DICTIONARY` named the arrays the copy read, a `RegionControl`'s protected slots
+/// among them.
 pub fn behavior_method_dictionary(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let class = call.receiver(process);
-    if !class.is_reference() || heap.len(class) < class_object::SLOT_COUNT {
-        return Ok(PrimResult::Fail);
-    }
+    recorded_receiver_or_fail!(interp, heap, process, call);
     let (snapshot, count) = snapshot_method_dictionary(interp, heap, process, call)?;
     process.push_native(
         NativeKind::BuildDictionary {
@@ -865,14 +884,16 @@ fn snapshot_method_dictionary(
     ))
 }
 
-/// `Behavior >> primMethodAt:`.
+/// `Behavior >> primMethodAt:` (a recorded behavior only, slice WS-K34: the lookup reads the
+/// dictionary's arrays).
 pub fn behavior_method_at(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let (class, selector) = (call.receiver(process), call.arg(process, 0));
+    let class = recorded_receiver_or_fail!(interp, heap, process, call);
+    let selector = call.arg(process, 0);
     if !interp.is_instance_of_well_known(heap, selector, well_known_classes::SYMBOL) {
         return Ok(PrimResult::Fail);
     }
@@ -898,8 +919,12 @@ pub fn behavior_install_method(
     );
     // Slice WS-K33: the receiver a recorded class or metaclass, never one forged by `basicNew`,
     // whose dictionary's arrays the stores below would otherwise write, whatever they name.
+    // Slice WS-K34 (m2): the method one the runtime made — the compilers' and the boot's lowering
+    // allocates it runtime-protected after the verifier accepted it —, never a `CompiledMethod
+    // basicNew:` filled through the barrier, whose bytecodes nothing verified (§28.3).
     if !interp.is_instance_of_well_known(heap, selector, well_known_classes::SYMBOL)
         || !interp.is_instance_of_well_known(heap, new_method, well_known_classes::COMPILED_METHOD)
+        || !interp.is_runtime_code(heap, new_method)
         || !interp.is_recorded_behavior(heap, class)
     {
         return Ok(PrimResult::Fail);
@@ -1124,17 +1149,15 @@ pub fn behavior_remove_selector(
     Ok(PrimResult::Fail)
 }
 
-/// `Behavior >> isAbstract`: `Object`, the branch roots, `#kind : #abstract` classes.
+/// `Behavior >> isAbstract`: `Object`, the branch roots, `#kind : #abstract` classes (a recorded
+/// behavior only, slice WS-K34).
 pub fn behavior_is_abstract(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let class = call.receiver(process);
-    if !class.is_reference() || heap.len(class) < class_object::SLOT_COUNT {
-        return Ok(PrimResult::Fail);
-    }
+    let class = recorded_receiver_or_fail!(interp, heap, process, call);
     let index = interp.class_index_of_class(heap, class).ok();
     let name = rt_slot(heap, class, class_object::NAME)?;
     let is_abstract = class_kind(heap, class)? == class_object::KIND_ABSTRACT
@@ -1144,40 +1167,37 @@ pub fn behavior_is_abstract(
     ret(interp.boolean(is_abstract))
 }
 
-/// `ClassDescription >> category`.
+/// `ClassDescription >> category` (a recorded behavior only, slice WS-K34).
 pub fn behavior_category(
-    _: &mut Interpreter,
+    interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    ret(rt_slot(
-        heap,
-        call.receiver(process),
-        class_object::CATEGORY,
-    )?)
+    let class = recorded_receiver_or_fail!(interp, heap, process, call);
+    ret(rt_slot(heap, class, class_object::CATEGORY)?)
 }
 
 /// `ClassDescription >> package`: the package Symbol of the class's source directory, or
-/// `nil` for a class declared at run time (`valueClassDeclare`), which belongs to no package.
+/// `nil` for a class declared at run time (`valueClassDeclare`), which belongs to no package. A
+/// recorded behavior only (slice WS-K34).
 pub fn behavior_package(
-    _: &mut Interpreter,
+    interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    ret(rt_slot(
-        heap,
-        call.receiver(process),
-        class_object::PACKAGE,
-    )?)
+    let class = recorded_receiver_or_fail!(interp, heap, process, call);
+    ret(rt_slot(heap, class, class_object::PACKAGE)?)
 }
 
 /// `ExceptionEscapeSchema class >> for: anExceptionClass` (§19.11.2): the
 /// `ExceptionEscapeSchema` instance the image builder placed in the argument class's
 /// `DESCRIPTOR` slot, or `nil` when the argument is not a class object or that class
 /// established no schema of its own (schemas are not inherited; a value class's slot holds its
-/// value descriptor, which is not answered here).
+/// value descriptor, which is not answered here). The argument a recorded class and the receiver
+/// a recorded behavior (slice WS-K34; formerly any runtime-protected object of sixteen slots and
+/// any receiver).
 pub fn escape_schema_for(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1185,9 +1205,8 @@ pub fn escape_schema_for(
     call: &PrimCall,
 ) -> Out {
     let class = call.arg(process, 0);
-    if !class.is_reference()
-        || heap.tag(class) != Tag::RUNTIME
-        || heap.len(class) < class_object::SLOT_COUNT
+    if !interp.is_recorded_behavior(heap, class)
+        || !interp.is_recorded_behavior(heap, call.receiver(process))
     {
         return Ok(PrimResult::Fail);
     }
@@ -1207,7 +1226,7 @@ pub fn escape_schema_for(
 /// or the built-in one of a kernel collection or stream — held in its class object's
 /// `EXPORT_PROJECTION` slot; `nil` when the class established none (a projection is not
 /// inherited in the slot: `ExportProjection class >> describing:` walks the superclasses) or its
-/// class object predates the slot. Fails for anything but a class.
+/// class object predates the slot. Fails for anything but a recorded class (slice WS-K34).
 pub fn export_projection_for(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1215,7 +1234,7 @@ pub fn export_projection_for(
     call: &PrimCall,
 ) -> Out {
     let class = call.arg(process, 0);
-    if !interp.is_class_object(heap, class) {
+    if !interp.is_class_object(heap, class) || !interp.is_recorded_behavior(heap, class) {
         return Ok(PrimResult::Fail);
     }
     if heap.len(class) <= class_object::EXPORT_PROJECTION {
@@ -1246,28 +1265,30 @@ pub fn value_is_reference_free(
     ret(interp.boolean(heap.keeps_reference_free(value)))
 }
 
-/// `ClassDescription >> comment` (`''` when none).
+/// `ClassDescription >> comment` (`''` when none; a recorded behavior only, slice WS-K34).
 pub fn behavior_comment(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let comment = rt_slot(heap, call.receiver(process), class_object::COMMENT)?;
+    let class = recorded_receiver_or_fail!(interp, heap, process, call);
+    let comment = rt_slot(heap, class, class_object::COMMENT)?;
     if comment.is_null() || comment == interp.nil {
         return ret(interp.new_string(heap, process, "")?);
     }
     ret(comment)
 }
 
-/// `Class >> classVariableNames`.
+/// `Class >> classVariableNames`. A recorded behavior only (slice WS-K34, M3): a forged one's
+/// `CLASS_VARIABLES` named the objects whose first slot the copy read as a binding's key.
 pub fn class_variable_names(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let class = call.receiver(process);
+    let class = recorded_receiver_or_fail!(interp, heap, process, call);
     let bindings = rt_slot(heap, class, class_object::CLASS_VARIABLES)?;
     if bindings.is_null() || bindings == interp.nil {
         return ret(interp.new_array(heap, process, 0)?);
@@ -1292,9 +1313,8 @@ fn class_side_record(
     heap: &Heap,
     class: Oop,
 ) -> Result<Option<Oop>, VmError> {
-    if !class.is_reference()
-        || heap.tag(class) != Tag::RUNTIME
-        || heap.len(class) < class_object::SLOT_COUNT
+    // Slice WS-K34: a recorded class (formerly any runtime-protected object of sixteen slots).
+    if !interp.is_recorded_behavior(heap, class)
         || rt_slot(heap, class, class_object::THIS_CLASS)? != interp.nil
     {
         return Ok(None);
@@ -1382,18 +1402,15 @@ pub fn class_side_declarations(
     ret(result)
 }
 
-/// `Metaclass >> soleInstance`.
+/// `Metaclass >> soleInstance` (a recorded behavior only, slice WS-K34).
 pub fn metaclass_sole_instance(
-    _: &mut Interpreter,
+    interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    ret(rt_slot(
-        heap,
-        call.receiver(process),
-        class_object::THIS_CLASS,
-    )?)
+    let class = recorded_receiver_or_fail!(interp, heap, process, call);
+    ret(rt_slot(heap, class, class_object::THIS_CLASS)?)
 }
 
 /// `ValueObject >> complete` (§1.9.1). Completion reads the construction storage's fields and
@@ -1522,18 +1539,15 @@ pub fn value_complete_in_attempt(
     value_complete(interp, heap, process, call)
 }
 
-/// `ValueObject class >> valueDescriptor`.
+/// `ValueObject class >> valueDescriptor` (a recorded behavior only, slice WS-K34).
 pub fn value_descriptor(
-    _: &mut Interpreter,
+    interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    ret(rt_slot(
-        heap,
-        call.receiver(process),
-        class_object::DESCRIPTOR,
-    )?)
+    let class = recorded_receiver_or_fail!(interp, heap, process, call);
+    ret(rt_slot(heap, class, class_object::DESCRIPTOR)?)
 }
 
 /// `ValueObject >> isCompleted`.
@@ -1551,7 +1565,8 @@ pub fn value_is_completed(
 
 /// `ValueObject class >> fromFields:` (§1.9): construction storage filled from `anArray` in
 /// field order, then completed; one acceptance (a rejected completion fails into
-/// `ValueConstructionError`).
+/// `ValueConstructionError`). The receiver a recorded class (slice WS-K34: a forged one's
+/// `CLASS_INDEX` and `KIND` named the class to construct).
 pub fn value_from_fields(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1559,8 +1574,7 @@ pub fn value_from_fields(
     call: &PrimCall,
 ) -> Out {
     let (class, fields) = (call.receiver(process), call.arg(process, 0));
-    if !class.is_reference()
-        || heap.len(class) < class_object::SLOT_COUNT
+    if !interp.is_recorded_behavior(heap, class)
         || class_kind(heap, class)? != class_object::KIND_VALUE
         || !interp.is_instance_of_well_known(heap, fields, well_known_classes::ARRAY)
     {
@@ -1838,9 +1852,14 @@ pub fn class_table_includes(
 
 // ----- compiled-code reflection and assembly (ADR-021 B.2; slice WS-B6.2) -------------------
 
-/// Whether `oop` is a `CompiledMethod` (`Some(true)`) or a `CompiledBlock` (`Some(false)`).
+/// Whether `oop` is a `CompiledMethod` (`Some(true)`) or a `CompiledBlock` (`Some(false)`) the
+/// runtime made (`None` for anything else). Slice WS-K34: runtime-protected code alone
+/// ([`Interpreter::is_runtime_code`]) — the reflection reads the code's slots and the objects they
+/// name by trusted access, and a `CompiledMethod basicNew:` names whatever its maker stored.
 fn compiled_code_kind(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<bool> {
-    if interp.is_instance_of_well_known(heap, oop, well_known_classes::COMPILED_METHOD) {
+    if !interp.is_runtime_code(heap, oop) {
+        None
+    } else if interp.is_instance_of_well_known(heap, oop, well_known_classes::COMPILED_METHOD) {
         Some(true)
     } else if interp.is_instance_of_well_known(heap, oop, well_known_classes::COMPILED_BLOCK) {
         Some(false)
@@ -1889,8 +1908,9 @@ fn string_bytes(
 /// §28.3). A model that does not verify, that names a binding bound nowhere ("undeclared
 /// variable"), that was compiled for another class, or that is not a value through and through
 /// signals `CompilationError` with the message; a receiver that is not a `MethodModel`, a scope
-/// that is neither a class nor a metaclass, a source that is neither a String nor `nil`, a
-/// category that is neither a Symbol nor `nil`, and a host without a compiler fail into the body.
+/// that is neither a class nor a metaclass the class table records (slice WS-K34), a source that
+/// is neither a String nor `nil`, a category that is neither a Symbol nor `nil`, and a host
+/// without a compiler fail into the body.
 /// Reflective modification: the effect gate refuses it inside a transaction before it runs, and
 /// it fails if reached there.
 pub fn compiled_method_assemble(
@@ -1906,9 +1926,12 @@ pub fn compiled_method_assemble(
     if process.txn.is_some() || !model.is_reference() {
         return Ok(PrimResult::Fail);
     }
+    // Slice WS-K34: a recorded class or metaclass, never one forged by `basicNew`, whose slots
+    // the host would read as the scope's instance variables and class-variable bindings and
+    // lower into a runtime-protected method the install primitive then trusts.
     let is_behavior = interp.is_class_object(heap, scope)
         || interp.is_instance_of_well_known(heap, scope, well_known_classes::METACLASS);
-    if !is_behavior {
+    if !is_behavior || !interp.is_recorded_behavior(heap, scope) {
         return Ok(PrimResult::Fail);
     }
     let source = if source == interp.nil {
