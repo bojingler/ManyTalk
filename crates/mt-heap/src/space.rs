@@ -19,10 +19,10 @@
 //! copy commits its to-space before anything moves (`Space::commit_for_copy`). The measuring
 //! feature `zeroed-semispaces` (ADR-025 V4, slice WS-P3.1; never shipped) gives Windows the zeroed
 //! allocation macOS and Linux had instead (`Mapping`'s fallback there), so that the platform study
-//! prices the committed prefix
-//! read at every word access: for `manytalk` runs only, since one process bears the 4 GiB the
-//! process heap then commits for its two semispaces at once (ADR-024 Context item 7), where a
-//! `cargo test` binary holding a heap on every thread could exhaust the commit limit.
+//! prices the committed prefix read at every word access: for `manytalk` runs only, since one
+//! process bears the 4 GiB the process heap then commits for its two semispaces at once (ADR-024
+//! Context item 7), where a `cargo test` binary holding a heap on every thread could exhaust the
+//! commit limit.
 //!
 //! **The access path on Windows** (ADR-027 B.1 (ii); the reservation's arm, every build of Windows
 //! but `zeroed-semispaces`): a reserved semispace's chunks are carved off the reservation's own
@@ -542,7 +542,7 @@ mod words {
     }
 
     /// The loader's words as plain integers, before any thread sees them (the loader's decode);
-    /// a reservation, which the loader never takes, lends its committed prefix.
+    /// a reservation, which the loader never takes, lends none.
     pub(super) fn plain_mut(words: &mut Words) -> &mut [u64] {
         let words: &mut [AtomicU64] = match words {
             Words::Plain(words) => words,
