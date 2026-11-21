@@ -954,7 +954,32 @@ def lever_sets(facts: machine.Facts) -> dict[str, Study]:
     for name in ("lever-cgu", "lever-heap", "lever-timer-segment", "lever-cache"):
         out[name] = lean_guards(out[name], targets, windows)
     out.update(follow_ups_sets(facts))
+    out["lever-frozen"] = frozen_study(facts, base)
     return out
+
+
+# The frozen code region's prototype (ADR-033 stage C, G.10; slice WS-Z5r, on a branch that never
+# merges): the build with `--features frozen` forms the region at the load unless
+# `MANYTALK_FROZEN=0`.
+FROZEN_FEATURES = ("manytalk/frozen",)
+FROZEN_ON = (("MANYTALK_FROZEN", "1"),)
+
+
+def frozen_study(facts: machine.Facts, base: list[Build]) -> Study:
+    """``lever-frozen`` (ADR-033 G.10, ADR-032 G.3's guard rows; slice WS-Z5r): the base pair
+    (``--build base=COMMIT``, the branch's default build) and stage C's pair (``--build
+    frozen=COMMIT``, built with ``--features frozen``, the region formed) at L0 and L1: four
+    configurations alternating run by run, A.1's guard rows at three rounds, as ``lever-zones``
+    reads them (WS-Z3r). The release machine alone: the region is never formed on Windows. Every
+    configuration carries ``MANYTALK_FROZEN=1``, the base ignoring it, so that the environment's
+    size is the same in all four (ADR-026's pads)."""
+    frozen = lever_pair("frozen", features=FROZEN_FEATURES)
+    configs = (Config("base-L0", 0, env=FROZEN_ON), Config("base-L1", 1, env=FROZEN_ON),
+               Config("frozen-L0", 2, env=FROZEN_ON), Config("frozen-L1", 3, env=FROZEN_ON))
+    return Study("lever-frozen", "the frozen code region's prototype (ADR-033 stage C): the base and the "
+                                 "frozen build, each at L0 and L1 — ADR-032 G.3's guard rows",
+                 tuple(guard_rows(facts)), configs=configs, builds=tuple(base + frozen), systems=("macOS",),
+                 rounds=3, map=True, levers=("frozen",))
 
 
 def g5_doit(l: int, k: int) -> str:
