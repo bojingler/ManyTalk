@@ -283,17 +283,29 @@ fn main() {
     // (object, inner): `inner` when reached through a header slot's chain.
     let mut stack: Vec<(usize, bool)> = Vec::new();
     for (k, o) in objs.iter().enumerate() {
-        if is_code(k)
-            || o.class == sym
-            || [nil, tru, fal].contains(&o.oop)
-            || (all_values && is_value(k))
-        {
+        if is_code(k) || o.class == sym || [nil, tru, fal].contains(&o.oop) {
             frozen[k] = true;
             stack.push((k, false));
         }
     }
     let mut via: BTreeMap<&str, Tally> = BTreeMap::new();
-    while let Some((k, inner)) = stack.pop() {
+    // With `--all-values` every completed value is seeded after the code's closure (G.1), so that
+    // the arms a code object's paths decide do not depend on the walk's order.
+    let mut values_seeded = !all_values;
+    loop {
+        let Some((k, inner)) = stack.pop() else {
+            if values_seeded {
+                break;
+            }
+            values_seeded = true;
+            for k in 0..objs.len() {
+                if is_value(k) && !frozen[k] {
+                    frozen[k] = true;
+                    stack.push((k, false));
+                }
+            }
+            continue;
+        };
         let o = &objs[k];
         let code = is_code(k);
         for s in 0..o.slots {

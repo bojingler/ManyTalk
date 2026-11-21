@@ -6,8 +6,9 @@
 //! The rule (ADR-033 C.1 of stage C):
 //!
 //! - **Seeds**: every `CompiledMethod` and `CompiledBlock`, every `Symbol`, `nil`, `true` and
-//!   `false`.
-//! - **A completed value** reached from a frozen object (§1.3: never written after completion).
+//!   `false`; after the code's closure, every completed value of the image (§1.3: never written
+//!   after completion).
+//! - **A completed value** reached from a frozen object.
 //! - **The code's inner objects**: from a code object's header slots `TEMPS`, `PRAGMAS`,
 //!   `PRIMITIVE`, a block's `MANIFEST` and `SOURCE`, the target and recursively the `Array`s and
 //!   `CaptureManifest`s of tag 0 or 1 it holds — objects the lowering writes before the method
@@ -263,7 +264,28 @@ pub(crate) fn select(
             i += h.words;
         }
     }
-    while let Some((i, inner)) = stack.pop() {
+    // Every completed value of the image is frozen too (G.1), seeded after the code's closure so
+    // that the arms a code object's paths decide do not depend on the order of the walk.
+    let mut values_seeded = false;
+    loop {
+        let Some((i, inner)) = stack.pop() else {
+            if values_seeded {
+                break;
+            }
+            values_seeded = true;
+            for c in chunks {
+                let mut i = c.start;
+                while i < c.top {
+                    let h = head(space, i);
+                    if h.value && h.completed && !sel.get(i) {
+                        sel.set(i);
+                        stack.push((i, false));
+                    }
+                    i += h.words;
+                }
+            }
+            continue;
+        };
         let h = head(space, i);
         let code = is_code(&h);
         let n = if h.format.holds_oops() { h.len } else { 0 };
