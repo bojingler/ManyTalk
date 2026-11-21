@@ -2310,14 +2310,22 @@ selected, with the running test's name".
 - *The test*: `McpEndpointTest>>testRunTestsProgressNamesTheTestThatRunsNext`, over
   `McpRunTestsFixture class >> slowNames:` — each case's `qualifiedName` sleeps 20 ms first, a
   delay wherever the run names a test, between one test's end and the next start among them —:
-  every notification that k of the five tests are done names the (k + 1)th, one that all five are
-  none. Before the fix it failed in every seed, 20 of 20 under the reference executor, under
-  `--parallel` and under `--parallel --level0`; after it, it passed in 50 of 50 under each of these
-  and `--workers 1 --level0`. The leg WS-K29 saw failed in none of 300 seeds after the fix under
-  `--parallel --level0`, `--parallel`, `--workers 1 --level0`, the reference executor and the
-  reference executor with `--level0`, and of 200 under `--workers 63 --level0` (at the rates before,
-  about 14, 12, 21 and 4 failures were due); the class's runs passed 10 of 10 under `--parallel
-  --level0` and under `--parallel`.
+  every notification that k of the five tests are done names a test that had not ended when the
+  count was written, the (k + 1)th or a later one, since the endpoint reads the name after the
+  count and the run may go on between the two reads, or, past the first count, none, as the run
+  may end between them; the first count names a test. (Its first form asked for the (k + 1)th
+  alone, which the fix does not promise: the review's m1, a stall of 100 ms between the two reads
+  failing it in 5 of 5 runs, and in 10 of 10 seeds under either executor here. The present form
+  fails in 10 of 10 seeds under the reference executor and under `--parallel --level0` without the
+  fix and under each of two mutations of it — the count written before the next name at a test's
+  end, the first count before the first name —, and passes in 10 of 10 with the fix, that stall
+  included.) Before the fix the first form failed in every seed, 20 of 20 under the reference
+  executor, under `--parallel` and under `--parallel --level0`; after it, it passed in 50 of 50
+  under each of these and `--workers 1 --level0`. The leg WS-K29 saw failed in none of 300 seeds
+  after the fix under `--parallel --level0`, `--parallel`, `--workers 1 --level0`, the reference
+  executor and the reference executor with `--level0`, and of 200 under `--workers 63 --level0` (at
+  the rates before, about 14, 12, 21 and 4 failures were due); the class's runs passed 10 of 10
+  under `--parallel --level0` and under `--parallel`.
 - *On the release machine*, after WS-Z3r's holds (15 workers, the same binary for both images):
   under `--parallel --level0` the class's runs failed in 2 of 8 on main's image and in none of 8
   with the fix, and the leg alone in 6 of 50 seeds before and none of 50 after; the new leg failed

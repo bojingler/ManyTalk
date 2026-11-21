@@ -1007,8 +1007,8 @@ McpEndpointTest >> testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene [
 
 { #category : #'tests - tests' }
 McpEndpointTest >> testRunTestsProgressNamesTheTestThatRunsNext [
-	"run_tests' progress never pairs a count with the name of a test that already ended (ADR-035 E.4; slice WS-K31): each notification that k of the fixture's five tests are done names the test the run takes next, the (k + 1)th, as the running one, and one that all five are, none. The fixture's names take 20 milliseconds each (McpRunTestsFixture class >> slowNames:), standing in for any delay of the evaluator between one test's end and the next one's start — a send Level 0 speculates, a collection, the operating system's preemption —, while the endpoint serves its slices. Before the fix the count was written at a test's end and the next name only at the next test's start, and this leg failed in every run under either executor: the endpoint sent the ended test's name (and none with the first count), as testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene did by chance under --parallel."
-	| names handle var response progress |
+	"run_tests' progress never pairs a count with the name of a test that already ended (ADR-035 E.4; slice WS-K31): each notification that k of the fixture's five tests are done names as the running one a test that had not ended when the count was written — the (k + 1)th, the test the run takes next, or a later one, as the endpoint reads the name after the count and the run may go on between the two reads —, or, once a test has ended, none, as the run may end between them. The first count names a test: none with it was the defect at the first test. The fixture's names take 20 milliseconds each (McpRunTestsFixture class >> slowNames:), standing in for any delay of the evaluator between one test's end and the next one's start — a send Level 0 speculates, a collection, the operating system's preemption —, while the endpoint serves its slices. Before the fix the count was written at a test's end and the next name only at the next test's start, and this leg failed in every run under either executor: the endpoint sent the ended test's name (and none with the first count), as testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene did by chance under --parallel."
+	| names handle var response progress wrong |
 	names := (TestRunner casesOf: (Array with: McpRunTestsFixture) selector: nil) collect: [ :each | each qualifiedName ].
 	endpoint progressIntervalMillis: 0.
 	handle := self open: 'names'.
@@ -1023,11 +1023,12 @@ McpEndpointTest >> testRunTestsProgressNamesTheTestThatRunsNext [
 	self assert: false equals: ((response at: 'result') at: 'isError').
 	progress := ((transport notifications: 'notifications/progress') collect: [ :each | each at: 'params' ]) asArray.
 	self assert: progress notEmpty.
-	self
-		assert: (progress collect: [ :each | | done |
-			done := each at: 'progress'.
-			done printString, ' of 5 tests done', (done < 5 ifTrue: [ '; running ', (names at: done + 1) ] ifFalse: [ '' ]) ])
-		equals: (progress collect: [ :each | each at: 'message' ])
+	wrong := progress reject: [ :each | | done prefix |
+		done := each at: 'progress'.
+		prefix := done printString, ' of 5 tests done'.
+		(done > 0 and: [ (each at: 'message') = prefix ])
+			or: [ (done + 1 to: names size) anySatisfy: [ :index | (each at: 'message') = (prefix, '; running ', (names at: index)) ] ] ].
+	self assert: #() equals: (wrong collect: [ :each | each at: 'message' ]) asArray
 ]
 
 { #category : #'tests - tests' }

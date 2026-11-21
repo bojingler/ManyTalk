@@ -72,8 +72,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   test's name only at that test's start, so a notification could pair the new count with the ended
   test's name and then name nothing else while the next test ran; it now writes the next test's
   name before the count, which the endpoint reads first. Under the parallel executor this failed
-  `McpEndpointTest>>testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene` in about half of
-  the runs of `manytalk test --filter McpEndpointTest --parallel --level0` on the release machine.
+  `McpEndpointTest>>testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene` in 3 of 6 runs,
+  and later in 2 of 8, of `manytalk test --filter McpEndpointTest --parallel --level0` on the
+  release machine.
 
 ## [0.5.0] - 2026-11-21
 
