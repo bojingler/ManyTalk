@@ -4,11 +4,11 @@ The checks before anything is handed on: a body that is no JSON is 400 with -327
 
 The reply's status: a modern response whose error is -32601 (method not found) is 404, one whose error is HeaderMismatch or UnsupportedProtocolVersionError 400, as 2026-07-28 asks; every other response is 200, the legacy era's always.
 
-Cancellation (C.5, E.4): under the modern revision the client's closing of its response stream cancels the request — I read the end of the input while I wait and put #cancel on the inbox, and the endpoint cancels the call and sends nothing more for it; under the legacy one a disconnect is no cancellation (#gone: the call goes on, its reply dropped), and notifications/cancelled, a POST of its own, cancels. A call the endpoint gives up for its client's cancel ends my wait without a word (#ended). I never print the token, a session id or a message."
+Cancellation (C.5, E.4): under the modern revision the client's closing of its response stream cancels the request — I read the end of the input while I wait and put #cancel on the inbox, and the endpoint cancels the call and sends nothing more for it; under the legacy one a disconnect is no cancellation (#gone: the call goes on, its reply dropped), and notifications/cancelled, a POST of its own, cancels. A call the endpoint gives up for its client's cancel ends my wait with 202 and no body — the client ignores what follows its cancel, and nothing JSON-RPC answers the call (#ended) —, a stream begun just ends; the end of serving while I wait is 503 and an endpoint that failed on my message 500, each with JSON-RPC's internal error (-32603) and the request's id (#stopped, #failed; the review of slice WS-MC3, m5). I never print the token, a session id or a message."
 Class {
 	#name : #McpHttpExchange,
 	#superclass : #IdentityObject,
-	#instVars : [ 'request', 'socket', 'route', 'port', 'reply', 'exchange', 'session', 'minted', 'streaming', 'streams', 'modern', 'finished' ],
+	#instVars : [ 'request', 'socket', 'route', 'port', 'reply', 'exchange', 'session', 'minted', 'streaming', 'streams', 'modern', 'finished', 'requestId' ],
 	#category : 'Mcp-Server'
 }
 
@@ -78,6 +78,7 @@ McpHttpExchange >> servePost [
 	message == #unreadable ifTrue: [ ^ self refuse: 400 code: -32700 message: 'Parse error: the body is not JSON' id: nil ].
 	(message isKindOf: Dictionary) ifFalse: [ ^ self refuse: 400 code: -32600 message: 'Invalid Request: one JSON-RPC request or notification per POST (no batches)' id: nil ].
 	method := message at: 'method' ifAbsent: [ nil ].
+	requestId := message at: 'id' ifAbsent: [ nil ].
 	(method isKindOf: String) ifFalse: [ ^ self refuse: 400 code: -32600 message: 'Invalid Request: a POST carries a JSON-RPC request or notification, never a response' id: (message at: 'id' ifAbsent: [ nil ]) ].
 	modern := self isModern: message.
 	problem := modern
@@ -223,8 +224,12 @@ McpHttpExchange >> take: anItem [
 	kind == #accepted ifTrue: [ ^ self respond: (HttpResponse status: 202 reason: 'Accepted') ].
 	kind == #deleted ifTrue: [ ^ self respond: (HttpResponse status: 200 reason: 'OK') ].
 	kind == #unknownSession ifTrue: [ ^ self respond: (self errorResponse: 404 reason: 'Not Found' code: -32001 message: 'Session not found: open a new one with initialize' id: nil) ].
-	"#ended: the endpoint gave the exchange up for its client's cancel; the stream, if any, just ends."
-	streaming ifTrue: [ self endStream ]
+	"A stream begun ends without its response: the client cancelled, the server stopped or the endpoint failed."
+	streaming ifTrue: [ ^ self endStream ].
+	kind == #stopped ifTrue: [ ^ self respond: (self errorResponse: 503 reason: 'Service Unavailable' code: -32603 message: 'Internal error: the server stopped before the request was answered' id: requestId) ].
+	kind == #failed ifTrue: [ ^ self respond: (self errorResponse: 500 reason: 'Internal Server Error' code: -32603 message: 'Internal error: the endpoint failed on the message' id: requestId) ].
+	"#ended: the endpoint gave the exchange up for its client's cancel."
+	self respond: (HttpResponse status: 202 reason: 'Accepted')
 ]
 
 { #category : #writing }

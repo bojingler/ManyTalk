@@ -472,24 +472,38 @@ impl Tokens {
     }
 }
 
-/// The token files of a start (D.3), removed at a clean stop.
+/// The token files of a start (D.3), removed at a clean stop — each only while it is still the
+/// file this process wrote, holding its token (the review of slice WS-MC3, m2): a second server
+/// given the same path since keeps its own live file.
 #[derive(Debug, Default)]
 struct TokenFiles {
-    files: Vec<PathBuf>,
+    files: Vec<crate::mcp::OwnFile>,
 }
 
 impl TokenFiles {
-    /// Writes `line` to `path` for `flag` and keeps the file for its removal.
+    /// Writes `line` to `path` for `flag` and keeps the file for its removal; a path one of the
+    /// files written already names is refused, so that the two tokens never share a file.
     fn write(&mut self, path: &Path, flag: &str, line: &str) -> Result<(), String> {
-        crate::mcp::write_private_line(path, flag, line)?;
-        self.files.push(path.to_path_buf());
+        if let Some(other) = self
+            .files
+            .iter()
+            .find(|file| crate::mcp::same_path(file.path(), path))
+        {
+            return Err(format!(
+                "{flag} {} is the file of the page's token too ({}): each token has a file of its own (ADR-035 D.3)",
+                path.display(),
+                other.path().display()
+            ));
+        }
+        self.files
+            .push(crate::mcp::OwnFile::write(path, flag, line)?);
         Ok(())
     }
 
-    /// Removes the files written.
+    /// Removes the files written that are still this process's.
     fn remove(&mut self) {
         for file in self.files.drain(..) {
-            let _ = std::fs::remove_file(file);
+            file.remove();
         }
     }
 }
@@ -606,6 +620,16 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     }
     if let Some(path) = &args.mcp_token_file {
         crate::mcp::replaceable(path, "--mcp-token-file", crate::mcp::Written::McpToken)?;
+        if args
+            .token_file
+            .as_deref()
+            .is_some_and(|page| crate::mcp::same_path(page, path))
+        {
+            return Err(format!(
+                "--token-file and --mcp-token-file name the same file, {}: each token has a file of its own (ADR-035 D.3)",
+                path.display()
+            ));
+        }
     }
     // The front (ADR-035 J.9): what a supervisor would hold across the image's restarts — both
     // tokens (D.3), made here, apart from the image's body, and the files they are written to.
@@ -947,6 +971,32 @@ mod tests {
             "WebTools spawnListenerOn: 0 assetsDir: nil sourcesDir: '/p/src' applicationPackages: #(#'Shapes' #'Shape''s-Tests')"
         );
         assert_eq!(smalltalk_string("plain"), "'plain'");
+    }
+
+    #[test]
+    fn the_two_tokens_never_share_a_file() {
+        // The review of slice WS-MC3, m2.
+        let dir = std::env::temp_dir().join(format!("manytalk-serve-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut files = TokenFiles::default();
+        files
+            .write(
+                &dir.join("page.token"),
+                "--token-file",
+                "http://127.0.0.1:1/?token=00",
+            )
+            .unwrap();
+        let error = files
+            .write(
+                &dir.join(".").join("page.token"),
+                "--mcp-token-file",
+                &"c".repeat(32),
+            )
+            .unwrap_err();
+        assert!(error.contains("a file of its own"), "{error}");
+        files.remove();
+        assert!(!dir.join("page.token").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

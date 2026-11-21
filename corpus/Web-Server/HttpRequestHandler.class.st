@@ -111,15 +111,25 @@ HttpRequestHandler >> handleConnection: aSocket [
 
 { #category : #serving }
 HttpRequestHandler >> serve: aSocket [
-	"Read one request from aSocket and answer it; answers the session of an upgraded connection, nil for every other outcome."
-	| request response |
-	request := [ self readRequestFrom: aSocket ]
+	"Read one request from aSocket and answer it; answers the session of an upgraded connection, nil for every other outcome. The head is read first and the refusals that need no body — the Host rule, and on /mcp the Origin, the MCP token and the method (ADR-035 D.3; the review of slice WS-MC3, m7) — come before the body is read, so that no body, an oversize one among them, is read for a request that is refused anyway."
+	| request refusal response |
+	request := [ self readHeadFrom: aSocket ]
 		on: Error
 		do: [:ex |
 			(ex isKindOf: NetError) ifTrue: [ ex pass ].
 			self respond: (HttpResponse badRequest: ex description) on: aSocket.
 			^ nil ].
 	request isNil ifTrue: [ ^ nil ].
+	refusal := self refusalBeforeBody: request.
+	refusal isNil ifFalse: [
+		self respond: refusal on: aSocket.
+		^ nil ].
+	[ self readBodyOf: request from: aSocket ]
+		on: Error
+		do: [:ex |
+			(ex isKindOf: NetError) ifTrue: [ ex pass ].
+			self respond: (self bodyRefusalOf: request text: ex description) on: aSocket.
+			^ nil ].
 	response := self routeRequest: request.
 	response == #mcp ifTrue: [ ^ self serveMcp: request on: aSocket ].
 	response isNil ifTrue: [ ^ self upgrade: request on: aSocket ].
@@ -130,14 +140,52 @@ HttpRequestHandler >> serve: aSocket [
 { #category : #serving }
 HttpRequestHandler >> readRequestFrom: aSocket [
 	"The next request with its body, or nil if the client closes before sending one."
-	| head request length |
+	| request |
+	request := self readHeadFrom: aSocket.
+	request isNil ifTrue: [ ^ nil ].
+	self readBodyOf: request from: aSocket.
+	^ request
+]
+
+{ #category : #serving }
+HttpRequestHandler >> readHeadFrom: aSocket [
+	"The next request's head, its body not yet read, or nil if the client closes before sending one; an Error for a malformed or oversize head."
+	| head |
 	head := aSocket readUntilDoubleCrlf: self class maxHeadBytes timeout: self class headTimeoutMillis.
 	head isNil ifTrue: [ ^ nil ].
-	request := HttpRequest parseHead: head.
-	length := request contentLength.
+	^ HttpRequest parseHead: head
+]
+
+{ #category : #serving }
+HttpRequestHandler >> readBodyOf: aRequest from: aSocket [
+	"Read the body aRequest's Content-Length names into it: an Error for a malformed length or one above maxBodyBytes, which is never read."
+	| length |
+	length := aRequest contentLength.
 	length > self class maxBodyBytes ifTrue: [ ^ self error: 'request body larger than ', self class maxBodyBytes printString, ' bytes' ].
-	length > 0 ifTrue: [ request body: (aSocket next: length timeout: self class headTimeoutMillis) ].
-	^ request
+	length > 0 ifTrue: [ aRequest body: (aSocket next: length timeout: self class headTimeoutMillis) ]
+]
+
+{ #category : #routing }
+HttpRequestHandler >> refusalBeforeBody: aRequest [
+	"The refusal of a request that needs no body to decide, or nil: the Host rule on every route, and on /mcp its Origin, its MCP token and its method (ADR-035 D.3). routeRequest: checks them again with the rest."
+	(self isOwnHost: (aRequest headerAt: 'host')) ifFalse: [ ^ self routeRequest: aRequest ].
+	(aRequest path = '/mcp' and: [ mcpRoute notNil ]) ifTrue: [ ^ self mcpRefusal: aRequest ].
+	^ nil
+]
+
+{ #category : #routing }
+HttpRequestHandler >> bodyRefusalOf: aRequest text: aString [
+	"The answer to a request whose body cannot be read (a malformed or oversize Content-Length): on /mcp 413 with JSON-RPC's parse error (-32700), as manytalk mcp answers an oversize line; elsewhere 400."
+	(aRequest path = '/mcp' and: [ mcpRoute notNil ]) ifFalse: [ ^ HttpResponse badRequest: aString ].
+	^ HttpResponse
+		status: 413
+		reason: 'Content Too Large'
+		body: (Json render: (Dictionary new
+			at: 'jsonrpc' put: '2.0';
+			at: 'id' put: nil;
+			at: 'error' put: (Dictionary new at: 'code' put: -32700; at: 'message' put: 'Parse error: ', aString, ' (a message is at most 1 MiB)'; yourself);
+			yourself)) utf8Encoded
+		contentType: 'application/json'
 ]
 
 { #category : #routing }

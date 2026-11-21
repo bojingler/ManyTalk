@@ -1,4 +1,4 @@
-"The HTTP carrier of the MCP endpoint without a network (ADR-035 C.2, C.5; slice WS-MC3): McpHttpExchange's refusals before anything is handed on, over a MemorySocket — a body that is no JSON or a batch (400, -32700 and -32600), a modern request whose protocol headers do not match its body (400, HeaderMismatch -32020), a legacy request without its session's id (400) —, the Mcp-Name header's Base64 sentinel form decoded, and McpHttp's handling of its inbox over a real endpoint and reply queues of the test's: an initialize's session id before its response, a later legacy message under its session, one naming a session the endpoint does not hold (#unknownSession), a notification #accepted, a modern request answered under its exchange, DELETE ending a session, a call its legacy client cancelled ended without a word (#ended), and the end of serving. The legs over real sockets, the event stream and the modern cancel among them, are crates/manytalk/tests/serve.rs's."
+"The HTTP carrier of the MCP endpoint without a network (ADR-035 C.2, C.5; slice WS-MC3): McpHttpExchange's refusals before anything is handed on, over a MemorySocket — a body that is no JSON or a batch (400, -32700 and -32600), a modern request whose protocol headers do not match its body (400, HeaderMismatch -32020), a legacy request without its session's id (400) —, the Mcp-Name header's Base64 sentinel form decoded, and McpHttp's handling of its inbox over a real endpoint and reply queues of the test's: an initialize's session id before its response, a later legacy message under its session, one naming a session the endpoint does not hold (#unknownSession), a notification #accepted, a modern request answered under its exchange, DELETE ending a session, a call its legacy client cancelled ended (#ended), and the end of serving; and how an exchange answers one that ends without a reply (202 for a cancelled call, 503 at the end of serving, 500 for an endpoint's failure, a stream begun just ended). The legs over real sockets, the event stream and the modern cancel among them, are crates/manytalk/tests/serve.rs's."
 Class {
 	#name : #McpHttpTest,
 	#superclass : #TestCase,
@@ -150,7 +150,7 @@ McpHttpTest >> testTheCarrierScopesTheLegacySessionsAndTheModernExchanges [
 
 { #category : #tests }
 McpHttpTest >> testALegacyCancelEndsItsExchangeWithoutAWord [
-	"A call queued behind another in its workspace, cancelled by its legacy client's notifications/cancelled, is answered with nothing: its exchange's reply queue gets #ended, so that the connection task waiting for it ends; the cancel itself is #accepted."
+	"A call queued behind another in its workspace, cancelled by its legacy client's notifications/cancelled, gets no JSON-RPC reply: its exchange's reply queue gets #ended, so that the connection task waiting for it answers 202 and ends; the cancel itself is #accepted."
 	| session queue opened workspace first second cancel item |
 	session := self openSession.
 	queue := SharedQueue new: 8.
@@ -169,4 +169,22 @@ McpHttpTest >> testALegacyCancelEndsItsExchangeWithoutAWord [
 	item := first next.
 	self assert: item kind equals: #response.
 	self assert: (item text includesSubstring: '"printString":"1"')
+]
+
+{ #category : #tests }
+McpHttpTest >> testAnExchangeEndedWithoutAReplyIsAnswered [
+	"The review of slice WS-MC3, m5: an exchange that ends without its response still gets an HTTP answer — 202 and no body for a call its client cancelled (#ended), 503 at the end of serving (#stopped) and 500 for an endpoint that failed on the message (#failed), each of the last two with JSON-RPC's internal error (-32603)."
+	#( #(#ended 'HTTP/1.1 202 Accepted' nil) #(#stopped 'HTTP/1.1 503' '-32603') #(#failed 'HTTP/1.1 500' '-32603') ) do: [ :case | | socket exchange written |
+		socket := MemorySocket on: #[].
+		exchange := McpHttpExchange basicNew
+			setRequest: (HttpRequest parseHead: ('POST /mcp HTTP/1.1', self crlf, 'Host: 127.0.0.1:8799') utf8Encoded)
+			socket: socket
+			route: (HttpMcpRoute token: 'unused' inbox: nil exchangeClass: McpHttpExchange)
+			port: 8799.
+		exchange take: (McpHttpItem kind: (case at: 1)).
+		written := socket written utf8Decoded.
+		self assert: (WebText does: written startWith: (case at: 2)).
+		(case at: 3) isNil
+			ifTrue: [ self assert: (written includesSubstring: 'Content-Length: 0') ]
+			ifFalse: [ self assert: (written includesSubstring: (case at: 3)) ] ]
 ]

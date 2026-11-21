@@ -829,8 +829,76 @@ pub(crate) fn create_private_file(path: &Path, flag: &str) -> Result<File, Strin
 }
 
 /// Writes the browser tools' URL to `path` (D.3): created afresh, readable by its user alone.
-fn write_token_file(path: &Path, url: &str) -> Result<(), String> {
-    write_private_line(path, "--token-file", url)
+fn write_token_file(path: &Path, url: &str) -> Result<OwnFile, String> {
+    OwnFile::write(path, "--token-file", url)
+}
+
+/// A private file the command wrote — a token file (D.3) —, removed at its stop only while it
+/// still is the file the command wrote, holding what it wrote (the review of slice WS-MC3, m2): a
+/// second server given the same path since keeps its own live file.
+#[derive(Debug)]
+pub(crate) struct OwnFile {
+    path: PathBuf,
+    line: String,
+    identity: Option<(u64, u64)>,
+}
+
+impl OwnFile {
+    /// Writes `line` to a file created afresh at `path` for `flag` ([`write_private_line`]) and
+    /// keeps what identifies it.
+    pub(crate) fn write(path: &Path, flag: &str, line: &str) -> Result<OwnFile, String> {
+        write_private_line(path, flag, line)?;
+        Ok(OwnFile {
+            path: path.to_path_buf(),
+            line: line.to_string(),
+            identity: file_identity(path),
+        })
+    }
+
+    /// The file's path.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Whether the file at the path is still this one: the same file (device and inode on POSIX)
+    /// holding the line written.
+    pub(crate) fn is_ours(&self) -> bool {
+        std::fs::read_to_string(&self.path).is_ok_and(|text| text == format!("{}\n", self.line))
+            && file_identity(&self.path) == self.identity
+    }
+
+    /// Removes the file when it is still this one; answers whether it did.
+    pub(crate) fn remove(self) -> bool {
+        self.is_ours() && std::fs::remove_file(&self.path).is_ok()
+    }
+}
+
+/// A file's identity, its device and inode on POSIX; `None` elsewhere, where the content alone
+/// tells.
+fn file_identity(path: &Path) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path)
+            .ok()
+            .map(|meta| (meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Whether `a` and `b` name the same file: equal absolute paths, or, where both exist, the same
+/// canonical one.
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
+    if let (Ok(a), Ok(b)) = (std::path::absolute(a), std::path::absolute(b))
+        && a == b
+    {
+        return true;
+    }
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Writes one line to a file created afresh at `path` for `flag`, readable by its user alone: the
@@ -1011,12 +1079,12 @@ fn serve_body(
     });
     let token_file = match (&url, &config.token_file) {
         (Some(url), Some(path)) => {
-            write_token_file(path, url)?;
+            let file = write_token_file(path, url)?;
             errln!(
                 "manytalk mcp: the browser tools serve this image; their URL, with its token, is in {}",
                 path.display()
             );
-            Some(path.clone())
+            Some(file)
         }
         _ => None,
     };
@@ -1098,8 +1166,8 @@ fn serve_body(
             .saturating_duration_since(Instant::now())
             .max(SLICE),
     );
-    if let Some(path) = &token_file {
-        let _ = std::fs::remove_file(path);
+    if let Some(file) = token_file {
+        file.remove();
     }
     session.stop_workers();
     let slices = progress.reading().slices;
@@ -1352,6 +1420,30 @@ mod tests {
             let error = replaceable(&link, "--token-file", Written::Trace).unwrap_err();
             assert!(error.contains("not a regular file"), "{error}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_token_file_is_removed_only_while_it_is_the_one_written() {
+        // The review of slice WS-MC3, m2: a second server given the same path keeps its file.
+        let dir = scratch("own-file");
+        let path = dir.join("tokens").join("8796.mcp.token");
+        let first = OwnFile::write(&path, "--mcp-token-file", &"a".repeat(32)).unwrap();
+        assert!(first.is_ours());
+        let second = OwnFile::write(&path, "--mcp-token-file", &"b".repeat(32)).unwrap();
+        assert!(!first.is_ours());
+        assert!(
+            !first.remove(),
+            "the first server's stop leaves the second's file"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!("{}\n", "b".repeat(32))
+        );
+        assert!(second.remove());
+        assert!(!path.exists());
+        assert!(same_path(&dir, &dir.join(".")));
+        assert!(!same_path(&dir.join("x"), &dir.join("y")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

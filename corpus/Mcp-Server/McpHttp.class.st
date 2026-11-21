@@ -2,7 +2,7 @@
 
 The host evaluates serveOn:assetsDir:sourcesDir:applicationPackages:pageToken:mcpToken:profile:host: first, in a fresh process: the sources writer over the granted sources root, the listener on 127.0.0.1 with the page's token and the route of /mcp (HttpMcpRoute: the MCP token, my inbox, McpHttpExchange) — both tokens made by the host and handed in, so that a supervisor can hold them across children (J.6, J.9) —, the image marked served, and me, answered as { the carrier. the listener's reference. the page's URL }. The host writes the token files and re-arms the same process with my serve, so that the endpoint and its workspaces are that process's.
 
-The legacy era (C.2): an initialize opens a session under a key I mint (McpEndpoint >> mintLegacySession), whose id I put on the exchange's reply queue before its response, for the Mcp-Session-Id header; a later legacy message naming a session the endpoint does not hold is answered #unknownSession (404); DELETE ends a session. A modern message is scoped by its exchange. A client's closing of a modern response stream comes as #cancel: the endpoint cancels the exchange's call (cancelExchange:) and nothing more is sent for it; a legacy client's leaving as #gone, which cancels nothing. Messages for an exchange whose connection task is gone, or whose reply queue is full, are dropped: I never wait on a connection task.
+The legacy era (C.2): an initialize opens a session under a key I mint (McpEndpoint >> mintLegacySession), whose id I put on the exchange's reply queue before its response, for the Mcp-Session-Id header; a later legacy message naming a session the endpoint does not hold is answered #unknownSession (404); DELETE ends a session. A modern message is scoped by its exchange. A client's closing of a modern response stream comes as #cancel: the endpoint cancels the exchange's call (cancelExchange:) and nothing more is sent for it; a legacy client's leaving as #gone, which cancels nothing. An exchange the endpoint gives up for its client's cancel is #ended (202), one waiting at the end of serving #stopped (503), one whose message the endpoint failed on #failed (500). Messages for an exchange whose connection task is gone, or whose reply queue is full, are dropped: I never wait on a connection task.
 
 serve runs the endpoint until the listener's stop puts #end on the inbox — the stop line, the end of a watched standard input, Stop server… —, then stops it: every workspace closed with the server (C.5), every exchange still waiting ended. Process-owned."
 Class {
@@ -152,7 +152,7 @@ McpHttp >> deliver: anItem [
 	failed ifTrue: [
 		"A failure of the endpoint itself ends this exchange alone, as a connection's failure ends its task alone."
 		exchanges removeKey: anItem exchange ifAbsent: [ nil ].
-		^ self put: (McpHttpItem kind: #ended) on: queue ].
+		^ self put: (McpHttpItem kind: #failed) on: queue ].
 	(anItem kind == #initialize and: [ endpoint hasLegacySession: key ]) ifTrue: [ self put: (McpHttpItem kind: #session text: key) on: queue ].
 	held do: [ :each | self put: each on: queue ].
 	anItem kind == #notification ifTrue: [ self put: (McpHttpItem kind: #accepted) on: queue ]
@@ -190,7 +190,7 @@ McpHttp >> put: anItem on: aQueue [
 
 { #category : #serving }
 McpHttp >> endExchanges [
-	"At the end of serving: every exchange still waiting ended."
-	exchanges valuesDo: [ :queue | self put: (McpHttpItem kind: #ended) on: queue ].
+	"At the end of serving: every exchange still waiting answered that the server stopped."
+	exchanges valuesDo: [ :queue | self put: (McpHttpItem kind: #stopped) on: queue ].
 	exchanges := Dictionary new
 ]

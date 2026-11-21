@@ -177,6 +177,9 @@ HttpServerTest >> testEachTokenOpensItsOwnRoutesAlone [
 		self assert: response status equals: 401.
 		self assert: (response headerAt: 'WWW-Authenticate') equals: 'Bearer' ].
 	self assert: (server routeRequest: (self request: 'POST /mcp?token=secret HTTP/1.1')) status equals: 401.
+	"DELETE, which ends a legacy session, needs the MCP token too (the review of slice WS-MC3, m1)."
+	#('' 'Authorization: Bearer secret' 'Authorization: Bearer wrong') do: [ :header |
+		self assert: (server routeRequest: (self request: 'DELETE /mcp HTTP/1.1', (header isEmpty ifTrue: [ '' ] ifFalse: [ self crlf, header ]))) status equals: 401 ].
 	self assert: (server routeRequest: (self request: 'POST /mcp HTTP/1.1', self crlf, 'Authorization: Bearer mcpsecret', self crlf, 'Origin: http://evil.example')) status equals: 403.
 	self assert: (server routeRequest: (self request: 'POST /mcp HTTP/1.1', self crlf, 'Authorization: Bearer mcpsecret', self crlf, 'Origin: http://127.0.0.1:8799')) equals: #mcp.
 	self assert: (server routeRequest: (self request: 'GET /mcp HTTP/1.1', self crlf, 'Authorization: Bearer mcpsecret')) status equals: 405.
@@ -214,9 +217,30 @@ HttpServerTest >> testAnswersBadRequestsAndSilentClients [
 	self server handleConnection: socket.
 	self assert: socket written equals: #[].
 	self deny: socket isOpen.
+	socket := MemorySocket on: ('GET / HTTP/1.1', self crlf, self host, self crlf, 'Content-Length: 99999999', self crlf, self crlf) utf8Encoded.
+	self server handleConnection: socket.
+	self assert: (WebText does: socket written utf8Decoded startWith: 'HTTP/1.1 400 Bad Request').
+	"Without the server's Host the Host rule answers first, before the body (ADR-035 D.3; slice WS-MC3's review, m7)."
 	socket := MemorySocket on: ('GET / HTTP/1.1', self crlf, 'Content-Length: 99999999', self crlf, self crlf) utf8Encoded.
 	self server handleConnection: socket.
-	self assert: (WebText does: socket written utf8Decoded startWith: 'HTTP/1.1 400 Bad Request')
+	self assert: (WebText does: socket written utf8Decoded startWith: 'HTTP/1.1 403 Forbidden')
+]
+
+{ #category : #tests }
+HttpServerTest >> testAnMcpRequestIsRefusedBeforeItsBodyIsRead [
+	"ADR-035 D.3 (slice WS-MC3's review, m7): on /mcp the Host rule, the Origin rule and the MCP token decide before the body is read — an oversize body with a wrong Host is 403 and without the token 401, its bytes never read —, and an oversize body with the token is 413 with JSON-RPC's parse error (-32700), as manytalk mcp answers an oversize line."
+	| socket written |
+	#( #('Host: evil.example:8799' 'Authorization: Bearer mcpsecret' '403 Forbidden')
+	   #('Host: 127.0.0.1:8799' 'Authorization: Bearer secret' '401 Unauthorized')
+	   #('Host: 127.0.0.1:8799' 'Origin: http://evil.example' '403 Forbidden') ) do: [ :case | | refused |
+		refused := MemorySocket on: ('POST /mcp HTTP/1.1', self crlf, (case at: 1), self crlf, (case at: 2), self crlf, 'Content-Length: 2000000', self crlf, self crlf) utf8Encoded.
+		self mcpServer handleConnection: refused.
+		self assert: (WebText does: refused written utf8Decoded startWith: 'HTTP/1.1 ', (case at: 3)) ].
+	socket := MemorySocket on: ('POST /mcp HTTP/1.1', self crlf, self host, self crlf, 'Authorization: Bearer mcpsecret', self crlf, 'Content-Length: 2000000', self crlf, self crlf) utf8Encoded.
+	self mcpServer handleConnection: socket.
+	written := socket written utf8Decoded.
+	self assert: (WebText does: written startWith: 'HTTP/1.1 413').
+	self assert: (written includesSubstring: '"code":-32700')
 ]
 
 { #category : #tests }

@@ -2734,8 +2734,8 @@ impl McpServer {
             .to_string();
         assert_eq!(token.len(), 32);
         assert!(token.chars().all(|c| c.is_ascii_hexdigit()));
-        assert_ne!(
-            token, server.token,
+        assert!(
+            token != server.token,
             "the MCP token is a token of its own (D.3)"
         );
         McpServer {
@@ -2927,11 +2927,26 @@ fn workspace_of(reply: &Reply) -> String {
     json_string(&reply.body, "workspace").unwrap_or_else(|| panic!("no workspace: {reply:?}"))
 }
 
+/// `text` with every one of `tokens` replaced by `<token>`, for a failing assertion's message (the
+/// review of slice WS-MC3, n5): no test prints a token.
+fn redacted(text: &str, tokens: &[&str]) -> String {
+    tokens
+        .iter()
+        .filter(|token| !token.is_empty())
+        .fold(text.to_string(), |text, token| {
+            text.replace(token, "<token>")
+        })
+}
+
 /// The outputs of a stopped server hold neither token (D.8).
 fn assert_no_token(outputs: &[&str], tokens: &[&str]) {
     for output in outputs {
         for token in tokens {
-            assert!(!output.contains(token), "a token leaked: {output}");
+            assert!(
+                !output.contains(token),
+                "a token leaked: {}",
+                redacted(output, tokens)
+            );
         }
     }
 }
@@ -3172,15 +3187,16 @@ fn the_mcp_endpoint_serves_both_eras_and_each_token_opens_its_own_routes() {
         "/web/app.js".to_string(),
         format!("/ws?token={page}"),
     ] {
+        let shown = redacted(&target, &[&page, &token]);
         assert_eq!(
             http(port, "GET", &target, &[("Host", &evil)], "").status,
             403,
-            "{target}"
+            "{shown}"
         );
         assert_eq!(
             http(port, "GET", &target, &[("Host", "127.0.0.1")], "").status,
             403,
-            "{target}"
+            "{shown}"
         );
     }
     let mut rebound = mcp_headers(&token, &[]);
@@ -3208,9 +3224,10 @@ fn the_mcp_endpoint_serves_both_eras_and_each_token_opens_its_own_routes() {
         .output()
         .unwrap();
     assert!(helper.status.success());
-    assert_eq!(
-        String::from_utf8_lossy(&helper.stdout),
-        format!("{{\"Authorization\": \"Bearer {token}\"}}\n")
+    assert!(
+        String::from_utf8_lossy(&helper.stdout)
+            == format!("{{\"Authorization\": \"Bearer {token}\"}}\n"),
+        "mcp header does not print the header (its output not shown: it holds the token)"
     );
     assert!(helper.stderr.is_empty());
     let token_file = mcp.token_file.clone();
@@ -3461,13 +3478,13 @@ fn a_legacy_cancel_ends_its_call_and_the_workspace_goes_on() {
         r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7,"reason":"the test"}}"#,
     );
     assert_eq!(cancel.status, 202, "{cancel:?}");
+    // The cancelled call gets no JSON-RPC reply: its POST is answered 202 with no body (the
+    // review's m5).
     let mut first = Vec::new();
     waiting[0].read_to_end(&mut first).unwrap();
-    assert!(
-        first.is_empty(),
-        "the cancelled call is answered with nothing: {:?}",
-        String::from_utf8_lossy(&first)
-    );
+    let first = parse_reply(&first);
+    assert_eq!(first.status, 202, "the cancelled call: {first:?}");
+    assert_eq!(first.body, "", "the cancelled call: {first:?}");
     let mut second = Vec::new();
     waiting[1].read_to_end(&mut second).unwrap();
     let second = parse_reply(&second);
@@ -3709,9 +3726,9 @@ fn the_token_files_and_the_header_helper() {
         .unwrap()
         .parse()
         .unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&page_file).unwrap(),
-        format!("{url}\n")
+    assert!(
+        std::fs::read_to_string(&page_file).unwrap() == format!("{url}\n"),
+        "--token-file does not hold the serving line's URL (neither shown: they hold the token)"
     );
     let token_file = home
         .join(".manytalk")
@@ -3735,9 +3752,10 @@ fn the_token_files_and_the_header_helper() {
         .output()
         .unwrap();
     assert!(helper.status.success());
-    assert_eq!(
-        String::from_utf8_lossy(&helper.stdout),
-        format!("{{\"Authorization\": \"Bearer {token}\"}}\n")
+    assert!(
+        String::from_utf8_lossy(&helper.stdout)
+            == format!("{{\"Authorization\": \"Bearer {token}\"}}\n"),
+        "mcp header does not print the header (its output not shown: it holds the token)"
     );
     let reply = modern(port, &token, 1, "tools/list", None, "");
     assert_eq!(reply.status, 200, "{reply:?}");
@@ -3759,5 +3777,83 @@ fn the_token_files_and_the_header_helper() {
         "the clean stop removes both files"
     );
     assert_no_token(&[&err], &[&token]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The review of slice WS-MC3, m2: two servers given the same `--mcp-token-file` — the second
+/// replaces the first's file — each remove only their own file at their stop, so the first's stop
+/// leaves the second's live token in place; and one path for both tokens is refused.
+#[test]
+fn a_shared_token_file_is_removed_by_its_last_writer_alone() {
+    let Some(image) = kernel("mcp-shared-file") else {
+        return;
+    };
+    let dir = image.parent().unwrap().to_path_buf();
+    let file = dir.join("shared.mcp.token");
+    let args = [
+        "--image",
+        image.to_str().unwrap(),
+        "--mcp",
+        "--mcp-token-file",
+        file.to_str().unwrap(),
+    ];
+    let mut first = Server::start_args(&args, true);
+    let first_token = std::fs::read_to_string(&file).unwrap();
+    let mut second = Server::start_args(&args, true);
+    let second_token = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        first_token != second_token,
+        "the second server's token replaced the first's"
+    );
+    let stop = |server: &mut Server| {
+        let mut stdin = server.stdin.take().unwrap();
+        writeln!(stdin, "stop").unwrap();
+        stdin.flush().unwrap();
+        stdin
+    };
+    let first_stdin = stop(&mut first);
+    let (status, _, err) = first.wait_for_exit();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert!(
+        std::fs::read_to_string(&file).is_ok_and(|text| text == second_token),
+        "the first server's stop removed or changed the second's live file"
+    );
+    let second_port = second.port;
+    let token = second_token.trim().to_string();
+    let reply = modern(second_port, &token, 1, "tools/list", None, "");
+    assert_eq!(
+        reply.status, 200,
+        "the second server's token still opens /mcp"
+    );
+    let second_stdin = stop(&mut second);
+    let (status, _, err) = second.wait_for_exit();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert!(!file.exists(), "the last writer's stop removes the file");
+    drop((first_stdin, second_stdin));
+
+    let same = dir.join("both.token");
+    let refused = manytalk()
+        .args([
+            "serve",
+            "--port",
+            "0",
+            "--image",
+            image.to_str().unwrap(),
+            "--mcp",
+            "--token-file",
+            same.to_str().unwrap(),
+            "--mcp-token-file",
+            same.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("a file of its own"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(!same.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
