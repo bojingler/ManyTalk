@@ -607,14 +607,23 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     if let Some(path) = &args.mcp_token_file {
         crate::mcp::replaceable(path, "--mcp-token-file", crate::mcp::Written::McpToken)?;
     }
+    // The front (ADR-035 J.9): what a supervisor would hold across the image's restarts — both
+    // tokens (D.3), made here, apart from the image's body, and the files they are written to.
+    let tokens = Tokens::make(args.mcp)?;
     let mut files = TokenFiles::default();
-    let result = serve_with(args, &mut files);
+    let result = serve_with(args, &tokens, &mut files);
     // A start that failed leaves no token file behind; a clean stop removes them too.
     files.remove();
     result
 }
 
-fn serve_with(args: &ServeArgs, files: &mut TokenFiles) -> Result<ExitCode, String> {
+/// The body: builds or finds the image, loads it, runs the setup doit with `tokens`, writes the
+/// token files into `files` once the port is known, and serves until the listener stops.
+fn serve_with(
+    args: &ServeArgs,
+    tokens: &Tokens,
+    files: &mut TokenFiles,
+) -> Result<ExitCode, String> {
     let assets_root = args.assets_dir.as_deref().map(assets_root).transpose()?;
     let project = crate::project::resolve(&args.project)?;
     // ADR-035 B.5: under a project the grant is the project's sources root, confined by the host
@@ -627,8 +636,6 @@ fn serve_with(args: &ServeArgs, files: &mut TokenFiles) -> Result<ExitCode, Stri
         Some(project) => crate::project::build_for(project, "serve")?,
         None => ensure_image(args.image.as_deref(), "serve")?,
     };
-    // ADR-035 D.3, J.9: both tokens made here, apart from the image's body.
-    let tokens = Tokens::make(args.mcp)?;
     // Sleeps in real time (ADR-011 notes "WS-K3"): the listener's accept is always pending,
     // and the virtual clock advances only when no service operation is.
     let options = RuntimeOptions {
@@ -666,7 +673,7 @@ fn serve_with(args: &ServeArgs, files: &mut TokenFiles) -> Result<ExitCode, Stri
             assets_root.as_deref(),
             sources_root.as_deref(),
             application,
-            &tokens,
+            tokens,
             args.mcp_tools.unwrap_or_default(),
             &host,
         )?
