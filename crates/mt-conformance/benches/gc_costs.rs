@@ -164,7 +164,12 @@
 //!   caller's whose standard error reports the peak in `/usr/bin/time -l`'s two lines — on Windows
 //!   the process's peak private commit as its footprint and its peak working set as its resident
 //!   set, read with `GetProcessMemoryInfo` after it exits; the `m6` and `switch` rows read it as
-//!   well.
+//!   well. Since slice WS-Z5r (ADR-033 stage C, D133; the frozen code region's prototype, on a
+//!   branch that never merges) a key of the build takes `:floor` (`MANYTALK_FROZEN_FLOOR=region`,
+//!   the region's words in the heap rule's floor; `default:floor`), the base takes `+always` (the
+//!   re-form's upper bound, `base-ref+always`), and G10's sample reads the collection it requests
+//!   after its loop from `RuntimeDiagnostics collections` (`req_collections`, `req_pause_us` on its
+//!   `rawg10:` lines: D.1's pause number from the timed binary, as WS-Z3r's).
 //! - `prelude` (slice WS-P9.1; ADR-032 G.2, D.4, D96, D97, question 5): over `--starts N` starts,
 //!   the session's count-up as `RuntimeDiagnostics copyThreads` reports it (its time, knee, V₀,
 //!   why it ended, its steps and a collection's threads), `run --eval nil` with the count-up and
@@ -5648,6 +5653,10 @@ struct G1Cond {
     /// peak live words (`--peaks`), rounded up to a KiB; `None` the default ceiling. A run under it
     /// may end out of memory or refused, which the lines record instead of failing the bench.
     factor: Option<f64>,
+    /// The frozen code region's measuring row (ADR-033 stage C, G.2; slice WS-Z5r, on a branch
+    /// that never merges): a key's `:floor`, `MANYTALK_FROZEN_FLOOR=region` on the frozen build, its
+    /// region's words counted in the heap rule's floor.
+    floor: bool,
 }
 
 impl G1Cond {
@@ -5695,6 +5704,9 @@ impl G1Cond {
         if let Some(knobs) = &self.knobs {
             env.extend(knobs.env());
         }
+        if self.floor {
+            env.push(("MANYTALK_FROZEN_FLOOR", "region"));
+        }
         env
     }
 
@@ -5713,6 +5725,17 @@ impl G1Cond {
 /// held at WS-P8.5's heap); `base-ref`, `base-par` and `base-held` (the base's binary). A count
 /// may be `cap` ([`g1_count`]), the key naming the number. `None` for a key it does not know.
 fn g1_condition(key: &str, workers: u32, cap: u32) -> Option<G1Cond> {
+    // Slice WS-Z5r (ADR-033 stage C, G.2): `KEY:floor`, the frozen build's floor row.
+    if let Some(inner) = key.strip_suffix(":floor") {
+        let mut cond = g1_condition(inner, workers, cap)?;
+        assert!(
+            cond.build == 0,
+            "--conds: {key:?}: the base has no frozen region"
+        );
+        cond.key = leak(key.to_string());
+        cond.floor = true;
+        return Some(cond);
+    }
     // Slice WS-P10.1 (ADR-034 E.1): `KEY+SETTING` runs under `--gc-compact SETTING`, `KEY@F` under
     // a ceiling of F times the sample's peak live words, and `base-KEY` reads any key of the build
     // on the base (`base-ref-1`, `base-par-1`; the base's `--gc-threads`, 0.4.0's), the three
@@ -5753,10 +5776,8 @@ fn g1_condition(key: &str, workers: u32, cap: u32) -> Option<G1Cond> {
             }
             _ => g1_condition_plain(rest, workers, cap)?,
         };
-        assert!(
-            !(cond.build == 1 && compact.is_some()),
-            "--conds: {key:?}: the base has no --gc-compact"
-        );
+        // Slice WS-Z5r: the base has `--gc-compact` since 0.5.0 (the re-form's upper bound,
+        // ADR-033 stage C, G.7).
         cond.key = leak(key.to_string());
         cond.compact = compact;
         cond.factor = factor;
@@ -5787,6 +5808,7 @@ fn g1_condition_plain(key: &str, workers: u32, cap: u32) -> Option<G1Cond> {
         knobs: None,
         compact: None,
         factor: None,
+        floor: false,
     };
     // `<head>` or `<head>-<n>`: the head and the copy threads, `None` the count-up.
     let (head, threads) = match key.split_once('-') {
@@ -6208,13 +6230,19 @@ fn g10_doit(cell: LadderCell, copy_threads: bool) -> String {
         &doit[..at],
         &doit[at..]
     );
-    if !copy_threads {
-        return doit;
-    }
+    // Slice WS-Z5r (as WS-Z3r's, ADR-033 D.1's pause number): the collections and the pause, in
+    // µs, the request after the loop took, the answer's seventh and eighth values.
     let end = "c1 at: 5 }";
     let at = doit.rfind(end).expect("rung 10's answer");
+    let request = "(RuntimeDiagnostics collections at: 1) - (c1 at: 1). \
+         (((RuntimeDiagnostics collections at: 2) - (c1 at: 2)) * 1000) rounded";
+    let threads = if copy_threads {
+        format!(". {G1_COPY_THREADS}")
+    } else {
+        String::new()
+    };
     format!(
-        "{}c1 at: 5. {G1_COPY_THREADS} }}{}",
+        "{}c1 at: 5. {request}{threads} }}{}",
         &doit[..at],
         &doit[at + end.len()..]
     )
@@ -6720,7 +6748,7 @@ fn g10(
                 }
                 let run = LadderRun::from_values(&v);
                 println!(
-                    "rawg10: {} | {} | {} | round {round} | elapsed_ms {} collections {} pause_us {} max_pause_us {} live_words {} roots {} {} wall_ms {wall:.0} {} | bracket {}",
+                    "rawg10: {} | {} | {} | round {round} | elapsed_ms {} collections {} pause_us {} max_pause_us {} live_words {} roots {} req_collections {} req_pause_us {} {} wall_ms {wall:.0} {} | bracket {}",
                     cell.label(),
                     cond.key,
                     builds[cond.build].name,
@@ -6730,7 +6758,9 @@ fn g10(
                     run.max_pause_us,
                     run.live_words,
                     run.roots,
-                    g1_values(&G1_COPY_THREADS_FIELDS, v.get(6..).unwrap_or(&[])),
+                    v.get(6).copied().unwrap_or(f64::NAN),
+                    v.get(7).copied().unwrap_or(f64::NAN),
+                    g1_values(&G1_COPY_THREADS_FIELDS, v.get(8..).unwrap_or(&[])),
                     exit.shown(),
                     bracket.shown()
                 );
@@ -6755,7 +6785,7 @@ fn g10(
                     cell.label(),
                     cond.key,
                     builds[cond.build].name,
-                    g1_values(&G1_COPY_THREADS_FIELDS, v.get(6..).unwrap_or(&[]))
+                    g1_values(&G1_COPY_THREADS_FIELDS, v.get(8..).unwrap_or(&[]))
                 );
                 // Slice WS-P10.1: the log run's own answer and exit (a tight cell's outcome).
                 println!(
