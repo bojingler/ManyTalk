@@ -9358,7 +9358,7 @@ fn compact_row(cli: &Cli, args: &Args) {
                                 live / carved,
                             ];
                             println!(
-                                "rawcompact: regions {words} | {mib} MiB | f {:.3} | {place} | {label} threads | rep {r} | live0 {live0} live1 {live1} dropped {dropped} carved_words {carved} live_words {live} f_heap {:.4} pause_ns {} per_live_mib_ms {per_mib:.4} mark_ns {} summary_ns {} slide_ns {} clear_ns {} install_ns {} dense_prefix_words {} moved_words {} chain {} rescans {} threads {} planned {} doit_pause_us {} | bracket {}",
+                                "rawcompact: regions {words} | {mib} MiB | f {:.3} | {place} | {label} threads | rep {r} | live0 {live0} live1 {live1} dropped {dropped} carved_words {carved} live_words {live} f_heap {:.4} pause_ns {} per_live_mib_ms {per_mib:.4} mark_ns {} summary_ns {} slide_ns {} clear_ns {} install_ns {} dense_prefix_words {} moved_words {} chain {} chain_uncut {} shadows {} shadows_buffered {} shadows_in_place {} rescans {} threads {} planned {} doit_pause_us {} | bracket {}",
                                 permille as f64 / 1000.0,
                                 live / carved,
                                 get("pause_ns"),
@@ -9370,6 +9370,12 @@ fn compact_row(cli: &Cli, args: &Args) {
                                 get("dense_prefix_words"),
                                 get("moved_words"),
                                 get("chain"),
+                                // D132 (slice WS-RC6): A.4's chain without the shadows' cut, and
+                                // the shadows.
+                                get("chain_uncut"),
+                                get("shadows"),
+                                get("shadows_buffered"),
+                                get("shadows_in_place"),
                                 get("rescans"),
                                 get("threads"),
                                 get("planned"),
