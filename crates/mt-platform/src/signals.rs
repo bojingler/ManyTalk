@@ -12,7 +12,9 @@
 //! handler may do holds no allocation, lock or I/O; a lock-free atomic store takes none). `signal`
 //! on macOS and on glibc and musl has BSD semantics: the handler stays installed after it ran, and
 //! a system call it interrupts is restarted, so a thread blocked in a read of standard input goes
-//! on reading and a second signal sets the flag again. [`end_by`] puts a signal's default
+//! on reading and a second signal sets the flag again. [`on_termination_unless_ignored`] leaves a
+//! signal the process ignores ignored, as a background job of a non-interactive shell has
+//! `SIGINT`. [`end_by`] puts a signal's default
 //! disposition back — `signal` again, with `SIG_DFL` — and sends the signal to the process by
 //! `/bin/kill`, a process and no foreign call, so that the process ends as an uncaught signal ends
 //! it and its parent reads the same status. Windows has no such signal from Claude Code — it
@@ -68,6 +70,8 @@ mod imp {
     const SIG_ERR: usize = usize::MAX;
     /// `SIG_DFL`: `(void (*)(int)) 0`, the default disposition (D134).
     const SIG_DFL: usize = 0;
+    /// `SIG_IGN`: `(void (*)(int)) 1`, the signal ignored (D134).
+    const SIG_IGN: usize = 1;
 
     unsafe extern "C" {
         /// `void (*signal(int sig, void (*func)(int)))(int)`: the previous disposition, or
@@ -108,6 +112,25 @@ mod imp {
         })
     }
 
+    /// As [`install`], but a signal the process ignores stays ignored (D134): the textbook order,
+    /// `SIG_IGN` first, whose answer tells the previous disposition, then the handler unless that
+    /// was `SIG_IGN`. Answers whether every signal not ignored was caught.
+    pub(super) fn install_unless_ignored(flag: &'static AtomicBool) -> bool {
+        FLAG.store(ptr::from_ref(flag).cast_mut(), Ordering::Release);
+        let handler = on_signal as extern "C" fn(c_int) as usize;
+        [SIGINT, SIGTERM].into_iter().all(|sig| {
+            // SAFETY: as in `install`: a signal number and `SIG_IGN`, a disposition and no
+            // address of this process.
+            let previous = unsafe { signal(sig, SIG_IGN) };
+            if previous == SIG_ERR {
+                return false;
+            }
+            // SAFETY: as in `install`: `on_signal` lives for the process and is
+            // async-signal-safe.
+            previous == SIG_IGN || unsafe { signal(sig, handler) != SIG_ERR }
+        })
+    }
+
     /// The number of the signal the handler ran for last, 0 before it ran.
     pub(super) fn last() -> c_int {
         LAST.load(Ordering::Acquire)
@@ -130,6 +153,22 @@ pub fn on_termination(flag: &'static AtomicBool) -> bool {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         imp::install(flag)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = flag;
+        false
+    }
+}
+
+/// As [`on_termination`], but a signal this process ignores — a background job of a
+/// non-interactive shell starts with `SIGINT` ignored — stays ignored, so that the caller changes
+/// nothing the signal did before (the administrator's decision D134: `manytalk serve`): whether
+/// every signal not ignored was caught. On Windows nothing is installed and the answer is `false`.
+pub fn on_termination_unless_ignored(flag: &'static AtomicBool) -> bool {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        imp::install_unless_ignored(flag)
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {

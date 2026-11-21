@@ -1,4 +1,4 @@
-"The server of ADR-008: the routing of HttpRequestHandler through HttpServer (the token-gated page, public assets, errors, the token check on /ws), whole connections over MemorySockets (a request answered and closed, bad requests, a complete upgrade whose EchoSession runs to the close frame, a declined upgrade), the ConnectionTask over a MemorySocket (a request served, a session run with the control cell written, a silent peer dropped after the head wait), the connection table over a real Task spawned for a handle no socket answers to (the task ends on the network failure, is forgotten by pruneFinished, is cancelled by shutDown — through the observation and the cancellation capability the table keeps, ADR-017 J), and the listener actor of M3 (ADR-017 J), bound to a free loopback port: it serves in turns under its name and terminates after #stop, its last slice closing it; and since slice WS-E9.0 (the owner's decision D42) the table of durable sessions — a connection presenting no id or an unknown one made a new session under the next number, one presenting a live session's id handed to that session as a SessionRequest #attach on its queue and answered #attached, a full queue #busy, a retired or cancelled session's id attaching nothing —, the hand-over of a cancel of an evaluation to the session whose control cell names its pid, the session id presented as the upgrade's session parameter only after the token (a wrong token is 403 whatever id is presented), and SessionRequest a value. Everything but the listener actor runs without a network."
+"The server of ADR-008: the routing of HttpRequestHandler through HttpServer (the token-gated page, public assets, errors, the token check on /ws), whole connections over MemorySockets (a request answered and closed, bad requests, a complete upgrade whose EchoSession runs to the close frame, a declined upgrade), the ConnectionTask over a MemorySocket (a request served, a session run with the control cell written, a silent peer dropped after the head wait), the connection table over a real Task spawned for a handle no socket answers to (the task ends on the network failure, is forgotten by pruneFinished, is cancelled by shutDown — through the observation and the cancellation capability the table keeps, ADR-017 J), and the listener actor of M3 (ADR-017 J), bound to a free loopback port: it serves in turns under its name and terminates after #stop, its last slice closing it; and since slice WS-E9.0 (the owner's decision D42) the table of durable sessions — a connection presenting no id or an unknown one made a new session under the next number, one presenting a live session's id handed to that session as a SessionRequest #attach on its queue and answered #attached, a full queue #busy, a retired or cancelled session's id attaching nothing —, the hand-over of a cancel of an evaluation to the session whose control cell names its pid, the session id presented as the upgrade's session parameter only after the token (a wrong token is 403 whatever id is presented), and SessionRequest a value; since slice WS-MC3b (the re-check of slice WS-MC3) a body refused before a byte of it is read on every route that takes none, and on /mcp a malformed Content-Length 400 and an oversize one 413, each message the error's own text. Everything but the listener actor runs without a network."
 Class {
 	#name : #HttpServerTest,
 	#superclass : #TestCase,
@@ -229,7 +229,7 @@ HttpServerTest >> testAnswersBadRequestsAndSilentClients [
 { #category : #tests }
 HttpServerTest >> testAnMcpRequestIsRefusedBeforeItsBodyIsRead [
 	"ADR-035 D.3 (slice WS-MC3's review, m7): on /mcp the Host rule, the Origin rule and the MCP token decide before the body is read — an oversize body with a wrong Host is 403 and without the token 401, its bytes never read —, and an oversize body with the token is 413 with JSON-RPC's parse error (-32700), as manytalk mcp answers an oversize line."
-	| socket written |
+	| var socket var written |
 	#( #('Host: evil.example:8799' 'Authorization: Bearer mcpsecret' '403 Forbidden')
 	   #('Host: 127.0.0.1:8799' 'Authorization: Bearer secret' '401 Unauthorized')
 	   #('Host: 127.0.0.1:8799' 'Origin: http://evil.example' '403 Forbidden') ) do: [ :case | | refused |
@@ -240,7 +240,32 @@ HttpServerTest >> testAnMcpRequestIsRefusedBeforeItsBodyIsRead [
 	self mcpServer handleConnection: socket.
 	written := socket written utf8Decoded.
 	self assert: (WebText does: written startWith: 'HTTP/1.1 413').
-	self assert: (written includesSubstring: '"code":-32700')
+	self assert: (written includesSubstring: '"code":-32700').
+	"The re-check of slice WS-MC3: the message keeps the error's own text, and a malformed Content-Length is 400."
+	self assert: (written includesSubstring: '"message":"Parse error: request body larger than 1048576 bytes (a message is at most 1 MiB)"').
+	socket := MemorySocket on: ('POST /mcp HTTP/1.1', self crlf, self host, self crlf, 'Authorization: Bearer mcpsecret', self crlf, 'Content-Length: abc', self crlf, self crlf) utf8Encoded.
+	self mcpServer handleConnection: socket.
+	written := socket written utf8Decoded.
+	self assert: (WebText does: written startWith: 'HTTP/1.1 400 Bad Request').
+	self assert: (written includesSubstring: '"message":"Parse error: malformed Content-Length"')
+]
+
+{ #category : #tests }
+HttpServerTest >> testARouteThatTakesNoBodyRefusesOneBeforeReadingIt [
+	"The re-check of slice WS-MC3, m8: every route but /mcp takes no body, so a GET that declares one is 400 and any other method 405, before a byte of it is read — the sockets here hold the heads alone, and a read of the declared body would end the connection unanswered. A GET with Content-Length: 0 is served."
+	| server |
+	server := self mcpServer.
+	#( #('GET /?token=secret HTTP/1.1' 'Content-Length: 524288' '400 Bad Request')
+	   #('GET /web/app.js HTTP/1.1' 'Content-Length: 524288' '400 Bad Request')
+	   #('GET /nope HTTP/1.1' 'Content-Length: 1' '400 Bad Request')
+	   #('GET /ws?token=secret HTTP/1.1' 'Transfer-Encoding: chunked' '400 Bad Request')
+	   #('GET /web/app.js HTTP/1.1' 'Content-Length: abc' '400 Bad Request')
+	   #('POST /nope HTTP/1.1' 'Content-Length: 524288' '405 Method Not Allowed')
+	   #('PUT /web/app.js HTTP/1.1' 'Content-Length: 524288' '405 Method Not Allowed')
+	   #('GET /web/app.js HTTP/1.1' 'Content-Length: 0' '200 OK') ) do: [ :case | | socket |
+		socket := MemorySocket on: ((case at: 1), self crlf, self host, self crlf, (case at: 2), self crlf, self crlf) utf8Encoded.
+		server handleConnection: socket.
+		self assert: (WebText does: socket written utf8Decoded startWith: 'HTTP/1.1 ', (case at: 3)) ]
 ]
 
 { #category : #tests }

@@ -544,7 +544,8 @@ impl TokenFiles {
 
     /// D134: on macOS and Linux starts the termination watcher and then installs the handler of
     /// `SIGINT` and `SIGTERM`, which only sets [`TERMINATION`]; the watcher removes the files and
-    /// ends the process. The watcher comes first, so that no signal is caught without one to act
+    /// ends the process. A signal the process ignores stays ignored — `manytalk serve … &` in a
+    /// script starts with `SIGINT` ignored, and it does not end there, as before. The watcher comes first, so that no signal is caught without one to act
     /// on it: a watcher that cannot start leaves the signals' default, as on Windows, where nothing
     /// is caught (D127's scope: Ctrl-C in a console ends the process at once there and leaves the
     /// files).
@@ -556,7 +557,7 @@ impl TokenFiles {
         let watcher = std::thread::Builder::new()
             .name("serve-signals".to_string())
             .spawn(move || watch_termination(&files));
-        if watcher.is_err() || !mt_platform::on_termination(&TERMINATION) {
+        if watcher.is_err() || !mt_platform::on_termination_unless_ignored(&TERMINATION) {
             errln!(
                 "manytalk serve: cannot catch SIGINT and SIGTERM; they end the process at once and leave the token files"
             );

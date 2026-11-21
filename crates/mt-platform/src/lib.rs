@@ -41,7 +41,8 @@
 //!   `manytalk mcp` stops cleanly (ADR-035 C.3; the administrator's decision D127) — `signal` from
 //!   the C library on macOS and Linux, its handler two atomic stores; nothing on Windows, where
 //!   Claude Code closes a stdio server's standard input instead. [`last_termination_signal`]
-//!   answers which signal it was, and [`end_by`] ends the process as that signal ends one that
+//!   answers which signal it was, [`on_termination_unless_ignored`] leaves an ignored signal
+//!   ignored, and [`end_by`] ends the process as that signal ends one that
 //!   does not catch it — `signal` with `SIG_DFL`, then `/bin/kill` run as a process —, what
 //!   `manytalk serve` does once it has removed its token files (the administrator's decision
 //!   D134).
@@ -125,7 +126,10 @@ pub use mapping::Mapping;
 pub use memory::{Memory, memory, physical_memory};
 pub use pages::{Atomics, GRANULE, advise_huge_pages, give_back, take_back};
 pub use placement::ThreadPlacement;
-pub use signals::{TerminationSignal, end_by, last_termination_signal, on_termination};
+pub use signals::{
+    TerminationSignal, end_by, last_termination_signal, on_termination,
+    on_termination_unless_ignored,
+};
 pub use topology::{Core, Placement, Processor, Slice, Topology, current_processor, topology};
 
 #[cfg(windows)]
