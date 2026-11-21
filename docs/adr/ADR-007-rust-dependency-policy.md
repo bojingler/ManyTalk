@@ -4,8 +4,9 @@ Status: Accepted (the administrator's approval 2026-10-18 after the acceptance r
 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks),
 its transaction design stays Proposed until M5; open questions as recommended"); its amendment for
 ADR-024, a third crate that may hold `unsafe`, `mt-platform` (D52), accepted as built on 2026-11-02
-(D53); that crate's macOS and Linux functions by D94 (ADR-032 D.8; the note of 2026-11-12) and
-`signal` by D127 (ADR-035 C.3; the note of 2026-11-20)
+(D53); that crate's macOS and Linux functions by D94 (ADR-032 D.8; the note of 2026-11-12),
+`signal` by D127 (ADR-035 C.3; the note of 2026-11-20) and `mmap` and `munmap` by D130 (ADR-032
+D.8; the note of 2026-11-21)
 Date: 2026-10-17
 
 ## Context
@@ -220,6 +221,31 @@ would write ourselves.
   interrupted read is restarted. Nothing is added on Windows, where Claude Code closes a stdio
   server's standard input instead (the wrapper answers `false`). No slice, no `Send` or `Sync` and
   no dependency is added.*
+  *Note 2026-11-21 (ADR-032 D.8, the administrator's decision D130; slice WS-K30):* the
+  administrator chose "Allow mmap/munmap (Recommended)". Two foreign functions join
+  `mt-platform`'s shipped ones on macOS and Linux: `mmap` (anonymous, private, readable and
+  writable) and `munmap` (`unsafe extern "C"`, from `libSystem` and the C library), behind the safe
+  type `Mapping` (`mapping.rs`): `n` fresh words, zero until written, lent as `AtomicU64`s and
+  returned when the value is dropped — the heap's semispaces alone, and the loader's from-space,
+  a space too; on other systems, Windows among them, the type is the global allocator's zeroed
+  allocation (D.8's fallback), which only the measuring build `zeroed-semispaces` takes there. A
+  mapping the system refuses is an error, the caller's refused reservation (ADR-032 E.9), never a
+  fallback. The `unsafe` items, each with its `// SAFETY:` comment: the call of `mmap` (an
+  anonymous mapping at an address the system chooses, which replaces nothing), the call of
+  `munmap` (an `unsafe fn` whose contract — the range a call of `mmap` made, not yet returned and
+  reached by nothing afterwards — the drop keeps), the slice the type lends through `Deref` (its
+  own words until the drop, atomics read through shared borrows alone), the plain `&mut [u64]`
+  view `words_mut` lends while the value is borrowed alone (the loader's decode), and `Send` and
+  `Sync`, as `Box<[AtomicU64]>`'s; the fallback's `alloc_zeroed` and `dealloc` calls. The
+  declarations hold on macOS and on Linux's x86-64 and AArch64 (`MAP_ANONYMOUS` 0x20, a 64-bit
+  `off_t`), the systems the type maps on; Linux elsewhere takes the fallback (the review's n3). A
+  failed `munmap` is ignored, never a panic in the drop: the pages stay mapped and nothing reaches
+  them (n2). In `mt-heap` the default arm adds no `unsafe`; the measuring build `placement` lends
+  its offset words from a `Mapping` (its blocks were the allocator's before), with one new block,
+  `plain_mut`'s view of its lent words as `u64`s for the loader's decode, its drop's block that
+  rebuilt a box gone; and on Windows' reservation arm one block views the loader's plain words as
+  `u64`s for its decode, where `Space::over`'s cast of the loader's vector stood. No dependency is
+  added.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

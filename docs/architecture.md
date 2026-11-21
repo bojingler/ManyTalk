@@ -339,7 +339,14 @@ engine plan's rows RZ and RC).*
 - *Semispaces.* Two semispaces of atomic words are reserved at their maximum size, so a word
   never moves and every access is a single-word atomic (§3.2); their virtual bases lie
   `SPACE_STRIDE`, 4 TiB, apart since slice WS-R1P.3 (ADR-032 E.9), and a session's heap reserves
-  its ceiling per semispace (below), a refused reservation answered, never an abort; shared
+  its ceiling per semispace (below), a refused reservation answered, never an abort. On macOS and
+  Linux each semispace is a fresh anonymous mapping (`mt_platform::Mapping`: `mmap` and `munmap`,
+  the administrator's decision D130; slice WS-K30), backed as its pages are touched and returned
+  whole when the heap is dropped, so that a heap made after another pays the first touch of what
+  it touches alone (the allocator's zeroed allocation before it, whose freed block macOS's
+  allocator cleared whole for the next heap); the loader's from-space, which the image is decoded
+  into and copied from once, is one too, and the heap's other blocks (the class table among them)
+  stay the allocator's. On Windows the semispaces are the reservation described above; shared
   cells and region 0 (`var` class variables, class-side cells, region-0 objects) run the versioned
   protocol over their orecs, every access of it SeqCst (§3.3; ADR-019 D.2, since WS-T2.2 for
   region 0).
