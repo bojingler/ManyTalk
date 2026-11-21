@@ -861,6 +861,288 @@ fn a_cancelled_hold_does_not_hold_a_later_settlement_hold() {
     assert!(!s.sched.has_script());
 }
 
+/// The script of slice WS-K29's tests: `#k29Held`, bound to the process named `k29v`, held until
+/// `#k29Late`, which the test reaches when it means to release it.
+const K29_SCRIPT: &str = "| script | script := ScheduleScript named: #k29. \
+     script checkpoint: #k29Held for: 'k29v'. script checkpoint: #k29Late. \
+     script order: #k29Late before: #k29Held. script install. 0";
+
+/// Spawns the task `k29v` running `body` (which names itself first), waits until it has arrived at
+/// `#k29Held`, cancels it, and lets it run until its `ensure:` block has set `K29Log at: 1` (the
+/// last thing before the wait the test means). Answers the task's pid.
+fn cancel_while_held(s: &mut Session, body: &str) -> Pid {
+    assert_eq!(
+        s.int("Smalltalk at: #K29Log put: (SharedStorage size: 3 initial: 0). 0"),
+        0
+    );
+    let source = format!(
+        "| t pid var n | t := Task execute: [ Processor activeProcess name: 'k29v'. {body} ]. \
+         K29Log at: 3 put: t observation. Checkpoint await: #k29Held. \
+         pid := (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = 'k29v' ]) at: 1. \
+         t cancel. n := 0. \
+         [ (K29Log at: 1) = 0 and: [ (n := n + 1) < 1000 ] ] whileTrue: [ Processor yield ]. \
+         5 timesRepeat: [ Processor yield ]. pid"
+    );
+    let pid = Pid(u64::try_from(s.int(&source)).expect("the task's pid"));
+    assert_eq!(
+        s.sched.slot(pid).map(|slot| slot.state()),
+        Some(SlotState::Waiting),
+        "the cancelled task waits in its ensure: block"
+    );
+    pid
+}
+
+/// The seeds slice WS-K29's reference tests run under (the review's n4).
+const K29_SEEDS: [u64; 4] = [1, 2, 3, 4];
+
+#[test]
+fn a_hold_cancelled_at_its_checkpoint_leaves_the_hold_list() {
+    for seed in K29_SEEDS {
+        hold_cancelled_at_its_checkpoint(seed);
+    }
+}
+
+fn hold_cancelled_at_its_checkpoint(seed: u64) {
+    // Slice WS-K29 (the WS-K28 review's m1; ADR-011 A.1, B.2, B.4): `k29v` holds at #k29Held and
+    // is cancelled there; the cancellation is delivered at the re-sent primitive (the `Resend`
+    // frame), and its `ensure:` block then awaits #k29After. The hold list no longer names it at
+    // #k29Held: the deadlock report names the wait it is in — before the fix it named the hold it
+    // had left ("parked at #k29Held waiting for #k29Late") — and #k29Late's release, which before
+    // the fix woke it out of that wait, finds no entry of it.
+    let mut s = Session::open(seed, None);
+    assert_eq!(s.int(K29_SCRIPT), 0);
+    let victim = cancel_while_held(
+        &mut s,
+        "[ Checkpoint reach: #k29Held ] ensure: [ K29Log at: 1 put: 1. \
+         Checkpoint await: #k29After ]",
+    );
+    let report = s.sched.deadlock_report().expect("the task waits for ever");
+    assert!(
+        report.starts_with(&format!(
+            "deadlock: process {} awaiting #k29After; script #k29 remaining #k29Late",
+            victim.0
+        )),
+        "seed {seed}: {report}"
+    );
+    assert!(
+        !s.sched
+            .holds_at_checkpoint(victim, mt_core::CheckpointId(0)),
+        "the cancelled hold's entry is gone"
+    );
+    // The release, then #k29After: the task finishes its unwinding, cancelled.
+    assert_eq!(
+        s.int(
+            "Checkpoint reach: #k29Late. Checkpoint reach: #k29After. \
+             [ (K29Log at: 3) isPending ] whileTrue: [ Processor yield ]. \
+             ((K29Log at: 3) isCancelled ifTrue: [ 1 ] ifFalse: [ 0 ]) \
+               + ((ScheduleScript named: #k29) uninstall ifTrue: [ 10 ] ifFalse: [ 0 ])"
+        ),
+        11
+    );
+}
+
+#[test]
+fn a_cancelled_hold_arriving_again_holds_until_its_release() {
+    for seed in K29_SEEDS {
+        cancelled_hold_arriving_again(seed);
+    }
+}
+
+fn cancelled_hold_arriving_again(seed: u64) {
+    // Slice WS-K29 (ADR-011 A.1, B.2): `k29v`, cancelled while held at #k29Held, arrives there
+    // again from its `ensure:` block. The scheduler takes it, as before, for the holder's
+    // re-arrival — the name is its own — and holds it until #k29Late's release; with its entry
+    // gone since the delivery, the re-arrival lists it again, or the release would not wake it.
+    let mut s = Session::open(seed, None);
+    assert_eq!(s.int(K29_SCRIPT), 0);
+    let victim = cancel_while_held(
+        &mut s,
+        "[ Checkpoint reach: #k29Held ] ensure: [ K29Log at: 1 put: 1. \
+         Checkpoint reach: #k29Held. K29Log at: 2 put: 1 ]",
+    );
+    assert!(
+        s.sched
+            .holds_at_checkpoint(victim, mt_core::CheckpointId(0)),
+        "the re-arrival is held, and listed"
+    );
+    assert_eq!(
+        s.int(
+            "| var n | n := 0. Checkpoint reach: #k29Late. \
+             [ (K29Log at: 3) isPending and: [ (n := n + 1) < 1000 ] ] \
+               whileTrue: [ Processor yield ]. \
+             (K29Log at: 2) + ((K29Log at: 3) isCancelled ifTrue: [ 10 ] ifFalse: [ 0 ]) \
+               + ((ScheduleScript named: #k29) uninstall ifTrue: [ 100 ] ifFalse: [ 0 ])"
+        ),
+        111,
+        "seed {seed}: the release resumes the re-arrival: {:?}",
+        s.trace()
+    );
+}
+
+#[test]
+fn an_await_cancelled_at_its_checkpoint_leaves_the_awaiters() {
+    for seed in K29_SEEDS {
+        await_cancelled_at_its_checkpoint(seed);
+    }
+}
+
+fn await_cancelled_at_its_checkpoint(seed: u64) {
+    // Slice WS-K29 (ADR-011 A.1, B.4): an awaiter cancelled while it waits for a name nobody
+    // reaches, without a script, whose `ensure:` block awaits another name. Its first entry goes
+    // with the delivery: the deadlock report names the wait it is in (before the fix: the one it
+    // had left).
+    let mut s = Session::open(seed, None);
+    assert_eq!(
+        s.int("Smalltalk at: #K29Log put: (SharedStorage size: 3 initial: 0). 0"),
+        0
+    );
+    let victim = s.int(
+        "| t pid var n | t := Task execute: [ Processor activeProcess name: 'k29a'. \
+            [ Checkpoint await: #k29Never ] ensure: [ K29Log at: 1 put: 1. \
+              Checkpoint await: #k29Cleanup ] ]. \
+         K29Log at: 3 put: t observation. n := 0. \
+         [ (RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = 'k29a' \
+             and: [ (row at: 4) == #waiting and: [ (row at: 5) == #checkpoint ] ] ]) not \
+           and: [ (n := n + 1) < 1000 ] ] whileTrue: [ Processor yield ]. \
+         pid := (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = 'k29a' ]) at: 1. \
+         t cancel. n := 0. \
+         [ (K29Log at: 1) = 0 and: [ (n := n + 1) < 1000 ] ] whileTrue: [ Processor yield ]. \
+         5 timesRepeat: [ Processor yield ]. pid",
+    );
+    let victim = Pid(u64::try_from(victim).expect("the task's pid"));
+    let report = s.sched.deadlock_report().expect("the task waits for ever");
+    assert!(
+        report.starts_with(&format!(
+            "deadlock: process {} awaiting #k29Cleanup",
+            victim.0
+        )),
+        "seed {seed}: {report}"
+    );
+    assert_eq!(
+        s.int(
+            "Checkpoint reach: #k29Cleanup. \
+             [ (K29Log at: 3) isPending ] whileTrue: [ Processor yield ]. \
+             (K29Log at: 3) isCancelled ifTrue: [ 1 ] ifFalse: [ 0 ]"
+        ),
+        1
+    );
+}
+
+/// The script of slice WS-K29's join tests: the owner `k29o`'s `#scopeJoinParked` held until
+/// `#k29Late`.
+const K29_JOIN_SCRIPT: &str = "| script | script := ScheduleScript named: #k29j. \
+     script checkpoint: #scopeJoinParked for: 'k29o'. script checkpoint: #k29Late. \
+     script order: #k29Late before: #scopeJoinParked. script install. 0";
+
+/// Spawns the task `k29o`, whose `TaskScope run:` forks a child that waits until its owner holds
+/// at `#scopeJoinParked` and then settles, with `ensure` around the scope (`K29Log at: 3` the
+/// task's observation, `at: 4` its cancellation capability); waits until the child has settled,
+/// its owner still held. Answers the owner's pid.
+fn hold_a_settled_join(s: &mut Session, ensure: &str) -> Pid {
+    assert_eq!(
+        s.int("Smalltalk at: #K29Log put: (SharedStorage size: 4 initial: 0). 0"),
+        0
+    );
+    assert_eq!(s.int(K29_JOIN_SCRIPT), 0);
+    let source = format!(
+        "| t pid var n | t := Task execute: [ Processor activeProcess name: 'k29o'. \
+            [ TaskScope run: [ :scope | scope fork: [ Processor activeProcess name: 'k29c'. \
+                Checkpoint await: #scopeJoinParked. K29Log at: 2 put: 1 ] ]. #joined ] \
+              ensure: [ {ensure} ] ]. \
+         K29Log at: 3 put: t observation. K29Log at: 4 put: t cancellation. \
+         Checkpoint await: #scopeJoinParked. \
+         pid := (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = 'k29o' ]) at: 1. \
+         n := 0. [ ((K29Log at: 2) = 0 or: [ RuntimeDiagnostics processes anySatisfy: [ :row | \
+             (row at: 2) = 'k29c' ] ]) and: [ (n := n + 1) < 1000 ] ] \
+           whileTrue: [ Processor yield ]. pid"
+    );
+    let pid = Pid(u64::try_from(s.int(&source)).expect("the owner's pid"));
+    assert_eq!(
+        s.sched.slot(pid).map(|slot| slot.state()),
+        Some(SlotState::Waiting),
+        "the owner holds at #scopeJoinParked"
+    );
+    assert!(s.sched.holds_at_checkpoint(pid, mt_core::CheckpointId(0)));
+    pid
+}
+
+#[test]
+fn a_join_hold_ended_by_the_owners_cancellation_leaves_the_hold_list() {
+    // Slice WS-K29 (the review's m1; ADR-011 A.1, B.4; ADR-018 E.5): `k29o` holds at
+    // #scopeJoinParked behind #k29Late, its child settles, and it is cancelled there. The scope's
+    // exit accepts the cancellation in the join and, the scope settled, ends without arriving at
+    // the checkpoint again; its `ensure:` block then awaits #k29After. The hold list no longer
+    // names it: before the fix the deadlock report read "parked at #scopeJoinParked waiting for
+    // #k29Late".
+    for seed in K29_SEEDS {
+        let mut s = Session::open(seed, None);
+        let owner = hold_a_settled_join(&mut s, "K29Log at: 1 put: 1. Checkpoint await: #k29After");
+        assert_eq!(
+            s.int(
+                "| var n | (K29Log at: 4) cancel. n := 0. \
+                 [ (K29Log at: 1) = 0 and: [ (n := n + 1) < 1000 ] ] whileTrue: [ Processor yield ]. \
+                 5 timesRepeat: [ Processor yield ]. K29Log at: 1"
+            ),
+            1,
+            "seed {seed}: the owner's ensure: block runs"
+        );
+        let report = s.sched.deadlock_report().expect("the owner waits for ever");
+        assert!(
+            report.starts_with(&format!(
+                "deadlock: process {} awaiting #k29After; script #k29j remaining #k29Late",
+                owner.0
+            )),
+            "seed {seed}: {report}"
+        );
+        assert!(!s.sched.holds_at_checkpoint(owner, mt_core::CheckpointId(0)));
+        assert_eq!(
+            s.int(
+                "Checkpoint reach: #k29Late. Checkpoint reach: #k29After. \
+                 [ (K29Log at: 3) isPending ] whileTrue: [ Processor yield ]. \
+                 (ScheduleScript named: #k29j) uninstall ifTrue: [ 1 ] ifFalse: [ 0 ]"
+            ),
+            1
+        );
+    }
+}
+
+#[test]
+fn a_join_held_at_scope_join_parked_woken_before_its_release_holds_again() {
+    // Slice WS-K29 (the review's n1; ADR-011 A.1, C.3's fix notes "WS-K28"; ADR-018 E.5): the
+    // owner holds at #scopeJoinParked, its child settles, and a wake that is not the release
+    // reaches it — the moot wake the parallel executor leaves for a process's next park, here
+    // from the host. Its exit stays held until #k29Late: before the fix it found the scope settled
+    // and ended without the release.
+    for seed in K29_SEEDS {
+        let mut s = Session::open(seed, None);
+        let owner = hold_a_settled_join(&mut s, "nil");
+        assert!(s.sched.wake(owner), "seed {seed}: the owner was held");
+        assert_eq!(
+            s.int(
+                "| var n | n := 0. [ (K29Log at: 3) isPending and: [ (n := n + 1) < 100 ] ] \
+                 whileTrue: [ Processor yield ]. (K29Log at: 3) isPending ifTrue: [ 1 ] ifFalse: [ 0 ]"
+            ),
+            1,
+            "seed {seed}: the owner still holds after the wake: {:?}",
+            s.trace()
+        );
+        assert_eq!(
+            s.sched.slot(owner).map(|slot| slot.state()),
+            Some(SlotState::Waiting)
+        );
+        assert!(s.sched.holds_at_checkpoint(owner, mt_core::CheckpointId(0)));
+        assert_eq!(
+            s.int(
+                "Checkpoint reach: #k29Late. [ (K29Log at: 3) isPending ] whileTrue: [ Processor yield ]. \
+                 ((K29Log at: 3) value == #joined ifTrue: [ 1 ] ifFalse: [ 0 ]) \
+                   + ((ScheduleScript named: #k29j) uninstall ifTrue: [ 10 ] ifFalse: [ 0 ])"
+            ),
+            11,
+            "seed {seed}"
+        );
+    }
+}
+
 #[test]
 fn diagnostics_answer_processes_and_ledger_counts() {
     let mut s = Session::open(1, None);
@@ -2457,6 +2739,36 @@ fn lent_across_workers(stress: Option<u32>) {
         executor.run_until(owner_pid, None, deadline()),
         Run::Done(Oop::small_integer(per_array * HOLDERS as i64).unwrap()),
         "the owner reads every word the holders wrote"
+    );
+    drop(pool);
+}
+
+/// Slice WS-K29 (ADR-011 A.1, B.4) under the parallel executor, without a script: an awaiter
+/// cancelled while it waits takes its registration with it. Before the fix its entry stayed among
+/// the awaiters, counted, so that every later unscripted checkpoint pass took the checkpoint lock
+/// to wake it (`Scheduler::pass_if_unscripted` answered `false`) until somebody arrived at the
+/// name or a script was uninstalled.
+#[test]
+fn an_await_cancelled_under_the_parallel_executor_leaves_the_unscripted_pass_free() {
+    let (mut s, pool) = open_parallel(2);
+    let deadline = || Some(std::time::Instant::now() + Duration::from_secs(120));
+    assert!(s.sched.pass_if_unscripted("k29Probe"), "nobody awaits");
+    assert_eq!(
+        s.int_until(
+            "| t f var n | t := Task execute: [ Processor activeProcess name: 'k29p'. \
+                Checkpoint await: #k29Never ]. f := t observation. \
+             n := 0. [ (RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = 'k29p' \
+                 and: [ (row at: 4) == #waiting and: [ (row at: 5) == #checkpoint ] ] ]) not \
+               and: [ (n := n + 1) < 100000 ] ] whileTrue: [ Processor yield ]. \
+             t cancel. [ f isPending ] whileTrue: [ Processor yield ]. \
+             f isCancelled ifTrue: [ 1 ] ifFalse: [ 0 ]",
+            deadline()
+        ),
+        1
+    );
+    assert!(
+        s.sched.pass_if_unscripted("k29Probe"),
+        "the cancelled awaiter no longer counts"
     );
     drop(pool);
 }

@@ -1996,6 +1996,18 @@ impl Interpreter {
             }
             c_now = !self.cancel_structured(scope, CancelSource::OwnerAccepted);
         }
+        // Slice WS-K29 (ADR-011 A.1, B.4): a step after a park at a checkpoint hold — at
+        // `#scopeJoinParked` or one of the owner's arrivals — leaves the hold list first, since
+        // the step may end the join without arriving there again: settled, or abandoned after a
+        // doom. A step that arrives again while the hold stands is held and listed again. A wake
+        // that is not the release still ends a hold at `#scopeJoinParked` here when the family
+        // has work or has settled: a member's wake of its owner is part of the protocol (D.1 as
+        // amended), so the join does not park at the hold again as the scope's join does
+        // (`resume_join_hold`); ADR-011's fix notes "WS-K29" record it as a follow-up.
+        if let Some(WaitReason::Checkpoint(_)) = process.last_wait {
+            process.last_wait = None;
+            self.sched.withdraw_checkpoint_waits(Pid(process.pid));
+        }
         // A hold at one of the owner's arrivals: the released step re-arrives there first.
         let pending = family.arrival.load(Ordering::Relaxed);
         if pending != 0 {

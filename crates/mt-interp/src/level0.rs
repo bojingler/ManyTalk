@@ -2321,9 +2321,10 @@ impl Interpreter {
 
     /// The step of a [`NativeKind::Level0Checkpoint`] frame at `index`, on top (N.2, F.4; slice
     /// WS-L1.2): a cancellation requested while the process was held is delivered first (the
-    /// park was a managed wait); then the process arrives at the checkpoint again — held still,
-    /// it parks there; released, the holder's re-arrival passes — and the frame pops itself, the
-    /// frame below going on from where it was.
+    /// park was a managed wait), its hold withdrawn (slice WS-K29,
+    /// `Scheduler::withdraw_checkpoint_waits`); then the process arrives at the checkpoint again
+    /// — held still, it parks there; released, the holder's re-arrival passes — and the frame
+    /// pops itself, the frame below going on from where it was.
     pub(crate) fn step_level0_checkpoint(
         &mut self,
         heap: &mut Heap,
@@ -2331,7 +2332,7 @@ impl Interpreter {
         index: usize,
         checkpoint: u8,
     ) -> Step {
-        if let Some(step) = crate::exec::safepoint(self, heap, process) {
+        if let Some(step) = crate::exec::safepoint_at_wait(self, heap, process) {
             process.last_wait = None;
             return step;
         }

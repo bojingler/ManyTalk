@@ -317,10 +317,11 @@ impl Interpreter {
                 lookup_class,
             } => {
                 // ADR-011 B.2/B.4: (a) the safepoint delivers a cancellation requested while the
-                // process waited (the wait is left unperformed); (b) the frame goes without
-                // truncating the stack, receiver and arguments are still in place; (c) the send
-                // is reissued, so the primitive re-validates its condition.
-                if let Some(step) = crate::exec::safepoint(self, heap, process) {
+                // process waited (the wait is left unperformed, and a checkpoint's hold or await
+                // withdrawn, slice WS-K29); (b) the frame goes without truncating the stack,
+                // receiver and arguments are still in place; (c) the send is reissued, so the
+                // primitive re-validates its condition.
+                if let Some(step) = crate::exec::safepoint_at_wait(self, heap, process) {
                     process.last_wait = None;
                     // A sender cancelled while it waited for mailbox capacity gives its place
                     // up, and a slot handed to it passes to the next waiting sender (Companion

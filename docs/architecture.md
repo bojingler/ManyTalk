@@ -287,7 +287,13 @@ its implementation notes):
 
 - The deques are mutex-protected band queues; Chase–Lev waits for a measurement that shows the
   lock (at M2's exit the queue locks took about 1 % of the samples, so it is not adopted).
-- Cancellation reaches a parked target by a wake, not through the attention word.
+- Cancellation reaches a parked target by a wake, not through the attention word. A target parked
+  at a checkpoint — held there under a script, or in `Checkpoint await:` — leaves the hold list or
+  the awaiters where the cancellation is delivered, before its `ensure:` blocks run
+  (`Scheduler::withdraw_checkpoint_waits`; ADR-011's fix notes "WS-K29"); its arrival stays
+  recorded. A join held at `#scopeJoinParked` whose step goes on without arriving there again —
+  the owner's cancellation accepted, the scope settled — leaves the list too; a scope's join that
+  any other wake reaches parks at the hold again.
 - `--reference` stays the default.
 - `--parallel`/`--workers N` select the parallel executor. On Windows the default is one processor
   group's processors less one, and Windows places the workers at every count: the administrator's
