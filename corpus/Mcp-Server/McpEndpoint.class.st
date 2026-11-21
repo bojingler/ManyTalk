@@ -1256,7 +1256,7 @@ McpEndpoint >> testRunArgumentsOf: aCall [
 
 { #category : #tools }
 McpEndpoint >> serveTestRun: aCall [
-	"A run_tests call in its workspace's session (E.4, J.6): when its evaluator wrote that more tests are done, the deadline is extended and, for a request that carried a progressToken, at most every progressIntervalMillis, notifications/progress says the tests done of those selected and the running test's name."
+	"A run_tests call in its workspace's session (E.4, J.6): when its evaluator wrote that more tests are done, the deadline is extended and, for a request that carried a progressToken, at most every progressIntervalMillis, notifications/progress says the tests done of those selected and the running test's name. The count is read first and the name after it (testProgressOf:done:), the reverse of the order the evaluator writes them in (ToolSession >> noteTestsDone:counts:next:), so the name is never that of a test that ended before the count was read (slice WS-K31)."
 	| done |
 	done := aCall workspace testsDone.
 	(done isNil or: [ done = aCall testsDone ]) ifTrue: [ ^ self ].
