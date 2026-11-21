@@ -708,6 +708,8 @@ it the build runs, and the column says what is lost. Question 13 puts the list t
 | Windows | `GlobalMemoryStatusEx`, `QueryInformationJobObject` | the default ceiling; a Job Object's limit | `mt-platform`, `windows` | a fixed default ceiling; a job's limit unseen |
 | Windows | `VirtualFree` with `MEM_DECOMMIT` (the function is linked already, for the release) | memory given back (E.3) | `mt-platform`'s `Reservation` | as on macOS |
 | Windows | `GetCurrentProcessorNumberEx` (D98, 2026-11-13) | the processor of the thread that leads the count-up's copies, around which the copy threads' order is made (D.3's amendment) | `mt-platform`, `windows` | the plain order: copy thread 0 may be pinned to the leader's core |
+| macOS | `mmap` (anonymous, private), `munmap` (D130, 2026-11-21) | the semispaces as fresh mappings, backed as touched and returned when the heap is dropped (E.9's reservation; slice WS-K30) | `mt-platform`, `mapping` (`Mapping`) | the allocator's zeroed allocation, as before D130: a freed block a page of which was touched is handed to the next heap and cleared whole (a second default heap 4.1 GiB resident) |
+| Linux | `mmap` (anonymous, private), `munmap` (D130, 2026-11-21) | as on macOS | `mt-platform`, `mapping` (`Mapping`) | the allocator's zeroed allocation, which glibc maps afresh at this size: nothing lost |
 
 *Amendment 2026-11-13 (D97; slice WS-R1P.4):* Linux's `madvise` advises `MADV_HUGEPAGE` over the
 count-up's scratch heap alone, before anything touches it. It is the function this table approved,
@@ -722,10 +724,24 @@ on Windows." The function joins Windows' rows above (`kernel32`, declared by han
 the bit of the group's affinity mask that `GetLogicalProcessorInformationEx`'s records and
 `SetThreadGroupAffinity` use. It cannot fail; without it the order is the plain one. Nothing else
 is added, and the leader stays unpinned.
+*Amendment 2026-11-21 (D130; slice WS-K30):* the administrator chose "Allow mmap/munmap
+(Recommended)" when told that on macOS a heap made after another was dropped in the same process
+had its semispaces cleared whole by the allocator. `mmap` (anonymous, private, readable and
+writable) and `munmap` join macOS's and Linux's rows above (declared by hand from `libSystem` and
+the C library, as the others are), behind `mt_platform::Mapping`: `n` fresh words, zero until
+written, lent through one wide pointer of 16 bytes (A.1's offset bound: the box it replaces had
+that size), returned with `munmap` when dropped. For the semispaces alone, and the loader's
+from-space, a space too, which the image is decoded into and copied from once; the class table,
+the side tables and the collector's scratch stay the allocator's. Unlike the rows before it, a
+refusal is no fallback: a mapping the system refuses is a refused reservation (E.9, below), and
+the fallback, the allocator's zeroed path, serves only the systems without the function, Windows
+among them, where only the measuring build `zeroed-semispaces` takes the type and keeps its
+meaning (ADR-025 V4). Nothing changes on Windows' reservation arm.
 
 The fallible reservation of E.9 needs no foreign function (`std::alloc::alloc_zeroed`, in
-`mt-heap`, which opts in to `unsafe` already). ADR-007 and ADR-024 B.0 are amended with the
-functions the administrator approves.
+`mt-heap`, which opts in to `unsafe` already) — until D130, which makes it a mapping on macOS and
+Linux (the amendment above). ADR-007 and ADR-024 B.0 are amended with the functions the
+administrator approves.
 
 ### E. The heap rule (item 5; D92)
 
@@ -3696,3 +3712,100 @@ them, 1 625 608 950 words copied, and live in the form `--gc-compact always`, ev
 compaction; the fixpoint's 2 973 collections, 6 159 279 570 words, at every count in both forms.
 `InspectorPrimitivesTest` passes whole under `never` and `always`, as do `test_gc_checks.py` and
 `test_release_gate.py`.
+
+## Implementation notes of slice WS-K30 (ADR-032 D.8, E.9; D130; 2026-11-21)
+
+On branch `ws-k30` from main a895e3fc, moved to 88b20485 when the administrator decided D130
+(2026-11-21: "Allow mmap/munmap (Recommended)"), on the release machine and, for builds, tests and
+footprints while the release machine was held quiet, on the administrator's Linux machine. The
+item came from the review of WS-R1P.4 (2026-11-13), which saw it outside its slice; WS-K21 met the
+same cause in the property suite and fixed it in the test (its notes above). Footprints only,
+untimed throughout: D75's bound on cost digging is about timings.
+
+**The cause, confirmed** (a probe outside the repository, the allocator's zeroed path alone, two
+blocks of 2 GiB made, freed and made again): on macOS a freed block one page of which was touched
+is kept by the allocator and handed to the next zeroed allocation of a size it fits, which clears
+it whole, 4 098 MiB resident at the second pair where an untouched pair stays at 2 MiB; giving the
+pages back with `madvise` before the free does not prevent it; and the freed blocks stay resident
+in the allocator after the free. Linux's glibc (2.43) maps such blocks afresh and unmaps them when
+freed: the second pair at 2 MiB, every page returned.
+
+**Where it shows** (peak footprint under `/usr/bin/time -l`, the release binary of a895e3fc, each
+case twice, the readings equal within 2 MiB). A ManyTalk process makes a second large heap after
+dropping one in four places:
+
+| Path | Heaps | Peak footprint |
+|---|---|---|
+| `run`, `test`, `serve`, `mcp` without an image (`ensure_image` builds it) or under a project (`build_for` builds it always), then the session | the build's default heap (2 GiB semispaces), then the session's | 4 235 MiB where the session's semispaces are 1.5 to 2 GiB each (`--heap-limit 1536M` to `2G`, or the default ceiling, a quarter of memory, on a machine of 6 to 8 GiB); 180 MiB at the release machine's default 32 GiB, 1 GiB, 2.1 GiB and more (the allocator reuses a block for a request of 75 % of its size to its size) |
+| the same with an image | the count-up's scratch heap, then the session's | 46 MiB: the scratch blocks are held until the load is done (the integrator's ruling of 2026-11-13), and the scratch heap's class table is small |
+| `inspect`, `verify` | one default heap each (the load's, and `verify`'s build) | 45 and 119 MiB: no second semispace pair |
+| the tests' harness | every test that makes a heap of the default's after another on its thread | the heap's unit tests 48.0 GB, `mt-conformance`'s `tx_grants` 65.1 GB, the property suite 5.3 GB (WS-K21's 128 MiB semispaces) |
+
+**What was built** (D130; the amendment to D.8 above; ADR-007's note of this date).
+
+- `mt_platform::Mapping` (`mapping.rs`): `n` fresh words, zero until written, lent as `AtomicU64`s
+  through one wide pointer of 16 bytes and returned with `munmap` when dropped; `mmap` with
+  `PROT_READ | PROT_WRITE` and `MAP_PRIVATE | MAP_ANON` at an address the system chooses; `n == 0`
+  makes an empty value with no call. A refusal (`MAP_FAILED`, or a byte count past `isize::MAX`) is
+  an error. Elsewhere — Windows, any other system — the global allocator's zeroed allocation.
+- `mt-heap`'s semispaces off Windows' reservation arm are a `Mapping` (`space.rs`' `words`, the type
+  in place of `Box<[AtomicU64]>`): the same 16 bytes, so `SharedHeap`'s layout is unchanged (A.1's
+  test of the allocation path's fields, which a 24-byte prototype had failed), and the words are
+  dereferenced as the box's were, no branch added to a word access. `Space::try_new`'s refusal is
+  the mapping's (E.9): `SharedHeap::try_new` answers it as before.
+- **The loader's from-space** (`Heap::load_configured`) is a `Mapping` too: the image is decoded
+  into it in place (`space::loader_words`, `space::words_mut`) where a `Vec` was decoded and then
+  cast into a box, so no space holds a box and `Words` needs no second arm (a second arm would cost
+  a field or a branch). It is a space, the from-space of the load's one copy, and it is returned
+  when the load is done. `Space::over` copies a vector into such words, for the tests and the empty
+  spaces a heap's teardown puts in place. On Windows' reservation arm the loader's words are the
+  same zeroed allocation as before, made through `try_zeroed_words` instead of `vec!`.
+- **The measuring build `placement`** (`space/words.rs`): its lent words lie in a `Mapping`, larger
+  by 2 MiB and the offset while one is set; its words were the allocator's before. On Windows its
+  file serves only with `zeroed-semispaces`, where `Mapping` is the zeroed allocation it was.
+- **Windows** is unchanged: the reservation arm makes its semispaces with `Reservation`, and the
+  measuring build `zeroed-semispaces` keeps its meaning — the process heap commits each semispace
+  whole when it makes it —, `Mapping`'s fallback there being the allocation it had (ADR-025 V4).
+
+**A departure: the class table's block.** The class table (`ClassTable::default`, 2²⁰ records of
+40 bytes, 40 MiB) stays the allocator's zeroed allocation, as do the compaction's side tables
+(kept between compactions since WS-RC2c) and the collector's scratch: D130 approved the mappings
+for the semispaces alone. So on macOS a default heap made after another was dropped still clears
+the freed 40 MiB block whole — the second heap's 42 MiB where the first's is 2 MiB, against 4 138
+MiB before the slice. Making it a mapping is the administrator's to widen D130; the count-up's
+scratch heap already avoids it with a small table of its own (D.4). The test
+`the_class_tables_block_is_the_one_remainder` holds the remainder to that block.
+
+**Before and after** (the release machine: the scratch prototype's mapped semispaces, read before
+the holds of 2026-11-21 02:00; the branch's binary is read again after them and replaces these):
+
+| Case | Before | After |
+|---|---|---|
+| build, then a session with 2 GiB semispaces (`run --heap-limit 2G` without an image) | 4 235 MiB | 149 MiB |
+| the same at the default ceiling | 180 MiB | 149 MiB |
+| `test --filter AsciiKindTest --heap-limit 2G` without an image | 4 234 MiB | 167 MiB |
+| `mcp --list-tools` without an image | 181 MiB | 151 MiB |
+| a second default heap in one process (resident set) | 4 138 MiB | 42 MiB |
+| the heap's unit tests (16 test threads) | 48.0 GB | 2.9 GB |
+| `mt-conformance`'s `tx_grants` | 65.1 GB | 1.7 GB |
+| the property suite | 5.3 GB | 1.1 GB |
+
+**The tests** (`crates/mt-heap/tests/fresh_semispaces.rs`, macOS and Linux; the resident set as
+`ps -o rss=` reports it, the benches' reading; a binary of their own, its three tests one at a time
+under a lock, each comparing two readings of its own): a second default heap is resident as the
+first, within the class table's block and 32 MiB; a dropped heap returns at least the 256 MiB of
+objects it touched less 32 MiB; three default heaps in turn make no more resident than the class
+table's block, 32 MiB and their objects (the departure). `mt-platform`'s own: a mapping reads zero,
+takes writes, is 16 bytes and page-aligned; a refused mapping is an error.
+
+**On Linux** (the administrator's Linux machine, Ubuntu 26.04, glibc 2.43): `cargo fmt --check`,
+`cargo clippy --workspace --all-targets -D warnings` and the crates' measuring build `placement`,
+`mt-platform`'s tests, the heap's unit tests, the property suite, `fresh_semispaces` and
+`mt-boot`'s image round trip green on the branch. The Linux arm compiles only there: the release
+machine has no `x86_64-unknown-linux-gnu` target installed. Its footprints (maximum resident set
+under GNU `time -v`, release binaries of 88b20485 and the branch, each case twice) are unchanged,
+as glibc mapped the blocks afresh already: a build then a session with 2 GiB semispaces 194 and
+197 MiB before, 192 and 198 after; at the default ceiling 192 and 196, 198 and 201; `mcp
+--list-tools` without an image 187 and 196, 198 and 198; `run` with an image 92 to 99 MiB before
+and 94 to 100 after over six runs each, the count-up's spread (43 to 44 MiB both with
+`--gc-threads 1`, no count-up).
