@@ -139,7 +139,42 @@ pub struct CompactLog {
     pub clear_ns: u64,
     /// The installation.
     pub install_ns: u64,
+    /// Slice WS-RC5's what-ifs (a prototype on the slice's branch, never shipped; ADR-034 A.4,
+    /// B.6): the plan's chain under other choices, computed from this compaction's plan alone
+    /// (`compact::what_if`; nothing slides differently). Printed as [`WHAT_IF_NAMES`].
+    pub what_if: [u64; WHAT_IF_FIELDS],
 }
+
+/// How many what-ifs a compaction's record carries (slice WS-RC5's prototype).
+pub const WHAT_IF_FIELDS: usize = 20;
+
+/// The what-ifs' names in the record line (slice WS-RC5's prototype): `dw4r_*`, `dw1_*`, `dw5_*`
+/// a dense prefix that leaves dead words in place up to 4 regions' words, 1 % and 5 % of the live
+/// words (its words, the dead words it leaves, about the words that would move, the chain);
+/// `sh64_*`, `sh256_*` shadow slides cutting every chain at 64 and 256 regions (the chain, the
+/// regions slid into a shadow, their words); `dw1sh64_*` both.
+pub const WHAT_IF_NAMES: [&str; WHAT_IF_FIELDS] = [
+    "dw4r_prefix",
+    "dw4r_dead",
+    "dw4r_moved",
+    "dw4r_chain",
+    "dw1_prefix",
+    "dw1_dead",
+    "dw1_moved",
+    "dw1_chain",
+    "dw5_prefix",
+    "dw5_dead",
+    "dw5_moved",
+    "dw5_chain",
+    "sh64_chain",
+    "sh64_regions",
+    "sh64_words",
+    "sh256_chain",
+    "sh256_regions",
+    "sh256_words",
+    "dw1sh64_chain",
+    "dw1sh64_regions",
+];
 
 /// What a parallel copy (`crate::gc_par`; ADR-032) did: its copying threads, the time of each of
 /// its steps, the serial ones apart from the parallel scans, and the words its busiest and idlest
@@ -336,6 +371,9 @@ pub fn line(n: usize, r: &GcRecord) -> String {
             c.clear_ns,
             c.install_ns
         ));
+        for (name, value) in WHAT_IF_NAMES.iter().zip(c.what_if) {
+            line.push_str(&format!(" {name}={value}"));
+        }
     }
     if let Some(p) = &r.par {
         line.push_str(&format!(

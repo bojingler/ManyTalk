@@ -666,6 +666,17 @@ fn the_longest_chain_of_waits() {
     let waits = [(0, 0), (0, 1), (1, 2), (3, 3), (3, 4), (4, 5)];
     assert_eq!(longest_chain(&ne, |j| waits[j]), 3);
     assert_eq!(longest_chain(&[], |_| (0, 0)), 0);
+    // Slice WS-RC5's prototype: shadow slides cut a chain through all at the cap.
+    let all = |j: usize| (j.saturating_sub(1), j);
+    assert_eq!(
+        crate::compact::cut_chain(1000, all, |_| 100, 64),
+        (65, 15, 1500)
+    );
+    // A region whose write range passes a region (a large object) is never shadowed.
+    assert_eq!(
+        crate::compact::cut_chain(1000, all, |_| 4096, 64),
+        (1000, 0, 0)
+    );
 }
 
 // ---- The independent review's findings (2026-11-18), their demonstrations as checks ----
