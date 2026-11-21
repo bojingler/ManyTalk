@@ -116,6 +116,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `mt-conformance`'s `tx_grants` 63.6 and 1.6 GiB. The class table's 40 MiB block stays the
   allocator's and is cleared in a later heap (a departure: D130 approved the mappings for the
   semispaces alone). Linux's glibc mapped such blocks afresh already.
+- Three trusted primitives no longer write through a forged receiver (§28.1, §28.3, §4.13.3;
+  slice WS-K33, found by the frozen code region's store audit, ADR-033 stage C, D133):
+  `behaviorInstallMethod` and `behaviorRemoveSelector` refuse a receiver the class table does not
+  record — an instance of a metaclass made by `basicNew` and filled through the barrier passed
+  their shape check, and its method dictionary's `METHODS` array, a `CompiledMethod`, had a literal
+  slot overwritten —, and every `RegionControl` primitive refuses a control the runtime did not
+  make (a `RegionControl basicNew:` naming the caller's own region had its `FOOTPRINTS`, a
+  `CompiledMethod`, receive the new registration in its arity slot). Each path has a test that
+  failed before the fix (`crates/manytalk/tests/forged_receivers.rs`).
 
 ## [0.5.0] - 2026-11-21
 
