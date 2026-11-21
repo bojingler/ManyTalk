@@ -5,17 +5,24 @@
 //! them through `&Space` while the collector is the only writer during a world stop. `Relaxed`
 //! loads and stores compile to plain loads and stores (the spike `spikes/multi-worker-heap`
 //! measured them), and the acquire/release edges of the handshake (`crate::handshake`) are the
-//! only fences the protocol needs. The reservation is zeroed through the allocator, so the
-//! operating system commits pages lazily; the GC threshold (`SharedHeap::capacity_words`) is a
-//! separate word that grows after collections. On Windows, whose process heap commits a large
-//! allocation when it makes it, the words are reserved address space committed ahead of use
-//! instead (ADR-024 B.6; `Words`): `Space::acquire` commits before it carves, and a copy commits
-//! its to-space before anything moves (`Space::commit_for_copy`). The measuring feature
-//! `zeroed-semispaces` (ADR-025 V4, slice WS-P3.1; never shipped) gives Windows the zeroed
-//! allocation of macOS and Linux instead, so that the platform study prices the committed prefix
-//! read at every word access: for `manytalk` runs only, since one process bears the 4 GiB the
-//! process heap then commits for its two semispaces at once (ADR-024 Context item 7), where a
-//! `cargo test` binary holding a heap on every thread could exhaust the commit limit.
+//! only fences the protocol needs. On macOS and Linux the reservation is a fresh anonymous
+//! mapping (`mt_platform::Mapping`: `mmap` and `munmap`, the administrator's decision D130; slice
+//! WS-K30), so the operating system backs pages as they are touched and takes every page back
+//! when the space is dropped; the GC threshold (`SharedHeap::capacity_words`) is a separate word
+//! that grows after collections. Until D130 it was the allocator's zeroed allocation, which macOS's
+//! allocator, once a page of a freed block was touched, handed to the next heap's semispace and
+//! cleared whole: a heap made after another was dropped made its semispaces resident at once
+//! (4.1 GiB for the default's two). The loader's from-space, which the image is decoded into and
+//! copied from once, is such a mapping too (`loader_words`). On Windows, whose process heap
+//! commits a large allocation when it makes it, the words are reserved address space committed
+//! ahead of use instead (ADR-024 B.6; `Words`): `Space::acquire` commits before it carves, and a
+//! copy commits its to-space before anything moves (`Space::commit_for_copy`). The measuring
+//! feature `zeroed-semispaces` (ADR-025 V4, slice WS-P3.1; never shipped) gives Windows the zeroed
+//! allocation macOS and Linux had instead (`Mapping`'s fallback there), so that the platform study
+//! prices the committed prefix read at every word access: for `manytalk` runs only, since one
+//! process bears the 4 GiB the process heap then commits for its two semispaces at once (ADR-024
+//! Context item 7), where a `cargo test` binary holding a heap on every thread could exhaust the
+//! commit limit.
 //!
 //! **The access path on Windows** (ADR-027 B.1 (ii); the reservation's arm, every build of Windows
 //! but `zeroed-semispaces`): a reserved semispace's chunks are carved off the reservation's own
@@ -314,11 +321,14 @@ pub(crate) fn chunk_of(chunks: &[Chunk], index: usize) -> Option<usize> {
     (i > 0 && chunks[i - 1].contains(index)).then(|| i - 1)
 }
 
-/// A zeroed reservation of `n` words as atomics, or `None` when the system refuses it (ADR-032
+/// A zeroed allocation of `n` words as atomics, or `None` when the system refuses it (ADR-032
 /// E.9, the review's minor finding 9): the allocator's zeroed path (`std::alloc::alloc_zeroed`),
-/// so the operating system backs the pages lazily, which answers null on a refusal where
-/// `vec![0; n]` aborts the process — a heap's ceiling may ask for more address space than a
-/// system grants (Linux's overcommit heuristic refuses a mapping larger than memory and swap).
+/// which answers null on a refusal where `vec![0; n]` aborts the process. Since slice WS-K30
+/// (D130) the semispaces off Windows are mappings instead ([`Words`]); this path makes the heap's
+/// other blocks (the class table, `barrier-verify`'s log) and, on Windows' reservation arm, the
+/// loader's words and the switch's semispaces. Off Windows a block it makes after a like one was
+/// freed may be the freed block, cleared whole by macOS's allocator (the class table's 40 MiB at
+/// every heap after the first: ADR-032 D.8's amendment of 2026-11-21 names it a departure).
 pub(crate) fn try_zeroed_words(n: usize) -> Option<Box<[AtomicU64]>> {
     if n == 0 {
         return Some(Box::new([]));
@@ -336,8 +346,8 @@ pub(crate) fn try_zeroed_words(n: usize) -> Option<Box<[AtomicU64]>> {
 }
 
 /// [`try_zeroed_words`], a refusal being the process's out-of-memory report (`handle_alloc_error`),
-/// as `vec![0; n]`'s was: the reservations that cannot be refused for a reason the user chose
-/// (the loader's from-space is the image's own size; the tests').
+/// as `vec![0; n]`'s was: the blocks that cannot be refused for a reason the user chose (the class
+/// table, `barrier-verify`'s log; the loader's words take [`loader_words`] since slice WS-K30).
 pub(crate) fn zeroed_words(n: usize) -> Box<[AtomicU64]> {
     try_zeroed_words(n).unwrap_or_else(|| {
         std::alloc::handle_alloc_error(
@@ -348,6 +358,26 @@ pub(crate) fn zeroed_words(n: usize) -> Box<[AtomicU64]> {
 }
 
 pub(crate) use words::Words;
+
+/// `n` zeroed words for the loader's from-space (`Heap::load_configured`), which it decodes the
+/// image into ([`words_mut`]) and copies from once (`Space::loaded`): off Windows a fresh mapping
+/// as the semispaces' (D130; slice WS-K30), returned when the load is done; on Windows' reservation
+/// arm a plain allocation. A refusal is the process's out-of-memory report, as the loader's
+/// `vec![0; n]` was: the words are the image's own size.
+pub(crate) fn loader_words(n: usize) -> Words {
+    words::loader(n).unwrap_or_else(|| {
+        std::alloc::handle_alloc_error(
+            std::alloc::Layout::array::<u64>(n)
+                .unwrap_or_else(|_| std::alloc::Layout::new::<u64>()),
+        )
+    })
+}
+
+/// [`loader_words`]' words as plain integers, for the loader's decode and validation, before any
+/// thread sees them.
+pub(crate) fn words_mut(words: &mut Words) -> &mut [u64] {
+    words::plain_mut(words)
+}
 // The words a carve commits beyond its end (ADR-024 B.6), within its limit (ADR-034 C.6).
 #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
 pub(crate) use words::COMMIT_STEP_WORDS;
@@ -383,19 +413,23 @@ pub(crate) fn limit_commits_here(limit: Option<(u64, usize)>) {
     COMMIT_LIMIT.with(|l| l.set(limit));
 }
 
-/// A space's words off Windows (ADR-024 B.6), and in `zeroed-semispaces` (V4): `zeroed_words`'.
+/// A space's words off Windows (ADR-024 B.6), and in `zeroed-semispaces` (V4): a
+/// [`mt_platform::Mapping`] (the administrator's decision D130; slice WS-K30).
 #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
 #[cfg(not(feature = "placement"))]
 mod words {
-    use std::sync::atomic::AtomicU64;
+    /// Fresh anonymous memory on macOS and Linux (`mmap`, returned with `munmap` when the space is
+    /// dropped), which the system backs as its pages are touched, so that a heap made after
+    /// another was dropped pays the first touch of what it touches alone; in the measuring build
+    /// `zeroed-semispaces` on Windows the global allocator's zeroed allocation, which the process
+    /// heap commits whole (`Mapping`'s fallback, ADR-025 V4's meaning kept). One wide pointer, as
+    /// the `Box<[AtomicU64]>` it replaces (ADR-032 A.1), dereferenced as it was.
+    pub(crate) type Words = mt_platform::Mapping;
 
-    /// A zeroed allocation, which the operating system maps lazily: pages are committed as they
-    /// are touched.
-    pub(crate) type Words = Box<[AtomicU64]>;
-
-    /// `n` words reserved; `None` when the system refuses them (ADR-032 E.9).
+    /// `n` words reserved; `None` when the system refuses them (ADR-032 E.9: a refused mapping is a
+    /// refused reservation, D130).
     pub(super) fn reserve(n: usize) -> Option<Words> {
-        super::try_zeroed_words(n)
+        Words::new(n).ok()
     }
 
     /// `n` words for the switch `HeapConfig::zeroed_semispaces` (ADR-027 B.2, D62) in the
@@ -405,9 +439,15 @@ mod words {
         reserve(n)
     }
 
-    /// Words allocated already (the loader's from-space).
-    pub(super) fn plain(words: Box<[AtomicU64]>) -> Words {
-        words
+    /// `n` zeroed words for the loader's from-space ([`super::loader_words`]), the words it decodes
+    /// the image into: fresh too, and returned when the load's copy is done.
+    pub(super) fn loader(n: usize) -> Option<Words> {
+        reserve(n)
+    }
+
+    /// The words as plain integers, before any thread sees them (the loader's decode).
+    pub(super) fn plain_mut(words: &mut Words) -> &mut [u64] {
+        words.words_mut()
     }
 
     /// Words reserved.
@@ -439,8 +479,9 @@ mod words {
 
     /// A semispace's reservation, which carves its chunks off its own bump pointer and commits
     /// ahead of them (`Reservation::carve`; ADR-027 B.1 (ii), ADR-026 B.1 (d)), or the words the
-    /// loader — or the switch `zeroed_semispaces` — allocated whole (`Space::over`,
-    /// `Space::zeroed`), carved by the space's bump pointer. Operations borrow the words below
+    /// loader — or the switch `zeroed_semispaces` — allocated whole (`Space::loaded` over
+    /// [`loader`], `Space::over` for the tests; `Space::zeroed`), carved by the space's bump
+    /// pointer. Operations borrow the words below
     /// either bump pointer ([`carved`]), so no word is reachable before its page is committed; the
     /// dereference is the committed prefix, or the allocation, for the tests and the measuring
     /// build `placement`'s report.
@@ -495,9 +536,23 @@ mod words {
         super::try_zeroed_words(n).map(Words::Plain)
     }
 
-    /// Words allocated already (the loader's from-space).
-    pub(super) fn plain(words: Box<[AtomicU64]>) -> Words {
-        Words::Plain(words)
+    /// `n` zeroed words for the loader's from-space ([`super::loader_words`]): a plain
+    /// allocation, as the loader's `Vec` was, carved by the space's bump pointer.
+    pub(super) fn loader(n: usize) -> Option<Words> {
+        super::try_zeroed_words(n).map(Words::Plain)
+    }
+
+    /// The loader's words as plain integers, before any thread sees them (the loader's decode);
+    /// a reservation, which the loader never takes, lends none.
+    pub(super) fn plain_mut(words: &mut Words) -> &mut [u64] {
+        let words: &mut [AtomicU64] = match words {
+            Words::Plain(words) => words,
+            Words::Reserved(_) => &mut [],
+        };
+        // SAFETY: `&mut` is the only borrow of the words for the returned lifetime, so no atomic
+        // access races; `AtomicU64` has the size and bit validity of `u64` and an alignment no
+        // smaller, so the words are valid `u64`s at their place.
+        unsafe { &mut *(std::ptr::from_mut::<[AtomicU64]>(words) as *mut [u64]) }
     }
 
     /// Words reserved.
@@ -787,25 +842,27 @@ impl Space {
         Space::try_zeroed(base, max_words).expect("the test's zeroed space")
     }
 
-    /// A space over words that already hold objects (the loader's from-space).
-    pub(crate) fn over(base: u64, words: Vec<u64>) -> Space {
+    /// The loader's from-space: `words` ([`loader_words`]), whose first `used` hold the image's
+    /// objects as the loader decoded them (`Heap::load_configured`).
+    pub(crate) fn loaded(base: u64, words: Words, used: usize) -> Space {
         assert!(base != 0 && base & 7 == 0);
-        let used = words.len();
-        let boxed: Box<[u64]> = words.into_boxed_slice();
-        let len = boxed.len();
-        let raw: *mut u64 = Box::into_raw(boxed).cast::<u64>();
-        // SAFETY: as in `zeroed_words`: same layout, same allocation, reconstructed once.
-        let words = unsafe {
-            Box::from_raw(std::ptr::slice_from_raw_parts_mut(
-                raw.cast::<AtomicU64>(),
-                len,
-            ))
-        };
+        assert!(
+            used <= words::reserved(&words),
+            "the loaded words lie in the space"
+        );
         Space {
-            words: words::plain(words),
+            words,
             base,
             bump: AtomicUsize::new(used),
         }
+    }
+
+    /// A space over words that already hold objects: a copy of `words` in [`loader_words`]' words
+    /// (the tests' spaces, and the empty ones a heap's teardown puts in place).
+    pub(crate) fn over(base: u64, words: Vec<u64>) -> Space {
+        let mut space = loader_words(words.len());
+        words_mut(&mut space).copy_from_slice(&words);
+        Space::loaded(base, space, words.len())
     }
 
     /// Words reserved (the bound of allocation).

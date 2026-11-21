@@ -255,6 +255,11 @@ behind a safe wrapper with its `std`-only fallback (ADR-007's note of 2026-11-12
 arms stay under `cfg(windows)`. What macOS and Linux now compile of `mt-platform` is ADR-032's
 build, and the outputs it changes on macOS (the count-up at each start, the copy threads' QoS
 class) are that record's, not a Windows arm's.
+*Amendment 2026-11-21 (ADR-032 D.8, the administrator's decision D130; slice WS-K30):* the crate
+also maps the heap's semispaces on macOS and Linux (`Mapping`: `mmap`, `munmap`), returned when a
+heap is dropped. Windows' arms are unchanged: the reservation arm keeps `Reservation`, and the
+measuring build `zeroed-semispaces` takes `Mapping`'s fallback there, the zeroed allocation it
+had.
 *Verified 2026-11-13 on the administrator's Windows machine (slice WS-R1P.2; ADR-032's notes):* the
 processor records read two groups of 64 processors, 64 cores in eight L3 slices of eight (32 MiB
 each), and 63 copy threads placed through their handles all took their processors, 31 of them in

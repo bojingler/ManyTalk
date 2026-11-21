@@ -13,8 +13,9 @@ The baseline protections, as implemented in milestones M1 to M9:
 - **Loopback only.** The server binds `127.0.0.1` on the configured port (default 8765). The
   `netListen` primitive binds loopback and nothing else, and `mt-net` refuses every other
   address: there is no switch, flag or parameter that allows one (ADR-008).
-- **A per-launch session token.** 128 bits of operating-system entropy, 32 hex digits, generated
-  in the image at start. The tool page (`GET /`) is served only with `?token=…`, and the
+- **A per-launch session token.** 128 bits of operating-system entropy, 32 hex digits, made at
+  start (since slice WS-MC3 by `manytalk serve` itself, apart from the image's body, and handed
+  to the image). The tool page (`GET /`) is served only with `?token=…`, and the
   WebSocket upgrade (`GET /ws?token=…`) checks the token before anything else about the request
   (`403` before `400`); after that the connection is authenticated for its lifetime. The static
   scripts and style sheet under `/web/` are public; they are the files of the repository's
@@ -36,7 +37,17 @@ The baseline protections, as implemented in milestones M1 to M9:
   on a machine that audits process creation with command lines (Security event 4688 with
   command-line logging, or Sysmon), the event log keeps `cmd.exe`'s command line, token included,
   for as long as it keeps its events, readable by the machine's administrators. Where such auditing
-  is on, open the printed URL yourself rather than with `--open`.
+  is on, open the printed URL yourself rather than with `--open`. `--token-file <file>` (slice
+  WS-MC3) also writes the URL, token included, to that file, for a script: created afresh,
+  readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the
+  serving line and removed at a clean stop; it replaces only an empty file or one manytalk wrote.
+- **`Host` and `Origin`** (ADR-035 D.3; slice WS-MC3), a second line against DNS rebinding: every
+  request — the page, the assets, `/ws` and `/mcp` — must name the server in its `Host` header,
+  `127.0.0.1:<port>` or `localhost:<port>`, else `403` before its token is read: a page that DNS
+  rebinding pointed at the loopback names its own host. A `/ws` upgrade, and a request to `/mcp`,
+  carrying an `Origin` other than the server's own (`http://127.0.0.1:<port>` or
+  `http://localhost:<port>`) is refused `403`; browsers send one on every upgrade, MCP clients none.
+  The token still decides; these make a rebinding page fail first.
 - **A session id per tab** (M8, slice WS-E9.0; the administrator's decision D42). Every tab's
   session of the tools has an id of its own — 16 bytes of operating-system entropy as 32 hex digits,
   made as the token is and compared in constant time (`SessionToken`) — so that a reload reattaches
@@ -124,11 +135,13 @@ The baseline protections, as implemented in milestones M1 to M9:
 - **The MCP endpoint in the image** (ADR-035 C, D.5, E, J.9; the administrator's decisions D119
   and D122; slice WS-MC1a). The corpus package `Mcp-Server` holds the handler through which an MCP
   client — Claude Code — works in the image; `manytalk mcp` carries it over standard input and
-  output (slice WS-MC1b; `/mcp` over HTTP with a token of its own is WS-MC3's), and whoever reaches
-  it controls the image as a browser tab does: evaluation is remote code execution by design. Its
-  **read-only profile** (`--mcp-tools read` once a carrier offers it) lists and answers browsing,
-  the transcript, `image_info` and the diagnostics alone — no workspace, no evaluation, no code
-  change, no collection, no cancel —; over standard input it is a profile, not a boundary (D.5).
+  output (slice WS-MC1b) and `manytalk serve --mcp` over HTTP at `/mcp` with a token of its own
+  (slice WS-MC3, below), and whoever reaches it controls the image as a browser tab does:
+  evaluation is remote code execution by design. Its **read-only profile** (`--mcp-tools read`)
+  lists and answers browsing, the transcript, `image_info` and the diagnostics alone — no
+  workspace, no evaluation, no code change, no collection, no cancel —; over standard input it is a
+  profile, not a boundary, and over HTTP, with the MCP token of its own, a boundary for an agent
+  that never sees the page's token (D.5).
   Its **workspaces** are durable tool sessions opened by handle (`w` and 16 hex digits of
   operating-system entropy): a handle is a name, not a capability — every client of one
   endpoint may name every workspace — and each workspace's evaluator holds its inspected objects
@@ -169,6 +182,38 @@ The baseline protections, as implemented in milestones M1 to M9:
   removes only the temporary files of writes whose process is gone. `SIGINT` and `SIGTERM` are
   caught by a handler that stores one flag (`signal`, behind `mt-platform`'s `on_termination`;
   ADR-007's note of 2026-11-20).
+- **`manytalk serve --mcp`, the HTTP carrier** (ADR-035 C.5, D.3, D.8; the administrator's
+  decision D119, question 9; slice WS-MC3). The server makes a second token, the **MCP token** —
+  16 bytes of operating-system entropy, made afresh at every start, neither reused nor derived
+  from the page's —, presented only as `Authorization: Bearer <token>` on `/mcp` and compared in
+  constant time, never in a query or a URL. Each token opens its own routes alone: the page's token
+  on `/mcp` is a wrong token, `401` with `WWW-Authenticate: Bearer`; the MCP token on the page or
+  `/ws` is `403`, so a leaked page URL opens no `/mcp` and a leaked MCP token no page. Under
+  `--mcp-tools all` the MCP token grants evaluation, as the page's does: separate credentials, the
+  same power over the image. The token travels only from **its file** —
+  `--mcp-token-file <file>`, by default `~/.manytalk/tokens/<port>.mcp.token`, in the user's home
+  and outside every project, since an agent reads files under its working directory without
+  asking — through `manytalk mcp header`'s standard output into the client (Claude Code's
+  `headersHelper`), and in the header of each `POST` over the loopback: never on a command line or
+  in a process's environment, so no process listing shows it (listings show the file's path,
+  which is no secret), and never on standard output or standard error, in the transcript, a reply
+  or a log. The file is created afresh, readable by its user alone (mode 0600 on POSIX; the
+  directory the command makes for it 0700; on Windows the directory under the user's profile
+  inherits the profile's owner-only ACL, which slice WS-MC4 verifies), holds the MCP token alone
+  and is removed at a clean stop — only while it is still the file this server wrote, holding its
+  token, so that a second server given the same path keeps its own; one path for both tokens is
+  refused. A killed server — Ctrl-C ends `serve` at once — leaves it behind, holding a token no
+  server accepts any more, and the next start on that port replaces it; meanwhile a client's
+  helper still presents that dead token to whatever listens on the port, which then also receives
+  the client's requests (their sources and arguments): another local process that took the port
+  could read them. Stop the server with `stop` or its Stop server button, which removes the file.
+  A client without a helper may
+  set the header from the file by other means; keep the token out of the project's files and the
+  client's configuration. The legacy revision's `Mcp-Session-Id` scopes a client's request ids
+  and names no state: it is no credential (the MCP token is), and the image's state is held in
+  workspaces named by handles. Claude Code's debug logs may or may not record a helper's headers —
+  unconfirmed until the administrator's session reads it (ADR-035 D.3) —: until then treat a debug
+  log of a session attached over HTTP as holding the MCP token.
 - **An application's code never runs privileged** (ADR-035 B.7, D119 question 5 (a)). `manytalk
   build --project` boots the kernel alone — the privileged boot process initialises and seals the
   kernel's classes and sends no message to an application class, whose methods are not installed

@@ -70,6 +70,12 @@ McpEndpoint class >> stdioTimeoutMaximum [
 ]
 
 { #category : #constants }
+McpEndpoint class >> httpTimeoutMaximum [
+	"The most seconds a call may last over HTTP (E.4; slice WS-MC3): below Claude Code's idle window of 5 minutes on HTTP, while it is unconfirmed whether progress keeps a call from idling. manytalk serve --mcp sets it (timeoutMaximum:)."
+	^ 240
+]
+
+{ #category : #constants }
 McpEndpoint class >> testsTimeoutSeconds [
 	"run_tests' limit of each test when the call names none (ADR-035 E.3: 10 s, manytalk test's under --parallel)."
 	^ 10
@@ -455,6 +461,12 @@ McpEndpoint >> mintLegacySession [
 ]
 
 { #category : #receiving }
+McpEndpoint >> hasLegacySession: aKey [
+	"Whether a legacy session's initialize opened aKey and it was not ended (HTTP: an Mcp-Session-Id I do not hold is answered 404; slice WS-MC3)."
+	^ legacy includesKey: aKey
+]
+
+{ #category : #receiving }
 McpEndpoint >> endLegacySession: aKey [
 	"The end of a legacy session (HTTP DELETE): its calls cancelled, its state forgotten. The workspaces stay: they are named by handle, never held by a session (C.4)."
 	(calls select: [ :each | each scope = aKey ]) do: [ :each | self cancel: each for: #client ].
@@ -685,8 +697,12 @@ McpEndpoint >> notify: aMethod params: someParams exchange: anExchange [
 
 { #category : #responding }
 McpEndpoint >> send: aDictionary exchange: anExchange [
-	"One message to the carrier, one line of JSON."
-	transport send: (Json render: aDictionary) exchange: anExchange
+	"One message to the carrier, one line of JSON. A carrier that answers send:exchange:final: (McpHttp, slice WS-MC3) is told whether the message is the exchange's response, which ends it, or a notification before it (its progress): over HTTP the response ends the reply, and notifications before it make it a stream (C.5)."
+	| text |
+	text := Json render: aDictionary.
+	(transport respondsTo: #send:exchange:final:)
+		ifTrue: [ transport send: text exchange: anExchange final: (aDictionary includesKey: 'id') ]
+		ifFalse: [ transport send: text exchange: anExchange ]
 ]
 
 { #category : #calls }
@@ -765,8 +781,9 @@ McpEndpoint >> answer: aCall structured: aDictionary text: aString isError: aBoo
 
 { #category : #calls }
 McpEndpoint >> forget: aCall [
-	"aCall is no longer in flight; when none is, this is a quiet point (J.5)."
+	"aCall is no longer in flight; when none is, this is a quiet point (J.5). A call its client cancelled is answered with nothing: a carrier that answers abandon: (McpHttp, slice WS-MC3) is told, so that the exchange waiting for it ends."
 	calls remove: aCall ifAbsent: [ ^ self ].
+	(aCall cancelling == #client and: [ aCall exchange notNil and: [ transport respondsTo: #abandon: ] ]) ifTrue: [ transport abandon: aCall exchange ].
 	calls isEmpty ifTrue: [
 		quietPoints := quietPoints + 1.
 		lastQuiet := SystemClock monotonicMillis ]

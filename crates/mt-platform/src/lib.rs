@@ -29,6 +29,11 @@
 //!   and taken back before their reuse (ADR-032 E.3) — `madvise` on macOS and Linux, nothing
 //!   elsewhere; on Windows the reservation's `decommit_from` (`VirtualFree` with
 //!   `MEM_DECOMMIT`) gives its pages back instead.
+//! - [`Mapping`]: the heap's semispaces as fresh anonymous memory, returned to the system when
+//!   dropped (the administrator's decision D130; ADR-032 D.8's amendment of 2026-11-21; slice
+//!   WS-K30) — `mmap` (anonymous, private) and `munmap` on macOS and Linux; elsewhere the global
+//!   allocator's zeroed allocation, which on Windows only the measuring build `zeroed-semispaces`
+//!   takes.
 //! - [`advise_huge_pages`]: huge pages over the count-up's scratch heap alone (ADR-032 D.4, D.8;
 //!   the owner's decision D97) — the same `madvise` with `MADV_HUGEPAGE`, on Linux alone; nothing
 //!   elsewhere, and a refusal leaves the pages small.
@@ -74,7 +79,7 @@
 //! No shipped build compiles it: D52's condition for a shipped call, slice WS-N2.1's probe, asked
 //! for none (ADR-024 B.8).
 //!
-//! # The rule (ADR-007, as amended by D52, D94 and D127)
+//! # The rule (ADR-007, as amended by D52, D94, D127 and D130)
 //!
 //! The workspace denies `unsafe`; `mt-core`, `mt-heap` and this crate opt in at crate level. Here
 //! every foreign function is declared by hand in an `unsafe extern` block — `"system"` with
@@ -83,15 +88,18 @@
 //! stands in one `unsafe` block with its `// SAFETY:` comment, inside a safe wrapper whose contract
 //! its documentation states, and so does the slice a reservation lends over its committed words.
 //! Every function D94 added is optional: where a call fails, its wrapper answers what D.8's table
-//! names as the `std`-only fallback (a process run, a file read, `None`, or nothing done).
+//! names as the `std`-only fallback (a process run, a file read, `None`, or nothing done). D130's
+//! `mmap` is the exception: a mapping the system refuses is the caller's refused reservation
+//! (ADR-032 E.9), the fallback, the allocator's zeroed path, serving only the systems without it.
 //! `mt-net`, `mt-sched` depend on this crate for Windows alone
 //! (`[target.'cfg(windows)'.dependencies]`), `mt-heap` and `manytalk` on every platform; all call
 //! the wrappers without `unsafe` of their own. The crate stays `std` only: no `windows-sys`, no
 //! `libc`, no normal dependency.
 //!
 //! `scripts/check.sh` compiles and lints it for macOS, `x86_64-pc-windows-msvc` and
-//! `aarch64-pc-windows-msvc` on every run (ADR-024 A.5); the Linux arm — `sched_setaffinity` and
-//! the file reads — is compiled where it runs, its parsers tested everywhere on fixtures.
+//! `aarch64-pc-windows-msvc` on every run (ADR-024 A.5); the Linux arm — `sched_setaffinity`, the
+//! file reads and since D130 the semispaces' mapping — is compiled where it runs, its parsers
+//! tested everywhere on fixtures.
 // ADR-007 as amended by D52 and D94: the third crate that opts in to `unsafe`, for the platforms'
 // foreign calls alone; every block carries its `// SAFETY:` comment.
 #![allow(unsafe_code)]
@@ -101,6 +109,7 @@ mod groups;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod mapping;
 mod memory;
 mod pages;
 mod placement;
@@ -108,6 +117,7 @@ mod signals;
 mod topology;
 
 pub use groups::{GroupSpread, ProcessorGroup, WorkerPlacement, active_processors, assign_groups};
+pub use mapping::Mapping;
 pub use memory::{Memory, memory, physical_memory};
 pub use pages::{Atomics, GRANULE, advise_huge_pages, give_back, take_back};
 pub use placement::ThreadPlacement;

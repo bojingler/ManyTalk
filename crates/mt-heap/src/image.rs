@@ -512,7 +512,10 @@ impl Heap {
         {
             return Err(ImageError::Corrupt("heap too large"));
         }
-        let mut words = vec![0u64; used];
+        // The from-space's words, zero between the chunks: off Windows a fresh mapping returned
+        // when the load's copy is done (D130; slice WS-K30), decoded into in place.
+        let mut loaded = crate::space::loader_words(used);
+        let words = crate::space::words_mut(&mut loaded);
         for c in &chunks {
             for w in &mut words[c.start..c.top] {
                 *w = r.u64()?;
@@ -526,7 +529,7 @@ impl Heap {
             .into_iter()
             .chain(class_oops)
             .chain(persisted.iter().copied());
-        validate(&words, &chunks, saved_base, nil, roots, &ids)?;
+        validate(words, &chunks, saved_base, nil, roots, &ids)?;
 
         let config = HeapConfig {
             hash_salt,
@@ -563,12 +566,12 @@ impl Heap {
         // takes no tag census (ADR-022 J row 5: the session's first collection takes one) and
         // holds every weak object strongly but the runtime's tables and every ephemeron strongly
         // (ADR-023 D.6: the save cleared what nothing reached, and no attempt or lend exists yet).
-        // The saved words keep their plain allocation; on Windows the copy commits the active
-        // space up to the saved words and its chunks' tails before anything moves, and a refusal
-        // is the process's out-of-memory report (ADR-024 B.6; `Space::commit_for_copy`). The copy
-        // runs at one thread, as the save's did (ADR-032 A.2, C.4), so that the restored heap
-        // lays its objects out as the saved one did.
-        let from = Space::over(saved_base, words);
+        // The saved words stay in the loader's own (`loader_words`); on Windows the copy commits
+        // the active space up to the saved words and its chunks' tails before anything moves, and
+        // a refusal is the process's out-of-memory report (ADR-024 B.6; `Space::commit_for_copy`).
+        // The copy runs at one thread, as the save's did (ADR-032 A.2, C.4), so that the restored
+        // heap lays its objects out as the saved one did.
+        let from = Space::loaded(saved_base, loaded, used);
         let collected = shared.copy(
             &from,
             shared.active_space(),

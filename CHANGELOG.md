@@ -49,6 +49,41 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   isolated test's failure as data without the report of an unhandled exception. In an image served
   by `serve` or `mcp`, `runSchedule:during:` skips: a schedule script would steer every process of
   the image. Two primitives: `scheduleInstalled` and `faultClear`.
+- Streamable HTTP for the MCP endpoint, `manytalk serve --mcp` (ADR-035 C.5, D.3, D.5, E.4; the
+  administrator's decisions D119 and D122; slice WS-MC3): `POST /mcp` beside the browser tools on
+  the same image, so that Claude Code attaches to a running image a browser tab may share. Both
+  eras are served — 2026-07-28 statelessly, its `MCP-Protocol-Version`, `Mcp-Method` and
+  `Mcp-Name` checked against the body (`400` with `HeaderMismatch`), and the legacy revisions in a
+  session named by `Mcp-Session-Id` (`DELETE` ends it) —; a request with a `progressToken` is
+  answered as an event stream of its progress and then the response, and a modern client's closing
+  of the stream cancels the request. The endpoint has **a token of its own**, the MCP token,
+  presented only as `Authorization: Bearer` on `/mcp` and written alone to `--mcp-token-file` (by
+  default `~/.manytalk/tokens/<port>.mcp.token`, mode 0600, removed at a clean stop); each token is
+  refused on the other's routes (`401` with `WWW-Authenticate: Bearer` on `/mcp`, `403` on the page
+  and `/ws`). `manytalk mcp header (--token-file <file> | --port <n>)` prints the header for
+  Claude Code's `headersHelper`; `--mcp-tools read` serves the read-only profile, over HTTP a
+  boundary, and `manytalk mcp --mcp-tools read` the same profile over stdio; `serve --token-file`
+  writes the page's URL with its token to a private file. An evaluation's limit and a test run's
+  cap are at most 240 s over HTTP. Both tokens are now made by the command, apart from the image's
+  body, so that a supervisor can hold them (J.9).
+- Zoning's readings and outcome, documents only (ADR-033 D.4, D.5; slices WS-Z3r and WS-Z4; nothing
+  of zoning ships, the store site stays a no-op): in `crates/mt-conformance/benches/RESULTS.md` the
+  release machine's readings of the prototype's two stages, an image zone and then tenuring, each
+  against its base — per counted sample the MiB copied, the pause number and the share under both
+  executors, rung 3 and the `serve` soak beside, §34.4's baseline at two layouts, ADR-032 G.3's
+  guard rows and G.2's shapes —; in ADR-033 the notes of slices WS-Z3a, WS-Z3b and WS-Z3r and the
+  outcome by D.5's table, both stages in its row "None: the trade stated per sample", with the
+  integrator's recommendation; the administrator's decision whether zoning is built waits for a
+  frozen code region's prototype and readings (D133).
+
+### Changed
+
+- **The `Host` and `Origin` rules** (ADR-035 D.3; slice WS-MC3): every request to `manytalk
+  serve` — the page, the assets, `/ws` and `/mcp` — must name the server in its `Host` header,
+  `127.0.0.1:<port>` or `localhost:<port>`, else `403`, and a `/ws` upgrade or a request to
+  `/mcp` carrying another `Origin` than the server's is `403`, both before any token is read: a
+  page that DNS rebinding points at the loopback fails first. Browsers on the printed URL send
+  both as required; a script that sends `Host: 127.0.0.1` without the port is refused.
 
 ### Fixed
 
@@ -67,6 +102,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `ConformanceTransferTest>>testRecipientTerminatesWhileProducerInsidePublication` about one seed
   in 30 000 to 90 000 at 63 workers under `--level0`, in 0.4.0 and 0.5.0 alike. A program
   without a `ScheduleScript` runs as before.
+- On macOS a heap made after another was dropped in the same process no longer makes its
+  semispaces resident whole (the administrator's decision D130; ADR-032 D.8's amendment, ADR-007's
+  note; slice WS-K30). They were the allocator's zeroed allocations, and macOS's allocator, once a
+  page of a freed block was touched, handed the block to the next heap and cleared it in full; on
+  macOS and Linux they are now fresh anonymous mappings (`mmap`, `munmap` behind `mt-platform`'s
+  `Mapping`), backed as touched and returned when the heap is dropped, as is the loader's
+  from-space; Windows is unchanged. Peak footprints on the release machine, before and after: a
+  `run` that builds its image first and then opens a session with 1.5 to 2 GiB semispaces
+  (`--heap-limit 1536M` to `2G`, or the default ceiling on a machine of 6 to 8 GiB) 4 235 and
+  150 MiB, at the default ceiling 180 and 150 MiB; `test` with an image 65 and 53 MiB; a second
+  default heap in one process 4 138 and 42 MiB resident; the heap's unit tests 44.7 and 2.6 GiB,
+  `mt-conformance`'s `tx_grants` 63.6 and 1.6 GiB. The class table's 40 MiB block stays the
+  allocator's and is cleared in a later heap (a departure: D130 approved the mappings for the
+  semispaces alone). Linux's glibc mapped such blocks afresh already.
 
 ## [0.5.0] - 2026-11-21
 

@@ -41,8 +41,16 @@ WebTools class >> spawnListenerOn: aPort assetsDir: aPathStringOrNil sourcesDir:
 { #category : #serving }
 WebTools class >> spawnListenerOn: aPort assetsDir: aPathStringOrNil sourcesDir: aSourcesPathOrNil applicationPackages: someNamesOrNil [
 	"As spawnListenerOn:assetsDir:sourcesDir:, under manytalk serve --project (ADR-035 B.4, B.5; slice WS-AP1) with someNamesOrNil the application's package names — a literal Array of Symbols the host read from the project's sources root, which aSourcesPathOrNil is —: the sources writer is confined to them, and every session refuses before effect a change of what the kernel's root defines (ToolSession >> applicationPackages). nil confines nothing."
+	^ self spawnListenerOn: aPort assetsDir: aPathStringOrNil sourcesDir: aSourcesPathOrNil applicationPackages: someNamesOrNil token: nil
+]
+
+{ #category : #serving }
+WebTools class >> spawnListenerOn: aPort assetsDir: aPathStringOrNil sourcesDir: aSourcesPathOrNil applicationPackages: someNamesOrNil token: aTokenTextOrNil [
+	"As spawnListenerOn:assetsDir:sourcesDir:applicationPackages:, the page's token aTokenTextOrNil the host made (manytalk serve, slice WS-MC3: the tokens are made apart from the image's body, so that a supervisor can hold them, ADR-035 J.9), or a fresh one for nil."
 	| server reference |
-	server := self serverOn: aPort assetsDir: aPathStringOrNil.
+	server := aTokenTextOrNil isNil
+		ifTrue: [ self serverOn: aPort assetsDir: aPathStringOrNil ]
+		ifFalse: [ (HttpServer on: aPort token: (SessionToken withText: aTokenTextOrNil)) assetsDir: aPathStringOrNil; sessionClass: ToolSession; yourself ].
 	aSourcesPathOrNil isNil ifFalse: [ server sourcesWriter: (SourcesWriter spawnOn: aSourcesPathOrNil applicationPackages: someNamesOrNil) ].
 	server start.
 	TestCase beServed.
