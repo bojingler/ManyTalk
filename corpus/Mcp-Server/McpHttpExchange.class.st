@@ -8,7 +8,7 @@ Cancellation (C.5, E.4): under the modern revision the client's closing of its r
 Class {
 	#name : #McpHttpExchange,
 	#superclass : #IdentityObject,
-	#instVars : [ 'request', 'socket', 'route', 'port', 'reply', 'exchange', 'session', 'streaming', 'streams', 'modern', 'finished' ],
+	#instVars : [ 'request', 'socket', 'route', 'port', 'reply', 'exchange', 'session', 'minted', 'streaming', 'streams', 'modern', 'finished' ],
 	#category : 'Mcp-Server'
 }
 
@@ -216,7 +216,7 @@ McpHttpExchange >> take: anItem [
 	"One item of the reply queue."
 	| kind |
 	kind := anItem kind.
-	kind == #session ifTrue: [ ^ session := anItem text ].
+	kind == #session ifTrue: [ ^ minted := anItem text ].
 	kind == #event ifTrue: [ ^ self event: anItem text ].
 	kind == #response ifTrue: [ ^ self response: anItem text ].
 	finished := true.
@@ -277,7 +277,7 @@ McpHttpExchange >> statusOf: aText [
 { #category : #writing }
 McpHttpExchange >> sessionHeaders [
 	"The Mcp-Session-Id an initialize opened, to be named on the response that answers it."
-	^ session isNil ifTrue: [ #() ] ifFalse: [ { { 'Mcp-Session-Id'. session } } ]
+	^ minted isNil ifTrue: [ #() ] ifFalse: [ { { 'Mcp-Session-Id'. minted } } ]
 ]
 
 { #category : #writing }
