@@ -1184,7 +1184,10 @@ fn scratch_config(plan: &CountUpPlan) -> HeapConfig {
 /// that the allocator cannot hand them to the session's semispaces or the image loader's
 /// from-space, whose zeroed allocation would then clear them in full (macOS's `calloc` clears a
 /// freed block it reuses; a fresh one is zero without a touch). Freed when dropped: the session
-/// holds them until its heap has its semispaces and the image is loaded.
+/// holds them until its heap has its semispaces and the image is loaded. Since the administrator's
+/// decision D130 (slice WS-K30) the blocks are fresh mappings on macOS and Linux, unmapped when
+/// freed, which no later allocation can reuse, so the hold guards nothing there any more; it is
+/// kept, the order of the start unchanged, for the allocator's blocks elsewhere.
 pub struct HeldScratch {
     spaces: Vec<crate::space::Space>,
 }
