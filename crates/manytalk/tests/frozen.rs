@@ -7,7 +7,7 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Builds the kernel image from `corpus/` into a scratch directory, or `None` without a corpus.
 fn kernel(name: &str) -> Option<PathBuf> {
@@ -45,7 +45,7 @@ const DOIT: &str = "| a | (Object >> #yourself) objectId. \
     RuntimeDiagnostics collectGarbage. a size";
 
 /// Runs the doit with `env`, answering whether it succeeded and its standard output and error.
-fn run(image: &PathBuf, env: &[(&str, &str)]) -> (bool, String) {
+fn run(image: &Path, env: &[(&str, &str)]) -> (bool, String) {
     let mut command = common::manytalk_command();
     command.args(["run", "--image", image.to_str().unwrap(), "--eval", DOIT]);
     for (k, v) in env {
