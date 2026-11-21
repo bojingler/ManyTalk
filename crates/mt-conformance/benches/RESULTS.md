@@ -44075,23 +44075,29 @@ loop and the request after it; the process's peak footprint by `/usr/bin/time -l
 
 | sample | collections (requested): base → C; C under its own L | MiB copied: base → C; own L | footprint MiB: base → C; own L |
 |---|---|---|---|
-| S | 199 (135) → 200 (134); 279 (134) | 2 819.7 → 206.4; 292.6 | 120 → 114; 85 |
-| T1 | 15 → 12; 30 | 208.3 → 8.9; 22.2 | 78 → 93; 54 |
-| T2 | 15 (3) → 10 (3); 27 (3) | 213.7 → 11.0; 29.3 | 81 → 94; 55 |
-| T3 | 7 → 4; 15 | 97.3 → 3.4; 11.4 | 84 → 94; 56 |
-| T4 | 3 → 1; 6 | 41.8 → 0.8; 4.7 | 77 → 87; 55 |
-| T5 | 2 → 1; 4 | 27.8 → 0.7; 2.9 | 76 → 73; 55 |
-| F | 125 → 122; 332 | 2 044.5 → 397.0; 1 115.8 | 169 → 169; 144 |
-| F1 | 1 → 0; 2 | 14.2 → 0.0; 1.7 | 131 → 128; 127 |
-| rung 10, 128 MiB | 4 (1) → 4 (1); 4 (1) | 596.6 → 544.0; 544.0 | 2 243 → 2 071; 2 095 |
+| S | 199 (135) → 204 (135); 279 (134) | 2 819.7 → 210.2; 292.6 | 120 → 103; 85 |
+| T1 | 15 → 15; 30 | 208.3 → 11.1; 22.2 | 78 → 67; 54 |
+| T2 | 15 (3) → 15 (3); 27 (3) | 213.7 → 16.4; 29.3 | 81 → 70; 55 |
+| T3 | 7 → 8; 15 | 97.3 → 6.3; 11.4 | 84 → 68; 56 |
+| T4 | 3 → 3; 6 | 41.8 → 2.4; 4.7 | 77 → 67; 55 |
+| T5 | 2 → 2; 4 | 27.8 → 1.5; 2.9 | 76 → 66; 55 |
+| F | 125 → 125; 332 | 2 044.5 → 400.7; 1 115.8 | 169 → 156; 144 |
+| F1 | 1 → 1; 2 | 14.2 → 1.1; 1.7 | 131 → 127; 127 |
+| rung 10, 128 MiB | 4 (1) → 3 (1); 4 (1) | 596.6 → 408.0; 544.0 | 2 243 → 2 113; 2 095 |
 | rung 10, 512 MiB | 2 (1) → 2 (1); 2 (1) | 1 109.0 → 1 082.7; 1 082.7 | 3 398 → 3 387; 3 387 |
-| rung 10, 1 GiB | 1 (1) → 1 (1); 2 (1) | 1 095.0 → 1 081.9; 2 163.7 | 4 539 → 4 516; 4 551 |
+| rung 10, 1 GiB | 1 (1) → 1 (1); 2 (1) | 1 095.0 → 1 081.9; 2 163.7 | 4 539 → 5 006; 4 551 |
 
-At its default stage C's collections fall where the base's do (S 200 against 199, F 122 against
-125, rung 10's alike; the small programs one to five fewer, the image's words no longer filling
-their budgets), and every counted sample copies less: rung 11 0 to 19 % of the base's MiB (S 7 %, F
-19 %), rung 10 1 to 9 % less. The footprint falls on S and rung 10 and rises by 10 to 16 MiB on T1
-to T4, whose semispaces keep the base's budget beside the region. Under its own L the rule collects
+At its default (the review's M1 fixed: the load's first budget the base's; counted again on
+b8be6cda, the C column, the own-L column unchanged by the fix) stage C's collections fall where the
+base's do wherever the floor sets the budget (S 204 against 199, F 125 and T1, T2, T4, T5, F1 alike,
+T3 one more), and every counted sample copies less: rung 11 5 to 20 % of the base's MiB (S 7 %, F
+20 %), rung 10 1 to 32 % less. Where B* sets it — rung 10's setup, its buffer growing — the
+semispace's own pauses, which copy no region, give budgets about half the base's (B* on the
+semispace's own L, G.2), so the setup collects at other points: at 128 MiB the loop then makes 3
+collections against 4; at 1 GiB the setup copies 550 MiB more before its request (outside the
+counted loop) and the peak footprint is 5 006 MiB against 4 539 (+10 %), not looked into further
+(D75; the holds read it). The footprint is 4 to 17 MiB below the base's on rung 11 (before the fix
+10 to 16 MiB above on T1 to T4: the late first budget beside the region, M1). Under its own L the rule collects
 about twice as often at its floor, the footprint 15 to 31 % below the base's on rung 11, and rung 10
 at 1 GiB makes a loop collection the base does not — its setup's collections, at a smaller L, leave
 a smaller budget before the setup's request, which E.4 does not raise — and copies twice the base's

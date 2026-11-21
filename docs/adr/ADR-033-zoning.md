@@ -2738,7 +2738,11 @@ receivers the census found as a slice of their own (WS-K33).
   literals (`Array`s and `CapturePlan`s of tag 1) that are **no binding**. Excluded by name: the
   globals' and every class's class-variable bindings (698 on the census's image), which code
   modification rebinds in place (`globalAtPut`'s `rebind`) though a sealed binding carries tag 1:
-  for an identity object "tag 1" is not "immutable".
+  for an identity object "tag 1" is not "immutable". *What the walk does, exactly* (the review's
+  note): the seeds — methods, blocks, Symbols — are taken by their class, not their tag (every one
+  on the image is tag 0 or tag 1); the inner mark passes on through every object the walk takes
+  from a header or a literal slot, a value or a literal `Array` among them, so that an `Array` or a
+  `CaptureManifest` of tag 0 or 1 reached so, at any depth, is taken as the code's inner object.
 - *What that is*: on the census's image (main c5ec27cd, 13.72 MiB walked) 163 750 objects, 13.00
   MiB, 94.7 % of the image's words; on the prototype's (1bddb627, 13.87 MiB) 165 541 objects, 13.15
   MiB, 94.8 %. The code-only variant (no value but those code reaches): 12.05 and 12.19 MiB, 87.8 %.
@@ -2761,15 +2765,20 @@ receivers the census found as a slice of their own (WS-K33).
   stride (`space::in_region_range`, a precise range, so that a corrupt reference elsewhere still
   fails the from-space's index assertion) — then it is left as it is.
 - *The heap rule* (ADR-032 E) counts the region's words with the live ones in its floor
-  `max(L, initial − L)` and in E.5's threshold after the load (`FLOOR_EXTRA`), so that collections
-  fall where the base's do and the MiB comparison is clean (the integrator's word of 2026-11-21,
+  `max(L, initial − L)` (each heap's `Rule::floor_extra`, set at the load that formed its region)
+  and in E.5's threshold after the load — the base's index over the live and the region's words,
+  less the region's, so that the first collection too falls a base's budget above the load (the
+  review's M1: it fell a region's words late before) —, so that collections fall where the base's
+  do and the MiB comparison is clean (the integrator's word of 2026-11-21,
   14:00, on the counts: it removes the one harm they showed, rung 10 at 1 GiB); L, B* and ĉ stay
   the semispace's own readings. *The alternative read* (`MANYTALK_FROZEN_FLOOR=own`, a row for S,
   rung 10 at 1 GiB and the `serve` soak): the floor on the semispace's own L, as stage I's young
   zone reads its own (A.8), which falls from about the image's words to `initial` less L, so
   collections at the floor come about twice as often, each copying a fraction of today's. A ceiling
   and a fixed heap count the region's words once (`HeapConfig::region_words`), so that held cells
-  compare with the base's.
+  compare with the base's (B.2's copy-or-compact test and `never`'s twice-live check too).
+`RuntimeDiagnostics`' live words and heap figures count the semispace alone; the region's words
+are reported by `MANYTALK_FROZEN_REPORT`.
 
 **G.3 How a collection treats it.**
 
@@ -2806,9 +2815,16 @@ object only while the lowering builds it; the in-image compiler's install writes
 dictionary, never the method; a method's category or source changes only by a new method
 (`MethodSave`); retagging needs ownership, which no tag-0 or tag-1 object has; Level 0's guarded
 mode refuses every tag-0 and tag-1 write; a rollback restores only slots a transaction wrote through
-the barrier; the image is saved only by `manytalk build`, whose heap has no region. Three trusted
-primitives took their targets from a forged receiver (the census's finding; fixed by WS-K33). Of the
-headers only HAS_ID is ever set in the region (`objectId`), with its `IdTable` entry. So B's store
+the barrier; the image is saved only by `manytalk build`, whose heap has no region. **Stage C
+requires WS-K33's and WS-K34's refusals**: three trusted primitives took their targets from a forged
+receiver (the census's finding; fixed by WS-K33), and a closure copied by `shallowCopy` with an
+outer context of the program's making had `StoreOuterTemporary` write a region method's literal
+slot (`exec.rs`; the review of this branch, confirmed by the region verifier's write guard; fixed
+by WS-K34, which takes a closure's block and outer context only where the runtime made them).
+WS-K34's open m1 — a closure over another runtime context of its own process — writes that
+`Context` alone, and no `Context` is ever frozen: the rule takes no object of that class (not code,
+a value, a Symbol, an `Array` or a manifest). Of the headers only HAS_ID is ever set in the region
+(`objectId`), with its `IdTable` entry. So B's store
 site stays the shipped no-op (D101): stage C adds nothing to a mutator's path but `locate`'s wider
 mask.
 
@@ -2826,9 +2842,13 @@ as every other reference. The class table's `name_symbol` (in the region) and `c
 
 **G.6 Where new code lives, and the region's garbage.** New code lives in the ordinary heap, copied
 as anything else (a method with its blocks and literals about 1.6 KiB). So **the region never grows,
-and its garbage is bounded by its own words (13.15 MiB on the prototype's image), whatever the code
-churn**: a method compiled after the load never enters it, and a second replacement frees ordinary
-heap. Read untimed, by the measuring build `frozen-census` (the rule's selection followed through
+and its own garbage is bounded by its own words (13.15 MiB on the prototype's image), whatever
+the code churn**: a method compiled after the load never enters it, and a second replacement frees
+ordinary heap. *What that garbage keeps alive is not so bounded* (the review's m3): a dead region
+object's outward slots stay roots, so a class the code named and a package's removal took away,
+its class variables' values and a removed global's value stay reached — semispace objects copied
+at every collection though garbage, bounded by what the image's code named at the load and what
+that reaches, until a re-form (G.7) or the next load. Read untimed, by the measuring build `frozen-census` (the rule's selection followed through
 the base's collections by forwarding headers) and again by the region verifier's mark on the
 prototype:
 
@@ -2837,6 +2857,15 @@ prototype:
 | `Kernel-Collections` re-saved whole (20 classes, 357 methods), 5 passes | 1 785 | 0.20 MiB (26 553 words, 3 174 objects) | the same |
 | `Kernel-Compiler` re-saved whole (48 classes, 919 methods), 3 passes | 2 757 | 0.78 MiB (102 057 words, 9 991 objects) | the same |
 | the `serve` soak, 10 minutes, 4 sessions, 15 workers | 2 626 | none (its saves are new code) | none |
+
+What only dead region objects' outward slots keep alive in the semispace (m3), read untimed by the
+region verifier's mark (`kept_words` in `MANYTALK_FROZEN_REPORT`'s line, the test build): none
+on both recompile workloads (a replaced method's outward slots name what lives on — its class,
+bindings, the class table's objects) and none after `Examples-ProgrammingModel`'s 53 classes removed
+one by one (`ClassRemoval`), the class table keeping every record it defined, so that a removed
+class and what it holds stay reached through it whatever the region does. The case the bound
+misses is a removed global's value, or a class no table names, that only dead region code names;
+none of the workloads reaches it.
 
 *Not taken*: new code appended to the region, which would need a promotion step a copy cannot decide
 by an object's header (the code's inner `Array`s are told apart only by the path that reaches them)
@@ -2989,23 +3018,29 @@ loop and the request after it; the process's peak footprint by `/usr/bin/time -l
 
 | sample | collections (requested): base → C; C under its own L | MiB copied: base → C; own L | footprint MiB: base → C; own L |
 |---|---|---|---|
-| S | 199 (135) → 200 (134); 279 (134) | 2 819.7 → 206.4; 292.6 | 120 → 114; 85 |
-| T1 | 15 → 12; 30 | 208.3 → 8.9; 22.2 | 78 → 93; 54 |
-| T2 | 15 (3) → 10 (3); 27 (3) | 213.7 → 11.0; 29.3 | 81 → 94; 55 |
-| T3 | 7 → 4; 15 | 97.3 → 3.4; 11.4 | 84 → 94; 56 |
-| T4 | 3 → 1; 6 | 41.8 → 0.8; 4.7 | 77 → 87; 55 |
-| T5 | 2 → 1; 4 | 27.8 → 0.7; 2.9 | 76 → 73; 55 |
-| F | 125 → 122; 332 | 2 044.5 → 397.0; 1 115.8 | 169 → 169; 144 |
-| F1 | 1 → 0; 2 | 14.2 → 0.0; 1.7 | 131 → 128; 127 |
-| rung 10, 128 MiB | 4 (1) → 4 (1); 4 (1) | 596.6 → 544.0; 544.0 | 2 243 → 2 071; 2 095 |
+| S | 199 (135) → 204 (135); 279 (134) | 2 819.7 → 210.2; 292.6 | 120 → 103; 85 |
+| T1 | 15 → 15; 30 | 208.3 → 11.1; 22.2 | 78 → 67; 54 |
+| T2 | 15 (3) → 15 (3); 27 (3) | 213.7 → 16.4; 29.3 | 81 → 70; 55 |
+| T3 | 7 → 8; 15 | 97.3 → 6.3; 11.4 | 84 → 68; 56 |
+| T4 | 3 → 3; 6 | 41.8 → 2.4; 4.7 | 77 → 67; 55 |
+| T5 | 2 → 2; 4 | 27.8 → 1.5; 2.9 | 76 → 66; 55 |
+| F | 125 → 125; 332 | 2 044.5 → 400.7; 1 115.8 | 169 → 156; 144 |
+| F1 | 1 → 1; 2 | 14.2 → 1.1; 1.7 | 131 → 127; 127 |
+| rung 10, 128 MiB | 4 (1) → 3 (1); 4 (1) | 596.6 → 408.0; 544.0 | 2 243 → 2 113; 2 095 |
 | rung 10, 512 MiB | 2 (1) → 2 (1); 2 (1) | 1 109.0 → 1 082.7; 1 082.7 | 3 398 → 3 387; 3 387 |
-| rung 10, 1 GiB | 1 (1) → 1 (1); 2 (1) | 1 095.0 → 1 081.9; 2 163.7 | 4 539 → 4 516; 4 551 |
+| rung 10, 1 GiB | 1 (1) → 1 (1); 2 (1) | 1 095.0 → 1 081.9; 2 163.7 | 4 539 → 5 006; 4 551 |
 
-At its default stage C's collections fall where the base's do (S 200 against 199, F 122 against
-125, rung 10's alike; the small programs one to five fewer, the image's words no longer filling
-their budgets), and every counted sample copies less: rung 11 0 to 19 % of the base's MiB (S 7 %, F
-19 %), rung 10 1 to 9 % less. The footprint falls on S and rung 10 and rises by 10 to 16 MiB on T1
-to T4, whose semispaces keep the base's budget beside the region. Under its own L the rule collects
+At its default (the review's M1 fixed: the load's first budget the base's; counted again on
+b8be6cda, the C column, the own-L column unchanged by the fix) stage C's collections fall where the
+base's do wherever the floor sets the budget (S 204 against 199, F 125 and T1, T2, T4, T5, F1 alike,
+T3 one more), and every counted sample copies less: rung 11 5 to 20 % of the base's MiB (S 7 %, F
+20 %), rung 10 1 to 32 % less. Where B* sets it — rung 10's setup, its buffer growing — the
+semispace's own pauses, which copy no region, give budgets about half the base's (B* on the
+semispace's own L, G.2), so the setup collects at other points: at 128 MiB the loop then makes 3
+collections against 4; at 1 GiB the setup copies 550 MiB more before its request (outside the
+counted loop) and the peak footprint is 5 006 MiB against 4 539 (+10 %), not looked into further
+(D75; the holds read it). The footprint is 4 to 17 MiB below the base's on rung 11 (before the fix
+10 to 16 MiB above on T1 to T4: the late first budget beside the region, M1). Under its own L the rule collects
 about twice as often at its floor, the footprint 15 to 31 % below the base's on rung 11, and rung 10
 at 1 GiB makes a loop collection the base does not — its setup's collections, at a smaller L, leave
 a smaller budget before the setup's request, which E.4 does not raise — and copies twice the base's
