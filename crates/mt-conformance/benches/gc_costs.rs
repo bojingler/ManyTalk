@@ -165,8 +165,9 @@
 //!   the process's peak private commit as its footprint and its peak working set as its resident
 //!   set, read with `GetProcessMemoryInfo` after it exits; the `m6` and `switch` rows read it as
 //!   well. Since slice WS-Z5r (ADR-033 stage C, D133; the frozen code region's prototype, on a
-//!   branch that never merges) a key of the build takes `:floor` (`MANYTALK_FROZEN_FLOOR=region`,
-//!   the region's words in the heap rule's floor; `default:floor`), the base takes `+always` (the
+//!   branch that never merges) a key of the build takes `:own` (`MANYTALK_FROZEN_FLOOR=own`, the
+//!   heap rule's floor on the semispace's own live words, the alternative read; `default:own`),
+//!   the base takes `+always` (the
 //!   re-form's upper bound, `base-ref+always`), and G10's sample reads the collection it requests
 //!   after its loop from `RuntimeDiagnostics collections` (`req_collections`, `req_pause_us` on its
 //!   `rawg10:` lines: D.1's pause number from the timed binary, as WS-Z3r's).
@@ -5654,9 +5655,9 @@ struct G1Cond {
     /// may end out of memory or refused, which the lines record instead of failing the bench.
     factor: Option<f64>,
     /// The frozen code region's measuring row (ADR-033 stage C, G.2; slice WS-Z5r, on a branch
-    /// that never merges): a key's `:floor`, `MANYTALK_FROZEN_FLOOR=region` on the frozen build, its
-    /// region's words counted in the heap rule's floor.
-    floor: bool,
+    /// that never merges): a key's `:own`, `MANYTALK_FROZEN_FLOOR=own` on the frozen build, the
+    /// heap rule's floor on the semispace's own live words (the build counts the region's).
+    own_floor: bool,
 }
 
 impl G1Cond {
@@ -5704,8 +5705,8 @@ impl G1Cond {
         if let Some(knobs) = &self.knobs {
             env.extend(knobs.env());
         }
-        if self.floor {
-            env.push(("MANYTALK_FROZEN_FLOOR", "region"));
+        if self.own_floor {
+            env.push(("MANYTALK_FROZEN_FLOOR", "own"));
         }
         env
     }
@@ -5725,15 +5726,15 @@ impl G1Cond {
 /// held at WS-P8.5's heap); `base-ref`, `base-par` and `base-held` (the base's binary). A count
 /// may be `cap` ([`g1_count`]), the key naming the number. `None` for a key it does not know.
 fn g1_condition(key: &str, workers: u32, cap: u32) -> Option<G1Cond> {
-    // Slice WS-Z5r (ADR-033 stage C, G.2): `KEY:floor`, the frozen build's floor row.
-    if let Some(inner) = key.strip_suffix(":floor") {
+    // Slice WS-Z5r (ADR-033 stage C, G.2): `KEY:own`, the frozen build's own-L row.
+    if let Some(inner) = key.strip_suffix(":own") {
         let mut cond = g1_condition(inner, workers, cap)?;
         assert!(
             cond.build == 0,
             "--conds: {key:?}: the base has no frozen region"
         );
         cond.key = leak(key.to_string());
-        cond.floor = true;
+        cond.own_floor = true;
         return Some(cond);
     }
     // Slice WS-P10.1 (ADR-034 E.1): `KEY+SETTING` runs under `--gc-compact SETTING`, `KEY@F` under
@@ -5808,7 +5809,7 @@ fn g1_condition_plain(key: &str, workers: u32, cap: u32) -> Option<G1Cond> {
         knobs: None,
         compact: None,
         factor: None,
-        floor: false,
+        own_floor: false,
     };
     // `<head>` or `<head>-<n>`: the head and the copy threads, `None` the count-up.
     let (head, threads) = match key.split_once('-') {

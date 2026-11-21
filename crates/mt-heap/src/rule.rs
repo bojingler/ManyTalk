@@ -222,9 +222,8 @@ impl Rule {
 
     /// The floor for `live` words (E.2): max(L, initial − L).
     pub(crate) fn floor(&self, live: usize) -> usize {
-        // ADR-033 stage C (the prototype's measuring row `MANYTALK_FROZEN_FLOOR=region`, G.2): the
-        // frozen region's words counted with the live ones, so that collections fall where the
-        // base's do; none by default.
+        // ADR-033 stage C (G.2): the frozen region's words counted with the live ones, so that
+        // collections fall where the base's do; none under `MANYTALK_FROZEN_FLOOR=own`.
         #[cfg(all(feature = "frozen", not(windows)))]
         let live = live.saturating_add(
             crate::frozen::region::FLOOR_EXTRA.load(std::sync::atomic::Ordering::Relaxed),

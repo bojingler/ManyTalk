@@ -842,7 +842,7 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_FROZEN_CENSUS=FILE` | `frozen-census` | Appends the frozen code region's census: the rule's selection at the load, then one line a collection with the selected words still live and those found dead (ADR-033 stage C, G.6; branch `ws-z5` only) |
 | `MANYTALK_FROZEN=0` | `frozen` | The session's heap of one space, no frozen region formed (ADR-033 stage C; branch `ws-z5` only) |
 | `MANYTALK_FROZEN_REPORT` | `frozen` | Report: the frozen region's words, objects, outward slots, the load's time, the outward list's traces, and under `frozen-verify` the region's garbage (branch `ws-z5` only) |
-| `MANYTALK_FROZEN_FLOOR=region` | `frozen` | The heap rule's floor counts the frozen region's words (a measuring row, G.2; branch `ws-z5` only) |
+| `MANYTALK_FROZEN_FLOOR=own` | `frozen` | The heap rule's floor on the semispace's own live words; by default it counts the frozen region's words too, so that collections fall where the base's do (G.2; branch `ws-z5` only) |
 | `MANYTALK_FROZEN_MARK=every` | `frozen-verify` | The region's garbage counted at every collection, not only requested ones (branch `ws-z5` only) |
 | `MANYTALK_FROZEN_DEFECT` | `frozen-verify` | A seeded defect, `store`, `outward`, `ids` or `symbols`, which the region verifier or the heap verifier must catch (G.8; branch `ws-z5` only) |
 | `MANYTALK_SLIDE_ORACLE=1` | `heap-verify` | Every full and requested collection compacts by the layout oracle, but under `--gc-compact never`, where it copies (ADR-034 E.4) |

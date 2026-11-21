@@ -735,8 +735,8 @@ impl Heap {
         if shared.config.held() && top >= bound {
             return Err(below(&shared.config, top).expect("a held heap"));
         }
-        // ADR-033 stage C (the measuring row `MANYTALK_FROZEN_FLOOR=region`, G.2): the region's
-        // words counted with the live ones in E.5's threshold too.
+        // ADR-033 stage C (G.2): the region's words counted with the live ones in E.5's threshold
+        // too, but under `MANYTALK_FROZEN_FLOOR=own`.
         #[cfg(all(feature = "frozen", not(windows)))]
         let live_for_floor = {
             crate::frozen::region::set_floor(shared.region_space().top());

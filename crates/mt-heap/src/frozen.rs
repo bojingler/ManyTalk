@@ -715,16 +715,17 @@ pub(crate) mod region {
         }
     }
 
-    /// The words the heap rule's floor counts beyond the semispace's live ones
-    /// (`MANYTALK_FROZEN_FLOOR=region`: the region's, a measuring row; G.2): 0 otherwise.
+    /// The words the heap rule's floor counts beyond the semispace's live ones (G.2): the
+    /// region's by default (the integrator's word of 2026-11-21: collections fall where the base's
+    /// do), none under `MANYTALK_FROZEN_FLOOR=own` (the semispace's own L, the alternative read),
+    /// and none for a heap no load gave a region.
     pub(crate) static FLOOR_EXTRA: std::sync::atomic::AtomicUsize =
         std::sync::atomic::AtomicUsize::new(0);
 
-    /// Sets [`FLOOR_EXTRA`] at a load that formed a region of `words` words, when asked.
+    /// Sets [`FLOOR_EXTRA`] at a load that formed a region of `words` words.
     pub(crate) fn set_floor(words: usize) {
-        if std::env::var_os("MANYTALK_FROZEN_FLOOR").is_some_and(|v| v == "region") {
-            FLOOR_EXTRA.store(words, Ordering::Relaxed);
-        }
+        let own = std::env::var_os("MANYTALK_FROZEN_FLOOR").is_some_and(|v| v == "own");
+        FLOOR_EXTRA.store(if own { 0 } else { words }, Ordering::Relaxed);
     }
 
     /// The seeded defects of the test build (`MANYTALK_FROZEN_DEFECT`; G.8), each one a verifier
