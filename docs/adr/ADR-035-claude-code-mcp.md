@@ -2549,7 +2549,10 @@ above as built; ADR-007 carries the note D134 asks for.
   within 120 s (7.9 s in a debug build on the release machine), an 8 KiB one reaching the endpoint
   intact, and `GET` and `POST` heads declaring 512 KiB answered at once; `serve --project --mcp`
   holding the lock against a second `serve --project --mcp` and a `manytalk mcp --project`, both
-  refused naming its pid before they build, the clean stop releasing it.
+  refused naming its pid before they build, the clean stop releasing it. On the release machine:
+  `tests/serve.rs` 32 legs, `tests/mcp.rs` 12, `tests/cli.rs` 4, the binary's 88 unit tests and
+  `mt-platform`'s 35 pass (debug); the corpus tests of `Web-Server`, `Web-Tools` and `Mcp-Server`,
+  273, under both executors (release); and the browser checks' 15 legs (`tools/browser_legs.py`).
 
 **Windows** (the brief's question). Nothing is caught there, as D127 decided for `manytalk mcp`:
 Ctrl-C in a console ends `serve` at once through the console's default handler, with exit status
