@@ -5,8 +5,9 @@ Status: Accepted (the administrator's approval 2026-10-18 after the acceptance r
 its transaction design stays Proposed until M5; open questions as recommended"); its amendment for
 ADR-024, a third crate that may hold `unsafe`, `mt-platform` (D52), accepted as built on 2026-11-02
 (D53); that crate's macOS and Linux functions by D94 (ADR-032 D.8; the note of 2026-11-12),
-`signal` by D127 (ADR-035 C.3; the note of 2026-11-20) and `mmap` and `munmap` by D130 (ADR-032
-D.8; the note of 2026-11-21)
+`signal` by D127 (ADR-035 C.3; the note of 2026-11-20), and its use by `manytalk serve` by D134
+(ADR-035 D.3; the second note of 2026-11-21), and `mmap` and `munmap` by D130 (ADR-032 D.8; the
+note of 2026-11-21)
 Date: 2026-10-17
 
 ## Context
@@ -246,6 +247,20 @@ would write ourselves.
   rebuilt a box gone; and on Windows' reservation arm one block views the loader's plain words as
   `u64`s for its decode, where `Space::over`'s cast of the loader's vector stood. No dependency is
   added.*
+  *Note 2026-11-21 (ADR-035 D.3, the administrator's decision D134; slice WS-MC3b):* the
+  administrator chose "Remove files on signal (Recommended)". No foreign function joins
+  `mt-platform`: `manytalk serve` uses D127's `signal` too, so that `SIGINT` and `SIGTERM` remove
+  the token files it wrote before the process ends as the signal ended it before. `signals.rs`
+  gains three uses of the same function, each its own `unsafe` block with its `// SAFETY:`
+  comment: `signal(sig, SIG_IGN)` and then the handler, unless the answer was `SIG_IGN`
+  (`on_termination_unless_ignored`: a signal the process started ignoring stays ignored), and
+  `signal(sig, SIG_DFL)` (`end_by`, which then sends the signal to the process by `/bin/kill`, a
+  process, not a foreign call — `kill` and `raise` stay undeclared); each takes a signal number
+  and a disposition or the address of the `extern "C"` handler that lives for the process. The
+  handler now makes two atomic stores, the signal's number and the flag, still allocating,
+  locking and calling nothing. Nothing is added on Windows, where a console's Ctrl-C still ends
+  the process (`SetConsoleCtrlHandler` would be a new foreign function, outside D127's scope). No
+  slice, no `Send` or `Sync` and no dependency is added.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

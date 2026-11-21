@@ -180,8 +180,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   created the same way; it holds no token, since stdio has none. Under `--project` the command takes
   the project's lock (`build/mcp.lock`, the operating system's lock on the file, its pid inside) and
   removes only the temporary files of writes whose process is gone. `SIGINT` and `SIGTERM` are
-  caught by a handler that stores one flag (`signal`, behind `mt-platform`'s `on_termination`;
-  ADR-007's note of 2026-11-20).
+  caught by a handler that stores the signal's number and one flag (`signal`, behind
+  `mt-platform`'s `on_termination`; ADR-007's notes of 2026-11-20 and 2026-11-21).
 - **`manytalk serve --mcp`, the HTTP carrier** (ADR-035 C.5, D.3, D.8; the administrator's
   decision D119, question 9; slice WS-MC3). The server makes a second token, the **MCP token** —
   16 bytes of operating-system entropy, made afresh at every start, neither reused nor derived
@@ -202,18 +202,25 @@ The baseline protections, as implemented in milestones M1 to M9:
   inherits the profile's owner-only ACL, which slice WS-MC4 verifies), holds the MCP token alone
   and is removed at a clean stop — only while it is still the file this server wrote, holding its
   token, so that a second server given the same path keeps its own; one path for both tokens is
-  refused. A killed server — Ctrl-C ends `serve` at once — leaves it behind, holding a token no
-  server accepts any more, and the next start on that port replaces it; meanwhile a client's
-  helper still presents that dead token to whatever listens on the port, which then also receives
-  the client's requests (their sources and arguments): another local process that took the port
-  could read them. Stop the server with `stop` or its Stop server button, which removes the file.
-  A client without a helper may
-  set the header from the file by other means; keep the token out of the project's files and the
-  client's configuration. The legacy revision's `Mcp-Session-Id` scopes a client's request ids
-  and names no state: it is no credential (the MCP token is), and the image's state is held in
-  workspaces named by handles. Claude Code's debug logs may or may not record a helper's headers —
-  unconfirmed until the administrator's session reads it (ADR-035 D.3) —: until then treat a debug
-  log of a session attached over HTTP as holding the MCP token.
+  refused. `SIGINT` (Ctrl-C) and `SIGTERM` remove it too (the administrator's decision D134, slice
+  WS-MC3b): a handler that stores two atomics (D127's `signal`), a watcher thread that removes the
+  files the server wrote and still holds and then ends the process as the signal would have — by
+  `/bin/kill`, and where that cannot run, by an exit with 130 or 143, an exit code its parent tells
+  from the signal. A server ended otherwise — `SIGKILL`, a crash, the terminal closed (`SIGHUP`),
+  Ctrl-C in a Windows console, which nothing catches there — leaves the file behind, holding a
+  token no server accepts any more, and the next start on that port replaces it; meanwhile a
+  client's helper still presents that dead token to whatever listens on the port, which then also
+  receives the client's requests (their sources and arguments): another local process that took
+  the port could read them. Stop the server with `stop` or its Stop server button, or on macOS and
+  Linux with Ctrl-C, each of which removes the file; in a Windows console Ctrl-C does not. Under
+  `--project` the server takes the project's lock (`build/mcp.lock`), as `manytalk mcp --project`
+  does, so that one MCP endpoint writes a project's sources (slice WS-MC3b). A client without a
+  helper may set the header from the file by other means; keep the token out of the project's
+  files and the client's configuration. The legacy revision's `Mcp-Session-Id` scopes a client's
+  request ids and names no state: it is no credential (the MCP token is), and the image's state is
+  held in workspaces named by handles. Claude Code's debug logs may or may not record a helper's
+  headers — unconfirmed until the administrator's session reads it (ADR-035 D.3) —: until then
+  treat a debug log of a session attached over HTTP as holding the MCP token.
 - **An application's code never runs privileged** (ADR-035 B.7, D119 question 5 (a)). `manytalk
   build --project` boots the kernel alone — the privileged boot process initialises and seals the
   kernel's classes and sends no message to an application class, whose methods are not installed
@@ -224,7 +231,10 @@ The baseline protections, as implemented in milestones M1 to M9:
   shared region 0.
 - **Bounded input.** Request heads above 16 KiB, bodies above 1 MiB and WebSocket messages above
   the frame limit are refused; a connection that sends nothing for ten seconds is dropped by
-  its own task.
+  its own task. Only `/mcp` reads a body: every other route refuses a request that declares one
+  before a byte of it is read, and a body or a payload is read in time proportional to its length
+  (slice WS-MC3b: before, each 4 KiB chunk copied the whole buffer again, and a 1 MiB body —
+  without any token, on any route — held its connection's task for about twelve minutes).
 - **One task per connection** (M2, ADR-011 H.5), **a listener actor** (M3, ADR-017 J), **two
   processes per session** (M8, slice WS-E9.0). Each connection is served by its own task, which
   imports nothing but values, shared references, a class and the listener actor's reference, and

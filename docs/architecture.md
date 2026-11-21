@@ -2404,4 +2404,9 @@ request's cancellation. The endpoint's carrier (`McpHttp`) runs in the process `
 after its setup doit, as `manytalk mcp`'s does; the endpoint stays transport-free, told only which
 message ends an exchange and which call its client gave up. Both tokens are made by the command,
 apart from the image's body, and handed in (J.9); the handler checks `Host` on every route and
-`Origin` on `/ws` and `/mcp` before any token.
+`Origin` on `/ws` and `/mcp` before any token. Since slice WS-MC3b the front also holds C.3's
+project lock under `--project --mcp`, and a watcher thread that, once `SIGINT` or `SIGTERM` has set
+the flag of D127's handler, removes the token files and ends the process as the signal would have
+(the administrator's decision D134); `NetSocket` reads in time proportional to a read's length —
+its buffer slides or doubles, and a long count is read in chunks kept as they arrive, so that its
+memory follows what arrived —, and only `/mcp` reads a body.

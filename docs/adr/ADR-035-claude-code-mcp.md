@@ -436,7 +436,9 @@ it for an authenticated server.
 
 - *Start.* `manytalk serve --mcp [--project <dir>] [--mcp-token-file <file>] [--mcp-tools read]`:
   the listener routes `POST /mcp` beside the page and `/ws`, and the endpoint starts with the
-  server, with no workspace open.
+  server, with no workspace open. Under `--project` the command first takes C.3's project lock, as
+  `manytalk mcp --project` does (amended as built by WS-MC3b): one endpoint writes a project's
+  sources, and a second Claude Code session in the project attaches to the running server.
 - *An exchange* (amended as built by WS-MC3). Each `POST` is a connection task, as every request is
   today (one request per connection, `Connection: close`). It checks the request (D.3) and, for a
   modern request, the protocol headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` against
@@ -456,7 +458,9 @@ it for an authenticated server.
   request (its socket read ends); under the legacy one only `notifications/cancelled` does, as its
   revision says a disconnect is not a cancellation.
 - *Stop.* A `stop` line, the end of a watched standard input or **Stop server…** closes every
-  workspace with the server; Claude Code retries five times, then marks the server failed. A restart
+  workspace with the server; Claude Code retries five times, then marks the server failed.
+  `SIGINT` and `SIGTERM` end the process at once, as before, after removing the token files (the
+  administrator's decision D134; as built by WS-MC3b). A restart
   makes both tokens afresh, and the client's helper reads the MCP token's new file (D.3).
 - *A crash* loses the image's state, as for the browser; the files keep every written change.
 - *Windows.* As `serve` today (ADR-024).
@@ -485,7 +489,8 @@ binds no port unless `--web-port` asks.
   or `/ws` is refused `403`, as a wrong token there is today.
 - *The MCP token's file*: `--mcp-token-file <file>`, by default
   `~/.manytalk/tokens/<port>.mcp.token`, holds the MCP token alone — created afresh, readable by its
-  user alone, removed at a clean stop. Its place is in the user's home and outside every project,
+  user alone, removed at a clean stop and, by the administrator's decision D134 (WS-MC3b), at
+  `SIGINT` and `SIGTERM`. Its place is in the user's home and outside every project,
   because Claude Code reads files under its working directory without asking: a token in the project
   would be the agent's for the reading. On POSIX the file has mode 0600; on Windows the directory
   under the user's profile inherits the profile's owner-only ACL, which the slice verifies. The
@@ -2433,9 +2438,10 @@ the amendment this record lists.
   the 10 s limit of a test, as 12 of main's 258 do there. On the release machine the browser
   checks of the release gate's step 4 (`tools/browser_legs.py`, all 15 legs, the release binary
   over a fresh image) pass under the `Host` and `Origin` rules: the page names its server and its
-  WebSocket upgrades carry the page's origin. After the review's fixes (below), on the release machine:
-  `tests/serve.rs` 27 legs, `tests/mcp.rs` 12, `tests/cli.rs` 4 and the binary's 88 unit tests
-  pass, the corpus's 268 under both executors (release), and the browser checks' 15 legs again.
+  WebSocket upgrades carry the page's origin. After the review's fixes (below), on the release
+  machine: `tests/serve.rs` 27 legs, `tests/mcp.rs` 12, `tests/cli.rs` 4 and the binary's 88 unit
+  tests pass, the corpus's 268 under both executors (release), and the browser checks' 15 legs
+  again.
 
 **Departures and decisions of the slice, each with its reason.**
 
@@ -2516,7 +2522,8 @@ m6 and the notes recorded).
   D127 lets `manytalk mcp` do, would change `serve`'s documented Ctrl-C and is left for the
   administrator's word. `serve --project --mcp` takes no project lock (C.3's lock is
   `manytalk mcp`'s): a `manytalk mcp` and a `serve --mcp` may serve one project at once, each
-  writing its sources; a follow-up.
+  writing its sources; a follow-up. (Both halves are resolved by slice WS-MC3b, below: D134, and
+  the lock taken.)
 
 **What the record does not settle, read by the administrator's Claude Code session.** Whether
 Claude Code expands a credential variable as empty in a remote server's headers, whether its debug
@@ -2536,3 +2543,152 @@ WS-MC4's.
   names port 9000: forward the same port number.
 - A `401` carries no OAuth metadata (`resource_metadata`): a client that tries OAuth discovery after
   a `401` reads `/.well-known/…`, which answers `404`; the session reads what Claude Code does.
+
+## Implementation notes of slice WS-MC3b (2026-11-21)
+
+WS-MC3's follow-ups (its review and re-check, the integrator's brief kept outside the repository):
+the administrator's decision D134 of 2026-11-21 ("Remove files on signal (Recommended)"), the
+re-check's m8 and its three nits, and the second half of the review's n6. C.5 and D.3 are amended
+above as built; ADR-007 carries the note D134 asks for.
+
+**What was built.**
+
+- **D134, `serve`'s token files on a signal** (D.3, C.5; `crates/manytalk/src/serve.rs`,
+  `crates/mt-platform/src/signals.rs`). Before the first token file is written — the page's under
+  `--token-file`, the MCP token's under `--mcp` — the command starts a watcher thread and then
+  installs D127's handler, which stores the signal's number and sets a flag (two atomic stores).
+  The watcher looks at the flag every 10 ms; once it is set, it removes the files this process
+  wrote and still holds — each only while it is still the file written, its content and its
+  device and inode (`mcp::OwnFile`, the review's m2) — under the files' lock, which it holds to the
+  end so that no file is written after, and ends the process as the signal ends one that does not
+  catch it (`mt_platform::end_by`: `signal(sig, SIG_DFL)`, then `/bin/kill -<SIG> <pid>` run as a
+  process; should the process outlive that by 2 s, it exits 128 + the signal's number). Nothing
+  else is done — no clean stop, no message —, and the parent reads the status it read before:
+  "ended by `SIGINT`" (a shell's 130), "ended by `SIGTERM`" (143). The handler leaves a signal the
+  process started ignoring ignored (`on_termination_unless_ignored`: `SIG_IGN` first, the handler
+  only when the answer was not `SIG_IGN`). Without a token file nothing is caught.
+- **m8, the quadratic read** (`corpus/Web-Server/NetSocket`). The buffer is a `ByteBuffer`, made at
+  the first read, whose bytes `position` to `limit` are read and not consumed: a chunk is copied
+  once behind them; when it does not fit they slide to the buffer's front if they and the chunk
+  take at most half of it, else they move into a buffer twice as large (or as large as needed), so
+  every byte is copied a bounded number of times on average; a consumed run is answered by the
+  primitive copy `byteArrayFrom:to:`. A count longer than a chunk beyond what is buffered — a body,
+  a WebSocket payload — is read by `readLong:timeout:`: the buffered bytes, then chunks of at most
+  64 KiB straight from the connection, never more than the count, kept as they arrive and copied
+  once into one `ByteBuffer` of the count when the last has arrived (one chunk that holds them all
+  is answered as it is), so that its memory follows what arrived (the review's m1, below). The
+  other callers of `fill:`: `readUntilDoubleCrlf:`
+  (heads; bounded by 16 KiB, quadratic in its chunks before) and `next:timeout:`'s short counts
+  (the WebSocket frames' headers, masks and payloads up to a chunk) go through the same buffer; the
+  WebSocket message's assembly (`ByteWriter`, doubling) and `MemorySocket` were linear already.
+  **Bodies off `/mcp`**: every other route takes no body, so `refusalBeforeBody:` answers any
+  method but `GET` 405 and a `GET` that declares a body (a `Content-Length` other than 0, a
+  malformed one among them, or a `Transfer-Encoding`) 400, before a byte of it is read.
+- **The nits.** `Content-Length: abc` on `/mcp` is 400 with JSON-RPC's parse error (it was 413);
+  the 413's message is the error's own text, `Parse error: request body larger than 1048576 bytes
+  (a message is at most 1 MiB)`, where `Exception >> description` gave the class's name, `Parse
+  error: Error (…)` — the head's 400 took the same fix (`messageText`); the WS-MC3 record's line
+  of 103 characters is rewrapped.
+- **n6's second half, the project's lock** (C.3, C.5). `serve --project --mcp` takes
+  `<dir>/build/mcp.lock` as `manytalk mcp --project` does, before it builds and before any token
+  file is written; `mcp::ProjectLock::take` names the command that holds it in its notes, and its
+  refusal names both commands. In the administrator's two-session case — a second Claude Code
+  session in the project — the second session attaches to the running server over HTTP and shares
+  its image (one process, one lock); a session configured for stdio is refused at once naming the
+  server's pid, as a second `manytalk mcp` is, and so is a second `serve --project --mcp`. So one
+  MCP endpoint writes a project's sources, over either transport.
+- **Tests.** Corpus: `NetSocketTest`, four (counts across chunks, the slide, the doubling, heads
+  across chunks with an empty head and bytes left behind), fed through `append:` with no network;
+  `HttpServerTest`, a new leg (a route without a body refusing a declared one unread, eight cases)
+  and the 413/400 texts in `testAnMcpRequestIsRefusedBeforeItsBodyIsRead`. Rust: `signals.rs`' test
+  checks the stored number and the names; `tests/serve.rs` five legs — `SIGINT` and `SIGTERM` each
+  to two servers sharing one `--mcp-token-file` (the first's signal removes its page file and leaves
+  the second's live MCP token, which still opens `/mcp`; the second's removes both; each status
+  equal to that of `/bin/sleep` ended by the same signal; no token on an output; where the
+  environment ignores the signal, the server is checked to ignore it too); a `SIGINT` ignored from
+  the start (a background job of `/bin/sh`) leaving the server serving and its files in place, and
+  `SIGTERM` then removing them (the shell's `wait` reading 143); a 1 MiB body on `/mcp` answered
+  within 180 s (16 s in a debug build on the release machine), an 8 KiB one reaching the endpoint
+  intact, and `GET` and `POST` heads declaring 512 KiB answered at once; four WebSocket frames that
+  declare 16 MiB and send 16 bytes holding no memory for what has not arrived (the review's m1);
+  `serve --project --mcp` holding the lock against a second `serve --project --mcp` and a `manytalk
+  mcp --project`, both refused naming its pid before they build, the clean stop releasing it. On the
+  release machine: `tests/serve.rs` 33 legs, `tests/mcp.rs` 12, `tests/cli.rs` 4, the binary's 88
+  unit tests and `mt-platform`'s 35 pass (debug); the corpus tests of `Web-Server`, `Web-Tools` and
+  `Mcp-Server`, 273, under both executors (release); and the browser checks' 15 legs
+  (`tools/browser_legs.py`).
+
+**Windows** (the brief's question). Nothing is caught there, as D127 decided for `manytalk mcp`:
+Ctrl-C in a console ends `serve` at once through the console's default handler, with exit status
+`0xC000013A` (`docs/getting-started.md`), and leaves the token files, as `SIGKILL` does elsewhere.
+Catching it needs `SetConsoleCtrlHandler`, a foreign function of `kernel32` that D127's scope
+("nothing is added on Windows") does not hold: recorded for the administrator's word, WS-MC4's
+Windows window being where it would be verified. The next start on the port replaces a default MCP
+token file meanwhile.
+
+**Departures and decisions of the slice, each with its reason.**
+
+1. *A watcher thread, not the host loop*: a signal ends the process at once wherever the main
+   thread is — the image's build or load, the start's doit, a long slice, the clean stop's grace —,
+   as it did before D134; the host loop sees nothing of it. Its look every 10 ms is the only cost.
+2. *The status by `/bin/kill`*: D134 says "exits as it does now", and a process a signal ends
+   reports the signal, not a code; `exit(130)` would change what a parent reads (a shell prints 130
+   either way, `waitpid` does not). Sending the signal again needs `kill` or `raise`, foreign
+   functions D127 did not approve, so `end_by` runs `/bin/kill` as a process, as `mcp.rs` runs `ps`
+   for a pid, after `signal(sig, SIG_DFL)`, D127's own function.
+3. *An ignored signal stays ignored* (found while testing): a background job of a non-interactive
+   shell starts with `SIGINT` ignored, and `serve … &` in a script went on serving through a
+   `SIGINT`. Catching it there would end such a server where it did not end before. Between
+   `SIG_IGN` and the handler a signal is ignored for an instant; before the first file is written,
+   so nothing is left behind by it.
+4. *The lock's pid stays on a signal*: the watcher removes the token files alone; the system
+   releases the lock with the process, and the next start names the gone holder as it takes the
+   lock over — as after a `manytalk mcp` that was killed.
+5. *`SIGHUP` is not caught* (D134 names `SIGINT` and `SIGTERM`): a terminal closed under a server
+   ends it at once and leaves its files, as before. Recorded for the administrator.
+6. *`serve --project` without `--mcp` takes no lock*: the brief's scope is the MCP endpoint. The
+   browser alone writes the project's sources too, so a browser-only `serve --project` beside a
+   `manytalk mcp --project` is still two writers of one project; taking the lock there changes
+   `serve --project`'s behaviour (WS-AP1) and is the administrator's word. Nor does `serve` remove
+   the leftover temporaries `manytalk mcp`'s front removes under the lock, as before.
+7. *No copy primitive*: the reads stay corpus code. A byte copied by `replaceFrom:to:with:
+   startingAt:` costs about 0.55 µs in a release build and 14 µs in a debug one on the release
+   machine (512 KiB: 0.28 s and 7.9 s), linear now; a primitive copy into a `ByteBuffer` would make
+   it a matter of microseconds but is a kernel primitive of another stream's, a follow-up if wanted.
+   `ByteWriter >> contents` copies byte by byte too, where `byteArrayFrom:to:` would do.
+
+**After the review** (the independent review of the slice and the integrator's ruling,
+2026-11-21: no majors; merge after fixes, m1 fixed, not recorded).
+
+- **m1, a buffer of the declared length** (`readLong:timeout:`): the first version allocated the
+  count before any of it arrived, so that after a WebSocket upgrade a frame declaring 16 MiB held
+  16 MiB while its read waited (10 s a read, longer for a peer that trickles; the reviewer's eight
+  connections took the server from 41 to 201 MiB), and a `POST` to `/mcp` 1 MiB; both need a
+  token. The chunks are now kept as they arrive and copied once into the count's buffer when the
+  last has arrived. The reviewer proposed a buffer that starts at 64 KiB and doubles; the kept
+  chunks bound the memory alike and copy each byte once where the doubling copies it about twice,
+  half the cost of a debug build's 1 MiB. Tested by the footprint leg above (96 MiB more for its
+  four frames before the fix, 16 KiB after) and the 1 MiB leg (0.55 s in a release build, as
+  before).
+- **n1**: when `/bin/kill` cannot run, `end_by` exits at once with 130 or 143, an exit code a
+  parent's `waitpid` tells from the signal; its rustdoc, `docs/cli.md` and `SECURITY.md` say so,
+  and the rustdoc's timing is the code's (at once when the signal was not sent, two seconds after
+  one that was). **n2**: `SECURITY.md` says that Ctrl-C in a Windows console removes no file.
+  **n3**: `docs/web-tools.md`'s row of a body above 1 MiB is gone; a head above 16 KiB is listed as
+  what it gets, the connection closed unanswered (the head's `NetError` ends the connection, as
+  before the slice). **n4**: the ignored-signal leg stops its server in a guard when an assertion
+  fails, the lock leg bounds its refused commands, the long-body leg removes its image. **n5**: the
+  rustdoc lines of 117 and 154 characters are rewrapped.
+
+**Findings.**
+
+- Indicative times on the release machine under other slices' load (not measurements): before, a
+  128 KB body on `/mcp` took 16 s and a `GET` head declaring a body waited the 10 s of the body's
+  read and closed unanswered; after, 128 KB in 0.08 s, 512 KiB in 0.28 s, 1 MiB in 0.56 s (release
+  build), the `GET` answered 400 in 0.01 s. A signal ends the server within about 40 ms.
+- A head above 16 KiB is answered with nothing: the head's read signals a `NetError`, which ends
+  the connection unanswered — older than the slice; a `431` would need the head's error told apart
+  from a network failure.
+- A request refused before its body is read leaves the body unread, and the close that follows may
+  reset a connection whose client is still sending, so that client may see the reset before the
+  answer; on the loopback every test read its answer. This holds on `/mcp` since WS-MC3's m7.

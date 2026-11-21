@@ -84,6 +84,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `/mcp` carrying another `Origin` than the server's is `403`, both before any token is read: a
   page that DNS rebinding points at the loopback fails first. Browsers on the printed URL send
   both as required; a script that sends `Host: 127.0.0.1` without the port is refused.
+- **`manytalk serve` removes its token files on `SIGINT` and `SIGTERM`** (the administrator's
+  decision D134; ADR-035 D.3; slice WS-MC3b): Ctrl-C and `kill` still end the server at once and
+  with the same status, but first remove the files it wrote and still holds — the page's
+  `--token-file` and, under `--mcp`, the MCP token's —, so that `manytalk mcp header --port` no
+  longer prints a dead token after them. The handler is D127's (`signal`, one atomic store each
+  for the signal and the flag); a watcher thread removes the files and ends the process as the
+  signal would have (`mt-platform`'s `end_by`: the default disposition put back, the signal sent
+  again by `/bin/kill`); a signal the process started ignoring, as a script's background job has
+  `SIGINT`, stays ignored. `SIGKILL`, a crash, `SIGHUP` and a Windows console's Ctrl-C still leave
+  the files (ADR-007's note).
+- `manytalk serve --project --mcp` takes the project's lock, `build/mcp.lock`, as `manytalk mcp
+  --project` does (ADR-035 C.3, C.5; slice WS-MC3b): one MCP endpoint writes a project's sources,
+  a second Claude Code session attaches to the server, and a `manytalk mcp --project` or a second
+  `serve --project --mcp` for the project is refused naming the holder.
+- Every route of `manytalk serve` but `/mcp` refuses a request that declares a body before reading
+  it — a `GET` 400, any other method 405 — and on `/mcp` a malformed `Content-Length` is 400 (it
+  was 413), the 413's message the error's own text, `Parse error: request body larger than
+  1048576 bytes …`, where it read `Parse error: Error …` (slice WS-MC3b, the re-check of WS-MC3).
 
 ### Fixed
 
@@ -143,6 +161,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   make (a `RegionControl basicNew:` naming the caller's own region had its `FOOTPRINTS`, a
   `CompiledMethod`, receive the new registration in its arity slot). Each path has a test that
   failed before the fix (`crates/manytalk/tests/forged_receivers.rs`).
+- A request body or a WebSocket payload is read in time proportional to its length (the re-check
+  of slice WS-MC3, m8; slice WS-MC3b). `NetSocket >> fill:` copied the whole buffer again for every
+  4 KiB chunk, so that a body cost the square of its length — 128 KB took 12 to 16 s, 1 MiB about
+  12 minutes of its connection's task, on any route and without any token, since a body was read
+  before the route answered. The buffer is now a `ByteBuffer` whose unconsumed bytes slide to its
+  front or move into one twice as large, and a count longer than a chunk beyond them is read in
+  chunks kept as they arrive and copied once when the last has, so that a read holds memory in
+  proportion to what arrived, never to what a peer declared: on the release machine 128 KB is read
+  in 0.08 s, 512 KiB in 0.28 s and 1 MiB in 0.55 s (release build, indicative). In every release
+  since 0.1.0.
 
 ## [0.5.0] - 2026-11-21
 

@@ -85,7 +85,9 @@ nohup target/release/manytalk serve --port 8790 > build/serve.log 2>&1 < /dev/nu
 ```
 
 Ctrl-C (or any signal) still ends the process at once: the operating system closes the listener
-and the connections, and the image file is untouched either way.
+and the connections, and the image file is untouched either way. Since the administrator's
+decision D134 (slice WS-MC3b) `SIGINT` and `SIGTERM` first remove the token files a server with
+`--token-file` or `--mcp` wrote ([the command line](cli.md#serve)).
 
 ## The main menu
 
@@ -1873,6 +1875,8 @@ sockets against the built binary, two tabs at once.
 | `GET /ws?token=…` without the upgrade headers | `400` |
 | any request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>` | `403`, once the head is read, before the token and any body (since WS-MC3) |
 | `POST /mcp` with the MCP token and a body above 1 MiB | `413` with JSON-RPC's parse error (-32700); the body is not read |
+| `POST /mcp` with the MCP token and a malformed `Content-Length` | `400` with JSON-RPC's parse error (since WS-MC3b) |
+| a `GET` to any route but `/mcp` that declares a body (`Content-Length` other than 0, `Transfer-Encoding`) | `400`, before a byte of the body is read (since WS-MC3b) |
 | `GET /ws` with an `Origin` other than the server's | `403`, before the token (since WS-MC3) |
 | `POST /mcp` under `serve --mcp`, with `Authorization: Bearer <the MCP token>` | the MCP endpoint's reply: `200` with a JSON object or an event stream, `202` for a notification, `400`, `404` (since WS-MC3; below) |
 | `DELETE /mcp` with the MCP token and a legacy `Mcp-Session-Id` | `200`, the session ended; `404` for one the endpoint does not hold |
@@ -1881,8 +1885,9 @@ sockets against the built binary, two tabs at once.
 | `GET /mcp` with the MCP token | `405` with `Allow: POST, DELETE` |
 | `GET /favicon.ico` | `204`, no icon yet (keeps the browser console quiet) |
 | any other path | `404` |
-| any other method | `405` with `Allow: GET` (`/mcp` without `--mcp` among them) |
-| a malformed head, a body above 1 MiB, a head above 16 KiB | `400` |
+| any other method | `405` with `Allow: GET` (`/mcp` without `--mcp` among them), before any body is read (since WS-MC3b) |
+| a malformed head | `400` |
+| a head above 16 KiB | the connection closed unanswered |
 
 Every ordinary response carries the tool-page security headers and closes the connection:
 
