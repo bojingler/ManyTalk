@@ -672,9 +672,9 @@ fn the_longest_chain_of_waits() {
         crate::compact::cut_chain(1000, all, |_| 100, 64),
         (65, 15, 1500)
     );
-    // A region whose write range passes a region (a large object) is never shadowed.
+    // A region whose write range passes two regions (a large object) is never shadowed.
     assert_eq!(
-        crate::compact::cut_chain(1000, all, |_| 4096, 64),
+        crate::compact::cut_chain(1000, all, |_| 4097, 64),
         (1000, 0, 0)
     );
 }

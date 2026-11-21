@@ -2490,8 +2490,9 @@ pub(crate) fn longest_chain(ne: &[u32], waits: impl Fn(usize) -> (usize, usize))
 
 /// Slice WS-RC5's prototype (a bounded look, the administrator's decision D131; never shipped):
 /// [`longest_chain`] where a region whose chain would pass `cap` slides into a shadow instead — a
-/// buffer of its own, its write range W at most a region, ADR-034 A.4's waits then gating only the
-/// shadow's copy back into W —, so that the regions waiting for its read wait for a chain of one.
+/// buffer of its own, its write range W at most two regions (no large object), ADR-034 A.4's waits
+/// then gating only the shadow's copy back into W —, so that the regions waiting for its read wait
+/// for a chain of one.
 /// Answers the longest chain (a copy back's depth included), the regions shadowed and their words.
 /// `w_len(j)` the words of the `j`-th region's W.
 #[cfg(any(test, feature = "gc-log"))]
@@ -2525,7 +2526,7 @@ pub(crate) fn cut_chain(
         let c = before + 1;
         longest = longest.max(c);
         let len = w_len(j);
-        if c > cap && len <= REGION_WORDS {
+        if c > cap && len <= 2 * REGION_WORDS {
             chain[j] = 1;
             shadows += 1;
             words += len;
