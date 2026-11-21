@@ -437,17 +437,21 @@ it for an authenticated server.
 - *Start.* `manytalk serve --mcp [--project <dir>] [--mcp-token-file <file>] [--mcp-tools read]`:
   the listener routes `POST /mcp` beside the page and `/ws`, and the endpoint starts with the
   server, with no workspace open.
-- *An exchange.* Each `POST` is a connection task, as every request is today (one request per
-  connection, `Connection: close`). It checks the request (D.3) and, for a modern request, the
-  protocol headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` against the body: `400` and
-  `HeaderMismatch`; a legacy client sends `MCP-Protocol-Version` alone after its `initialize`),
-  hands the message to the endpoint through the listener — as `attach:` hands a socket to a durable
-  session —, and waits for the reply on a queue of its own while it polls its socket. It answers
-  `application/json`, or `text/event-stream` (its progress notifications, then the response;
-  `X-Accel-Buffering: no`) when the request carried a `progressToken`. A notification is answered
-  `202`. `GET` on `/mcp` is answered `405`, and `DELETE` ends a legacy session;
-  `subscriptions/listen` is not offered in the first slices (the tool set is fixed for a release;
-  E.7).
+- *An exchange* (amended as built by WS-MC3). Each `POST` is a connection task, as every request is
+  today (one request per connection, `Connection: close`). It checks the request (D.3) and, for a
+  modern request, the protocol headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` against
+  the body: `400` and `HeaderMismatch`; a legacy client sends `MCP-Protocol-Version` alone after its
+  `initialize`), puts the message on the endpoint's inbox — a queue of many producers, the
+  connection tasks and the listener, and one consumer, the endpoint's carrier; the first draft's
+  hand-over through the listener's turns would have held every `POST` up to a listener's accept
+  slice, 250 ms —, and waits for the reply on a queue of its own while it polls its socket. It
+  answers `application/json`, or `text/event-stream` (its progress notifications, then the
+  response; `X-Accel-Buffering: no`) once a notification of a request that carried a
+  `progressToken` comes before the response: a call that answers before its first progress is a
+  JSON object, whose status (`404` for an unknown method, `400` for `HeaderMismatch` or an
+  unsupported revision) a stream's head could not carry. A notification is answered `202`. `GET`
+  on `/mcp` is answered `405`, and `DELETE` ends a legacy session; `subscriptions/listen` is not
+  offered in the first slices (the tool set is fixed for a release; E.7).
 - *Cancellation.* Under the modern revision a response stream the client closed cancels that
   request (its socket read ends); under the legacy one only `notifications/cancelled` does, as its
   revision says a disconnect is not a cancellation.
@@ -477,8 +481,8 @@ binds no port unless `--web-port` asks.
   `Authorization: Bearer <token>` on `/mcp` — never in a query or a URL — and compared in constant
   time. Each opens its own routes alone: the page's token on `/mcp` is a wrong token, answered `401`
   with `WWW-Authenticate: Bearer`, MCP's status, before anything else about the request is read (the
-  `Host` check apart); the MCP token on the page or `/ws` is refused `403`, as a wrong token there
-  is today.
+  `Host` and `Origin` checks apart, which come first, as built by WS-MC3); the MCP token on the page
+  or `/ws` is refused `403`, as a wrong token there is today.
 - *The MCP token's file*: `--mcp-token-file <file>`, by default
   `~/.manytalk/tokens/<port>.mcp.token`, holds the MCP token alone — created afresh, readable by its
   user alone, removed at a clean stop. Its place is in the user's home and outside every project,
@@ -489,7 +493,9 @@ binds no port unless `--web-port` asks.
   same rules), for a script or for `mcp --web-port`; nothing in the agent's configuration names that
   file.
 - *Delivery*: Claude Code's `headersHelper` runs
-  `manytalk mcp header --token-file <the MCP token's file>`, which prints
+  `manytalk mcp header --token-file <the MCP token's file>` — or, as built by WS-MC3,
+  `manytalk mcp header --port <n>` for the default file of the server on port *n*, which keeps the
+  user's home path out of a project's committed `.mcp.json` —, which prints
   `{"Authorization": "Bearer …"}`: the token is in no configuration file, and is read again on every
   connection and after a `401`. Whether Claude Code's debug logs record a helper's headers is
   unconfirmed (WS-MC3 reads them, and the guide warns if they do), and so is which shell runs a
@@ -2271,3 +2277,140 @@ progress, cancellation and bound (E.2, E.4, E.6), and the journal's seam for a t
 - The kernel's tests add no authority beyond D.1's (n8): what they change in the kernel shows as
   changes not written and `#installed` entries. A cancel that arrives inside the journal's call
   loses the run's entry, as it loses an evaluation's (n9).
+
+## Implementation notes of slice WS-MC3 (2026-11-21)
+
+ADR-035 I's row for WS-MC3: Streamable HTTP for the endpoint, the MCP token of its own, `Host`
+and `Origin` on every route, the read-only profile's boundary (C.5, D.3, D.5, D.8, E.4, E.6; the
+administrator's decisions D119 and D122). C.5 and D.3 are amended above as built; ADR-008 carries
+the amendment this record lists.
+
+**What was built.**
+
+- **The command** (`crates/manytalk/src/serve.rs`, `cli.rs`, `docs/cli.md`): `manytalk serve
+  [--token-file <file>] [--mcp [--mcp-token-file <file>] [--mcp-tools all|read]]` beside the
+  existing options, `manytalk mcp --mcp-tools all|read`, and `manytalk mcp header (--token-file
+  <file> | --port <n>)`. `--mcp-token-file` and `--mcp-tools` without `--mcp` are usage errors.
+- **The tokens** (D.3, J.9). `manytalk serve` makes both, 16 bytes of operating-system entropy each
+  (`mt_net::entropy::session_token`), before it loads the image, and hands them to the setup doit
+  as literals (a compile error names a line and a column, never the source; `Tokens`' `Debug`
+  shows neither): the tokens' making is apart from the image's body, as WS-MC1b kept the channel,
+  so that WS-RJ2's supervisor can hold them across children. The page's token is printed on the
+  serving line as before and, with `--token-file`, written with the URL to that file; the MCP
+  token is written alone to `--mcp-token-file`, by default `~/.manytalk/tokens/<port>.mcp.token`
+  (`std::env::home_dir`), never printed. Both files are created afresh, mode 0600, a directory the
+  command makes for them 0700 (`DirBuilderExt`), written before the serving line so that a script
+  that read the line finds them, removed at a clean stop and at a start that fails, and replaced
+  only when empty or written by manytalk (WS-MC1b's n4 rule, a third kind `Written::McpToken`).
+  Standard error names the MCP token's file once. The listener is still bound by the image, in the
+  setup doit; the adopted listener is WS-RJ2's (J.6).
+- **The route** (`Web-Server`). `HttpRequestHandler` knows the bound port and checks, on every
+  request, that `Host` names `127.0.0.1:<port>` or `localhost:<port>` (the name in any case), else
+  `403`; on `/ws`, an `Origin` other than the server's own, `403` before the token; on `/mcp` (with
+  an `HttpMcpRoute`, a value carried through `HttpListenerSpec` into the listener actor and every
+  connection task: the MCP token's text, the endpoint inbox's reference, the exchange class)
+  `Origin`, then the MCP token as `Authorization: Bearer` in constant time (`401` with
+  `WWW-Authenticate: Bearer`), then the method (`GET` `405` with `Allow: POST, DELETE`). Each token
+  opens its own routes alone, since each route compares its own. The listener's `stop` puts the end
+  of serving on the inbox, never waiting (`HttpServer >> endMcp`).
+- **The exchange** (`McpHttpExchange`, in the connection task): the body read (1 MiB at most, the
+  handler's bound), its refusals before anything is handed on — not JSON `400` `-32700`, a batch or
+  a response `400` `-32600`; a modern request (its `_meta` names a revision, or its
+  `MCP-Protocol-Version` header a modern one) whose `MCP-Protocol-Version`, `Mcp-Method` or, for
+  `tools/call`, `resources/read` and `prompts/get`, `Mcp-Name` (its `=?base64?…?=` form decoded) is
+  missing, not visible ASCII or not the body's, `400` with `HeaderMismatch` (`-32020`); a legacy
+  request after `initialize` without `Mcp-Session-Id` `400`, an `MCP-Protocol-Version` not served
+  `400` —, then an `McpHttpItem` (a value: kind, an exchange id of 16 hex digits of entropy, the
+  text, the session, the reference of a reply queue of the task's own, the era) on the inbox, and a
+  wait on the reply queue, polling the socket every 20 ms (`NetSocket >> hasClosedWithin:`). The
+  response is a JSON object whose status follows 2026-07-28 (`-32601` `404`; `HeaderMismatch` and
+  `UnsupportedProtocolVersionError` `400`; else, and in the legacy era always, `200`), or, once a
+  notification comes before it and `Accept` takes `text/event-stream`, an event stream
+  (`HttpResponse class >> eventStreamHeadFor:`: `X-Accel-Buffering: no`, no length, the connection
+  closed at its end) of `event: message` and one `data:` line each. A notification is `202`,
+  `DELETE` `200`, a session the endpoint does not hold `404`.
+- **The carrier** (`McpHttp`, in the endpoint's process). The setup doit `McpHttp serveOn:
+  assetsDir:sourcesDir:applicationPackages:pageToken:mcpToken:profile:host:` makes the sources
+  writer, the listener with the route and the inbox (`SharedQueue new: 64 producers: #many
+  consumers: #one`), marks the image served, and answers `{ carrier. reference. url }`; `serve.rs`
+  re-arms that process with the carrier's `serve`, as `manytalk mcp` does, so that the endpoint and
+  its workspaces are its own, and the host loop, at the listener's end, gives the endpoint's
+  process the grace to close every workspace (a failure there exits 1). The carrier hands each
+  message to the endpoint under its scope — an `initialize` under a key it mints
+  (`mintLegacySession`), whose id goes on the reply queue before the response; a later legacy
+  message under its session, `#unknownSession` for one the endpoint does not hold
+  (`hasLegacySession:`); a modern one under its exchange —, holds what the endpoint sends during
+  that `receive:` so that the order holds, and puts every message for an exchange on its reply
+  queue, never waiting: a full queue, or one whose task is gone, drops what comes. A modern
+  client's closed stream comes as `#cancel` (`cancelExchange:`); a legacy client's leaving as
+  `#gone`, which cancels nothing. A failure of the endpoint inside one `receive:` ends that
+  exchange alone (`#ended`); a failure of the carrier stops the listener, so that no request waits
+  on an endpoint that is gone.
+- **The endpoint** (`McpEndpoint`): a carrier that answers `send:exchange:final:` is told which
+  message ends an exchange; one that answers `abandon:` which exchange's call its client gave up (a
+  legacy `notifications/cancelled`, the end of its session), so that the task waiting for it ends
+  without a reply; `hasLegacySession:`; `httpTimeoutMaximum` (240 s), which the carrier sets
+  (E.4: `evaluate`'s limit and `run_tests`' cap). `McpStdio` takes a profile
+  (`sourcesDir:applicationPackages:webPort:profile:host:`); `WebTools` takes the page's token
+  (`spawnListenerOn:assetsDir:sourcesDir:applicationPackages:token:`).
+- **Tests.** Corpus: `HttpServerTest` three new legs (the Host rule on every route and both names,
+  the `/ws` Origin rule, each token on its own routes with `401` and `WWW-Authenticate`, `GET /mcp`
+  `405`, no `/mcp` without a route) and its requests naming the test's port; `McpHttpTest`, five
+  (the exchange's refusals over a `MemorySocket`, eight `HeaderMismatch` cases, the Base64 sentinel,
+  the carrier's scoping of legacy sessions and modern exchanges over a real endpoint, a legacy
+  cancel ending its exchange with `#ended`). Rust: `tests/serve.rs`, six legs over real sockets —
+  both eras with the header checks, the legacy session, `404`, `DELETE`, the token refusals both
+  ways, `Host` and `Origin` and `manytalk mcp header`; an event stream of progress and then the
+  response, and a closed stream cancelling its request so that the workspace's next evaluation
+  answers at once; a legacy cancel leaving another session's request of the same id untouched; the
+  read-only profile's boundary; a workspace surviving its session's end and a new session, its
+  inspected object with it; the default token file under a scratch home, `--token-file`, the
+  modes, a foreign file refused —; the existing legs' requests name the port; `cli.rs`'s parser
+  tests, `serve.rs`' doit and token tests.
+
+**Departures and decisions of the slice, each with its reason.**
+
+1. *The inbox has many producers* (C.5 amended): the connection tasks put their exchanges on it
+   themselves, not through the listener's turns, each of which waits up to 250 ms in its accept;
+   the listener stays a producer for the end of serving. `AtomicSharedQueue` (ADR-019 H.3) runs the
+   producers' side in transactions; the reply queues keep one producer and one consumer.
+2. *A JSON object until a notification comes* (C.5 amended): the server chooses per request
+   (2026-07-28), and a response's status (`404`, `400`) needs the response before the head.
+3. *The order of the checks on `/mcp`*: `Host`, `Origin`, the token, the method, the headers. D.3
+   says the token is read "before anything else (the `Host` check apart)" and that `Host` and
+   `Origin` "make a rebinding page fail before the token is read"; both refusals are `403` and
+   neither tells anything of the token. D.3 amended.
+4. *`Host` names the port*: `127.0.0.1` alone is refused, as D.3 writes it; browsers and the
+   repository's tools send the port, and the tests now do.
+5. *`manytalk mcp header --port <n>`* beside `--token-file` (D.3 amended): a project's committed
+   `.mcp.json` then names no home path.
+6. *`--mcp-tools` on `manytalk mcp` too*: D.5 offers the profile on both transports.
+7. *The legacy era's edges*: a request after `initialize` without `Mcp-Session-Id` is `400`, one
+   naming a session the endpoint does not hold `404`, `DELETE` `200` or `404` (2025-11-25's
+   rules); the `Mcp-Session-Id` header is named on the `initialize`'s response alone. A legacy
+   disconnect cancels nothing (C.5); its `notifications/cancelled` ends the waiting `POST` without a
+   reply, as its revision lets a cancelled request go unanswered.
+8. *Bodies need `Content-Length`*: a chunked body is not read (the handler's reading), and is
+   answered as no JSON (`400`).
+9. *`Mcp-Param-*` headers*: no tool declares `x-mcp-header`, so none is recognised or required.
+10. *An exchange waits 15 minutes at most* for its reply (`longestWaitMillis`), far beyond every
+    call's bound (E.4), so that a task never outlives an endpoint that stopped serving.
+11. *`serve --token-file` keeps the serving line*: D.3 says the page's token is printed once on it
+    "as it is"; the file is for a script.
+
+**What the record does not settle, read by the administrator's Claude Code session.** Whether
+Claude Code expands a credential variable as empty in a remote server's headers, whether its debug
+logs record a helper's headers, and whether it sends a `progressToken` and progress keeps a call
+from idling over HTTP (D.3, E.4): unconfirmed until the administrator runs the session the slice
+prepared (its steps, kept outside the repository, put a logging proxy that shows each header's
+length, never a token, between Claude Code and the server); no agent ran Claude Code (H.5). Until
+then the bounds of E.4 stay, and SECURITY.md treats a debug log of an attached session as holding
+the MCP token. Which shell runs a helper on Windows and the token directory's ACL there are
+WS-MC4's.
+
+**Findings.**
+
+- `Host: 127.0.0.1` without the port, which `tests/serve.rs` sent, is refused now: a script that
+  talks to `serve` by hand must send what a browser sends.
+- A `401` carries no OAuth metadata (`resource_metadata`): a client that tries OAuth discovery after
+  a `401` reads `/.well-known/…`, which answers `404`; the session reads what Claude Code does.
