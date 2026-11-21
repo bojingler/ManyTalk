@@ -161,8 +161,8 @@ Conventions:
 | `behaviorSubclasses` | `Behavior >> subclasses` | Array of the direct subclasses: a fresh copy of **one published version** of the `SUBCLASSES` Array (ADR-021 L.12, slice WS-A11.1) — every publisher installs a fresh, longer Array under the world stop and never writes one in place, so the copy's length and entries come from the one Array whose reference the primitive took, whatever `classBind` or `valueClassDeclare` publishes meanwhile. | never | managed read |
 | `behaviorMethodDictionary` | `Behavior >> methodDictionary` | A fresh IdentityDictionary selector -> CompiledMethod of the receiver's own methods: a snapshot of **one published version** (ADR-021 L.12, slice WS-A11.1) — the published selectors and methods are copied pairwise into one runtime Array before the first `at:put:` send, in one stretch without a safepoint and re-read until the dictionary, its arrays and its size are the ones the copy was sized for, and the sends read the copy only, so an installation or removal between two of them leaves every selector with its method and the size the count. | never | managed read |
 | `behaviorMethodAt` | `Behavior >> primMethodAt: aSymbol` | The receiver's own method for `aSymbol`, or nil. | `aSymbol` not a Symbol | managed read |
-| `behaviorInstallMethod` | `Behavior >> primAddSelector: aSymbol withMethod: aCompiledMethod` (the public `addSelector:withMethod:` is System's extension, which announces the change to `SystemChangeNotifier`, ADR-017 J) | Installs the method, bumping the code-modification epoch (§28.3). Signals `ProtectedSemanticsError` when the receiver is a value class and `aSymbol` is `=`, `==`, `hash` or `identityHash`; forbidden in a transaction. | not a Symbol / CompiledMethod, arity mismatch | reflective modification |
-| `behaviorRemoveSelector` | `Behavior >> primRemoveSelector: aSymbol` (the public `removeSelector:` is System's extension, which announces the change) | Removes the receiver's own method; epoch bump; forbidden in a transaction. | no such method | reflective modification |
+| `behaviorInstallMethod` | `Behavior >> primAddSelector: aSymbol withMethod: aCompiledMethod` (the public `addSelector:withMethod:` is System's extension, which announces the change to `SystemChangeNotifier`, ADR-017 J) | Installs the method, bumping the code-modification epoch (§28.3). Signals `ProtectedSemanticsError` when the receiver is a value class and `aSymbol` is `=`, `==`, `hash` or `identityHash`; forbidden in a transaction. | not a Symbol / CompiledMethod, arity mismatch, a receiver the class table does not record (a behavior forged by `basicNew`, slice WS-K33) | reflective modification |
+| `behaviorRemoveSelector` | `Behavior >> primRemoveSelector: aSymbol` (the public `removeSelector:` is System's extension, which announces the change) | Removes the receiver's own method; epoch bump; forbidden in a transaction. | no such method, a receiver the class table does not record (slice WS-K33) | reflective modification |
 | `behaviorIsAbstract` | `Behavior >> isAbstract` | true for Object, the branch roots, `#kind : #abstract` classes and every class `basicNew` refuses. | never | immutable read |
 | `behaviorCategory` | `ClassDescription >> category` | The `#category` String of the class header. | never | immutable read |
 | `behaviorComment` | `ClassDescription >> comment` | The class comment String ('' when none). | never | immutable read |
@@ -295,6 +295,11 @@ above every other number; `==` compares representations (`1 == 1.0` false).
 | `exportProjectionFor` | `ExportProjection class >> for: aClass` | The `ExportProjection` exactly that class established (ADR-016 §3): the one the image builder lowered from its header's `#exportProjection` after validating it completely, or the built-in one of a kernel collection or stream (`kernel` names the extraction); `nil` when it established none — the slot is never inherited (`describing:` walks the superclasses) — or its class object predates runtime layout version 3. | not a class (body answers nil) | immutable read |
 
 ## Ownership (§4.12–4.13)
+
+Every primitive whose receiver is a `RegionControl` fails for a control the runtime did not make
+— one made by `basicNew:`, owned by the process, rather than runtime-protected as `regionCreate`
+and the shared region's constructor allocate it —, before any check of the caller or any effect
+(slice WS-K33).
 
 | Name | Receiver / arguments | Semantics | Failure | Effect |
 |---|---|---|---|---|

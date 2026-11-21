@@ -228,9 +228,13 @@ fn control_region(
     heap: &Heap,
     control: Oop,
 ) -> Result<Option<RegionId>, VmError> {
+    // Slice WS-K33: a control the runtime made — `region_create` and the shared region's
+    // constructor allocate it runtime-protected —, never one forged by `basicNew:`, whose
+    // `FOOTPRINTS` slot `append_registration` would otherwise write into, whatever it names.
     if !control.is_reference()
         || interp.global_class(heap, global_names::REGION_CONTROL) != heap.class_index_of(control)
         || heap.len(control) < rc::PLACEHOLDER_SLOT_COUNT
+        || heap.tag(control) != Tag::RUNTIME
     {
         return Ok(None);
     }

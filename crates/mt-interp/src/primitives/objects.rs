@@ -896,10 +896,11 @@ pub fn behavior_install_method(
         call.arg(process, 0),
         call.arg(process, 1),
     );
+    // Slice WS-K33: the receiver a recorded class or metaclass, never one forged by `basicNew`,
+    // whose dictionary's arrays the stores below would otherwise write, whatever they name.
     if !interp.is_instance_of_well_known(heap, selector, well_known_classes::SYMBOL)
         || !interp.is_instance_of_well_known(heap, new_method, well_known_classes::COMPILED_METHOD)
-        || !class.is_reference()
-        || heap.len(class) < class_object::SLOT_COUNT
+        || !interp.is_recorded_behavior(heap, class)
     {
         return Ok(PrimResult::Fail);
     }
@@ -1084,7 +1085,8 @@ pub fn behavior_remove_selector(
     call: &PrimCall,
 ) -> Out {
     let class = call.receiver(process);
-    if !class.is_reference() || heap.len(class) < class_object::SLOT_COUNT {
+    // Slice WS-K33: as `behavior_install_method`, a recorded class or metaclass only.
+    if !interp.is_recorded_behavior(heap, class) {
         return Ok(PrimResult::Fail);
     }
     let mut stop = interp.stop_world(heap, process);
