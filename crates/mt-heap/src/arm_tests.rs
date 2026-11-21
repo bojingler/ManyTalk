@@ -257,11 +257,11 @@ fn a_later_tables_refused_commit_gives_back_what_the_earlier_ones_committed() {
     }
 }
 
-/// The review's n4 (slice WS-RC6): the shadow pool, the side tables' fourth reservation, is committed
-/// ahead of the mark after the other three; where the system refuses its commit — here no word of
-/// it (`side_table_commit_limits_here`) — the compaction is impossible as for any of the tables:
-/// the collection copies (C.4), the tables kept, and what the three committed is given back,
-/// counted with the pauses' pages.
+/// The review's n4 (slice WS-RC6): the shadow pool, the side tables' fourth reservation, is
+/// committed ahead of the mark after the other three; where the system refuses its commit — here no
+/// word of it (`side_table_commit_limits_here`) — the compaction is impossible as for any of the
+/// tables: the collection copies (C.4), the tables kept, and what the three committed is given
+/// back, counted with the pauses' pages.
 #[test]
 fn the_pools_refused_commit_gives_back_what_the_tables_committed() {
     let (mut heap, class) = heap_of(HeapConfig {

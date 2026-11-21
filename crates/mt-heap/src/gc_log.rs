@@ -369,8 +369,8 @@ pub fn line(n: usize, r: &GcRecord) -> String {
     }
     if let Some(c) = &r.compact {
         line.push_str(&format!(
-            " threads={} moved_words={} dense_prefix_words={} chain={} chain_uncut={} chain_run={} shadows={} \
-             shadow_words={} shadows_buffered={} shadows_in_place={} shadow_buffers={} \
+            " threads={} moved_words={} dense_prefix_words={} chain={} chain_uncut={} chain_run={} \
+             shadows={} shadow_words={} shadows_buffered={} shadows_in_place={} shadow_buffers={} \
              rescans={} mark_ns={} summary_ns={} slide_ns={} clear_ns={} install_ns={}",
             c.threads,
             c.moved_words,

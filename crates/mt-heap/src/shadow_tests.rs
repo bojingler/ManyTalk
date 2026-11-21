@@ -463,9 +463,9 @@ impl Drop for Switches {
 /// count, the shadows taken in the job's order and in both eager ones (each thread takes every
 /// shadow it can first, so that one thread slides shadows into buffers too; behind its other work,
 /// so that one thread's buffers come back and are taken again), and in the eager and adversarial
-/// order with one buffer; objects past a piece among the shadowed words. The plan's chain is within the cap and two where A.4's runs through
-/// the slide; every shadow was copied back or slid in place (the install asserts each copied back
-/// once and every buffer returned).
+/// order with one buffer; objects past a piece among the shadowed words. The plan's chain is within
+/// the cap and two where A.4's runs through the slide; every shadow was copied back or slid in
+/// place (the install asserts each copied back once and every buffer returned).
 #[test]
 fn a_near_whole_slide_cut_into_shadows_equals_the_layout_oracle_at_every_thread_count() {
     let expected = oracle(40, true);

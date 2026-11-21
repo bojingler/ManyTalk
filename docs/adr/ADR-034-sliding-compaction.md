@@ -3599,8 +3599,11 @@ machine, which was not quiet: chains and counts are exact, and no time is report
   is known) and `set_shadow`, and loses `waits`. The plan answers `PlanReadings`: the chain with
   the cut, the chain without it (the test and `gc-log` builds), the shadows and their words.
 - *The side tables*: the record is 32 bytes (`Region::shadow` in its old padding, the wait range
-  gone) and the pool a fourth table, made, taken up, touched ahead, committed, decommitted and
-  given back with the others (`SideTables`), so C.1's 16 384 ÷ 16 744 is unchanged.
+  gone), the tables 352 bytes per region; the shadow pool a fourth table of
+  `HeapConfig::shadow_pool_words`, made, taken up, committed, decommitted and given back whole
+  with the others (`SideTables`), and counted with them wherever they are counted
+  (`gc::side_table_words`: B.2's test, the rule's reading, C.6's planned charge, the load's
+  refusal below the image and its tables).
 - *The slide*: `Job::take_shadow` (the lowest shadow still planned, with a free buffer, for a
   thread with no other work, in `run_phase` before its idle wait and in the idle wait's poll),
   `Job::shadow` (the slide into the buffer, its unblocking, the join), `Job::waits_done` (a count
@@ -3608,9 +3611,12 @@ machine, which was not quiet: chains and counts are exact, and no time is report
   a slid one is copied back) and `Job::copy_back`. The install asserts in every build that every
   region slid once and every shadow taken was copied back; the test builds, before the clear,
   that every shadow ended copied back or in place and every buffer is back.
-- *The measuring build `gc-log`*: `chain=` is now the plan's chain with the cut, beside
-  `chain_uncut=`, `shadows=`, `shadow_words=`, `shadows_buffered=`, `shadows_in_place=` and
-  `shadow_buffers=`.
+- *The run's chain* (`compact::Run`, the test and `gc-log` builds): a depth for each region of the
+  list and each buffer, so that the run's chain of waits, a buffer's reuse among them, is read.
+- *The measuring build `gc-log`*: `chain=` is the plan's chain with the cut, beside
+  `chain_uncut=`, `chain_run=`, `shadows=`, `shadow_words=`, `shadows_buffered=`,
+  `shadows_in_place=` and `shadow_buffers=` (the buffers lent); `gc_costs`' `compact` row's raw
+  line reads them.
 - *WS-RC5's prototype*: its dense-prefix what-ifs are kept in the `gc-log` record (`dw4r_*`,
   `dw01_*`, `dw1_*`; `compact::what_if` over the new sweep), since the dense prefix with dead
   words stays B.6's choice by readings; its shadow what-ifs (`sh64_*`, `sh256_*`, `dw01sh64_*`),
@@ -3621,19 +3627,17 @@ machine, which was not quiet: chains and counts are exact, and no time is report
 with 3 to 529 shadows and 0.01 to 1.07 M words copied twice, where 64 cost about four times the
 shadows and 2.5 times the words for chains that already leave the worst slide read (35 456
 regions) about 137 chains' worth of parallel work; a chain of 258 regions at one thread's rate is
-about 1.4 to 2.3 ms (derived from WS-P10.2's 0.33 to 0.56 ms per live MiB). *The pool*: one word
-per region, the 8 bytes the record gave up, so it costs no memory beyond A.3's 360 bytes and counts
-against the ceiling exactly as the tables do; a compaction's buffers are the share of its carved
-regions, one per 4 096 (64 MiB), 8 to 17 in the readings below, and one below 4 096 regions (the
-floor, below). Since a buffer comes back at its
-copy back, a slide needs about one buffer per thread at work, and the slide's bandwidth bounds
-its parallel rate near 15 threads (E.3): a judgement the timed rows are to read.
+about 1.4 to 2.3 ms (derived from WS-P10.2's 0.33 to 0.56 ms per live MiB). *The pool*: a buffer
+for each copy thread the heap starts with, at most a 128th of its memory — the integrator's ruling
+on the review's M1, below: with T buffers about T segments slide at once, so the run's chain is
+about n ÷ T + k. 480 KiB at the release machine's 15 threads, 1.97 MiB at 63, 3.97 MiB at 127;
+C′ reserves it (C.1's amendment).
 
 **The invariants, and how each is tested** (`shadow_tests.rs`, `compact_tests.rs`,
 `compact_model.rs`):
 
 - *No write into an unread range*: the model check's (W) over the shadows' slides, joins and
-  copies back; the near-whole slide against the layout oracle; two seeded defects (below).
+  copies back; the near-whole slides against the layout oracle; two seeded defects (below).
 - *One thread's order and A.8's layout word for word*: a heap of 40 regions that slides nearly
   whole (a garbage object of 100 words at its base, A.4's chain through all of it), cut at a cap
   of 4 with pools of one and three buffers, equals the layout oracle's two compactions — words,
@@ -3641,19 +3645,28 @@ its parallel rate near 15 threads (E.3): a judgement the timed rows are to read.
   job's order, in the eager orders (a thread takes every shadow it can first, sliding it at once
   or behind its other work, so that one thread slides into buffers and takes a buffer again) and
   the adversarial one, objects of 600 slots among the shadowed words; at one thread in the job's
-  order no buffer is taken.
+  order no buffer is taken. At 63 and 127 threads the compaction's and the shadows' tests pass on
+  the administrator's Linux machine.
 - *Every region slid exactly once; every shadow copied back before the phase ends*: asserted at
-  every compaction of every test; the readings below show `shadows_buffered` +
-  `shadows_in_place` = `shadows` in every record.
+  every compaction of every test; `shadows_buffered` + `shadows_in_place` = `shadows` in every
+  record read.
 - *The cut*: over 400 seeded layouts of 1 to 300 regions at caps of 1 to 40, the sweep's waits and
   ranges are A.4's two sweeps' (slice WS-RC1's code kept in the test), its chains a brute-force
   longest path through the cut plan and, uncut, A.4's; with every write range within a buffer the
   chain is at most the cap and one, and every shadow waits; hand-made runs (each region waiting for
   the one, or the two, below it; ten regions' dead words below) and write ranges of two regions
-  and of two regions and a word.
-- *A near-whole slide's longest chain at most about k + 2*: 4 160 regions at k = 256 and the side
-  tables' own pool (one buffer): the plan's chain 257 where A.4's is 4 161, the buffer taken again
-  at one thread in the eager order, the layout the oracle's at 1 and 4 threads.
+  and of two regions and a word (never shadowed).
+- *The plan's chain at most about k + 2*: 4 160 regions at k = 256 with the side tables' pool
+  plan 257 where A.4's chain is 4 161; so does a heap that reserves 4 Mi words and slides 1 040
+  regions (8 buffers at most there), each laid out as the oracle lays it, at 1 and 4 threads.
+- *The run's chain at most about n ÷ T + k*: the 4 160 regions, a buffer a thread, ran 1 093 at 4
+  threads, 514 at 15 and 257 at 63 (the Linux machine), each within n ÷ T + k + 64, where a pool
+  of one buffer ran 2 119 to 2 311.
+- *The pool*: `shadow_buffers` and `HeapConfig::shadow_pool_words` at 15, 63 and 127 threads, a
+  128th, none below 4 MiB; C′'s form and its value at the release machine's ceiling; the pool in
+  `gc::side_table_words`; on Windows' reservation arm a refused commit of the pool, after the
+  three tables' granted, leaves the compaction impossible and gives the three back (compiled
+  here, run on the arm: below).
 
 **The model check** (E.4's amendment): over the layouts that have a shadow at caps of one and two
 regions with one and two buffers, 251 layouts and cuts with 549 shadows, 402 471 states at two
@@ -3663,45 +3676,48 @@ hold. Seeded: `ShadowNotJoined` (a copy back ready at its slide's end) broke (W)
 before. In the compaction the same two defects, seeded into a one-thread compaction in the eager
 and adversarial order with one buffer, are caught: the first by `Space::index`'s assertion when a
 region below reads what the early copy back wrote, the second by the copy back's walk of its
-objects past a piece, the layout oracle behind both.
+objects past a piece, the third visit and the layout oracle behind both.
 
 **The chains read** (untimed; the Linux machine; WS-RC5's doits rerun on this branch's `gc-log`
-build at ffe28744):
+build: first at ffe28744, then with the pool sized by threads at 8cc9f953, whose run reads below):
 
-| Row | Compactions | A.4's chain, the long ones | The chain | Shadows (words) | In a buffer / in place | Buffers |
-|---|---|---|---|---|---|---|
-| `switch` (both executors, 768M and 1G) | 83, 11 with a chain past 1 000 | 1 217 to 35 453 | 257 in all 14 with shadows | 12 to 138 (0.02 to 0.28 M) | 1 to 130 / 0 to 35 | 11 to 15 |
-| `compact` at 1 GiB (f = 0.9, 0.99, 0.999 scattered, 0.999 at the top) | 28, 9 past 1 000 | 3 319 to 5 785 | 257 in all 15 with shadows | 39 to 285 (0.08 to 0.58 M); 529 (1.07 M) at f = 0.99 | 22 to 245 / 13 to 78; 150 / 379 | 2 to 17 |
+| Row | Compactions | A.4's chain, the long ones | The plan's chain | The run's chain against n ÷ T + k | Shadows (words) | In a buffer / in place | Buffers |
+|---|---|---|---|---|---|---|---|
+| `switch` (both executors, 768M and 1G) | 64, 9 with a chain past 1 000 | 1 066 to 35 446 | 257 in all 12 with shadows | 507 to 9 509; within it in 10, 1.04 and 1.41 times it in two (4 and 16 threads) | 22 to 138 (0.04 to 0.28 M) | 16 to 138 / 0 to 16 | 4 to 16 |
+| `compact` at 1 GiB (f = 0.9, 0.99, 0.999 scattered, 0.999 at the top) | 28, 9 past 1 000 | 3 319 to 5 785 | 257 in all 22 with shadows | 257 to 2 467; within it in 19, 1.21 and 1.76 times it in three | 3 to 529 (0.01 to 1.07 M) | 1 to 246 / 0 to 299 | 3 to 16 |
 
-A.4's chains are WS-RC5's within run-to-run noise (35 453 where it read 35 456). The two-thread
-compactions of the parallel executor's 768M run took a buffer for 1 of 15 and 1 of 36 shadows: the
-second thread joined late and the leader slid the chain's shadows in place, as one thread does.
-**The floor** (the integrator's ruling, 2026-11-21, on the question this slice's first hand-back
-put: "take the one-buffer floor. D132 says every chain is bounded at the cap, and 32 KiB off C′ is
-negligible"). Without it a compaction of fewer than 4 096 carved regions (64 MiB) had no buffer and
-kept A.4's chains, at most its 4 096 regions, about 21 to 36 ms at one thread's rate at the worst
-(derived): the `compact` row's first two compactions of each sample, 1.8 and 3.6 M words, read 838
-and 877 in the run above. With it the pool holds at least one buffer past the cap's 256 regions
-(`compact::pool_share`; a compaction of at most 256 regions cannot have a chain past the cap): from
-257 to 4 095 regions its 32 KiB lie beside the tables' 352 bytes per region and C′ is about 32 KiB
-less where its threshold covers that many (C.1's amendment: at a 64 MiB ceiling 8 208 164 words
-where it was 8 208 250); elsewhere nothing changes. A heap whose semispace reserves 4 Mi words,
-sliding 1 040 regions nearly whole, plans a chain of at most k + 2 where A.4's runs through all of
-it, and equals the layout oracle at 1 and 4 threads
-(`a_near_whole_slide_under_64_mib_has_its_one_buffer_and_a_chain_within_the_cap_and_two`). The two
-rows rerun with the floor at f207e5a1 (untimed, the same machine): every compaction of both plans
-chains of at most 257 regions, the `compact` row's small ones (A.4's 838 and 877) with their one
-buffer and 3 or 4 shadows; the long ones as above.
+n is the regions slid (the words moved ÷ 2 048), T the threads that took part. A.4's chains are
+WS-RC5's within run-to-run noise (35 444 where it read 35 456). Where the run passed n ÷ T + k a
+shadow had slid in place, its waits done before a thread was free to take it (the 794-region
+slides: two of their three shadows; the 768M run's 16 threads: 2 of 97), or a buffer came back
+late; the near-whole test heap at 4, 15 and 63 threads stays within it.
 
-**Departures, with reasons.** *The pool from the record's 8 bytes* rather than a pool of its own
-beside the tables: the brief asked it to count against the ceiling as the tables do, and as one of
-them it does with C′, B.2's test, C.5's give-back and C.6's charge unchanged but from 257 to 4 095
-regions, where the floor's buffer lies beside them and lowers C′ by its 32 KiB. *Buffers taken
-again* (a shadow taken at run time, the plan not limited by the pool): a pool used once per
-compaction would need a buffer for every shadow, up to 529 in the readings, or leave a large heap's
-top chain uncut. *The tests' switches* (`shadow_cap_here`, `shadow_buffers_here`, `eager_here`,
-`last_slide`): a test heap of a few regions has the floor's one buffer and one thread never takes
-one.
+**What stays** (the review's m1): regions of objects larger than two regions are never shadowed, so
+a run of them chains, one step each, each a move of one object of more than 4 096 words, its slots
+rewritten in pieces off the chain; no cheap bound was found (A.4's amendment). And copy threads set
+at run time past the start's take no more buffers, so their run's chain is about n ÷ B + k for the
+start's B.
+
+**Departures, with reasons.** *Buffers taken again* (a shadow taken at run time, the plan not
+limited by the pool): a pool used once per compaction would need a buffer for every shadow, up to
+529 in the readings, or leave a large heap's top chain uncut. *The tests' switches*
+(`shadow_cap_here`, `shadow_buffers_here`, `eager_here`, `last_slide`): a test heap's pool is its
+copy threads', and one thread never takes a buffer. *`heap_limit.rs` pins four copy threads*
+(`--gc-threads 4`): C′ now follows the start's copy threads, which the count-up would otherwise
+choose on the machine.
+
+**The independent review** (2026-11-21, on a345d6ae; the code found correct — one compare-and-swap
+a transition, the ordering, the invariants, the memory accounting, the model check and every
+mutation —, merge after fixes) **and the fixes**:
+
+| Finding | What was done |
+|---|---|
+| M1 (confirmed with a run-depth counter): the cap bounds the plan's chain, not the run's; with B buffers only about B + 1 segments slide at once, the run's chain about max(n ÷ T, n ÷ (B + 1)) + k | The integrator's ruling: the pool a buffer for each copy thread at the start, at most a 128th of the memory, min(threads, pool, shadows) lent; C′ reserves it (C.1); the per-region pool share and the one-buffer floor of the first hand-back gone; `chain_run=` and the run-chain test at 4, 15 and 63 threads; the documents say the bound is on the run with the pool sized by threads |
+| m1: objects larger than two regions never shadowed, their runs still chained | Recorded in A.4's amendment and the CHANGELOG's known-limit sentence; no cheap bound (a piecewise parallel move overlaps the object's own unread words) |
+| n1: text from before the floor and the fourth table | Rewritten: the module documentation, the tables' counts (four tables, four acquire loads, C.6's six), A.4, these notes |
+| n2: the third visit catches `BufferReleasedEarly` where the cut moves a region | Among the defect tests' named checks |
+| n3: rustdoc lines over 100 characters | Rewrapped |
+| n4: no test made Windows refuse the pool's commit | The commit hook's fourth limit and an arm test of the pool's refused commit, compiled for the Windows targets here; it runs on the administrator's Windows machine with the arm's tests |
 
 **What is left**: the `switch` and `compact` rows timed on the x86-64 machines in a quiet window
-(D132), and an independent review. The work directory on the Linux machine is kept for them.
+(D132), and the reviewer's re-check. The work directory on the Linux machine is kept for them.
