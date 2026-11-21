@@ -403,9 +403,9 @@ regions and inspector tools until it is stopped. A clean stop (exit status 0) co
             $background,
             " keeps running), or
 from the page's Stop server button (the `server.stop` operation); Ctrl-C ends the process at once
-(SIGINT and SIGTERM remove the token files the server wrote first, D134). The server never binds any other address, and it answers only a request whose Host header names
-it, 127.0.0.1:<port> or localhost:<port> (ADR-035 D.3). Transcript output is shown in the
-browser, not on the terminal.
+(SIGINT and SIGTERM remove the token files the server wrote first, D134). The server never binds
+any other address, and it answers only a request whose Host header names it, 127.0.0.1:<port> or
+localhost:<port> (ADR-035 D.3). Transcript output is shown in the browser, not on the terminal.
 
 With --mcp the same server also serves the image's MCP endpoint (corpus/Mcp-Server, ADR-035) at
 http://127.0.0.1:<port>/mcp over Streamable HTTP, for Claude Code or another MCP client attached
@@ -501,9 +501,10 @@ or printed unless --web-port asks.
 
 With --project <dir> and a project.st there, the command takes the project's lock
 (<dir>/build/mcp.lock: a second manytalk mcp for the project, or one while manytalk serve
---project --mcp serves it, is refused, naming the holder; a lock whose holder is gone is taken over), removes the temporary files an interrupted write left in the
-sources root, builds the project's image afresh from the kernel's corpus and the project's sources
-root, and lets the endpoint's code tools write the project's sources root alone (ADR-035 B.5).
+--project --mcp serves it, is refused, naming the holder; a lock whose holder is gone is taken
+over), removes the temporary files an interrupted write left in the sources root, builds the
+project's image afresh from the kernel's corpus and the project's sources root, and lets the
+endpoint's code tools write the project's sources root alone (ADR-035 B.5).
 Without a project.st it serves the kernel image with no write grant and takes no lock.
 
 The end of standard input, SIGINT and SIGTERM stop it cleanly: every workspace's evaluation

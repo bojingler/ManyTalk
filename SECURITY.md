@@ -180,8 +180,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   created the same way; it holds no token, since stdio has none. Under `--project` the command takes
   the project's lock (`build/mcp.lock`, the operating system's lock on the file, its pid inside) and
   removes only the temporary files of writes whose process is gone. `SIGINT` and `SIGTERM` are
-  caught by a handler that stores one flag (`signal`, behind `mt-platform`'s `on_termination`;
-  ADR-007's note of 2026-11-20).
+  caught by a handler that stores the signal's number and one flag (`signal`, behind
+  `mt-platform`'s `on_termination`; ADR-007's notes of 2026-11-20 and 2026-11-21).
 - **`manytalk serve --mcp`, the HTTP carrier** (ADR-035 C.5, D.3, D.8; the administrator's
   decision D119, question 9; slice WS-MC3). The server makes a second token, the **MCP token** —
   16 bytes of operating-system entropy, made afresh at every start, neither reused nor derived
@@ -203,7 +203,7 @@ The baseline protections, as implemented in milestones M1 to M9:
   and is removed at a clean stop — only while it is still the file this server wrote, holding its
   token, so that a second server given the same path keeps its own; one path for both tokens is
   refused. `SIGINT` (Ctrl-C) and `SIGTERM` remove it too (the administrator's decision D134, slice
-  WS-MC3b): a handler that stores one flag (D127's `signal`), a watcher thread that removes the
+  WS-MC3b): a handler that stores two atomics (D127's `signal`), a watcher thread that removes the
   files the server wrote and still holds and then ends the process as the signal would have. A
   server ended otherwise — `SIGKILL`, a crash, the terminal closed (`SIGHUP`), Ctrl-C in a Windows
   console, which nothing catches there — leaves the file behind, holding a token no server accepts
