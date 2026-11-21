@@ -491,7 +491,7 @@ pub(crate) fn key_state(from: View<'_>, key: Oop) -> KeyState {
     }
     // ADR-033 stage C (G.3): a key in the frozen region is always reached.
     #[cfg(all(feature = "frozen", not(windows)))]
-    if !from.covers(key.raw()) {
+    if crate::space::in_region_range(from.base, key.raw()) {
         return KeyState::Reached;
     }
     let ki = from.index(key);
@@ -531,7 +531,7 @@ pub(crate) fn settle_symbols(
         // ADR-033 stage C (G.3): a Symbol in the frozen region is always kept, where it lies (the
         // test build's seeded defect drops it, G.8).
         #[cfg(all(feature = "frozen", not(windows)))]
-        let frozen = w.is_reference() && !from.covers(w.raw());
+        let frozen = w.is_reference() && crate::space::in_region_range(from.base, w.raw());
         #[cfg(feature = "frozen-verify")]
         if frozen && crate::frozen::region::defect() == Some(crate::frozen::region::Defect::Symbols)
         {
@@ -592,7 +592,7 @@ pub(crate) fn process_weak(from: View<'_>, to: View<'_>, nil: Oop, weak_pass: &[
             }
             // ADR-033 stage C (G.3): a referent in the frozen region is always reached.
             #[cfg(all(feature = "frozen", not(windows)))]
-            if !from.covers(w.raw()) {
+            if crate::space::in_region_range(from.base, w.raw()) {
                 continue;
             }
             let h0 = Header0::from_raw(from.load(from.index(w)));

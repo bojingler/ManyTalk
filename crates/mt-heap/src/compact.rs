@@ -1372,7 +1372,7 @@ impl<'a> Job<'a> {
         }
         // ADR-033 stage C (G.3): the frozen region is neither marked nor traced.
         #[cfg(all(feature = "frozen", not(windows)))]
-        if !self.space.covers(w.raw()) {
+        if crate::space::in_region_range(self.space.base, w.raw()) {
             return false;
         }
         let i = self.space.index(w);
@@ -1763,7 +1763,7 @@ impl<'a> Job<'a> {
             }
             // ADR-033 stage C: a reference into the frozen region stays as it is.
             #[cfg(all(feature = "frozen", not(windows)))]
-            if !self.space.covers(w.raw()) {
+            if crate::space::in_region_range(self.space.base, w.raw()) {
                 continue;
             }
             let j = self.space.index(w);
@@ -2172,7 +2172,7 @@ impl Leader<'_, '_> {
         let job = self.job;
         // ADR-033 stage C: a key in the frozen region is always reached.
         #[cfg(all(feature = "frozen", not(windows)))]
-        if !job.space.covers(key.raw()) {
+        if crate::space::in_region_range(job.space.base, key.raw()) {
             return KeyState::Reached;
         }
         let ki = job.space.index(key);
@@ -2280,7 +2280,7 @@ impl Leader<'_, '_> {
                             }
                             // ADR-033 stage C: a referent in the frozen region is always reached.
                             #[cfg(all(feature = "frozen", not(windows)))]
-                            if !job.space.covers(w.raw()) {
+                            if crate::space::in_region_range(job.space.base, w.raw()) {
                                 continue;
                             }
                             // A referent marked already, or in a discarded chunk, is the weak
@@ -2338,7 +2338,7 @@ impl Leader<'_, '_> {
             let w = Oop::from_raw(job.space.load(body + i));
             // ADR-033 stage C: a Symbol in the frozen region is always kept.
             #[cfg(all(feature = "frozen", not(windows)))]
-            let frozen = w.is_reference() && !job.space.covers(w.raw());
+            let frozen = w.is_reference() && crate::space::in_region_range(job.space.base, w.raw());
             #[cfg(not(all(feature = "frozen", not(windows))))]
             let frozen = false;
             if frozen || !w.is_reference() || job.side.marked(job.space.index(w)) {
@@ -2379,7 +2379,7 @@ impl Leader<'_, '_> {
                 let w = Oop::from_raw(job.space.load(s));
                 // ADR-033 stage C: a referent in the frozen region is always reached.
                 #[cfg(all(feature = "frozen", not(windows)))]
-                if w.is_reference() && !job.space.covers(w.raw()) {
+                if w.is_reference() && crate::space::in_region_range(job.space.base, w.raw()) {
                     continue;
                 }
                 if w.is_reference() && !job.side.marked(job.space.index(w)) {
@@ -3087,7 +3087,7 @@ impl SharedHeap {
             let old_nil = job.nil;
             // ADR-033 stage C: `nil` lies in the frozen region and stays there.
             #[cfg(all(feature = "frozen", not(windows)))]
-            let in_space = space.covers(old_nil.raw());
+            let in_space = !crate::space::in_region_range(space.base, old_nil.raw());
             #[cfg(not(all(feature = "frozen", not(windows))))]
             let in_space = true;
             let new_nil = if old_nil.is_reference() && in_space {
@@ -3143,7 +3143,7 @@ impl SharedHeap {
             for (oop, id) in old_ids.iter() {
                 // ADR-033 stage C: the frozen region's objects keep their IDs where they lie.
                 #[cfg(all(feature = "frozen", not(windows)))]
-                if !space.covers(oop.raw()) {
+                if crate::space::in_region_range(space.base, oop.raw()) {
                     new_ids.insert(oop, id);
                     continue;
                 }

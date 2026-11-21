@@ -56,6 +56,18 @@ pub const SPACE_STRIDE: u64 = 1 << 42;
 /// The shift that tells the two semispaces' references apart: `SPACE_STRIDE`'s, derived from the
 /// constant so that the two never disagree (ADR-032 E.9; `SharedHeap::locate`).
 pub(crate) const SPACE_SHIFT: u32 = SPACE_STRIDE.trailing_zeros();
+
+/// Whether `addr` lies in the frozen code region of the heap whose semispace starts at
+/// `space_base` (ADR-033 stage C, G.2; the prototype's feature `frozen`): the region is two strides
+/// above the heap's base, which the semispaces' pair is aligned to. The address test the collector
+/// applies before it treats a reference as a from-space object's: a precise range, so that a
+/// corrupt reference elsewhere still fails the from-space's index assertion.
+#[cfg(all(feature = "frozen", not(windows)))]
+#[inline(always)]
+pub(crate) fn in_region_range(space_base: u64, addr: u64) -> bool {
+    let heap_base = space_base & !(2 * SPACE_STRIDE - 1);
+    addr.wrapping_sub(heap_base) >> SPACE_SHIFT == 2
+}
 /// Words in an ordinary allocation chunk (TLAB) and in a copy chunk of the collector.
 pub const CHUNK_WORDS: usize = 1 << 16;
 /// Words in the first chunk opened for a transaction attempt; doubled on every refill up to

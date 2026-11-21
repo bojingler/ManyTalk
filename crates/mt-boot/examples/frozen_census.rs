@@ -177,7 +177,7 @@ fn main() {
     }
     println!("\n## By class and tag, largest 40");
     let mut rows: Vec<_> = by_class.iter().collect();
-    rows.sort_by(|a, b| b.1.words.cmp(&a.1.words));
+    rows.sort_by_key(|r| std::cmp::Reverse(r.1.words));
     for ((c, t), v) in rows.iter().take(40) {
         println!("{c}\ttag {t}\t{}\t{:.3} MiB", v.objects, mib(v.words));
     }
@@ -309,9 +309,9 @@ fn main() {
                 break;
             }
             values_seeded = true;
-            for k in 0..objs.len() {
-                if is_value(k) && !frozen[k] {
-                    frozen[k] = true;
+            for (k, f) in frozen.iter_mut().enumerate() {
+                if is_value(k) && !*f {
+                    *f = true;
                     stack.push((k, false));
                 }
             }
@@ -386,7 +386,7 @@ fn main() {
         100.0 * fz.words as f64 / total_words as f64
     );
     let mut rows: Vec<_> = frozen_by_class.iter().collect();
-    rows.sort_by(|a, b| b.1.words.cmp(&a.1.words));
+    rows.sort_by_key(|r| std::cmp::Reverse(r.1.words));
     for ((c, t), v) in &rows {
         println!("{c}\ttag {t}\t{}\t{:.3} MiB", v.objects, mib(v.words));
     }
@@ -435,7 +435,7 @@ fn main() {
     );
     println!("\n### Outward slots by the target's class and tag");
     let mut rows: Vec<_> = outward.iter().collect();
-    rows.sort_by(|a, b| b.1.cmp(a.1));
+    rows.sort_by_key(|r| std::cmp::Reverse(*r.1));
     for ((c, t), n) in &rows {
         println!("{c}\ttag {t}\t{n}");
     }
@@ -445,13 +445,13 @@ fn main() {
     }
     println!("\n### Inward slots ({n_in}) by the holder's class and tag");
     let mut rows: Vec<_> = inward.iter().collect();
-    rows.sort_by(|a, b| b.1.cmp(a.1));
+    rows.sort_by_key(|r| std::cmp::Reverse(*r.1));
     for ((c, t), n) in rows.iter().take(40) {
         println!("{c}\ttag {t}\t{n}");
     }
     println!("\n### Inward slots by the target's class");
     let mut rows: Vec<_> = inward_targets.iter().collect();
-    rows.sort_by(|a, b| b.1.cmp(a.1));
+    rows.sort_by_key(|r| std::cmp::Reverse(*r.1));
     for (c, n) in rows.iter().take(20) {
         println!("{c}\t{n}");
     }

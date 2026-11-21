@@ -165,12 +165,8 @@ pub(crate) fn verify_marked(
             // ADR-033 stage C: a reference into the frozen region, which no compaction marks, is
             // no fault (its base two strides above the heap's, the semispaces' pair aligned).
             #[cfg(all(feature = "frozen", not(windows)))]
-            {
-                let stride = crate::space::SPACE_STRIDE;
-                let heap_base = space.base & !(2 * stride - 1);
-                if target.raw().wrapping_sub(heap_base) / stride == 2 {
-                    continue;
-                }
+            if crate::space::in_region_range(space.base, target.raw()) {
+                continue;
             }
             let i = index_below(space, top, target).map_err(|what| HeapFault::Reference {
                 holder: Some(at),

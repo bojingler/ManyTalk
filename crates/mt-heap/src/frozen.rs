@@ -311,22 +311,20 @@ pub(crate) fn select(
                     code::TEMPS | code::PRAGMAS_OR_MANIFEST | code::PRIMITIVE | code::SOURCE
                 );
             let literal = code && k >= code::LITERALS_START;
-            let take = if th.value && th.completed {
-                true
-            } else if (header_inner || inner)
+            // A completed value; a code object's inner identity object; a read-only literal that
+            // is no binding.
+            let completed_value = th.value && th.completed;
+            let inner_object = (header_inner || inner)
                 && !th.value
                 && th.tag <= 1
                 && !is_binding(t)
-                && (Some(th.class) == rc.array || Some(th.class) == rc.manifest)
-            {
-                true
-            } else {
-                literal
-                    && !th.value
-                    && th.tag == 1
-                    && !is_binding(t)
-                    && (Some(th.class) == rc.array || Some(th.class) == rc.plan)
-            };
+                && (Some(th.class) == rc.array || Some(th.class) == rc.manifest);
+            let read_only_literal = literal
+                && !th.value
+                && th.tag == 1
+                && !is_binding(t)
+                && (Some(th.class) == rc.array || Some(th.class) == rc.plan);
+            let take = completed_value || inner_object || read_only_literal;
             // A code object reached through a slot (a block literal, a home method) is a seed.
             if take && !is_code(&th) {
                 sel.set(t);
