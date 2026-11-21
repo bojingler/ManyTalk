@@ -3288,6 +3288,18 @@ fn an_mcp_evaluation_streams_its_progress_and_a_closed_stream_cancels_it() {
     let (port, token) = (mcp.server.port, mcp.token.clone());
     let open = modern_call(port, &token, 1, "open_workspace", r#"{"name":"stream"}"#);
     let workspace = workspace_of(&open);
+    // E.4 over HTTP: an evaluation's limit is at most 240 s, below Claude Code's idle window.
+    let over = modern_call(
+        port,
+        &token,
+        9,
+        "evaluate",
+        &format!(r#"{{"workspace":"{workspace}","source":"1","timeoutSeconds":241}}"#),
+    );
+    assert!(
+        over.body.contains("between 1 and 240"),
+        "the HTTP bound of a call: {over:?}"
+    );
 
     // Progress, then the response, on one stream.
     let body = format!(
