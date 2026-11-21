@@ -2760,13 +2760,16 @@ receivers the census found as a slice of their own (WS-K33).
 - *The address test*, wherever the collector meets a reference: the reference lies in the region's
   stride (`space::in_region_range`, a precise range, so that a corrupt reference elsewhere still
   fails the from-space's index assertion) — then it is left as it is.
-- *The heap rule* (ADR-032 E) reads the semispace's own readings: L the words the copy copied, the
-  region's excluded, as stage I's young zone reads its own (A.8). The floor `max(L, initial − L)`
-  falls from about the image's words to `initial` less L, so collections at the floor come about
-  twice as often, each copying a fraction of today's; the measuring row
-  `MANYTALK_FROZEN_FLOOR=region` counts the region's words in the floor (and in E.5's threshold
-  after the load), so that collections fall where the base's do. A ceiling and a fixed heap count
-  the region's words once (`HeapConfig::region_words`), so that held cells compare with the base's.
+- *The heap rule* (ADR-032 E) counts the region's words with the live ones in its floor
+  `max(L, initial − L)` and in E.5's threshold after the load (`FLOOR_EXTRA`), so that collections
+  fall where the base's do and the MiB comparison is clean (the integrator's word of 2026-11-21,
+  14:00, on the counts: it removes the one harm they showed, rung 10 at 1 GiB); L, B* and ĉ stay
+  the semispace's own readings. *The alternative read* (`MANYTALK_FROZEN_FLOOR=own`, a row for S,
+  rung 10 at 1 GiB and the `serve` soak): the floor on the semispace's own L, as stage I's young
+  zone reads its own (A.8), which falls from about the image's words to `initial` less L, so
+  collections at the floor come about twice as often, each copying a fraction of today's. A ceiling
+  and a fixed heap count the region's words once (`HeapConfig::region_words`), so that held cells
+  compare with the base's.
 
 **G.3 How a collection treats it.**
 
@@ -2876,12 +2879,14 @@ stages I and T (WS-Z3r's readings, their own base 5369a32e). The base is the sam
 settings, Z3a's pattern: the branch's default build, whose `__TEXT,__text` is main's with WS-K33
 byte for byte, and its build with `frozen`. Read beside: the load's time with the rule's walk; the
 outward list's trace (`gc-log`'s roots); the region's garbage on G.6's workloads; the re-form's
-priced row; the method cache's lookups. *What the record lets one expect* (derived): every
-collection skips 13 MiB of the image's 13.9, requested ones too, so rung 11 and the `serve` soak
-copy a fraction of the base's MiB and their pauses lose the image's copy; rung 10 saves 1 to 8 % of
-its MiB and its pause number stays the retained heap's copy; §34.4 meets no barrier, `locate`'s mask
-and the stable method cache index its only change on the interpreter's side; the footprint loses a
-semispace's copy of the image.
+priced row; the method cache's lookups. *What the record lets one expect* (derived, then counted
+untimed by WS-Z5, its notes): every collection skips 13 MiB of the image's 13.9, requested ones
+too, at the base's collection points, so rung 11 and the `serve` soak copy a fraction of the base's
+MiB and their pauses lose the image's copy; rung 10 saves 1 to 9 % of its MiB and its pause number
+stays the retained heap's copy; §34.4 meets no barrier, `locate`'s mask and the stable method cache
+index its only change on the interpreter's side; the footprint loses a semispace's copy of the image
+where the heap is large and gains about the region's words where it is small (the semispaces keep
+the base's budget).
 
 **G.10 What stage C does not do.** No zone, no tenuring, no barrier, no remembered set, no header
 bit, no format change. It composes with stages I and T — the region outside both zones, stage I's
@@ -2912,8 +2917,9 @@ prototype (WS-Z5; D133)", has the tables.
   traced as roots by the copy (`Visit::Copy`) and the compaction (`Mark`, `Rewrite`); the
   `IdTable`'s region entries carried over; `Heap::attempt_of` answering committed state for a region
   object; the count-up's scratch heap at four strides; a ceiling and a fixed heap counting the
-  region once (`HeapConfig::region_words`); the save asserting no region (G.5); the measuring row
-  `MANYTALK_FROZEN_FLOOR=region`; the report `MANYTALK_FROZEN_REPORT`.
+  region once (`HeapConfig::region_words`); the save asserting no region (G.5); the region's words
+  in the heap rule's floor by default, `MANYTALK_FROZEN_FLOOR=own` the alternative read; the report
+  `MANYTALK_FROZEN_REPORT`.
 - *The verifiers* (G.8): the heap verifier extended to the region; the test build `frozen-verify`
   (the write guard, the snapshot, the outward list's exactness, the symbol table's count, the
   garbage mark under `MANYTALK_FROZEN_REPORT`, at every collection with
@@ -2951,9 +2957,8 @@ prototype (WS-Z5; D133)", has the tables.
 - *The saving per collection*: the selection's 13.15 MiB at every collection, requested ones too.
   Derived for the check-in on WS-Z3r's base counts (its image 12.5 MiB, about 11.8 MiB a collection
   at 94.8 %), at the base's collection points: S 2 284 → about 160 MiB, T1 199 → 10, F 1 826 → 375,
-  rung 10 591, 1 106 and 1 094 → 544, 1 082 and 1 082, the `serve` soak's 4 662 → 260; counted since
-  (below, "The checks"): at the rule's own points S 2 820 → 293, and with the floor row, at the
-  base's points, 2 820 → 205.
+  rung 10 591, 1 106 and 1 094 → 544, 1 082 and 1 082, the `serve` soak's 4 662 → 260; counted
+  since (below, "The checks"), at the build's default: S 2 820 → 206, F 2 045 → 397.
 - *The region's garbage*: G.6's table — flat after a first pass, bounded by the region's words.
 
 **The checks** (the brief's fourth item; the prototype's code at 1bddb627, its tests at 219f15f5).
@@ -2973,32 +2978,35 @@ prototype (WS-Z5; D133)", has the tables.
 | Lints | clippy `-D warnings`: the workspace by default, `frozen`, `frozen-verify` with `frozen-census`; `tools/cli_doc_check.py`, `tools/docs_check.py` | clean |
 
 **The counted samples' counts** (untimed, exact under the reference executor: one `gc-log` run a
-cell, the branch's default build with `gc-log` as the base and `frozen,gc-log` as stage C, one
-image; MiB copied over the run, rung 10's over its loop and the request after it; the process's peak
-footprint by `/usr/bin/time -l`):
+cell, the branch's default build with `gc-log` as the base and `frozen,gc-log` as stage C — at its
+default, the region counted in the heap rule's floor, and under `MANYTALK_FROZEN_FLOOR=own`, the
+semispace's own L, the alternative read —, one image; MiB copied over the run, rung 10's over its
+loop and the request after it; the process's peak footprint by `/usr/bin/time -l`):
 
-| sample | collections (requested): base → C | MiB copied: base → C | footprint MiB: base → C |
+| sample | collections (requested): base → C; C under its own L | MiB copied: base → C; own L | footprint MiB: base → C; own L |
 |---|---|---|---|
-| S | 199 (135) → 279 (134) | 2 819.7 → 292.6 | 120 → 85 |
-| T1 | 15 → 30 | 208.3 → 22.2 | 78 → 54 |
-| T2 | 15 (3) → 27 (3) | 213.7 → 29.3 | 81 → 55 |
-| T3 | 7 → 15 | 97.3 → 11.4 | 84 → 56 |
-| T4 | 3 → 6 | 41.8 → 4.7 | 77 → 55 |
-| T5 | 2 → 4 | 27.8 → 2.9 | 76 → 55 |
-| F | 125 → 332 | 2 044.5 → 1 115.8 | 169 → 144 |
-| F1 | 1 → 2 | 14.2 → 1.7 | 131 → 127 |
-| rung 10, 128 MiB | 4 (1) → 4 (1) | 596.6 → 544.0 | 2 243 → 2 095 |
-| rung 10, 512 MiB | 2 (1) → 2 (1) | 1 109.0 → 1 082.7 | 3 398 → 3 387 |
-| rung 10, 1 GiB | 1 (1) → 2 (1) | 1 095.0 → 2 163.7 | 4 539 → 4 551 |
-| *the floor row* (`MANYTALK_FROZEN_FLOOR=region`): S | 199 (135) → 199 (134) | 2 819.7 → 205.1 | 120 → 114 |
-| *the floor row*: rung 10, 1 GiB | 1 (1) → 1 (1) | 1 095.0 → 1 081.9 | 4 539 → 4 515 |
+| S | 199 (135) → 200 (134); 279 (134) | 2 819.7 → 206.4; 292.6 | 120 → 114; 85 |
+| T1 | 15 → 12; 30 | 208.3 → 8.9; 22.2 | 78 → 93; 54 |
+| T2 | 15 (3) → 10 (3); 27 (3) | 213.7 → 11.0; 29.3 | 81 → 94; 55 |
+| T3 | 7 → 4; 15 | 97.3 → 3.4; 11.4 | 84 → 94; 56 |
+| T4 | 3 → 1; 6 | 41.8 → 0.8; 4.7 | 77 → 87; 55 |
+| T5 | 2 → 1; 4 | 27.8 → 0.7; 2.9 | 76 → 73; 55 |
+| F | 125 → 122; 332 | 2 044.5 → 397.0; 1 115.8 | 169 → 169; 144 |
+| F1 | 1 → 0; 2 | 14.2 → 0.0; 1.7 | 131 → 128; 127 |
+| rung 10, 128 MiB | 4 (1) → 4 (1); 4 (1) | 596.6 → 544.0; 544.0 | 2 243 → 2 071; 2 095 |
+| rung 10, 512 MiB | 2 (1) → 2 (1); 2 (1) | 1 109.0 → 1 082.7; 1 082.7 | 3 398 → 3 387; 3 387 |
+| rung 10, 1 GiB | 1 (1) → 1 (1); 2 (1) | 1 095.0 → 1 081.9; 2 163.7 | 4 539 → 4 516; 4 551 |
 
-Every program of rung 11 copies 10 to 15 % of the base's MiB (F 55 %), with about twice the
-collections at the floor and a footprint 15 to 31 % lower; rung 10 saves 2 to 9 % at 128 and 512
-MiB, and at 1 GiB makes one more collection in the loop than the base — its setup's collections, the
-region's words excluded from L, leave the rule a smaller budget before the setup's request, which
-E.4 does not raise —, so it copies twice the base's MiB; the floor row puts the collections where
-the base's fall (S's 199 and rung 10's one request), S then copying 7 % of the base's MiB.
+At its default stage C's collections fall where the base's do (S 200 against 199, F 122 against
+125, rung 10's alike; the small programs one to five fewer, the image's words no longer filling
+their budgets), and every counted sample copies less: rung 11 0 to 19 % of the base's MiB (S 7 %, F
+19 %), rung 10 1 to 9 % less. The footprint falls on S and rung 10 and rises by 10 to 16 MiB on T1
+to T4, whose semispaces keep the base's budget beside the region. Under its own L the rule collects
+about twice as often at its floor, the footprint 15 to 31 % below the base's on rung 11, and rung 10
+at 1 GiB makes a loop collection the base does not — its setup's collections, at a smaller L, leave
+a smaller budget before the setup's request, which E.4 does not raise — and copies twice the base's
+MiB; that is the one harm the counts show, and the reason the default counts the region (the
+integrator's word, 2026-11-21 14:00).
 
 **Departures.**
 
