@@ -39289,6 +39289,1035 @@ A break-even above its measured value says the stage copies more than it saves; 
   **The soak**: s_I 1.00 against 0.32 to 0.79 [0.14 to 0.39]; q 0.13 to 0.21 against q\*_I −0.18
   to 3.53 [3.4 to 23.5], whose spread over R's two ends includes q at 64M.
 
+## Zoning: the release machine's readings (WS-Z3r)
+
+ADR-033 D.4's readings of zoning's prototype, stage I and stage T, each against its base in the same
+rounds, for D.5's statements and the integrator's recommendation (the administrator, 2026-11-18:
+"Please continue with stage I as you suggested, then stage T.", D114; D115's cards). The prototype
+is branch `ws-z3a` (WS-Z3a, WS-Z3b), which never merges; this section was written on branch
+`ws-z3r`, which never merges either. It reads; it sets no threshold (D102) and decides nothing
+(D100: no pass mark).
+
+**Status, recorded before any reading** (ADR-031 L.2; ADR-033 D.1): counted, D92's samples —
+rung 11's eight programs (S, T1 to T5, F, F1) and rung 10's churn over 128 MiB, 512 MiB and 1 GiB;
+reported beside and blocking nothing (question 4): rung 3's sliding window (1 024 B; 1, 8 and
+32 MiB) and the `serve` soak.
+
+**The settings** (D.4; the integrator's brief and words of 2026-11-19): the base; stage I; stage T
+at N_Y = 4, 16 and 64 MiB; stage T1 (tenuring at the first survival) at 16 MiB as a row; both
+executors at the build's default (the count-up, the rule), and E.1's `--gc-threads 1` for stage I,
+stage T at 16 MiB and the base. Every count is in words, stated in MiB (2²⁰ bytes).
+
+**The binaries**, each a release build of a `git archive` of its commit in a tree of its own, each
+image built by its own binary from its own corpus (ADR-031 J.4; ADR-032 G.1 to G.4):
+
+- *The build*: the prototype with **f1e562d1**, `ws-z3a`'s final commit fed9bc61 with this branch's
+  measuring code (behind features of their own, none in this build) and the fix of the young
+  zone's rule (below, and ADR-033's notes of this slice), `--features zones` alone (no verifier); L0
+  as Cargo builds it, L1 with `-C metadata=placement-1`, which moves `step::<Plain>` from page
+  offset 1 380 to 13 776; the stage and N_Y chosen at run time (`MANYTALK_ZONES_STAGE`,
+  `MANYTALK_GC_NURSERY`). Its measuring builds of the same commit: `zones,gc-log` (the records, with
+  each semispace's touched words and the request after the work), `zones,zones-knobs` (the old
+  zone's pre-touch switched off) and `zones,gc-census` (the lookups).
+- *The base*: main 5369a32e, the main the prototype branched from (the integrator's reading of
+  D.4's "main at 0.4.0"), L0 and L1 (seed 1 moves `step::<Plain>` from 15 716 to 15 656), its
+  `gc-log` and `gc-census` builds; byte for byte WS-P10.1's builds of 0591a8e1.
+- *v0.4.0*: its ratified §34.4 numbers are read from this file's section "ManyTalk 0.4: the §34.4
+  baseline (release candidate 2db0c934)", not measured again (the integrator's word).
+- *fed9bc61's builds*, read before the fix (the stage gates and C.4's determinism of this morning,
+  the counts at the reference executor and the lookups below, kept beside the re-run): L0
+  `fa9adc18…`, L1 `4f02e3f9…`, the slice's `zones,gc-log` of e346067b `1fef8ad5…`.
+
+| binary | commit | features, layout | SHA-256 | code sections' SHA-256 |
+|---|---|---|---|---|
+| `manytalk`, the build | f1e562d1 | `zones`, L0 | `2b946608…` | `f7fb3d74…` |
+| `manytalk`, the build | f1e562d1 | `zones`, L1 (`placement-1`) | `963b29c9…` | `fad3e954…` |
+| its image (both layouts) | f1e562d1 | | `8a118652…` | |
+| `manytalk`, the base | 5369a32e | none, L0 | `e1d76dcc…` | `584acb5c…` |
+| `manytalk`, the base | 5369a32e | none, L1 (`placement-1`) | `abbb0018…` | `8a420bd2…` |
+| its image (both layouts) | 5369a32e | | `fb05205f…` | |
+| the records | f1e562d1 | `zones,gc-log` | `75175122…` | |
+| the pre-touch switched off | f1e562d1 | `zones,zones-knobs`; with `gc-log` | `4fa7bd11…`; `e0f715c1…` | |
+| the lookups | f1e562d1 | `zones,gc-census` | `4e5bd734…` | |
+| the base's records; lookups | 5369a32e | `gc-log`; `gc-census` | `ae9de239…`; `9dc09ea0…` | |
+| fault injection (§34.4's failure rows) | f1e562d1; 5369a32e | `zones,fault-injection` L0, L1; `fault-injection` L0, L1 | `d1a538e3…`, `9ac6b3cb…`; `e542ff4f…`, `e7e2d719…` | |
+| `gc_costs`, the slice's bench (G10, G11) | f1e562d1 | | `05d730f9…` | |
+
+**The method** (ADR-033 D.1, D.4, D.5; ADR-031 J.4; ADR-032 G.1 to G.4; the round's rules). Counts
+— collections by kind, MiB copied, words tenured, records, each zone's live and touched words —
+come from the `gc-log` builds' records and are never timed (ADR-031 J.1); the reference executor's
+are exact (counts for time, E.7), the 15 workers' are read over three runs. Timings come from the
+shipped binaries alone, in holds of at most 48 minutes planned under the measuring lock and the
+quiet-window protocol (WS-P10.1's driver: AC power, `caffeinate -i -s` held by the driver, a sleep
+guard that voids a hold spanning a sleep, 60 s of readings below 5 % total CPU before a start, a
+floor and a settle guard around each part, a run read at 5 % or more marked and repeated), medians
+of five (three for F under the reference executor), two layouts where §34.4 and G.3 ask. D.1's
+pause number per counted sample: the longest of the loop's collections of either kind, and, where
+the loop had no full collection, the full collection requested after it at the same setting, the
+larger the number (for rung 11, the request after `test`'s and `verify --fixpoint`'s work,
+`MANYTALK_GC_REQUEST_AFTER`, read apart: the integrator's word on question 1).
+
+### D.5 (iv): the checks on the code read
+
+Each on the commit's zoned binaries in a `git archive` of it (byte for byte the readings' builds),
+the stage gates under the measuring lock (ADR-033's notes of this slice give each step):
+
+| check | fed9bc61 (2026-11-19, before the fix) | f1e562d1 (the code read) |
+|---|---|---|
+| C.4's determinism, stage T and stage I, each under GC stress's minor form (1 000), `--heap-fixed 16M` and the full form (1 000); seeds 1..300 at one copy thread twice, 15 and the count-up | all six passed (04:45 to 04:49) | all six passed (09:51 to 09:58) |
+| `scripts/stage8-gate.sh --seeds 300 --no-build`, stage I | passed (06:14:12 to 07:23:36) | passed (10:05:25 to 11:20:15) |
+| the same, stage T | one step failed on main's flake (`TransactionLocalGrantTest>>testASequentialLendingInsideATransaction`, failing in every 20 000 seeds on the base and v0.4.0 too); that step and the differential check re-run: passed (07:34:44 to 07:49:22) | passed (11:31:52 to 12:43:04; stage 7's restricted soak 951 passed, 0 failed) |
+| the gates' soaks' peak resident size, restricted / broad, stage I; stage T | 11 470 / 11 856 MB; 263 / 282 MB | 509 / 555 MB; 242 / 266 MB |
+
+### Before the first hold: stage I's young budget at the bound, a defect fixed
+
+The gates' memory column showed stage I's soaks at 11.5 to 11.9 GB. The cause, a defect of the
+prototype's rule (ADR-033's notes of this slice: a full collection's pause read over the young
+zone's few words), was fixed in f1e562d1 at the integrator's word before any hold; every reading
+below is f1e562d1's. The broad soak's command over seeds 1..40 at 15 workers, in the `gc-log`
+builds, untimed (the second runs on a busier Mac; at 15 workers the counts vary from run to run):
+
+| build | collections | by allocation | young threshold after them, MiB: median, most | peak resident |
+|---|---:|---:|---|---:|
+| the base 5369a32e (its threshold holds the image's 12.5 MiB) | 2 816 | 212 | 26.4, 50.3 | 190 MB |
+| stage I, fed9bc61 | 2 605 | 1 | 15 415.3, 15 415.3 | 1 223 MB |
+| stage I, f1e562d1 | 2 976 | 371 | 8.0, 44.9 | 225 MB |
+| stage T at 16 MiB, fed9bc61 | 2 788 | 183 | 16.0, 17.1 | 165 MB |
+| stage T at 16 MiB, f1e562d1 | 2 812 | 207 | 16.0, 17.1 | 165 MB |
+
+### The counted samples' counts at the reference executor (untimed)
+
+One `gc-log` run a cell (f1e562d1's `zones,gc-log`; the base's `gc-log`): exact under counts but
+for the records traced and the touched marks, which vary by up to 1 % and 14 MiB between two runs
+of one build; against fed9bc61's of this morning the counts are equal in 51 of 55 zoned cells
+(ADR-033's notes of this slice name the four). MiB copied: rung 10 over its loop and the request
+after it, rung 11 over the run; "(requested)" counts the requested collections, C.3's young
+requests among them (minor in a zoned heap).
+
+Rung 10 (the loop and the request after it):
+
+| sample | condition | runs | minor n | full n (requested) | forced (by) | MiB copied minor / full / all | MiB tenured | records | old live MiB end | touched peak MiB: young / old / side | footprint MiB |
+|---|---|---:|---|---|---|---|---|---|---|---|---|
+| 1024 B × 2000000, rung 10: churn over 1024 MiB, forked | base-ref | 1 | 0 | 1 (1) | none | 0.0 / 1093.6 / 1093.6 | 0.0 | 0 | - | - / - / - | 4648 |
+| 1024 B × 2000000, rung 10: churn over 1024 MiB, forked | default:I | 1 | 1 | 1 (1) | none | 1081.1 / 1093.6 / 2174.7 | 0.0 | 13 | 12.5 | 4505.4 / 33.9 / 0.0 | 4576 |
+| 1024 B × 2000000, rung 10: churn over 1024 MiB, forked | default:T.16 | 1 | 141 | 1 (1) | none | 545.9 / 1093.6 / 1639.5 | 274.7 | 66546 | 1093.6 | 72.9 / 2441.6 / 0.0 | 2857 |
+| 1024 B × 2000000, rung 10: churn over 1024 MiB, forked | default:T.4 | 1 | 565 | 1 (1) | none | 549.0 / 1093.6 / 1642.5 | 274.7 | 67311 | 1093.6 | 20.9 / 2464.2 / 0.0 | 2806 |
+| 1024 B × 2000000, rung 10: churn over 1024 MiB, forked | default:T.64 | 1 | 35 | 1 (1) | none | 536.1 / 1093.6 / 1629.7 | 274.7 | 65319 | 1093.6 | 264.7 / 2338.0 / 0.0 | 3027 |
+| 1024 B × 2000000, rung 10: churn over 1024 MiB, forked | default:T1.16 | 1 | 141 | 1 (1) | none | 274.0 / 1093.6 / 1367.6 | 274.8 | 33485 | 1093.6 | 32.0 / 2459.7 / 0.0 | 2820 |
+| 1024 B × 2000000, rung 10: churn over 128 MiB, forked | base-ref | 1 | 0 | 4 (1) | none | 0.0 / 590.9 / 590.9 | 0.0 | 0 | - | - / - / - | 2226 |
+| 1024 B × 2000000, rung 10: churn over 128 MiB, forked | default:I | 1 | 3 | 1 (1) | none | 405.8 / 147.7 / 553.6 | 0.0 | 39 | 12.5 | 2049.0 / 33.9 / 0.0 | 2116 |
+| 1024 B × 2000000, rung 10: churn over 128 MiB, forked | default:T.16 | 1 | 140 | 2 (1) | threshold 1 | 540.1 / 295.5 / 835.6 | 274.7 | 65816 | 147.7 | 72.9 / 572.5 / 0.0 | 714 |
+| 1024 B × 2000000, rung 10: churn over 128 MiB, forked | default:T.4 | 1 | 564 | 2 (1) | threshold 1 | 547.5 / 295.5 / 843.0 | 274.7 | 66928 | 147.7 | 20.9 / 575.5 / 0.0 | 650 |
+| 1024 B × 2000000, rung 10: churn over 128 MiB, forked | default:T.64 | 1 | 34 | 2 (1) | threshold 1 | 512.8 / 295.5 / 808.3 | 274.7 | 62445 | 147.7 | 260.3 / 553.1 / 0.0 | 907 |
+| 1024 B × 2000000, rung 10: churn over 128 MiB, forked | default:T1.16 | 1 | 140 | 2 (1) | threshold 1 | 272.1 / 295.5 / 567.5 | 274.8 | 33131 | 147.7 | 32.0 / 576.5 / 0.0 | 674 |
+| 1024 B × 2000000, rung 10: churn over 512 MiB, forked | base-ref | 1 | 0 | 2 (1) | none | 0.0 / 1106.2 / 1106.2 | 0.0 | 0 | - | - / - / - | 3406 |
+| 1024 B × 2000000, rung 10: churn over 512 MiB, forked | default:I | 1 | 1 | 1 (1) | none | 540.6 / 553.1 / 1093.7 | 0.0 | 13 | 12.5 | 3346.0 / 33.9 / 0.0 | 3415 |
+| 1024 B × 2000000, rung 10: churn over 512 MiB, forked | default:T.16 | 1 | 141 | 1 (1) | none | 545.9 / 553.1 / 1099.1 | 274.7 | 66632 | 553.1 | 72.9 / 1357.8 / 0.0 | 1772 |
+| 1024 B × 2000000, rung 10: churn over 512 MiB, forked | default:T.4 | 1 | 565 | 1 (1) | none | 549.0 / 553.1 / 1102.1 | 274.7 | 67365 | 553.1 | 21.0 / 1384.1 / 0.0 | 1721 |
+| 1024 B × 2000000, rung 10: churn over 512 MiB, forked | default:T.64 | 1 | 35 | 1 (1) | none | 536.1 / 553.1 / 1089.2 | 274.7 | 65325 | 553.1 | 264.7 / 1286.1 / 0.0 | 1943 |
+| 1024 B × 2000000, rung 10: churn over 512 MiB, forked | default:T1.16 | 1 | 141 | 1 (1) | none | 274.0 / 553.1 / 827.1 | 274.8 | 33499 | 553.1 | 32.0 / 1375.9 / 0.0 | 1735 |
+
+Rung 11 (the whole run):
+
+| sample | condition | runs | minor n | full n (requested) | forced (by) | MiB copied minor / full / all | MiB tenured | records | old live MiB end | touched peak MiB: young / old / side | footprint MiB |
+|---|---|---:|---|---|---|---|---|---|---|---|---|
+| F | base-ref | 1 | 0 | 123 (0) | none | 0.0 / 1825.8 / 1825.8 | 0.0 | 0 | - | - / - / - | 159 |
+| F | default:I | 1 | 276 | 0 (0) | none | 765.5 / 0.0 / 765.5 | 0.0 | 159 | 12.5 | 42.6 / 17.0 / 0.0 | 141 |
+| F | default:T.16 | 1 | 103 | 13 (0) | overflow 11, threshold 2 | 111.5 / 267.6 / 379.0 | 51.9 | 32133 | 27.8 | 35.9 / 63.2 / 0.0 | 175 |
+| F | default:T.4 | 1 | 461 | 5 (0) | threshold 5 | 223.5 / 84.7 / 308.2 | 88.1 | 163162 | 19.2 | 17.5 / 89.6 / 0.0 | 203 |
+| F | default:T.64 | 1 | 27 | 2 (0) | overflow 1, threshold 1 | 60.8 / 34.2 / 95.0 | 19.7 | 5543 | 17.4 | 137.5 / 54.9 / 0.0 | 261 |
+| F | default:T1.16 | 1 | 92 | 24 (0) | overflow 22, threshold 2 | 61.2 / 487.7 / 548.9 | 89.5 | 33973 | 15.9 | 32.0 / 76.8 / 0.0 | 182 |
+| F1 | base-ref | 1 | 0 | 1 (0) | none | 0.0 / 12.8 / 12.8 | 0.0 | 0 | - | - / - / - | 126 |
+| F1 | default:I | 1 | 2 | 0 (0) | none | 0.3 / 0.0 / 0.3 | 0.0 | 0 | 12.5 | 21.0 / 14.0 / 0.0 | 128 |
+| F1 | default:T.16 | 1 | 1 | 0 (0) | none | 0.1 / 0.0 / 0.1 | 0.0 | 0 | 12.5 | 16.5 / 0.0 / 0.0 | 128 |
+| F1 | default:T.4 | 1 | 4 | 0 (0) | none | 0.7 / 0.0 / 0.7 | 0.1 | 39 | 12.6 | 17.0 / 15.5 / 0.0 | 121 |
+| F1 | default:T1.16 | 1 | 1 | 0 (0) | none | 0.1 / 0.0 / 0.1 | 0.1 | 0 | 12.5 | 16.0 / 0.0 / 0.0 | 126 |
+| S | base-ref | 1 | 0 | 180 (135) | none | 0.0 / 2284.4 / 2284.4 | 0.0 | 0 | - | - / - / - | 120 |
+| S | default:I | 1 | 82 | 134 (136) | none | 15.1 / 1704.5 / 1719.7 | 0.1 | 2941 | 12.6 | 21.6 / 33.9 / 0.0 | 117 |
+| S | default:T.16 | 1 | 39 | 135 (137) | none | 3.2 / 1718.4 / 1721.7 | 3.0 | 339 | 13.8 | 33.1 / 36.8 / 0.0 | 136 |
+| S | default:T.4 | 1 | 167 | 134 (136) | none | 12.6 / 1704.5 / 1717.1 | 5.0 | 1578 | 15.3 | 18.9 / 36.8 / 0.0 | 117 |
+| S | default:T.64 | 1 | 9 | 135 (137) | none | 0.7 / 1718.4 / 1719.2 | 2.2 | 117 | 13.0 | 129.0 / 36.8 / 0.0 | 232 |
+| S | default:T1.16 | 1 | 39 | 135 (137) | none | 2.6 / 1718.4 / 1721.0 | 4.2 | 466 | 14.5 | 32.0 / 36.8 / 0.0 | 132 |
+| T1 | base-ref | 1 | 0 | 16 (0) | none | 0.0 / 199.4 / 199.4 | 0.0 | 0 | - | - / - / - | 83 |
+| T1 | default:I | 1 | 25 | 0 (0) | none | 0.3 / 0.0 / 0.3 | 0.0 | 133 | 12.5 | 21.0 / 13.5 / 0.0 | 75 |
+| T1 | default:T.16 | 1 | 12 | 0 (0) | none | 0.1 / 0.0 / 0.1 | 0.0 | 13 | 12.5 | 33.0 / 13.5 / 0.0 | 91 |
+| T1 | default:T.4 | 1 | 50 | 0 (0) | none | 0.5 / 0.0 / 0.5 | 0.0 | 49 | 12.5 | 17.0 / 13.5 / 0.0 | 67 |
+| T1 | default:T.64 | 1 | 3 | 0 (0) | none | 0.0 / 0.0 / 0.0 | 0.0 | 12 | 12.5 | 129.0 / 13.5 / 0.0 | 188 |
+| T1 | default:T1.16 | 1 | 12 | 0 (0) | none | 0.1 / 0.0 / 0.1 | 0.1 | 39 | 12.6 | 32.0 / 13.5 / 0.0 | 91 |
+| T2 | base-ref | 1 | 0 | 11 (1) | none | 0.0 / 140.4 / 140.4 | 0.0 | 0 | - | - / - / - | 85 |
+| T2 | default:I | 1 | 15 | 1 (1) | none | 4.7 / 12.5 / 17.2 | 0.0 | 273 | 12.5 | 21.0 / 30.4 / 0.0 | 80 |
+| T2 | default:T.16 | 1 | 7 | 1 (1) | none | 2.3 / 12.5 / 14.8 | 0.8 | 106 | 13.3 | 33.1 / 17.0 / 0.0 | 97 |
+| T2 | default:T.4 | 1 | 32 | 1 (1) | none | 5.4 / 12.5 / 17.9 | 2.2 | 1063 | 14.6 | 17.5 / 30.4 / 0.0 | 75 |
+| T2 | default:T.64 | 1 | 1 | 1 (1) | none | 0.4 / 12.5 / 12.9 | 0.0 | 27 | 12.5 | 79.0 / 17.0 / 0.0 | 180 |
+| T2 | default:T1.16 | 1 | 7 | 1 (1) | none | 1.6 / 12.5 / 14.0 | 1.6 | 301 | 14.0 | 32.0 / 17.0 / 0.0 | 96 |
+| T3 | base-ref | 1 | 0 | 7 (0) | none | 0.0 / 87.5 / 87.5 | 0.0 | 0 | - | - / - / - | 89 |
+| T3 | default:I | 1 | 13 | 0 (0) | none | 0.4 / 0.0 / 0.4 | 0.0 | 15 | 12.5 | 21.0 / 15.0 / 0.0 | 77 |
+| T3 | default:T.16 | 1 | 6 | 0 (0) | none | 0.0 / 0.0 / 0.0 | 0.0 | 7 | 12.5 | 33.0 / 13.5 / 0.0 | 91 |
+| T3 | default:T.4 | 1 | 26 | 0 (0) | none | 1.0 / 0.0 / 1.0 | 0.2 | 155 | 12.7 | 17.0 / 15.0 / 0.0 | 70 |
+| T3 | default:T.64 | 1 | 1 | 0 (0) | none | 0.0 / 0.0 / 0.0 | 0.0 | 1 | 12.5 | 64.5 / 0.0 / 0.0 | 165 |
+| T3 | default:T1.16 | 1 | 6 | 0 (0) | none | 0.1 / 0.0 / 0.1 | 0.1 | 29 | 12.5 | 32.0 / 13.5 / 0.0 | 91 |
+| T4 | base-ref | 1 | 0 | 3 (0) | none | 0.0 / 37.5 / 37.5 | 0.0 | 0 | - | - / - / - | 82 |
+| T4 | default:I | 1 | 5 | 0 (0) | none | 0.4 / 0.0 / 0.4 | 0.0 | 145 | 12.5 | 21.0 / 13.5 / 0.0 | 75 |
+| T4 | default:T.16 | 1 | 2 | 0 (0) | none | 0.1 / 0.0 / 0.1 | 0.1 | 59 | 12.5 | 32.5 / 13.5 / 0.0 | 92 |
+| T4 | default:T.4 | 1 | 11 | 0 (0) | none | 0.2 / 0.0 / 0.2 | 0.1 | 130 | 12.5 | 17.0 / 13.5 / 0.0 | 67 |
+| T4 | default:T1.16 | 1 | 2 | 0 (0) | none | 0.1 / 0.0 / 0.1 | 0.1 | 36 | 12.5 | 32.0 / 13.5 / 0.0 | 91 |
+| T5 | base-ref | 1 | 0 | 2 (0) | none | 0.0 / 24.9 / 24.9 | 0.0 | 0 | - | - / - / - | 82 |
+| T5 | default:I | 1 | 4 | 0 (0) | none | 0.0 / 0.0 / 0.0 | 0.0 | 48 | 12.5 | 21.0 / 13.5 / 0.0 | 75 |
+| T5 | default:T.16 | 1 | 2 | 0 (0) | none | 0.0 / 0.0 / 0.0 | 0.0 | 27 | 12.5 | 32.5 / 13.5 / 0.0 | 90 |
+| T5 | default:T.4 | 1 | 8 | 0 (0) | none | 0.1 / 0.0 / 0.1 | 0.0 | 32 | 12.5 | 17.0 / 13.5 / 0.0 | 66 |
+| T5 | default:T1.16 | 1 | 2 | 0 (0) | none | 0.0 / 0.0 / 0.0 | 0.0 | 21 | 12.5 | 32.0 / 13.5 / 0.0 | 90 |
+
+### The counted samples' counts at 15 workers (untimed, after the holds)
+
+Three `gc-log` runs a cell (f1e562d1's `zones,gc-log`; the base's `gc-log`), outside any hold after
+the second evening's chain, the 15-worker executor at the count-up's default; a cell's range where
+its runs differ. **`forced_by=headroom` forces no full collection in any cell** (the headroom's
+allowance, about four times what 15 threads leave: the second review's re-check, n1). The forced
+full collections at 15 workers are the old zone's threshold alone — F 3 to 15 a run in stage T and
+T1, rung 10 at 128 MiB 3 in every stage T setting —, and no remembered set overflows (F under the
+reference executor overflowed 1 to 22 times). Every zoned setting copies less than the base on
+every program of rung 11 (S 2 273 → 1 667 to 1 695 MiB; F 1 127 to 1 199 → 79 to 317; T1 to T5
+and F1 under 18 MiB from 13 to 199); on rung 10 stage T copies 808 to 1 643 MiB over the loop and
+the request against the base's 1 477 to 2 212 (T1 568 to 1 368), while stage I copies 1 636 at 128
+MiB, 2 175 to 2 716 at 512 MiB and 3 256 at 1 GiB, its minor collections copying the young retained
+heap whole beside the request (D.6).
+
+Rung 10 (the loop and the request after it):
+
+| sample | condition | runs | minor n | full n (requested) | forced (by) | MiB copied minor / full / all | MiB tenured | records | old live MiB end | touched peak MiB: young / old / side | footprint MiB | wall s |
+|---|---|---:|---|---|---|---|---|---|---|---|---|---|
+| 1024 B × 2000000, rung 10: churn over 1024 MiB, forked | base-par | 3 | 0 | 2 (1) | none | 0.0 / 2187.2 / 2187.2 | 0.0 | 0 | - | - / - / - | 4497 | 5.8–5.9 |
+| 1024 B × 2000000, rung 10: churn over 1024 MiB, forked | par:I | 3 | 2 | 1 (1) | none | 2162.3 / 1093.6 / 3255.9 | 0.0 | 26 | 12.5 | 4332.1–4335.5 / 33.9–40.9 / 0.0 | 4407–4419 | 5.9–7.1 |
+| 1024 B × 2000000, rung 10: churn over 1024 MiB, forked | par:T.16 | 3 | 141 | 1 (1) | none | 545.3 / 1093.6 / 1638.9 | 274.7 | 66417–66510 | 1093.6 | 72.2 / 2439.4 / 0.0 | 2857 | 5.8 |
+| 1024 B × 2000000, rung 10: churn over 1024 MiB, forked | par:T.4 | 3 | 582 | 1 (1) | none | 549.2 / 1093.6 / 1642.8 | 274.7 | 66913–67327 | 1093.6 | 20.8–27.7 / 2464.3–2466.9 / 0.0 | 2809–2827 | 5.9 |
+| 1024 B × 2000000, rung 10: churn over 1024 MiB, forked | par:T.64 | 3 | 35 | 1 (1) | none | 535.5 / 1093.6 / 1629.1 | 274.7 | 65187–65309 | 1093.6 | 263.7 / 2337.1 / 0.0 | 3028–3029 | 5.7–5.8 |
+| 1024 B × 2000000, rung 10: churn over 1024 MiB, forked | par:T1.16 | 3 | 141 | 1 (1) | none | 274.3 / 1093.6 / 1367.9 | 274.8 | 33472–33514 | 1093.6 | 32.0 / 2465.1 / 0.0 | 2823 | 5.7–5.9 |
+| 1024 B × 2000000, rung 10: churn over 128 MiB, forked | base-par | 3 | 0 | 10–11 (1) | none | 0.0 / 1477.2–1625.0 / 1477.2–1625.0 | 0.0 | 0 | - | - / - / - | 845–872 | 3.5–3.7 |
+| 1024 B × 2000000, rung 10: churn over 128 MiB, forked | par:I | 3 | 11 | 1 (1) | none | 1488.0 / 147.7 / 1635.8 | 0.0 | 143 | 12.5 | 697.4–714.6 / 33.9 / 0.0 | 766–783 | 3.5–3.6 |
+| 1024 B × 2000000, rung 10: churn over 128 MiB, forked | par:T.16 | 3 | 140 | 2 (1) | threshold 3 | 539.5 / 295.5 / 834.9 | 274.7 | 65592–65784 | 147.7 | 72.2 / 572.2 / 0.0 | 715 | 3.5–4.3 |
+| 1024 B × 2000000, rung 10: churn over 128 MiB, forked | par:T.4 | 3 | 581 | 2 (1) | threshold 3 | 547.7 / 295.5 / 843.2 | 274.7 | 67125–67227 | 147.7 | 20.7–20.8 / 574.6–576.2 / 0.0 | 655–656 | 3.6–3.7 |
+| 1024 B × 2000000, rung 10: churn over 128 MiB, forked | par:T.64 | 3 | 34 | 2 (1) | threshold 3 | 512.3 / 295.5 / 807.7 | 274.7 | 61945–62341 | 147.7 | 259.6–263.1 / 552.8–559.8 / 0.0 | 909–917 | 3.5–3.6 |
+| 1024 B × 2000000, rung 10: churn over 128 MiB, forked | par:T1.16 | 3 | 140 | 2 (1) | threshold 3 | 272.4 / 295.5 / 567.8 | 274.8 | 33190–33266 | 147.7 | 32.0 / 576.8 / 0.0 | 672–673 | 3.5 |
+| 1024 B × 2000000, rung 10: churn over 512 MiB, forked | base-par | 3 | 0 | 4 (1) | none | 0.0 / 2212.4 / 2212.4 | 0.0 | 0 | - | - / - / - | 2346–2419 | 4.4–4.8 |
+| 1024 B × 2000000, rung 10: churn over 512 MiB, forked | par:I | 3 | 3–4 | 1 (1) | none | 1621.9–2162.6 / 553.1 / 2175.0–2715.7 | 0.0 | 39–52 | 12.5 | 2180.8–2264.9 / 33.9–40.9 / 0.0 | 2263–2336 | 4.5–4.6 |
+| 1024 B × 2000000, rung 10: churn over 512 MiB, forked | par:T.16 | 3 | 141 | 1 (1) | none | 545.3 / 553.1 / 1098.4 | 274.7 | 66525–66577 | 553.1 | 72.2 / 1356.3 / 0.0 | 1772 | 4.4–4.5 |
+| 1024 B × 2000000, rung 10: churn over 512 MiB, forked | par:T.4 | 3 | 582 | 1 (1) | none | 549.2 / 553.1 / 1102.3 | 274.7 | 67402–67477 | 553.1 | 20.8 / 1384.0 / 0.0 | 1722–1724 | 4.6 |
+| 1024 B × 2000000, rung 10: churn over 512 MiB, forked | par:T.64 | 3 | 35 | 1 (1) | none | 535.5 / 553.1 / 1088.6 | 274.7 | 64787–65296 | 553.1 | 263.7–270.7 / 1285.3–1292.3 / 0.0 | 1943–1962 | 4.4–4.5 |
+| 1024 B × 2000000, rung 10: churn over 512 MiB, forked | par:T1.16 | 3 | 141 | 1 (1) | none | 274.3 / 553.1 / 827.4 | 274.8 | 33533–33559 | 553.1 | 32.0 / 1386.7 / 0.0 | 1737–1738 | 4.5 |
+
+Rung 11 (the whole run):
+
+| sample | condition | runs | minor n | full n (requested) | forced (by) | MiB copied minor / full / all | MiB tenured | records | old live MiB end | touched peak MiB: young / old / side | footprint MiB | wall s |
+|---|---|---:|---|---|---|---|---|---|---|---|---|---|
+| F | base-par | 3 | 0 | 77–83 (0) | none | 0.0 / 1126.7–1199.2 / 1126.7–1199.2 | 0.0 | 0 | - | - / - / - | 250–256 | 17.9–18.8 |
+| F | par:I | 3 | 99–135 | 0 (0) | none | 198.5–224.4 / 0.0 / 198.5–224.4 | 0.0 | 47–60 | 12.5 | 105.4–186.4 / 16.5–17.0 / 0.0 | 242–308 | 17.4–17.5 |
+| F | par:T.16 | 3 | 117 | 2 (0) | threshold 6 | 129.6–133.3 / 36.2–37.3 / 166.2–170.6 | 47.2–48.6 | 61509–62248 | 39.0–40.8 | 38.8–39.5 / 75.5–77.5 / 0.0 | 235–241 | 17.7–18.0 |
+| F | par:T.4 | 3 | 474–475 | 5 (0) | threshold 15 | 229.7–233.0 / 83.3–84.3 / 313.0–317.2 | 89.1–89.7 | 205508–208535 | 14.8–15.9 | 19.7–20.0 / 82.7–87.8 / 0.0 | 242–252 | 18.0–20.6 |
+| F | par:T.64 | 3 | 29 | 1 (0) | threshold 3 | 60.4–62.1 / 19.0–20.6 / 79.3–82.7 | 19.2–20.5 | 10564–10986 | 22.6–24.4 | 139.5–140.4 / 56.8–59.1 / 0.0 | 304–305 | 17.8–17.9 |
+| F | par:T1.16 | 3 | 114 | 5 (0) | threshold 15 | 89.4–90.3 / 85.5–86.7 / 174.9–176.9 | 94.1–95.1 | 76427–77678 | 17.4–19.6 | 32.0 / 88.9–92.4 / 0.0 | 232–243 | 18.0–19.4 |
+| F1 | base-par | 3 | 0 | 1 (0) | none | 0.0 / 12.9–13.0 / 12.9–13.0 | 0.0 | 0 | - | - / - / - | 128–130 | 0.4 |
+| F1 | par:I | 3 | 2 | 0 (0) | none | 0.3 / 0.0 / 0.3 | 0.0 | 0 | 12.5 | 21.0 / 13.5–14.5 / 0.0 | 128–131 | 0.4 |
+| F1 | par:T.16 | 3 | 1 | 0 (0) | none | 0.1 / 0.0 / 0.1 | 0.0 | 0 | 12.5 | 16.5 / 0.0 / 0.0 | 128–129 | 0.4 |
+| F1 | par:T.4 | 3 | 4 | 0 (0) | none | 0.8–0.9 / 0.0 / 0.8–0.9 | 0.2 | 105–139 | 12.6 | 17.0 / 13.5–14.6 / 0.0 | 123–124 | 0.4 |
+| F1 | par:T1.16 | 3 | 1 | 0 (0) | none | 0.1 / 0.0 / 0.1 | 0.1 | 0 | 12.5 | 16.0 / 0.0 / 0.0 | 129–131 | 0.4 |
+| S | base-par | 3 | 0 | 179 (132) | none | 0.0 / 2272.5–2273.2 / 2272.5–2273.2 | 0.0 | 0 | - | - / - / - | 123–124 | 27.6–27.8 |
+| S | par:I | 3 | 81 | 132 (134) | none | 13.5–13.6 / 1680.9–1681.0 / 1694.5–1694.7 | 0.1 | 2890–2917 | 12.6 | 21.1–21.2 / 29.9–33.9 / 0.0 | 115–119 | 27.6–27.8 |
+| S | par:T.16 | 3 | 40 | 131 (133) | none | 3.2–3.6 / 1666.9–1667.1 / 1670.3–1670.5 | 3.0 | 504–510 | 13.8 | 33.1 / 36.3–36.8 / 0.0 | 136–139 | 27.7–28.4 |
+| S | par:T.4 | 3 | 164–165 | 130–131 (132–133) | none | 12.7–12.8 / 1654.8–1667.1 / 1667.5–1679.9 | 5.0 | 1651–1657 | 15.1 | 17.5–20.5 / 36.6–43.3 / 0.0 | 117–128 | 28.1–28.4 |
+| S | par:T.64 | 3 | 9 | 132 (134) | none | 0.7 / 1681.0–1681.1 / 1681.6–1681.7 | 2.2 | 118 | 13.0 | 129.0 / 36.2–36.8 / 0.0 | 232–238 | 27.8–28.0 |
+| S | par:T1.16 | 3 | 40 | 131 (133) | none | 2.6–3.0 / 1667.0–1667.1 / 1669.7–1670.0 | 4.0–4.4 | 583–602 | 14.3–14.7 | 32.0 / 36.3–43.6 / 0.0 | 139–147 | 27.9–29.4 |
+| T1 | base-par | 3 | 0 | 16 (0) | none | 0.0 / 199.4 / 199.4 | 0.0 | 0 | - | - / - / - | 84 | 9.7 |
+| T1 | par:I | 3 | 25 | 0 (0) | none | 0.3 / 0.0 / 0.3 | 0.0 | 133 | 12.5 | 21.0 / 13.5 / 0.0 | 77 | 9.8 |
+| T1 | par:T.16 | 3 | 12 | 0 (0) | none | 0.1 / 0.0 / 0.1 | 0.0 | 13 | 12.5 | 33.0 / 13.5 / 0.0 | 93 | 9.8–9.9 |
+| T1 | par:T.4 | 3 | 50 | 0 (0) | none | 0.5–0.6 / 0.0 / 0.5–0.6 | 0.0 | 49 | 12.5 | 17.0 / 13.5 / 0.0 | 69 | 9.8–9.9 |
+| T1 | par:T.64 | 3 | 3 | 0 (0) | none | 0.0–0.1 / 0.0 / 0.0–0.1 | 0.0 | 12 | 12.5 | 129.0 / 13.5 / 0.0 | 188 | 9.8 |
+| T1 | par:T1.16 | 3 | 12 | 0 (0) | none | 0.2 / 0.0 / 0.2 | 0.2 | 34–46 | 12.6–12.7 | 32.0 / 13.5 / 0.0 | 92–93 | 9.8 |
+| T2 | base-par | 3 | 0 | 10 (1) | none | 0.0 / 127.7 / 127.7 | 0.0 | 0 | - | - / - / - | 86–87 | 4.7–4.8 |
+| T2 | par:I | 3 | 15 | 1 (1) | none | 4.7 / 12.5 / 17.2 | 0.0 | 299–306 | 12.5 | 21.1 / 17.0–20.5 / 0.0 | 81–85 | 4.8–4.9 |
+| T2 | par:T.16 | 3 | 7 | 1 (1) | none | 2.1 / 12.5 / 14.6 | 0.8 | 106 | 13.3 | 33.1–33.2 / 17.0–20.5 / 0.0 | 98–102 | 4.7–4.8 |
+| T2 | par:T.4 | 3 | 29 | 1 (1) | none | 5.3 / 12.5 / 17.8 | 2.1 | 757–763 | 14.6 | 17.0 / 17.0–20.5 / 0.0 | 76–80 | 4.8 |
+| T2 | par:T.64 | 3 | 1 | 1 (1) | none | 0.4 / 12.5 / 12.8–12.9 | 0.0 | 27 | 12.5 | 76.5 / 17.0–20.5 / 0.0 | 181–185 | 4.8 |
+| T2 | par:T1.16 | 3 | 7 | 1 (1) | none | 1.6 / 12.5 / 14.0–14.1 | 1.6 | 214–229 | 14.0–14.1 | 32.0 / 17.0–20.5 / 0.0 | 98–102 | 4.8 |
+| T3 | base-par | 3 | 0 | 8 (0) | none | 0.0 / 100.2 / 100.2 | 0.0 | 0 | - | - / - / - | 87–88 | 1.4–1.5 |
+| T3 | par:I | 3 | 9–11 | 0 (0) | none | 0.6 / 0.0 / 0.6 | 0.0 | 10–13 | 12.5 | 26.8–31.5 / 14.5–16.5 / 0.0 | 90–96 | 1.4–1.5 |
+| T3 | par:T.16 | 3 | 6 | 0 (0) | none | 0.0–0.1 / 0.0 / 0.0–0.1 | 0.0 | 7 | 12.5 | 33.0 / 13.5 / 0.0 | 94 | 1.4–1.5 |
+| T3 | par:T.4 | 3 | 26 | 0 (0) | none | 1.0–1.2 / 0.0 / 1.0–1.2 | 0.2 | 192–203 | 12.7 | 17.0 / 14.5 / 0.0 | 72–73 | 1.4–1.5 |
+| T3 | par:T.64 | 3 | 1 | 0 (0) | none | 0.0 / 0.0 / 0.0 | 0.0 | 1 | 12.5 | 64.5 / 0.0 / 0.0 | 168–169 | 1.4 |
+| T3 | par:T1.16 | 3 | 6 | 0 (0) | none | 0.1 / 0.0 / 0.1 | 0.1 | 30–41 | 12.5 | 32.0 / 13.5 / 0.0 | 94 | 1.4 |
+| T4 | base-par | 3 | 0 | 3 (0) | none | 0.0 / 37.5 / 37.5 | 0.0 | 0 | - | - / - / - | 84–85 | 1.6 |
+| T4 | par:I | 3 | 6 | 0 (0) | none | 0.5 / 0.0 / 0.5 | 0.0 | 177 | 12.5 | 21.0 / 13.5 / 0.0 | 76–77 | 1.6 |
+| T4 | par:T.16 | 3 | 3 | 0 (0) | none | 0.2 / 0.0 / 0.2 | 0.1 | 84–85 | 12.5 | 33.0 / 13.5 / 0.0 | 92–93 | 1.6 |
+| T4 | par:T.4 | 3 | 12 | 0 (0) | none | 0.3 / 0.0 / 0.3 | 0.1 | 134–136 | 12.6 | 17.0 / 13.5 / 0.0 | 69 | 1.6–1.7 |
+| T4 | par:T1.16 | 3 | 3 | 0 (0) | none | 0.1 / 0.0 / 0.1 | 0.1 | 61–63 | 12.6 | 32.0 / 13.5 / 0.0 | 92 | 1.6–1.7 |
+| T5 | base-par | 3 | 0 | 2 (0) | none | 0.0 / 24.9 / 24.9 | 0.0 | 0 | - | - / - / - | 83 | 1.2–1.3 |
+| T5 | par:I | 3 | 4 | 0 (0) | none | 0.0 / 0.0 / 0.0 | 0.0 | 47 | 12.5 | 21.0 / 13.5 / 0.0 | 76 | 1.2–1.3 |
+| T5 | par:T.16 | 3 | 2 | 0 (0) | none | 0.0 / 0.0 / 0.0 | 0.0 | 26 | 12.5 | 32.5 / 13.5 / 0.0 | 91–92 | 1.2–1.3 |
+| T5 | par:T.4 | 3 | 8 | 0 (0) | none | 0.1 / 0.0 / 0.1 | 0.0 | 33 | 12.5 | 17.0 / 13.5 / 0.0 | 68–70 | 1.2–1.3 |
+| T5 | par:T1.16 | 3 | 2 | 0 (0) | none | 0.0 / 0.0 / 0.0 | 0.0 | 18 | 12.5 | 32.0 / 13.5 / 0.0 | 91–92 | 1.2–1.3 |
+
+### The method cache's lookups (rung 11, the reference executor, the `gc-census` builds)
+
+Every fill of the interpreter's method cache after a miss (the census's `lookups`), over the run and
+per collection of the same program and setting in the counts above:
+
+| program | base: lookups / collections / per collection | stage I | stage T at 16 MiB |
+|---|---|---|---|
+| S | 3,760,568 / 180 / 20,892 | 3,065,177 / 216 / 14,191 | 2,963,758 / 174 / 17,033 |
+| T1 | 1,672,084 / 16 / 104,505 | 1,235,873 / 25 / 49,435 | 1,235,873 / 12 / 102,989 |
+| T2 | 338,007 / 11 / 30,728 | 924,038 / 16 / 57,752 | 385,040 / 8 / 48,130 |
+| T3 | 192,197 / 7 / 27,457 | 484,914 / 13 / 37,301 | 484,914 / 6 / 80,819 |
+| T4 | 287,231 / 3 / 95,744 | 303,787 / 5 / 60,757 | 303,787 / 2 / 151,894 |
+| T5 | 149,571 / 2 / 74,786 | 141,679 / 4 / 35,420 | 141,679 / 2 / 70,840 |
+| F | 12,705,096 / 123 / 103,293 | 12,887,852 / 276 / 46,695 | 11,753,644 / 116 / 101,325 |
+| F1 | 61,027 / 1 / 61,027 | 80,790 / 2 / 40,395 | 80,790 / 1 / 80,790 |
+
+### Rung 3 at the reference executor (beside, blocking nothing)
+
+The sliding window of 1 024-byte objects over 1, 8 and 32 MiB (`r3-1`, `r3-8`, `r3-32`), the
+collections over the loop and the MiB they copied (the `gc-log` builds' pauses are not readings):
+
+| sample | executor | setting | minor | full | MiB minor / full | forced |
+|---|---|---|---|---|---|---|
+| r3-1 | ref | I | 175 | 1 | 176.6 / 12.5 | - |
+| r3-1 | ref | T.16 | 124 | 1 | 124.0 / 12.5 | - |
+| r3-1 | ref | T.4 | 496 | 1 | 495.9 / 12.5 | - |
+| r3-1 | ref | T.64 | 31 | 1 | 31.0 / 12.5 | - |
+| r3-1 | ref | T1.16 | 116 | 9 | 116.0 / 120.2 | threshold8 |
+| r3-1 | ref | base | 0 | 15 | 0.0 / 200.9 | - |
+| r3-32 | ref | I | 7 | 1 | 201.7 / 12.7 | - |
+| r3-32 | ref | T.16 | 118 | 7 | 3663.1 / 280.9 | threshold6 |
+| r3-32 | ref | T.4 | 491 | 6 | 3903.0 / 228.2 | threshold5 |
+| r3-32 | ref | T.64 | 31 | 1 | 992.0 / 12.7 | - |
+| r3-32 | ref | T1.16 | 119 | 6 | 1903.5 / 236.2 | threshold5 |
+| r3-32 | ref | base | 0 | 6 | 0.0 / 216.9 | - |
+| r3-8 | ref | I | 22 | 1 | 177.4 / 12.5 | - |
+| r3-8 | ref | T.16 | 124 | 1 | 992.0 / 12.5 | - |
+| r3-8 | ref | T.4 | 486 | 11 | 3843.1 / 217.7 | threshold10 |
+| r3-8 | ref | T.64 | 31 | 1 | 248.0 / 12.5 | - |
+| r3-8 | ref | T1.16 | 114 | 11 | 912.0 / 217.7 | threshold10 |
+| r3-8 | ref | base | 0 | 10 | 0.0 / 197.1 | - |
+
+*Counted on 2026-11-19 before the holds (f1e562d1's `zones,gc-log` and the base's; equal to
+fed9bc61's counts of that morning).*
+
+### Rung 3 and the `serve` soak at 15 workers (beside, blocking nothing; after the holds)
+
+The same `gc-log` builds, outside any hold: rung 3's sliding window of 1 024-byte objects over 1, 8
+and 32 MiB, and the `serve` soak (`tools/serve_soak.py`: ten minutes, four sessions, a throw-away
+server on `--port 0` stopped by its exact pid), each at the 15-worker executor; collections over the
+loop (the soak: over its ten minutes), MiB copied by minor and full collections, the forced full
+collections by trigger, the longest pause and the pauses' sum, and rung 3's own reading of its loop.
+
+| sample | executor | setting | minor | full | MiB minor / full | forced | longest ms | sum ms | doit (loop) |
+|---|---|---|---|---|---|---|---|---|---|
+| r3-1 | par | I | 188 | 1 | 189.8 / 12.5 | - | 1.29 | 45.9 | 2263 ms loop, 188 coll, 44.6 ms |
+| r3-1 | par | T.16 | 124 | 1 | 124.0 / 12.5 | - | 1.20 | 22.5 | 2276 ms loop, 124 coll, 21.3 ms |
+| r3-1 | par | T.4 | 496 | 1 | 495.9 / 12.5 | - | 1.23 | 89.6 | 2328 ms loop, 496 coll, 88.4 ms |
+| r3-1 | par | T.64 | 31 | 1 | 31.0 / 12.5 | - | 1.08 | 6.8 | 2262 ms loop, 31 coll, 5.7 ms |
+| r3-1 | par | T1.16 | 116 | 9 | 116.0 / 120.2 | threshold8 | 1.32 | 30.2 | 2249 ms loop, 124 coll, 28.9 ms |
+| r3-1 | par | base | 0 | 54 | 0.0 / 725.9 | - | 4.07 | 52.8 | 2309 ms loop, 53 coll, 51.6 ms |
+| r3-32 | par | I | 40 | 1 | 1265.8 / 12.7 | - | 1.46 | 35.7 | 2275 ms loop, 40 coll, 34.5 ms |
+| r3-32 | par | T.16 | 99 | 26 | 2745.5 / 1130.3 | threshold25 | 2.06 | 146.1 | 2358 ms loop, 124 coll, 145.0 ms |
+| r3-32 | par | T.4 | 471 | 33 | 3580.6 / 1434.8 | threshold32 | 3.16 | 331.4 | 2562 ms loop, 503 coll, 330.0 ms |
+| r3-32 | par | T.64 | 31 | 1 | 992.0 / 12.7 | - | 4.03 | 37.7 | 2292 ms loop, 31 coll, 36.4 ms |
+| r3-32 | par | T1.16 | 97 | 28 | 1547.0 / 1219.6 | threshold27 | 2.03 | 127.1 | 2375 ms loop, 124 coll, 125.8 ms |
+| r3-32 | par | base | 0 | 22 | 0.0 / 932.0 | - | 2.15 | 38.5 | 2381 ms loop, 21 coll, 37.5 ms |
+| r3-8 | par | I | 67 | 1 | 540.1 / 12.5 | - | 1.48 | 31.4 | 2308 ms loop, 67 coll, 30.0 ms |
+| r3-8 | par | T.16 | 124 | 1 | 992.0 / 12.5 | - | 1.20 | 71.8 | 2299 ms loop, 124 coll, 70.6 ms |
+| r3-8 | par | T.4 | 458 | 47 | 3417.5 / 956.5 | threshold46 | 1.41 | 325.8 | 2562 ms loop, 504 coll, 324.6 ms |
+| r3-8 | par | T.64 | 31 | 1 | 248.0 / 12.5 | - | 1.28 | 17.6 | 2305 ms loop, 31 coll, 16.3 ms |
+| r3-8 | par | T1.16 | 93 | 32 | 744.0 / 648.7 | threshold31 | 1.32 | 82.6 | 2345 ms loop, 124 coll, 81.4 ms |
+| r3-8 | par | base | 0 | 42 | 0.0 / 853.6 | - | 1.45 | 45.8 | 2193 ms loop, 41 coll, 44.4 ms |
+
+At 15 workers the base's own rule collects more often than under the reference executor (54, 42 and
+22 full collections in the three windows against 15, 10 and 6), so stage T's tenure-then-die reads
+closer to it than at the reference executor: in the 8 and 32 MiB windows stage T at 4 and 16 MiB and
+T1 copy 1.2 to 5.4 times the base's MiB (the reference executor's 5 to 21), the old zone's threshold
+forcing 25 to 46 full collections at T.4, T.16 and T1 (T.16 none in the 8 MiB window), their pauses'
+sum 72 to 331 ms against the base's 46 and 39; T.64 copies 0.3 and 1.1 times; stage I 0.65 and 1.37
+times. In the 1 MiB window every zoned setting copies less (0.06 to 0.70 times). The longest pause
+stays at 1.1 to 4.0 ms in every setting (the base's 1.4 to 4.1).
+
+| sample | executor | setting | minor | full | MiB minor / full | forced | longest ms | sum ms | doit (loop) |
+|---|---|---|---|---|---|---|---|---|---|
+| soak | par | I | 542 | 0 | 33.2 / 0.0 | - | 0.24 | 48.8 | - |
+| soak | par | T.16 | 270 | 0 | 5.4 / 0.0 | - | 1.52 | 23.2 | - |
+| soak | par | T.4 | 1176 | 0 | 17.8 / 0.0 | - | 0.28 | 82.6 | - |
+| soak | par | T.64 | 70 | 0 | 1.8 / 0.0 | - | 0.11 | 5.4 | - |
+| soak | par | T1.16 | 267 | 0 | 6.1 / 0.0 | - | 0.30 | 22.2 | - |
+| soak | par | base | 0 | 373 | 0.0 / 4662.2 | - | 2.28 | 390.6 | - |
+
+**The `serve` soak** collects in the young zone alone in every zoned setting: no full collection in
+ten minutes (the base's 373), 1.8 to 33.2 MiB copied against the base's 4 662, the pauses' sum 5 to
+83 ms against 391, the longest pause 0.11 to 1.52 ms against 2.28; stage I made 542 minor
+collections, stage T 70 to 1 176 by N_Y.
+
+### The holds (2026-11-19 22:44 to 2026-11-20 08:00 and 2026-11-21 01:55 to 08:20)
+
+WS-P10.1's driver, one hold at a time under the measuring lock and the quiet-window protocol: AC
+power, `caffeinate -i -s` held by the driver, the sleep guard, 60 s of readings below 5 % before a
+start, a floor of ten readings, a settle guard before each command and one reading after it, a
+command read at 5 % or more before or after it marked and repeated once (ADR-025 D.4), both tries
+kept. **The first evening** ran the core and §34.4's C1, C6 and C5: its first start waited 97
+minutes (the Mac broke the 60 s span 27 times, at 1.8 to 19.2 %, median 4.6 %), the later starts 1
+to 11 minutes; no hold was voided, no settle guard fired, no hold spanned a sleep. **The second
+evening** ran the remainder, ten holds: the integrator's re-read of rung 10 at 512 MiB (Z10r),
+§34.4's C2 to C4 regrouped into six holds planned at 1.75 times their estimates (C2a to C4b, C4b
+with the soak's stage I row and the base's L0 beside it in one round), Z11rN, Z1 and D1. Its starts
+waited 1 to 13 minutes, its floors read 1.86 to 3.38 %, none dropped, none spanned a sleep. Two
+holds were voided once and restarted at once, as the protocol allows: C2a at its floor (its median
+10.3 %: four readings at 2.0 to 3.2 %, then six at 10.2 to 19.2 %, a system service at 86 % of a
+core), C3a after two settle guards in a row without a quiet reading (19.4 and 12.7 %; from its
+seventh minute the readings after its commands rose to 13.8 and 16.5 %, a system indexer at 95 % of
+a core); their restarts passed, and the voided tries' records are kept apart, unread.
+
+**The reading after each command.** Over the first evening every command's reading before it was
+quiet (at most 4.99 %), and the one reading after it read 5 % or more after 76 of the 79 tries of
+C1, C6 and C5 and after 7 of the 9 commands of the core — 83 of 93 tries in all, at 5.0 to 25.6 % —,
+the next command's settle-guard reading quiet again; over the second evening after 63 of its 107
+tries (60 of the 100 in C2a to C4b), at 5.0 to 25.0 %, two readings before a command at 5 % or more
+(C2b's settle guard at 7.8 %, then quiet; C3a's voided try). WS-P10.1's holds of 2026-11-18 read the
+same, 18 of 19 tries at 5 % or more after the command and none before. The reading after a command
+covers the two seconds after its process exits; read with the before-readings, it measures the
+command's own exit (a large heap given back) rather than a disturbance — an inference from the
+readings, not a trace. Under ADR-025 D.4's repeat-once rule every command but the benches that
+repeat their own rounds ("once") was therefore run twice where its first try read so: the repeated
+commands of C1, C6 and C5 ran 1.3 to 1.6 times their estimates and C5 deferred its last command, the
+soak's pauses under stage I, at the hold's bound, which stopped the first evening's chain, as its
+rule says. The rule stands (the integrator's ruling, 2026-11-20); the second evening planned for it
+and ran through. ADR-033's notes of this slice give the readings as evidence for ADR-025 D.4's
+question 2.
+
+Inside the benches that bracket their own runs (G10, G11, `shapes`), a round read at 5 % or more is
+marked by the bench (ADR-031 J.4): 64 of Z10's 200 bracketed runs, 17 of 120 in Z11r-a, 5 of 24 in
+Z11rF-a and 18 of 129 in Z11p-a; the tables below count, per cell, the timed runs kept marked.
+
+| hold | what | the lock | minutes | waited for quiet, min | floor (median), % | commands (tries) | marked: before / after the run | readings after the runs, % |
+|---|---|---|---:|---:|---:|---|---|---|
+| Z10 | rung 10 (G10), every setting; the pre-touch rows | 00:21 to 00:55 | 33.2 | 97 | 1.92 | 2 (2) | 0 / 2 | 6.5 to 6.7 |
+| Z11r-a | rung 11 (G11), the reference executor | 01:03 to 01:29 | 26.4 | 6 | 2.02 | 1 (1) | 0 / 0 | 4.3 to 4.3 |
+| Z11rF-a | rung 11's F, the reference executor | 01:32 to 02:03 | 31.4 | 1 | 1.97 | 1 (1) | 0 / 1 | 6.8 to 6.8 |
+| Z11p-a | rung 11, 15 workers | 02:06 to 02:39 | 32.7 | 1 | 2.17 | 1 (1) | 0 / 1 | 6.1 to 6.1 |
+| G1 | G.3: `interp` | 02:47 to 03:20 | 33.5 | 6 | 2.03 | 1 (1) | 0 / 1 | 6.2 to 6.2 |
+| G2 | G.3: the suites, `tx_costs --only plain` | 03:27 to 04:13 | 45.9 | 5 | 2.35 | 1 (1) | 0 / 1 | 8.1 to 8.1 |
+| G3 | G.3: `family_costs --only scaling` | 04:18 to 04:55 | 37.4 | 3 | 2.38 | 1 (1) | 0 / 1 | 22.2 to 22.2 |
+| C1 | §34.4: the checks, G.5, retry, `tm_costs`, `commit_clock`, `Plain` | 05:09 to 05:57 | 48.2 | 11 | 2.00 | 11 (20) | 0 / 19 | 4.8 to 23.2 |
+| C6 | §34.4: garbage collection, the soak's wall | 06:04 to 07:02 | 57.7 | 5 | 1.77 | 27 (47) | 0 / 39 | 4.6 to 25.6 |
+| C5 | §34.4: the futures demo, the soak's pauses (stage I's deferred); deferred: gc-soak@iL0 | 07:05 to 08:00 | 55.2 | 1 | 2.12 | 9 (18) | 0 / 18 | 5.3 to 23.9 |
+| *2026-11-21* | | | | | | | | |
+| Z10r | rung 10 at 512 MiB re-read: stage I and the base, the reference executor | 02:08 to 02:11 | 2.5 | 13 | 2.29 | 1 (1) | 0 / 1 | 6.0 to 6.0 |
+| C2a, voided (floor refused) | restarted once at once | 02:18 to 02:19 | 0.4 | 6 | 10.32 | 0 (0) | 0 / 0 | – |
+| C2a | §34.4: `tx_costs` rollback and detection, the strings, acceptor/witness/heap | 02:21 to 02:52 | 30.8 | 3 | 2.05 | 4 (6) | 0 / 3 | 2.2 to 6.0 |
+| C2b | §34.4: `tx_costs` failures, the subdivisions, `family_costs` recovery | 02:57 to 03:27 | 29.8 | 3 | 1.86 | 11 (19) | 1 / 13 | 2.3 to 13.0 |
+| C3a, voided (two settle guards in a row) | restarted once at once | 03:32 to 03:50 | 18.1 | 3 | 2.01 | 3 (5) | 1 / 4 | 2.5 to 16.5 |
+| C3a | §34.4: `family_costs` conflict, layers and members, parks; publication | 03:58 to 04:32 | 34.0 | 8 | 3.38 | 20 (29) | 0 / 14 | 1.9 to 13.7 |
+| C3b | §34.4: `family_costs` reads; `sched_costs` futures loops, contexts, class side | 04:36 to 05:06 | 29.5 | 3 | 1.95 | 20 (29) | 0 / 17 | 1.9 to 25.0 |
+| C4a | §34.4: the tag horizon (three of five configurations) | 05:17 to 05:47 | 30.3 | 9 | 2.50 | 3 (5) | 0 / 4 | 1.9 to 10.7 |
+| C4b | §34.4: the tag horizon (the rest); the soak's pauses, stage I with the base's L0 | 05:52 to 06:27 | 34.6 | 3 | 2.33 | 4 (7) | 0 / 5 | 3.4 to 18.7 |
+| Z11rN | rung 11's S and F at the other N_Y, the reference executor | 06:33 to 07:09 | 35.8 | 4 | 2.26 | 2 (2) | 0 / 0 | 2.9 to 4.8 |
+| Z1 | E.1's `--gc-threads 1`: rung 10 and 11, `gc-log` runs alone | 07:17 to 07:50 | 33.0 | 6 | 1.87 | 1 (1) | 0 / 0 | 3.5 to 3.5 |
+| D1 | ADR-032 G.2's `shapes`: the base, stage I, stage T at 16 MiB | 07:53 to 08:18 | 25.0 | 1 | 2.06 | 3 (3) | 0 / 2 | 3.6 to 5.6 |
+
+### The counted samples, timed (holds Z10, Z11r-a, Z11rF-a, Z11p-a)
+
+`gc_costs --only ladder` (the slice's bench, its base the main bench byte for byte) on the shipped
+binaries, the conditions alternating run by run, five timed runs a cell (rung 11's F three under
+the reference executor) and two `gc-log` runs a cell in the same hold (one for the pre-touch rows),
+on WS-P9.1's definitions as D.1 fixes them:
+
+- *Rung 10*: the loop is the collections between the setup's requested collection and the one the
+  sample requests after its loop (the `gc-log` runs); the request after the loop is read from the
+  timed binary (`req_pause_us`); **the pause number** is the larger of the loop's longest collection
+  of either kind and the request's longest over the timed runs, its median beside; the share is
+  the timed runs' median pauses around the loop over their median elapsed.
+- *Rung 11*: every collection of the `gc-log` runs (a zoned record without `zone=` left out: the
+  count-up's scratch heap under the knob); the pause number the longest of any kind (the programs
+  request none after their work); the share the median pause sum over the timed runs' median
+  elapsed less the base's `run --eval nil`; the request after the work (`MANYTALK_GC_REQUEST_AFTER`,
+  the integrator's word on question 1) read apart, in the zoned `gc-log` build alone (the base's has
+  no hook).
+- *MiB copied* by kind over the loop (rung 10) or the run (rung 11), the `gc-log` runs' median;
+  rung 10's base under the reference executor collects nowhere in the loop at 1 GiB. The exact
+  counts over the whole run, the setup and the request included, are the untimed table's above.
+- *Footprint*: the process's peak (`/usr/bin/time -l`), the timed runs' most.
+
+#### Rung 10, timed (hold Z10)
+
+| heap | executor | setting | the pause number, ms: most (from) | the request after the loop, timed: median (range) | 50 ms | share, % (the runs' range) | 5 % | minor: n / longest ms / MiB | full: n / longest ms / MiB | footprint, MiB | runs kept marked |
+|---|---|---|---:|---|---|---|---|---|---|---:|---:|
+| 128 MiB | reference | the base | 13.32 (the loop) | 8.68 (6.68–9.10) | pass | 0.98 (0.77–1.16) | pass | 0 / – / 0.0 | 3 / 13.32 / 443.2 | 2 228 | 2 |
+| 128 MiB | reference | stage I | 17.52 (the request) | 11.21 (9.99–17.52) | pass | 0.96 (0.91–1.62) | pass | 3 / 12.01 / 405.8 | 0 / – / 0.0 | 2 116 | 2 |
+| 128 MiB | reference | T at 4 MiB | 8.35 (the request) | 8.16 (7.99–8.35) | pass | 3.20 (2.88–6.63) | pass | 564 / 2.90 / 547.5 | 1 / 8.34 / 147.7 | 650 | 2 |
+| 128 MiB | reference | T at 16 MiB | 8.52 (the request) | 8.37 (6.53–8.52) | pass | 3.24 (3.21–5.68) | pass | 140 / 0.90 / 540.1 | 1 / 8.49 / 147.7 | 722 | 2 |
+| 128 MiB | reference | T at 64 MiB | 8.73 (the loop) | 8.39 (8.31–8.44) | pass | 1.91 (1.90–3.53) | pass | 34 / 1.80 / 512.8 | 1 / 8.73 / 147.7 | 909 | 2 |
+| 128 MiB | reference | T1 at 16 MiB | 8.43 (the loop) | 8.32 (8.28–8.36) | pass | 2.15 (2.02–4.10) | pass | 140 / 0.96 / 272.1 | 1 / 8.43 / 147.7 | 674 | 2 |
+| 128 MiB | 15 workers | the base | 9.22 (the loop) | 7.84 (7.06–9.18) | pass | 2.53 (1.86–2.73) | pass | 0 / – / 0.0 | 10 / 9.22 / 1 403.4 | 1 021 | 2 |
+| 128 MiB | 15 workers | stage I | 10.75 (the request) | 8.61 (7.54–10.75) | pass | 2.49 (2.45–2.68) | pass | 8 / 8.05 / 1 149.9 | 0 / – / 0.0 | 910 | 2 |
+| 128 MiB | 15 workers | T at 4 MiB | 8.59 (the loop) | 8.36 (8.12–8.40) | pass | 4.25 (4.20–5.18) | pass | 581 / 0.73 / 547.7 | 1 / 8.59 / 147.7 | 655 | 2 |
+| 128 MiB | 15 workers | T at 16 MiB | 9.67 (the request) | 8.61 (8.36–9.67) | pass | 2.92 (2.75–3.33) | pass | 140 / 0.94 / 539.5 | 1 / 8.43 / 147.7 | 722 | 2 |
+| 128 MiB | 15 workers | T at 64 MiB | 10.89 (the request) | 8.76 (8.44–10.89) | pass | 1.95 (1.88–2.89) | pass | 34 / 2.01 / 512.3 | 1 / 8.91 / 147.7 | 909 | 2 |
+| 128 MiB | 15 workers | T1 at 16 MiB | 26.57 (the request) | 8.67 (8.63–26.57) | pass | 2.18 (1.81–2.25) | pass | 140 / 1.04 / 272.4 | 1 / 6.13 / 147.7 | 672 | 2 |
+| 512 MiB | reference | the base | 35.66 (the request) | 33.93 (33.84–35.66) | pass | 0.95 (0.94–1.00) | pass | 0 / – / 0.0 | 1 / 30.29 / 553.1 | 3 407 | 2 |
+| 512 MiB | reference | stage I | 58.68 (the request) | 32.53 (31.40–58.68) | **fail** | 0.97 (0.94–1.76) | pass | 1 / 31.45 / 540.6 | 0 / – / 0.0 | 3 415 | 2 |
+| 512 MiB | reference | T at 4 MiB | 31.05 (the request) | 29.82 (29.52–31.05) | pass | 3.01 (2.57–8.97) | pass | 565 / 0.88 / 549.0 | 0 / – / 0.0 | 1 721 | 2 |
+| 512 MiB | reference | T at 16 MiB | 31.43 (the request) | 30.07 (29.93–31.43) | pass | 3.11 (3.06–3.60) | pass | 141 / 0.91 / 545.9 | 0 / – / 0.0 | 1 772 | 2 |
+| 512 MiB | reference | T at 64 MiB | 32.47 (the request) | 29.82 (29.76–32.47) | pass | 1.76 (1.74–1.80) | pass | 35 / 1.93 / 536.1 | 0 / – / 0.0 | 1 944 | 2 |
+| 512 MiB | reference | T1 at 16 MiB | 31.84 (the request) | 29.99 (29.57–31.84) | pass | 1.84 (1.69–1.93) | pass | 141 / 0.99 / 274.0 | 0 / – / 0.0 | 1 735 | 2 |
+| 512 MiB | 15 workers | the base | 30.55 (the loop) | 28.22 (18.51–28.98) | pass | 2.78 (2.38–2.94) | pass | 0 / – / 0.0 | 3 / 30.55 / 1 659.3 | 2 505 | 2 |
+| 512 MiB | 15 workers | stage I | 31.61 (the request) | 31.24 (28.25–31.61) | pass | 2.45 (2.00–2.47) | pass | 4 / 26.55 / 1 892.3 | 0 / – / 0.0 | 2 336 | 2 |
+| 512 MiB | 15 workers | T at 4 MiB | 32.88 (the request) | 30.42 (21.22–32.88) | pass | 4.14 (4.07–4.58) | pass | 582 / 0.55 / 549.2 | 0 / – / 0.0 | 1 739 | 2 |
+| 512 MiB | 15 workers | T at 16 MiB | 31.86 (the request) | 30.34 (21.41–31.86) | pass | 2.74 (2.32–3.02) | pass | 141 / 0.95 / 545.3 | 0 / – / 0.0 | 1 787 | 2 |
+| 512 MiB | 15 workers | T at 64 MiB | 31.65 (the request) | 30.32 (30.11–31.65) | pass | 1.81 (1.76–1.88) | pass | 35 / 11.34 / 535.5 | 0 / – / 0.0 | 1 943 | 2 |
+| 512 MiB | 15 workers | T1 at 16 MiB | 31.75 (the request) | 30.42 (22.99–31.75) | pass | 1.95 (1.82–2.38) | pass | 141 / 1.07 / 274.3 | 0 / – / 0.0 | 1 746 | 2 |
+| 1 GiB | reference | the base | 66.49 (the request) | 63.36 (63.06–66.49) | **fail** | 0.00 (0.00–0.00) | pass | 0 / – / 0.0 | 0 / – / 0.0 | 4 648 | 1 |
+| 1 GiB | reference | stage I | 58.30 (the request) | 58.19 (57.63–58.30) | **fail** | 1.63 (1.59–1.71) | pass | 1 / 52.28 / 1 081.1 | 0 / – / 0.0 | 4 578 | 1 |
+| 1 GiB | reference | T at 4 MiB | 58.35 (the request) | 58.01 (57.59–58.35) | **fail** | 3.00 (2.70–4.09) | pass | 565 / 0.34 / 549.0 | 0 / – / 0.0 | 2 807 | 1 |
+| 1 GiB | reference | T at 16 MiB | 58.83 (the request) | 58.21 (57.89–58.83) | **fail** | 3.17 (3.02–3.24) | pass | 141 / 1.06 / 545.9 | 0 / – / 0.0 | 2 857 | 1 |
+| 1 GiB | reference | T at 64 MiB | 60.53 (the request) | 58.98 (42.99–60.53) | **fail** | 1.75 (1.70–2.07) | pass | 35 / 1.76 / 536.1 | 0 / – / 0.0 | 3 053 | 1 |
+| 1 GiB | reference | T1 at 16 MiB | 59.58 (the request) | 58.05 (57.77–59.58) | **fail** | 1.81 (1.73–2.37) | pass | 141 / 0.98 / 274.0 | 0 / – / 0.0 | 2 821 | 1 |
+| 1 GiB | 15 workers | the base | 58.96 (the request) | 56.74 (33.50–58.96) | **fail** | 1.82 (1.78–3.59) | pass | 0 / – / 0.0 | 1 / 57.84 / 1 093.6 | 4 500 | 1 |
+| 1 GiB | 15 workers | stage I | 55.04 (the request) | 54.61 (54.52–55.04) | **fail** | 3.05 (3.02–3.08) | pass | 2 / 50.24 / 2 162.3 | 0 / – / 0.0 | 4 408 | 1 |
+| 1 GiB | 15 workers | T at 4 MiB | 59.16 (the request) | 58.52 (58.06–59.16) | **fail** | 4.09 (4.00–4.17) | pass | 582 / 0.53 / 549.2 | 0 / – / 0.0 | 2 809 | 1 |
+| 1 GiB | 15 workers | T at 16 MiB | 65.01 (the request) | 59.37 (58.85–65.01) | **fail** | 2.73 (1.99–2.82) | pass | 141 / 0.94 / 545.3 | 0 / – / 0.0 | 2 858 | 1 |
+| 1 GiB | 15 workers | T at 64 MiB | 60.84 (the request) | 59.83 (59.13–60.84) | **fail** | 1.77 (1.74–1.80) | pass | 35 / 1.98 / 535.5 | 0 / – / 0.0 | 3 028 | 1 |
+| 1 GiB | 15 workers | T1 at 16 MiB | 64.02 (the request) | 58.66 (41.45–64.02) | **fail** | 1.97 (1.86–2.43) | pass | 141 / 1.02 / 274.3 | 0 / – / 0.0 | 2 840 | 1 |
+
+#### Rung 11, timed (holds Z11r-a, Z11rF-a, Z11p-a)
+
+| program | executor | setting | the pause number, ms | 50 ms | share, % (the runs' range) | 5 % | minor: n / longest ms / MiB | full: n / longest ms / MiB | MiB copied | the request after the work, ms | footprint, MiB | runs kept marked |
+|---|---|---|---:|---|---|---|---|---|---:|---:|---:|---:|
+| S | reference | the base | 3.61 | pass | 0.62 (0.60–0.63) | pass | 0 / – / 0.0 | 181 / 3.61 / 2 297.4 | 2 297.4 | – | 122 | 0 |
+| S | reference | stage I | 12.26 | pass | 0.51 (0.51–0.52) | pass | 82 / 0.67 / 15.1 | 134 / 12.26 / 1 704.5 | 1 719.7 | 1.29 | 115 | 1 |
+| S | reference | T at 16 MiB | 13.20 | pass | 0.50 (0.49–0.50) | pass | 39 / 0.28 / 3.2 | 135 / 13.20 / 1 718.4 | 1 721.7 | 1.28 | 139 | 1 |
+| S | 15 workers | the base | 3.29 | pass | 0.67 (0.66–0.68) | pass | 0 / – / 0.0 | 179 / 3.29 / 2 273.0 | 2 273.0 | – | 127 | 0 |
+| S | 15 workers | stage I | 13.45 | pass | 0.58 (0.56–0.59) | pass | 81 / 0.96 / 13.6 | 132 / 13.45 / 1 681.1 | 1 694.7 | 1.72 | 120 | 0 |
+| S | 15 workers | T at 16 MiB | 14.40 | pass | 0.55 (0.52–0.55) | pass | 40 / 0.41 / 3.2 | 131 / 14.40 / 1 666.9 | 1 670.1 | 1.37 | 147 | 0 |
+| T1 | reference | the base | 1.42 | pass | 0.16 (0.16–0.17) | pass | 0 / – / 0.0 | 16 / 1.42 / 199.4 | 199.4 | – | 83 | 2 |
+| T1 | reference | stage I | 0.05 | pass | 0.01 (0.01–0.01) | pass | 25 / 0.05 / 0.3 | 0 / – / 0.0 | 0.3 | 1.09 | 75 | 0 |
+| T1 | reference | T at 16 MiB | 0.04 | pass | 0.00 (0.00–0.00) | pass | 12 / 0.04 / 0.1 | 0 / – / 0.0 | 0.1 | 1.13 | 91 | 0 |
+| T1 | 15 workers | the base | 1.34 | pass | 0.16 (0.16–0.16) | pass | 0 / – / 0.0 | 16 / 1.34 / 199.4 | 199.4 | – | 85 | 0 |
+| T1 | 15 workers | stage I | 0.07 | pass | 0.01 (0.01–0.01) | pass | 25 / 0.07 / 0.3 | 0 / – / 0.0 | 0.3 | 1.02 | 79 | 3 |
+| T1 | 15 workers | T at 16 MiB | 0.06 | pass | 0.01 (0.01–0.01) | pass | 12 / 0.06 / 0.2 | 0 / – / 0.0 | 0.2 | 1.06 | 95 | 2 |
+| T2 | reference | the base | 1.27 | pass | 0.25 (0.25–0.25) | pass | 0 / – / 0.0 | 11 / 1.27 / 140.4 | 140.4 | – | 85 | 0 |
+| T2 | reference | stage I | 1.23 | pass | 0.07 (0.06–0.07) | pass | 15 / 0.25 / 4.7 | 1 / 1.23 / 12.5 | 17.2 | 1.34 | 86 | 0 |
+| T2 | reference | T at 16 MiB | 1.43 | pass | 0.05 (0.05–0.05) | pass | 7 / 0.24 / 2.3 | 1 / 1.43 / 12.5 | 14.8 | 1.27 | 101 | 1 |
+| T2 | 15 workers | the base | 2.00 | pass | 0.22 (0.22–0.22) | pass | 0 / – / 0.0 | 10 / 2.00 / 127.6 | 127.6 | – | 87 | 1 |
+| T2 | 15 workers | stage I | 1.34 | pass | 0.10 (0.09–0.10) | pass | 15 / 0.37 / 4.8 | 1 / 1.34 / 12.5 | 17.2 | 1.55 | 88 | 1 |
+| T2 | 15 workers | T at 16 MiB | 2.10 | pass | 0.07 (0.07–0.08) | pass | 7 / 0.70 / 2.1 | 1 / 2.10 / 12.5 | 14.6 | 2.14 | 104 | 0 |
+| T3 | reference | the base | 1.33 | pass | 0.43 (0.42–0.43) | pass | 0 / – / 0.0 | 7 / 1.33 / 87.5 | 87.5 | – | 89 | 1 |
+| T3 | reference | stage I | 0.27 | pass | 0.03 (0.03–0.03) | pass | 13 / 0.27 / 0.4 | 0 / – / 0.0 | 0.4 | 1.21 | 77 | 0 |
+| T3 | reference | T at 16 MiB | 0.03 | pass | 0.01 (0.01–0.01) | pass | 6 / 0.03 / 0.0 | 0 / – / 0.0 | 0.0 | 1.23 | 91 | 0 |
+| T3 | 15 workers | the base | 1.66 | pass | 0.58 (0.57–0.59) | pass | 0 / – / 0.0 | 8 / 1.66 / 100.2 | 100.2 | – | 87 | 0 |
+| T3 | 15 workers | stage I | 0.55 | pass | 0.07 (0.07–0.07) | pass | 10 / 0.55 / 0.6 | 0 / – / 0.0 | 0.6 | 0.98 | 102 | 1 |
+| T3 | 15 workers | T at 16 MiB | 0.07 | pass | 0.02 (0.02–0.02) | pass | 6 / 0.07 / 0.1 | 0 / – / 0.0 | 0.1 | 1.15 | 99 | 0 |
+| T4 | reference | the base | 10.09 | pass | 0.18 (0.18–0.19) | pass | 0 / – / 0.0 | 3 / 10.09 / 37.5 | 37.5 | – | 83 | 0 |
+| T4 | reference | stage I | 0.08 | pass | 0.02 (0.02–0.02) | pass | 5 / 0.08 / 0.4 | 0 / – / 0.0 | 0.4 | 1.17 | 75 | 1 |
+| T4 | reference | T at 16 MiB | 0.08 | pass | 0.01 (0.01–0.01) | pass | 2 / 0.08 / 0.1 | 0 / – / 0.0 | 0.1 | 1.13 | 90 | 0 |
+| T4 | 15 workers | the base | 2.00 | pass | 0.27 (0.27–0.28) | pass | 0 / – / 0.0 | 3 / 2.00 / 37.5 | 37.5 | – | 84 | 0 |
+| T4 | 15 workers | stage I | 0.35 | pass | 0.04 (0.04–0.04) | pass | 6 / 0.35 / 0.5 | 0 / – / 0.0 | 0.5 | 1.17 | 81 | 0 |
+| T4 | 15 workers | T at 16 MiB | 0.12 | pass | 0.02 (0.02–0.02) | pass | 3 / 0.12 / 0.2 | 0 / – / 0.0 | 0.2 | 1.44 | 97 | 0 |
+| T5 | reference | the base | 1.20 | pass | 0.18 (0.17–0.18) | pass | 0 / – / 0.0 | 2 / 1.20 / 24.9 | 24.9 | – | 82 | 0 |
+| T5 | reference | stage I | 0.03 | pass | 0.01 (0.01–0.01) | pass | 4 / 0.03 / 0.0 | 0 / – / 0.0 | 0.0 | 1.27 | 75 | 0 |
+| T5 | reference | T at 16 MiB | 0.04 | pass | 0.01 (0.01–0.01) | pass | 2 / 0.04 / 0.0 | 0 / – / 0.0 | 0.0 | 1.08 | 90 | 1 |
+| T5 | 15 workers | the base | 1.54 | pass | 0.19 (0.18–0.19) | pass | 0 / – / 0.0 | 2 / 1.54 / 24.9 | 24.9 | – | 83 | 0 |
+| T5 | 15 workers | stage I | 0.06 | pass | 0.01 (0.01–0.01) | pass | 4 / 0.06 / 0.0 | 0 / – / 0.0 | 0.0 | 1.16 | 77 | 1 |
+| T5 | 15 workers | T at 16 MiB | 0.05 | pass | 0.01 (0.01–0.01) | pass | 2 / 0.05 / 0.0 | 0 / – / 0.0 | 0.0 | 1.12 | 93 | 1 |
+| F | reference | the base | 2.64 | pass | 0.24 (0.24–0.24) | pass | 0 / – / 0.0 | 123 / 2.64 / 1 825.8 | 1 825.8 | – | 161 | 0 |
+| F | reference | stage I | 10.04 | pass | 0.23 (0.23–0.23) | pass | 276 / 10.04 / 765.5 | 0 / – / 0.0 | 765.5 | 1.06 | 143 | 0 |
+| F | reference | T at 16 MiB | 3.13 | pass | 0.12 (0.12–0.12) | pass | 103 / 1.69 / 111.5 | 13 / 3.13 / 267.6 | 379.0 | 1.14 | 180 | 0 |
+| F | reference | T1 at 16 MiB | 2.99 | pass | 0.14 (0.14–0.14) | pass | 92 / 1.82 / 61.2 | 24 / 2.99 / 487.7 | 548.9 | 1.04 | 185 | 1 |
+| F | 15 workers | the base | 4.98 | pass | 0.71 (0.71–0.72) | pass | 0 / – / 0.0 | 80 / 4.98 / 1 161.1 | 1 161.1 | – | 258 | 1 |
+| F | 15 workers | stage I | 4.60 | pass | 0.53 (0.53–0.54) | pass | 123 / 4.60 / 214.4 | 0 / – / 0.0 | 214.4 | 1.29 | 246 | 1 |
+| F | 15 workers | T at 16 MiB | 5.15 | pass | 0.65 (0.60–0.67) | pass | 117 / 5.15 / 132.6 | 2 / 5.09 / 37.6 | 170.2 | 1.29 | 245 | 0 |
+| F1 | reference | the base | 1.39 | pass | 0.22 (0.21–0.22) | pass | 0 / – / 0.0 | 1 / 1.39 / 12.8 | 12.8 | – | 127 | 1 |
+| F1 | reference | stage I | 0.16 | pass | 0.04 (0.03–0.04) | pass | 2 / 0.16 / 0.3 | 0 / – / 0.0 | 0.3 | 1.00 | 129 | 1 |
+| F1 | reference | T at 16 MiB | 0.07 | pass | 0.01 (0.01–0.01) | pass | 1 / 0.07 / 0.1 | 0 / – / 0.0 | 0.1 | 1.11 | 129 | 1 |
+| F1 | 15 workers | the base | 1.63 | pass | 0.37 (0.37–0.38) | pass | 0 / – / 0.0 | 1 / 1.63 / 12.9 | 12.9 | – | 129 | 0 |
+| F1 | 15 workers | stage I | 0.29 | pass | 0.12 (0.12–0.13) | pass | 2 / 0.29 / 0.3 | 0 / – / 0.0 | 0.3 | 1.22 | 130 | 1 |
+| F1 | 15 workers | T at 16 MiB | 0.21 | pass | 0.05 (0.05–0.05) | pass | 1 / 0.21 / 0.1 | 0 / – / 0.0 | 0.1 | 1.07 | 134 | 2 |
+
+**What the timed tables say** (numbers only; ADR-033's notes of this slice state them in D.5's
+form):
+
+- *Rung 11, every program, both stages*: the MiB copied fall (S 2 297 → 1 720 MiB at the reference
+  executor, its 134 to 135 requested collections staying full; T1 to T5 and F1 to under 18 MiB from
+  12.8 to 199), and so does the share (S 0.62 → 0.50 to 0.51 %, the runs' spread 0.02; F 0.24 → 0.12
+  to 0.23 %). The longest pause falls on T1, T3, T4, T5 and F1 (1.2 to 10.1 ms → 0.03 to 0.55 ms),
+  stays at 1.2 to 2.1 ms on T2 (its one requested collection), and rises on S, 3.3 to 3.6 → 12.3 to
+  14.4 ms in both stages and both executors: its one compacting full collection (12.6 MiB of the old
+  zone slid, 1.9 to 3.6 ms in the base) — WS-Z3a's serial slide of the old zone —; and on F under
+  the reference executor in stage I, 2.6 → 10.0 ms (a minor collection). Every program passes D92's
+  50 ms and 5 % in every setting.
+- *Rung 10 at 128 MiB*: every setting passes; stage T copies 660 to 696 MiB over the loop against
+  the base's 443 (reference) and less than the base's 1 403 at 15 workers; its share rises to 1.9 to
+  4.3 % (the base's 1.0 and 2.5 %). Stage I's pause number is its request after the loop, 17.5 ms at
+  its most (the base's 13.3).
+- *Rung 10 at 512 MiB*: stage T copies 536 to 549 MiB over the loop (T1 274) against the base's 553
+  and 1 659, its pause number 31.1 to 32.9 ms (the base's 35.7 and 30.6); **stage I under the
+  reference executor reads 58.68 ms at its most in Z10**: one timed run of five (the bench's round 4
+  of 0 to 4), unmarked, its request after the loop; the others 31.4 to 33.4 ms (median 32.5), the
+  `gc-log` runs' 31.4. The base's most is 35.66 ms. **The re-read** (hold Z10r, the integrator's
+  word: the same cell, stage I against the base, five timed runs each in one round, the next
+  evening) reads stage I's request at 30.89 to 31.19 ms (median 31.14) against the base's 33.41 to
+  33.67 (33.55), no run marked: the high run did not recur, and stage I's pause number on the
+  re-read is 31.19 ms against the base's 33.67 (the table below).
+- *Rung 10 at 1 GiB*: every setting fails the pause number, the base too (66.5 and 59.0 ms at its
+  most); stage T's loop has no pause above 2 ms and its number is the request after the loop, 58.4
+  to 65.0 ms; stage I's one or two minor collections copy the retained heap whole (50 to 52 ms;
+  1 081 and 2 162 MiB against the base's 0 and 1 094).
+- *Footprint*: stage T's is 0.3 to 0.9 of the base's on rung 10 (1 GiB: 2 807 to 3 053 MiB against
+  4 500 to 4 648); stage I's from 11 % below to 0.2 % above the base's. On rung 11 stage T adds 2 to
+  24 MiB to the base's 82 to 161 (F at 15 workers 245 against 258), stage I reads 75 to 246 MiB
+  against 82 to 258, within 15 MiB of the base's.
+
+### Rung 10 at 512 MiB, re-read (hold Z10r; the integrator, 2026-11-20 08:17)
+
+Z10's one high run (stage I under the reference executor, the request after the loop at 58.68 ms in
+the bench's round 4, the other rounds at 31.4 to 33.4 ms) read again the next evening: the same
+cell, stage I against the base, five timed runs and two `gc-log` runs a setting, alternating run
+by run in one round. Both readings are kept; D.1's pause number is the longest over the timed runs.
+
+| hold | setting | the request after the loop, timed: the five runs, ms | median | most | the loop's longest, ms | the pause number, ms (D.1: the longest) | share, % | runs kept marked |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| Z10 (2026-11-20 00:22) | the base | 35.66, 33.84, 33.90, 33.93, 34.04 | 33.93 | 35.66 | 30.29 | 35.66 | 0.95 | 2 |
+| Z10 (2026-11-20 00:22) | stage I | 33.43, 31.40, 32.53, 31.45, 58.68 | 32.53 | 58.68 | 31.45 | 58.68 | 0.97 | 2 |
+| Z10r (2026-11-21 02:08) | the base | 33.41, 33.67, 33.54, 33.66, 33.55 | 33.55 | 33.67 | 30.02 | 33.67 | 0.88 | 0 |
+| Z10r (2026-11-21 02:08) | stage I | 30.89, 31.16, 31.19, 31.09, 31.14 | 31.14 | 31.19 | 30.61 | 31.19 | 0.96 | 0 |
+
+The re-read's ten timed runs lie within 0.3 ms of their setting's median, none marked: stage I
+31.14 ms (30.89 to 31.19), the base 33.55 (33.41 to 33.67), as Z10's other four rounds read (31.4
+to 33.4 and 33.8 to 34.0). Z10's 58.68 ms did not recur.
+
+### Rung 11 at the other N_Y (hold Z11rN; the integrator's cut, 2026-11-19)
+
+S and F under the reference executor at N_Y 4 and 64 MiB (S also T1 at 16 MiB), the base in the
+same hold; five timed runs a cell (F three) and two `gc-log` runs; beside them the first evening's
+stage I and T at 16 MiB from Z11r-a and Z11rF-a, with their own base.
+
+| program | hold | setting | the pause number, ms | share, % | minor: n / longest ms / MiB | full: n / longest ms / MiB | MiB copied | the request after the work, ms | footprint, MiB | runs kept marked |
+|---|---|---|---:|---:|---|---|---:|---:|---:|---:|
+| S | Z11rN | the base | 3.39 | 0.62 | 0 / – / 0.0 | 181 / 3.39 / 2 297.4 | 2 297.4 | – | 121 | 0 |
+| S | Z11rN | T at 4 MiB | 11.45 | 0.52 | 167 / 0.81 / 12.6 | 134 / 11.45 / 1 704.5 | 1 717.1 | 1.08 | 115 | 0 |
+| S | Z11rN | T at 64 MiB | 14.34 | 0.50 | 9 / 0.28 / 0.7 | 135 / 14.34 / 1 718.4 | 1 719.1 | 1.30 | 236 | 1 |
+| S | Z11rN | T1 at 16 MiB | 12.39 | 0.50 | 39 / 0.30 / 2.6 | 135 / 12.39 / 1 718.4 | 1 721.0 | 1.15 | 132 | 3 |
+| S | Z11r-a/Z11rF-a | the base | 3.61 | 0.62 | 0 / – / 0.0 | 181 / 3.61 / 2 297.4 | 2 297.4 | – | 122 | 0 |
+| S | Z11r-a/Z11rF-a | stage I | 12.26 | 0.51 | 82 / 0.67 / 15.1 | 134 / 12.26 / 1 704.5 | 1 719.7 | 1.29 | 115 | 1 |
+| S | Z11r-a/Z11rF-a | T at 16 MiB | 13.20 | 0.50 | 39 / 0.28 / 3.2 | 135 / 13.20 / 1 718.4 | 1 721.7 | 1.28 | 139 | 1 |
+| F | Z11rN | the base | 2.76 | 0.24 | 0 / – / 0.0 | 123 / 2.76 / 1 825.8 | 1 825.8 | – | 160 | 0 |
+| F | Z11rN | T at 4 MiB | 2.54 | 0.24 | 461 / 1.25 / 223.5 | 5 / 2.54 / 84.7 | 308.2 | 1.03 | 203 | 0 |
+| F | Z11rN | T at 64 MiB | 3.05 | 0.04 | 27 / 3.05 / 60.8 | 2 / 2.22 / 34.2 | 95.0 | 1.21 | 266 | 1 |
+| F | Z11r-a/Z11rF-a | the base | 2.64 | 0.24 | 0 / – / 0.0 | 123 / 2.64 / 1 825.8 | 1 825.8 | – | 161 | 0 |
+| F | Z11r-a/Z11rF-a | stage I | 10.04 | 0.23 | 276 / 10.04 / 765.5 | 0 / – / 0.0 | 765.5 | 1.06 | 143 | 0 |
+| F | Z11r-a/Z11rF-a | T at 16 MiB | 3.13 | 0.12 | 103 / 1.69 / 111.5 | 13 / 3.13 / 267.6 | 379.0 | 1.14 | 180 | 0 |
+
+On S the young zone's size moves its minor collections (167 at 4 MiB, 39 at 16, 9 at 64) and not
+its pause number, which stays the compacting full collection's (11.5 to 14.3 ms against the base's
+3.4 and 3.6) — WS-Z3a's serial slide of the old zone —, its share 0.50 to 0.52 % against 0.62. On F
+the MiB copied fall with N_Y (1 826 → 308 at 4 MiB, 95 at 64), its pause number 2.5 and 3.1 ms
+against the base's 2.8, its share 0.24 % at 4 MiB (the base's 0.24) and 0.04 % at 64. The footprint
+grows with N_Y: S 115 to 236 MiB, F 203 to 266, against the base's 121 and 160.
+
+### E.1's one collector thread (hold Z1; `--gc-threads 1`)
+
+Rung 10 and 11 at `--gc-threads 1` (E.1), the base, stage I and stage T at 16 MiB under both
+executors, three `gc-log` runs a cell and no timed run (the plan's form: the pauses are the
+collector's own records); the pause number is the longest collection of the runs, the request after
+the loop included (rung 10) or read apart (rung 11, the zoned build's hook alone).
+
+| sample | executor | setting | the pause number, ms | minor: n / longest ms / MiB | full: n / longest ms / MiB | the request after, ms | footprint, MiB |
+|---|---|---|---:|---|---|---:|---:|
+| rung 10, 128 MiB | reference | the base | 93.65 | 0 / – / 0.0 | 3 / 93.65 / 443.2 | 60.21 | 2 224 |
+| rung 10, 128 MiB | reference | stage I | 78.85 | 3 / 78.85 / 405.8 | 0 / – / 0.0 | 62.06 | 2 107 |
+| rung 10, 128 MiB | reference | T at 16 MiB | 58.03 | 140 / 1.52 / 540.1 | 1 / 58.03 / 147.7 | 57.00 | 696 |
+| rung 10, 128 MiB | 15 workers | the base | 108.31 | 0 / – / 0.0 | 2 / 108.31 / 295.4 | 106.31 | 2 438 |
+| rung 10, 128 MiB | 15 workers | stage I | 111.03 | 2 / 96.17 / 270.5 | 0 / – / 0.0 | 111.03 | 2 317 |
+| rung 10, 128 MiB | 15 workers | T at 16 MiB | 63.68 | 140 / 2.12 / 539.5 | 1 / 63.68 / 147.7 | 59.48 | 697 |
+| rung 10, 512 MiB | reference | the base | 252.64 | 0 / – / 0.0 | 1 / 231.96 / 553.1 | 252.64 | 3 402 |
+| rung 10, 512 MiB | reference | stage I | 230.85 | 1 / 222.58 / 540.6 | 0 / – / 0.0 | 230.85 | 3 404 |
+| rung 10, 512 MiB | reference | T at 16 MiB | 219.70 | 141 / 1.56 / 545.9 | 0 / – / 0.0 | 219.70 | 1 750 |
+| rung 10, 512 MiB | 15 workers | the base | 257.74 | 0 / – / 0.0 | 1 / 257.74 / 553.1 | 255.98 | 3 403 |
+| rung 10, 512 MiB | 15 workers | stage I | 254.55 | 1 / 254.55 / 540.6 | 0 / – / 0.0 | 239.53 | 3 406 |
+| rung 10, 512 MiB | 15 workers | T at 16 MiB | 226.70 | 141 / 1.70 / 545.3 | 0 / – / 0.0 | 226.70 | 1 752 |
+| rung 10, 1 GiB | reference | the base | 469.20 | 0 / – / 0.0 | 0 / – / 0.0 | 469.20 | 4 638 |
+| rung 10, 1 GiB | reference | stage I | 419.62 | 1 / 385.93 / 1 081.1 | 0 / – / 0.0 | 419.62 | 4 561 |
+| rung 10, 1 GiB | reference | T at 16 MiB | 427.25 | 141 / 1.58 / 545.9 | 0 / – / 0.0 | 427.25 | 2 833 |
+| rung 10, 1 GiB | 15 workers | the base | 456.51 | 0 / – / 0.0 | 1 / 456.51 / 1 093.6 | 429.97 | 4 486 |
+| rung 10, 1 GiB | 15 workers | stage I | 471.89 | 1 / 471.89 / 1 081.1 | 0 / – / 0.0 | 435.19 | 4 878 |
+| rung 10, 1 GiB | 15 workers | T at 16 MiB | 454.22 | 141 / 1.99 / 545.3 | 0 / – / 0.0 | 454.22 | 2 834 |
+| rung 11, S | reference | the base | 5.78 | 0 / – / 0.0 | 181 / 5.78 / 2 297.4 | – | 136 |
+| rung 11, S | reference | stage I | 12.32 | 82 / 0.74 / 14.9 | 134 / 12.32 / 1 704.5 | 4.47 | 107 |
+| rung 11, S | reference | T at 16 MiB | 12.40 | 39 / 0.30 / 3.2 | 135 / 12.40 / 1 718.4 | 4.59 | 125 |
+| rung 11, S | 15 workers | the base | 6.12 | 0 / – / 0.0 | 179 / 6.12 / 2 272.6 | – | 125 |
+| rung 11, S | 15 workers | stage I | 13.07 | 81 / 1.10 / 13.6 | 132 / 13.07 / 1 681.0 | 4.50 | 113 |
+| rung 11, S | 15 workers | T at 16 MiB | 13.06 | 40 / 0.51 / 3.4 | 131 / 13.06 / 1 667.0 | 4.46 | 131 |
+| rung 11, T1 | reference | the base | 4.31 | 0 / – / 0.0 | 16 / 4.31 / 199.4 | – | 83 |
+| rung 11, T1 | reference | stage I | 0.05 | 25 / 0.05 / 0.3 | 0 / – / 0.0 | 4.08 | 74 |
+| rung 11, T1 | reference | T at 16 MiB | 0.04 | 12 / 0.04 / 0.1 | 0 / – / 0.0 | 4.74 | 90 |
+| rung 11, T1 | 15 workers | the base | 4.46 | 0 / – / 0.0 | 16 / 4.46 / 199.4 | – | 84 |
+| rung 11, T1 | 15 workers | stage I | 0.05 | 25 / 0.05 / 0.3 | 0 / – / 0.0 | 4.25 | 77 |
+| rung 11, T1 | 15 workers | T at 16 MiB | 0.05 | 12 / 0.05 / 0.2 | 0 / – / 0.0 | 4.22 | 93 |
+| rung 11, T2 | reference | the base | 4.43 | 0 / – / 0.0 | 11 / 4.43 / 140.4 | – | 84 |
+| rung 11, T2 | reference | stage I | 4.17 | 15 / 0.26 / 4.7 | 1 / 4.17 / 12.5 | 4.45 | 76 |
+| rung 11, T2 | reference | T at 16 MiB | 4.96 | 7 / 0.29 / 2.3 | 1 / 4.96 / 12.5 | 4.43 | 93 |
+| rung 11, T2 | 15 workers | the base | 4.44 | 0 / – / 0.0 | 10 / 4.44 / 127.7 | – | 86 |
+| rung 11, T2 | 15 workers | stage I | 4.84 | 15 / 0.29 / 4.7 | 1 / 4.84 / 12.5 | 4.43 | 78 |
+| rung 11, T2 | 15 workers | T at 16 MiB | 4.76 | 7 / 0.29 / 2.1 | 1 / 4.76 / 12.5 | 4.50 | 95 |
+| rung 11, T3 | reference | the base | 4.25 | 0 / – / 0.0 | 7 / 4.25 / 87.5 | – | 89 |
+| rung 11, T3 | reference | stage I | 0.26 | 13 / 0.26 / 0.4 | 0 / – / 0.0 | 4.09 | 75 |
+| rung 11, T3 | reference | T at 16 MiB | 0.04 | 6 / 0.04 / 0.0 | 0 / – / 0.0 | 4.18 | 91 |
+| rung 11, T3 | 15 workers | the base | 4.51 | 0 / – / 0.0 | 6 / 4.51 / 75.1 | – | 96 |
+| rung 11, T3 | 15 workers | stage I | 0.59 | 11 / 0.59 / 0.6 | 0 / – / 0.0 | 4.23 | 92 |
+| rung 11, T3 | 15 workers | T at 16 MiB | 0.06 | 6 / 0.06 / 0.0 | 0 / – / 0.0 | 4.20 | 95 |
+| rung 11, T4 | reference | the base | 4.35 | 0 / – / 0.0 | 3 / 4.35 / 37.5 | – | 82 |
+| rung 11, T4 | reference | stage I | 0.08 | 5 / 0.08 / 0.4 | 0 / – / 0.0 | 4.19 | 74 |
+| rung 11, T4 | reference | T at 16 MiB | 0.08 | 2 / 0.08 / 0.1 | 0 / – / 0.0 | 4.24 | 90 |
+| rung 11, T4 | 15 workers | the base | 4.61 | 0 / – / 0.0 | 3 / 4.61 / 37.5 | – | 83 |
+| rung 11, T4 | 15 workers | stage I | 0.16 | 6 / 0.16 / 0.5 | 0 / – / 0.0 | 4.29 | 77 |
+| rung 11, T4 | 15 workers | T at 16 MiB | 0.11 | 3 / 0.11 / 0.2 | 0 / – / 0.0 | 4.21 | 93 |
+| rung 11, T5 | reference | the base | 4.31 | 0 / – / 0.0 | 2 / 4.31 / 24.9 | – | 81 |
+| rung 11, T5 | reference | stage I | 0.03 | 4 / 0.03 / 0.0 | 0 / – / 0.0 | 4.14 | 74 |
+| rung 11, T5 | reference | T at 16 MiB | 0.04 | 2 / 0.04 / 0.0 | 0 / – / 0.0 | 4.14 | 89 |
+| rung 11, T5 | 15 workers | the base | 4.53 | 0 / – / 0.0 | 2 / 4.53 / 24.9 | – | 82 |
+| rung 11, T5 | 15 workers | stage I | 0.06 | 4 / 0.06 / 0.0 | 0 / – / 0.0 | 4.24 | 77 |
+| rung 11, T5 | 15 workers | T at 16 MiB | 0.05 | 2 / 0.05 / 0.0 | 0 / – / 0.0 | 4.11 | 92 |
+| rung 11, F | reference | the base | 10.88 | 0 / – / 0.0 | 123 / 10.88 / 1 825.8 | – | 171 |
+| rung 11, F | reference | stage I | 5.88 | 276 / 5.88 / 765.5 | 0 / – / 0.0 | 4.42 | 150 |
+| rung 11, F | reference | T at 16 MiB | 12.53 | 103 / 3.02 / 111.5 | 13 / 12.53 / 267.6 | 4.46 | 187 |
+| rung 11, F | 15 workers | the base | 13.50 | 0 / – / 0.0 | 30 / 13.50 / 434.2 | – | 464 |
+| rung 11, F | 15 workers | stage I | 10.75 | 82 / 10.75 / 100.1 | 0 / – / 0.0 | 4.44 | 400 |
+| rung 11, F | 15 workers | T at 16 MiB | 15.62 | 117 / 7.39 / 131.7 | 2 / 15.62 / 36.7 | 4.77 | 232 |
+| rung 11, F1 | reference | the base | 4.68 | 0 / – / 0.0 | 1 / 4.68 / 12.8 | – | 127 |
+| rung 11, F1 | reference | stage I | 0.17 | 2 / 0.17 / 0.3 | 0 / – / 0.0 | 4.33 | 126 |
+| rung 11, F1 | reference | T at 16 MiB | 0.07 | 1 / 0.07 / 0.1 | 0 / – / 0.0 | 4.30 | 126 |
+| rung 11, F1 | 15 workers | the base | 5.30 | 0 / – / 0.0 | 1 / 5.30 / 12.9 | – | 131 |
+| rung 11, F1 | 15 workers | stage I | 0.32 | 2 / 0.32 / 0.3 | 0 / – / 0.0 | 4.33 | 129 |
+| rung 11, F1 | 15 workers | T at 16 MiB | 0.20 | 1 / 0.20 / 0.1 | 0 / – / 0.0 | 4.36 | 130 |
+
+At one collector thread every setting fails 50 ms on rung 10, the base too (93.7 to 469.2 ms): stage
+T's minor collections stay at 1.5 to 2.1 ms (140 and 141 a run) and its number is the request after
+the loop or, at 128 MiB, the one full collection in its loop (58.0 and 63.7 ms against the base's
+93.7 and 108.3); stage I's one to three minor collections copy the retained heap whole (78.9 to
+471.9 ms). On rung 11 every program passes 50 ms in every setting; S's number rises as at the
+default (5.8 and 6.1 → 12.3 to 13.1 ms), T1, T3 to T5 and F1 fall to 0.03 to 0.59 ms (the base's 4.3
+to 5.3), T2 stays at 4.2 to 5.0 ms (its requested collection), and F falls in stage I (10.9 and 13.5
+→ 5.9 and 10.8 ms) and rises in stage T (12.5 and 15.6 ms, a full collection).
+
+### The minor collection's serial steps (D.4's fifth item; E.2's trigger; `gc-log`'s `ParLog`)
+
+From the same holds' `gc-log` runs (every minor collection of the loop, rung 10, or of the run, rung
+11): the roots step, serial on the leader, against the median minor pause, and the records' phase
+(`records_ns`, which includes the copy the records start; WS-Z3b's departure, the records on a phase
+of their own). E.2 fires where the roots exceed a third of the median minor pause.
+
+| sample | setting | minor collections | median minor pause, ms | median roots, ms | roots / median pause | median records phase, ms | E.2 fires (> 1/3) |
+|---|---|---|---|---|---|---|---|
+| rung 10, 1 GiB | reference, I | 2 | 52.194 | 0.021 | 0.00 | 0.027 | no |
+| rung 10, 1 GiB | reference, T.4 | 1130 | 0.164 | 0.007 | 0.04 | 0.142 | no |
+| rung 10, 1 GiB | reference, T.16 | 282 | 0.699 | 0.008 | 0.01 | 0.648 | no |
+| rung 10, 1 GiB | reference, T.64 | 70 | 1.559 | 0.011 | 0.01 | 1.467 | no |
+| rung 10, 1 GiB | reference, T1.16 | 282 | 0.295 | 0.010 | 0.03 | 0.261 | no |
+| rung 10, 1 GiB | 15 workers, I | 4 | 49.855 | 0.032 | 0.00 | 0.027 | no |
+| rung 10, 1 GiB | 15 workers, T.4 | 1164 | 0.205 | 0.015 | 0.07 | 0.148 | no |
+| rung 10, 1 GiB | 15 workers, T.16 | 282 | 0.668 | 0.016 | 0.02 | 0.595 | no |
+| rung 10, 1 GiB | 15 workers, T.64 | 70 | 1.591 | 0.022 | 0.01 | 1.472 | no |
+| rung 10, 1 GiB | 15 workers, T1.16 | 282 | 0.336 | 0.018 | 0.05 | 0.269 | no |
+| rung 10, 128 MiB | reference, I | 6 | 10.489 | 0.018 | 0.00 | 0.032 | no |
+| rung 10, 128 MiB | reference, T.4 | 1128 | 0.161 | 0.007 | 0.04 | 0.139 | no |
+| rung 10, 128 MiB | reference, T.16 | 280 | 0.744 | 0.008 | 0.01 | 0.693 | no |
+| rung 10, 128 MiB | reference, T.64 | 68 | 1.528 | 0.012 | 0.01 | 1.422 | no |
+| rung 10, 128 MiB | reference, T1.16 | 280 | 0.289 | 0.009 | 0.03 | 0.254 | no |
+| rung 10, 128 MiB | 15 workers, I | 17 | 7.404 | 0.030 | 0.00 | 0.025 | no |
+| rung 10, 128 MiB | 15 workers, T.4 | 1162 | 0.199 | 0.015 | 0.08 | 0.141 | no |
+| rung 10, 128 MiB | 15 workers, T.16 | 280 | 0.649 | 0.016 | 0.03 | 0.579 | no |
+| rung 10, 128 MiB | 15 workers, T.64 | 68 | 1.516 | 0.022 | 0.01 | 1.409 | no |
+| rung 10, 128 MiB | 15 workers, T1.16 | 280 | 0.461 | 0.017 | 0.04 | 0.380 | no |
+| rung 10, 512 MiB | reference, I | 2 | 31.167 | 0.021 | 0.00 | 0.025 | no |
+| rung 10, 512 MiB | reference, T.4 | 1130 | 0.153 | 0.007 | 0.05 | 0.136 | no |
+| rung 10, 512 MiB | reference, T.16 | 282 | 0.736 | 0.008 | 0.01 | 0.687 | no |
+| rung 10, 512 MiB | reference, T.64 | 70 | 1.581 | 0.011 | 0.01 | 1.484 | no |
+| rung 10, 512 MiB | reference, T1.16 | 282 | 0.298 | 0.010 | 0.03 | 0.262 | no |
+| rung 10, 512 MiB | 15 workers, I | 7 | 25.632 | 0.030 | 0.00 | 0.031 | no |
+| rung 10, 512 MiB | 15 workers, T.4 | 1164 | 0.205 | 0.015 | 0.07 | 0.147 | no |
+| rung 10, 512 MiB | 15 workers, T.16 | 282 | 0.537 | 0.016 | 0.03 | 0.467 | no |
+| rung 10, 512 MiB | 15 workers, T.64 | 70 | 1.573 | 0.021 | 0.01 | 1.454 | no |
+| rung 10, 512 MiB | 15 workers, T1.16 | 282 | 0.336 | 0.018 | 0.06 | 0.272 | no |
+| F | reference, I | 828 | 0.468 | 0.113 | 0.24 | 0.001 | no |
+| F | reference, T.16 | 309 | 0.450 | 0.091 | 0.20 | 0.062 | no |
+| F | reference, T1.16 | 276 | 0.345 | 0.061 | 0.18 | 0.059 | no |
+| F | 15 workers, I | 375 | 0.528 | 0.131 | 0.25 | 0.000 | no |
+| F | 15 workers, T.16 | 351 | 0.837 | 0.222 | 0.27 | 0.092 | no |
+| F1 | reference, I | 6 | 0.110 | 0.039 | 0.35 | 0.000 | yes |
+| F1 | reference, T.16 | 3 | 0.066 | 0.016 | 0.25 | 0.000 | no |
+| F1 | 15 workers, I | 6 | 0.263 | 0.111 | 0.42 | 0.000 | yes |
+| F1 | 15 workers, T.16 | 3 | 0.196 | 0.058 | 0.30 | 0.000 | no |
+| S | reference, I | 246 | 0.053 | 0.014 | 0.26 | 0.019 | no |
+| S | reference, T.16 | 117 | 0.027 | 0.013 | 0.47 | 0.003 | yes |
+| S | 15 workers, I | 243 | 0.086 | 0.035 | 0.41 | 0.019 | yes |
+| S | 15 workers, T.16 | 120 | 0.055 | 0.037 | 0.66 | 0.003 | yes |
+| T1 | reference, I | 75 | 0.024 | 0.011 | 0.46 | 0.002 | yes |
+| T1 | reference, T.16 | 36 | 0.028 | 0.014 | 0.49 | 0.000 | yes |
+| T1 | 15 workers, I | 75 | 0.039 | 0.023 | 0.59 | 0.002 | yes |
+| T1 | 15 workers, T.16 | 36 | 0.043 | 0.025 | 0.57 | 0.000 | yes |
+| T2 | reference, I | 45 | 0.148 | 0.017 | 0.11 | 0.045 | no |
+| T2 | reference, T.16 | 21 | 0.146 | 0.017 | 0.11 | 0.054 | no |
+| T2 | 15 workers, I | 45 | 0.217 | 0.037 | 0.17 | 0.084 | no |
+| T2 | 15 workers, T.16 | 21 | 0.261 | 0.040 | 0.15 | 0.076 | no |
+| T3 | reference, I | 39 | 0.017 | 0.009 | 0.53 | 0.000 | yes |
+| T3 | reference, T.16 | 18 | 0.025 | 0.013 | 0.55 | 0.001 | yes |
+| T3 | 15 workers, I | 28 | 0.053 | 0.044 | 0.83 | 0.001 | yes |
+| T3 | 15 workers, T.16 | 18 | 0.060 | 0.046 | 0.76 | 0.001 | yes |
+| T4 | reference, I | 15 | 0.058 | 0.013 | 0.22 | 0.014 | no |
+| T4 | reference, T.16 | 6 | 0.072 | 0.019 | 0.27 | 0.016 | no |
+| T4 | 15 workers, I | 18 | 0.095 | 0.046 | 0.48 | 0.014 | yes |
+| T4 | 15 workers, T.16 | 9 | 0.098 | 0.048 | 0.49 | 0.015 | yes |
+| T5 | reference, I | 12 | 0.024 | 0.011 | 0.46 | 0.003 | yes |
+| T5 | reference, T.16 | 6 | 0.033 | 0.015 | 0.47 | 0.003 | yes |
+| T5 | 15 workers, I | 12 | 0.040 | 0.026 | 0.67 | 0.003 | yes |
+| T5 | 15 workers, T.16 | 6 | 0.046 | 0.031 | 0.67 | 0.003 | yes |
+
+On rung 10 the records' phase is most of stage T's minor pause (0.14 to 1.48 ms of a median 0.15 to
+1.59 ms) and the roots are 1 to 8 % of it. On rung 11 E.2 would fire on T1, T3 and T5 in both stages
+and both executors, on S at 15 workers and in stage T, on T4 at 15 workers and on F1 in stage I: the
+roots 35 to 83 % of a median minor pause of 0.02 to 0.26 ms.
+
+### The old zone's pre-touch (D.4's fifth item; D.6; `zones,zones-knobs`)
+
+Rung 10's churn over 1 GiB in stage T at 16 MiB, with A.8's pre-touch of the old zone's idle
+semispace (the shipped build) and without it (`MANYTALK_ZONES_PRETOUCH=0` in the measuring build
+`zones,zones-knobs`, whose code is otherwise the shipped build's), five timed runs and one `gc-log`
+run a cell, in hold Z10:
+
+| executor | pre-touch | the request after the loop, ms: median (most) | the setup's requested collection, ms (the `gc-log` run) | footprint, MiB |
+|---|---|---|---|---:|
+| reference | on | 58.13 (58.42) | 58.93 | 2 879 |
+| reference | off | 58.67 (58.71) | 51.31 | 2 583 |
+| 15 workers | on | 59.41 (59.76) | 58.93 | 2 858 |
+| 15 workers | off | 59.47 (60.50) | 65.47 | 2 609 |
+
+The request after the loop is the same with and without the pre-touch, within 0.6 ms of median;
+the pre-touch adds 249 to 296 MiB of footprint. D.6's expectation — the request at the whole copy's
+38.4 ms with the pre-touch and at the first-touch reading without it — is not what this build
+reads: both read 58 to 60 ms, as does the base's request at 15 workers (56.7 ms median, 59.0 at its
+most).
+
+### G.3's guard rows at two layouts (D.4's third item; ADR-032 G.3; ADR-026 A.1)
+
+`tools/platform_study.py run lever-zones` (this slice's set: the base and the zoned build in stage
+I and in stage T at 16 MiB, each at L0 and L1, the six alternating run by run, three rounds) in
+holds G1 to G3; `platform_study.py keep` gives each row's ρ₀ and ρ₁ (the zoned build's time over the
+base's at L0 and at L1) and σ (ADR-026 A.1: the largest of the base's layout move, the zoned
+build's own and the row's run-to-run range). Bold: above 1 + σ. Each `ns per` row repeats its `ms`
+row and is left out; G.2's `shapes` follow (hold D1).
+
+| guard row (ADR-032 G.3; ADR-026 A.1) | stage I: ρ₀ / ρ₁ (σ) | stage T at 16 MiB: ρ₀ / ρ₁ (σ) |
+|---|---|---|
+| family_costs-1-10us · scaling · body: 10 µs / 1 / inside, window 0 · elapsed, ms | **1.017 / 1.038** (0.033) | 1.003 / 1.027 (0.032) |
+| family_costs-1-10us · scaling · body: 10 µs / 1 / inside, window 0 · inline loop, ms | 1.018 / 1.014 (0.025) | **1.019 / 1.026** (0.024) |
+| family_costs-1-10us · scaling · body: 10 µs / 1 / inside, window 16 · elapsed, ms | **1.013 / 1.042** (0.028) | **1.001 / 1.032** (0.026) |
+| family_costs-1-10us · scaling · body: 10 µs / 1 / inside, window 16 · inline loop, ms | **1.020 / 1.016** (0.016) | **1.023 / 1.016** (0.019) |
+| family_costs-1-10us · scaling · body: 10 µs / 1 / outside a transaction (M4) · elapsed, ms | **1.006 / 1.054** (0.033) | **1.004 / 1.052** (0.030) |
+| family_costs-1-10us · scaling · body: 10 µs / 1 / outside a transaction (M4) · inline loop, ms | 1.021 / 1.014 (0.028) | **1.019 / 1.011** (0.017) |
+| family_costs-15-10us · scaling · body: 10 µs / 15 / inside, window 0 · elapsed, ms | **1.024 / 1.036** (0.025) | 1.003 / 1.035 (0.039) |
+| family_costs-15-10us · scaling · body: 10 µs / 15 / inside, window 0 · inline loop, ms | **1.032 / 1.020** (0.025) | 1.024 / 1.018 (0.026) |
+| family_costs-15-10us · scaling · body: 10 µs / 15 / inside, window 16 · elapsed, ms | 1.033 / 1.068 (0.127) | 1.000 / 1.048 (0.127) |
+| family_costs-15-10us · scaling · body: 10 µs / 15 / inside, window 16 · inline loop, ms | **1.018 / 1.039** (0.032) | 1.014 / 1.021 (0.039) |
+| family_costs-15-10us · scaling · body: 10 µs / 15 / outside a transaction (M4) · elapsed, ms | 0.989 / 1.035 (0.058) | 0.978 / 1.047 (0.067) |
+| family_costs-15-10us · scaling · body: 10 µs / 15 / outside a transaction (M4) · inline loop, ms | **1.034 / 1.042** (0.036) | 1.003 / 1.021 (0.035) |
+| interp-1 · row: Array / x := Array new: 16 / 1 worker / 2000000 · ms, median (range) | 0.998 / 0.996 (0.048) | 1.002 / 0.998 (0.033) |
+| interp-1 · row: Float / f := f + 1.5 / 1 worker / 2000000 · ms, median (range) | 1.027 / 1.003 (0.028) | **1.030 / 1.008** (0.016) |
+| interp-1 · row: Plain / tx_costs / 1 worker / 1000000 · ms, median (range) | 1.005 / 1.018 (0.030) | 1.011 / 1.017 (0.030) |
+| interp-1 · row: SmallInteger / x := x + i / 1 worker / 4000000 · ms, median (range) | **1.027 / 1.034** (0.025) | **1.030 / 1.038** (0.025) |
+| interp-1 · row: garbage / x := Array new: 1000 / 1 worker / 100000 · ms, median (range) | 0.679 / 0.667 (0.135) | 0.692 / 0.679 (0.077) |
+| interp-1 · row: loop / 1 to: n do: [ :i ¦ x := i ] / 1 worker / 4000000 · ms, median (range) | **1.018 / 1.028** (0.021) | **1.007 / 1.042** (0.029) |
+| interp-1 · row: object / x := Message basicNew / 1 worker / 2000000 · ms, median (range) | 0.989 / 1.009 (0.052) | 1.006 / 1.003 (0.038) |
+| interp-1 · row: send / x := i yourself / 1 worker / 4000000 · ms, median (range) | 1.011 / 1.014 (0.018) | 1.004 / 1.016 (0.044) |
+| interp-reference · row: Array / x := Array new: 16 / reference / 2000000 · ms, median (range) | 1.000 / 1.004 (0.020) | 1.009 / 1.000 (0.020) |
+| interp-reference · row: Float / f := f + 1.5 / reference / 2000000 · ms, median (range) | 1.030 / 1.030 (0.036) | **1.039 / 1.013** (0.018) |
+| interp-reference · row: Plain / tx_costs / reference / 1000000 · ms, median (range) | 1.005 / 1.014 (0.017) | 1.010 / 1.018 (0.028) |
+| interp-reference · row: SmallInteger / x := x + i / reference / 4000000 · ms, median (range) | **1.030 / 1.027** (0.016) | **1.034 / 1.036** (0.012) |
+| interp-reference · row: garbage / x := Array new: 1000 / reference / 100000 · ms, median (range) | 0.662 / 0.642 (0.086) | 0.662 / 0.654 (0.086) |
+| interp-reference · row: loop / 1 to: n do: [ :i ¦ x := i ] / reference / 4000000 · ms, median (range) | **1.025 / 1.028** (0.018) | **1.023 / 1.039** (0.018) |
+| interp-reference · row: object / x := Message basicNew / reference / 2000000 · ms, median (range) | 1.006 / 1.003 (0.058) | 1.014 / 1.014 (0.058) |
+| interp-reference · row: send / x := i yourself / reference / 4000000 · ms, median (range) | 1.004 / 1.013 (0.020) | 1.010 / 1.011 (0.020) |
+| suite-15-default · wall, s | 1.008 / 1.010 (0.017) | 1.011 / 1.012 (0.027) |
+| suite-reference · wall, s | 1.013 / 1.001 (0.024) | 1.027 / 1.002 (0.176) |
+| tx_costs · rollback coverage of owner-only storage · measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build · inside, ms | **1.024 / 1.008** (0.023) | 1.011 / 1.024 (0.029) |
+| tx_costs · rollback coverage of owner-only storage · measurement: an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) / 400000 × 1 / this build · outside, ms | 1.021 / 1.000 (0.043) | 1.043 / 1.021 (0.043) |
+| tx_costs · rollback coverage of owner-only storage · measurement: owned read (no instrumentation) / 3000 × 1000 / this build · inside, ms | 0.994 / 1.027 (0.045) | 0.996 / 1.027 (0.043) |
+| tx_costs · rollback coverage of owner-only storage · measurement: owned read (no instrumentation) / 3000 × 1000 / this build · outside, ms | **0.996 / 1.021** (0.013) | 1.004 / 1.014 (0.049) |
+| tx_costs · rollback coverage of owner-only storage · measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build · inside, ms | 0.997 / 1.037 (0.037) | 1.001 / 1.040 (0.042) |
+| tx_costs · rollback coverage of owner-only storage · measurement: owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) / 3000 × 1000 / this build · outside, ms | 1.036 / 1.011 (0.051) | 1.021 / 1.004 (0.056) |
+| tx_costs · rollback coverage of owner-only storage · measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build · inside, ms | 1.002 / 1.019 (0.033) | 1.014 / 1.023 (0.026) |
+| tx_costs · rollback coverage of owner-only storage · measurement: owned write, repeated (the undo filter's hit; one slot 1 000 times) / 3000 × 1000 / this build · outside, ms | 1.022 / 1.002 (0.036) | 1.022 / 1.010 (0.036) |
+| tx_costs · the Plain path · build: this build · median, ms | 1.011 / 1.019 (0.020) | **1.006 / 1.015** (0.012) |
+| interp-reference | – | G1-lever-zones / one core's interpreter throughput \| executor: reference / 0 bytes (inherited) \| their pauses, ms (zonesT-L0, zonesT-L1) |
+| interp-1 | – | G1-lever-zones / one core's interpreter throughput \| executor: 1 worker / 0 bytes (inherited) \| their pauses, ms (zonesT-L0, zonesT-L1) |
+
+Above 1 + σ: 14 of 39 rows in stage I, 12 of 41 in stage T. In both stages the interpreter's
+`SmallInteger` and `loop` rows under both executors (ρ 1.007 to 1.042), `Float` in stage T (1.030
+and 1.039 at L0), and `family_costs --only scaling`'s rows at one worker (up to 1.054); in stage I
+also four of its rows at 15 workers (up to 1.042) and two `tx_costs` rows (1.021 and 1.024), in
+stage T `tx_costs`' `Plain` path (1.006 and 1.015, σ 0.012). The `garbage` row (`x := Array new:
+1000`) runs 32 to 36 % faster in both stages at both layouts; the suites lie within σ.
+
+### G.2's shapes with A.8's young floor in place (hold D1; ADR-032 G.2)
+
+`gc_costs --only shapes --gc-grid 1,15` on the base, stage I and stage T at 16 MiB (the zoned build
+with A.8's young floor, as shipped), one invocation each, back to back: each shape's requested
+collections in its timed runs (full collections in every build), median and range, at the count-up's
+choice of copy threads, at one and at 15; the bench's own brackets kept 7, 3 and 12 of each build's
+81 timed runs marked.
+
+| shape | copy threads | the base, ms: median (range) | stage I | T at 16 MiB | stage I / base | T / base |
+|---|---|---|---|---|---:|---:|
+| chain | the count-up's choice | 49.97 (46.65–54.30) | 75.51 (62.40–78.71) | 73.53 (63.68–74.66) | 1.51 | 1.47 |
+| chain | 1 threads | 49.61 (47.88–55.43) | 75.01 (70.48–84.70) | 66.82 (65.23–68.75) | 1.51 | 1.35 |
+| chain | 15 threads | 50.69 (49.55–54.52) | 72.20 (64.41–78.75) | 73.03 (67.39–76.98) | 1.42 | 1.44 |
+| chain's control: pages | the count-up's choice | 7.72 (6.57–8.07) | 9.18 (6.61–9.38) | 9.37 (9.21–9.68) | 1.19 | 1.21 |
+| chain's control: pages | 1 threads | 53.21 (51.87–55.14) | 62.33 (61.35–64.27) | 70.94 (67.75–72.66) | 1.17 | 1.33 |
+| chain's control: pages | 15 threads | 6.75 (6.22–7.38) | 6.82 (6.63–7.44) | 6.80 (6.51–7.59) | 1.01 | 1.01 |
+| weak and ephemerons | the count-up's choice | 7.45 (7.11–9.65) | 9.81 (9.13–10.78) | 10.64 (8.77–11.59) | 1.32 | 1.43 |
+| weak and ephemerons | 1 threads | 14.27 (14.05–14.62) | 17.47 (17.09–18.07) | 18.62 (18.13–19.66) | 1.22 | 1.30 |
+| weak and ephemerons | 15 threads | 8.94 (7.84–11.28) | 10.54 (9.27–12.35) | 11.77 (9.53–13.02) | 1.18 | 1.32 |
+| IDs | the count-up's choice | 4.19 (3.59–4.29) | 4.96 (3.68–5.15) | 5.07 (4.99–5.72) | 1.18 | 1.21 |
+| IDs | 1 threads | 28.34 (27.61–29.88) | 33.39 (32.74–33.70) | 36.09 (35.42–37.65) | 1.18 | 1.27 |
+| IDs | 15 threads | 3.75 (3.48–3.94) | 3.80 (3.66–5.30) | 3.89 (3.72–5.01) | 1.01 | 1.04 |
+| IDs' control: no ID | the count-up's choice | 4.21 (4.13–4.34) | 3.79 (3.70–5.05) | 5.03 (3.63–5.71) | 0.90 | 1.19 |
+| IDs' control: no ID | 1 threads | 28.33 (27.79–28.98) | 33.68 (32.42–34.74) | 36.03 (35.48–37.56) | 1.19 | 1.27 |
+| IDs' control: no ID | 15 threads | 3.65 (3.54–4.02) | 3.81 (3.68–4.15) | 3.89 (3.71–4.92) | 1.04 | 1.07 |
+| attempts open | the count-up's choice | 2.35 (2.04–3.17) | 2.16 (1.95–2.59) | 2.16 (1.86–3.00) | 0.92 | 0.92 |
+| attempts open | 1 threads | 13.10 (12.94–14.29) | 12.58 (12.36–12.99) | 12.63 (12.39–13.03) | 0.96 | 0.96 |
+| attempts open | 15 threads | 2.18 (2.00–3.22) | 2.08 (1.94–2.81) | 2.00 (1.86–3.03) | 0.95 | 0.92 |
+| attempts' control: committed | the count-up's choice | 1.55 (1.34–2.49) | 1.66 (1.43–1.85) | 1.70 (1.44–2.00) | 1.07 | 1.10 |
+| attempts' control: committed | 1 threads | 8.78 (8.63–9.77) | 9.56 (9.48–9.77) | 10.04 (9.76–10.51) | 1.09 | 1.14 |
+| attempts' control: committed | 15 threads | 1.45 (1.29–2.61) | 1.44 (1.34–1.63) | 1.52 (1.44–1.83) | 0.99 | 1.05 |
+| one attempt's graph, inside | the count-up's choice | 7.16 (4.89–7.21) | 7.44 (7.39–7.63) | 7.39 (5.05–7.55) | 1.04 | 1.03 |
+| one attempt's graph, inside | 1 threads | 63.93 (62.70–65.42) | 66.80 (66.47–68.22) | 67.14 (66.39–71.30) | 1.04 | 1.05 |
+| one attempt's graph, inside | 15 threads | 5.02 (4.90–5.20) | 5.12 (5.01–5.38) | 5.14 (5.03–5.24) | 1.02 | 1.02 |
+| one attempt's graph, committed | the count-up's choice | 6.90 (5.27–7.56) | 7.41 (5.58–7.60) | 8.06 (5.67–10.60) | 1.07 | 1.17 |
+| one attempt's graph, committed | 1 threads | 49.55 (47.96–50.68) | 52.22 (51.65–53.05) | 57.11 (56.24–62.60) | 1.05 | 1.15 |
+| one attempt's graph, committed | 15 threads | 5.35 (5.14–5.65) | 5.58 (5.49–5.73) | 6.00 (5.80–10.36) | 1.04 | 1.12 |
+
+The zoned builds' full collections of G.2's shapes read 1.35 to 1.51 times the base's on the long
+chain (66.8 to 75.5 ms against 49.6 to 50.7), 1.18 to 1.43 on weak objects and ephemerons, 1.18 to
+1.27 on IDs and their control at one thread and the count-up's choice (the control's count-up in
+stage I 0.90; 1.01 to 1.07 at 15 threads), 1.17 to 1.33 on the chain's control at one thread and the
+count-up's choice (1.01 at 15); one attempt's graph 1.02 to 1.17, the committed attempts' control
+0.99 to 1.14; the open attempts 0.92 to 0.96. The same live words are copied in all three builds
+(the chain's 17.6 M); what the zoned full collection adds — its two zones' passes and WS-Z3a's
+serial slide of the old zone among them — is not separated by this bench.
+
+### §34.4's baseline at two layouts (holds C1, C6, C5, C2a to C4b; D.4's second item; D100)
+
+WS-P9.3's commands over the integrator's cut (2026-11-19): the base (5369a32e) at L0 and L1 (bL0,
+bL1), stage I at L0 (iL0), stage T at 16 MiB at L0 and L1 (tL0, tL1); a bench that alternates the
+builds itself gets the five, any other command runs once a configuration, back to back, their
+order rotated command by command; in-process rows on the base's pair alone (one zone in the
+library). The soak's pauses under stage I, deferred in C5, ran in C4b with the base's L0 beside it
+in one round. Each command's output is its first try the driver did not mark, else its first try
+(61 commands kept marked: the reading after, above).
+
+**The categories** (ADR-021 E.1's nine, the commands grouped as WS-P9.3's section groups them,
+E.4's rows and D39's checks after; `tools/c34.py`'s cells, every numeric cell that differs between
+the configurations but the counts — collections, runs kept marked, retired tags, live MB —; ρ the
+zoned value over the base's at the same layout — iL0 / bL0, tL0 / bL0, tL1 / bL1 —, a time, a count
+or a share worse when higher, a speed-up or a rate worse when lower; σ the base's layout move, stage
+T's own and a cell's printed range, the largest; derived differences such as µs of overhead per
+future included, which is where the largest moves lie):
+
+| §34.4 category | commands | timed cells | outside 1 + σ: iL0 / tL0 / tL1 | better than 1 − σ: iL0 / tL0 / tL1 | the worst cell: stage I; stage T (L0, L1) |
+|---|---|---:|---|---|---|
+| explicit scheduling overhead | `futures-demo`, `g5`, `futures-loops` | 112 | 33 / 34 / 41 | 20 / 16 / 8 | +28.1 % (futures-demo: µs of overhead per future, (future; 1 ms / 1000 (1000) / 1 worker); +7.1 % (futures-demo: futures, ms; 100 µs / 10000 (10000) / 8 workers / -), +370.0 % (futures-demo: µs of overhead per future, (future; 1 ms / 1000 (1000) / 1 worker) |
+| context establishment | `contexts` | 28 | 10 / 6 / 10 | 2 / 2 / 0 | +15.8 % (contexts: µs per establishment; `asSafeCallable` construction, `[ :x / x + i); +15.8 % (contexts: µs per establishment; `asSafeCallable` construction, `[ :x / x + i), +15.8 % (contexts: µs per establishment; `asSafeCallable` construction, `[ :x / x + i) |
+| ownership checks | `plain-0`, `plain-1280`, `plain-2560` | 6 | 4 / 3 / 4 | 0 / 0 / 0 | +2.9 % (plain-1280: runs (ms); ); +1.3 % (plain-1280: median, ms; ), +5.5 % (plain-1280: runs (ms); ) |
+| transaction tracking | `tx-rd`, `tm_costs` | 40 | 12 / 9 / 23 | 1 / 0 / 0 | +25.9 % (tx-rd: added inside, ns per operation; class-side `var` slot read (a stripe) / 2000); +17.0 % (tx-rd: added inside, ns per operation; owned read (no instrumentation) / 3000 × 100), +180.5 % (tx-rd: added inside, ns per operation; `var` class variable write (`storeGlobal`; o) |
+| speculative bookkeeping | `acceptor-witness-heap`, `layers-members`, `parks`, `reads` | 76 | 23 / 14 / 22 | 15 / 10 / 8 | +180.0 % (reads: added over the ordinary read, ns; a member's read answered by the frozen view ); +140.0 % (reads: added over the ordinary read, ns; a member's read answered by the frozen view ), +50.0 % (parks: the parks, µs per member; 2000 / 1 / 19.0 / 21.0 / 20.0 / 9.50) |
+| conflict recovery | `retry`, `commit_clock`, `recovery`, `conflict` | 69 | 18 / 17 / 22 | 12 / 4 / 8 | +100.0 % (recovery: the doom's cost beyond the work it; 64 / 1); +125.0 % (recovery: the doom's cost beyond the work it; 64 / 1), +5.7 % (conflict: inline loop, ms; 10 µs / 2 / inside, window 0 / -) |
+| fallback progress | – | – | not applicable: Level 0 is disabled (A.2), as in 0.4.0's section | – | – |
+| result and failure publication | `tx-failures`, `publication` | 50 | 12 / 7 / 18 | 13 / 14 / 8 | +29.5 % (tx-failures: added inside, ns per operation; owned write, repeated (the undo filter's hit); +44.6 % (tx-failures: added inside, ns per operation; owned write, repeated (the undo filter's hit), +48.9 % (tx-failures: added inside, ns per operation; owned write, repeated (the undo filter's hit) |
+| garbage collection | `gc-heap`, `gc-roots`, `gc-rate`, `gc-serial`, `gc-burst`, `gc-soak` | 123 | 36 / 40 / 36 | 53 / 41 / 40 | +308.3 % (gc-burst: the burst's residue, ms; outside a transaction (M4) / 1 / 0 / 2477 / ); +76.5 % (gc-burst: the burst's residue, ms; inside one transaction (window 16) / 1 / 0 /), +29.9 % (gc-rate: collections per second per MB/s; allocating futures (batches of 10 000) / 1 w) |
+| E.4's rows (beside the nine) | `strings`, `subdivisions`, `classSide`, `horizon` | 203 | 99 / 96 / 117 | 18 / 12 / 8 | +100.0 % (classSide: beyond the loop's, ns; a constant binding of the doit (a temporary)); +23.0 % (strings: k = 4; non-ASCII (`ä`, two bytes) / `at:` / 16384), +10.5 % (strings: k = 6; non-ASCII (`ä`, two bytes) / `at:` / 16384) |
+| D39's checks | `checks` | 36 | 18 / 12 / 10 | 4 / 0 / 2 | +9.5 % (checks: operation, ms; G.5's 10 µs bodies inside one transaction / ); +4.5 % (checks: operation, ms; G.5's 10 µs bodies inside one transaction / ), +5.7 % (checks: operation, ms; G.5's 10 µs bodies outside a transaction / c) |
+
+**`tools/baseline_check.py`'s form.** The categories above and the checks below, written per stage
+as a section of their own (its **Commit:** f1e562d1, its **Machine:** the release machine) on a
+scratch file — never here, where the gate reads the last section named "§34.4 baseline" as the
+release's —, pass the release gate's step 5 in both stages: every category of E.1 present, fallback
+progress not applicable, the commit an ancestor of the branch with nothing measured changed since,
+and the three checks met — stage T 10.22×, 8.96× and 5.89× (warm 10.99×, 9.15×, 5.99×; L1 9.52×,
+8.48×, 6.01×), stage I 10.48×, 9.00× and 5.56× (warm 10.79×, 9.11×, 6.20×), the base 9.61×, 8.87×
+and 6.01× (D38's row: at least 5×).
+
+**The checks** (D39's three; `checks.py`, medians of five, cold and warm, at `MT_PAD` 0; and cold at
+1 280 and 2 560 bytes):
+
+| check | at least | mode, `MT_PAD` | bL0 | bL1 | iL0 | tL0 | tL1 |
+|---|---|---|---:|---:|---:|---:|---:|
+| G.5's 10 µs bodies outside a transaction | 8× | cold, 0 | 9.61× | 10.02× | 10.48× | 10.22× | 9.52× |
+| Q.2's 100 µs bodies inside one transaction | 7× | cold, 0 | 8.87× | 8.66× | 9.00× | 8.96× | 8.48× |
+| G.5's 10 µs bodies inside one transaction | 5× (D38) | cold, 0 | 6.01× | 5.85× | 5.56× | 5.89× | 6.01× |
+| G.5's 10 µs bodies outside a transaction | 8× | warm, 0 | 10.88× | 11.05× | 10.79× | 10.99× | 10.90× |
+| Q.2's 100 µs bodies inside one transaction | 7× | warm, 0 | 9.06× | 8.93× | 9.11× | 9.15× | 9.21× |
+| G.5's 10 µs bodies inside one transaction | 5× (D38) | warm, 0 | 6.24× | 6.08× | 6.20× | 5.99× | 6.03× |
+| G.5's 10 µs bodies outside a transaction | 8× | cold, 1280 | 10.17× | 10.25× | 9.68× | 10.45× | 9.97× |
+| Q.2's 100 µs bodies inside one transaction | 7× | cold, 1280 | 8.88× | 8.79× | 9.00× | 9.12× | 8.77× |
+| G.5's 10 µs bodies inside one transaction | 5× (D38) | cold, 1280 | 5.94× | 6.03× | 5.93× | 5.85× | 6.03× |
+| G.5's 10 µs bodies outside a transaction | 8× | cold, 2560 | 10.10× | 10.21× | 10.47× | 10.40× | 10.06× |
+| Q.2's 100 µs bodies inside one transaction | 7× | cold, 2560 | 9.02× | 8.79× | 8.92× | 8.99× | 8.67× |
+| G.5's 10 µs bodies inside one transaction | 5× (D38) | cold, 2560 | 6.05× | 5.78× | 5.61× | 6.13× | 5.91× |
+
+**Every command against the base at the same layout** (the same cells, one line a command):
+
+| command (§34.4 category) | timed cells | outside 1 + σ: iL0 / tL0 / tL1 | better than 1 − σ: iL0 / tL0 / tL1 | the worst cell: stage I; stage T (L0, L1) |
+|---|---:|---|---|---|
+| `checks` (D39's checks) | 36 | 18 / 12 / 10 | 4 / 0 / 2 | +9.5 % (checks: operation, ms; G.5's 10 µs bodies inside one transaction / ); +4.5 % (checks: operation, ms; G.5's 10 µs bodies inside one transaction / ), +5.7 % (checks: operation, ms; G.5's 10 µs bodies outside a transaction / c) |
+| `g5` (explicit scheduling overhead) | 7 | 3 / 2 / 5 | 0 / 0 / 0 | +3.7 % (g5: speed-up; 15 / -); +4.7 % (g5: elapsed, ms; 15 / -), +187.5 % (g5: µs per invocation, (elapsed − inli; 1) |
+| `retry` (conflict recovery) | 11 | the base's pair alone (in-process rows) | – | – |
+| `tm_costs` (transaction tracking) | 81 | the base's pair alone (in-process rows) | – | – |
+| `commit_clock` (conflict recovery) | 123 | the base's pair alone (in-process rows) | – | – |
+| `plain-0` (ownership checks) | 2 | 0 / 1 / 1 | 0 / 0 / 0 | +0.3 % (plain-0: median, ms; ); +1.2 % (plain-0: median, ms; ), +1.7 % (plain-0: median, ms; ) |
+| `plain-1280` (ownership checks) | 2 | 2 / 1 / 2 | 0 / 0 / 0 | +2.9 % (plain-1280: runs (ms); ); +1.3 % (plain-1280: median, ms; ), +5.5 % (plain-1280: runs (ms); ) |
+| `plain-2560` (ownership checks) | 2 | 2 / 1 / 1 | 0 / 0 / 0 | +1.6 % (plain-2560: runs (ms); ); +1.2 % (plain-2560: runs (ms); ), +1.3 % (plain-2560: median, ms; ) |
+| `gc-heap` (garbage collection) | 26 | 19 / 25 / 23 | 0 / 0 / 0 | +20.0 % (gc-heap: ms of pause per MB live; 10.0 / 73000 / 1 worker / 20 / 23.0 / 2485); +20.9 % (gc-heap: runtime's pause per collection, ms; 1000.0 / 7282000 / 4 workers / 5 / 1068.2 / ), +20.0 % (gc-heap: ms of pause per MB live; 10.0 / 73000 / 1 worker / 20 / 23.0 / 2485) |
+| `gc-roots` (garbage collection) | 13 | the base's pair alone (in-process rows) | – | – |
+| `gc-rate` (garbage collection) | 50 | 6 / 6 / 6 | 34 / 27 / 26 | +4.0 % (gc-rate: allocated, MB/s; allocating callbacks (`parallelCollect:`) / ); +29.9 % (gc-rate: collections per second per MB/s; allocating futures (batches of 10 000) / 1 w), +29.9 % (gc-rate: collections per second per MB/s; allocating futures (batches of 10 000) / 1 w) |
+| `gc-serial` (garbage collection) | 23 | 5 / 4 / 4 | 13 / 9 / 9 | +6.6 % (gc-serial: inline, ms; 1 µs / 15 workers / 15.5); +4.4 % (gc-serial: inline, ms; 10 µs / 15 workers / 14.0), +4.8 % (gc-serial: inline, ms; 100 µs / 15 workers / 0 / 0.00 / 0.00 % / 0.) |
+| `gc-burst` (garbage collection) | 20 | 6 / 5 / 3 | 3 / 1 / 2 | +308.3 % (gc-burst: the burst's residue, ms; outside a transaction (M4) / 1 / 0 / 2477 / ); +76.5 % (gc-burst: the burst's residue, ms; inside one transaction (window 16) / 1 / 0 /), +29.4 % (gc-burst: its share of the first pause; inside one transaction (window 16) / 15 / 0 ) |
+| `futures-demo` (explicit scheduling overhead) | 60 | 27 / 26 / 24 | 5 / 4 / 5 | +28.1 % (futures-demo: µs of overhead per future, (future; 1 ms / 1000 (1000) / 1 worker); +7.1 % (futures-demo: futures, ms; 100 µs / 10000 (10000) / 8 workers / -), +370.0 % (futures-demo: µs of overhead per future, (future; 1 ms / 1000 (1000) / 1 worker) |
+| `gc-soak` (garbage collection) | 4 | 0 / 0 / 0 | 3 / 4 / 3 | -3.0 % (gc-soak: the tests' time, s; 1 / 124 / 1027 / 175 / 0); -5.6 % (gc-soak: the tests' time, s; 1 / 124 / 1027 / 175 / 0), -1.6 % (gc-soak: the tests' time, s; 1 / 124 / 1027 / 175 / 0) |
+| `tx-rd` (transaction tracking) | 40 | 12 / 9 / 23 | 1 / 0 / 0 | +25.9 % (tx-rd: added inside, ns per operation; class-side `var` slot read (a stripe) / 2000); +17.0 % (tx-rd: added inside, ns per operation; owned read (no instrumentation) / 3000 × 100), +180.5 % (tx-rd: added inside, ns per operation; `var` class variable write (`storeGlobal`; o) |
+| `strings` (E.4's rows) | 130 | 73 / 72 / 75 | 7 / 3 / 2 | +20.8 % (strings: k = 4; non-ASCII (`ä`, two bytes) / `size` / 1024); +23.0 % (strings: k = 4; non-ASCII (`ä`, two bytes) / `at:` / 16384), +10.5 % (strings: k = 6; non-ASCII (`ä`, two bytes) / `at:` / 16384) |
+| `acceptor-witness-heap` (speculative bookkeeping) | 34 | the base's pair alone (in-process rows) | – | – |
+| `tx-failures` (result and failure publication) | 30 | 11 / 5 / 7 | 11 / 12 / 6 | +29.5 % (tx-failures: added inside, ns per operation; owned write, repeated (the undo filter's hit); +44.6 % (tx-failures: added inside, ns per operation; owned write, repeated (the undo filter's hit), +48.9 % (tx-failures: added inside, ns per operation; owned write, repeated (the undo filter's hit) |
+| `subdivisions` (E.4's rows) | 35 | 13 / 11 / 20 | 7 / 5 / 3 | +6.2 % (subdivisions: allocating / compute-only speed-up; 8); +7.2 % (subdivisions: elapsed, ms; 2), +8.8 % (subdivisions: elapsed, ms; 2) |
+| `recovery` (conflict recovery) | 37 | 6 / 5 / 6 | 11 / 4 / 8 | +100.0 % (recovery: the doom's cost beyond the work it; 64 / 1); +125.0 % (recovery: the doom's cost beyond the work it; 64 / 1), +5.3 % (recovery: elapsed with the doom, ms; 0 / 1) |
+| `conflict` (conflict recovery) | 32 | 12 / 12 / 16 | 1 / 0 / 0 | +4.0 % (conflict: elapsed, ms; 10 µs / 8 / inside, window 0 / -); +29.1 % (conflict: µs per invocation, (elapsed − inli; 10 µs / 1 / inside, window 16), +5.7 % (conflict: inline loop, ms; 10 µs / 2 / inside, window 0 / -) |
+| `layers-members` (speculative bookkeeping) | 38 | 6 / 7 / 8 | 12 / 9 / 7 | +8.0 % (layers-members: ns per entry; a discarded layer's write and its replay); +7.5 % (layers-members: ns per entry; a layer's write, undo-logged (the filter cle), +7.8 % (layers-members: ns per entry; a discarded layer's write and its replay) |
+| `parks` (speculative bookkeeping) | 21 | 11 / 5 / 12 | 1 / 1 / 1 | +5.1 % (parks: successor's slot, window 16, ms; 10000 / 15); +2.9 % (parks: predecessor's slot, window 0, ms; 2000 / 15 / 37.0 / 20.0 / 18.50), +50.0 % (parks: the parks, µs per member; 2000 / 1 / 19.0 / 21.0 / 20.0 / 9.50) |
+| `publication` (result and failure publication) | 20 | 1 / 2 / 11 | 2 / 2 / 2 | +2.0 % (publication: added over the plain future's, µs; the same failure as data, `awaitOutcome`); +2.0 % (publication: added over the plain future's, µs; the same failure as data, `awaitOutcome`), +15.0 % (publication: added over the plain future's, µs; a value result validated for repeated sharin) |
+| `reads` (speculative bookkeeping) | 17 | 6 / 2 / 2 | 2 / 0 / 0 | +180.0 % (reads: added over the ordinary read, ns; a member's read answered by the frozen view ); +140.0 % (reads: added over the ordinary read, ns; a member's read answered by the frozen view ), +9.1 % (reads: added over the ordinary read, ns; an outer attempt's read (its read set; ADR-0) |
+| `futures-loops` (explicit scheduling overhead) | 45 | 3 / 6 / 12 | 15 / 12 / 3 | +1.9 % (futures-loops: added over the bare block, µs; the forks of one scope, `scope fork: [ i ]`,); +1.9 % (futures-loops: added over the bare block, µs; the forks of one scope, `scope fork: [ i ]`,), +5.5 % (futures-loops: added over the bare block, µs; the forks of one scope, `scope fork: [ i ]`,) |
+| `contexts` (context establishment) | 28 | 10 / 6 / 10 | 2 / 2 / 0 | +15.8 % (contexts: µs per establishment; `asSafeCallable` construction, `[ :x / x + i); +15.8 % (contexts: µs per establishment; `asSafeCallable` construction, `[ :x / x + i), +15.8 % (contexts: µs per establishment; `asSafeCallable` construction, `[ :x / x + i) |
+| `classSide` (E.4's rows) | 29 | 10 / 9 / 17 | 4 / 3 / 3 | +100.0 % (classSide: beyond the loop's, ns; a constant binding of the doit (a temporary)); +1.8 % (classSide: beyond the loop's, ns; a shared cell: a class-side `var` slot read ), +2.6 % (classSide: beyond the loop's, ns; a shared cell: a `var` class variable read b) |
+| `horizon` (E.4's rows) | 9 | 3 / 4 / 5 | 0 / 1 / 0 | +3.2 % (horizon: operation, ms; the futures demo, 10 µs bodies / 15 workers ); +5.5 % (horizon: operation, ms; G.5's program, 10 µs bodies (compute-only ca), +8.1 % (horizon: operation, ms; G.5's program, 10 µs bodies (compute-only ca) |
+
+`gc-heap`'s pauses (requested full collections of a live heap of small objects held by the invoker)
+lie 0 to 21 % above the base's, outside σ in 19 of 26 cells in stage I and in 25 and 23 in stage T
+at L0 and L1, none below; `gc-rate`'s allocation rows run faster in both stages (26 to 34 of 50
+cells below 1 − σ, 6 above 1 + σ). **The soak's pauses** (`gc-soak`: the stage-6 soak's selection,
+one pass under `--workers 15`) fall to 0.12 to 0.14 of the base's in every zoned configuration (its
+pauses' share of the tests' time likewise, a collection's pause to 0.12 to 0.19), its tests' time
+1.6 to 5.6 % below the base's; each zoned cell set against the base of its own hold (stage I's in
+C4b, stage T's in C5). Outside the collector the zoned builds' commands lie outside 1 + σ in about a
+third of their cells (of 743 timed cells, D39's checks among them, 265 in stage I, 238 and 303 in
+stage T at L0 and L1; 138, 99 and 82 below 1 − σ): `strings` 72 to 75 of 130, E.4's per-offset rows
+up to +23 %; `tx_costs`' rollback and detection 9 to 23 of 40, its "added inside" ns up to +26 % in
+stage I; `family_costs`' conflict 12 to 16 of 32; most within a few per cent, the largest moves on
+derived differences of a few ns. `Plain`'s medians lie 0.3 to 1.7 % above the base's, at or just
+outside σ. `horizon`'s five configurations ran over C4a and C4b, half an hour apart. The checks'
+operations lie within −6.5 to +9.5 % of the base's in stage I and −5.4 to +5.7 % in stage T; the
+three ratified numbers are met in every configuration.
+
 ## Sliding compaction: the release machine's readings (ADR-034 E.2, WS-P10.1)
 
 The administrator, 2026-11-13 (D102): "we should build sliding compaction in any case as we do not
