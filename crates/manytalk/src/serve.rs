@@ -857,7 +857,7 @@ fn serve_with(args: &ServeArgs, files: &mut TokenFiles) -> Result<ExitCode, Stri
             session.drain_transcript(Some(Instant::now() + GRACE));
             flush_reports(&session);
             errln!(
-                "manytalk serve: the MCP endpoint stopped serving: {}",
+                "manytalk serve: the MCP endpoint did not stop cleanly ({})",
                 endpoint_failed.unwrap_or_default()
             );
             ExitCode::from(1)
