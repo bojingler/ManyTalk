@@ -67,8 +67,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   whole waits in one long chain" is so bounded, its times on the x86-64 machines still to be read;
   what stays of it: regions of objects larger than two regions are never shadowed, so a run of them
   still waits in one chain, each step one object's move, its slots rewritten in pieces off the
-  chain. The `gc-log` record's `chain=` is the plan's chain with the cut, beside `chain_uncut=`,
-  `chain_run=` and the shadows' counts; WS-RC5's dense-prefix what-ifs stay in it.
+  chain. The `gc-log` record's `chain=` is the plan's chain with the cut, beside `chain_run=` and
+  the shadows' counts; `MANYTALK_GC_WHATIF=1` adds `chain_uncut=` and WS-RC5's dense-prefix
+  what-ifs, measuring work kept off the measured pause by default.
 
 ### Fixed
 
