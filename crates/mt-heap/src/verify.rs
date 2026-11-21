@@ -162,6 +162,16 @@ pub(crate) fn verify_marked(
                 continue;
             }
             references += 1;
+            // ADR-033 stage C: a reference into the frozen region, which no compaction marks, is
+            // no fault (its base two strides above the heap's, the semispaces' pair aligned).
+            #[cfg(all(feature = "frozen", not(windows)))]
+            {
+                let stride = crate::space::SPACE_STRIDE;
+                let heap_base = space.base & !(2 * stride - 1);
+                if target.raw().wrapping_sub(heap_base) / stride == 2 {
+                    continue;
+                }
+            }
             let i = index_below(space, top, target).map_err(|what| HeapFault::Reference {
                 holder: Some(at),
                 slot,
@@ -465,6 +475,18 @@ impl SharedHeap {
                 snapshot.len()
             ));
         }
+        // The region's oop slots, by its objects' shapes.
+        let mut oop_slots = Starts::new(region.top());
+        for &k in state.starts.get().map_or(&[][..], |s| s) {
+            let k = k as usize;
+            if let Some(shape) = region.shape_at(k)
+                && shape.format.holds_oops()
+            {
+                for slot in k + shape.body_offset..k + shape.total_words() {
+                    oop_slots.set(slot);
+                }
+            }
+        }
         for (k, &was) in snapshot.iter().enumerate() {
             let now = region.load(k);
             let k32 = k as u32;
@@ -484,7 +506,7 @@ impl SharedHeap {
                 fault(format!("word {k} is {now:#018x}, {was:#018x} at the load"));
             }
             let o = Oop::from_raw(now);
-            if !starts.contains(&k32) && o.is_reference() && !region.covers(now) {
+            if oop_slots.get(k) && o.is_reference() && !region.covers(now) {
                 // A reference out of the region in a slot the list does not name (the exactness
                 // check: a slot that was outward at the load is in the list).
                 fault(format!(
