@@ -103,8 +103,6 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   was 413), the 413's message the error's own text, `Parse error: request body larger than
   1048576 bytes …`, where it read `Parse error: Error …` (slice WS-MC3b, the re-check of WS-MC3).
 
-### Changed
-
 - The compaction's slide bounds its chains of waits (ADR-034 A.4 as amended; the administrator's
   decision D132; slice WS-RC6): a region whose chain would pass 256 regions becomes a **shadow**,
   which slides into a buffer of its own, waiting for none, and is copied back once its own waits are
