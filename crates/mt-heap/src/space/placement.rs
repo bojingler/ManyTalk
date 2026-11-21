@@ -6,13 +6,15 @@
 //! order and every count of a run are what they are without it (Found 1).
 //!
 //! The offset is set once, before the heap is made ([`Heap::set_placement_offset`]; `manytalk
-//! --features placement` reads it from `MT_PLACEMENT`): `None`, the default, keeps the system's own placement — the zeroed
-//! allocation off Windows, which glibc puts 16 bytes past a page and macOS on a page, and on Windows
-//! the reservation at the 64 KiB allocation granularity (Found 2) —; `Some(b)` lends each semispace's
-//! words from the first 2 MiB boundary past its allocation's start plus `b` bytes, `b` a multiple
-//! of 8: off Windows (and on Windows in the build `zeroed-semispaces`) from a zeroed allocation larger
-//! by 2 MiB and `b` (`space.rs`' third `words` arm), on Windows from a reservation larger by as much
-//! (`mt_platform::Reservation` in its own measuring build, committed page by page as the default's
+//! --features placement` reads it from `MT_PLACEMENT`): `None`, the default, keeps the system's own
+//! placement — off Windows since slice WS-K30 a fresh mapping (`mt_platform::Mapping`, D130),
+//! page-aligned (before it the zeroed allocation, which glibc put 16 bytes past a page and macOS on
+//! a page), and on Windows the reservation at the 64 KiB allocation granularity (Found 2) —;
+//! `Some(b)` lends each semispace's words from the first 2 MiB boundary past its mapping's start
+//! plus `b` bytes, `b` a multiple of 8: off Windows (and on Windows in the build
+//! `zeroed-semispaces`) from a mapping larger by 2 MiB and `b` (`space.rs`' third `words` arm), on
+//! Windows from a reservation larger by as much (`mt_platform::Reservation` in its own measuring
+//! build, committed page by page as the default's
 //! is). Either way the lent slice is made once, so a word access costs what it costs without the
 //! feature (H.4: "neither option may add work to a word access or a send").
 //!
