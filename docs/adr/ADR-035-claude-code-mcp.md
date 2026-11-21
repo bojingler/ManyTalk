@@ -2298,8 +2298,8 @@ selected, with the running test's name".
   `--workers 31 --level0` 2 in 100, `--workers 15 --level0` none in 130, `--workers 15` 4 in 100,
   `--workers 4 --level0` 1 in 100, `--workers 1 --level0` 7 in 100; under the reference executor
   none in 300 seeds, with `--level0` none in 330. The class's own runs, as WS-K29 ran them, failed
-  in none of 28 there (10 under `--parallel --level0`, 10 under `--parallel`, 8 under `--workers 15
-  --level0`), against 3 of 6 on the release machine.
+  in 1 of 38 there (1 of 18 under `--workers 15 --level0`, the copy's ten among them, none of 10
+  under `--parallel --level0` and of 10 under `--parallel`), against 3 of 6 on the release machine.
 - *The fix*: `ToolSession >> noteTestsDone:counts:next:` writes the counts so far, then the name of
   the test the run takes next (nil after the last), then the count; `noteTest:index:of:` writes the
   tests selected and the name before the first count. The endpoint reads the count first and the
