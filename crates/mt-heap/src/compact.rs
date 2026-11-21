@@ -3060,6 +3060,11 @@ pub trait SlidePlan {
     /// Makes the `j`-th region a shadow (D132): it slides into a buffer of its own, its copy back
     /// gated by its waits. Called at most once for a `j`, after its waits are set.
     fn set_shadow(&mut self, j: usize);
+    /// A buffer's words, the longest write range a shadow may have: [`SHADOW_BUFFER_WORDS`] (the
+    /// model check's regions are smaller).
+    fn buffer_words(&self) -> usize {
+        SHADOW_BUFFER_WORDS
+    }
 }
 
 /// **A.4's plan, one sweep** over the regions that hold an object (`plan` ascending, `live` the
@@ -3077,8 +3082,8 @@ pub trait SlidePlan {
 ///   at the first whose waits begin past it (the second sweep before D132, folded in).
 /// - *The chain*: a region's is one more than the longest of the regions it waits for (a
 ///   monotone deque over the window). **A region whose chain would pass `cap`** becomes a shadow
-///   where its waits are not empty and its write range is at most [`SHADOW_BUFFER_WORDS`], so
-///   that a large object's region never does: its slide into its buffer reads R(s) and writes
+///   where its waits are not empty and its write range is at most a buffer's words
+///   ([`SlidePlan::buffer_words`], two regions), so that a large object's region never does: its slide into its buffer reads R(s) and writes
 ///   nothing of the heap, so it waits for none, and the regions above that wait for it see a
 ///   chain of one; its copy back, gated by its waits, ends a chain of at most about the cap plus
 ///   one. Every chain of the plan is then at most about `cap` + 2 but where unshadowed large
@@ -3086,6 +3091,7 @@ pub trait SlidePlan {
 pub fn plan_slides(plan: &mut impl SlidePlan, live: usize, cap: usize) -> PlanReadings {
     let n = plan.regions();
     let cap = cap.max(1);
+    let buffer_words = plan.buffer_words();
     let mut readings = PlanReadings::default();
     let (mut cp, mut cq) = (0, 0);
     let mut window = Window::default();
@@ -3114,7 +3120,7 @@ pub fn plan_slides(plan: &mut impl SlidePlan, live: usize, cap: usize) -> PlanRe
         let chain = window.longest(from, to, |i| plan.chain(i)) + 1;
         readings.chain = readings.chain.max(chain as usize);
         let words = w_end - w_start;
-        if chain as usize > cap && from < to && words <= SHADOW_BUFFER_WORDS {
+        if chain as usize > cap && from < to && words <= buffer_words {
             plan.set_shadow(j);
             readings.shadows += 1;
             readings.shadow_words += words;
