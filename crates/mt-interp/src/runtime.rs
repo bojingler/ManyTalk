@@ -466,6 +466,23 @@ impl Interpreter {
             .ok_or(VmError::Layout("CLASS_INDEX"))
     }
 
+    /// Whether `oop` is a class or metaclass the class table records (slice WS-K33; §28.3): an
+    /// object of the class layout whose `CLASS_INDEX` slot names a record whose class object is
+    /// `oop` itself. A forged behavior — an instance of a metaclass made by `basicNew` and filled
+    /// through the barrier, which has the layout and passes [`Interpreter::is_class_object`] — has
+    /// no record of its own, so a primitive that writes through a behavior's runtime structures
+    /// (its method dictionary's arrays) refuses it rather than write whatever those slots name.
+    pub fn is_recorded_behavior(&self, heap: &Heap, oop: Oop) -> bool {
+        oop.is_reference()
+            && heap.format(oop) == mt_core::Format::Pointers
+            && heap.len(oop) >= class_object::SLOT_COUNT
+            && self
+                .class_index_of_class(heap, oop)
+                .ok()
+                .and_then(|index| heap.classes().get(index))
+                .is_some_and(|record| record.class_object == oop)
+    }
+
     /// Whether `oop` is an instance of well-known class `position`.
     pub fn is_instance_of_well_known(&self, heap: &Heap, oop: Oop, position: usize) -> bool {
         match (heap.class_index_of(oop), self.well_known_class(position)) {
