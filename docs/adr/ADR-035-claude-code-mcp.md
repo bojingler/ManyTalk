@@ -2373,7 +2373,9 @@ the amendment this record lists.
   the 10 s limit of a test, as 12 of main's 258 do there. On the release machine the browser
   checks of the release gate's step 4 (`tools/browser_legs.py`, all 15 legs, the release binary
   over a fresh image) pass under the `Host` and `Origin` rules: the page names its server and its
-  WebSocket upgrades carry the page's origin.
+  WebSocket upgrades carry the page's origin. After the review's fixes (below), on the release machine:
+  `tests/serve.rs` 27 legs, `tests/mcp.rs` 12, `tests/cli.rs` 4 and the binary's 88 unit tests
+  pass, the corpus's 268 under both executors (release), and the browser checks' 15 legs again.
 
 **Departures and decisions of the slice, each with its reason.**
 
