@@ -3799,9 +3799,12 @@ table's block, 32 MiB and their objects (the departure). `mt-platform`'s own: a 
 takes writes, is 16 bytes and page-aligned; a refused mapping is an error.
 
 **On Linux** (the administrator's Linux machine, Ubuntu 26.04, glibc 2.43): `cargo fmt --check`,
-`cargo clippy --workspace --all-targets -D warnings` and the crates' measuring build `placement`,
-`mt-platform`'s tests, the heap's unit tests, the property suite, `fresh_semispaces` and
-`mt-boot`'s image round trip green on the branch. The Linux arm compiles only there: the release
+`cargo clippy --workspace --all-targets -D warnings`, the same over `mt-heap`'s measuring build
+`placement`, `manytalk`'s `placement` and `gc-log` and `mt-heap`'s `heap-verify` with
+`barrier-verify`, `cargo doc --workspace --no-deps` under `-D warnings`, and `cargo test
+--workspace` (every binary green) and the heap's unit tests under `heap-verify` on the branch.
+On the release machine `fresh_semispaces` passed once before the hold of 02:00; the rest of its
+checks, `scripts/check.sh` among them, follow the holds. The Linux arm compiles only there: the release
 machine has no `x86_64-unknown-linux-gnu` target installed. Its footprints (maximum resident set
 under GNU `time -v`, release binaries of 88b20485 and the branch, each case twice) are unchanged,
 as glibc mapped the blocks afresh already: a build then a session with 2 GiB semispaces 194 and
