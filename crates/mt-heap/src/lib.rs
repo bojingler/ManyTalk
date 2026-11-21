@@ -140,6 +140,10 @@ pub mod count_up;
 mod copier;
 pub mod ephemeron;
 mod gc;
+// ADR-033 stage C (the administrator's decision D133; slice WS-Z5): the frozen code region's rule,
+// and the measuring build `frozen-census`'s count of what a region would keep as garbage.
+#[cfg(any(feature = "frozen", feature = "frozen-census"))]
+mod frozen;
 // ADR-032 G.4 (slices WS-R1P.1, WS-R1P.2): the parallel copy against the oracle, `Copier`, on every
 // platform.
 #[cfg(test)]

@@ -592,6 +592,17 @@ impl Heap {
         // young object exists at load); in the test build `barrier-verify` the first interval's
         // snapshot.
         shared.loaded_range(0, top);
+        // ADR-033 stage C (measuring build `frozen-census`; slice WS-Z5): the rule's selection over
+        // the relocated image, followed through the session's collections.
+        #[cfg(feature = "frozen-census")]
+        crate::frozen::census::loaded(
+            shared.active_space(),
+            shared.spaces[0].base,
+            &lock(&shared.chunks).chunks,
+            shared.nil(),
+            shared.image_root(),
+            &shared.classes,
+        );
         // ADR-032 C.3: the image's live words, exactly, and the copy's chunk tails above them.
         let live = usize::try_from(collected.live_words).unwrap_or(usize::MAX);
         // ADR-032 E.5, E.8: today's threshold after the load, at most the bound; a fixed heap is

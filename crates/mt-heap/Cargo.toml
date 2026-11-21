@@ -84,3 +84,11 @@ placement = ["mt-platform/placement"]
 # until slice WS-R1P.8. The default build compiles none of it and keeps
 # `count_up::SALT_PERMILLE` and the copy as built.
 count-up-knobs = []
+# A measuring build (ADR-033 stage C, the administrator's decision D133; slice WS-Z5; never
+# shipped): the frozen code region's rule (`frozen::select`) run at the session's image load under
+# `MANYTALK_FROZEN_CENSUS=<file>`, the selected objects followed through every copying collection,
+# one line a collection with the selected words still live and those found dead (what a frozen
+# region would keep as floating garbage). The default build compiles none of it.
+frozen-census = []
+# The prototype (ADR-033 stage C; slice WS-Z5; never shipped): the frozen code region.
+frozen = []

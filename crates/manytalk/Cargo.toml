@@ -104,6 +104,9 @@ placement = ["mt-heap/placement", "mt-interp/placement", "mt-platform/placement"
 # per live word (`mt_heap::count_up::GcProbe`; the owner's decision D108, slice WS-R1P.9), and
 # `RuntimeDiagnostics copyThreads` report it. The default build compiles none of it.
 count-up-knobs = ["mt-heap/count-up-knobs", "mt-interp/count-up-knobs"]
+# A measuring binary (ADR-033 stage C, the administrator's decision D133; slice WS-Z5; never
+# shipped): `mt-heap`'s frozen census under `MANYTALK_FROZEN_CENSUS=<file>`.
+frozen-census = ["mt-heap/frozen-census"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }

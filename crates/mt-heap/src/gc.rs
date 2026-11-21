@@ -2363,6 +2363,10 @@ impl SharedHeap {
         // a compaction in place (`crate::compact`), the copy only where its side tables are
         // refused (C.4); the heap verifier after it in the test builds.
         if self.method_for(cause, threads) == Method::Compact {
+            // ADR-033 stage C (measuring build `frozen-census`): no forwarding header follows the
+            // selection through a slide.
+            #[cfg(feature = "frozen-census")]
+            crate::frozen::census::compacted();
             // B.4: a requested compaction gives the idle semispace's pages back before the side
             // tables are touched; since slice WS-E10.2 (the review's n2) every compaction under
             // `always` too — a no-op from the start, where every pause gave them back already, and
@@ -2478,6 +2482,10 @@ impl SharedHeap {
         // read before from-space is reset.
         #[cfg(feature = "gc-census")]
         crate::gc_census::zones::copied(from);
+        // ADR-033 stage C (measuring build `frozen-census`; slice WS-Z5): the selected objects
+        // followed by their forwarding headers, read before from-space is reset.
+        #[cfg(feature = "frozen-census")]
+        crate::frozen::census::copied(from, &format!("{cause:?}"));
         // ADR-033 A.8, D.2 (measuring builds; slice WS-Z1): U, the words of labelled objects the
         // copy placed, its label chunks holding them back to back, and those chunks' ranges.
         #[cfg(any(feature = "gc-log", feature = "gc-census"))]
