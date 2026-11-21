@@ -76,11 +76,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   from-space; Windows is unchanged. Peak footprints on the release machine, before and after: a
   `run` that builds its image first and then opens a session with 1.5 to 2 GiB semispaces
   (`--heap-limit 1536M` to `2G`, or the default ceiling on a machine of 6 to 8 GiB) 4 235 and
-  149 MiB, at the default ceiling 180 and 149 MiB; a second default heap in one process 4 138 and
-  42 MiB resident; the heap's unit tests 48.0 and 2.9 GB, `mt-conformance`'s `tx_grants` 65.1
-  and 1.7 GB. The class table's 40 MiB block stays the allocator's and is cleared in a later heap
-  (a departure: D130 approved the mappings for the semispaces alone). Linux's glibc mapped such
-  blocks afresh already.
+  150 MiB, at the default ceiling 180 and 150 MiB; `test` with an image 65 and 53 MiB; a second
+  default heap in one process 4 138 and 42 MiB resident; the heap's unit tests 44.7 and 2.6 GiB,
+  `mt-conformance`'s `tx_grants` 63.6 and 1.6 GiB. The class table's 40 MiB block stays the
+  allocator's and is cleared in a later heap (a departure: D130 approved the mappings for the
+  semispaces alone). Linux's glibc mapped such blocks afresh already.
 
 ## [0.5.0] - 2026-11-21
 

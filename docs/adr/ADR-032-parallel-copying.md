@@ -3739,7 +3739,7 @@ dropping one in four places:
 | `run`, `test`, `serve`, `mcp` without an image (`ensure_image` builds it) or under a project (`build_for` builds it always), then the session | the build's default heap (2 GiB semispaces), then the session's | 4 235 MiB where the session's semispaces are 1.5 to 2 GiB each (`--heap-limit 1536M` to `2G`, or the default ceiling, a quarter of memory, on a machine of 6 to 8 GiB); 180 MiB at the release machine's default 32 GiB, 1 GiB, 2.1 GiB and more (the allocator reuses a block for a request of 75 % of its size to its size) |
 | the same with an image | the count-up's scratch heap, then the session's | 46 MiB: the scratch blocks are held until the load is done (the integrator's ruling of 2026-11-13), and the scratch heap's class table is small |
 | `inspect`, `verify` | one default heap each (the load's, and `verify`'s build) | 45 and 119 MiB: no second semispace pair |
-| the tests' harness | every test that makes a heap of the default's after another on its thread | the heap's unit tests 48.0 GB, `mt-conformance`'s `tx_grants` 65.1 GB, the property suite 5.3 GB (WS-K21's 128 MiB semispaces) |
+| the tests' harness | every test that makes a heap of the default's after another on its thread | the heap's unit tests 44.7 GiB, `mt-conformance`'s `tx_grants` 63.6 GiB, the property suite 5.2 GiB (WS-K21's 128 MiB semispaces) |
 
 **What was built** (D130; the amendment to D.8 above; ADR-007's note of this date).
 
@@ -3776,35 +3776,51 @@ MiB before the slice. Making it a mapping is the administrator's to widen D130; 
 scratch heap already avoids it with a small table of its own (D.4). The test
 `the_class_tables_block_is_the_one_remainder` holds the remainder to that block.
 
-**Before and after** (the release machine: the scratch prototype's mapped semispaces, read before
-the holds of 2026-11-21 02:00; the branch's binary is read again after them and replaces these):
+**Before and after** (the release machine, peak footprint under `/usr/bin/time -l`: a895e3fc's
+release binary, and the branch's at 76035d4c, read after the holds of 2026-11-21, each case twice,
+the readings within 2 MiB; the test binaries of the test profile under cargo's 16 test threads):
 
 | Case | Before | After |
 |---|---|---|
-| build, then a session with 2 GiB semispaces (`run --heap-limit 2G` without an image) | 4 235 MiB | 149 MiB |
-| the same at the default ceiling | 180 MiB | 149 MiB |
-| `test --filter AsciiKindTest --heap-limit 2G` without an image | 4 234 MiB | 167 MiB |
-| `mcp --list-tools` without an image | 181 MiB | 151 MiB |
-| a second default heap in one process (resident set) | 4 138 MiB | 42 MiB |
-| the heap's unit tests (16 test threads) | 48.0 GB | 2.9 GB |
-| `mt-conformance`'s `tx_grants` | 65.1 GB | 1.7 GB |
-| the property suite | 5.3 GB | 1.1 GB |
+| build, then a session with 2 GiB semispaces (`run --heap-limit 2G` without an image) | 4 235 MiB | 150 MiB |
+| the same with 1 GiB and with 4 GiB semispaces | 180 MiB | 149 and 150 MiB |
+| the same at the default ceiling | 180 MiB | 150 MiB |
+| `test --filter AsciiKindTest --heap-limit 2G` without an image | 4 234 MiB | 155 MiB |
+| `test --filter AsciiKindTest` with an image | 65 MiB | 53 MiB |
+| `mcp --list-tools` without an image | 181 MiB | 149 MiB |
+| `run` with an image; `build`; `inspect`; `verify` | 47; 110; 45; 119 MiB | 45; 109; 44; 119 MiB |
+| a second default heap in one process (resident set; the probe) | 4 138 MiB | 42 MiB |
+| the heap's unit tests | 44.7 GiB | 2.6 GiB |
+| `mt-conformance`'s `tx_grants` | 63.6 GiB | 1.6 GiB |
+| the property suite | 5.2 GiB | 1.0 GiB |
+
+A process that builds and then loads now peaks about 30 MiB lower than before at every ceiling:
+the build's heap returns its touched semispace pages when it is dropped, and the loader's
+from-space, a mapping, returns the image's words after the load (`test` with an image, 12 MiB
+less, about the image's 13 MiB of words, is most likely the latter: the loader's freed vector,
+kept by the allocator; not traced further). The 42 MiB of a second default heap are the class
+table's block (below).
 
 **The tests** (`crates/mt-heap/tests/fresh_semispaces.rs`, macOS and Linux; the resident set as
-`ps -o rss=` reports it, the benches' reading; a binary of their own, its three tests one at a time
-under a lock, each comparing two readings of its own): a second default heap is resident as the
-first, within the class table's block and 32 MiB; a dropped heap returns at least the 256 MiB of
-objects it touched less 32 MiB; three default heaps in turn make no more resident than the class
-table's block, 32 MiB and their objects (the departure). `mt-platform`'s own: a mapping reads zero,
-takes writes, is 16 bytes and page-aligned; a refused mapping is an error.
+`ps -o rss=` reports it, the benches' reading; each case in a fresh process of its own, the test
+binary started again for that test alone, comparing readings of its own): a second default heap
+is resident as the first, within the class table's block and 32 MiB; a dropped heap returns at
+least the 256 MiB of objects it touched less 32 MiB; three default heaps in turn make no more
+resident than the class table's block, 32 MiB and their objects (the departure). On main 88b20485
+with the file copied in, all three fail on the release machine: the second heap 4 132 MiB, three
+heaps 4 136 MiB, the dropped heap returning 0 of its 272 MiB. A first form ran the cases one after
+another in one process under a lock, and on main two of them passed: the case run first left the
+freed blocks resident, so the next found them resident already and read nothing more — hence a
+process each. `mt-platform`'s own: a mapping reads zero, takes writes, is 16 bytes and
+page-aligned; a refused mapping is an error.
 
 **On Linux** (the administrator's Linux machine, Ubuntu 26.04, glibc 2.43): `cargo fmt --check`,
 `cargo clippy --workspace --all-targets -D warnings`, the same over `mt-heap`'s measuring build
 `placement`, `manytalk`'s `placement` and `gc-log` and `mt-heap`'s `heap-verify` with
 `barrier-verify`, `cargo doc --workspace --no-deps` under `-D warnings`, and `cargo test
 --workspace` (every binary green) and the heap's unit tests under `heap-verify` on the branch.
-On the release machine `fresh_semispaces` passed once before the hold of 02:00; the rest of its
-checks, `scripts/check.sh` among them, follow the holds. The Linux arm compiles only there: the release
+On the release machine after the holds: `fresh_semispaces` green on the branch (and failing on
+main, above), and `scripts/check.sh` (below). The Linux arm compiles only there: the release
 machine has no `x86_64-unknown-linux-gnu` target installed. Its footprints (maximum resident set
 under GNU `time -v`, release binaries of 88b20485 and the branch, each case twice) are unchanged,
 as glibc mapped the blocks afresh already: a build then a session with 2 GiB semispaces 194 and

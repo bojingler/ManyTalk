@@ -11,21 +11,46 @@
 //! mappings do on both systems by one path.
 //!
 //! The readings are the resident set as `ps -o rss=` reports it (KiB), the reading the benches'
-//! memory columns take (`gc_costs`' sampled rows). They are made in this test binary alone, its
-//! tests one at a time ([`ONE_AT_A_TIME`]), so that no other test's heap moves them; each test
-//! compares two readings of its own, with bounds far from both the defect and the noise.
-//! Windows' semispaces are reservations committed ahead of use (ADR-024 B.6), unchanged and not
-//! read here: the tests run on macOS and Linux.
+//! memory columns take (`gc_costs`' sampled rows). Each test runs its case in a fresh process of
+//! its own, this binary started again for that test alone ([`in_own_process`]): no other test's
+//! heap moves its readings, and no block an earlier case of the process freed is there to be
+//! reused, which would hide the defect (a case run after another on main 88b20485 found the freed
+//! blocks resident already, and read nothing more). Each case compares readings of its own, with
+//! bounds far from both the defect and the noise. Windows' semispaces are reservations committed
+//! ahead of use (ADR-024 B.6), unchanged and not read here: the tests run on macOS and Linux.
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
-
-use std::sync::Mutex;
 
 use mt_core::{Branch, ClassIndex, Format, Oop, WorkerId};
 use mt_heap::{AllocRequest, CLASS_CAPACITY, ClassRecord, Heap, HeapConfig, RootSet};
 
-/// The tests of this binary run one at a time: each reads the process's resident set.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+/// The variable that names, in the process [`in_own_process`] starts, the case it runs.
+const CASE: &str = "MT_FRESH_SEMISPACES_CASE";
+
+/// Runs `case`, the test `name`'s body, in a fresh process: this binary started again with `name`
+/// as its exact filter and [`CASE`] naming it, where the test runs `case` itself; elsewhere the
+/// test waits for that process and fails with it, its output passed on.
+fn in_own_process(name: &str, case: fn()) {
+    if std::env::var_os(CASE).is_some_and(|c| c == name) {
+        case();
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+        .args([name, "--exact", "--nocapture", "--test-threads", "1"])
+        .env(CASE, name)
+        .output()
+        .expect("the case's process starts");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.status.success() && text.contains("1 passed"),
+        "{name} in its own process: {}\n{text}",
+        out.status
+    );
+}
 
 const MIB: u64 = 1 << 20;
 
@@ -102,7 +127,13 @@ fn fill(heap: &mut Heap, objects: usize) -> RootSet {
 /// more (the review of WS-R1P.4, 2026-11-13).
 #[test]
 fn a_second_default_heap_is_resident_as_the_first() {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    in_own_process(
+        "a_second_default_heap_is_resident_as_the_first",
+        second_default_heap,
+    );
+}
+
+fn second_default_heap() {
     let before_first = resident();
     let mut first = Heap::new(HeapConfig::default());
     let roots = fill(&mut first, 16);
@@ -130,7 +161,10 @@ fn a_second_default_heap_is_resident_as_the_first() {
 /// set did not fall.
 #[test]
 fn a_dropped_heap_returns_its_semispaces() {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    in_own_process("a_dropped_heap_returns_its_semispaces", dropped_heap);
+}
+
+fn dropped_heap() {
     let mut heap = Heap::new(HeapConfig {
         initial_words: 1 << 26,
         ..HeapConfig::default()
@@ -165,7 +199,13 @@ fn a_dropped_heap_returns_its_semispaces() {
 /// first did, the class table's block and [`MARGIN`]; on Linux the block is mapped afresh too.
 #[test]
 fn the_class_tables_block_is_the_one_remainder() {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    in_own_process(
+        "the_class_tables_block_is_the_one_remainder",
+        three_default_heaps,
+    );
+}
+
+fn three_default_heaps() {
     let start = resident();
     let mut peak = start;
     for _ in 0..3 {
