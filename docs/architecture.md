@@ -2381,7 +2381,9 @@ the test's processes inherit — is uninstalled (`scheduleInstalled`, `scheduleU
 governor cleared (`faultClear`) and the change journal's recorder the test found put back —, its
 cleanup awaiting the test's task and the watchdog on
 every exit, a cancel's included, so that no process of the run outlives it. A workspace's
-evaluator writes the run's progress into the control cell it shares with the endpoint, which
+evaluator writes the run's progress into the control cell it shares with the endpoint — the
+count of tests done last, after the name of the test that runs next, and the endpoint reads the
+count first (slice WS-K31) —, which
 extends the call's deadline at each test's end up to a cap for the whole run, and answers a run
 its cap or a cancel ends with the counts so far. In a served image `runSchedule:during:` skips: a
 schedule script is runtime-wide (ADR-011 A.1) and would steer the listener and every session.

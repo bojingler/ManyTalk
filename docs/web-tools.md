@@ -2089,7 +2089,9 @@ evaluator's turn as an evaluation; slice WS-MC2), and every code change with the
 sources writer wrote for it, passes the change journal's one seam (`ChangeJournal record:`, a
 no-op until WS-RJ1; ADR-035 J.9). A workspace's evaluator writes a test run's progress — the tests
 done, the tests selected, the running test's name — into its control cell, from which the endpoint
-reports `run_tests`' progress.
+reports `run_tests`' progress. The count of tests done is written last — at a test's end after the
+name of the test that runs next — and read first, so that a notification never names a test that
+already ended (slice WS-K31).
 
 ### The MCP endpoint at `/mcp` (ADR-035 C.5, D.3; slice WS-MC3)
 

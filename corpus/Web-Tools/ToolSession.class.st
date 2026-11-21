@@ -2924,7 +2924,7 @@ ToolSession >> save: args id: id [
 
 { #category : #'operations - tests' }
 ToolSession >> runTests: args id: id [
-	"test.run { package?, class?, selector?, kernel?, timeoutMillis? } (ADR-035 E.3; slice WS-MC2): run tests in this live image, in a turn of a durable session's evaluator — so that it is cancelled as an evaluation is —, each with TestRunner isolated, the fork of a TaskScope of its own, its outcome recorded as data, under a time limit (timeoutMillis, 10 s by default, manytalk test's under --parallel), with manytalk test's hygiene between tests (TestRunner >> beHygienic). The selection (testClassesFor:...): by default the test classes of the application's packages (B.4); a package or a class names its tests — the kernel's too, which the default leaves out —, a selector narrows the classes' tests to it, and kernel true adds every test class of the kernel's packages to the default. Answers { passed, failed, errors, skipped, selected, listed, unlisted, limitMillis, millis, tests: [{ name, outcome, message, stack, millis }], note? }: name Package.Class>>selector, outcome passed, failed, error or skipped, the message cut at testMessageLimit characters, the stack the failure's frames as text (nil for a pass or a skip), at most testListLimit tests listed — every failure, error and skip before the passes that fill the list, in the order they ran. The run passes the change journal's one seam (journalTestRun:counts:outcome:) with its selection and counts — #succeeded once it ran to its end, #cancelled as a cancelled run unwinds, #failed when the runner itself failed —, and it runs under ChangeJournal origin bound to this session's origin, so that what its tests change carries the workspace's handle. A workspace's evaluator writes its progress into the control cell's fifth to eleventh cells (noteTest:index:of:, noteTestsDone:counts:): the tests done, the tests selected, the running test's name and the counts so far, which the MCP endpoint reports as progress and, when its cap or a cancel ends the run, as the partial counts. Refused before any test runs: badRequest for a mistyped argument, notFound for a package, class or selector that names no test."
+	"test.run { package?, class?, selector?, kernel?, timeoutMillis? } (ADR-035 E.3; slice WS-MC2): run tests in this live image, in a turn of a durable session's evaluator — so that it is cancelled as an evaluation is —, each with TestRunner isolated, the fork of a TaskScope of its own, its outcome recorded as data, under a time limit (timeoutMillis, 10 s by default, manytalk test's under --parallel), with manytalk test's hygiene between tests (TestRunner >> beHygienic). The selection (testClassesFor:...): by default the test classes of the application's packages (B.4); a package or a class names its tests — the kernel's too, which the default leaves out —, a selector narrows the classes' tests to it, and kernel true adds every test class of the kernel's packages to the default. Answers { passed, failed, errors, skipped, selected, listed, unlisted, limitMillis, millis, tests: [{ name, outcome, message, stack, millis }], note? }: name Package.Class>>selector, outcome passed, failed, error or skipped, the message cut at testMessageLimit characters, the stack the failure's frames as text (nil for a pass or a skip), at most testListLimit tests listed — every failure, error and skip before the passes that fill the list, in the order they ran. The run passes the change journal's one seam (journalTestRun:counts:outcome:) with its selection and counts — #succeeded once it ran to its end, #cancelled as a cancelled run unwinds, #failed when the runner itself failed —, and it runs under ChangeJournal origin bound to this session's origin, so that what its tests change carries the workspace's handle. A workspace's evaluator writes its progress into the control cell's fifth to eleventh cells (noteTest:index:of:, noteTestsDone:counts:next:): the tests done, the tests selected, the running test's name — at a test's end the next one's, written before the count (slice WS-K31) — and the counts so far, which the MCP endpoint reports as progress and, when its cap or a cancel ends the run, as the partial counts. Refused before any test runs: badRequest for a mistyped argument, notFound for a package, class or selector that names no test."
 	| package className selector kernel limit classes cases records runner text started var failure var finished |
 	package := args at: 'package' ifAbsent: [ nil ].
 	className := args at: 'class' ifAbsent: [ nil ].
@@ -2947,7 +2947,10 @@ ToolSession >> runTests: args id: id [
 	runner whenStarting: [ :case :index :total | self noteTest: case index: index of: total ].
 	runner whenEnded: [ :case :outcome :message :stack :millis |
 		records add: (self describeTest: case outcome: outcome message: message stack: stack millis: millis).
-		self noteTestsDone: records size counts: (self countsOf: runner result) ].
+		self
+			noteTestsDone: records size
+			counts: (self countsOf: runner result)
+			next: (records size < cases size ifTrue: [ cases at: records size + 1 ] ifFalse: [ nil ]) ].
 	text := self selectionTextOf: args.
 	started := SystemClock monotonicMillis.
 	failure := nil.
@@ -3089,18 +3092,19 @@ ToolSession >> listOfTests: someRecords [
 
 { #category : #'operations - tests' }
 ToolSession >> noteTest: aTestCase index: anInteger of: aTotal [
-	"Progress for the MCP endpoint (ADR-035 E.4): a workspace's evaluator writes the tests selected and the running test's name into its control cell's sixth and seventh cells, and none done yet at the first; a session whose cell has no such cells writes nothing."
+	"Progress for the MCP endpoint (ADR-035 E.4): a workspace's evaluator writes the tests selected and the running test's name into its control cell's sixth and seventh cells, and at the first then none done yet into the fifth; a session whose cell has no such cells writes nothing. The count is written last, as noteTestsDone:counts:next: says why (slice WS-K31)."
 	(control notNil and: [ control size >= 11 ]) ifFalse: [ ^ self ].
-	anInteger = 1 ifTrue: [ control at: 5 put: 0 ].
 	control at: 6 put: aTotal.
-	control at: 7 put: aTestCase qualifiedName
+	control at: 7 put: aTestCase qualifiedName.
+	anInteger = 1 ifTrue: [ control at: 5 put: 0 ]
 ]
 
 { #category : #'operations - tests' }
-ToolSession >> noteTestsDone: anInteger counts: someCounts [
-	"Progress for the MCP endpoint: the tests done in the control cell's fifth cell, and in its eighth to eleventh { passed. failed. errors. skipped } so far — the partial counts a run's reply carries when its cap or a cancel ends it (ADR-035 E.4)."
+ToolSession >> noteTestsDone: anInteger counts: someCounts next: aTestCaseOrNil [
+	"Progress for the MCP endpoint at a test's end: in the control cell's eighth to eleventh cells { passed. failed. errors. skipped } so far — the partial counts a run's reply carries when its cap or a cancel ends it (ADR-035 E.4) —, in its seventh the name of the test that runs next, aTestCaseOrNil (nil after the last), and then the tests done in its fifth. The count comes last because the endpoint reads it first and the name after it (McpEndpoint >> serveTestRun:), each cell access one linearizable event (SharedStorage): a count it reads is never paired with the name of a test that already ended. Slice WS-K31: the count used to be written here and the next test's name only at that test's start, and an endpoint slice in between sent the ended test's name as the running one — and never the next test's while it ran, since progress follows only a new count."
 	(control notNil and: [ control size >= 11 ]) ifFalse: [ ^ self ].
 	1 to: 4 do: [ :index | control at: 7 + index put: (someCounts at: index) ].
+	control at: 7 put: (aTestCaseOrNil isNil ifTrue: [ nil ] ifFalse: [ aTestCaseOrNil qualifiedName ]).
 	control at: 5 put: anInteger
 ]
 

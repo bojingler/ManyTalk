@@ -116,6 +116,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `mt-conformance`'s `tx_grants` 63.6 and 1.6 GiB. The class table's 40 MiB block stays the
   allocator's and is cleared in a later heap (a departure: D130 approved the mappings for the
   semispaces alone). Linux's glibc mapped such blocks afresh already.
+- `run_tests`' progress names the test that runs, never one that already ended (ADR-035 E.4; slice
+  WS-K31). The workspace's evaluator wrote the count of tests done at a test's end and the next
+  test's name only at that test's start, so a notification could pair the new count with the ended
+  test's name and then name nothing else while the next test ran; it now writes the next test's
+  name before the count, which the endpoint reads first. Under the parallel executor this failed
+  `McpEndpointTest>>testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene` in 3 of 6 runs,
+  and later in 2 of 8, of `manytalk test --filter McpEndpointTest --parallel --level0` on the
+  release machine.
 
 ## [0.5.0] - 2026-11-21
 
