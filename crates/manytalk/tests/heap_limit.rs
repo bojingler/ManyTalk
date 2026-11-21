@@ -341,24 +341,28 @@ fn a_live_set_above_half_the_ceiling_runs_under_auto_and_is_out_of_memory_under_
 }
 
 /// ADR-034 E.4, C.1 (`heap_limit.rs`' second check; slice WS-RC2): out of memory falls at C′ — a
-/// heap filled under a 64 MiB ceiling at four copy threads reports its capacity at C′, 8 196 135
-/// words (since slice WS-RC6 the ceiling less the shadow pool's four buffers, 16 384 words, and
-/// the side tables' 352 bytes per region; 8 208 250 before), where `--gc-compact never` reports
-/// it at half the ceiling, 4 194 304 words —, the request that does not fit the fill's; and the
-/// heap's switch is said by `compactions`, read under a lease that catches the exhaustion.
+/// heap filled under a 64 MiB ceiling reports its capacity at C′ — since slice WS-RC6 the ceiling
+/// less the shadow pool, a buffer for each copy thread the machine allows, at most a 128th of the
+/// ceiling (16 buffers), and less the side tables' 352 bytes per region: 8 152 026 words on the
+/// release machine (15 buffers), 8 148 016 where the machine allows 16 copy threads or more
+/// (8 208 250 before) —, where `--gc-compact never` reports it at half the ceiling, 4 194 304 words —, the
+/// request that does not fit the fill's; and the heap's switch is said by `compactions`, read
+/// under a lease that catches the exhaustion. The bound is the machine's: no `--gc-threads` pin is
+/// needed (the re-check's m1).
 #[test]
 fn out_of_memory_falls_at_c_prime() {
     let Some(image) = kernel() else { return };
     let ceiling = 64 << 17;
-    let pool = mt_heap::compact::shadow_buffers(4, ceiling) * mt_heap::compact::SHADOW_BUFFER_WORDS;
-    assert_eq!(pool, 16_384);
+    let pool = mt_heap::HeapConfig::with_ceiling(ceiling).shadow_pool_words();
     let c_prime = mt_heap::compact::compacting_bound_words(ceiling, pool);
-    assert_eq!(c_prime, 8_196_135);
+    match pool / mt_heap::compact::SHADOW_BUFFER_WORDS {
+        15 => assert_eq!(c_prime, 8_152_026, "the release machine's"),
+        16 => assert_eq!(c_prime, 8_148_016, "16 copy threads or more"),
+        _ => {}
+    }
     let fill = "| list | list := OrderedCollection new: 100000. \
                 [ true ] whileTrue: [ list add: (Array new: 1000) ]. 1";
     for executor in EXECUTORS {
-        let threads = [executor, &["--gc-threads", "4"][..]].concat();
-        let executor: &[&str] = &threads;
         let output = limited(image, ["--heap-limit", "64M"], fill, executor);
         assert_fatal_out_of_memory(&output, "auto");
         assert_eq!(requested_words(&output), 1002);

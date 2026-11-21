@@ -43063,10 +43063,16 @@ the base and 15.2 to 27.8 ms at rc6 (the run's chain 2 313 to 4 628), and at 768
 words whose chain is 32 339 to 32 347 in 200.6 to 236.0 against 14.9 to 15.3. **A confound, against
 rc6**: the count-up, which chooses the session's copy threads at each start, chose 32 in every one
 of the base's ten processes and 16 in nine of rc6's ten (8 in one); rc6's pool followed it (16
-buffers, 8 in that one), so rc6's compactions slid at half the base's threads, or a quarter, and
-still took about a tenth of its time where the chains were long; the base, bound by its chain,
-gained nothing from its 32. Not rerun pinned (the integrator, 12:45: the confound runs against rc6
-and the direction is clear). At 127 workers the heaps differ more between processes (the base's
+buffers, 8 in that one; since the re-check's m1 the pool is sized by the machine's copy-thread
+maximum and no longer follows the count-up), so rc6's compactions slid at half the base's threads,
+or a quarter, and still took about a tenth of its time where the chains were long; the base, bound
+by its chain, gained nothing from its 32. **A second confound, against rc6**: the row ran
+d6e6244a's `gc-log` build, before the measuring change, so rc6's numbers carry the first `compact`
+hold's measuring work — the what-ifs and the uncut chain in every summary, the run counter's one
+shared word in every slide —, which read 3 to 11 % on that hold's pauses where nothing shadowed and
+which rc6′ took off the measured pause; the base's build does none of it. Not rerun pinned or with
+rc6′ (the integrator, 12:45 and 14:13: both confounds run against rc6 and the direction is
+clear). At 127 workers the heaps differ more between processes (the base's
 compaction at the same collection moved 0 to 54 M words), so the longest slide per process is the
 reading, not a matched compaction.
 

@@ -282,8 +282,10 @@ WS-RC6), as built: **shadow slides**, every chain of waits bounded at a cap.*
   one compare-and-swap.
 - *The pool* (the integrator's ruling on the independent review's M1): a table beside the side
   tables (A.3's amendment) of **one buffer of two regions' words for each copy thread the heap
-  starts with, at most a 128th of its memory** — the ceiling, else the fixed heap, else the
-  reservation — (`compact::shadow_buffers`; none below 4 MiB, whose compactions cannot have a
+  may run with — the start's count or the most a run-time setting takes (the processors less
+  one), whichever is more (the integrator's ruling on the re-check's m1) —, at most a 128th of its
+  memory** — the ceiling, else the fixed heap, else the reservation — (`compact::shadow_buffers`,
+  `HeapConfig::shadow_pool_words`; none below 4 MiB, whose compactions cannot have a
   chain past the cap); a compaction lends min(its copy threads, the pool's buffers, its planned
   shadows). **Buffers are taken again**: a thread takes a shadow only when it has no other work,
   the lowest first, with a free buffer, and returns the buffer at the copy back. **A would-be
@@ -711,17 +713,20 @@ the heap's memory, and counts the side tables' touched pages in it. So under `au
 admits a live set up to about 0.98 C less a budget where today it admits C/2: on the release
 machine the default 32 GiB ceiling bounds the threshold at about 31.3 GiB compacting against
 16 GiB copying (derived). *Amended 2026-11-21 (D132; slice WS-RC6 and the integrator's ruling on
-the independent review's M1), as built:* the tables are 352 bytes per region (A.3's amendment)
-and the shadow pool P lies beside them, a buffer of 4 096 words (32 KiB) for each copy thread the
-heap starts with, at most a 128th of the ceiling (`compact::shadow_buffers`,
-`HeapConfig::shadow_pool_words`), so **C′ = (C − P) × 16 384 ÷ 16 736**
-(`compact::compacting_bound_words`), at least about 0.971 C. P is 480 KiB at the release
-machine's 15 threads, 1.97 MiB at 63 and 3.97 MiB at 127; the 128th binds below a ceiling of
-60 MiB, 252 MiB and 508 MiB. At the default 32 GiB ceiling C′ is 31.327, 31.325 and 31.323 GiB
-(31.312 before: the 8 bytes per region the record gave up outweigh the pool); at 64M, 8 196 135
-words at four threads and 8 152 026 at 15, where it was 8 208 250. Copy threads set at run time
-past the start's take no more buffers. The charge on Windows' reservation arm (C.6) reads the
-pool's committed prefix too: six acquire loads where it read five.
+the independent review's M1 and on its re-check's m1), as built:* the tables are 352 bytes per
+region (A.3's amendment) and the shadow pool P lies beside them, a buffer of 4 096 words (32 KiB)
+for each copy thread the heap may run with — the start's count or the most a run-time setting
+takes (`copyThreadsMaximum`, the processors the process may use less one), whichever is more —,
+at most a 128th of the ceiling (`compact::shadow_buffers`, `HeapConfig::shadow_pool_words`), so
+**C′ = (C − P) × 16 384 ÷ 16 736** (`compact::compacting_bound_words`), at least about 0.971 C.
+P is 480 KiB where the machine allows 15 copy threads (the release machine), 1.97 MiB at 63 and
+3.97 MiB at 127; the 128th binds below a ceiling of 60 MiB, 252 MiB and 508 MiB. At the default
+32 GiB ceiling C′ is 31.327, 31.325 and 31.323 GiB (31.312 before: the 8 bytes per region the
+record gave up outweigh the pool); at 64M 8 152 026 words at 15 and 8 148 016 at 16 or more (the
+128th), where it was 8 208 250. **C′ is the machine's**: the same at every start on one machine,
+whatever the count-up chooses, unless `--gc-threads` starts above the maximum; it differs between
+machines, so a repeatable bound is stated per machine. The charge on Windows' reservation arm (C.6)
+reads the pool's committed prefix too: six acquire loads where it read five.
 
 **C.2 E's rule.** Its form is unchanged: B = max(B*, floor), then min(B, bound − L), the bound C/2
 or C′ (B.1). ĉ is read per method, the median of the last three collections of that method (before
@@ -3628,10 +3633,11 @@ with 3 to 529 shadows and 0.01 to 1.07 M words copied twice, where 64 cost about
 shadows and 2.5 times the words for chains that already leave the worst slide read (35 456
 regions) about 137 chains' worth of parallel work; a chain of 258 regions at one thread's rate is
 about 1.4 to 2.3 ms (derived from WS-P10.2's 0.33 to 0.56 ms per live MiB). *The pool*: a buffer
-for each copy thread the heap starts with, at most a 128th of its memory — the integrator's ruling
-on the review's M1, below: with T buffers about T segments slide at once, so the run's chain is
-about n ÷ T + k. 480 KiB at the release machine's 15 threads, 1.97 MiB at 63, 3.97 MiB at 127;
-C′ reserves it (C.1's amendment).
+for each copy thread the heap may run with, the start's count or the machine's maximum for a
+run-time setting, whichever is more, at most a 128th of its memory — the integrator's rulings on
+the review's M1 and its re-check's m1, below: with T buffers about T segments slide at once, so the
+run's chain is about n ÷ T + k. 480 KiB at the release machine's 15 threads, 1.97 MiB at 63,
+3.97 MiB at 127; C′ reserves it (C.1's amendment).
 
 **The invariants, and how each is tested** (`shadow_tests.rs`, `compact_tests.rs`,
 `compact_model.rs`):
@@ -3694,17 +3700,19 @@ late; the near-whole test heap at 4, 15 and 63 threads stays within it.
 
 **What stays** (the review's m1): regions of objects larger than two regions are never shadowed, so
 a run of them chains, one step each, each a move of one object of more than 4 096 words, its slots
-rewritten in pieces off the chain; no cheap bound was found (A.4's amendment). And copy threads set
-at run time past the start's take no more buffers, so their run's chain is about n ÷ B + k for the
-start's B.
+rewritten in pieces off the chain; no cheap bound was found (A.4's amendment). (Copy threads set at
+run time past the start's took no more buffers until the re-check's m1; now the pool covers every
+count a run-time setting can reach.)
 
 **Departures, with reasons.** *Buffers taken again* (a shadow taken at run time, the plan not
 limited by the pool): a pool used once per compaction would need a buffer for every shadow, up to
 529 in the readings, or leave a large heap's top chain uncut. *The tests' switches*
-(`shadow_cap_here`, `shadow_buffers_here`, `eager_here`, `last_slide`): a test heap's pool is its
-copy threads', and one thread never takes a buffer. *`heap_limit.rs` pins four copy threads*
-(`--gc-threads 4`): C′ now follows the start's copy threads, which the count-up would otherwise
-choose on the machine.
+(`shadow_cap_here`, `shadow_buffers_here`, `eager_here`, `last_slide`): a test heap's pool is the
+machine's, and one thread never takes a buffer. *`heap_limit.rs` reads the machine's C′*: the
+pool follows the machine's copy-thread maximum since the re-check's m1, so the test takes it from
+`HeapConfig::shadow_pool_words` and checks the literal for 15 buffers (the release machine's,
+8 152 026 words) or 16 (the 128th at 64M, 8 148 016); the review round's `--gc-threads 4` pin is
+gone.
 
 **The independent review** (2026-11-21, on a345d6ae; the code found correct — one compare-and-swap
 a transition, the ordering, the invariants, the memory accounting, the model check and every
@@ -3718,6 +3726,14 @@ mutation —, merge after fixes) **and the fixes**:
 | n2: the third visit catches `BufferReleasedEarly` where the cut moves a region | Among the defect tests' named checks |
 | n3: rustdoc lines over 100 characters | Rewrapped |
 | n4: no test made Windows refuse the pool's commit | The commit hook's fourth limit and an arm test of the pool's refused commit, compiled for the Windows targets here; it runs on the administrator's Windows machine with the arm's tests |
+
+**The re-check** (the integrator, 2026-11-21, on 7f7eb27f: merge, after these) **and the fixes**:
+
+| Finding | What was done |
+|---|---|
+| m1 (confirmed): copy threads raised at run time got no more buffers — started at 4 and raised to 15, 4 buffers and a run's chain of 1 027 against 514; started at 1, 2 120 | The ruling: the pool sized by max(the start's count, `copy_threads_maximum`) within C/128 (`HeapConfig::shadow_pool_words`), so C′ is the machine's; the test `copy_threads_raised_at_run_time_find_their_buffers` (start at 4, raise to 15 under the stop: 15 buffers, the run's chain 514, within n ÷ T + k + 64 = 597); `heap_limit.rs` without its pin |
+| m2: C′ depends on the machine | `cli.md`'s `--heap-limit` text and its run-time paragraph for `copyThreads:` say that the compacting bound reserves the pool, at most C/128, by the machine's maximum, and that the bound is the machine's |
+| n: the `switch` row ran d6e6244a's `gc-log` build | Named in the row's paragraph below and in `RESULTS.md` as a second confound against rc6, beside the thread count |
 
 **The timed rows** (D132; `RESULTS.md`'s section "Shadow slides on x86-64"): the administrator's
 Linux machine, quiet for the slice on 2026-11-21 from 11:42 to 12:43 (D55), WS-P10.2's hold
@@ -3750,9 +3766,14 @@ slice's branch alone (the slide, the pool, WS-RC5's measuring what-ifs); main's 
   (0.11), 211.2 against 40.3 at 1G with 127 workers (0.19); the longest pause 0.12 to 0.33 of the
   base's. **The confound, against rc6**: the count-up chose the session's copy threads per
   process, 32 in each of the base's ten and 16 in nine of rc6's ten (8 in one), and rc6's pool
-  followed it (16 buffers, 8 in that one); so rc6 slid at half the base's threads, or a quarter,
-  and still in about a tenth of its time where the chains were long. Not rerun pinned (the
-  integrator: the confound runs against rc6, the direction clear).
+  followed it (16 buffers, 8 in that one; since the re-check's m1 the pool follows the machine's
+  maximum instead); so rc6 slid at half the base's threads, or a quarter, and still in about a
+  tenth of its time where the chains were long. **A second confound, against rc6**: the row ran
+  d6e6244a's `gc-log` build, so rc6's numbers carry the first hold's measuring work (the what-ifs
+  and the uncut chain in each summary, the run counter's shared word in each slide; 3 to 11 % of
+  that hold's pauses where nothing shadowed), which rc6′ took off the measured pause and the base
+  does not do. Not rerun pinned or with rc6′ (the integrator: both confounds run against rc6, the
+  direction clear).
 
-**What is left**: the reviewer's re-check of M1's fix and of the measuring change (20c9881c). The
-Linux machine's work directory is removed; the records are in the slice's scratch.
+**What is left**: the integrator's look at the re-check's fixes, and the merge. The Linux
+machine's work directory is removed; the records are in the slice's scratch.

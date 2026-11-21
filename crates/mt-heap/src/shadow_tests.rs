@@ -318,8 +318,9 @@ fn the_sweep_waits_and_unblocks_as_a4_s_two_sweeps_did_and_its_chains_are_the_lo
 
 /// A.3 and A.4 as amended (D132; the integrator's ruling on the review's M1): the side tables are
 /// 352 bytes per region — 256 of bitmap, 64 of block offsets, 32 of record — and the shadow pool a
-/// table beside them, a buffer of two regions' words for each copy thread the heap starts with, at
-/// most one 128th of its memory; none for a heap under 4 MiB, whose compactions cannot have a
+/// table beside them, a buffer of two regions' words for each copy thread the heap may run with —
+/// the start's count or the machine's most, whichever is more (the re-check's m1) —, at most one
+/// 128th of its memory; none for a heap under 4 MiB, whose compactions cannot have a
 /// chain past the cap; the pool counted with the tables.
 #[test]
 fn the_pool_holds_a_buffer_for_each_copy_thread_at_most_a_128th_of_the_heap() {
@@ -340,9 +341,16 @@ fn the_pool_holds_a_buffer_for_each_copy_thread_at_most_a_128th_of_the_heap() {
         ceiling_words: ceiling,
         ..HeapConfig::default()
     };
+    // The start's count or the machine's maximum, whichever is more (the re-check's m1).
+    let most = crate::gc::copy_threads_maximum() as usize;
     assert_eq!(
         config(15, 1 << 28, None).shadow_pool_words(),
-        15 * SHADOW_BUFFER_WORDS
+        15.max(most).min(512) * SHADOW_BUFFER_WORDS
+    );
+    assert_eq!(
+        config(1, 1 << 28, None).shadow_pool_words(),
+        most.min(512) * SHADOW_BUFFER_WORDS,
+        "the machine's maximum at a start of one"
     );
     assert_eq!(
         config(63, 1 << 28, Some(8 << 20)).shadow_pool_words(),
@@ -354,7 +362,7 @@ fn the_pool_holds_a_buffer_for_each_copy_thread_at_most_a_128th_of_the_heap() {
     let heap = config(4, 1 << 22, None);
     assert_eq!(
         crate::gc::side_table_words(&heap, 1 << 20),
-        side_table_bytes(1 << 20) / 8 + 4 * SHADOW_BUFFER_WORDS
+        side_table_bytes(1 << 20) / 8 + heap.shadow_pool_words()
     );
     assert_eq!(crate::gc::side_table_words(&heap, 0), 0);
 }
@@ -636,8 +644,8 @@ fn a_small_heaps_near_whole_slide_has_its_threads_buffers_and_a_chain_within_the
         }
         assert_eq!(
             heap.shared.rule.compactor.side_table_bytes(),
-            side_table_bytes(4 << 20) + threads as usize * SHADOW_BUFFER_WORDS * 8,
-            "the tables over the reservation, the pool a buffer a thread"
+            side_table_bytes(4 << 20) + config(threads).shadow_pool_words() * 8,
+            "the tables over the reservation, the pool a buffer a thread at most a 128th"
         );
         let slide = last_slide().expect("a compaction ran");
         assert_eq!(slide.buffers, threads as usize, "{slide:?}");
@@ -655,6 +663,56 @@ fn a_small_heaps_near_whole_slide_has_its_threads_buffers_and_a_chain_within_the
             _ => {}
         }
     }
+}
+
+/// The re-check's m1 (the integrator's ruling, 2026-11-21): copy threads raised at run time find
+/// their buffers. A heap that starts at four copy threads, raised to 15 (or the machine's most)
+/// before its second compaction (`RuntimeDiagnostics copyThreads:`'s setting), slides 4 160
+/// regions with a buffer for each: the pool is sized by the start's count or the machine's
+/// maximum, whichever is more, so its run's chain stays within n ÷ T + k + 64 at the raised
+/// count, and the heap is laid out as the oracle lays it.
+#[test]
+fn copy_threads_raised_at_run_time_find_their_buffers() {
+    let regions = 4096 + 64;
+    let expected = oracle(regions, false);
+    let _switches = Switches::set(SHADOW_CAP, None, Eager::Off, false);
+    let (mut heap, mut roots) = near_whole(compacting(4), regions, false);
+    let raised = heap.copy_threads_maximum().min(15);
+    let rounds = two_rounds(&mut heap, &mut roots, |heap, roots| {
+        if heap.stats().compactions == 1 {
+            // As `RuntimeDiagnostics copyThreads:` does: the setting under the stop, the copy
+            // threads it needs made after it.
+            heap.stop_world(&mut [roots])
+                .set_copy_threads(raised)
+                .unwrap();
+            heap.prepare_copy_threads();
+        }
+        heap.collect(&mut [roots]);
+    });
+    if let Some(d) = rounds[1].difference(&expected[1]) {
+        panic!("raised to {raised}: {d}");
+    }
+    let slide = last_slide().expect("a compaction ran");
+    let bound = regions / raised as usize + SHADOW_CAP + 64;
+    eprintln!(
+        "raised to {raised}: {slide:?}, bound {bound}; planned {} threads",
+        heap.stats().last_planned_threads
+    );
+    assert_eq!(
+        heap.stats().last_planned_threads,
+        raised,
+        "the raised count"
+    );
+    assert_eq!(
+        slide.buffers,
+        (raised as usize).min(slide.plan.shadows),
+        "{slide:?}"
+    );
+    assert!(
+        slide.run_chain <= bound,
+        "the run's chain {} past {bound}",
+        slide.run_chain
+    );
 }
 
 /// The near-whole heap compacted twice at one thread, the eager order that slides a shadow at once

@@ -451,18 +451,20 @@ impl HeapConfig {
     }
 
     /// The words of the compaction's shadow pool (ADR-034 A.4 as amended; slice WS-RC6, the
-    /// integrator's ruling on the review's M1): a buffer of 4 096 words for each copy thread the
-    /// heap starts with ([`copy_threads`](Self::copy_threads), at least one), at most one 128th of
-    /// the heap's memory — the ceiling, else the fixed heap, else the reservation —
-    /// (`compact::shadow_buffers`). Made with the side tables and counted with them against the
-    /// ceiling; C′ reserves it. A count of copy threads set at run time above the start's takes no
-    /// more buffers.
+    /// integrator's rulings on the review's M1 and the re-check's m1): a buffer of 4 096 words for
+    /// each copy thread the heap may run with — the start's [`copy_threads`](Self::copy_threads)
+    /// or the most a run-time setting takes (`SharedHeap::copy_threads_maximum`, the processors
+    /// less one), whichever is more —, at most one 128th of the heap's memory: the ceiling, else
+    /// the fixed heap, else the reservation (`compact::shadow_buffers`). So it is the machine's,
+    /// the same at every start on one machine. Made with the side tables and counted with them
+    /// against the ceiling; C′ reserves it.
     pub fn shadow_pool_words(&self) -> usize {
         let words = self
             .ceiling_words
             .or(self.fixed_words)
             .unwrap_or(self.max_words);
-        compact::shadow_buffers(self.copy_threads as usize, words) * compact::SHADOW_BUFFER_WORDS
+        let threads = self.copy_threads.max(gc::copy_threads_maximum());
+        compact::shadow_buffers(threads as usize, words) * compact::SHADOW_BUFFER_WORDS
     }
 
     /// Whether a fixed heap or a ceiling bounds allocation below the reservation (the copy's tails

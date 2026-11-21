@@ -73,24 +73,24 @@
 //! **The side tables** (`SideTables`; A.3, C.4): the bitmap (one bit per word and one word more),
 //! the block offsets (16 bits per block) and the region records (32 bytes since slice WS-RC6), 352
 //! bytes per region of 16 KiB, and since slice WS-RC6 the shadow pool beside them, a buffer of two
-//! regions for each copy thread the heap starts with, at most a 128th of its memory
-//! ([`shadow_buffers`]); made at the heap's first compaction, the three over the semispace's
-//! reservation's share: off Windows' reservation arm four zeroed allocations backed as touched; on
-//! the arm (slice WS-RC3; A.9, C.4) four reservations of their own, nothing committed, the tables'
-//! share of the carved words and the pool whole committed ahead of each compaction's mark
-//! (`SideTables::take_up`); under `--zeroed-semispaces` four zeroed allocations committed whole. A
-//! refusal — of the tables, or on the arm of that commit, whose pages are then given back — leaves
-//! the compaction impossible: the collection copies within its reservation, the round at the
-//! copying bound (C.4; slice WS-RC2, `SharedHeap::side_tables_refused`). Since slice WS-RC2 they
-//! are held while the heap compacts alone, and given back on `auto`'s return, after a requested
-//! compaction and after any collection that leaves the heap copying: since slice WS-RC2c, on macOS
-//! and Linux, by giving the pages of their share in use back and keeping the tables, the next
-//! compaction taking back what it uses (C.5; `SideTables`' documentation says what each table holds
-//! between compactions and why a page given back may hold its words' values or zero); on the arm by
-//! decommitting every page and keeping the reservations (slice WS-RC3); elsewhere — under
-//! `--zeroed-semispaces` and in the measuring build `zeroed-semispaces` — and where the system
-//! refuses the give-back, by freeing them, as WS-RC2 did everywhere
-//! (`SharedHeap::give_back_side_tables`).
+//! regions for each copy thread the heap may run with — the start's count or the most a run-time
+//! setting takes, whichever is more —, at most a 128th of its memory ([`shadow_buffers`]); made at
+//! the heap's first compaction, the three over the semispace's reservation's share: off Windows'
+//! reservation arm four zeroed allocations backed as touched; on the arm (slice WS-RC3; A.9, C.4)
+//! four reservations of their own, nothing committed, the tables' share of the carved words and the
+//! pool whole committed ahead of each compaction's mark (`SideTables::take_up`); under
+//! `--zeroed-semispaces` four zeroed allocations committed whole. A refusal — of the tables, or on
+//! the arm of that commit, whose pages are then given back — leaves the compaction impossible: the
+//! collection copies within its reservation, the round at the copying bound (C.4; slice WS-RC2,
+//! `SharedHeap::side_tables_refused`). Since slice WS-RC2 they are held while the heap compacts
+//! alone, and given back on `auto`'s return, after a requested compaction and after any collection
+//! that leaves the heap copying: since slice WS-RC2c, on macOS and Linux, by giving the pages of
+//! their share in use back and keeping the tables, the next compaction taking back what it uses
+//! (C.5; `SideTables`' documentation says what each table holds between compactions and why a page
+//! given back may hold its words' values or zero); on the arm by decommitting every page and
+//! keeping the reservations (slice WS-RC3); elsewhere — under `--zeroed-semispaces` and in the
+//! measuring build `zeroed-semispaces` — and where the system refuses the give-back, by freeing
+//! them, as WS-RC2 did everywhere (`SharedHeap::give_back_side_tables`).
 //!
 //! **A departure, said here** (A.6's last row): the bitmap and the first-object records are
 //! cleared by the job's threads at the compaction's end, inside its pause, not between rounds by
@@ -197,15 +197,17 @@ pub const SHADOW_BUFFER_WORDS: usize = 2 * REGION_WORDS;
 pub const SHADOW_POOL_SHARE: usize = 128;
 
 /// **The shadow pool's buffers** (ADR-034 A.4 as amended; the integrator's ruling on the review's
-/// M1): one for each of the heap's copy threads at its start (`threads`, at least one), at most
-/// [`SHADOW_POOL_SHARE`]'s share of `words`, the heap's memory, and at most `MAX_SHADOW_BUFFERS`
-/// (4 095). A buffer is held from its shadow's take to its copy back, which waits about
-/// [`SHADOW_CAP`] regions for the segment below; with a buffer for every thread the slides of as
-/// many segments run at once, so that the run's chain of waits is about n ÷ T + k regions for n
-/// regions slid at T threads, where fewer buffers leave it about n ÷ (B + 1). None below 128
-/// buffers' words (4 MiB of a heap of 2 048-word regions), whose compactions cannot have a chain
-/// past the cap. Made with the side tables, a table of its own beside theirs, and counted,
-/// committed and given back with them (`SideTables`); C′ reserves it ([`compacting_bound_words`]).
+/// M1 and the re-check's m1): one for each copy thread the heap may run with (`threads`, at least
+/// one: the start's count or the most a run-time setting takes, whichever is more,
+/// `HeapConfig::shadow_pool_words`), at most [`SHADOW_POOL_SHARE`]'s share of `words`, the heap's
+/// memory, and at most `MAX_SHADOW_BUFFERS` (4 095). A buffer is held from its shadow's take to its
+/// copy back, which waits about [`SHADOW_CAP`] regions for the segment below; with a buffer for
+/// every thread the slides of as many segments run at once, so that the run's chain of waits is
+/// about n ÷ T + k regions for n regions slid at T threads, where fewer buffers leave it about n ÷
+/// (B + 1). None below 128 buffers' words (4 MiB of a heap of 2 048-word regions), whose
+/// compactions cannot have a chain past the cap. Made with the side tables, a table of its own
+/// beside theirs, and counted, committed and given back with them (`SideTables`); C′ reserves it
+/// ([`compacting_bound_words`]).
 pub fn shadow_buffers(threads: usize, words: usize) -> usize {
     threads
         .clamp(1, crate::MAX_COPY_THREADS as usize)

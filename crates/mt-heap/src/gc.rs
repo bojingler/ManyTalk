@@ -937,6 +937,21 @@ pub(crate) fn side_table_words(config: &crate::HeapConfig, words: usize) -> usiz
     }
 }
 
+/// The most copy threads a run-time setting takes ([`SharedHeap::copy_threads_maximum`]; slice
+/// WS-E10.2): the processors the process may use less one (`available_parallelism`, a cgroup's
+/// quota honoured), at least one, at most [`MAX_COPY_THREADS`]; read once. Since slice WS-RC6 the
+/// shadow pool is sized by it too (`HeapConfig::shadow_pool_words`), so that every count a
+/// run-time setting can reach finds its buffers.
+pub(crate) fn copy_threads_maximum() -> u32 {
+    static MOST: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| {
+        let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+        u32::try_from(processors.saturating_sub(1).max(1))
+            .unwrap_or(MAX_COPY_THREADS)
+            .min(MAX_COPY_THREADS)
+    })
+}
+
 /// One collection's readings for the rule step ([`SharedHeap::rule_after`]; ADR-032 E.1, ADR-034
 /// B.2).
 pub(crate) struct Readings<'a> {
@@ -1518,13 +1533,7 @@ impl SharedHeap {
     /// honoured), at least one, at most [`MAX_COPY_THREADS`]. The start's count, `--gc-threads`'
     /// 1 to 4 096, keeps its range: setting it again is always taken.
     pub fn copy_threads_maximum(&self) -> u32 {
-        static MOST: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-        *MOST.get_or_init(|| {
-            let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
-            u32::try_from(processors.saturating_sub(1).max(1))
-                .unwrap_or(MAX_COPY_THREADS)
-                .min(MAX_COPY_THREADS)
-        })
+        copy_threads_maximum()
     }
 
     /// Sets the copy threads at run time (ADR-032 B, D.4 as amended by slice WS-E10.2), the world

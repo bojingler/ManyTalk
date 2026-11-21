@@ -469,7 +469,8 @@ fn the_adversarial_order_lays_the_heap_out_as_the_oracle() {
 /// A.3: the side tables are 352 bytes per region of 16 KiB since slice WS-RC6 (D132) — 256 of
 /// bitmap, 64 of block offsets, 32 of record —, about 2.15 % of the words they cover; C.1 as
 /// amended: C′ = (C − P) × 16 384 ÷ 16 736, P the shadow pool, a buffer of 4 096 words for each
-/// copy thread the heap starts with, at most one 128th of the ceiling.
+/// copy thread the heap may run with (the start's count or the machine's most), at most one 128th
+/// of the ceiling.
 #[test]
 fn the_side_tables_are_352_bytes_a_region_and_c_prime_reserves_the_pool() {
     assert_eq!(size_of::<crate::compact::Region>(), 32);
@@ -491,7 +492,7 @@ fn the_side_tables_are_352_bytes_a_region_and_c_prime_reserves_the_pool() {
     assert_eq!(Compaction::parse("budget"), None);
     assert_eq!(Compaction::Always.name(), "always");
     assert_eq!(Compaction::Auto.name(), "auto");
-    // The pool: a buffer for each copy thread at the start, at most a 128th of the memory.
+    // The pool: a buffer for each copy thread, at most a 128th of the memory.
     let buffers = crate::compact::shadow_buffers;
     let buffer = crate::compact::SHADOW_BUFFER_WORDS;
     let gib = 1usize << 27;

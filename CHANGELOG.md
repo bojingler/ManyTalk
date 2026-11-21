@@ -56,10 +56,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   decision D132; slice WS-RC6): a region whose chain would pass 256 regions becomes a **shadow**,
   which slides into a buffer of its own, waiting for none, and is copied back once its own waits are
   done; a shadow whose waits end before a thread takes it slides in place. The buffers are a pool of
-  one 32 KiB buffer for each copy thread the heap starts with, at most a 128th of its memory, made
-  and counted with the side tables, whose region record shrank to 32 bytes (352 bytes per region):
-  C′ is (the ceiling − the pool) × 16 384 ÷ 16 736 — at the release machine's 32 GiB and 15 threads
-  about 31.33 GiB (31.31 before); at 64M and four threads 8 196 135 words, where it was 8 208 250.
+  one 32 KiB buffer for each copy thread the heap may run with — the start's count or the most
+  `RuntimeDiagnostics copyThreads:` takes, the processors less one, whichever is more —, at most a
+  128th of its memory, made and counted with the side tables, whose region record shrank to 32
+  bytes (352 bytes per region): C′ is (the ceiling − the pool) × 16 384 ÷ 16 736, the machine's,
+  the same at every start on one machine — at the release machine's 32 GiB and 15 threads about
+  31.33 GiB (31.31 before); at 64M 8 152 026 words there, where it was 8 208 250.
   The cap bounds the plan's chains at 257 regions; the buffer a thread bounds the run's, which reads
   a buffer's reuse as a wait, at about n ÷ T + 256 for n regions slid at T threads (4 160 regions:
   1 093 at 4 threads, 514 at 15, where one buffer left 2 120). The layout is unchanged at any thread

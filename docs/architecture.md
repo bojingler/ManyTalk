@@ -408,7 +408,8 @@ engine plan's rows RZ and RC).*
   chains of those waits: the plan, one sweep, makes a region whose chain would pass 256 regions a
   shadow where its write range fits two regions; a thread with no other work takes it, lowest
   first, with a buffer of the shadow pool — a buffer of two regions for each copy thread the heap
-  starts with, at most a 128th of its memory, made and counted with the side tables —, slides it
+  may run with (the start's count or the machine's most for a run-time setting, whichever is
+  more), at most a 128th of its memory, made and counted with the side tables —, slides it
   into the buffer, waiting for none, and once its own waits are done copies it back and returns
   the buffer; a shadow whose waits end first slides in place. The cap bounds the plan's chains;
   the pool's buffer a thread bounds the run's, about n ÷ T + 256 regions for n regions slid at T
