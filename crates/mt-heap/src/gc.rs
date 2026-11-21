@@ -2510,7 +2510,9 @@ impl SharedHeap {
         // before a requested collection when the report asks; the seeded store into the region.
         #[cfg(feature = "frozen-verify")]
         {
-            if cause == Cause::Requested && crate::frozen::region::report_wanted() {
+            // `MANYTALK_FROZEN_MARK=every`: at every collection (a workload without requests).
+            let every = std::env::var_os("MANYTALK_FROZEN_MARK").is_some_and(|v| v == "every");
+            if (cause == Cause::Requested || every) && crate::frozen::region::report_wanted() {
                 self.count_region_garbage(roots, lent);
             }
             if crate::frozen::region::defect() == Some(crate::frozen::region::Defect::Store)
