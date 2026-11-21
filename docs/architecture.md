@@ -291,7 +291,9 @@ its implementation notes):
   at a checkpoint — held there under a script, or in `Checkpoint await:` — leaves the hold list or
   the awaiters where the cancellation is delivered, before its `ensure:` blocks run
   (`Scheduler::withdraw_checkpoint_waits`; ADR-011's fix notes "WS-K29"); its arrival stays
-  recorded.
+  recorded. A join held at `#scopeJoinParked` whose step goes on without arriving there again —
+  the owner's cancellation accepted, the scope settled — leaves the list too; a scope's join that
+  any other wake reaches parks at the hold again.
 - `--reference` stays the default.
 - `--parallel`/`--workers N` select the parallel executor. On Windows the default is one processor
   group's processors less one, and Windows places the workers at every count: the administrator's

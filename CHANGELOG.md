@@ -72,7 +72,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   deadlock report named the wait it had left once its `ensure:` block waited elsewhere, the
   checkpoint's release woke it for nothing, and under the parallel executor a cancelled awaiter
   kept every later checkpoint pass on the checkpoint lock until somebody arrived at its name. An
-  arrival at the same name from the `ensure:` block still holds until the release.
+  arrival at the same name from the `ensure:` block still holds until the release. The same for
+  a scope's or a transactional operation's owner held at `#scopeJoinParked` whose join ends
+  without arriving there again — its cancellation accepted, the scope settled; and a scope's join
+  held there that a wake other than the release reaches stays held until the release, as a held
+  settlement does since WS-K28.
 
 ## [0.5.0] - 2026-11-21
 

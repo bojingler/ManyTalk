@@ -245,8 +245,9 @@ pub(crate) fn safepoint(
 /// top (ADR-011 B.2, B.4): a cancellation delivered here leaves the wait unperformed, so the
 /// process first withdraws from the checkpoints it waits at, its hold-list entry and its
 /// registration among the awaiters (`Scheduler::withdraw_checkpoint_waits`; slice WS-K29), before
-/// the unwinding runs its `ensure:` blocks. Without a cancellation it is [`safepoint`]; without a
-/// script and an awaiter the withdrawal is two loads.
+/// the unwinding runs its `ensure:` blocks. Without a cancellation it is [`safepoint`]; the
+/// withdrawal takes the checkpoints' lock while a script is installed or any process awaits a
+/// checkpoint, and is two loads otherwise.
 pub(crate) fn safepoint_at_wait(
     interp: &mut Interpreter,
     heap: &mut Heap,

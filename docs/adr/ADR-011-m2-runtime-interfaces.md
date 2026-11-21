@@ -3879,7 +3879,11 @@ checkpoint keeps its entry in the hold list. B.4 delivers the cancellation at th
 safepoint and leaves the wait unperformed, and the process never arrives at the checkpoint again,
 so nothing took the entry off: only a release, an uninstall or the next install do. The same holds
 for an `await:`'s registration among the awaiters, and for the Level 0 holds delivered at a
-`ReExecute` or `Level0Checkpoint` frame (ADR-022 N.2, F.4), which list the process's own pid.
+`ReExecute` or `Level0Checkpoint` frame (ADR-022 N.2, F.4), which list the process's own pid. The
+slice's review found a fourth place, older than the slice: a join held at `#scopeJoinParked`
+(ADR-018 E.5, ADR-020 D.1) looks at its scope before it would arrive at the checkpoint again, so a
+step that accepts the owner's cancellation in the join and finds the scope settled — or a family
+join that abandons after a doom — ends the hold without a re-arrival, its entry left behind.
 
 ### What a leftover did
 
@@ -3890,7 +3894,8 @@ for an `await:`'s registration among the awaiters, and for the Level 0 holds del
   process up by its pid, the first entry first: a process cancelled at `#k29Held` whose `ensure:`
   block then awaited `#k29After` was reported "parked at #k29Held waiting for #k29Late"; an awaiter
   cancelled at `#k29Never` and awaiting `#k29Cleanup` from its `ensure:` block, "awaiting
-  #k29Never".
+  #k29Never"; a scope's or a family's owner cancelled at `#scopeJoinParked`, "parked at
+  #scopeJoinParked waiting for #k29Late".
 - **A counted awaiter kept parallel mode's unscripted passes on the lock** (confirmed). The
   awaiters' count stayed raised, so every later checkpoint pass without a script took the
   checkpoint lock to wake the awaiter (`pass_if_unscripted` answered `false`; the M2 exit's
@@ -3906,29 +3911,55 @@ for an `await:`'s registration among the awaiters, and for the Level 0 holds del
 
 ### Fix
 
-`Scheduler::withdraw_checkpoint_waits(pid)` takes, under the checkpoints' lock, the process's
-entries off the hold list and off the awaiters, and lowers the awaiters' count by the entries it
-took. The interpreter calls it where a wait resumes and the cancellation is delivered — the
-`Resend`, `ReExecute` and `Level0Checkpoint` frames, through `exec::safepoint_at_wait` — before the
-unwinding runs any `ensure:` block. A process is listed for the one wait it parked at, so every
-entry naming it is that wait's. The arrival and the name's holder stay recorded: a process that
-arrives at the name again from an `ensure:` block is the holder's re-arrival, as before, held
-until the release, and `reach` now lists it again when its entry was withdrawn (a re-arrival used
-to find itself listed). A helper's hold entry (ADR-022 F.4) is listed under its own id, never the
-owner's pid, and the owner's cancellation reaches it through the attempt's abandonment (C.8), not
-through this path: its token is stale at the release, whose pick retires it. Without a script and
-without an awaiter the withdrawal is two loads at a cancellation's delivery to a parked process;
-no other path changes.
+- **The delivery.** `Scheduler::withdraw_checkpoint_waits(pid)` takes, under the checkpoints'
+  lock, the process's entries off the hold list and off the awaiters, and lowers the awaiters'
+  count by the entries it took. The interpreter calls it where a wait resumes and the
+  cancellation is delivered — the `Resend`, `ReExecute` and `Level0Checkpoint` frames, through
+  `exec::safepoint_at_wait` — before the unwinding runs any `ensure:` block. A process is listed
+  for the one wait it parked at, so every entry naming it is that wait's.
+- **The re-arrival.** The arrival and the name's holder stay recorded: a process that arrives at
+  the name again from an `ensure:` block is the holder's re-arrival, as before, held until the
+  release, and `reach` now lists it again when its entry was withdrawn (a re-arrival used to find
+  itself listed).
+- **The scope's join and exit** (`structured.rs`, `resume_join_hold`): a step after a park at a
+  checkpoint hold asks `holds_at_checkpoint` first. The owner's cancellation, accepted in the join,
+  ends the hold and withdraws its entry; any other wake finds the hold standing and parks there
+  again, as a held settlement does since WS-K28 — the review's n1 for the scope's join. A release
+  between the look and the park is that park's `WokenMeanwhile`.
+- **The family's join** (`families.rs`, `run_acceptor`): a step after a park at a checkpoint hold
+  withdraws the owner's entries first; a step that arrives at the checkpoint again while the hold
+  stands is held and listed again. A wake that is not the release still ends a hold at
+  `#scopeJoinParked` when the family has work or has settled, as before the slice: a member's wake
+  of its owner is part of the acceptor's protocol (ADR-020 D.1 as amended by slice WS-A11.2), so
+  parking at the hold again there would change what the hold holds. **Follow-up** (the review's n1
+  for families): whether the acceptor should park at a standing hold, and which of its wakes may
+  end one, `families.rs`'s `run_acceptor`, before its loop.
+- **A helper's hold entry** (ADR-022 F.4) is listed under its own id, never the owner's pid, and
+  the owner's cancellation reaches it through the attempt's abandonment (C.8), not through this
+  path: its token is stale at the release, whose pick retires it.
+- **The cost.** While a script is installed or any process awaits a checkpoint, every
+  cancellation delivered where a wait resumes takes the checkpoints' lock once; without either,
+  two loads. A join's step after a checkpoint park makes one look, one load without a script.
+  `reach`'s re-arrival that does not pass scans the hold list for its entry, under a script only.
+  No other path changes.
 
 ### Tests
 
-In `mt-interp`'s executor tests, under the reference executor:
+In `mt-interp`'s executor tests, under the reference executor at seeds 1 to 4:
 `a_hold_cancelled_at_its_checkpoint_leaves_the_hold_list` (the deadlock report names the await,
 the hold list no longer names the process),
-`an_await_cancelled_at_its_checkpoint_leaves_the_awaiters` (no script), and
+`an_await_cancelled_at_its_checkpoint_leaves_the_awaiters` (no script),
 `a_cancelled_hold_arriving_again_holds_until_its_release` (the re-arrival from the `ensure:` block
-holds and resumes on the release); under the parallel executor at two workers,
-`an_await_cancelled_under_the_parallel_executor_leaves_the_unscripted_pass_free`. The first, second
-and fourth fail without the fix, the third passes without it. Two mutations: without the
-re-arrival's listing the third fails; withdrawing the hold but not the await fails the second and
-the fourth.
+holds and resumes on the release),
+`a_join_hold_ended_by_the_owners_cancellation_leaves_the_hold_list` (the review's probe) and
+`a_join_held_at_scope_join_parked_woken_before_its_release_holds_again` (a wake from the host, the
+scope settled: the exit stays held until `#k29Late`); under the parallel executor at two workers,
+`an_await_cancelled_under_the_parallel_executor_leaves_the_unscripted_pass_free`; in the
+transaction tests, `a_family_join_hold_ended_by_the_owners_cancellation_leaves_the_hold_list` (the
+owner held at its second arrival at `#scopeJoinParked`, its member settled). Every one but the
+re-arrival's fails without its part of the fix; the re-arrival's passes without it. Mutations, each
+killed: without the re-arrival's listing the re-arrival's test fails; withdrawing the hold but not
+the await fails the two awaiter tests; the scope's join without `resume_join_hold` fails both join
+tests, without its withdrawal the probe, without its re-park the woken join; the family's join
+without its withdrawal fails the family test. A family join abandoned after a doom passes the same
+withdrawal and has no test of its own.

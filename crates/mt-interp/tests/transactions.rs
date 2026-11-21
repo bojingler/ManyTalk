@@ -1901,3 +1901,64 @@ fn an_invalidated_failures_report_label_is_discarded_with_its_contribution() {
         assert_eq!(s.collect(), 0);
     }
 }
+
+/// Slice WS-K29 (the review's m1; ADR-011 A.1, B.4; ADR-020 D.1, E.5): the owner `k29f` of a
+/// transactional operation holds at its second arrival at `#scopeJoinParked` (it has established
+/// its member and waits for it to settle) behind `#k29Late`, its member settles, and it is
+/// cancelled there. Its join step accepts the cancellation and, the operation settled, goes on
+/// without arriving at the checkpoint again; its `ensure:` block then awaits `#k29After`. The hold
+/// list no longer names it: before the fix the deadlock report read "parked at #scopeJoinParked
+/// waiting for #k29Late". Seeds 1 to 4.
+#[test]
+fn a_family_join_hold_ended_by_the_owners_cancellation_leaves_the_hold_list() {
+    for seed in 1..=4 {
+        let mut s = Session::open(seed);
+        assert_eq!(
+            s.int("Smalltalk at: #K29Log put: (SharedStorage size: 4 initial: 0). 0"),
+            0
+        );
+        assert_eq!(
+            s.int(
+                "| script | script := ScheduleScript named: #k29j. \
+                 script checkpoint: #scopeJoinParked for: 'k29f' occurrence: 2. \
+                 script checkpoint: #k29Late. \
+                 script order: #k29Late before: #scopeJoinParked. script install. 0"
+            ),
+            0
+        );
+        let owner = s.int(
+            "| t pid var n | t := Task execute: [ Processor activeProcess name: 'k29f'. \
+                [ Transaction atomic: [ #(0) parallelCollect: [ :i | \
+                    Processor activeProcess name: 'k29m'. i ] ] ] \
+                  ensure: [ K29Log at: 1 put: 1. Checkpoint await: #k29After ] ]. \
+             K29Log at: 3 put: t observation. K29Log at: 4 put: t cancellation. n := 0. \
+             [ ((RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = 'k29f' \
+                 and: [ (row at: 4) == #waiting and: [ (row at: 5) == #checkpoint ] ] ]) \
+               and: [ (RuntimeDiagnostics processes anySatisfy: [ :row | \
+                 (row at: 2) = 'k29m' ]) not ]) not and: [ (n := n + 1) < 1000 ] ] \
+               whileTrue: [ Processor yield ]. \
+             pid := (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = 'k29f' ]) at: 1. \
+             (K29Log at: 4) cancel. n := 0. \
+             [ (K29Log at: 1) = 0 and: [ (n := n + 1) < 1000 ] ] whileTrue: [ Processor yield ]. \
+             5 timesRepeat: [ Processor yield ]. pid",
+        );
+        let owner = Pid(u64::try_from(owner).expect("the owner's pid"));
+        let report = s.sched.deadlock_report().expect("the owner waits for ever");
+        assert!(
+            report.starts_with(&format!(
+                "deadlock: process {} awaiting #k29After; script #k29j remaining #k29Late",
+                owner.0
+            )),
+            "seed {seed}: {report}"
+        );
+        assert!(!s.sched.holds_at_checkpoint(owner, mt_core::CheckpointId(0)));
+        assert_eq!(
+            s.int(
+                "Checkpoint reach: #k29Late. Checkpoint reach: #k29After. \
+                 [ (K29Log at: 3) isPending ] whileTrue: [ Processor yield ]. \
+                 (ScheduleScript named: #k29j) uninstall ifTrue: [ 1 ] ifFalse: [ 0 ]"
+            ),
+            1
+        );
+    }
+}

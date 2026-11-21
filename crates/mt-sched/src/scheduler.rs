@@ -3605,7 +3605,9 @@ impl Scheduler {
 
     /// Withdraws `pid` from the checkpoints it waits at (ADR-011 A.1, B.2, B.4; slice WS-K29): a
     /// cancellation is being delivered to it where a wait resumes, so the wait is left unperformed
-    /// and the process arrives nowhere again. Its hold-list entry goes — a held process is listed
+    /// and the process arrives nowhere again — or its join goes on past a hold at
+    /// `#scopeJoinParked` without arriving there again (ADR-018 E.5, ADR-020 D.1). Its hold-list
+    /// entry goes — a held process is listed
     /// for the one hold it parked at —, and so does its registration among the awaiters, with its
     /// count: before this a release woke it out of whatever it waited for next, the deadlock
     /// report named the hold or the await it had left, and a counted awaiter kept parallel mode's
@@ -3614,7 +3616,8 @@ impl Scheduler {
     /// `ensure:` block — it is the holder's re-arrival, held until the release and listed again
     /// ([`reach`](Self::reach)). A helper's hold entry is never `pid`: the entry of an attempt
     /// its owner's cancellation abandoned is retired at its release's pick, its token stale
-    /// (ADR-022 C.8, F.4). Without a script and without an awaiter: two loads, no lock.
+    /// (ADR-022 C.8, F.4). While a script is installed or any process awaits a checkpoint, the
+    /// checkpoints' lock once; without either, two loads.
     pub fn withdraw_checkpoint_waits(&self, pid: Pid) {
         if !self.script_installed.load(Ordering::SeqCst)
             && self.awaiting.load(Ordering::SeqCst) == 0
