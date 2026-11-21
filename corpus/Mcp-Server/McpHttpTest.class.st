@@ -72,7 +72,7 @@ McpHttpTest >> openSession [
 { #category : #tests }
 McpHttpTest >> testARefusalComesBeforeAnythingIsHandedOn [
 	"A body that is no JSON, a batch, a response, a legacy request without its session's id and an unsupported legacy revision are 400 with a JSON-RPC error; the route's inbox, nil here, is never touched."
-	| written |
+	| var written |
 	written := self post: 'not json' headers: #().
 	self assert: (WebText does: written startWith: 'HTTP/1.1 400').
 	self assert: (written includesSubstring: '-32700').
@@ -99,11 +99,11 @@ McpHttpTest >> testAModernRequestsHeadersMustMatchItsBody [
 	   #('MCP-Protocol-Version: 2026-07-28' 'Mcp-Method: tools/list' 'Mcp-Name: image_info')
 	   #('MCP-Protocol-Version: 2026-07-28' 'Mcp-Method: tools/call' 'Mcp-Name: evaluate')
 	   #('MCP-Protocol-Version: 2026-07-28' 'Mcp-Method: tools/call' 'Mcp-Name: =?base64?bm90IHRoaXM=?=')
-	   #('MCP-Protocol-Version: 2026-07-28' 'Mcp-Method: tools/call' 'Mcp-Name: =?base64?!!!!?=') ) do: [ :lines |
-		written := self post: self modernCall headers: lines.
-		self assert: (WebText does: written startWith: 'HTTP/1.1 400').
-		self assert: (written includesSubstring: '"code":-32020').
-		self assert: (written includesSubstring: '"id":3') ].
+	   #('MCP-Protocol-Version: 2026-07-28' 'Mcp-Method: tools/call' 'Mcp-Name: =?base64?!!!!?=') ) do: [ :lines | | refused |
+		refused := self post: self modernCall headers: lines.
+		self assert: (WebText does: refused startWith: 'HTTP/1.1 400').
+		self assert: (refused includesSubstring: '"code":-32020').
+		self assert: (refused includesSubstring: '"id":3') ].
 	"A request whose header names a modern revision but whose body carries none is a mismatch too."
 	written := self post: '{"jsonrpc":"2.0","id":4,"method":"tools/list","params":{}}' headers: #('MCP-Protocol-Version: 2026-07-28' 'Mcp-Method: tools/list').
 	self assert: (written includesSubstring: '"code":-32020')
@@ -123,7 +123,7 @@ McpHttpTest >> testTheNameHeaderDecodesItsBase64Form [
 { #category : #tests }
 McpHttpTest >> testTheCarrierScopesTheLegacySessionsAndTheModernExchanges [
 	"An initialize's session id comes before its response; a later legacy message is served under its session, a notification answered #accepted; a session the endpoint does not hold is #unknownSession; a modern request is answered under its exchange; DELETE ends a session (#deleted), after which it is unknown."
-	| session queue reply |
+	| session queue var reply |
 	session := self openSession.
 	self assert: (carrier endpoint hasLegacySession: session).
 	queue := SharedQueue new: 8.
