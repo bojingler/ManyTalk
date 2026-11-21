@@ -2575,13 +2575,13 @@ impl SlidePlan for VecPlan<'_> {
 /// `dense` the exact dense prefix in regions. The fields are `gc_log::WHAT_IF_NAMES`'.
 ///
 /// - A dense prefix with dead words left in place (B.6's choice): the highest region p from the
-///   exact prefix up whose dead words below stay within the budget (4 regions' words, 1 % and 5 %
-///   of the live words); below p nothing moves, above it new(x) is the plan's new(x) plus those
+///   exact prefix up, below the region of the last object, whose dead words below stay within the
+///   budget (4 regions' words, 0.1 % and 1 % of the live words); below p nothing moves, above it new(x) is the plan's new(x) plus those
 ///   dead words. Its words, the dead words it leaves, about the words that would move (the live
 ///   words from the first region at or above p that is not full) and the chain, A.4's sweeps
 ///   ([`plan_slides`]) over the changed write ranges.
 /// - Shadow slides ([`cut_chain`]) over the plan's own waits at caps of 64 and 256 regions, and at
-///   64 over the 1 % prefix's.
+///   64 over the 0.1 % prefix's.
 #[cfg(feature = "gc-log")]
 fn what_if(
     side: Side<'_>,
@@ -2624,10 +2624,13 @@ fn what_if(
         let next = if j + 1 < n { news[j + 1] } else { end };
         next.saturating_sub(news[j])
     };
-    let mut dw1: Option<(Vec<(usize, usize)>, Vec<usize>, usize)> = None;
-    for (k, budget) in [(0, 4 * REGION_WORDS), (4, live / 100), (8, live / 20)] {
+    let mut dw01: Option<(Vec<(usize, usize)>, Vec<usize>, usize)> = None;
+    // The prefix never takes the region of the last object: past it lies only garbage, which a
+    // prefix would keep for nothing.
+    let last = ne[n - 1] as usize;
+    for (k, budget) in [(0, 4 * REGION_WORDS), (4, live / 1000), (8, live / 100)] {
         let mut p = dense.min(regions);
-        while p < regions && dead_below(p + 1) <= budget {
+        while p < last && dead_below(p + 1) <= budget {
             p += 1;
         }
         let left = dead_below(p);
@@ -2657,7 +2660,7 @@ fn what_if(
         out[k + 2] = moved as u64;
         out[k + 3] = chain as u64;
         if k == 4 {
-            dw1 = Some((vp.waits, news, left));
+            dw01 = Some((vp.waits, news, left));
         }
     }
     for (k, cap) in [(12, 64), (15, 256)] {
@@ -2667,7 +2670,7 @@ fn what_if(
         out[k + 1] = shadows as u64;
         out[k + 2] = words as u64;
     }
-    if let Some((w, news, left)) = dw1 {
+    if let Some((w, news, left)) = dw01 {
         let (chain, shadows, _) = cut_chain(n, |j| w[j], |j| w_len(&news, live + left, j), 64);
         out[18] = chain as u64;
         out[19] = shadows as u64;

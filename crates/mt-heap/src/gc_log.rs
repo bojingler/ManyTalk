@@ -148,32 +148,32 @@ pub struct CompactLog {
 /// How many what-ifs a compaction's record carries (slice WS-RC5's prototype).
 pub const WHAT_IF_FIELDS: usize = 20;
 
-/// The what-ifs' names in the record line (slice WS-RC5's prototype): `dw4r_*`, `dw1_*`, `dw5_*`
-/// a dense prefix that leaves dead words in place up to 4 regions' words, 1 % and 5 % of the live
-/// words (its words, the dead words it leaves, about the words that would move, the chain);
+/// The what-ifs' names in the record line (slice WS-RC5's prototype): `dw4r_*`, `dw01_*`, `dw1_*`
+/// a dense prefix that leaves dead words in place up to 4 regions' words, 0.1 % and 1 % of the
+/// live words (its words, the dead words it leaves, about the words that would move, the chain);
 /// `sh64_*`, `sh256_*` shadow slides cutting every chain at 64 and 256 regions (the chain, the
-/// regions slid into a shadow, their words); `dw1sh64_*` both.
+/// regions slid into a shadow, their words); `dw01sh64_*` both.
 pub const WHAT_IF_NAMES: [&str; WHAT_IF_FIELDS] = [
     "dw4r_prefix",
     "dw4r_dead",
     "dw4r_moved",
     "dw4r_chain",
+    "dw01_prefix",
+    "dw01_dead",
+    "dw01_moved",
+    "dw01_chain",
     "dw1_prefix",
     "dw1_dead",
     "dw1_moved",
     "dw1_chain",
-    "dw5_prefix",
-    "dw5_dead",
-    "dw5_moved",
-    "dw5_chain",
     "sh64_chain",
     "sh64_regions",
     "sh64_words",
     "sh256_chain",
     "sh256_regions",
     "sh256_words",
-    "dw1sh64_chain",
-    "dw1sh64_regions",
+    "dw01sh64_chain",
+    "dw01sh64_regions",
 ];
 
 /// What a parallel copy (`crate::gc_par`; ADR-032) did: its copying threads, the time of each of
