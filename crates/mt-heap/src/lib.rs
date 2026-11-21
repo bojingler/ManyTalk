@@ -279,7 +279,7 @@ pub fn frozen_report_from_env(label: &str) {
 }
 
 /// Whether this build can form the frozen code region (ADR-033 stage C; the feature `frozen`, never
-/// on Windows): a heap forms it at its image's load when [`HeapConfig::frozen`] asks.
+/// on Windows): a heap forms it at its image's load when `HeapConfig::frozen` asks.
 pub const FROZEN: bool = cfg!(all(feature = "frozen", not(windows)));
 
 /// Construction parameters of a heap.
