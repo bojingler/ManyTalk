@@ -573,8 +573,8 @@ mod tests {
             assert!(c.moved_words <= r.copied_words);
             assert!(c.dense_prefix_words <= r.copied_words);
             assert!(c.chain >= 1);
-            // D132 (slice WS-RC6): the shadows' cut never lengthens the chain, and a pool too
-            // small for a buffer (this heap's) plans none.
+            // D132 (slice WS-RC6): the shadows' cut never lengthens the chain, and a compaction of
+            // at most the cap's regions (this heap's) needs no buffer: its chains cannot pass it.
             assert!(c.chain <= c.chain_uncut, "{c:?}");
             assert_eq!(c.shadow_buffers, 0, "{c:?}");
             assert_eq!(

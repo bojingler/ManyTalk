@@ -399,8 +399,9 @@ WS-RC2, WS-RC2d) says which full collections compact the heap in place instead o
   the system for the copy's commit ahead, and a copy whose commit is refused compacts instead of
   ending the process out of memory (ADR-034 B.2; slice WS-RC3). The threshold's bound is C′ from
   the start (the administrator's decision D116; C′ = the ceiling × 16 384 ÷ 16 744, about 0.978
-  of it: the threshold and its side tables,
-  `HeapConfig::compacting_bound_words`), so that `--heap-limit` holds a live set up to about 0.98
+  of it: the threshold and its side tables, under a ceiling of about 4 to 65 MiB 32 KiB less for
+  the compaction's one shadow buffer, slice WS-RC6; `HeapConfig::compacting_bound_words`), so that
+  `--heap-limit` holds a live set up to about 0.98
   of itself and a heap whose live words pass about a quarter of the ceiling compacts at the heap
   rule's floor of twice them instead of collecting more often. The **copying bound** — half the
   ceiling less the last copy's tails, a TLAB tail a worker and half the next copy's tails as the

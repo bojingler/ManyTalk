@@ -184,14 +184,32 @@ pub const SHADOW_CAP: usize = 256;
 pub const SHADOW_BUFFER_WORDS: usize = 2 * REGION_WORDS;
 
 /// **The shadow pool's share** (ADR-034 A.3 as amended 2026-11-21; slice WS-RC6), in words per
-/// region of the words the side tables cover: one, 8 bytes, the share the region record gave up
-/// (40 bytes to 32), so that the side tables stay A.3's 360 bytes per region and the pool is made,
+/// region of the words the side tables cover: one, 8 bytes, the share the region record gave up (40
+/// bytes to 32), so that the side tables stay A.3's 360 bytes per region and the pool is made,
 /// taken up, touched, committed, counted and given back with them (C.1, C.5, C.6). A compaction's
 /// pool is the share of its carved regions: one buffer of [`SHADOW_BUFFER_WORDS`] per 4 096
-/// regions, 64 MiB of heap — 16 buffers at 1 GiB —, every buffer returned at its shadow's copy
-/// back and taken again (a judgement: about one buffer per thread at work keeps the slide at its
-/// parallel rate, and the slide's bandwidth bounds that rate near 15 threads).
+/// regions, 64 MiB of heap — 16 buffers at 1 GiB —, and one from 257 regions ([`pool_share`]),
+/// every buffer returned at its shadow's copy back and taken again (a judgement: about one buffer
+/// per thread at work keeps the slide at its parallel rate, and the slide's bandwidth bounds that
+/// rate near 15 threads).
 pub const POOL_WORDS_PER_REGION: usize = 1;
+
+/// The shadow pool's words that the side tables' share of the heap words below `to` holds (A.3 as
+/// amended): [`POOL_WORDS_PER_REGION`] for each region of the share, **and at least one buffer**
+/// where the share passes [`SHADOW_CAP`] regions, so that a compaction under 64 MiB carved has a
+/// buffer too (the integrator's ruling of 2026-11-21 on WS-RC6's question: D132 bounds every chain
+/// at the cap). A share of at most the cap's regions needs none: no chain of its compaction can
+/// pass the cap. The buffer's 32 KiB, beside the tables from 257 to 4 095 regions, lowers C′ there
+/// ([`compacting_bound_words`]).
+pub const fn pool_share(to: usize) -> usize {
+    let regions = to.div_ceil(REGION_WORDS);
+    let share = regions * POOL_WORDS_PER_REGION;
+    if regions <= SHADOW_CAP || share >= SHADOW_BUFFER_WORDS {
+        share
+    } else {
+        SHADOW_BUFFER_WORDS
+    }
+}
 
 /// The most buffers one compaction's pool holds: the shadow state's twelve bits of buffer.
 const MAX_SHADOW_BUFFERS: usize = (1 << 12) - 1;
@@ -320,12 +338,34 @@ impl Compaction {
 /// C′ in words for a ceiling of `ceiling` words (ADR-034 C.1): C × 16 384 ÷ 16 744, about 0.978 C
 /// — the threshold and its side tables (A.3's 360 bytes per region of 16 KiB, the shadow pool's
 /// share among them since slice WS-RC6) within the ceiling, counted in the ceiling's unit, the
-/// heap's memory.
+/// heap's memory. Where that threshold would cover 257 to 4 095 regions (a ceiling of about 4.1
+/// to 65.4 MiB) the pool is one buffer of 4 096 words beside the tables' 352 bytes per region
+/// ([`pool_share`]), so there C′ is (C − 4 096) × 16 384 ÷ 16 736, about 32 KiB less, or the cap's
+/// 256 regions less a word where that leaves no more.
 pub fn compacting_bound_words(ceiling: usize) -> usize {
     let per_region = (REGION_WORDS * 8) as u128;
-    let with_tables =
-        per_region + (REGION_BLOCKS * 10 + size_of::<Region>() + POOL_WORDS_PER_REGION * 8) as u128;
-    usize::try_from(ceiling as u128 * per_region / with_tables).unwrap_or(usize::MAX)
+    let tables = (REGION_BLOCKS * 10 + size_of::<Region>()) as u128;
+    let pool = (POOL_WORDS_PER_REGION * 8) as u128;
+    let regions = |words: u128| words / REGION_WORDS as u128 + 1;
+    let (cap, whole) = (
+        SHADOW_CAP as u128,
+        (SHADOW_BUFFER_WORDS / POOL_WORDS_PER_REGION) as u128,
+    );
+    let shared = ceiling as u128 * per_region / (per_region + tables + pool);
+    let bound = if regions(shared) <= cap || regions(shared) >= whole {
+        shared
+    } else {
+        // From 257 to 4 095 regions the pool is one buffer beside the tables (`pool_share`); where
+        // that leaves no more than the cap's regions, the threshold is the cap's regions.
+        let buffered = (ceiling as u128).saturating_sub(SHADOW_BUFFER_WORDS as u128) * per_region
+            / (per_region + tables);
+        if regions(buffered) > cap {
+            buffered
+        } else {
+            cap * REGION_WORDS as u128 - 1
+        }
+    };
+    usize::try_from(bound).unwrap_or(usize::MAX)
 }
 
 /// Runs `f`, the part of a compaction that `who` runs, and **aborts the process when it panics**
@@ -817,7 +857,8 @@ pub(crate) struct SideTables {
     offsets: Storage<AtomicU16>,
     /// Per region, its record.
     regions: Storage<Region>,
-    /// The shadow pool (D132): [`POOL_WORDS_PER_REGION`] words per region, a compaction's buffers
+    /// The shadow pool (D132): [`POOL_WORDS_PER_REGION`] words per region and at least one buffer
+    /// ([`pool_share`]), a compaction's buffers
     /// the share of its carved regions, [`SHADOW_BUFFER_WORDS`] each.
     pool: Storage<AtomicU64>,
     /// The words the tables cover: a semispace's carved words up to it.
@@ -1001,7 +1042,7 @@ impl SideTables {
             bits: try_zeroed(blocks)?,
             offsets: try_zeroed(blocks)?,
             regions: try_zeroed(regions)?,
-            pool: try_zeroed(regions * POOL_WORDS_PER_REGION)?,
+            pool: try_zeroed(pool_share(words + 1))?,
             words,
             used: AtomicUsize::new(0),
             given: AtomicUsize::new(0),
@@ -1029,7 +1070,7 @@ impl SideTables {
             bits: Table::new(blocks, plain, bits_limit.map(blocks_of))?,
             offsets: Table::new(blocks, plain, offsets_limit.map(blocks_of))?,
             regions: Table::new(regions, plain, regions_limit.map(|w| w / REGION_WORDS + 1))?,
-            pool: Table::new(regions * POOL_WORDS_PER_REGION, plain, None)?,
+            pool: Table::new(pool_share(words + 1), plain, None)?,
             words,
             used: AtomicUsize::new(0),
             given: AtomicUsize::new(0),
@@ -1094,15 +1135,9 @@ impl SideTables {
                 &self.regions,
                 share(&self.regions, REGION_WORDS, used, given),
             ));
-            let _ = mt_platform::take_back(widened(
-                &self.pool,
-                share(
-                    &self.pool,
-                    REGION_WORDS / POOL_WORDS_PER_REGION,
-                    used,
-                    given,
-                ),
-            ));
+            let n = self.pool.len();
+            let (p0, p1) = (pool_share(used).min(n), pool_share(given).min(n));
+            let _ = mt_platform::take_back(widened(&self.pool, &self.pool[p0.min(p1)..p1]));
         }
         self.used.store(to, Ordering::Relaxed);
         true
@@ -1126,7 +1161,7 @@ impl SideTables {
         let granted = self.bits.commit_to(regions * REGION_BLOCKS)
             && self.offsets.commit_to(regions * REGION_BLOCKS)
             && self.regions.commit_to(regions)
-            && self.pool.commit_to(regions * POOL_WORDS_PER_REGION);
+            && self.pool.commit_to(pool_share(to));
         if granted {
             self.used.store(to, Ordering::Relaxed);
         }
@@ -1158,12 +1193,7 @@ impl SideTables {
         let bits = mt_platform::give_back(share(&self.bits, BLOCK_WORDS, 0, used));
         let offsets = mt_platform::give_back(share(&self.offsets, BLOCK_WORDS, 0, used));
         let regions = mt_platform::give_back(share(&self.regions, REGION_WORDS, 0, used));
-        let pool = mt_platform::give_back(share(
-            &self.pool,
-            REGION_WORDS / POOL_WORDS_PER_REGION,
-            0,
-            used,
-        ));
+        let pool = mt_platform::give_back(&self.pool[..pool_share(used).min(self.pool.len())]);
         let bytes = bits.ok()? + offsets.ok()? + regions.ok()? + pool.ok()?;
         #[cfg(test)]
         self.given_bytes.fetch_add(bytes, Ordering::Relaxed);
@@ -1269,8 +1299,8 @@ impl SideTables {
                 .compare_exchange(v, v, Ordering::Relaxed, Ordering::Relaxed);
         });
         let (p0, p1) = (
-            r0 * POOL_WORDS_PER_REGION,
-            (r1 * POOL_WORDS_PER_REGION).min(side.pool.len()),
+            pool_share(from).min(side.pool.len()),
+            pool_share(to).min(side.pool.len()),
         );
         touch_pages(&side.pool[p0.min(p1)..p1], |word| {
             let v = word.load(Ordering::Relaxed);
@@ -3663,7 +3693,7 @@ impl SharedHeap {
                 .map(|_| AtomicU64::new(0))
                 .collect()
         });
-        let pool = &side.pool[..(regions * POOL_WORDS_PER_REGION).min(side.pool.len())];
+        let pool = &side.pool[..pool_share(top + 1).min(side.pool.len())];
         #[cfg(test)]
         let pool = own_pool.as_deref().unwrap_or(pool);
         let buffers = (pool.len() / SHADOW_BUFFER_WORDS).min(MAX_SHADOW_BUFFERS);
@@ -4259,8 +4289,10 @@ impl SharedHeap {
 }
 
 /// The side tables' share of `words` carved words, in bytes (A.3: 360 bytes per region of 16 KiB,
-/// about 2.2 %, the shadow pool's 8 among them).
+/// about 2.2 %, the shadow pool's 8 among them; one buffer of pool, 32 KiB, from 257 to 4 095
+/// regions: [`pool_share`]).
 pub fn side_table_bytes(words: usize) -> usize {
     (words / BLOCK_WORDS + 1) * 10
-        + (words / REGION_WORDS + 1) * (size_of::<Region>() + POOL_WORDS_PER_REGION * 8)
+        + (words / REGION_WORDS + 1) * size_of::<Region>()
+        + pool_share(words + 1) * 8
 }

@@ -503,6 +503,38 @@ fn the_side_tables_are_360_bytes_a_region() {
     );
     // Within the ceiling but for the tables' one block and one region more (`side_table_bytes`).
     assert!((c_prime + side_table_bytes(c_prime) / 8).abs_diff(ceiling) < 64);
+    // Where the threshold covers 257 to 4 095 regions the shadow pool is one buffer beside the
+    // tables (WS-RC6, the integrator's ruling): C′ less about its 4 096 words, or the cap's
+    // regions where that leaves no more; the threshold and the tables within the ceiling, and C′
+    // the largest such threshold but for the tables' one block and region more; the forms meet
+    // at 256 and at 4 096 regions.
+    let held = |t: usize| t + side_table_bytes(t) / 8;
+    for ceiling in [
+        8000,
+        530_000,
+        536_000,
+        540_000,
+        1 << 20,
+        6 << 20,
+        8 << 20,
+        8_572_928,
+        9 << 20,
+    ] {
+        let c_prime = crate::compact::compacting_bound_words(ceiling);
+        assert!(held(c_prime) <= ceiling + 64, "{ceiling}: {c_prime}");
+        assert!(
+            held(c_prime + 65) > ceiling,
+            "{ceiling}: {c_prime} is not the largest"
+        );
+        let plain = ceiling / 16_744 * 16_384 + ceiling % 16_744 * 16_384 / 16_744;
+        assert!(
+            plain - c_prime <= 4096,
+            "{ceiling}: {plain} against {c_prime}"
+        );
+        if ceiling <= 530_000 || ceiling >= 8_572_928 {
+            assert_eq!(c_prime, plain, "{ceiling}: the shared form");
+        }
+    }
     let gib = c_prime as f64 * 8.0 / f64::from(1 << 30);
     assert!((31.3..31.32).contains(&gib), "{gib} GiB");
     // Made at the first compaction over the reservation (C.4).

@@ -341,7 +341,8 @@ fn a_live_set_above_half_the_ceiling_runs_under_auto_and_is_out_of_memory_under_
 }
 
 /// ADR-034 E.4, C.1 (`heap_limit.rs`' second check; slice WS-RC2): out of memory falls at C′ — a
-/// heap filled under a 64 MiB ceiling reports its capacity at C′, 8 208 250 words, where
+/// heap filled under a 64 MiB ceiling reports its capacity at C′, 8 208 164 words (since slice
+/// WS-RC6 the shadow pool's one buffer lies beside the tables below 4 096 regions), where
 /// `--gc-compact never` reports it at half the ceiling, 4 194 304 words —, the request that does
 /// not fit the fill's; and the heap's switch is said by `compactions`, read under a lease that
 /// catches the exhaustion.
@@ -350,7 +351,7 @@ fn out_of_memory_falls_at_c_prime() {
     let Some(image) = kernel() else { return };
     let ceiling = 64 << 17;
     let c_prime = mt_heap::compact::compacting_bound_words(ceiling);
-    assert_eq!(c_prime, 8_208_250);
+    assert_eq!(c_prime, 8_208_164);
     let fill = "| list | list := OrderedCollection new: 100000. \
                 [ true ] whileTrue: [ list add: (Array new: 1000) ]. 1";
     for executor in EXECUTORS {

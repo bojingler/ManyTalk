@@ -58,8 +58,8 @@ fn committed_for(top: usize) -> usize {
     let blocks = regions * (REGION_WORDS / 64);
     blocks * 8
         + blocks * 2
-        + regions
-            * (size_of::<crate::compact::Region>() + 8 * crate::compact::POOL_WORDS_PER_REGION)
+        + regions * size_of::<crate::compact::Region>()
+        + crate::compact::pool_share(top + 1) * 8
 }
 
 /// ADR-034 A.9, C.4, C.5 (slice WS-RC3): on the arm the side tables are reservations of their own

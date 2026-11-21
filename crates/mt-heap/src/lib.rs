@@ -437,7 +437,9 @@ impl HeapConfig {
     }
 
     /// C′, the threshold's bound in words under `auto` and `always` (ADR-034 B.1, B.3, C.1): the
-    /// ceiling less its side tables, `ceiling × 16 384 ÷ 16 744`, about 0.978 of it; the fixed heap
+    /// ceiling less its side tables, `ceiling × 16 384 ÷ 16 744`, about 0.978 of it (under a
+    /// ceiling of about 4 to 65 MiB 32 KiB less, the shadow pool's one buffer:
+    /// `compact::pool_share`, slice WS-RC6); the fixed heap
     /// (C.3: a compaction holds it as a copy does), or the reservation without either.
     pub fn compacting_bound_words(&self) -> usize {
         match (self.fixed_words, self.ceiling_words) {

@@ -12,8 +12,8 @@ use mt_core::Oop;
 
 use crate::compact::{
     Defect, Eager, PlanReadings, REGION_WORDS, Region, SHADOW_BUFFER_WORDS, SHADOW_CAP, SlidePlan,
-    adversarial_here, eager_here, last_slide, plan_slides, shadow_buffers_here, shadow_cap_here,
-    side_table_bytes,
+    adversarial_here, eager_here, last_slide, plan_slides, pool_share, shadow_buffers_here,
+    shadow_cap_here, side_table_bytes,
 };
 use crate::compact_tests::{OVERWRITTEN, Snapshot, by_one_of, compacting, seeded};
 use crate::copy_tests::{Rng, classes, counts};
@@ -318,18 +318,42 @@ fn the_sweep_waits_and_unblocks_as_a4_s_two_sweeps_did_and_its_chains_are_the_lo
 
 /// A.3 as amended (D132): the region record gave the shadow pool its 8 bytes, so the side tables
 /// stay 360 bytes per region — 256 of bitmap, 64 of block offsets, 32 of record, 8 of pool —, and
-/// C′ is unchanged; a compaction's buffers are the share of its carved regions, one per 4 096.
+/// C′ is unchanged from 4 096 regions up; a compaction's buffers are the share of its carved
+/// regions, one per 4 096, and below 4 096 regions one buffer, 32 KiB beside the tables (the
+/// integrator's ruling, 2026-11-21).
 #[test]
-fn the_pool_is_the_side_tables_share_within_360_bytes_a_region() {
+fn the_pool_is_the_side_tables_share_within_360_bytes_a_region_and_a_buffer_below_it() {
     assert_eq!(size_of::<Region>(), 32);
     let words = 1 << 27;
     let regions = words / REGION_WORDS;
     assert!(side_table_bytes(words) - 360 * regions < 400);
     assert_eq!(SHADOW_BUFFER_WORDS, 2 * REGION_WORDS);
     // One word of pool per region, a buffer two regions' words: one buffer per 4 096 regions.
+    assert_eq!(pool_share(words) / SHADOW_BUFFER_WORDS, 16);
+    assert_eq!(pool_share((1 << 27) + 1), regions + 1);
+    // Up to the cap's regions no buffer (no chain can pass the cap), from 257 to 4 096 regions one.
+    assert_eq!(pool_share(0), 0);
+    assert_eq!(pool_share(1), 1);
+    assert_eq!(pool_share(SHADOW_CAP * REGION_WORDS), SHADOW_CAP);
+    for words in [
+        SHADOW_CAP * REGION_WORDS + 1,
+        1000 * REGION_WORDS,
+        4096 * REGION_WORDS,
+    ] {
+        assert_eq!(pool_share(words), SHADOW_BUFFER_WORDS, "{words}");
+    }
+    assert_eq!(pool_share(4096 * REGION_WORDS + 1), SHADOW_BUFFER_WORDS + 1);
+    // The tables of a small heap: 360 bytes per region; of 1 000 regions, 352 and the buffer's
+    // 32 KiB.
+    let small = 1 << 18;
     assert_eq!(
-        regions * crate::compact::POOL_WORDS_PER_REGION / SHADOW_BUFFER_WORDS,
-        16
+        side_table_bytes(small),
+        (small / 64 + 1) * 10 + (small / REGION_WORDS + 1) * 40
+    );
+    let middle = 1000 * REGION_WORDS - 1;
+    assert_eq!(
+        side_table_bytes(middle),
+        (middle / 64 + 1) * 10 + 1000 * 32 + SHADOW_BUFFER_WORDS * 8
     );
 }
 
@@ -398,7 +422,12 @@ fn two_rounds(
 
 /// The layout oracle's two compactions of a [`near_whole`] heap.
 fn oracle(regions: usize, large: bool) -> Vec<Snapshot> {
-    let (mut heap, mut roots) = near_whole(compacting(1), regions, large);
+    oracle_with(compacting(1), regions, large)
+}
+
+/// [`oracle`] over a heap made as `config` says.
+fn oracle_with(config: HeapConfig, regions: usize, large: bool) -> Vec<Snapshot> {
+    let (mut heap, mut roots) = near_whole(config, regions, large);
     two_rounds(&mut heap, &mut roots, |heap, roots| {
         heap.collect_by_slide_oracle(&mut [roots]);
     })
@@ -511,6 +540,63 @@ fn a_near_whole_slide_s_longest_chain_is_at_most_the_cap_and_two() {
         assert_eq!(slide.buffers, 1, "{slide:?}");
         if eager == Eager::Behind {
             assert!(slide.buffered > 1, "the buffer taken again: {slide:?}");
+        }
+    }
+}
+
+/// The integrator's ruling of 2026-11-21 (D132: every chain bounded at the cap): a compaction under
+/// 64 MiB carved has the pool's one buffer. A heap whose semispace reserves 4 Mi words (32 MiB, so
+/// that the side tables' pool is that buffer alone) slides 1 040 regions nearly whole: with
+/// [`SHADOW_CAP`] its plan's chain is at most the cap and two where A.4's runs through all of it,
+/// the buffer taken again at one thread in the eager order, and the heap laid out as the layout
+/// oracle does, at 1 and 4 threads.
+#[test]
+fn a_near_whole_slide_under_64_mib_has_its_one_buffer_and_a_chain_within_the_cap_and_two() {
+    let regions = 1040;
+    let config = |threads: u32| HeapConfig {
+        initial_words: 3 << 20,
+        max_words: 4 << 20,
+        ..compacting(threads)
+    };
+    let expected = oracle_with(config(1), regions, true);
+    for (threads, eager) in [(1, Eager::Behind), (1, Eager::Off), (4, Eager::Off)] {
+        let _switches = Switches::set(SHADOW_CAP, None, eager, false);
+        let (mut heap, mut roots) = near_whole(config(threads), regions, true);
+        assert_eq!(
+            heap.shared.rule.compactor.side_table_bytes(),
+            0,
+            "no tables before the first compaction"
+        );
+        let rounds = two_rounds(&mut heap, &mut roots, |heap, roots| {
+            heap.collect(&mut [roots]);
+        });
+        for (round, (got, want)) in rounds.iter().zip(&expected).enumerate() {
+            if let Some(d) = got.difference(want) {
+                panic!(
+                    "{threads} threads, eager {eager:?}, round {}: {d}",
+                    round + 1
+                );
+            }
+        }
+        assert_eq!(
+            heap.shared.rule.compactor.side_table_bytes(),
+            side_table_bytes(4 << 20),
+            "the tables over the reservation, the pool one buffer"
+        );
+        let slide = last_slide().expect("a compaction ran");
+        assert_eq!(slide.buffers, 1, "{slide:?}");
+        assert!(slide.plan.uncut > regions - 16, "{slide:?}");
+        assert!(slide.plan.chain <= SHADOW_CAP + 2, "{slide:?}");
+        assert!(slide.plan.shadows >= regions / SHADOW_CAP - 1, "{slide:?}");
+        assert_eq!(
+            slide.buffered + slide.in_place,
+            slide.plan.shadows,
+            "{slide:?}"
+        );
+        match (threads, eager) {
+            (1, Eager::Behind) => assert!(slide.buffered > 1, "taken again: {slide:?}"),
+            (1, _) => assert_eq!(slide.buffered, 0, "one thread slides in place: {slide:?}"),
+            _ => {}
         }
     }
 }
