@@ -3660,7 +3660,10 @@ less where its threshold covers that many (C.1's amendment: at a 64 MiB ceiling 
 where it was 8 208 250); elsewhere nothing changes. A heap whose semispace reserves 4 Mi words,
 sliding 1 040 regions nearly whole, plans a chain of at most k + 2 where A.4's runs through all of
 it, and equals the layout oracle at 1 and 4 threads
-(`a_near_whole_slide_under_64_mib_has_its_one_buffer_and_a_chain_within_the_cap_and_two`).
+(`a_near_whole_slide_under_64_mib_has_its_one_buffer_and_a_chain_within_the_cap_and_two`). The two
+rows rerun with the floor at f207e5a1 (untimed, the same machine): every compaction of both plans
+chains of at most 257 regions, the `compact` row's small ones (A.4's 838 and 877) with their one
+buffer and 3 or 4 shadows; the long ones as above.
 
 **Departures, with reasons.** *The pool from the record's 8 bytes* rather than a pool of its own
 beside the tables: the brief asked it to count against the ceiling as the tables do, and as one of
