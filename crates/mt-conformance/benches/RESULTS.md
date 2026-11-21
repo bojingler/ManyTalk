@@ -42974,6 +42974,102 @@ readings 1.9 to 10.2 % (0.4.0's: 0 bytes 30 runs, 0 repeated, 0 kept marked; rea
 1280 bytes 30 runs, 6 repeated, 5 kept marked; readings 1.4 to 16.8 %; 2560 bytes 30 runs, 4
 repeated, 3 kept marked; readings 1.4 to 15.6 %).
 
+## Shadow slides on x86-64: the `compact` and `switch` rows (ADR-034 A.4, E.3; D132; WS-RC6)
+
+The administrator's decision D132 asked for the `switch` and `compact` rows timed on the x86-64
+machines once the shadow slides were built (slice WS-RC6). The administrator's Linux machine was
+quiet and the slice's on 2026-11-21 from 11:42 to 12:43, under D55's 1 % (two `/proc/stat`
+samples 2 s apart), through WS-P10.2's hold driver: the work directory's lock, 60 s of quiet
+readings before a hold, the floor, a settle guard and a reading after each run, at most 60
+minutes a hold, ADR-025 D.4's repeat-once rule. No run was marked; every reading 0.02 to 0.04 %.
+
+**The binaries**, each built on the machine from a `git archive` of its commit, L0: **the base,
+c5ec27cd** (main when the slice began, ws-rc6's merge-base) and **rc6, d6e6244a** (the slice
+after its review's fixes), so that the two differ by the slice's branch alone — the slide, the
+pool and WS-RC5's measuring what-ifs —; main's newer commits (WS-K30's mappings, which change
+nothing on Linux, and WS-MC3) stay out of the comparison. The rerun's **rc6′, 20c9881c**, differs
+from rc6 in the measuring build's code alone (below), and its shipped binary is rc6's byte for
+byte. The bench `gc_costs` from d6e6244a drives all three. SHA-256: base shipped 04dc1488…,
+`gc-log` 24b6df62…; rc6 shipped 1a180aae…, `gc-log` fb3ed1ba…; rc6′ shipped 1a180aae…, `gc-log`
+ae4bbfda…; the three images 27246354…; the bench dd8b3177…. Untimed before the holds: both holds'
+small forms, and the run-chain test at 4, 15 and 63 threads (`MT_COPY_COUNTS`; the run's chain
+1 092, 514 and 257 of 4 160 regions, within n ÷ T + k + 64).
+
+**The `compact` row** (`--compact-mibs 1024 --fractions 0.9,0.99,0.999 --placements
+top,scattered --compact-threads N:compact --compact-reps-large 5`; each cell one process of five
+repetitions, the medians below; the commands 16 base, 16 rc6, 63 base, 63 rc6, 127 base, 127 rc6):
+
+*The first hold (11:47 to 12:03, base against rc6)* read rc6's pause 3 to 11 % longer than the
+base's where nothing shadowed: the summary took 2.8 to 6.8 ms where the base's took 1.2 to 2.8,
+and at 127 threads the slide 1.06 to 1.13 times the base's in the cells at the top. That is the
+measuring build's own work, which the shipped build does not do: WS-RC5's dense-prefix what-ifs
+and the plan's chain without shadows in the summary, and the run counter's one shared word on the
+slide's path (`chain_run=`). On the integrator's word the slice moved it off the measured pause
+(20c9881c: the counter in 64 shards by region; the what-ifs and the uncut chain under
+`MANYTALK_GC_WHATIF=1` alone) and the hold ran again; the first hold's records stay beside the
+rerun's in the slice's records. Its slide ratios where the cut bound: f 0.999 scattered 0.96,
+0.47, 0.43 at 16, 63 and 127 threads; f 0.99 scattered 1.01, 0.99, 0.82.
+
+*The rerun (12:27 to 12:43, base against rc6′):*
+
+| f | garbage | threads | base slide ms (range) | rc6′ slide ms (range) | rc6′/base | base pause ms | rc6′ pause ms | rc6′/base | rc6′'s chain | shadows (in a buffer) | n |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.900 | scattered | 16 | 27.7 (27.4–27.9) | 27.5 (27.4–27.6) | 0.99 | 61.5 | 61.6 | 1.00 | 66–100 | 0–0 (0–0) | 5/5 |
+| 0.990 | scattered | 16 | 32.1 (31.7–34.5) | 33.1 (32.8–34.2) | 1.03 | 64.5 | 67.3 | 1.04 | 257–257 | 114–529 (26–152) | 5/5 |
+| 0.999 | scattered | 16 | 45.7 (45.5–71.4) | 43.4 (43.1–44.9) | 0.95 | 75.4 | 73.6 | 0.98 | 257–257 | 270–285 (191–256) | 5/5 |
+| 0.900 | top | 16 | 25.5 (25.4–26.1) | 25.6 (25.5–26.2) | 1.01 | 51.1 | 52.5 | 1.03 | 2–2 | 0–0 (0–0) | 5/5 |
+| 0.990 | top | 16 | 28.6 (27.9–28.7) | 28.3 (28.0–28.8) | 0.99 | 56.6 | 55.8 | 0.99 | 2–2 | 0–0 (0–0) | 5/5 |
+| 0.999 | top | 16 | 28.7 (28.6–28.8) | 28.8 (28.4–29.0) | 1.01 | 57.1 | 57.2 | 1.00 | 2–2 | 0–0 (0–0) | 5/5 |
+| 0.900 | scattered | 63 | 14.4 (14.3–14.7) | 14.4 (14.3–14.7) | 1.00 | 34.7 | 34.9 | 1.00 | 66–100 | 0–0 (0–0) | 5/5 |
+| 0.990 | scattered | 63 | 20.5 (20.3–23.9) | 19.2 (18.0–19.3) | 0.94 | 37.4 | 36.5 | 0.98 | 257–257 | 114–529 (94–264) | 5/5 |
+| 0.999 | scattered | 63 | 43.9 (43.6–79.4) | 21.3 (21.3–21.5) | 0.49 | 58.9 | 36.5 | 0.62 | 257–257 | 270–285 (265–285) | 5/5 |
+| 0.900 | top | 63 | 25.3 (25.1–26.5) | 25.0 (24.8–25.1) | 0.99 | 39.9 | 39.7 | 0.99 | 2–2 | 0–0 (0–0) | 5/5 |
+| 0.990 | top | 63 | 27.4 (27.2–27.6) | 27.6 (27.2–27.7) | 1.01 | 43.3 | 43.6 | 1.01 | 2–2 | 0–0 (0–0) | 5/5 |
+| 0.999 | top | 63 | 28.1 (28.0–29.3) | 27.3 (27.2–27.5) | 0.97 | 44.0 | 43.0 | 0.98 | 2–2 | 0–0 (0–0) | 5/5 |
+| 0.900 | scattered | 127 | 15.8 (15.4–16.2) | 15.6 (15.4–16.0) | 0.99 | 37.3 | 38.9 | 1.04 | 66–100 | 0–0 (0–0) | 5/5 |
+| 0.990 | scattered | 127 | 23.5 (23.4–28.8) | 18.9 (18.7–19.3) | 0.80 | 43.4 | 39.4 | 0.91 | 257–257 | 114–529 (114–379) | 5/5 |
+| 0.999 | scattered | 127 | 48.0 (47.8–99.3) | 21.0 (21.0–21.9) | 0.44 | 63.4 | 38.3 | 0.60 | 257–257 | 270–285 (270–285) | 5/5 |
+| 0.900 | top | 127 | 25.2 (25.1–26.7) | 25.9 (25.8–26.0) | 1.03 | 39.8 | 41.0 | 1.03 | 2–2 | 0–0 (0–0) | 5/5 |
+| 0.990 | top | 127 | 29.8 (29.4–30.1) | 30.4 (28.8–30.5) | 1.02 | 46.7 | 47.7 | 1.02 | 2–2 | 0–0 (0–0) | 5/5 |
+| 0.999 | top | 127 | 29.9 (28.4–30.2) | 31.0 (30.7–44.9) | 1.04 | 47.1 | 48.8 | 1.03 | 2–2 | 0–0 (0–0) | 5/5 |
+
+The chains of rc6′'s plan are within the cap and one where A.4's ran to 439 to 805 (f 0.99
+scattered) and 2 186 to 5 785 (f 0.999 scattered), as WS-RC5's untimed reading found them; the
+summary takes 0.2 to 0.5 ms more than the base's (1.3 to 3.5 ms against 1.1 to 3.3), the
+one-sweep plan with its chain and its shadows. **Where the cut binds** — f 0.999 scattered at 63
+and 127 threads — **the slide takes 0.49 and 0.44 of the base's** and the pause 0.62 and 0.60;
+f 0.99 scattered at 127, 0.80. **At 16 threads a 1 GiB heap gains little** (0.95 at f 0.999): the
+run's chain is about n ÷ T + k, and at 16 threads n ÷ T is about 4 096 regions of the 65 536, near
+the base's own chain of 2 186 to 5 785, so the cut hardly binds there; at 63 and 127 it does
+(n ÷ T about 1 040 and 520). Where nothing shadows the ratios are 0.97 to 1.04, within the cells'
+ranges but for the top cells at 127 threads, 1.02 to 1.04.
+
+**The `switch` row** (`--switch-limits 1G,768M --switch-runs 1`, its own executors and the
+count-up's thread settings; ten commands alternating base and rc6, d6e6244a, five runs each;
+20.7 min): per process the longest slide and the longest pause, medians over the five runs, and
+rc6's records of its longest slide (A.4's chain / the plan's / the run's, one a run):
+
+| limit | executor | base: longest slide ms, median (range) | rc6 (range) | rc6/base | base: longest pause ms | rc6 | rc6/base | rc6: A.4's chain / plan / run, the longest slide's | runs |
+|---|---|---|---|---|---|---|---|---|---|
+| 1G | 127 workers | 211.2 (14.5–221.1) | 40.3 (26.6–46.5) | 0.19 | 229.4 | 76.1 | 0.33 | 2/2/2, 2/2/2, 2/2/2, 7/7/7, 19451/257/1799 | 5/5 |
+| 1G | reference | 265.0 (257.8–266.5) | 15.8 (15.2–27.8) | 0.06 | 275.7 | 32.2 | 0.12 | 35429/257/2315, 35431/257/2315, 16/16/16, 35445/257/2315, 35454/257/4628 | 5/5 |
+| 768M | 127 workers | 274.5 (202.1–404.6) | 30.3 (28.5–33.7) | 0.11 | 290.8 | 62.1 | 0.21 | 25221/257/2313, 7/7/7, 35443/257/3088, 25017/257/2058, 15/15/15 | 5/5 |
+| 768M | reference | 235.0 (200.6–236.0) | 15.1 (15.0–15.4) | 0.06 | 245.8 | 31.6 | 0.13 | 3101/257/257, 32341/257/2058, 3101/257/257, 3101/257/257, 32339/257/2058 | 5/5 |
+
+These are the heaps whose chains WS-P10.2 read at up to 35 402 regions (159 to 282 ms on the x86-64
+machines): the case where 16 threads should gain, and do. In the reference executor's runs the
+compaction of 72.6 M words whose A.4 chain is 35 429 to 35 454 regions slid in 257.8 to 266.5 ms at
+the base and 15.2 to 27.8 ms at rc6 (the run's chain 2 313 to 4 628), and at 768M the one of 72.6 M
+words whose chain is 32 339 to 32 347 in 200.6 to 236.0 against 14.9 to 15.3. **A confound, against
+rc6**: the count-up, which chooses the session's copy threads at each start, chose 32 in every one
+of the base's ten processes and 16 in nine of rc6's ten (8 in one); rc6's pool followed it (16
+buffers, 8 in that one), so rc6's compactions slid at half the base's threads, or a quarter, and
+still took about a tenth of its time where the chains were long; the base, bound by its chain,
+gained nothing from its 32. Not rerun pinned (the integrator, 12:45: the confound runs against rc6
+and the direction is clear). At 127 workers the heaps differ more between processes (the base's
+compaction at the same collection moved 0 to 54 M words), so the longest slide per process is the
+reading, not a matched compaction.
+
 ## Commands
 
 ```

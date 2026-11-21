@@ -3719,5 +3719,40 @@ mutation —, merge after fixes) **and the fixes**:
 | n3: rustdoc lines over 100 characters | Rewrapped |
 | n4: no test made Windows refuse the pool's commit | The commit hook's fourth limit and an arm test of the pool's refused commit, compiled for the Windows targets here; it runs on the administrator's Windows machine with the arm's tests |
 
-**What is left**: the `switch` and `compact` rows timed on the x86-64 machines in a quiet window
-(D132), and the reviewer's re-check. The work directory on the Linux machine is kept for them.
+**The timed rows** (D132; `RESULTS.md`'s section "Shadow slides on x86-64"): the administrator's
+Linux machine, quiet for the slice on 2026-11-21 from 11:42 to 12:43 (D55), WS-P10.2's hold
+driver, five repetitions a cell, no run marked. **The base is c5ec27cd** (ws-rc6's merge-base)
+**and rc6 d6e6244a**, each from a `git archive` of its commit, so that the two differ by the
+slice's branch alone (the slide, the pool, WS-RC5's measuring what-ifs); main's newer commits
+(WS-K30's mappings, nothing on Linux; WS-MC3) stay out.
+
+- *The `compact` row at 1 GiB, the first hold (base against rc6)*: rc6's pause read 3 to 11 %
+  longer where nothing shadowed — the summary 2.8 to 6.8 ms against 1.2 to 2.8, the slide 1.06
+  to 1.13 times the base's in the top cells at 127 threads —, the measuring build's own work
+  (the what-ifs and the uncut chain in the summary, the run counter's one shared word in the
+  slide), which the shipped build does not do. On the integrator's word it was moved off the
+  measured pause (20c9881c, rc6′: the counter in 64 shards by region; the what-ifs and the uncut
+  chain under `MANYTALK_GC_WHATIF=1` alone), rc6′'s shipped binary rc6's byte for byte (SHA-256
+  1a180aae… from its own `git archive`), and the hold ran again; the first's records are kept.
+- *The rerun (base against rc6′), the comparison*: where the cut binds, f 0.999 scattered, the
+  slide takes 0.95, 0.49 and 0.44 of the base's at 16, 63 and 127 threads (43.4 against 45.7 ms,
+  21.3 against 43.9, 21.0 against 48.0) and the pause 0.98, 0.62 and 0.60; f 0.99 scattered
+  1.03, 0.94 and 0.80; where nothing shadows 0.97 to 1.04 (pauses 0.98 to 1.04). The summary
+  takes 0.2 to 0.5 ms more than the base's, the one-sweep plan. **Why 16 threads gain little on
+  a 1 GiB heap**: the run's chain is about n ÷ T + k, and at 16 threads n ÷ T is about 4 096 of
+  its 65 536 regions, near the base's own chain of 2 186 to 5 785, so the cut hardly binds; at 63
+  and 127 (n ÷ T about 1 040 and 520) it does.
+- *The `switch` row (base against rc6, both executors at 768M and 1G, five runs each)*: these
+  are the heaps whose chains reached 35 402 regions in WS-P10.2's readings, the case where 16
+  threads should gain, and they do. The longest slide of each process, a median: 265.0 against
+  15.8 ms at 1G under the reference executor (0.06; A.4's chain 35 429 to 35 454, the run's 2 313
+  to 4 628), 235.0 against 15.1 at 768M (0.06), 274.5 against 30.3 at 768M with 127 workers
+  (0.11), 211.2 against 40.3 at 1G with 127 workers (0.19); the longest pause 0.12 to 0.33 of the
+  base's. **The confound, against rc6**: the count-up chose the session's copy threads per
+  process, 32 in each of the base's ten and 16 in nine of rc6's ten (8 in one), and rc6's pool
+  followed it (16 buffers, 8 in that one); so rc6 slid at half the base's threads, or a quarter,
+  and still in about a tenth of its time where the chains were long. Not rerun pinned (the
+  integrator: the confound runs against rc6, the direction clear).
+
+**What is left**: the reviewer's re-check of M1's fix and of the measuring change (20c9881c). The
+Linux machine's work directory is removed; the records are in the slice's scratch.

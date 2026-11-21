@@ -59,17 +59,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   one 32 KiB buffer for each copy thread the heap starts with, at most a 128th of its memory, made
   and counted with the side tables, whose region record shrank to 32 bytes (352 bytes per region):
   C′ is (the ceiling − the pool) × 16 384 ÷ 16 736 — at the release machine's 32 GiB and 15 threads
-  about 31.33 GiB (31.31 before); at 64M and four threads 8 196 135 words, where it was 8 208 250. The
-  cap bounds the plan's chains at 257 regions; the buffer a thread bounds the run's, which reads a
-  buffer's reuse as a wait, at about n ÷ T + 256 for n regions slid at T threads (4 160 regions:
+  about 31.33 GiB (31.31 before); at 64M and four threads 8 196 135 words, where it was 8 208 250.
+  The cap bounds the plan's chains at 257 regions; the buffer a thread bounds the run's, which reads
+  a buffer's reuse as a wait, at about n ÷ T + 256 for n regions slid at T threads (4 160 regions:
   1 093 at 4 threads, 514 at 15, where one buffer left 2 120). The layout is unchanged at any thread
   count; the words a shadow buffers are copied twice. 0.5.0's known limit "A heap that slides nearly
-  whole waits in one long chain" is so bounded, its times on the x86-64 machines still to be read;
-  what stays of it: regions of objects larger than two regions are never shadowed, so a run of them
-  still waits in one chain, each step one object's move, its slots rewritten in pieces off the
-  chain. The `gc-log` record's `chain=` is the plan's chain with the cut, beside `chain_run=` and
-  the shadows' counts; `MANYTALK_GC_WHATIF=1` adds `chain_uncut=` and WS-RC5's dense-prefix
-  what-ifs, measuring work kept off the measured pause by default.
+  whole waits in one long chain" is so bounded: on the administrator's Linux machine the `switch`
+  row's longest slides took 0.06 to 0.19 of the base's (265 against 15.8 ms where A.4's chain ran to
+  35 429 regions, at half the base's copy threads) and the `compact` row's at 1 GiB, f 0.999
+  scattered, 0.49 and 0.44 at 63 and 127 threads (16 gain little there: 0.95); what stays of it:
+  regions of objects larger than two regions are never shadowed, so a run of them still waits in one
+  chain, each step one object's move, its slots rewritten in pieces off the chain. The `gc-log`
+  record's `chain=` is the plan's chain with the cut, beside `chain_run=` and the shadows' counts;
+  `MANYTALK_GC_WHATIF=1` adds `chain_uncut=` and WS-RC5's dense-prefix what-ifs, measuring work kept
+  off the measured pause by default.
 
 ### Fixed
 
