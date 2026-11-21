@@ -2,8 +2,11 @@
 
 Status: Proposed (2026-11-13; reviewed and revised the same day, the findings and their resolution
 at the end; its questions decided by the administrator the same day, D102 and D103; amended to
-match, "The administrator's decisions (D102, 2026-11-13)" at the end, D103 with them). Written by
-the administrator's decisions D99, D100 and D101, taken on a review of
+match, "The administrator's decisions (D102, 2026-11-13)" at the end, D103 with them; its
+outcome stated on 2026-11-21 by slice WS-Z4, "Outcome (WS-Z4, 2026-11-21)" at the end, the
+integrator's recommendation awaiting the administrator's decision whether zoning is built, which
+waits for a frozen code region's readings, D133). Written
+by the administrator's decisions D99, D100 and D101, taken on a review of
 two papers (VisualWorks' memory management and arXiv 2512.23768). Documents only; no code changed.
 Date: 2026-11-13. Spec: §3.2, §4.10, §27.6.8, §28.4, §28.5, §29, §29.1, §34.4. ADR-001, -005, -011,
 -015, -019, -020, -022, -023, -030, -030A, -031, -032; roadmap decisions D82, D86, D92 to D101; [the
@@ -1605,3 +1608,1104 @@ the filter lets pass, its hand-in amortised in it; medians of five runs):
   about what they cost on arm64 (ADR-030 J.3's figures K +0.101 and H +0.102 ns a store against
   arm64's +0.155 and +0.167), the recorded states a third of arm64's, a fence or a compare-and-swap
   +3.2 to +3.4 ns.
+
+## Implementation notes of slice WS-Z3a (ADR-033 A, B.3, B.4, C, D.4; 2026-11-18)
+
+On branch `ws-z3a` from main 5369a32e (the administrator, 2026-11-18 09:33: "Please continue with
+stage I as you suggested, then stage T.", D114), on the release machine; a prototype on a branch
+that never merges, for WS-Z3r's readings, WS-Z3b's stage T continuing on it. No reading was taken
+(D.4: they are WS-Z3r's); the counts below are the checks' own.
+
+**What was built.**
+
+- *The feature and the zoned heap* (D.4): `mt-heap`'s and `manytalk`'s feature `zones` compiles the
+  store site's body; `HeapConfig::zoned` makes a heap of two zones, `false` by default — the
+  library's heaps, the image builder's, the count-up's scratch heap (moved to `base +
+  4·SPACE_STRIDE`, A.2) —, set by `manytalk`'s session under the feature. `mt_heap::ZONES` says
+  whether a build can make one: the feature or `mt-heap`'s own tests, never Windows, whose two
+  targets compile the code with zoning off (D.4). Without the feature nothing records and the
+  copy is the zone-aware one with one zone (below).
+- *Where the zones lie* (A.2): `SharedHeap::spaces` holds four semispaces, the young zone's at
+  `base` and `base + SPACE_STRIDE`, the old zone's two strides higher (empty, reserving nothing,
+  in a heap of one zone); `locate` masks `& 3` with a bound of four strides. Each zone has its own
+  active index, chunk table and `IdTable` (A.6, C.5; `mt_heap::zones::Zones`, boxed). The
+  structure is `repr(C)` on every platform now: with 128 bytes of semispaces the compiler's layout
+  put `active` past an acquire load's reach
+  (`the_allocation_paths_fields_stay_within_a_loads_offset`).
+- *The site engaged* (B.3, B.4; `mt_heap::zones`): after the store site's two shifts and two
+  branches the out-of-line path appends the record — the holder's address, or for a holder of more
+  than 256 slots the holder with its low bit set and the slot as its word's offset —, unless it
+  equals the buffer's last (the one-entry filter), to the worker's buffer of 1 024 words, four a
+  worker in all (WS-Z1's ruling 4), allocated at attach in its `WorkerSlot`; a full buffer goes to
+  the heap's lock-free stack and the next one is taken; with none left, or from a thread whose
+  thread-local names no slot of the heap or a slot another thread registered, the overflow flag.
+  The thread-local is set in `Heap::register_idle_thread` alone and cleared at detach; a detach
+  hands the partial buffer to the stack. The path allocates nothing, takes no lock, reaches no
+  safepoint.
+- *Minor and full collections* (A.3, A.5, A.6; `SharedHeap::collect_zoned`): one copy in one stop
+  of the handshake, on ADR-032's job made zone-aware (`gc_par`): a `Plan` names each zone's
+  from-space — none for a zone not collected, whose references `fwd` leaves as they are — and
+  destination, scan items and waiters name their space by a global word number (`space::global`),
+  a thread keeps an open chunk per destination zone. A minor collection copies the young zone
+  within itself, its roots every holder (told `Visit::Young`) and then the remembered set's records,
+  traced on the leader; a full one copies both zones, each within itself (stage I), the records
+  dropped. Its kind is decided by the leader in the stop (`zone_kind`): an allocation's and a
+  requested young collection are minor unless the overflow flag, the old zone past its threshold
+  at the last minor collection's end, a request a minor collection left unfit, the tag budget near
+  its end (the authority's hooks' `wants_full`: a census awaited and fewer than 2²⁰ tags available,
+  C.5) or, for C.3's candidate, A.8's headroom makes it full. A.6's restricted steps: the young
+  zone's chunks joined (and a tenure's appended to the old zone's table), the symbol table neither
+  weak nor compacted, young weak objects and ephemerons as before and a recorded old one through the
+  weak policy, the weak pass and the fixpoint (C.2), the young `IdTable` rebuilt and a tenured
+  object's entry moved to the old one, no tag census, the method and operation caches emptied of
+  the entries holding a young oop alone (`MethodCache::flush`, `OperationCache::flush`, under
+  `Visit::Young`), a recorded slot into a discarded chunk cleared through `fwd`. Thread counts per
+  kind (A.5): L the last collection of the same kind's copied words.
+- *B.4's postcondition*: every collection's writers record into their copying thread's list, merged
+  at the join, the result the remembered set until the next stop — the scan of a copied old or
+  tenured object and an old ephemeron's slots (writers 1, 4: `Job::forward` of a zone-1 slot that
+  lands young), a record's own slot (2), the weak pass (3), the symbol table's compaction (5);
+  clearing a discarded slot records none (6).
+- *The old zone's compaction* (E.3, ADR-034 D.1): a full collection whose method `--gc-compact`
+  makes `compact` (`method_for`) traces once — the young zone copied within itself, nothing
+  tenured, the old zone marked where it lies by the job (`mark_old`: a bit per word claimed by an
+  atomic or, a deferred key's waiters released and its H1 written back by the claim's winner) —
+  then on the leader every reference into the old zone is mapped (the old objects', the young
+  survivors', the heap's own roots, every holder in a second visit, `Visit::Rewrite`, the runtime's
+  ephemeron roots, the records) and each marked object slid down in address order; no flip, one
+  chunk from the base, the old `IdTable` rekeyed.
+- *The save and the load* (A.7): the save's collection is a full one at one thread that tenures
+  every survivor (no label exists at a save: `Heap::save` refuses an undecided chunk, A7), so the
+  image is the old zone's chunks, its base the old semispace's, the pairs both tables'; the load
+  relocates into the old zone's active semispace at one thread and leaves the young zone and the
+  remembered set empty (B.5's range form records nothing). Image format 1, bytecode 2 and layout 10
+  unchanged.
+- *A.8*: the young zone keeps E's rule on its own readings, the old zone's live words left room
+  under a ceiling or a fixed heap (both zones' live words count, the image's included); the old
+  zone's threshold is L_O after the last full collection with E.2's floor above it, the words
+  tenured since counted by the copy; the old zone's idle semispace touched ahead between rounds up
+  to its next copy's extent after a full collection and after a minor one that tenured past its
+  mark, its pages above it given back by E.3's trigger on its readings (`plan_old_pages`); A.8's
+  headroom for C.3's candidate.
+- *C.3's requested stages*: `RuntimeDiagnostics collectYoungGarbage`, `collectYoungGarbageTenuring`
+  (the candidate, on the branch) and `zones` (primitives `collectYoungGarbage`,
+  `collectYoungGarbageTenuring`, `zoneStats`; their `corpus/PRIMITIVES.md` rows, the class comment,
+  `InspectorPrimitivesTest`), diagnostics as `collectGarbage` is; with one zone both are full
+  collections. `collectGarbage` and the test runner's stay full. GC stress's minor form:
+  `MANYTALK_GC_STRESS_MINOR=N`.
+- *Diagnostics*: `gc-log`'s record of a zoned collection carries `zone=minor|full`, `forced=`,
+  `overflowed=`, `records=`, `remembered=`, `tenured_words=` and each zone's live words, a request's
+  cause `young` or `young-tenuring`; `GcStats::last_live_words` is both zones' live words;
+  `MANYTALK_ZONES_REPORT` has `manytalk` report the zoned collections and the verifiers' work.
+
+**The checks of D.4.**
+
+| Check (D.4) | Where | Result |
+|---|---|---|
+| The image suite under both executors, zoned | `manytalk --features zones,barrier-verify,heap-verify` (`target/zones`) over the suite, `scripts/check.sh`'s quiet tail | 1 860 tests, 1 730 passed, 0 failed, 130 skipped in each run, as the build of one zone: the reference executor (35.9 s) and 15 workers (36.8 s) under the minor form, 15 workers under the full form and `--gc-compact always` (45.7 s); the default binary's suite took 28.1 s and 29.3 s in the same `scripts/check.sh` |
+| GC stress in both forms | the same binary: `MANYTALK_GC_STRESS_MINOR=10000` under the reference executor and at 15 workers, `MANYTALK_GC_STRESS=10000` at 15 workers under `--gc-compact always` (check.sh); before it the full form under the reference executor | the minor form: 1 026 minor and 134 full collections under the reference executor (2 full ones forced by an overflow), 1 002 and 131 at 15 workers (2); the full form at 15 workers under `always`: 1 134 full collections, every one compacting the old zone, and the two young requests of `InspectorPrimitivesTest` minor; all passed |
+| A worker detached in the middle of an interval (B.4) | `zone_tests::a_worker_detached_mid_interval_hands_its_buffer_in`: two handles attached on one thread, one moved, registered there, storing young references into old holders and detaching; and N1's other half, `…a_slot_another_thread_registered_since_has_no_buffer` | each thread appended to its own slot's buffer, the partial buffer handed in, the next minor collection's verifier passed and the objects kept; a store on a thread whose slot another thread registered since set the overflow flag, the next collection full |
+| `barrier-verify` (B.8) | every zoned run above, each interval compared over both zones' active semispaces (the records' global word numbers) | no store bypassed the site: 1 167 and 1 146 intervals verified (620 and 606 million oop slots compared, 983 450 and 917 375 changed with a record, 32 and 28 between two non-references) in the minor form, 1 143 under `always`; the largest worker log 724 819 of 2²⁰; 85 224 stores with no buffer, the count-up's scratch heap's as in WS-Z0's runs |
+| The remembered-set verifier at each minor collection's start | `zone_verify::verify_remembered`, every minor collection of the tests and of the `heap-verify` runs | every minor collection verified: 1 026 under the reference executor (137 862 old slots into the young zone found, each with a record), 1 002 at 15 workers (135 037); no fault; and every minor collection of the zone tests |
+| The heap verifier after each collection, extended to the young zone | `verify::verify_heap` over both zones' active semispaces, chunk tables and `IdTable`s, after every zoned collection of the tests and the runs | no fault |
+| ADR-032 G.4's oracle extended to minor collections, kept for full ones | `zone_verify::minor_oracle_mark` and `…_check` around every minor collection; `copy_tests` (`Copier` against the copy of one zone) unchanged; `zoned_collections_keep_what_one_zone_keeps_at_every_thread_count` (the copy tests' heap built twice, one zoned: a tenure, three rounds of stores and minor collections, two full collections, at 1, 4, 8 and 15 threads) and `a_compacting_full_collection_slides_the_old_zone…` | every young object the whole trace reached was kept: 3 066 866 in the reference executor's minor-form run, 2 866 644 at 15 workers; the zoned heap's full collections equal one zone's at every thread count (the graph up to isomorphism, the live words, each object's ID, and over the sequence the weak slots, ephemerons and discarded references cleared), compacting ones too |
+| The seeded defects | `zone_tests`: each writer of B.4's list dropping its records (`zones::Writer`, a test switch), a mutator's record dropped, a detach that loses its buffer, a record not traced as a root | each caught by its named verifier, a test expecting its panic: the remembered-set verifier at the next minor collection's start for writer 1's record dropped (a full collection's scan, `a_scans_record_dropped…`, and a tenure's, `a_tenured_scans_record_dropped…`), writer 2's (`a_records_own_slot_dropped…`), writer 3's (`the_weak_passs_record_dropped…`), writer 4's (`the_fixpoints_record_dropped…`), writer 5's (`the_symbol_tables_record_dropped…`), a mutator's (`a_mutators_record_dropped…`) and a detach that loses its buffer (`a_detach_that_loses_its_buffer…`); the oracle for a record not traced as a root (`a_record_not_traced_as_a_root…`), the young object it alone kept dropped. The writers' fixture without a defect passes (`the_weak_pass_the_fixpoint_and_the_symbol_table_record_their_old_slots`) |
+| The determinism test of C.4 | `zone_tests::zoned_collections_fall_alike_at_every_thread_count` (the kind, live words, records left, words tenured and old live words of every collection alike at 1, 4, 8 and 15 threads); `tools/gc_checks.py determinism` with a zoned record's kind, records and words tenured compared, over the stage gates' interleaving rows, seeds 1..300 at one thread twice, 15 threads and the count-up | passed: the unit test at every count; `gc_checks` with the zoned `gc-log` build (`zones,gc-log`), every seed repeated at one thread and alike at 15 threads and under the count-up — under GC stress's minor form (`--stress-minor 1000`, the tool's new option) 13 924 collections, under `--heap-fixed 16M` 600, under the full form (`--stress 1000`) 13 972, 18 900 checkpoint traces each |
+| The stage gates at 300 seeds | `scripts/stage8-gate.sh --seeds 300 --no-build` (stages 6 to 8 inside) over the zoned binaries (`target/release`, `target/fi`, `target/l0t`, each with `zones`) | all three passed (11:03 to 12:14, under the measuring lock, the rehearsal's form, no matrix written): the soaks over seeds 1..300 at 15 workers — the flag off 903 passed of 1 033 (130 skipped), restricted Level 0 951, broad 986, 0 failed each; the fault-injection soaks 235, 235 and 237 —, the interleaving rows (152 tests, broad 84), GC stress under each form, one worker, the workloads, the trace check, the differential checks, the Rust rows, the exit tests and the model checks, every stage plan; every test of stages 1 to 8 ran 300 seeds |
+
+**Departures.**
+
+1. *The oracle of minor collections is a mark, not `Copier`* (D.4: "`Copier` run on a copy of the
+   same heap at the same point"). `Copier` copies one space; the oracle (`zone_verify.rs`) is a
+   whole trace of the same heap at the same point — every root holder read once (`Visit::Read`),
+   the weak policy's treatments, the ephemerons' fixpoint, the runtime's ephemeron roots, the
+   symbol table weak, a discarded chunk's objects never reached — and states the same property:
+   every young object it reaches was kept. G.4's oracle is kept for full collections where it
+   stands, `Copier` against the parallel copy of one zone (`copy_tests`), and a zoned heap's full
+   collections are compared with that copy's (`zoned_collections_keep_what_one_zone_keeps…`).
+2. *The old zone reserves as the young zone does* (A.8: "in stage I … the old zone the image's
+   words with their tails"): the save's collection tenures the whole heap into it and C.3's
+   candidate tenures above its top, which an image-sized reservation cannot hold; a reservation is
+   address space, touched as used.
+3. *The old zone's budget is E.2's floor* (L_O and `initial − L_O`) under the bound: its B\* (the
+   rate of words tenured over its full intervals) is not read in stage I, where only C.3's candidate
+   and the save tenure; stage T reads it (WS-Z3b).
+4. *An old weak object or ephemeron is settled whole*: a record of one of its slots sends the
+   object to the weak policy and the weak pass or the fixpoint, every slot treated (C.2 names the
+   recorded slots).
+5. *The records are traced on the leader*, as roots after the holders (A.6: "as work items"); the
+   scan they start is the job's, in parallel.
+6. *The old zone's slide is serial*, on the leader after the parallel mark (ADR-034 A.4's slide is
+   parallel; WS-RC1's `compact` serves one space): a reference into an unmarked old object found
+   while mapping aborts, as A.9 asks. Its roots' two visits are the copy's and `Visit::Rewrite`;
+   ADR-034 A.5's records of the two visits are not compared here (the first visit rewrites the
+   young oops it is handed).
+7. *The records' encoding*: one word for a holder, two for a holder of more than 256 slots as B.4
+   says, the slot named by its word's offset in the holder (its index plus the header words).
+8. *The census* (`gc-census`, WS-Z1's instrument of one zone) is not taken by a zoned collection;
+   the measuring builds `gc-log` and `gc-census` compile with the feature, the census's hooks not
+   called by `collect_zoned`.
+9. *`SharedHeap` is `repr(C)` on every platform* (above).
+
+**Findings.**
+
+- *A.1 to C hold as written for stage I*: no obligation failed, no serial step resisted being
+  restricted, the buffers are owned as B.4 says (every store of the session's zoned heap came from a
+  registered thread: the zoned runs' unbuffered stores were the count-up's scratch heap's alone,
+  which has one zone and records nothing). Nothing needed the integrator's options.
+- *The pool of four overflowed in the image suite's minor form* (two full collections an overflow
+  forced in each minor-form run of about 1 000 collections): a worker filled four buffers in one
+  interval of 10 000 allocations, and the next collection ran full as B.4 says.
+- *The suite's GC stress in its full form makes every collection full*: the stress collections are
+  requested ones, which stay full (C.3), so the minor form is what exercises minor collections and
+  the remembered set; check.sh runs both.
+- *A card-mark path for large holders can be added beside the buffers* (the integrator's note on
+  B.4's amendment for WS-Z3b): `zones::record` already branches on a holder of more than 256 slots,
+  where a card byte could be set instead of a two-word record, and the drain is the one place that
+  would read the cards.
+- *`SharedHeap`'s layout*: four semispaces moved `active` past an acquire load's reach under the
+  compiler's layout; `repr(C)` keeps it at 128 (224 on Windows' reservation arm), the allocation
+  path's loads as before.
+- *Rustdoc and lints*: the zone-aware copy keeps the copy of one zone's text where it can (a heap of
+  one zone has `froms[1]` empty and numbers zone 0 plainly), but a scan item now names its holder,
+  so the copy's code is not the base's; WS-Z3r reads the zoned build against main (D.4), never this
+  branch's build of one zone.
+
+## Implementation notes of slice WS-Z3b (ADR-033 A.4, A.8, B.4 as amended by D115, C; 2026-11-18)
+
+On branch `ws-z3a`, continuing WS-Z3a (accepted 2026-11-18), on the release machine: the
+independent review's fixes first, then D115's cards (B.4 as amended, its text brought onto the
+branch), then stage T. A prototype on a branch that never merges; no reading was taken (D.4).
+
+**The review's fixes** (the review of WS-Z3a, 2026-11-18 12:49; each with a test that failed before
+it, committed before the cards).
+
+1. *M1, the caches' flush*: `MethodCache::flush` and the operation cache's do nothing under
+   `Visit::Read` and `Visit::Mark` (the oracle's visit, a compaction's first, a save's
+   enumeration), empty everything under `Copy` and `Rewrite` and in part under `Young`, so that a
+   verified minor collection's partial flush is the one that runs shipped
+   (`send::tests::the_cache_flushes_by_the_visit`: no young oop in a kept entry, the Level 0 bytes
+   with them). `scripts/check.sh` builds the zoned binary with no verifier into
+   `target/zones-only` and runs the image suite under it, both executors, in GC stress's minor form.
+2. *M2, a forced full collection's thread count*: `Heap::lead` plans the zoned collection's kind
+   (`SharedHeap::plan_zone_kind`: the overflow flag as it stands, the old zone's threshold, the tag
+   budget, the candidate's headroom) before it wakes the copy threads and again once the world is
+   stopped, and `collection_threads` reads L of the planned kind, so a collection a trigger makes
+   full is counted and woken as a full one
+   (`a_collection_the_overflow_flag_makes_full_takes_a_full_collections_thread_count`, after the
+   review's test: 8 threads where it took 1).
+3. *m3, the records as work items* (A.6; WS-Z3a's departure 5 ended): `Work::Records(a, b)`, 64
+   records an item, split for idle threads like a slot range, in a phase of their own after the
+   roots' scan, timed as `records_ns` in `gc-log`'s `ParLog` apart from `roots_ns`; an old weak
+   object or ephemeron two threads find is settled once (`seen_old`). `ZoneStats` counts the
+   threads that traced records and the records they traced
+   (`the_records_are_traced_as_work_items_of_the_job`, at 1, 4, 8 and 15 threads).
+4. *m4, the candidate's headroom on counts* (C.4): the words that may tenure are the young zone's
+   live words after the last collection and the words carved since, less those of labelled chunks;
+   they fit when the old zone's live words (the last full collection's and those tenured since,
+   counted by the copy), they and an allowance of 16 copy chunks for each collection into the old
+   zone since the last full one, that one's and this one's lie within its reservation — a count of
+   collections, never a thread count or a top —, and under a ceiling or a fixed heap the two zones'
+   live words with them within the bound. The old zone's top and the words within its reservation
+   stay as a safety net. `the_candidates_headroom_falls_alike_at_every_thread_count_near_its_bound`
+   (a heap with no ceiling, the candidates' kinds, the words tenured and the old zone's live words
+   at 1, 4, 8 and 15 threads) differed at 4 threads before. *The allowance and the bound were
+   corrected by the second review's fixes below.*
+5. *n5, the writers' seeded defects*: `zones::Writer` names the paths — `Copied` (writer 1, a full
+   collection's scan of an old object), `Tenured` (writer 1, a tenured object's scan), `Record`
+   (2), `WeakPass` and `StrongWeak` (3), `Fixpoint` (4, an ephemeron settled at once) and
+   `Deferred` (4, one released when its key is copied: it now forwards its slots at once, holding
+   no claim, instead of pushing them as work), `Symbols` (5), `Mutator` and `RecordRoot`; the
+   writers' fixture gains a weak object the policy holds strongly and two old ephemerons whose
+   first is deferred, and each path has its seeded defect, the deferred one's new (it did not panic
+   before).
+6. *n6, a save that cannot fit*: a save whose survivors the old zone's reservation cannot hold
+   (its from-space's and the young zone's carved words) copies each zone within itself and answers
+   `ImageError::OutOfMemory` (`a_zoned_save_the_old_zone_cannot_hold_answers_out_of_memory`; the
+   copy panicked before).
+7. *n7, departure 4's cost, for WS-Z3r*: a minor collection that finds a record of an old weak
+   object or ephemeron settles the whole object — its weak pass or its fixpoint reads every slot —,
+   and the object is recorded again at every minor collection while one of its slots still refers
+   into the young zone (writers 3 and 4). So an old weak table of n slots with one young referent
+   costs O(n) a minor collection for as long as that referent stays young: in stage I until a full
+   collection, in stage T until it tenures at its second survival. C.2's per-slot form would read
+   the recorded slots alone; WS-Z3r reads it where a program keeps a large old weak collection (the
+   runtime's allocation-weak tables). D115's cards leave it as it is: a large weak object's card
+   record still settles the object whole.
+
+**The second review's fixes** (the integrator's review of WS-Z3b, 2026-11-18 17:01, its
+dispositions 17:05; each of 1, 2, 3 and 5 with a test that failed on the code before it).
+
+1. *M, the tails' allowance and the forced collections' triggers*: 16 copy chunks a tenuring
+   collection made stage T's held heaps run full by a count of tenures. The allowance is now the
+   copy's worst case at the build's thread cap (`SharedHeap::copy_tails_at_cap`): the last chunk of
+   each thread that copies into the old zone, no more threads than `MAX_COPY_THREADS` and than the
+   objects copied (a header's words each), each the copy's chunk at that count
+   (`gc_par::lane_chunk_words`, which shrinks as the threads grow, so that the bound covers every
+   count below) — one serial chunk for a small tenure, what a copy at one thread leaves, and
+   4 096 chunks of 64 words (2 MiB) at most for a tenure of more than 8 192 words while the young
+   zone's live words stay under 8 MiB, a quarter of them above. `ZoneState::old_tails` sums it over
+   the copies into the old zone since the last full collection (that one's included, none after a
+   slide). `the_tail_allowance_forces_no_full_collection_by_a_count_of_tenures` (the review's
+   test: eight tenures of 6 words under `--heap-fixed`) forced full collections before. A full
+   collection a trigger forces now names it: `gc-log`'s
+   `forced_by=none|overflow|threshold|headroom|tags|unfit` and `ZoneStats::forced_by` (`ForcedBy`;
+   `ZoneState::full_due` says whether the old zone's threshold or a request left unfit made it due).
+2. *m, the held bound*: the tenured words were counted twice (`most` is part of the young zone's
+   live words). Under a ceiling or a fixed heap the old zone's words after the tenure and the young
+   words that stay — the open attempts', and in stage T at least N_Y (A.8: "the old zone's
+   threshold is SIZE less B_Y") — must lie within the bound.
+   `the_held_bound_counts_the_tenured_words_once` (the review's test: a young set of 0.6 SIZE at
+   its second survival) ran full before.
+3. *n, a collection the stop makes full*: the plan before the stop asks no hook, so a collection
+   the tag budget (or a late overflow) makes full in the stop woke too few copy threads. The leader
+   now wakes the remaining ones in the stop — the round ends and a larger one starts —, so it takes
+   a full collection's count
+   (`a_collection_the_tag_budget_makes_full_in_the_stop_takes_a_full_collections_threads`: 8
+   threads where it took 1).
+4. *n, the physical net*: near the reservation the physical test and the save's read tops, so their
+   decisions there may differ by thread count; it binds not only past the thread cap but wherever a
+   chunk an object did not fit left a tail (objects of 1 to 4 Ki words at 15 threads can pass the
+   allowance). Stated for WS-Z3r; no reading here showed it.
+5. *n, the cards' clearing*: a full collection after an interval with no overflow clears the cards
+   of the records it drops — every mark set has its record among them —, and scans the semispace
+   it leaves only after one that overflowed (`ZoneStats::card_scans`;
+   `a_full_collection_clears_the_cards_of_its_records_and_scans_only_after_an_overflow` counted a
+   scan at every full collection before). Rung 10's serial scan of about 2.25 M card bytes, some
+   1 ms of a full collection, is gone but after an overflow.
+6. *n, stage T's compacting full collection*: under `--gc-compact always` (or a compaction `auto`
+   chooses) a full collection of stage T tenures nothing (E.3: the old zone slides in place, the
+   young zone is copied within itself), so the next minor collection tenures the whole young set
+   that survived it. Stated for WS-Z3r's readings of stage T with compaction.
+
+*Their checks* (on 5a03ed57, between WS-P10.1's holds): the zones' 50 tests and the verifier
+features' 57 pass, each new test shown failing on the code before it; `scripts/check.sh` under the
+measuring lock passed (19:44:42), its zoned tail in both stages with no forced full collection;
+C.4's determinism in stage T over seeds 1..300 in its three forms passed (19:47:17). The stage
+gates wait for the integrator's word after WS-P10.1's holds.
+
+**What was built.**
+
+- *D115's cards* (B.4 as amended, with the integrator's ruling of two marks): `zones::Cards`, a
+  byte a card of 64 words over **both** of the old zone's semispaces (the first's cards, then the
+  second's), so that a card's number follows from an address alone — no load of the active index
+  at the site and no re-keying —, zeroed address space touched as cards are marked. The byte holds
+  the head mark (the large holder whose header lies in the card) and the body mark (the one that
+  covers it without starting in it). The out-of-line path, for a holder of more than 256 slots,
+  computes the slot's card, tests its holder's mark with a plain load, returns when it is set, and
+  otherwise stores it and appends the two-word record (the holder with its low bit set, the card);
+  the buffer, the filter, the hand-in, the pool and the overflow flag as before. A minor collection
+  traces a card record's slots clipped to the holder as a work item (writer 2 records the card
+  again where a slot still refers young); at the install the marks follow the records — the read
+  cards' marks cleaned, every card record of the new remembered set marked (writers 1 to 5 record
+  a large holder's card, and the install marks it) —; a full collection clears both marks of every
+  card of the semispace it leaves (or compacts); the slide maps a card record with its holder, to
+  one card or two. The per-slot record (`Record::slot`) is gone.
+- *Stage T* (A.4, A.8): `Plan::tenure` is a `zones::Tenure` — none, every survivor no open attempt
+  labels, or those below a word, the young from-space's last copy top (`ZoneState::young_top`):
+  stage T's minor collection tenures its second survivors, never a labelled one; a full collection
+  of stage T tenures every survivor no label holds where the old zone's reservation holds them
+  (exact counts, the save's physical test as a net), a compacting one none (E.3: the old zone
+  slides in place); stage T's first-survival row `T1` tenures at every minor collection. B_Y =
+  max(N_Y, U) replaces the young zone's rule (`Readings::young_budget`), U the labelled words the
+  copy placed (`Collected::chunks_labelled_words`, now in every build). The old zone's budget is
+  E's rule on its own readings (`Zones::old_rule`, at each full collection: L its live words, A the
+  words tenured since the last full one counted by the copy, P the pause, M summed over the
+  interval, `Placed::mutator`), at most the bound less the young zone's live words and B_Y — which
+  ends WS-Z3a's departure 3, in both stages. The headroom per tenure: stage T's tenurable words are
+  the young live words less the labelled words below the top, the candidate's and T1's every
+  survivor's. Both zones reserve as today's heap (WS-Z3a's departure 2). The copy counts the young
+  words it tenures (`Lane::tenured`).
+- *The stage, chosen at run time*: `HeapConfig::zone_stage` (`mt_heap::ZoneStage`: `I` by
+  default, `T`, `TFirst`) and `HeapConfig::young_words` (N_Y, 16 MiB by default), set by the zoned
+  build's session from the measuring option **`MANYTALK_ZONES_STAGE=I|T|T1`** and WS-Z1's nursery
+  knob `MANYTALK_GC_NURSERY` (the module `nursery` now compiles with `zones`; a heap of one zone in
+  a `gc-log` build keeps the knob's old meaning, a zoned stage I ignores it). One binary serves both
+  stages' readings; `MANYTALK_ZONES_REPORT` names the stage. Stage I is WS-Z3a's, with the cards.
+
+**The checks** (the release machine; no reading taken).
+
+- *The unit tests*: `mt-heap`'s 207 (the zones' 43: the fixes', the cards' — two holders sharing a
+  card each owning a mark, in both orders, a card cleaned once its slots hold immediates, a mark
+  set with no record a fault, a compaction moving a large holder's cards —, stage T's — the second
+  survival in I, T and T1, an open attempt's objects never tenured and tenured once committed, B_Y
+  from N_Y and from U, the old zone's threshold making the next collection full, keep-alike against
+  one zone at 1, 4, 8 and 15 threads in T and T1, C.4's determinism test in stage T at 1, 4, 8 and
+  15 threads with minor collections that tenured, a worker detached mid-interval in stage T), and
+  53 under `zones,barrier-verify,heap-verify`.
+- *Seeded defects*, each caught by its named verifier: in stage I as WS-Z3a's plus the deferred
+  ephemeron's and the strong weak object's records (remembered-set verifier), a card marked without
+  its record (remembered-set verifier), a card cleaned before its slots are read (the oracle), the
+  wrong mark on a shared card (remembered-set verifier), a mark with no record (remembered-set
+  verifier); in stage T all of them — writer 1 in both forms, 2, 3 in both, 4 in both, 5, the
+  mutator's, a record's root, a detach that loses its buffer, the three of the cards — in one test
+  (`every_seeded_defect_is_caught_in_stage_t`), and a second survivor not tenured (the oracle, which
+  now checks every kept young survivor's zone against A.4). *Tenured twice* is not seeded: an
+  object is copied by the one thread that wins its claim, so no second copy can exist, and no
+  verifier could tell one from floating garbage.
+- *The image suite zoned* (1 730 passed of 1 860, 130 skipped, every run): with both verifiers in
+  GC stress's minor form (10 000), the reference executor and 15 workers, and its full form under
+  `--gc-compact always`, in stage I and stage T; with no verifier (`target/zones-only`), both
+  executors in the minor form and stage T, and without GC stress in I, T and T1. Stage T's minor
+  form, the reference executor (`scripts/check.sh`'s run): 1 023 minor and 132 full collections,
+  none forced, 10 985 records traced (stage I's run: 34 940), 1 080 764 words tenured, 68 630 old
+  slots into the young zone verified, 387 354 young objects of the oracle's trace kept. Without GC
+  stress at 15 workers stage T ran 40 minor collections and tenured 396 578 words, T1 538 760,
+  stage I 54 minor collections.
+- *`scripts/check.sh`* under the measuring lock, on 367fa187: all gates passed (13:59:22), its zoned
+  tail as above; the clippy matrix (macOS and both Windows targets, zoning on and off, with the
+  test features) clean; `tools/docs_check.py` and the tool tests (530) pass. The first two runs
+  stopped on `cargo fmt --check` and on rustdoc's private links, fixed.
+- *C.4's determinism* (`tools/gc_checks.py determinism`, a `zones,gc-log` build, seeds 1..300
+  under the filters of WS-Z3a's runs, each seed at one copy thread twice, at 15 and under the
+  count-up, the kind of every collection, its records traced and left and the words it tenured
+  compared): in stage T and in stage I, each under GC stress's minor form (1 000; 13 924
+  collections), `--heap-fixed 16M` (600) and the full form (1 000; 13 972), all six passed. Stage
+  T's logs show minor collections tenuring (seed 77: 27 of its 47 minor collections tenured).
+- *The stage gates at 300 seeds* (`scripts/stage8-gate.sh --seeds 300 --no-build` over the zoned
+  binaries — `target/release`, `target/fi`, `target/l0t` built with `zones` —, each under the
+  measuring lock, on 367fa187): stage T (`MANYTALK_ZONES_STAGE=T`) 14:04:29 to 15:13:58, then stage
+  I with the cards 15:13:58 to 16:23:44, both passed — stage gates 6 (290 rows), 7 (292) and 8
+  (300), the soaks of 300 seeds (stage 7's: 1 033 tests, 951 passed, 82 skipped), the GC stress,
+  workload, trace and exit rows.
+
+**Departures.**
+
+1. *The card table covers both old semispaces*, not one re-keyed at each full collection (the
+   brief's choice): an address names its card with no load, and a full collection clears the cards
+   of the semispace it leaves.
+2. *The collector's writers mark at the install*: they record a large holder's card as the site
+   does, and the install marks every card record of the new remembered set and cleans the read
+   ones first — the same marks as B.4's "mark and record", set in the stop after the copy rather
+   than inside it.
+3. *The headroom's allowance* (fix 4, as the second review's fixes made it): the tails each copy
+   into the old zone since the last full one may leave at the build's thread cap, by its words,
+   and this one's — counts, so the test is the same at any thread count —, with the old zone's top
+   as a safety net (A.8 names a tail chunk a copying thread). The net is not only for counts past
+   the cap: a chunk that an object did not fit leaves its tail too, which no count bounds (the
+   second review's finding 4).
+4. *A full collection of stage T tenures where it fits*: where the old zone's reservation could not
+   hold the young survivors, it copies each zone within itself (A.4 names every survivor); a
+   compacting one never tenures (E.3).
+5. *The old zone's rule runs in stage I too*: with nothing tenured it reads no rate and keeps E.2's
+   floor, as WS-Z3a did.
+6. *A plain run of the barrier-verify build fails by design*: its log of 1 Mi records overflows over
+   an interval of the default spacing and the interval fails; the verified runs are GC stress's,
+   the plain ones the build with no verifier's.
+7. *WS-Z3a's departures*: 1, 2, 6, 8 and 9 stand; 3 is ended (the old zone's rule) and 5 by fix 3;
+   4 stands (n7 above); 7's encoding is now the card's (the holder with its low bit set, the card).
+
+**Findings.**
+
+- *The cards ended the pool's overflow in the minor form*: WS-Z3a's runs forced two full
+  collections each by an overflow; with the cards none in either stage.
+- *Stage T's records are a third of stage I's* in the minor form (10 985 against 34 940 traced): the
+  survivors tenure, the old→young stores that remain are the newest objects'.
+- *A tenuring minor collection may leave a partial copy chunk a thread above the old zone's live
+  words* (512 KiB at the default bound): the headroom's allowance counts it, and WS-Z3r may read
+  the old zone's top against its live words in stage T; a smaller tenure chunk is an option.
+- *The design held*: A.4, A.8, B.4 as amended (with the ruling) and C were built as written but for
+  the departures above; the one question (two large holders sharing a card) went to the integrator
+  and was ruled within D115.
+
+## Implementation notes of slice WS-Z3r (ADR-033 D.4, D.5; 2026-11-19 to 2026-11-21)
+
+On branch `ws-z3r` from `ws-z3a` at fed9bc61 (never merges, never pushed), on the release machine:
+zoning's readings, stage I and stage T, each against the base in the same rounds (D114, D115), for
+D.5's statements and the integrator's recommendation. Every number is in `RESULTS.md`, "Zoning: the
+release machine's readings (WS-Z3r)", with the holds, the commands and the binaries' hashes. The
+code read is **f1e562d1**: fed9bc61, the slice's measuring code (features of their own, none in the
+shipped zoned build) and one prototype fix, of the young zone's rule (below), made at the
+integrator's word of 2026-11-19 after this slice found the defect before its first hold.
+
+**What was added.** *Measuring code, never shipped*: `gc_costs` takes main's bench (WS-P10.1's
+options, byte for byte) and adds the zoned build's conditions (`:I`, `:T.16`, `:T1.16`; `.np`
+without the old zone's pre-touch), G10's request after the loop read from the timed binary
+(`req_pause_us`) and G11's `--request-after on`; the measuring build `gc-log` gains each semispace's
+touched words on a zoned record and, under `MANYTALK_GC_REQUEST_AFTER`, one full collection
+requested after `test`'s and `verify --fixpoint`'s work (`cause=after`); the measuring build
+`zones-knobs` (`MANYTALK_ZONES_PRETOUCH=0`) leaves the old zone's idle semispace untouched between
+rounds; `tools/platform_study.py` gains the set `lever-zones` (G.3's guard rows over the base and
+the zoned pair in both stages, six configurations), with its test. *One prototype fix* (f1e562d1):
+the rule's readings gain the words a pause copied, so that a zoned collection's ĉ is its pause over
+both zones' words (the finding below).
+
+**The binaries** (each from a `git archive` in a tree of its own; L1 with `-C metadata=placement-1`,
+which moves `step::<Plain>` in both): the zoned build f1e562d1 with `--features zones` alone, L0
+`2b946608…` (`step::<Plain>` at page offset 1 380) and L1 `963b29c9…` (13 776), its image
+`8a118652…` (the corpus is fed9bc61's); the base, main 5369a32e, the main the prototype branched
+from (the integrator's reading of D.4's "main at 0.4.0"), L0 `e1d76dcc…` (15 716) and L1 `abbb0018…`
+(15 656), its image `fb05205f…` — byte for byte WS-P10.1's builds of 0591a8e1 —; the measuring
+builds of f1e562d1 (`zones,gc-log` `75175122…`, `zones,zones-knobs`, `zones,zones-knobs,gc-log`,
+`zones,gc-census`) and the base's `gc-log` and `gc-census`. The stage gates' binaries
+(`target/release`, `target/fi`, `target/l0t`, each with `zones`, built in a second archive of
+f1e562d1) are the readings' byte for byte (`2b946608…`, fault injection `d1a538e3…`). fed9bc61's
+builds (L0 `fa9adc18…`, L1 `4f02e3f9…`) served 2026-11-19's morning gates, counts and lookups, kept
+below beside the re-runs. v0.4.0's ratified §34.4 numbers are read from `RESULTS.md` (the
+integrator's word), not measured again.
+
+**A finding against WS-Z3a's and WS-Z3b's rule: the young zone's ĉ read a full collection's pause
+over the young zone's words alone** (found from the stage gates' memory column; fixed at the
+integrator's word in f1e562d1, a prototype commit of its own on this branch, never merged).
+
+- *What was seen*: stage I's gate soaks peaked at 11.5 to 11.9 GB resident (stage 7's restricted
+  soak 11 470 MB, the broad soak 11 856 MB; WS-Z3a's and WS-Z3b's stage I gates the same, 11 455 to
+  11 849 MB), stage T's at 0.25 to 0.28 GB, with the same run times (959 s and 960 s for the broad
+  soak). The broad soak's command over seeds 1..40 in `zones,gc-log` at 15 workers: stage I made
+  2 605 collections, 2 604 of them full (2 360 requested by the tests, 244 by the runner between
+  tests) and **one** by allocation, after which the young zone's threshold stood at 15 417 MiB — the
+  bound: half the default ceiling of 32 GiB on a machine of 128 GiB, less the old zone's words and
+  the copy's tails —; the process's peak 1.22 GB. Stage T: 183 minor collections at B_Y = 16 MiB,
+  165 MB. The base (5369a32e's `gc-log`, its own image): 212 collections by allocation, its
+  threshold 26 to 50 MiB, 190 MB.
+- *The mechanism*: `collect_zoned` handed E's rule (`SharedHeap::rule_after`) the young zone's live
+  words as L at every collection, a full one too, and the rule reads ĉ = P ÷ L (ADR-032 E.2). A full
+  collection's one pause copies the old zone too (A.3). Stage I's requested collections leave a few
+  words young (3 words in the soak), so ĉ read the copy of the image's 1.63 M words over 3 words:
+  3.1 to 3.4 × 10⁻⁴ s a word, some 5 × 10⁵ times the copy's cost per word (6 × 10⁻¹⁰ s). The next
+  collection by allocation (L = 13 654 words) took the median of the last three, B\* = r̂ × ĉ × L ×
+  39 = r̂ × 165 s, past the bound at any rate above 12 M words a second (the soak averaged 8.5 M,
+  more in bursts). From then on the young zone collected only when a test or the runner requested
+  it, and E.3 never shrank the budget (no interval by allocation read quiet), so the pages touched
+  between two requests were never given back. So the young zone did collect whole at every request,
+  to a few words, and did not grow to its reservation: its budget sat at the ceiling's bound, within
+  E.8's cap, but not E's rule as A.8 intends ("on its own readings"), and against `rule.rs`'s own
+  definition of L, "the live words the copy copied".
+- *Where it acted*: stage I at the parallel executor (the wall clock), wherever a full collection
+  that leaves few young words precedes one by allocation — the soaks; rung 11's S at 15 workers this
+  morning read a threshold of up to 145 to 149 MiB and a young touched peak of 23.7 MiB. Under
+  counts (the reference executor) ĉ is κ and B\* never read the pause; stage T's young budget is B_Y
+  and replaces the rule's; the base has one zone. No hold's reading was taken on fed9bc61's
+  binaries.
+- *The fix* (f1e562d1): `rule::Reading` and `gc::Readings` gain `copied`, the words the pause copied
+  — L with one zone, both zones' words in a zoned collection, an old zone it compacts counted by its
+  marked words (`Collected::live_words`) —, for both zones' rules. It feeds ĉ = P ÷ copied under the
+  wall clock and the pause κ × copied under counts (E.7); L stays the zone's own for the floor, B\*
+  and the bound (A.8). A heap of one zone is unchanged (copied = L).
+- *The test*: `zone_tests::stage_i_young_budget_reads_a_full_pause_over_both_zones_copied_words` — a
+  stage I heap under the wall clock, an old zone of 512 Ki words tenured by C.3's candidate, three
+  requested full collections that leave one object of 3 words young, then a young set of 16 Ki words
+  and a collection by allocation — failed on fed9bc61 in three runs of three (the young threshold
+  67 108 864 words of 67 108 864: the bound) and passes with the fix.
+- *A zoned collection's ĉ now, per zone and stage* (P the collection's one pause): a **full**
+  collection reads P ÷ (both zones' words it copied) in both zones' rules. In stage I that is the
+  old zone's words (the image's) and the young survivors, copied each within its zone; the young
+  rule's B\* multiplies it by the young zone's live words, and the old zone's rule reads no rate
+  (nothing tenures but the save and C.3's candidate) and keeps E.2's floor (WS-Z3b's departure 5).
+  In stage T a full collection tenures every survivor no label holds, so it is the old zone's words
+  and the labelled young words copied young; the old zone's rule read P over the old zone's words
+  alone before, so its ĉ falls by the labelled words' share (none where no attempt is open); the
+  young rule's ĉ is read and unused (B_Y replaces its budget). A **minor** collection reads P ÷ (the
+  young survivors and the words it tenured), in the young zone's rule alone, as before but for the
+  words tenured (stage T; stage I tenures only at C.3's candidate's request). Under counts every
+  pause is κ × those words.
+- *After the fix* (the same 40-seed soak in f1e562d1's `zones,gc-log`, the Mac busy with other work,
+  untimed): stage I made 371 collections by allocation, each minor, its young threshold after them
+  8.0 MiB at the median and 44.9 MiB at most — the base's threshold, which holds the image's
+  12.5 MiB too, 26.4 and 50.3 MiB —, and the process's peak was 225 MB (the base's 190 MB, stage T's
+  165 MB, 207 minor collections at 16 MiB). C.4's determinism and both stages' gates passed on
+  f1e562d1 (D.5 (iv) below), the gates' soaks peaking at 509 and 555 MB in stage I, 242 and 266 MB
+  in stage T. **D.5 (v)'s input for stage I**: the 11.5 to 11.9 GB were the defect, and they are
+  gone.
+
+**D.5 (iv) on the code read.** Both checks of this slice ran twice: on fed9bc61 on the morning of
+2026-11-19 and, after the fix, on f1e562d1, whose binaries the readings use (each in a `git archive`
+of its commit, byte for byte the readings' builds).
+
+- *C.4's determinism* (`tools/gc_checks.py determinism`, the commit's `zones,gc-log` build, seeds
+  1..300 at one copy thread twice, at 15 and under the count-up, over the stage gates' interleaving
+  rows), stage T and stage I, each under GC stress's minor form (1 000), `--heap-fixed 16M` and the
+  full form (1 000): all six passed on fed9bc61 (2026-11-19 04:45 to 04:49) and on f1e562d1 (09:51
+  to 09:58).
+- *The stage gates at 300 seeds* (`scripts/stage8-gate.sh --seeds 300 --no-build`, each stage under
+  the measuring lock): **on f1e562d1 both passed, every step** — stage I 10:05:25 to 11:20:15, stage
+  T 11:31:52 to 12:43:04 (stage 7's restricted soak 1 033 tests, 951 passed, 0 failed, 82 skipped;
+  its differential check passed: 3 488 outcomes, 65 traces) —, the soaks' peak resident size 509 MB
+  (restricted) and 555 MB (broad) in stage I, 242 and 266 MB in stage T. On fed9bc61: stage I passed
+  (06:14:12 to 07:23:36, every step); stage T failed one step (04:51:25 to 06:02:35): stage 7's
+  restricted Level 0 soak (`--parallel --level0`, 15 workers; 1 033 tests, 950 passed, 1 failed, 82
+  skipped) failed `TransactionLocalGrantTest>>testASequentialLendingInsideATransaction` at seed 2
+  ("Expected 4 but was 5"), and stage 7's differential check on the same test (the oracle passed
+  it); every other step passed. **That failure is main's, not zoning's**: the test alone under the
+  same flags, in chunks of 20 000 seeds, failed in every chunk in all four binaries — stage T (its
+  first failing seed 2 457 to 18 704 into a chunk), stage I (2 503 to 14 155), the base 5369a32e
+  (1 272 to 22 519) and v0.4.0 (2 795 to 16 205) —, about one seed in 5 000 to 10 000, restricted
+  Level 0 at 15 workers; the integrator opened a slice for it in main. At the integrator's word the
+  two steps ran again under the lock (07:34:44 to 07:49:22, stage T): the soak passed (1 033 tests,
+  951 passed, 0 failed, 82 skipped) and the differential check passed (3 488 outcomes, 65 traces).
+- *The release gate's checks* (D39's, which bind): the stage gates are its zoning-relevant steps;
+  the rest of D.4's checks are WS-Z3a's and WS-Z3b's (their notes above) on fed9bc61, whose code
+  f1e562d1 changes only in the rule's readings (the fix and its test).
+
+**The counted samples' counts at the reference executor** (D.4's first item, untimed: one `gc-log`
+run a cell, exact under counts but for the records and the touched marks, below; f1e562d1's
+`zones,gc-log` and the base's `gc-log`; MiB copied over the run, rung 10's over its loop and the
+request after it; the base / stage I / T at 4, 16 and 64 MiB / T1 at 16 MiB; "–" no collection):
+
+- *Rung 11*: S 2 284 / 1 720 / 1 717 / 1 722 / 1 719 / 1 721 (its 136 requested collections stay
+  full, C.3: 1 705 to 1 718 MiB of each zoned figure); T1 199 / 0.3 / 0.5 / 0.1 / 0.0 / 0.1; T2 140
+  / 17.2 / 17.9 / 14.8 / 12.9 / 14.0 (its one request 12.5 MiB); T3 87.5 / 0.4 / 1.0 / 0.0 / 0.0 /
+  0.1; T4 37.5 / 0.4 / 0.2 / 0.1 / – / 0.1; T5 24.9 / 0.0 / 0.1 / 0.0 / – / 0.0; F 1 826 / 766 / 308
+  / 379 / 95 / 549; F1 12.8 / 0.3 / 0.7 / 0.1 / – / 0.1. **Every zoned setting copies less than the
+  base on every program of rung 11**: a minor collection leaves the image's 12.5 MiB where it is,
+  and T1 to T5 and F1 make no full collection at all.
+- *Rung 10*: 128 MiB 591 / 554 / 843 / 836 / 808 / 568; 512 MiB 1 106 / 1 094 / 1 102 / 1 099 /
+  1 089 / 827; 1 GiB 1 094 / 2 175 / 1 643 / 1 640 / 1 630 / 1 368. Stage T copies the churned
+  `Array`s twice — at their first survival and when they tenure (275 MiB tenured, about 540 MiB of
+  minor copies over the loop) —, so at 128 MiB and at 1 GiB it copies more than the base, whose rule
+  left three and no collections in the loop; T1 copies them once. Stage I's one minor collection at
+  1 GiB copies the young retained heap whole (1 081 MiB) beside the request's 1 094 MiB: the
+  retained heap never tenures there (D.6).
+- *Forced full collections*: `forced_by=headroom` in no cell. F's remembered set overflowed (11 at
+  T.16, 22 at T1.16, 1 at T.64) and its old zone passed its threshold (1 to 5 at T); rung 10 at
+  128 MiB passed the old zone's threshold once in each stage T setting; stage I forced none.
+- *Tenured and recorded*: stage T tenured 52 to 90 MiB on F, 2.2 to 5.0 MiB on S and 275 MiB on rung
+  10; the minor collections traced up to 163 162 records (F at T.4), 2 941 on S in stage I against
+  339 at T.16.
+- *Memory* (the integrator's word on question 5: each zone's touched peak, which misses the image's
+  load pages and shows the old zone's touch ahead, and the process's peak footprint, `/usr/bin/time
+  -l`, as the total): rung 10's footprint at 128 MiB, 512 MiB and 1 GiB 714, 1 772 and 2 857 MiB at
+  T.16 against the base's 2 226, 3 406 and 4 648 and stage I's 2 116, 3 415 and 4 576; rung 11's 66
+  to 261 MiB against the base's 82 to 159 (T.64's young zone touches 129 MiB on S and T1, its
+  footprint up to 232 MiB there).
+- *Against 2026-11-19's morning counts on fed9bc61* (`zones,gc-log` of e346067b, the same collector
+  before the fix), and a second run of that build read beside to tell a run's own variation: the
+  collections' kinds and numbers, the forced ones and the MiB copied (to 0.05 MiB) and tenured are
+  equal in 51 of the 55 cells. T2's minor collections vary from run to run with either build (31 or
+  32 at T.4, 7 or 8 at T1.16: `ToolSessionTest`'s sessions), and S at T.4 made 167 against 166,
+  within that variation (S runs T2's tests). Stage I's minor collections, as many as before, copied
+  15.15 MiB against 14.86 on S and 4.72 against 4.54 on T2: the fix's pause κ × copied under counts
+  reads stage I's full collections as less quiet (E.3), so its young budget shrinks later. The
+  records a cell traces vary by up to 1 % between two runs of one build (rung 10 at 128 MiB and T.4:
+  66 958 and 66 271), and the touched peaks by up to 14 MiB (the touch ahead runs between rounds on
+  its own time): neither is compared.
+- *At 15 workers* (three `gc-log` runs a cell, after the holds; `RESULTS.md` has the tables):
+  **`forced_by=headroom` in no cell** — the headroom's allowance, about four times what 15 threads
+  leave (the second review's n1), forces no full collection —; the forced full collections are the
+  old zone's threshold alone (F 3 to 15 a run in stage T and T1, rung 10 at 128 MiB 3 in every stage
+  T setting), no remembered set overflowing. Every zoned setting copies less than the base on every
+  program of rung 11 (S 2 273 → 1 667 to 1 695 MiB, F 1 127 to 1 199 → 79 to 317, T1 to T5 and F1
+  under 18 MiB); on rung 10 stage T copies 808 to 1 643 MiB against the base's 1 477 to 2 212, stage
+  I 1 636, 2 175 to 2 716 and 3 256 at 128 MiB, 512 MiB and 1 GiB (the young retained heap copied
+  whole, D.6).
+
+**The method cache's lookups** (D.4's fifth item: the census's `lookups`, every fill of the
+interpreter's method cache after a miss, over the run's collections; the `gc-census` builds of
+f1e562d1 and the base at the reference executor; base / stage I / stage T at 16 MiB, thousands of
+lookups and per collection): S 3 761 (20 892) / 3 065 (14 191) / 2 964 (17 033); T1 1 672 (104 505)
+/ 1 236 (49 435) / 1 236 (102 989); T2 338 (30 728) / 924 (57 752) / 385 (48 130); T3 192 (27 457) /
+485 (37 301) / 485 (80 819); T4 287 (95 744) / 304 (60 757) / 304 (151 894); T5 150 (74 786) / 142
+(35 420) / 142 (70 840); F 12 705 (103 293) / 12 888 (46 695) / 11 754 (101 325); F1 61 (61 027) /
+81 (40 395) / 81 (80 790). A minor collection empties the cache of its young entries alone (A.6), so
+stage I, which collects more often, refills less per collection than the base on every program but
+T2 and T3. Over the run the zoned stages fill as often as the base within 8 % on F, T4 and T5, less
+often on S (18 to 21 %) and T1 (26 %), and more often on T2, T3 and F1, whose young selectors the
+direct-mapped index, read by address (C.5), places anew at each collection. S and T2 vary from run
+to run: stage T's S read 3 203 thousand on 2026-11-19's morning (fed9bc61's census build, the same
+174 collections) and T2 295; stage I's S 2 472 and T2 316, its collections moved by the fix as well.
+
+**Rung 3 at the reference executor** (beside, blocking nothing: D.1, question 4; the sliding window
+of 1 024-byte objects over 1, 8 and 32 MiB, f1e562d1's `zones,gc-log` and the base's; collections
+over the loop, MiB copied by minor and full collections; base / stage I / T at 4, 16 and 64 MiB / T1
+at 16 MiB): 1 MiB 201 / 189 / 508 / 136 / 44 / 236; 8 MiB 197 / 190 / 4 061 / 1 004 / 260 / 1 130;
+32 MiB 217 / 214 / 4 131 / 3 944 / 1 005 / 2 140. Stage T at 4 and 16 MiB and T1 copy 5 to 21 times
+the base's MiB in the 8 and 32 MiB windows (T.64 1.3 and 4.6 times), as D.6 expects of objects that
+outlive two minor intervals: tenured, then dead old, the old zone's threshold forcing 5 to 10 full
+collections at T.4 and T1 in both windows and 6 at T.16 in the 32 MiB one. Stage I, whose budget
+follows E's rule, copies the window as the base does. Every count equals 2026-11-19's morning ones
+on fed9bc61. At 15 workers (after the holds), where the base's own rule collects three to four times
+as often (54, 42 and 22 full collections against 15, 10 and 6), stage T at 4 and 16 MiB and T1 copy
+1.2 to 5.4 times the base's MiB in the 8 and 32 MiB windows, the threshold forcing 25 to 46 full
+collections (T.16 none at 8 MiB), their pauses' sum 72 to 331 ms against 46 and 39; T.64 0.3 and 1.1
+times, stage I 0.65 and 1.37; in the 1 MiB window every zoned setting copies less; the longest pause
+1.1 to 4.0 ms in every setting (the base's 1.4 to 4.1).
+
+**The `serve` soak at 15 workers** (beside, blocking nothing; ten minutes, four sessions, a
+throw-away server on `--port 0` stopped by its exact pid; after the holds): every zoned setting
+collects in the young zone alone — no full collection against the base's 373 —, copying 1.8 to
+33.2 MiB against 4 662, its pauses summing to 5 to 83 ms against 391, the longest 0.11 to 1.52 ms
+against 2.28 (stage I 542 minor collections, 33.2 MiB, 48.8 ms; stage T at 16 MiB 270, 5.4 MiB,
+23.2 ms).
+
+**The holds** (2026-11-19 22:44 to 2026-11-20 08:00 and 2026-11-21 01:55 to 08:20; `RESULTS.md`
+gives each): twenty holds under the measuring lock, the quiet-window protocol and WS-P10.1's
+driver, none spanning a sleep. The first evening ran the core (Z10, rung 10 in every setting and
+the pre-touch rows; Z11r-a, Z11rF-a and Z11p-a, rung 11; G1 to G3, ADR-032 G.3's guard rows) and
+§34.4's C1, C6 and C5 but its last command, floors 1.77 to 2.38 %, none voided; its first start
+waited 97 minutes for 60 s of quiet, the others 1 to 11. The second evening ran the remainder —
+the integrator's re-read of rung 10 at 512 MiB (Z10r), §34.4's C2 to C4 in six holds (C2a to C4b,
+C4b with the soak's stage I row and the base's L0 beside it), rung 11's other N_Y (Z11rN), E.1's
+`--gc-threads 1` (Z1) and G.2's `shapes` (D1) —, floors 1.86 to 3.38 %, starts after 1 to 13
+minutes, nothing dropped; two holds voided once by the machine's own services (C2a at its floor,
+C3a after two settle guards in a row) and restarted at once, both restarts passing.
+
+**Evidence for ADR-025 D.4's question 2** (whether a run read above the hold's idle floor repeats;
+the rule is unchanged, the integrator's ruling of 2026-11-20). The driver reads the machine before
+each command (a settle guard, up to 60 s for a reading below 5 %) and once after it. Over the first
+evening every reading before a command was quiet (93 tries, at most 4.99 %), and the reading after
+it read 5 % or more after 83 of the 93 tries, at 5.0 to 25.6 % — after 76 of the 79 tries of C1, C6
+and C5 —, the next command's settle-guard reading quiet again; over the second evening after 63 of
+its 107 tries (60 of the 100 in C2a to C4b), at 5.0 to 25.0 %, while two readings before a command
+read 5 % or more (one settle guard, quiet on its next reading, and the voided C3a's); WS-P10.1's
+holds of 2026-11-18 read the same, 18 of 19 tries at 5 % or more after the command and none before.
+The reading after a command is `top`'s second sample over the two seconds after the command's
+process exits, so on this machine it measures, by this inference (not a trace), the command's own
+exit — its heap given back — rather than a disturbance. Under D.4's repeat-once rule each such
+command was run twice and kept marked when both tries read so, which doubled the C holds'
+commands (1.3 to 1.6 times their estimates in run time), stopped the first evening's chain at C5's
+bound, and was planned for in the second (1.75 times); the benches that bracket their own rounds
+(G10, G11, `shapes` and the guard sets) the driver runs once, their own marks counted in
+`RESULTS.md`. A reading after a command that excludes the command's own exit — taken after the
+settle guard's quiet reading of the next command, or a floor-relative test as question 2's (b) —
+would tell a disturbance from the exit; that choice is the administrator's (D.4, question 2).
+
+**The counted samples, timed: D.5's statement per sample** (the base → stage I / stage T at 16 MiB;
+the reference executor first, 15 workers after the semicolon; MiB copied over the run under the
+reference executor from the untimed exact counts above, at 15 workers over the loop from the holds'
+`gc-log` runs; the share's spread the larger of the two settings' run-to-run ranges; the other N_Y
+and T1 in `RESULTS.md`; "one thread": E.1's `--gc-threads 1`, hold Z1, `gc-log` runs alone):
+
+- *S*: MiB 2 284 → 1 720 / 1 722; 2 273 → 1 695 / 1 670. Pause number 3.61 → 12.26 / 13.20; 3.29
+  → 13.45 / 14.40 ms: in both stages its one compacting full collection of the run (12.6 MiB, the
+  base's 1.9 to 3.6 ms) — **WS-Z3a's departure 6, the old zone's serial slide**, here the sample's
+  pause number; the rest of its full collections, requested and full in both stages (C.3), take a
+  median 0.85 to 1.01 ms as the base's. Share 0.62 → 0.51 / 0.50; 0.67 → 0.58 / 0.55 % (spread 0.02
+  and 0.03). Footprint 122 → 115 / 139; 127 → 120 / 147 MiB. At the other N_Y (Z11rN, its own base
+  3.39 ms and 0.62 %): 11.45, 14.34 and 12.39 ms at T.4, T.64 and T1, share 0.50 to 0.52 %,
+  footprint 115, 236 and 132 MiB. One thread: 5.78 → 12.32 / 12.40; 6.12 → 13.07 / 13.06 ms.
+- *T1*: MiB 199 → 0.3 / 0.1; pause number 1.42 → 0.05 / 0.04; 1.34 → 0.07 / 0.06 ms; share 0.16 →
+  0.01 / 0.00 and 0.01 %; footprint 83 → 75 / 91; 85 → 79 / 95. One thread: 4.31 → 0.05 / 0.04;
+  4.46 → 0.05 / 0.05 ms.
+- *T2*: MiB 140 → 17.2 / 14.8; pause number 1.27 → 1.23 / 1.43; 2.00 → 1.34 / 2.10 ms (its one
+  requested collection, 12.5 MiB, full in both stages); share 0.25 → 0.07 / 0.05; 0.22 → 0.10 /
+  0.07 %; footprint 85 → 86 / 101; 87 → 88 / 104. One thread: 4.43 → 4.17 / 4.96; 4.44 → 4.84 /
+  4.76 ms.
+- *T3*: MiB 87.5 → 0.4 / 0.0; pause number 1.33 → 0.27 / 0.03; 1.66 → 0.55 / 0.07 ms; share 0.43 →
+  0.03 / 0.01; 0.58 → 0.07 / 0.02 %; footprint 89 → 77 / 91; 87 → 102 / 99. One thread: 4.25 →
+  0.26 / 0.04; 4.51 → 0.59 / 0.06 ms.
+- *T4*: MiB 37.5 → 0.4 / 0.1; pause number 10.09 → 0.08 / 0.08; 2.00 → 0.35 / 0.12 ms; share 0.18
+  → 0.02 / 0.01; 0.27 → 0.04 / 0.02 %; footprint 83 → 75 / 90; 84 → 81 / 97. One thread: 4.35 →
+  0.08 / 0.08; 4.61 → 0.16 / 0.11 ms.
+- *T5*: MiB 24.9 → 0.0 / 0.0; pause number 1.20 → 0.03 / 0.04; 1.54 → 0.06 / 0.05 ms; share 0.18 →
+  0.01 / 0.01; 0.19 → 0.01 / 0.01 %; footprint 82 → 75 / 90; 83 → 77 / 93. One thread: 4.31 →
+  0.03 / 0.04; 4.53 → 0.06 / 0.05 ms.
+- *F*: MiB 1 826 → 766 / 379 (T.4 308, T.64 95, T1 549); 1 161 → 214 / 170. Pause number 2.64 →
+  10.04 (a minor collection) / 3.13 (T1 2.99); 4.98 → 4.60 / 5.15 ms. Share 0.24 → 0.23 / 0.12;
+  0.71 → 0.53 / 0.65 %. Footprint 161 → 143 / 180; 258 → 246 / 245. At the other N_Y (Z11rN, its
+  own base 2.76 ms and 0.24 %): 2.54 and 3.05 ms at T.4 and T.64, share 0.24 and 0.04 %, footprint
+  203 and 266 MiB. One thread: 10.88 → 5.88 / 12.53; 13.50 → 10.75 / 15.62 ms.
+- *F1*: MiB 12.8 → 0.3 / 0.1; pause number 1.39 → 0.16 / 0.07; 1.63 → 0.29 / 0.21 ms; share 0.22 →
+  0.04 / 0.01; 0.37 → 0.12 / 0.05 %; footprint 127 → 129 / 129; 129 → 130 / 134. One thread: 4.68 →
+  0.17 / 0.07; 5.30 → 0.32 / 0.20 ms.
+- *Rung 10 at 128 MiB*: MiB 591 → 554 / 836 (T.4 843, T.64 808, T1 568); over the loop 1 403 → 1 150
+  / 687. Pause number 13.32 → 17.52 (the request after the loop) / 8.52; 9.22 → 10.75 / 9.67 ms
+  (T1 26.57); the loop's longest 13.32 → 12.01 / 8.49; 9.22 → 8.05 / 8.43. Share 0.98 → 0.96 / 3.24
+  (spread 2.5); 2.53 → 2.49 / 2.92 %. Footprint 2 228 → 2 116 / 722; 1 021 → 910 / 722. One thread:
+  93.65 → 78.85 / 58.03; 108.31 → 111.03 / 63.68 ms, every setting past 50 ms.
+- *Rung 10 at 512 MiB*: MiB 1 106 → 1 094 / 1 099 (T1 827); over the loop 1 659 → 1 892 / 545.
+  Pause number 35.66 → **58.68** / 31.43; 30.55 → 31.61 / 31.86 ms — stage I's under the reference
+  executor one timed run of five (unmarked, the bench's round 4) at its request after the loop, the
+  other four 31.4 to 33.4 ms, their median 32.5, the hold's `gc-log` runs 31.4. **The re-read**
+  (hold Z10r, the next evening, the integrator's word: the same cell, stage I against the base, five
+  timed runs each in one round, none marked): stage I 30.89 to 31.19 ms (pause number 31.19),
+  the base 33.41 to 33.67 (33.67); the high run did not recur. The loop's longest 30.29 → 31.45 /
+  0.91; 30.55 → 26.55 / 0.95. Share 0.95 → 0.97 / 3.11; 2.78 → 2.45 / 2.74 % (the re-read 0.88 →
+  0.96). Footprint 3 407 → 3 415 / 1 772; 2 505 → 2 336 / 1 787. One thread: 252.64 → 230.85 /
+  219.70; 257.74 → 254.55 / 226.70 ms.
+- *Rung 10 at 1 GiB*: MiB 1 094 → 2 175 / 1 640 (T1 1 368); over the loop 1 094 → 2 162 / 545. Pause
+  number 66.49 → 58.30 / 58.83; 58.96 → 55.04 / 65.01 ms: every setting fails 50 ms, the base too.
+  The loop's longest – (none) → 52.28 / 1.06; 57.84 → 50.24 / 0.94: stage I's one or two minor
+  collections copy the young retained heap whole (D.6), stage T's loop pauses stay under 2 ms and
+  its number is the request after the loop. Share 0.00 → 1.63 / 3.17; 1.82 → 3.05 / 2.73 %.
+  Footprint 4 648 → 4 578 / 2 857; 4 500 → 4 408 / 2 858. One thread: 469.20 → 419.62 / 427.25;
+  456.51 → 471.89 / 454.22 ms.
+
+**The rest of D.4's list, timed.**
+
+- *E.2's serial steps* (`ParLog`): on rung 10 the records' phase (`records_ns`, which includes the
+  copy the records start: **WS-Z3b's departure, the records on a phase of their own**) is 0.14 to
+  1.48 ms of stage T's median minor pause of 0.15 to 1.59 ms, the roots 1 to 8 %; on rung 11 the
+  roots are 35 to 83 % of a median minor pause of 0.02 to 0.26 ms on T1, T3 and T5 in both stages,
+  on S at 15 workers and in stage T, on T4 at 15 workers and on F1 in stage I: there E.2 would fire.
+- *The minor collection at one thread* (E.1's `--gc-threads 1`, hold Z1): stage T's loop
+  collections on rung 10 take at most 1.52 to 2.12 ms (140 and 141 a run); stage I's minor
+  collections of the retained heap 78.9 to 471.9 ms; on rung 11 every zoned minor collection stays
+  under 11 ms (F in stage I 5.88 and 10.75 ms its longest).
+- *The old zone's pre-touch* (rung 10 at 1 GiB, stage T at 16 MiB, `zones-knobs`): the request after
+  the loop reads 58.13 ms with and 58.67 without under the reference executor, 59.41 and 59.47 at
+  15 workers (medians of five); the pre-touch adds 249 to 296 MiB of footprint. **D.6's expectation
+  is not borne out on this build**: the request is not the whole copy's 38.4 ms with the pre-touch
+  and not a first-touch reading above it without; both read as the base's own request at 15
+  workers, 56.7 ms (59.0 at its most).
+- *ADR-032 G.3's guard rows* (ADR-026 A.1's ρ and σ, two layouts): above 1 + σ 14 of 39 rows in
+  stage I, 12 of 41 in stage T — the interpreter's `SmallInteger` and `loop` rows under both
+  executors (ρ 1.007 to 1.042), `Float` in stage T, `family_costs --only scaling` at one worker (up
+  to 1.054) —; the `garbage` row 32 to 36 % faster in both; the suites within σ.
+- *G.2's `shapes` with A.8's young floor in place* (hold D1; requested full collections, medians):
+  the zoned builds read 1.35 to 1.51 times the base's on the long chain (66.8 to 75.5 ms against
+  49.6 to 50.7, the same 17.6 M live words), 1.18 to 1.43 on weak objects and ephemerons, 1.18 to
+  1.27 on IDs and their control at one thread and the count-up's choice (1.01 to 1.07 at 15), one
+  attempt's graph 1.02 to 1.17, the open attempts 0.92 to 0.96. Stage T reads above stage I on weak
+  objects, IDs and the committed graphs, below it on the chain (66.8 against 75.0 ms at one thread).
+  The bench does not separate what the zoned full collection adds — its two zones' passes and
+  WS-Z3a's serial slide among them.
+- *§34.4's baseline* (C1 to C6, C2a to C4b; ADR-021 E.1's categories, A.1's σ): **D39's checks met
+  in every configuration** — cold at L0 9.61 / 10.48 / 10.22×, 8.87 / 9.00 / 8.96×, 6.01 / 5.56 /
+  5.89× for the base, stage I and stage T (stage T at L1 9.52, 8.48, 6.01×) —, and
+  `tools/baseline_check.py`'s form passes for each stage on a scratch section (f1e562d1, the release
+  machine: every category present, fallback progress not applicable). Every category but fallback
+  progress has cells outside 1 + σ in both stages: of 743 timed cells (D39's checks among them),
+  stage I 265 (iL0), stage T 238 and 303 (tL0, tL1), and 138, 99 and 82 below 1 − σ; `gc-heap`'s
+  requested full collections of a live heap 0 to 21 % slower than the base's, outside σ in 19 of 26
+  cells (stage I) and 25 and 23 (stage T at L0 and L1); `gc-rate`'s allocation rows faster (26 to 34
+  of 50 cells below 1 − σ); **the soak's pauses** (the stage-6 soak's selection, one pass at 15
+  workers; each zoned cell against its own hold's base) 0.12 to 0.14 of the base's — 62 to 74 ms
+  against 477 to 539, their share of the tests' time 0.27 to 0.31 % against 2.0 to 2.2 % —, its
+  tests' time 1.6 to 5.6 % below; `strings` (E.4) 72 to 75 of 130 cells outside, up to +23 %;
+  `Plain`'s medians 0.3 to 1.7 % slower, at or just outside σ.
+
+**WS-Z3a's and WS-Z3b's departures beside the numbers**: the old zone's serial slide is S's pause
+number in both stages and at every N_Y (above), and may be part of G.2's shapes' full collections
+(not separated); the records' own phase is most of stage T's minor pause on rung 10 (E.2 above);
+stage T's compacting full collection tenures nothing (WS-Z3b's n): S's one compacting collection in
+stage T reads as stage I's (13.20 against 12.26 ms; 14.40 against 13.45); weak objects settled
+whole: G.2's weak and ephemeron shape reads 1.18 to 1.43 times the base's; the partial chunks above
+the old zone's live words and the physical net near the reservation touch no timed number — no
+sample came near its reservation (the largest footprint, rung 10's base at 1 GiB, 4 648 MiB).
+
+**D.5's inputs, per stage** (the recommendation per D.5's table is the integrator's):
+
+- *Stage I*. (i) holds: every program of rung 11 copies less (S 2 284 → 1 720 MiB) and its share
+  falls beyond its spread on S (0.62 → 0.51 %, spread 0.02), F at 15 workers and T1 to T5, F1. (ii)
+  more MiB copied on rung 10 at 1 GiB (1 094 → 2 175) and over the loop at 512 MiB at 15 workers
+  (1 659 → 1 892); worse numbers within D92 on S (3.6 → 12.3 and 13.5 ms; one thread 5.8 → 12.3, 6.1
+  → 13.1) and F under the reference executor (2.6 → 10.0), and at 128 MiB (13.3 → 17.5); at 512 MiB
+  under the reference executor **two readings of one cell**: Z10's pause number, D.1's longest over
+  its timed runs, 58.68 ms against the base's 35.66 — a D92 number failing where the base passed, on
+  one unmarked run of five —, and Z10r's re-read 31.19 against 33.67, every run within 30.89 to
+  31.19 ms. G.2's shapes' full collections 0.90 to 1.51 times the base's (1.18 to 1.51 on the chain,
+  weak objects and IDs at one thread and the count-up's choice). No D92 number fails at one thread
+  where the base passes (rung 10 fails in every setting there, the base too). (iii) fails: cells
+  outside 1 + σ in every category of E.1 but fallback progress (265 of 743 at L0; `gc-heap` 19 of
+  26), 138 below 1 − σ (the soak's pauses 0.14 of the base's); G.3's guard rows 14 of 39 above. (iv)
+  holds: C.4's determinism and both stage gates passed on f1e562d1, D39's checks met (10.48×, 9.00×,
+  5.56×) as the base's are; scripts/check.sh green on this branch's final tree under the measuring
+  lock (2026-11-21). (v) footprint 0.2 % above to 11 % below the base's on rung 10 (at one thread up
+  to 8.7 % above, 1 GiB at 15 workers), 75 to 246 MiB on rung 11 against 82 to 258; the gates'
+  soak-broad (40 seeds, 15 workers) 225 MB of RSS against 190.
+- *Stage T* (at 16 MiB; N_Y 4 and 64 MiB and T1 as rows). (i) holds: every program of rung 11 copies
+  less (F 1 826 → 379 MiB; at 64 MiB 95) and its share falls beyond its spread; rung 10 at 512 MiB
+  and 1 GiB at 15 workers copies 545 MiB over the loop against 1 659 and 1 094, its loop's longest
+  pause 0.95 ms against 30.6 and 57.8. (ii) more MiB copied on rung 10 under the reference executor
+  at 128 MiB (591 → 836) and 1 GiB (1 094 → 1 640); worse numbers within D92 on S (3.3 and 3.6 →
+  13.2 and 14.4 ms; 11.5 to 14.3 at the other N_Y; one thread 5.8 → 12.4, 6.1 → 13.1), at 128 MiB at
+  15 workers (9.22 → 9.67), on F at one thread (10.9 → 12.5, 13.5 → 15.6); at 1 GiB at 15 workers
+  58.96 → 65.01 ms, both past 50 ms; G.2's shapes' full collections 1.01 to 1.47 times the base's
+  but the open attempts' (0.92 to 0.96). **No D92 number fails where the base passed**, on any
+  reading of either evening. (iii) fails: as stage I's, 238 and 303 of 743 cells outside at L0 and
+  L1 (`gc-heap` 25 and 23 of 26), 99 and 82 below (the soak's pauses 0.12 and 0.13 of the base's);
+  G.3's 12 of 41 above. (iv) holds: D39's checks 10.22×, 8.96×, 5.89× (L1 9.52×, 8.48×, 6.01×). (v)
+  footprint 0.3 to 0.9 of the base's on rung 10, 2 to 24 MiB above it on rung 11 (F at 15 workers 13
+  below; at 64 MiB S 236 and F 266 against 121 and 160); the gates' soak-broad 165 MB of RSS against
+  190.
+- *The adverse samples, beside* (blocking nothing, question 4). Stage I: rung 3 copies the window
+  as the base does under the reference executor (189 to 214 MiB against 197 to 217) and 0.28 to
+  1.37 times the base's at 15 workers; the `serve` soak at 15 workers 33.2 MiB copied and 48.8 ms of
+  pauses against 4 662 and 391, no full collection. Stage T: rung 3's tenure-then-die (D.6's adverse
+  case) — 5 to 21 times the base's MiB in the 8 and 32 MiB windows under the reference executor at
+  T.4, T.16 and T1, 1.2 to 5.4 times at 15 workers, the old zone's threshold forcing up to 46 full
+  collections, the pauses' sum up to 331 ms against 46 —, T.64 0.3 to 4.6 times; the `serve` soak at
+  16 MiB 5.4 MiB and 23.2 ms against 4 662 and 391, no full collection.
+- *This slice's reading of D.5's rows*: stage T falls in the row "more MiB copied, or a worse
+  number within D92" (None: the trade stated per sample), (iii) not deciding that row; stage I in
+  the row "a D92 number now fails where the base passed" if Z10's reading stands as D.1's longest
+  over the timed runs, and in stage T's row if the re-read decides the cell (ten timed runs of
+  stage I over the two evenings, nine at 30.9 to 33.4 ms and one at 58.68; the base's ten at 33.4
+  to 35.7) — that reading is the integrator's.
+
+## Outcome (WS-Z4, 2026-11-21)
+
+**Status: the outcome stated; the integrator's recommendation below is a draft. The administrator's
+decision whether zoning is built waits (D133, 2026-11-21) for a third stage's readings: a frozen
+code region, the image's immutable code objects in a region no collection copies or traces, its
+re-forming priced, prototyped and read by D.5's form (slices WS-Z5 and WS-Z5r)** (F; D100: no pass
+mark). Written by slice WS-Z4,
+documents only, from WS-Z3r's readings (its notes above; `crates/mt-conformance/benches/RESULTS.md`,
+"Zoning: the release machine's readings (WS-Z3r)") and the records behind them; no reading was
+taken. Every quantity is in MiB copied (D102). The base is main 5369a32e (D.4's "main at 0.4.0",
+the integrator's reading); stage T is read at N_Y = 16 MiB, its other N_Y and T1 in `RESULTS.md`.
+The readings are the release machine's alone.
+
+### The contested cell: rung 10 at 512 MiB under the reference executor, stage I
+
+Two readings of one cell, each five timed runs of stage I and of the base alternating run by run:
+hold Z10 (2026-11-20 00:22) and the re-read Z10r (2026-11-21 02:08, the integrator's word of
+2026-11-20 08:17). Per timed run, the loop's one collection (the pause the sample reads around its
+loop, one collection in every run of both settings), the collection requested after the loop
+(`req_pause_us`) and D.1's number of that run, the larger of the two:
+
+| hold | setting | the loop's collection, ms (runs 0 to 4) | the request after the loop, ms | D.1's number per run, ms | median of five | most |
+|---|---|---|---|---|---:|---:|
+| Z10 | the base | 32.17, 29.84, 30.41, 30.45, 30.19 | 35.66, 33.84, 33.90, 33.93, 34.04 | 35.66, 33.84, 33.90, 33.93, 34.04 | 33.93 | 35.66 |
+| Z10 | stage I | 36.82, 30.63, 31.60, 30.55, 56.64 | 33.43, 31.40, 32.53, 31.45, 58.68 | 36.82, 31.40, 32.53, 31.45, 58.68 | 32.53 | 58.68 |
+| Z10r | the base | 30.07, 30.07, 29.90, 29.96, 31.58 | 33.41, 33.67, 33.54, 33.66, 33.55 | the requests | 33.55 | 33.67 |
+| Z10r | stage I | 30.17, 30.40, 30.35, 30.32, 30.50 | 30.89, 31.16, 31.19, 31.09, 31.14 | the requests | 31.14 | 31.19 |
+
+**D.1's method, and the settlement.** D.1 fixes the pause number of a counted sample as "the longest
+of the loop's collections of either kind; where the loop had no full collection, also the full
+collection the sample requests after its loop, at the same setting; the larger of the two is the
+number": a number of one run, its loop and the one request after it. D.1 takes WS-P8.2's and ADR-032
+G.1's definitions "for the share" and fixes the pause number itself (the review's M1, which settled
+which collections count, not how a cell's runs combine). For a cell's runs it names one rule, its
+method, ADR-031 J.4's "medians of five"; and D.5's criteria (i) and (ii) judge the loop's longest
+pause and a D92 number against "that sample's run-to-run spread", which a number per run has and a
+maximum over the runs does not. **So by D.1's method the cell's pause number is the median of its
+five runs' numbers: stage I 32.53 ms against the base's 33.93 in Z10, and 31.14 against 33.55 in
+Z10r**, below 50 ms and below the base's in both holds. Stage I then falls in D.5's row "more MiB
+copied, or a worse number within D92" (below).
+
+**What the tables report for the base.** WS-Z3r's tables give every cell's pause number, the base's
+as the build's, as the most over the cell's timed runs, the request's median beside: the base 35.66
+ms (median 33.93) in Z10 and 33.67 (33.55) in Z10r. That is the form of WS-P8.2's and ADR-032 G.1's
+tables ("the pause number is the most ... and the median of the runs' maxima beside it", WS-P9.1),
+whose 50 ms column reads the most.
+
+**The other reading, beside it (D75).** Read as those tables read it, the longest pause over the
+cell's timed runs, stage I's number is 58.68 ms in Z10 against the base's 35.66: a D92 number
+failing where the base passed, D.5's row "Leave it out" for stage I. On the re-read it is 31.19
+against 33.67. Over both holds, one of stage I's ten timed runs lies above 50 ms (its request 58.68
+and its loop's collection 56.64 ms), the other nine at 30.89 to 33.43 ms (the request) and 30.17 to
+36.82 (the loop); the base's ten at 33.41 to 35.66 and 29.84 to 32.17. Under either reading no other
+cell of either stage changes its side of 50 ms: rung 10 at 1 GiB fails in every setting, the base
+too, and every other cell passes.
+
+**The 58.68 ms run** (Z10's round 4) **was unmarked**: its round's CPU bracket read 2.4 % before
+and 2.9 % after the round, whose first run it was; the hold's command that ran it, the whole grid
+of 29 minutes, read 6.74 % after it, as 83 of the first evening's 93 tries did (WS-Z3r's notes: by
+inference the command's own exit). Its record says more, beside the reading and explaining nothing
+away: its count-up chose a knee of 4 copy threads after a prelude of 19.75 ms, where the cell's
+other four starts chose 8 after 10.65 to 12.40 ms, and its request after the loop ran on 4 threads
+(`last_threads`). Of Z10's 150 starts of the zoned build two chose 4 (141 chose 8, seven 15), both
+stage I's under the reference executor and each the first run of its round (stage I under the
+reference executor opens rounds 0, 2 and 4 of every cell: nine of the 150 starts): this one, and
+round 2 at 128 MiB, whose request of 17.52 ms is that cell's most (its median 11.21). The base's
+timed runs do not record their knee. The count-up is the build's default and the base's (ADR-032
+D.4 to D.6; WS-P9.1 read a knee of 4 once among its starts); why these two starts chose 4 is not
+established.
+
+### D.5's rows, per stage
+
+| Stage | (iv) correctness | (i) gain | (ii) harm | (iii) baseline | D.5's row, by D.1's method | under the other reading |
+|---|---|---|---|---|---|---|
+| I | holds | holds | more MiB copied, and worse numbers within D92 | fails | "more MiB copied, or a worse number within D92": **None, the trade stated per sample** | "a D92 number now fails where the base passed": Leave it out |
+| T at 16 MiB | holds | holds | more MiB copied, and worse numbers within D92; no D92 number fails where the base passed | fails | the same row: **None, the trade stated per sample** | the same row |
+
+- *(iv)*: C.4's determinism and the stage gates at 300 seeds passed on f1e562d1, the code read, in
+  both stages; D.4's verifiers, seeded defects and image-suite runs on fed9bc61 (WS-Z3a's and
+  WS-Z3b's notes), which f1e562d1 changes only in the young zone's rule; D39's three checks met in
+  both stages (below). The one failure on fed9bc61's stage T gate was main's, failing in the base
+  and v0.4.0 as well (WS-Z3r's notes).
+- *(i)*: stage I copies less on every program of rung 11, its share falling beyond its spread (S
+  0.62 → 0.51 %, spread 0.02); stage T copies less on every program of rung 11 (F 1 826 → 379 MiB)
+  and its loop's longest pause on rung 10 at 512 MiB and 1 GiB at 15 workers falls from 30.55 and
+  57.84 ms to 0.95 and 0.94.
+- *(ii)*: stage I copies more on rung 10 at 1 GiB (1 094 → 2 175 MiB; 2 187 → 3 256 at 15 workers)
+  and at 15 workers at 128 MiB; its numbers worsen within D92 on S (3.61 → 12.26 ms; 3.29 → 13.45),
+  on F under the reference executor (2.64 → 10.04) and on rung 10 at 128 MiB by the most (13.32 →
+  17.52; 9.22 → 10.75). Stage T copies more on rung 10 under the reference executor at 128 MiB (591
+  → 836) and 1 GiB (1 094 → 1 640); its numbers worsen within D92 on S (13.20 and 14.40 ms), on rung
+  10 at 128 MiB and 512 MiB at 15 workers (9.22 → 9.67; 30.55 → 31.86) and its share on rung 10
+  (to 2.7 to 3.2 %, under 5 %); at 1 GiB at 15 workers 58.96 → 65.01 ms, both past 50 ms.
+- *(iii)*: in both stages a third of §34.4's timed cells lie outside 1 + σ (below); it does not
+  decide the row either stage falls in. Stage I's §34.4 rows were read at L0 alone (the
+  integrator's cut of 2026-11-19).
+
+### Statements per sample (D.5's form)
+
+Each cell the base → stage I / stage T at 16 MiB. *MiB copied* over the run: rung 11 the whole run,
+rung 10 its loop and the request after it; under the reference executor the exact counts, at 15
+workers the timed holds' `gc-log` runs for rung 11 and the three untimed runs after the holds for
+rung 10. *The pause number*: the tables' most over the timed runs, its source "L" the loop or "R"
+the request after it, and for rung 10 the request's median of five beside it (the contested cell
+above); rung 11 requests nothing after its work, so its run is its loop and its loop's longest pause
+is its pause number. *Share* in % of elapsed; *footprint* the process's peak in MiB.
+
+| sample | executor | MiB copied | pause number, ms | rung 10: the request's median, ms | the loop's longest, ms | share, % | footprint, MiB |
+|---|---|---|---|---|---|---|---|
+| S | reference | 2 284 → 1 720 / 1 722 | 3.61 → 12.26 / 13.20 | – | the pause number | 0.62 → 0.51 / 0.50 | 122 → 115 / 139 |
+| S | 15 workers | 2 273 → 1 695 / 1 670 | 3.29 → 13.45 / 14.40 | – | the pause number | 0.67 → 0.58 / 0.55 | 127 → 120 / 147 |
+| T1 | reference | 199 → 0.3 / 0.1 | 1.42 → 0.05 / 0.04 | – | the pause number | 0.16 → 0.01 / 0.00 | 83 → 75 / 91 |
+| T1 | 15 workers | 199 → 0.3 / 0.2 | 1.34 → 0.07 / 0.06 | – | the pause number | 0.16 → 0.01 / 0.01 | 85 → 79 / 95 |
+| T2 | reference | 140 → 17.2 / 14.8 | 1.27 → 1.23 / 1.43 | – | the pause number | 0.25 → 0.07 / 0.05 | 85 → 86 / 101 |
+| T2 | 15 workers | 128 → 17.2 / 14.6 | 2.00 → 1.34 / 2.10 | – | the pause number | 0.22 → 0.10 / 0.07 | 87 → 88 / 104 |
+| T3 | reference | 87.5 → 0.4 / 0.0 | 1.33 → 0.27 / 0.03 | – | the pause number | 0.43 → 0.03 / 0.01 | 89 → 77 / 91 |
+| T3 | 15 workers | 100 → 0.6 / 0.1 | 1.66 → 0.55 / 0.07 | – | the pause number | 0.58 → 0.07 / 0.02 | 87 → 102 / 99 |
+| T4 | reference | 37.5 → 0.4 / 0.1 | 10.09 → 0.08 / 0.08 | – | the pause number | 0.18 → 0.02 / 0.01 | 83 → 75 / 90 |
+| T4 | 15 workers | 37.5 → 0.5 / 0.2 | 2.00 → 0.35 / 0.12 | – | the pause number | 0.27 → 0.04 / 0.02 | 84 → 81 / 97 |
+| T5 | reference | 24.9 → 0.0 / 0.0 | 1.20 → 0.03 / 0.04 | – | the pause number | 0.18 → 0.01 / 0.01 | 82 → 75 / 90 |
+| T5 | 15 workers | 24.9 → 0.0 / 0.0 | 1.54 → 0.06 / 0.05 | – | the pause number | 0.19 → 0.01 / 0.01 | 83 → 77 / 93 |
+| F | reference | 1 826 → 766 / 379 | 2.64 → 10.04 / 3.13 | – | the pause number | 0.24 → 0.23 / 0.12 | 161 → 143 / 180 |
+| F | 15 workers | 1 161 → 214 / 170 | 4.98 → 4.60 / 5.15 | – | the pause number | 0.71 → 0.53 / 0.65 | 258 → 246 / 245 |
+| F1 | reference | 12.8 → 0.3 / 0.1 | 1.39 → 0.16 / 0.07 | – | the pause number | 0.22 → 0.04 / 0.01 | 127 → 129 / 129 |
+| F1 | 15 workers | 12.9 → 0.3 / 0.1 | 1.63 → 0.29 / 0.21 | – | the pause number | 0.37 → 0.12 / 0.05 | 129 → 130 / 134 |
+| rung 10, 128 MiB | reference | 591 → 554 / 836 | 13.32 L → 17.52 R / 8.52 R | 8.68 → 11.21 / 8.37 | 13.32 → 12.01 / 8.49 | 0.98 → 0.96 / 3.24 | 2 228 → 2 116 / 722 |
+| rung 10, 128 MiB | 15 workers | 1 477–1 625 → 1 636 / 835 | 9.22 L → 10.75 R / 9.67 R | 7.84 → 8.61 / 8.61 | 9.22 → 8.05 / 8.43 | 2.53 → 2.49 / 2.92 | 1 021 → 910 / 722 |
+| rung 10, 512 MiB | reference | 1 106 → 1 094 / 1 099 | 35.66 R → 58.68 R / 31.43 R; Z10r 33.67 → 31.19 | 33.93 → 32.53 / 30.07; Z10r 33.55 → 31.14 | 30.29 → 31.45 / 0.91 | 0.95 → 0.97 / 3.11 | 3 407 → 3 415 / 1 772 |
+| rung 10, 512 MiB | 15 workers | 2 212 → 2 175–2 716 / 1 098 | 30.55 L → 31.61 R / 31.86 R | 28.22 → 31.24 / 30.34 | 30.55 → 26.55 / 0.95 | 2.78 → 2.45 / 2.74 | 2 505 → 2 336 / 1 787 |
+| rung 10, 1 GiB | reference | 1 094 → 2 175 / 1 640 | 66.49 R → 58.30 R / 58.83 R, all past 50 | 63.36 → 58.19 / 58.21 | none → 52.28 / 1.06 | 0.00 → 1.63 / 3.17 | 4 648 → 4 578 / 2 857 |
+| rung 10, 1 GiB | 15 workers | 2 187 → 3 256 / 1 639 | 58.96 R → 55.04 R / 65.01 R, all past 50 | 56.74 → 54.61 / 59.37 | 57.84 → 50.24 / 0.94 | 1.82 → 3.05 / 2.73 | 4 500 → 4 408 / 2 858 |
+
+What the rows say, per stage:
+
+- **Stage I** leaves the image's 12.5 MiB where it is at every minor collection, so every program
+  of rung 11 copies less (25 % less on S, whose requested collections stay full, 134 and 135 of
+  them, C.3; 58 to 100 % less on the others) and its share falls; T1, T3 to T5, F and F1 make no
+  full collection. Its longest pause rises on S, from 3.3 to 3.6 ms to 12.3 to 13.5 ms (its one
+  compacting full collection, WS-Z3a's serial slide of the old zone), and on F under the
+  reference executor, to 10.0 ms (a minor collection); it falls on T1, T3, T4, T5 and F1. On rung
+  10 the retained heap stays young (D.6), so each minor collection copies it whole: at 1 GiB the
+  MiB copied rise 1.5 to 2 times, and the loop's one or two minor pauses read 50.2 to 52.3 ms
+  where the base's loop had none or 57.8.
+- **Stage T** tenures the churned `Array`s of rung 10 at their second survival, so its minor
+  pauses stay at 0.9 to 1.1 ms at every heap (at 128 MiB one full collection the old zone's
+  threshold forces reads 8.4 to 8.5 ms) and its pause number is the request after the loop, the
+  whole copy as the base's (31.4 to 31.9 ms at 512 MiB, 58.8 to 65.0 at 1 GiB); it copies the
+  `Array`s twice, at their first survival and when they tenure, so under the reference executor,
+  whose base collects three times, once or not at all in the loop, it copies more at 128 MiB and
+  1 GiB, and at 15 workers less at every heap (0.5 to 0.75 of the base's). Its share on rung 10
+  rises to 2.7 to 3.2 %. Rung 11 as in stage I, with F's MiB falling further (379; 95 at 64 MiB)
+  and S's pause number its compacting collection's, 13.2 to 14.4 ms (11.5 to 14.3 at the other
+  N_Y). D.6's expectation for the old zone's pre-touch is not borne out: the request after the
+  loop at 1 GiB reads 58.1 and 58.7 ms with and without it.
+
+**§34.4's rows** (D100; ADR-021 E.1's categories, ADR-026 A.1's σ).
+
+- *Stage I* (L0): D39's three checks met, 10.48×, 9.00× and 5.56× cold against the base's 9.61×,
+  8.87× and 6.01× (D38's row at least 5×); of 743 timed cells 265 lie outside 1 + σ and 138 below
+  1 − σ: `gc-heap`'s requested full collections 0 to 21 % slower (19 of 26 cells outside),
+  `gc-rate`'s allocation rows faster (34 of 50 below), the soak's pauses at 0.14 of the base's,
+  `strings` 73 of 130 outside (up to +21 %); ADR-032 G.3's guard rows 14 of 39 above 1 + σ (the
+  interpreter's `SmallInteger` and `loop` rows +1.8 to +3.4 %, `family_costs --only scaling` up to
+  +5.4 %; the `garbage` row 32 to 36 % faster); G.2's shapes' full collections 0.90 to 1.51 times
+  the base's (the long chain 1.42 to 1.51).
+- *Stage T* (L0 and L1): D39's checks 10.22×, 8.96× and 5.89× (L1 9.52×, 8.48×, 6.01×); 238 and 303
+  of 743 cells outside 1 + σ, 99 and 82 below 1 − σ: `gc-heap` 25 and 23 of 26 outside, `gc-rate`
+  27 and 26 below, the soak's pauses at 0.12 and 0.13 of the base's, `strings` 72 and 75 of 130;
+  G.3's guard rows 12 of 41 above; G.2's shapes 1.01 to 1.47 times, the open attempts 0.92 to 0.96.
+- *Both*: `Plain`'s medians 0.3 to 1.7 % above the base's over the three configurations, at or
+  just outside σ; the checks' operations within −6.5 to +9.5 % of the base's.
+
+**Memory, (v)** (each process's peak footprint; the default ceiling a quarter of the release
+machine's 128 GiB, every footprint read at most 4 648 MiB, the base's on rung 10 at 1 GiB):
+
+- *Stage I*: rung 10 from 11 % below to 0.2 % above the base's (0.89 to 1.00 times); rung 11 75 to
+  246 MiB against 82 to 258, from 18 MiB below to 15 MiB above the base's; the gates' broad soak
+  (40 seeds, 15 workers, untimed) 225 MB peak resident against the base's 190.
+- *Stage T*: rung 10 0.32 to 0.71 of the base's (0.3 to 0.9 over N_Y), the old zone's pre-touch
+  249 to 296 MiB of it at 1 GiB; rung 11 2 to 20 MiB above the base's (F at 15 workers 13 below;
+  at 64 MiB S 236 and F 266 MiB against 121 and 160); the gates' broad soak 165 MB against 190.
+
+**The adverse samples, beside** (blocking nothing, question 4), in MiB copied over the loop, the
+base → stage I / stage T at 16 MiB (T at 4 MiB, T at 64 MiB and T1 in `RESULTS.md`):
+
+| sample | reference executor | 15 workers |
+|---|---|---|
+| rung 3, the 1 MiB window | 201 → 189 / 137 | 726 → 202 / 137 |
+| rung 3, the 8 MiB window | 197 → 190 / 1 005 (T at 4 MiB 4 061) | 854 → 553 / 1 005 (T at 4 MiB 4 374) |
+| rung 3, the 32 MiB window | 217 → 214 / 3 944 (T at 4 MiB 4 131) | 932 → 1 279 / 3 876 (T at 4 MiB 5 015) |
+| the `serve` soak, ten minutes | – | 4 662 → 33.2 / 5.4, no full collection against 373 |
+
+Rung 3 is D.6's adverse case for stage T: objects that outlive two minor intervals tenure and die
+old, so in the 8 and 32 MiB windows stage T at 4 and 16 MiB and T1 copy 5 to 21 times the base's MiB
+under the reference executor and 1.2 to 5.4 times at 15 workers, the old zone's threshold forcing
+5 to 10 full collections under the reference executor and 25 to 46 at 15 workers, where their
+pauses sum to 72 to 331 ms against the base's 46 and 39; T at 64 MiB 0.3 to 4.6 times in those
+windows. Stage I copies the window about as the base does (0.94 to 0.99 times under the reference
+executor; 0.28 to 1.37 times at 15 workers). The `serve` soak collects in the young zone alone in
+every zoned setting, its pauses summing to 5 to 83 ms against 391, the longest 0.11 to 1.52 ms
+against 2.28.
+
+### The integrator's recommendation (a draft of WS-Z4; the decision deferred by D133)
+
+D.5's table gives neither stage "Build" (each harms some counted sample) and, by D.1's method,
+neither "Leave it out" (no D92 number fails where its base passed, and (iv) holds). For both stages
+the recommendation is therefore **None: the trade stated per sample**, with (v) beside, for the
+administrator to weigh (D.5; D100). Stage I falls in "Leave it out" under the other reading of the
+contested cell (above); that reading is the administrator's to weigh as well.
+
+**Stage I: none; the trade.**
+
+- *What it gains*: rung 11 copies 25 to 100 % fewer MiB (the image's 12.5 MiB at every
+  non-requested collection) and spends less of its time in pauses (S 0.62 → 0.51 %; T1 to T5 and F1
+  0.16 to 0.58 % → 0.01 to 0.12 %); the longest pause falls on five of its eight programs (1.2 to
+  10.1 ms → 0.03 to 0.55); the `serve` soak, beside, copies 33 MiB against 4 662 with no full
+  collection; §34.4's soak pauses fall to 0.14 of the base's.
+- *What it costs*: rung 10's retained heap is copied whole at each minor collection (D.6), so the
+  1 GiB churn copies 1.5 to 2 times the base's MiB and its loop's minor collections pause 50 to
+  52 ms (the base's loop: none under the reference executor, 57.8 ms at 15 workers); S's pause
+  number rises to 12.3 to 13.5 ms (the prototype's serial slide of the old zone, below) and F's to
+  10.0 ms under the reference executor, all within D92's 50 ms; the contested cell as stated above;
+  about a third of §34.4's cells outside 1 + σ at L0, `gc-heap`'s requested full collections up to
+  21 % slower, G.2's full collections up to 1.51 times, the interpreter's guard rows +2 to +3 %.
+- *(v)*: footprint within −11 % and +0.2 % of the base's on rung 10, within −18 and +15 MiB of it
+  on rung 11.
+
+**Stage T: none; the trade.**
+
+- *What it gains*: rung 10's loop pauses fall to about 1 ms at 512 MiB and 1 GiB (30.3 to 57.8 →
+  0.9 to 1.1 ms), and at 15 workers it copies 0.5 to 0.75 of the base's MiB at every heap; rung 11
+  copies less still than in stage I (F 1 826 → 379 MiB; 95 at 64 MiB); the `serve` soak, beside,
+  5.4 MiB against 4 662; §34.4's soak pauses 0.12 to 0.13 of the base's; the footprint on rung 10
+  0.3 to 0.7 of the base's.
+- *What it costs*: the counted pause number on rung 10 stays the request after the loop, the
+  whole copy, so the 1 GiB churn still fails 50 ms (58.8 to 65.0 ms, as the base's 59.0 to 66.5)
+  and the pre-touch does not change it; under the reference executor rung 10 copies more at 128 MiB
+  and 1 GiB (the `Array`s copied twice) and its share rises to about 3 %; S's pause number 13.2 to
+  14.4 ms (the same serial slide); rung 3, beside, copies up to 21 times the base's MiB with up to
+  46 forced full collections; §34.4 much as stage I's, at both layouts, G.2's full collections up to
+  1.47 times.
+- *(v)*: footprint 0.3 to 0.9 of the base's on rung 10; 2 to 20 MiB above it on rung 11, up to
+  115 MiB above at N_Y = 64 MiB.
+
+### What either decision brings (F)
+
+- **Zoning built** (stage I, stage T or both; stage T is built on stage I's zones, A.4's tenuring
+  and A.8's young floor added, so building it carries stage I's barrier and minor collections):
+  F's set of slices, planned then by this record's amendment, about L — the zones on Windows'
+  reservation arm and under `--zeroed-semispaces` (the prototype compiled Windows with zoning off,
+  and no x86-64 machine read it), the `PointerBody` hardening, per-worker roots, since E.2's trigger
+  fires on rung 11 at 15 workers (the roots 41 to 83 % of median minor pauses of 0.04 to 0.26 ms on
+  S, T1, T3, T4 and T5 in both stages and on F1 in stage I), D.4's verifiers as gates, C.3's
+  `collectYoungGarbage`, the documents and the gates —; J0 follows its release, the JIT's design
+  round waiting for it (the Consequences). The readings add what the amendment would carry: the
+  young zone's rule as f1e562d1 fixed it (a zoned collection's ĉ over both zones' copied words);
+  the old zone's compaction as ADR-034's parallel slide, not the prototype's serial one (WS-Z3a's
+  departure 6; below); D115's cards; old weak objects and ephemerons settled whole (WS-Z3b's n7) or
+  C.2's per-slot form.
+- **Zoning not built**: the no-op store site stays (D101; shipped since 0.5.0, its bypass test in
+  `scripts/check.sh`), J0 follows WS-Z4 and takes B's contract as an input; the prototype stays on
+  its branches, never merged, and C.3's young requests do not ship.
+
+Either way ADR-031 gains its outcome note after the decision (the integrator's, "Amendments to
+earlier records"), this record's status follows the decision, and sliding compaction, released in
+0.5.0, is unaffected (D102).
+
+### What WS-RC6's shadow slides change for the old zone's slide (S's 12 to 14 ms)
+
+Nothing in what was read. S's pause number in both stages and at every N_Y (11.4 to 14.4 ms in the
+`gc-log` runs of the rung 11 holds, against the base's 2.5 to 3.6) is its one compacting full
+collection, 1.65 M words (12.6 MiB) of the old zone slid serially on the leader after the parallel
+mark (WS-Z3a's departure 6). That slide does not run ADR-034 A.4's parallel plan, so it has no chain
+of waits for shadow slides to cut (D132; WS-RC6 is on its branch from c5ec27cd, its rows not yet
+timed on the x86-64 machines and not yet reviewed).
+
+For a build the change is small, derived and not read. A built old zone compacts by ADR-034's slide
+(E.3). The base's compaction of S's heap with that slide (the same 1.65 M words, 1.61 to 1.63 M of
+them moved) reads 2.5 to 3.6 ms in the same holds, its chain of waits 166 to 294 regions, its slide
+1.0 to 1.7 ms and its mark 1.0 to 1.8 ms (the base's `gc-log` records; main 5369a32e, before the
+shadows). WS-RC6's cap of 256 regions, with its floor's one buffer for a compaction of 257 to 4 095
+regions (S's old zone is about 805), cuts only the chains above 256, to 257 or 258. So S's number in
+a build would be expected near the base's 2.5 to 3.6 ms, with or without the shadows, rather than at
+12 to 14 ms; the shadows bound the near-whole slides of large heaps (the `switch` row's chains of
+1 217 to 35 453 regions, WS-RC5 and WS-RC6), not this one. G.2's shapes' full collections (1.01 to
+1.51 times the base's) may hold the same serial slide; that bench does not separate it.

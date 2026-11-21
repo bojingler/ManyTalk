@@ -66,6 +66,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   writes the page's URL with its token to a private file. An evaluation's limit and a test run's
   cap are at most 240 s over HTTP. Both tokens are now made by the command, apart from the image's
   body, so that a supervisor can hold them (J.9).
+- Zoning's readings and outcome, documents only (ADR-033 D.4, D.5; slices WS-Z3r and WS-Z4; nothing
+  of zoning ships, the store site stays a no-op): in `crates/mt-conformance/benches/RESULTS.md` the
+  release machine's readings of the prototype's two stages, an image zone and then tenuring, each
+  against its base — per counted sample the MiB copied, the pause number and the share under both
+  executors, rung 3 and the `serve` soak beside, §34.4's baseline at two layouts, ADR-032 G.3's
+  guard rows and G.2's shapes —; in ADR-033 the notes of slices WS-Z3a, WS-Z3b and WS-Z3r and the
+  outcome by D.5's table, both stages in its row "None: the trade stated per sample", with the
+  integrator's recommendation; the administrator's decision whether zoning is built waits for a
+  frozen code region's prototype and readings (D133).
 
 ### Changed
 
