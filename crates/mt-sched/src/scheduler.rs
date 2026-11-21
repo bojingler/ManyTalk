@@ -3612,8 +3612,9 @@ impl Scheduler {
     /// every unscripted pass on the checkpoint lock. The arrival stays recorded (the script's
     /// progress and the name's holder): should the process arrive at the name again — from an
     /// `ensure:` block — it is the holder's re-arrival, held until the release and listed again
-    /// ([`reach`](Self::reach)). A helper's hold entry is never `pid`; it goes with its attempt
-    /// (ADR-022 F.4). Without a script and without an awaiter: two loads, no lock.
+    /// ([`reach`](Self::reach)). A helper's hold entry is never `pid`: the entry of an attempt
+    /// its owner's cancellation abandoned is retired at its release's pick, its token stale
+    /// (ADR-022 C.8, F.4). Without a script and without an awaiter: two loads, no lock.
     pub fn withdraw_checkpoint_waits(&self, pid: Pid) {
         if !self.script_installed.load(Ordering::SeqCst)
             && self.awaiting.load(Ordering::SeqCst) == 0
