@@ -67,6 +67,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `ConformanceTransferTest>>testRecipientTerminatesWhileProducerInsidePublication` about one seed
   in 30 000 to 90 000 at 63 workers under `--level0`, in 0.4.0 and 0.5.0 alike. A program
   without a `ScheduleScript` runs as before.
+- `run_tests`' progress names the test that runs, never one that already ended (ADR-035 E.4; slice
+  WS-K31). The workspace's evaluator wrote the count of tests done at a test's end and the next
+  test's name only at that test's start, so a notification could pair the new count with the ended
+  test's name and then name nothing else while the next test ran; it now writes the next test's
+  name before the count, which the endpoint reads first. Under the parallel executor this failed
+  `McpEndpointTest>>testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene` in about half of
+  the runs of `manytalk test --filter McpEndpointTest --parallel --level0` on the release machine.
 
 ## [0.5.0] - 2026-11-21
 

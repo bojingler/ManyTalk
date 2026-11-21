@@ -2271,3 +2271,50 @@ progress, cancellation and bound (E.2, E.4, E.6), and the journal's seam for a t
 - The kernel's tests add no authority beyond D.1's (n8): what they change in the kernel shows as
   changes not written and `#installed` entries. A cancel that arrives inside the journal's call
   loses the run's entry, as it loses an evaluation's (n9).
+
+**WS-K31: progress named a test that had ended** (2026-11-21). WS-K29 saw
+`McpEndpointTest>>testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene` fail in 3 of 6 runs
+of `manytalk test --filter McpEndpointTest --parallel --level0` on the release machine, on main's
+binary as on its own, with "Assertion failed". The assertion is the leg's `progress anySatisfy:`,
+a notification naming `testParksWhenArmed` as the running test while it parks, and the defect was
+the runtime's, not the test's assumption: E.4 says progress reports "the tests done of those
+selected, with the running test's name".
+
+- *The cause* (confirmed by a copy of the leg naming each assertion and printing the messages
+  sent, and by the leg below): the evaluator wrote the count of tests done, the control cell's
+  fifth cell, in the runner's `whenEnded:`, and the next test's name, the seventh, only in the next
+  `whenStarting:`. An endpoint slice between the two paired the new count with the ended test's
+  name ("2 of 5 tests done; running …testFailsWhenArmed") and, since progress follows only a new
+  count, nothing named the parked test while it ran. At the first test the count 0 was written
+  before the name, and the first notification could name none. Nothing of the limit, the
+  watchdog, the hygiene's Level 0 reset or the progress interval is involved, and Level 0 is not
+  needed: it is one of the delays that widen the window, with the worker count and the machine's
+  load.
+- *The rates* before the fix, the leg alone over seeds (a seed a repetition under the parallel
+  executor), on the administrator's Linux machine, which was not quiet (load average 20 to 50 of its
+  128 logical processors); its limits are real time there as on the release machine, and the
+  window is a few dozen sends, so the rate depends on the machine and its load: `--parallel
+  --level0` (127 workers) 6 in 130 seeds, `--parallel` 4 in 100, `--workers 63 --level0` 2 in 100,
+  `--workers 31 --level0` 2 in 100, `--workers 15 --level0` none in 130, `--workers 15` 4 in 100,
+  `--workers 4 --level0` 1 in 100, `--workers 1 --level0` 7 in 100; under the reference executor
+  none in 300 seeds, with `--level0` none in 330. The class's own runs, as WS-K29 ran them, failed
+  in none of 28 there (10 under `--parallel --level0`, 10 under `--parallel`, 8 under `--workers 15
+  --level0`), against 3 of 6 on the release machine.
+- *The fix*: `ToolSession >> noteTestsDone:counts:next:` writes the counts so far, then the name of
+  the test the run takes next (nil after the last), then the count; `noteTest:index:of:` writes the
+  tests selected and the name before the first count. The endpoint reads the count first and the
+  name after it (`McpEndpoint >> serveTestRun:`), and each cell access is one linearizable event
+  (`SharedStorage`, §3.3), so a count it reads is never paired with the name of a test that ended
+  before it. Between one test's end and the next one's start the name is the next test's, a moment
+  early. The partial counts of a stopped run are unchanged.
+- *The test*: `McpEndpointTest>>testRunTestsProgressNamesTheTestThatRunsNext`, over
+  `McpRunTestsFixture class >> slowNames:` — each case's `qualifiedName` sleeps 20 ms first, a
+  delay wherever the run names a test, between one test's end and the next start among them —:
+  every notification that k of the five tests are done names the (k + 1)th, one that all five are
+  none. Before the fix it failed in every seed, 20 of 20 under the reference executor, under
+  `--parallel` and under `--parallel --level0`; after it, it passed in 50 of 50 under each of these
+  and `--workers 1 --level0`. The leg WS-K29 saw failed in none of 300 seeds after the fix under
+  `--parallel --level0`, `--parallel`, `--workers 1 --level0`, the reference executor and the
+  reference executor with `--level0`, and of 200 under `--workers 63 --level0` (at the rates before,
+  about 14, 12, 21 and 4 failures were due); the class's runs passed 10 of 10 under `--parallel
+  --level0` and under `--parallel`.
