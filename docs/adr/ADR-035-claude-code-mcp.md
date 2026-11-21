@@ -2366,7 +2366,11 @@ the amendment this record lists.
   read-only profile's boundary; a workspace surviving its session's end and a new session, its
   inspected object with it; the default token file under a scratch home, `--token-file`, the
   modes, a foreign file refused —; the existing legs' requests name the port; `cli.rs`'s parser
-  tests, `serve.rs`' doit and token tests.
+  tests, `serve.rs`' doit and token tests. On the administrator's Linux machine: `tests/serve.rs`
+  26 legs, `tests/mcp.rs` 12, `tests/cli.rs` 4 and the binary's 86 unit tests pass (debug), and
+  the corpus tests of `Web-Server`, `Web-Tools` and `Mcp-Server`, 266, pass on the release binary
+  under both executors; under the debug binary with `--parallel` and 127 workers 12 of them meet
+  the 10 s limit of a test, as 12 of main's 258 do there.
 
 **Departures and decisions of the slice, each with its reason.**
 
