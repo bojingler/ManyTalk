@@ -44067,6 +44067,35 @@ objects by a mark of the whole heap; both read the same:
 With new code in the ordinary heap the region's garbage is bounded by the region's own 13.15 MiB
 and flat after a first pass over the code it replaces.
 
+**The counted samples' counts** (untimed, exact under the reference executor: one `gc-log` run a
+cell, the branch's default build with `gc-log` as the base and `frozen,gc-log` as stage C, one
+image; MiB copied over the run, rung 10's over its loop and the request after it; the process's
+peak footprint by `/usr/bin/time -l`):
+
+| sample | collections (requested): base → C | MiB copied: base → C | footprint MiB: base → C |
+|---|---|---|---|
+| S | 199 (135) → 279 (134) | 2 819.7 → 292.6 | 120 → 85 |
+| T1 | 15 → 30 | 208.3 → 22.2 | 78 → 54 |
+| T2 | 15 (3) → 27 (3) | 213.7 → 29.3 | 81 → 55 |
+| T3 | 7 → 15 | 97.3 → 11.4 | 84 → 56 |
+| T4 | 3 → 6 | 41.8 → 4.7 | 77 → 55 |
+| T5 | 2 → 4 | 27.8 → 2.9 | 76 → 55 |
+| F | 125 → 332 | 2 044.5 → 1 115.8 | 169 → 144 |
+| F1 | 1 → 2 | 14.2 → 1.7 | 131 → 127 |
+| rung 10, 128 MiB | 4 (1) → 4 (1) | 596.6 → 544.0 | 2 243 → 2 095 |
+| rung 10, 512 MiB | 2 (1) → 2 (1) | 1 109.0 → 1 082.7 | 3 398 → 3 387 |
+| rung 10, 1 GiB | 1 (1) → 2 (1) | 1 095.0 → 2 163.7 | 4 539 → 4 551 |
+| *the floor row* (`MANYTALK_FROZEN_FLOOR=region`): S | 199 (135) → 199 (134) | 2 819.7 → 205.1 | 120 → 114 |
+| *the floor row*: rung 10, 1 GiB | 1 (1) → 1 (1) | 1 095.0 → 1 081.9 | 4 539 → 4 515 |
+
+Every program of rung 11 copies 10 to 15 % of the base's MiB (F 55 %), with about twice the
+collections at the floor and a footprint 15 to 31 % lower; rung 10 saves 2 to 9 % at 128 and
+512 MiB, and at 1 GiB makes one more collection in the loop than the base — its setup's
+collections, the region's words excluded from L, leave the rule a smaller budget before the setup's
+request, which E.4 does not raise —, so it copies twice the base's MiB; the floor row puts the
+collections where the base's fall (S's 199 and rung 10's one request), S then copying 7 % of the
+base's MiB.
+
 **What a collection still does with the region** (the prototype's report, `MANYTALK_FROZEN_REPORT`,
 untimed, a busy machine): the load's rule and layout 12 to 16 ms; the outward list's trace 60 to
 90 µs a collection (801 collections of a GC-stress run, 73 ms in all, under the verifiers).
