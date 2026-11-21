@@ -2449,7 +2449,7 @@ fn lease_handle_slots(
     // Slice WS-K34: the runtime's own handle (runtime-protected, as every constructor allocates
     // it), never a `basicNew` look-alike whose HOLDER names the caller and whose LEASE names
     // another's lease, which `leaseReturn` returned.
-    if heap.tag(handle) != Tag::RUNTIME {
+    if !handle.is_reference() || heap.tag(handle) != Tag::RUNTIME {
         return None;
     }
     if interp.is_instance_of_well_known(heap, handle, well_known_classes::BORROW_LEASE)

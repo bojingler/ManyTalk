@@ -2534,6 +2534,9 @@ fn safe_callables_run_with_a_fresh_environment_from_the_template() {
         w.heap.set_slot(t, 2, Oop::small_integer(initial).unwrap());
         let callable = w.instance("SafeCallable", 0);
         let c = w.oop(callable);
+        // Runtime-protected, as `safeCallableCreate` allocates it: the safe-callable rows take no
+        // other (slice WS-K34).
+        w.heap.set_tag(c, Tag::RUNTIME);
         let cb_oop = w.oop(cb);
         let t = w.oop(template);
         w.heap.set_slot(c, safe_callable::COMPILED_BLOCK, cb_oop);
