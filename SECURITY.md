@@ -200,8 +200,14 @@ The baseline protections, as implemented in milestones M1 to M9:
   or a log. The file is created afresh, readable by its user alone (mode 0600 on POSIX; the
   directory the command makes for it 0700; on Windows the directory under the user's profile
   inherits the profile's owner-only ACL, which slice WS-MC4 verifies), holds the MCP token alone
-  and is removed at a clean stop; a killed server leaves it behind, holding a token no server
-  accepts any more, and the next start on that port replaces it. A client without a helper may
+  and is removed at a clean stop — only while it is still the file this server wrote, holding its
+  token, so that a second server given the same path keeps its own; one path for both tokens is
+  refused. A killed server — Ctrl-C ends `serve` at once — leaves it behind, holding a token no
+  server accepts any more, and the next start on that port replaces it; meanwhile a client's
+  helper still presents that dead token to whatever listens on the port, which then also receives
+  the client's requests (their sources and arguments): another local process that took the port
+  could read them. Stop the server with `stop` or its Stop server button, which removes the file.
+  A client without a helper may
   set the header from the file by other means; keep the token out of the project's files and the
   client's configuration. The legacy revision's `Mcp-Session-Id` scopes a client's request ids
   and names no state: it is no credential (the MCP token is), and the image's state is held in

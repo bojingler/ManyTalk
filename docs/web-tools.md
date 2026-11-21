@@ -1871,7 +1871,8 @@ sockets against the built binary, two tabs at once.
 | `GET /ws?token=…&session=<id>` with the RFC 6455 headers | `101`, the socket handed to the live session the id names (a reload, a takeover), else a new session (since WS-E9.0) |
 | `GET /ws` without the right token | `403` (checked first) |
 | `GET /ws?token=…` without the upgrade headers | `400` |
-| any request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>` | `403`, before anything else (since WS-MC3) |
+| any request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>` | `403`, once the head is read, before the token and any body (since WS-MC3) |
+| `POST /mcp` with the MCP token and a body above 1 MiB | `413` with JSON-RPC's parse error (-32700); the body is not read |
 | `GET /ws` with an `Origin` other than the server's | `403`, before the token (since WS-MC3) |
 | `POST /mcp` under `serve --mcp`, with `Authorization: Bearer <the MCP token>` | the MCP endpoint's reply: `200` with a JSON object or an event stream, `202` for a notification, `400`, `404` (since WS-MC3; below) |
 | `DELETE /mcp` with the MCP token and a legacy `Mcp-Session-Id` | `200`, the session ended; `404` for one the endpoint does not hold |
@@ -2106,8 +2107,9 @@ one consumer, the endpoint's carrier `McpHttp`, which runs in the process `serve
 its setup doit (`McpHttp serveOn:…`). `McpHttp` hands the message to the endpoint and puts what it
 sends for the exchange on the reply queue: `#event` (a notification of the request: its progress),
 `#response` (the end), `#session` (a legacy session's id, before its `initialize`'s response, for
-the `Mcp-Session-Id` header), `#accepted`, `#unknownSession`, `#deleted` or `#ended` (a call its
-client cancelled). The task waits for those while it polls its socket every 20 ms
+the `Mcp-Session-Id` header), `#accepted`, `#unknownSession`, `#deleted`, `#ended` (a call its
+client cancelled: 202, no body), `#stopped` (the end of serving: 503) or `#failed` (the endpoint
+failed on the message: 500). The task waits for those while it polls its socket every 20 ms
 (`NetSocket >> hasClosedWithin:`): the response is a JSON object, unless a notification came first
 and the client's `Accept` takes `text/event-stream` — then an event stream of `event: message`
 and one `data:` line each, the response last, `X-Accel-Buffering: no`. A modern client's closing

@@ -2404,6 +2404,57 @@ the amendment this record lists.
     call's bound (E.4), so that a task never outlives an endpoint that stopped serving.
 11. *`serve --token-file` keeps the serving line*: D.3 says the page's token is printed once on it
     "as it is"; the file is for a script.
+12. *The listener is still bound inside the image's setup doit* (`McpHttp serveOn:…`, as
+    `WebTools spawnListenerOn:…` binds it), not apart from the image's body as J.9 asks of the
+    listener's setup (m6 of the review): binding it in the front needs the primitive by which the
+    image adopts a listener it did not bind, which J.6 and J.9 give WS-RJ2. The tokens are apart
+    already. What WS-RJ2 changes: the front binds 127.0.0.1:`<port>` once and hands the listener's
+    handle to each child; the setup doit takes that handle instead of a port
+    (`HttpServer >> adoptListenerHandle:`, which the listener actor's init turn already uses); the
+    port, known in the front from the start, names the MCP token's default file, which the front
+    then writes before the child starts; the doit's tokens stay the front's.
+
+**After the review** (the independent review of the slice and the integrator's rulings,
+2026-11-21: no majors; m1 to m4 fixed before the merge, m5, m7, n2, n5 and n7 fixed as small,
+m6 and the notes recorded).
+
+- **m1, `DELETE /mcp`'s token check was untested**: `HttpServerTest` now refuses a `DELETE`
+  without the MCP token, with the page's and with a wrong one (401).
+- **m2, a stop removed whatever was at its token file's path**: with one `--mcp-token-file` for
+  two servers, the first's stop removed the second's live file. A token file is now removed only
+  while it is still the file this process wrote, holding its token (`mcp::OwnFile`: the content,
+  and the device and inode on POSIX; `mcp --token-file` too), and one path for both tokens is
+  refused. Tested by a unit test and a `tests/serve.rs` leg with two servers sharing the file.
+- **m3 and m4, the logging proxy of the administrator's session** (kept outside the repository):
+  it now watches its client's socket and closes its upstream connection when the client closes,
+  so that a closed request is cancelled through it as without it; it logs as their lengths every
+  header whose name holds authorization, cookie, token, secret, key or auth, and every query
+  value, replaces every token of `~/.manytalk/tokens/` wherever it appears, and creates its log
+  0600. Checked against a throw-away server.
+- **m5, an exchange that ended without a reply closed with no HTTP response**: a call its client
+  cancelled (a legacy `notifications/cancelled`) is now answered 202 with no body, one waiting at
+  the end of serving 503 and one the endpoint failed on 500, both with JSON-RPC's internal error
+  (-32603) and the request's id; a stream begun just ends. Tested in `McpHttpTest` and the legacy
+  cancel's leg.
+- **m6** is departure 12 above.
+- **m7, a body over 1 MiB was answered before the `Host` and token checks**: the handler now reads
+  the head, refuses by `Host` — and on `/mcp` by `Origin`, the MCP token and the method — before
+  it reads any body, and answers an oversize body on `/mcp` 413 with -32700, as `manytalk mcp`
+  answers an oversize line. Tested.
+- **n2**: the documents say the checks come once the head is read, before any body. **n5**: the new
+  legs' failure messages show no token (`redacted`). **n7**: `docs/cli.md` names `prompts/get`.
+- *Recorded, not changed.* **n1**: a client that half-closes its connection after its request is
+  taken for gone (under the modern revision, its request cancelled); the clients in view close
+  only to cancel. **n3**: the listener's end of serving is dropped when the endpoint's inbox is
+  full; the host's grace then ends the endpoint with the process. **n4**: a legacy session lives
+  until `DELETE` or the server's stop — a small dictionary each; an idle bound is a follow-up.
+  **n6**: Ctrl-C ends `serve` at once and leaves the token files, so `mcp header --port` prints a
+  dead token until the next start on that port, and a process that took the port meanwhile would
+  receive a client's requests (SECURITY.md says so); catching `SIGINT` and `SIGTERM` in `serve`, as
+  D127 lets `manytalk mcp` do, would change `serve`'s documented Ctrl-C and is left for the
+  administrator's word. `serve --project --mcp` takes no project lock (C.3's lock is
+  `manytalk mcp`'s): a `manytalk mcp` and a `serve --mcp` may serve one project at once, each
+  writing its sources; a follow-up.
 
 **What the record does not settle, read by the administrator's Claude Code session.** Whether
 Claude Code expands a credential variable as empty in a remote server's headers, whether its debug

@@ -1351,10 +1351,12 @@ diagnostics alone. No route, token or header changes here: `/mcp`, its token of 
   Both tokens are made by `manytalk serve`, apart from the image's body, and handed to the image
   (ADR-035 J.9), so that a supervisor can later hold them across a restart.
 - **`Host` on every request** — the page, the assets, `/ws` and `/mcp` —: it must name
-  `127.0.0.1:<port>` or `localhost:<port>` (the name in any case), else `403` before anything else
-  is read; **`Origin`** on `/ws` and `/mcp`: present and not the server's own
-  (`http://127.0.0.1:<port>`, `http://localhost:<port>`), `403` before the token. A page that DNS
-  rebinding pointed at the loopback fails before any token is read; the token still decides.
+  `127.0.0.1:<port>` or `localhost:<port>` (the name in any case), else `403` once the head is
+  read, before the token and before any body; **`Origin`** on `/ws` and `/mcp`: present and not
+  the server's own (`http://127.0.0.1:<port>`, `http://localhost:<port>`), `403` before the token.
+  On `/mcp` the MCP token and the method are checked before the body is read too, and a body above
+  1 MiB with the token is `413`. A page that DNS rebinding pointed at the loopback fails before any
+  token is read; the token still decides.
 - **The read-only profile** (`--mcp-tools read`, D.5) is, over HTTP with the MCP token of its own,
   a boundary for an agent that never sees the page's token: no request on `/mcp` evaluates,
   changes code or cancels.
