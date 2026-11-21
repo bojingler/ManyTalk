@@ -1876,6 +1876,9 @@ impl SharedHeap {
     ///
     /// Panics on another format or a unit out of bounds.
     pub fn update_unit_seqcst(&self, oop: Oop, unit: usize, mask: u64, bits: u64) {
+        // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        self.guard_region(oop);
         debug_assert!(
             !self.header0(oop).ascii(),
             "writing unit {unit} of {oop:?}, a completed value of the ASCII kind"

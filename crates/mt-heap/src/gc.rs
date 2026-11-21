@@ -813,6 +813,11 @@ impl RuleCell {
         let mut state = lock(&self.state);
         state.switched = switched;
         state.rule = Rule::new(config.clock, config.initial_words, capacity, live);
+        // ADR-033 stage C (G.2): the region's words in this heap's floor.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        {
+            state.rule.floor_extra = crate::frozen::region::floor_extra(config.region_words);
+        }
         state.last_end = Instant::now();
         state.last_top = top;
         state.last_live = live;
@@ -1253,6 +1258,9 @@ impl SharedHeap {
             .saturating_add(threads.saturating_mul(lane))
             .saturating_add(labels.saturating_mul(serial));
         let side = side_table_words(state.side_touched);
+        // ADR-033 stage C (G.2): the frozen region's words count once against the ceiling.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let ceiling = ceiling.saturating_sub(self.config.region_words);
         active.saturating_add(idle.max(worst)).saturating_add(side) <= ceiling
     }
 
@@ -1630,6 +1638,9 @@ impl SharedHeap {
                 return Err(SettingRefused::Switched);
             }
             if let (None, Some(ceiling)) = (self.config.fixed_words, self.config.ceiling_words) {
+                // ADR-033 stage C (G.2): the frozen region's words count once against it.
+                #[cfg(all(feature = "frozen", not(windows)))]
+                let ceiling = ceiling.saturating_sub(self.config.region_words);
                 if live.saturating_mul(2) > ceiling {
                     return Err(SettingRefused::CeilingBelowTwiceLive {
                         ceiling_words: ceiling,

@@ -522,6 +522,10 @@ pub(crate) mod region {
         pub(crate) garbage_marks: AtomicU64,
         pub(crate) garbage_objects: AtomicU64,
         pub(crate) garbage_words: AtomicU64,
+        /// The semispace's objects and words only the dead region objects' outward slots kept
+        /// alive at the last mark (the review's m3, G.6).
+        pub(crate) kept_objects: AtomicU64,
+        pub(crate) kept_words: AtomicU64,
         /// The region's Symbols in the symbol table after the load (the region verifier's count).
         #[cfg(feature = "frozen-verify")]
         pub(crate) table_symbols: AtomicU64,
@@ -659,7 +663,7 @@ pub(crate) mod region {
     pub(crate) fn report_line(region: &Space, state: &Region) -> String {
         format!(
             "frozen: region_words={} objects={} outward_slots={} form_ns={} traces={} trace_ns={} \
-             garbage_marks={} garbage_objects={} garbage_words={}",
+             garbage_marks={} garbage_objects={} garbage_words={} kept_objects={} kept_words={}",
             region.top(),
             state.starts.get().map_or(0, |s| s.len()),
             state.outward().len(),
@@ -669,6 +673,8 @@ pub(crate) mod region {
             state.garbage_marks.load(Ordering::Relaxed),
             state.garbage_objects.load(Ordering::Relaxed),
             state.garbage_words.load(Ordering::Relaxed),
+            state.kept_objects.load(Ordering::Relaxed),
+            state.kept_words.load(Ordering::Relaxed),
         )
     }
 
@@ -715,17 +721,21 @@ pub(crate) mod region {
         }
     }
 
-    /// The words the heap rule's floor counts beyond the semispace's live ones (G.2): the
-    /// region's by default (the integrator's word of 2026-11-21: collections fall where the base's
-    /// do), none under `MANYTALK_FROZEN_FLOOR=own` (the semispace's own L, the alternative read),
-    /// and none for a heap no load gave a region.
-    pub(crate) static FLOOR_EXTRA: std::sync::atomic::AtomicUsize =
-        std::sync::atomic::AtomicUsize::new(0);
+    /// The words the heap rule's floor counts beyond the semispace's live ones for a heap whose
+    /// region holds `region_words` (G.2): the region's by default (the integrator's word of
+    /// 2026-11-21: collections fall where the base's do), none under `MANYTALK_FROZEN_FLOOR=own`
+    /// (the semispace's own L, the alternative read, read once for the process), none for a heap
+    /// no load gave a region (`region_words` 0). Each heap keeps its own (`Rule::floor_extra`).
+    pub(crate) fn floor_extra(region_words: usize) -> usize {
+        static OWN: OnceLock<bool> = OnceLock::new();
+        let own = *OWN
+            .get_or_init(|| std::env::var_os("MANYTALK_FROZEN_FLOOR").is_some_and(|v| v == "own"));
+        if own { 0 } else { region_words }
+    }
 
-    /// Sets [`FLOOR_EXTRA`] at a load that formed a region of `words` words.
-    pub(crate) fn set_floor(words: usize) {
-        let own = std::env::var_os("MANYTALK_FROZEN_FLOOR").is_some_and(|v| v == "own");
-        FLOOR_EXTRA.store(if own { 0 } else { words }, Ordering::Relaxed);
+    /// Drops a region the loader left pending when the heap it was for was refused (G.1).
+    pub(crate) fn drop_pending() {
+        PENDING.with(|p| drop(p.borrow_mut().take()));
     }
 
     /// The seeded defects of the test build (`MANYTALK_FROZEN_DEFECT`; G.8), each one a verifier

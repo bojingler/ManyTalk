@@ -588,7 +588,13 @@ impl Heap {
         let shared =
             SharedHeap::try_new(config).map_err(|refused| ImageError::ReservationRefused {
                 bytes: refused.bytes,
-            })?;
+            });
+        // ADR-033 stage C (G.1): a refused heap leaves no region pending on the thread.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        if shared.is_err() {
+            crate::frozen::region::drop_pending();
+        }
+        let shared = shared?;
         shared.set_nil(nil);
         shared.set_image_root(image_root);
         for (_, record) in classes.iter() {
@@ -735,15 +741,7 @@ impl Heap {
         if shared.config.held() && top >= bound {
             return Err(below(&shared.config, top).expect("a held heap"));
         }
-        // ADR-033 stage C (G.2): the region's words counted with the live ones in E.5's threshold
-        // too, but under `MANYTALK_FROZEN_FLOOR=own`.
-        #[cfg(all(feature = "frozen", not(windows)))]
-        let live_for_floor = {
-            crate::frozen::region::set_floor(shared.region_space().top());
-            live.saturating_add(crate::frozen::region::FLOOR_EXTRA.load(Ordering::Relaxed))
-        };
-        #[cfg(not(all(feature = "frozen", not(windows))))]
-        let live_for_floor = live;
+
         // ADR-033 stage C (G.2): a fixed heap less the frozen region's words.
         #[cfg(all(feature = "frozen", not(windows)))]
         let fixed_words = shared
@@ -752,9 +750,28 @@ impl Heap {
             .map(|f| f.saturating_sub(shared.config.region_words));
         #[cfg(not(all(feature = "frozen", not(windows))))]
         let fixed_words = shared.config.fixed_words;
+        #[cfg(not(all(feature = "frozen", not(windows))))]
         let capacity = match fixed_words {
             Some(fixed) => fixed,
-            None => shared.capacity_words().max(live_for_floor * 2).min(bound),
+            None => shared.capacity_words().max(live * 2).min(bound),
+        };
+        // ADR-033 stage C (G.2; the review's M1): E.5's threshold as the base places it over the
+        // live words and the region's together, the region's words then taken off the index of a
+        // semispace that holds the live words alone, so that the first collection falls a budget
+        // of the base's above the load, as every later one does; none taken under
+        // `MANYTALK_FROZEN_FLOOR=own`.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let capacity = {
+            let extra = crate::frozen::region::floor_extra(shared.config.region_words);
+            match fixed_words {
+                Some(fixed) => fixed,
+                None => shared
+                    .capacity_words()
+                    .max(live.saturating_add(extra).saturating_mul(2))
+                    .saturating_sub(extra)
+                    .max(live)
+                    .min(bound),
+            }
         };
         // ADR-033 D.2 (measuring builds `gc-log` and `gc-census`; slice WS-Z1): with the nursery
         // knob the first collection falls B_Y words above the load's top as every later one does.

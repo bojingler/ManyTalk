@@ -550,53 +550,85 @@ impl SharedHeap {
         for slot in lent {
             slot.trace_lent(crate::Visit::Read, &mut push);
         }
-        while let Some(o) = work.pop() {
-            if !o.is_reference() {
-                continue;
-            }
-            let (view, i): (&crate::space::Space, usize) = if region.covers(o.raw()) {
-                let i = ((o.raw() - region.base) >> 3) as usize;
-                if frozen.get(i) {
+        // The mark: `kept` counts the semispace's words it marks in its second phase.
+        let mark = |work: &mut Vec<Oop>,
+                    active: &mut Starts,
+                    frozen: &mut Starts,
+                    kept: &mut (u64, u64)| {
+            while let Some(o) = work.pop() {
+                if !o.is_reference() {
                     continue;
                 }
-                frozen.set(i);
-                (region, i)
-            } else if space.covers(o.raw()) {
-                let i = ((o.raw() - space.base) >> 3) as usize;
-                if i >= space.top() || active.get(i) {
+                let (view, i): (&crate::space::Space, usize) = if region.covers(o.raw()) {
+                    let i = ((o.raw() - region.base) >> 3) as usize;
+                    if frozen.get(i) {
+                        continue;
+                    }
+                    frozen.set(i);
+                    (region, i)
+                } else if space.covers(o.raw()) {
+                    let i = ((o.raw() - space.base) >> 3) as usize;
+                    if i >= space.top() || active.get(i) {
+                        continue;
+                    }
+                    active.set(i);
+                    (space, i)
+                } else {
                     continue;
+                };
+                let Some(shape) = view.shape_at(i) else {
+                    continue;
+                };
+                if std::ptr::eq(view, space) {
+                    kept.0 += 1;
+                    kept.1 += shape.total_words() as u64;
                 }
-                active.set(i);
-                (space, i)
-            } else {
-                continue;
-            };
-            let Some(shape) = view.shape_at(i) else {
-                continue;
-            };
-            let strong = matches!(
-                shape.format,
-                mt_core::Format::Pointers
-                    | mt_core::Format::CompiledCode
-                    | mt_core::Format::Ephemeron
-            ) && Some(o) != symbol_array;
-            if strong {
-                for s in i + shape.body_offset..i + shape.total_words() {
-                    work.push(Oop::from_raw(view.load(s)));
+                let strong = matches!(
+                    shape.format,
+                    mt_core::Format::Pointers
+                        | mt_core::Format::CompiledCode
+                        | mt_core::Format::Ephemeron
+                ) && Some(o) != symbol_array;
+                if strong {
+                    for s in i + shape.body_offset..i + shape.total_words() {
+                        work.push(Oop::from_raw(view.load(s)));
+                    }
                 }
             }
-        }
+        };
+        let mut first = (0u64, 0u64);
+        mark(&mut work, &mut active, &mut frozen, &mut first);
         let (mut objects, mut words) = (0u64, 0u64);
+        let mut dead = Vec::new();
         for &k in starts.iter() {
             let k = k as usize;
             if !frozen.get(k) {
                 objects += 1;
                 words += region.shape_at(k).map_or(0, |s| s.total_words()) as u64;
+                dead.push(k);
             }
         }
+        // The review's m3 (G.6): what the dead region objects' outward slots keep alive in the
+        // semispace beyond what the roots reach — copied at every collection though garbage.
+        for k in dead {
+            if let Some(shape) = region.shape_at(k)
+                && shape.format.holds_oops()
+            {
+                for s in k + shape.body_offset..k + shape.total_words() {
+                    let o = Oop::from_raw(region.load(s));
+                    if o.is_reference() && !region.covers(o.raw()) {
+                        work.push(o);
+                    }
+                }
+            }
+        }
+        let mut kept = (0u64, 0u64);
+        mark(&mut work, &mut active, &mut frozen, &mut kept);
         let state = self.region_state();
         state.garbage_marks.fetch_add(1, Ordering::Relaxed);
         state.garbage_objects.store(objects, Ordering::Relaxed);
         state.garbage_words.store(words, Ordering::Relaxed);
+        state.kept_objects.store(kept.0, Ordering::Relaxed);
+        state.kept_words.store(kept.1, Ordering::Relaxed);
     }
 }

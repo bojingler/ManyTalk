@@ -99,6 +99,50 @@ fn a_sessions_load_forms_the_region_and_reports_it() {
     assert!(text.contains("frozen: no region"), "{text}");
 }
 
+/// The review's M1 (ADR-033 stage C, G.2): with the region's words counted in the floor the first
+/// collection after the load falls where a heap of one space puts it (`MANYTALK_FROZEN=0`, the
+/// base's placement), within an allocation or two; under the semispace's own L earlier.
+#[test]
+fn the_first_collection_falls_where_the_base_puts_it() {
+    let Some(image) = kernel("first") else {
+        return;
+    };
+    let doit = "| var n c0 | c0 := RuntimeDiagnostics collections at: 1. n := 0. \
+        [ (RuntimeDiagnostics collections at: 1) = c0 ] whileTrue: [ Array new: 1000. n := n + 1 ]. \
+        n";
+    let count = |env: &[(&str, &str)]| -> i64 {
+        let mut command = common::manytalk_command();
+        command.args(["run", "--image", image.to_str().unwrap(), "--eval", doit]);
+        for (k, v) in env {
+            command.env(k, v);
+        }
+        let out = command.output().expect("the manytalk binary runs");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .last()
+            .unwrap_or_default()
+            .trim()
+            .parse()
+            .expect("the doit answers a count")
+    };
+    let base = count(&[("MANYTALK_FROZEN", "0")]);
+    let frozen = count(&[]);
+    let own = count(&[("MANYTALK_FROZEN_FLOOR", "own")]);
+    assert!(
+        (frozen - base).abs() <= 2,
+        "the first collection after {frozen} arrays of 1 000 slots, the base's after {base}"
+    );
+    assert!(
+        own < base,
+        "under its own L the first collection comes earlier: {own}, {base}"
+    );
+}
+
 #[cfg(feature = "frozen-verify")]
 #[test]
 fn the_region_verifier_passes_a_run_under_gc_stress() {
