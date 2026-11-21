@@ -865,19 +865,19 @@ impl SharedHeap {
         // creation, so that a malformed value stops the start.
         #[cfg(any(feature = "gc-log", feature = "gc-census"))]
         let _ = nursery::words();
-        // ADR-033 stage C (the prototype's feature `frozen`): the region the loader formed on
-        // this thread, or an empty one, and an empty fourth space.
-        #[cfg(all(feature = "frozen", not(windows)))]
-        let spaces = [
-            first,
-            second,
-            frozen::region::take_pending(config.base),
-            Space::over(config.base + 3 * SPACE_STRIDE, Vec::new()),
-        ];
-        #[cfg(not(all(feature = "frozen", not(windows))))]
-        let spaces = [first, second];
         let heap = SharedHeap {
-            spaces,
+            // ADR-033 stage C (the prototype's feature `frozen`): the region the loader formed on
+            // this thread, or an empty one, and an empty fourth space; the two semispaces alone
+            // as main writes them otherwise, so that the default build's code is main's.
+            #[cfg(not(all(feature = "frozen", not(windows))))]
+            spaces: [first, second],
+            #[cfg(all(feature = "frozen", not(windows)))]
+            spaces: [
+                first,
+                second,
+                frozen::region::take_pending(config.base),
+                Space::over(config.base + 3 * SPACE_STRIDE, Vec::new()),
+            ],
             active: AtomicUsize::new(0),
             threshold: AtomicUsize::new(initial),
             capacity: AtomicUsize::new(initial),
