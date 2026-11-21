@@ -3407,3 +3407,72 @@ a known limit, its fix merged after the tag); step 5's checks bind the release m
 amendments made at the merges; ADR-033 and ADR-035 stay Proposed. 0.5.0 is dated 2026-11-21 and
 tagged `v0.5.0` with both archives, built by the gate's steps 8 and 9 from the tagged commit on
 both machines.
+
+## Notes of slice WS-RC5 (ADR-034 A.4, B.6; the administrator's decision D131; 2026-11-21)
+
+A bounded look of about two hours, from main 88b20485, at 0.5.0's known limit "A heap that slides
+nearly whole waits in one long chain". It reads; the fix it recommends is decided separately
+(D131). Everything run was untimed, on the administrator's Linux machine, which was not quiet: a
+time read there is information, never a verdict. Chains and counts are exact.
+
+**What was built** (the slice's branch only; nothing shipped changes): the measuring build
+`gc-log` records beside each compaction's `chain` the chain its own plan would have under two
+choices (`compact::what_if`, `compact::cut_chain`, `gc_log::WHAT_IF_NAMES`), from the plan alone:
+nothing slides differently. A model of A.4's plan over synthetic layouts was kept outside the
+repository. The `switch` row's first sample (both executors, 768M and 1G) and the `compact` row's
+sample at 1 GiB (f = 0.9, 0.99 and 0.999 scattered, 0.999 at the top) were run on that build.
+
+**Why the chain forms: confirmed.** A.4's rule makes region s wait for the regions below whose read
+range meets W(s), and W(s) starts δ(s) words below first(s), δ(s) the dead words below s. While
+δ(s) is less than two regions' words, s waits for s − 1 (and s − 2), the longer of them s − 1; at
+δ(s) of k regions it waits for s − k. So the chain is Σ over the regions above the dense prefix of
+1 ÷ max(1, ⌊δ(s) ÷ R⌋), R the region's 2 048 words. That sum matched A.4's plan within 4 % in every
+layout modelled (a gap of 18 to 82 080 words below 8 192 live regions; scattered garbage at f = 0.9
+to 0.99999). A.4's model is the sum for uniformly scattered garbage (4 to 14 % below the plan at f
+= 0.9 to 0.999), says nothing where n(1 − f) < 1, and reads the heap's f, while garbage above a run
+shifts nothing in it. In the `switch` row's long chains (rerun here: 3 092 to 35 455 regions) the
+chain is, within about 1 %, the count of regions from the dense prefix to where the dead words
+below pass four regions' words: δ stays under two regions' words for nearly every region of the
+run, and under 7 600 words for all of it (the first option's count, below). In the worst (72.7 M
+words moved) the 58 M dead words of the young garbage lie above the live set.
+
+**How often.**
+- In the `switch` row (`auto` under 768M and 1G) 21 of 159 compactions have a chain past 1 000
+  regions on the Linux machine, 20 of 138 on the Windows machine, 17 of 207 in WS-P10.1's runs on
+  the release machine; the longest slide of a run is one of them in 12 of 12 runs, 10 of 12 and 8
+  of 12.
+- The shapes: a few dead words at the semispace's base (the dense prefix reads 0.0 M), where a
+  copy's order puts the roots' first referents, a program's own collections among them
+  (plausible); a small death low in a held live set, an `OrderedCollection`'s outgrown array
+  (plausible); a growing live set whose new words hold thin garbage (the `compact` row's
+  compactions while its graph is built under `always`: chains of 3 319 to 5 027; scattered at f =
+  0.999: 5 785).
+- At the default ceiling (a quarter of physical memory, D92) `auto` compacts only past about a
+  quarter of the ceiling live (D116), a sixteenth of physical memory; a near-whole slide at the
+  rate read, 0.33 to 0.56 ms per live MiB, takes about 0.34 to 0.57 s per GiB slid (derived).
+  Requested compactions and `always` meet it at any size.
+
+**What would break it** (the chains the prototype read on the same heaps; the costs derived):
+
+| Option | The chains read | Words, passes, memory | A.4's invariants, A.8 |
+|---|---|---|---|
+| A dense prefix that leaves dead words in place (B.6), a budget of 4 regions' words | `switch`: every chain past 1 000 to 2 to 16, the words moved 0 to 20.8 M where 6.3 to 72.7 M moved; `compact` while built: 2 652 to 4 389 | fewer words moved; no pass; the dead words kept, at most the budget (64 KiB) | no write into an unread range holds; the layout keeps gaps, each written as a filler (their slots are stale); the oracle and the threshold over the top to be checked |
+| The same at 0.1 % and 1 % of the live words | `compact` while built: 517 to 2 409 and 1 | 1 % kept all the garbage at f = 0.99, 0.1 % at 0.999: nothing reclaimed | as above |
+| Shadow slides at a cap k: a region whose chain would pass k slides into a buffer of its own (W at most two regions), its copy back gated by A.4's waits | every chain to k + 1 or k + 2 (a large object's region is never shadowed): 65 to 66 at k = 64, 257 to 258 at 256 | every word still moved; 12 to 1 417 regions shadowed at 64, 3 to 529 at 256, their 0.02 to 2.72 M and 0.01 to 1.07 M words copied twice; buffers as large, or a pool | no write into an unread range holds; the layout word for word (A.8); the model check to add the shadow and its copy back |
+| Read ranges buffered at a stride (not prototyped) | as shadows where δ is under two regions | δ(s) words a cut, growing with δ; a slide that reads from two places | a reader of two sources to model |
+| A shift rounded to whole regions | (not prototyped) | a shift can only shrink, so it keeps dead words: the prefix's option, spread | as the prefix |
+| Destination-driven filling | the same order: a destination waits for its sources to be read | — | — |
+
+Destination-driven parallel compactors meet the same chain; HotSpot's answers (recollection, not
+checked) are a dense prefix with dead wood and, later, shadow regions: the first and third rows.
+
+**The recommendation.** A fix slice of shadow slides, medium by judgement (about 300 to 500 lines
+with its tests): the cut in the plan (one linear pass), a shadow's slide and its copy back as work
+(a large object's pieces rewritten after it), a bounded pool of buffers (a would-be shadow without
+one waits as today), the model check and a seeded defect (E.4); then the `switch` and `compact`
+rows timed on the x86-64 machines. It bounds every chain whatever the garbage's shape and keeps
+A.8. The slide then runs at the parallel rate: about 28 to 50 ms for 72.7 M words at the `compact`
+row's 0.05 to 0.09 ms per live MiB (derived), against WS-P10.2's 159 to 282 ms. The prefix with
+dead words stays B.6's choice by readings: here a four-region budget would move nothing in the
+`switch` row's worst compactions, but it changes A.8's layout and leaves long chains on thin
+garbage.

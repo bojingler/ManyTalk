@@ -2082,6 +2082,9 @@ struct Leader<'j, 'a> {
     /// The longest chain of waits among the slides, in regions (measuring build `gc-log`; B.4).
     #[cfg(feature = "gc-log")]
     chain: usize,
+    /// Slice WS-RC5's what-ifs (measuring build `gc-log`; a prototype, [`what_if`]).
+    #[cfg(feature = "gc-log")]
+    what_if: [u64; crate::gc_log::WHAT_IF_FIELDS],
 }
 
 impl Leader<'_, '_> {
@@ -2445,6 +2448,7 @@ impl Leader<'_, '_> {
                     region.wait_to.load(Ordering::Relaxed) as usize,
                 )
             });
+            self.what_if = what_if(side, &ne, live, job.top, job.regions, dense);
         }
         let _ = job.ne.set(ne.into_boxed_slice());
         live
@@ -2482,6 +2486,201 @@ pub(crate) fn longest_chain(ne: &[u32], waits: impl Fn(usize) -> (usize, usize))
         longest = longest.max(chain[j]);
     }
     longest
+}
+
+/// Slice WS-RC5's prototype (a bounded look, the administrator's decision D131; never shipped):
+/// [`longest_chain`] where a region whose chain would pass `cap` slides into a shadow instead — a
+/// buffer of its own, its write range W at most two regions (no large object), ADR-034 A.4's waits
+/// then gating only the shadow's copy back into W —, so that the regions waiting for its read wait
+/// for a chain of one.
+/// Answers the longest chain (a copy back's depth included), the regions shadowed and their words.
+/// `w_len(j)` the words of the `j`-th region's W.
+#[cfg(any(test, feature = "gc-log"))]
+pub(crate) fn cut_chain(
+    n: usize,
+    waits: impl Fn(usize) -> (usize, usize),
+    w_len: impl Fn(usize) -> usize,
+    cap: usize,
+) -> (usize, usize, usize) {
+    let mut chain = vec![0usize; n];
+    let mut window: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    let mut pushed = 0;
+    let (mut longest, mut shadows, mut words) = (0, 0, 0);
+    for j in 0..n {
+        let (from, to) = waits(j);
+        while pushed < to {
+            while window.back().is_some_and(|&k| chain[k] <= chain[pushed]) {
+                window.pop_back();
+            }
+            window.push_back(pushed);
+            pushed += 1;
+        }
+        while window.front().is_some_and(|&k| k < from) {
+            window.pop_front();
+        }
+        let before = if from < to {
+            window.front().map_or(0, |&k| chain[k])
+        } else {
+            0
+        };
+        let c = before + 1;
+        longest = longest.max(c);
+        let len = w_len(j);
+        if c > cap && len <= 2 * REGION_WORDS {
+            chain[j] = 1;
+            shadows += 1;
+            words += len;
+        } else {
+            chain[j] = c;
+        }
+    }
+    (longest, shadows, words)
+}
+
+/// Slice WS-RC5's prototype: a [`SlidePlan`] over vectors, for [`what_if`].
+#[cfg(feature = "gc-log")]
+struct VecPlan<'a> {
+    first: &'a [usize],
+    new_first: &'a [usize],
+    waits: Vec<(usize, usize)>,
+}
+
+#[cfg(feature = "gc-log")]
+impl SlidePlan for VecPlan<'_> {
+    fn regions(&self) -> usize {
+        self.first.len()
+    }
+
+    fn first(&self, j: usize) -> usize {
+        self.first[j]
+    }
+
+    fn new_first(&self, j: usize) -> usize {
+        self.new_first[j]
+    }
+
+    fn set_waits(&mut self, j: usize, _waits: u32, from: u32, to: u32) {
+        self.waits[j] = (from as usize, to as usize);
+    }
+
+    fn waits(&self, j: usize) -> (u32, u32) {
+        (self.waits[j].0 as u32, self.waits[j].1 as u32)
+    }
+
+    fn set_unblock(&mut self, _j: usize, _from: u32, _to: u32) {}
+}
+
+/// Slice WS-RC5's prototype: a what-if plan's waits, its write ranges' starts and the dead words
+/// its prefix keeps.
+#[cfg(feature = "gc-log")]
+type PrefixPlan = (Vec<(usize, usize)>, Vec<usize>, usize);
+
+/// Slice WS-RC5's prototype (measuring build `gc-log`; never shipped): this compaction's chain of
+/// waits under other choices (ADR-034 A.4, B.6), from its plan alone — nothing slides differently.
+/// `dense` the exact dense prefix in regions. The fields are `gc_log::WHAT_IF_NAMES`'.
+///
+/// - A dense prefix with dead words left in place (B.6's choice): the highest region p from the
+///   exact prefix up, below the region of the last object, whose dead words below stay within the
+///   budget (4 regions' words, 0.1 % and 1 % of the live words); below p nothing moves, above it new(x) is the plan's new(x) plus those
+///   dead words. Its words, the dead words it leaves, about the words that would move (the live
+///   words from the first region at or above p that is not full) and the chain, A.4's sweeps
+///   ([`plan_slides`]) over the changed write ranges.
+/// - Shadow slides ([`cut_chain`]) over the plan's own waits at caps of 64 and 256 regions, and at
+///   64 over the 0.1 % prefix's.
+#[cfg(feature = "gc-log")]
+fn what_if(
+    side: Side<'_>,
+    ne: &[u32],
+    live: usize,
+    top: usize,
+    regions: usize,
+    dense: usize,
+) -> [u64; crate::gc_log::WHAT_IF_FIELDS] {
+    let mut out = [0u64; crate::gc_log::WHAT_IF_FIELDS];
+    let n = ne.len();
+    if n == 0 {
+        return out;
+    }
+    let plan = Plan {
+        side,
+        ne,
+        short: false,
+    };
+    let first: Vec<usize> = (0..n).map(|j| plan.first(j)).collect();
+    let new_first: Vec<usize> = (0..n).map(|j| plan.new_first(j)).collect();
+    let waits: Vec<(usize, usize)> = (0..n)
+        .map(|j| {
+            let (from, to) = plan.waits(j);
+            (from as usize, to as usize)
+        })
+        .collect();
+    // D(r), the live words below region r's start; the live words past the last region.
+    let dest = |r: usize| {
+        if r >= regions {
+            live
+        } else {
+            side.regions[r].dest.load(Ordering::Relaxed)
+        }
+    };
+    let dead_below = |r: usize| (r * REGION_WORDS).min(top) - dest(r);
+    let full =
+        |r: usize| dest(r + 1) - dest(r) == REGION_WORDS.min(top.saturating_sub(r * REGION_WORDS));
+    let w_len = |news: &[usize], end: usize, j: usize| {
+        let next = if j + 1 < n { news[j + 1] } else { end };
+        next.saturating_sub(news[j])
+    };
+    let mut dw01: Option<PrefixPlan> = None;
+    // The prefix never takes the region of the last object: past it lies only garbage, which a
+    // prefix would keep for nothing.
+    let last = ne[n - 1] as usize;
+    for (k, budget) in [(0, 4 * REGION_WORDS), (4, live / 1000), (8, live / 100)] {
+        let mut p = dense.min(regions);
+        while p < last && dead_below(p + 1) <= budget {
+            p += 1;
+        }
+        let left = dead_below(p);
+        let mut q = p;
+        while q < regions && full(q) {
+            q += 1;
+        }
+        let moved = live - dest(q);
+        let news: Vec<usize> = (0..n)
+            .map(|j| {
+                if (ne[j] as usize) < p {
+                    first[j]
+                } else {
+                    new_first[j] + left
+                }
+            })
+            .collect();
+        let mut vp = VecPlan {
+            first: &first,
+            new_first: &news,
+            waits: vec![(0, 0); n],
+        };
+        plan_slides(&mut vp, live + left);
+        let chain = longest_chain(ne, |j| vp.waits[j]);
+        out[k] = (p * REGION_WORDS).min(top) as u64;
+        out[k + 1] = left as u64;
+        out[k + 2] = moved as u64;
+        out[k + 3] = chain as u64;
+        if k == 4 {
+            dw01 = Some((vp.waits, news, left));
+        }
+    }
+    for (k, cap) in [(12, 64), (15, 256)] {
+        let (chain, shadows, words) =
+            cut_chain(n, |j| waits[j], |j| w_len(&new_first, live, j), cap);
+        out[k] = chain as u64;
+        out[k + 1] = shadows as u64;
+        out[k + 2] = words as u64;
+    }
+    if let Some((w, news, left)) = dw01 {
+        let (chain, shadows, _) = cut_chain(n, |j| w[j], |j| w_len(&news, live + left, j), 64);
+        out[18] = chain as u64;
+        out[19] = shadows as u64;
+    }
+    out
 }
 
 /// The regions that hold an object, ascending, as A.4's two sweeps read and write them
@@ -2939,6 +3138,8 @@ impl SharedHeap {
             rescans: 0,
             #[cfg(feature = "gc-log")]
             chain: 0,
+            #[cfg(feature = "gc-log")]
+            what_if: [0; crate::gc_log::WHAT_IF_FIELDS],
         };
         let erased: &dyn Helpable = &job;
         // SAFETY: only the trait object's lifetime bound changes (the layout is the same); the
@@ -3179,6 +3380,8 @@ impl SharedHeap {
             rescans,
             #[cfg(feature = "gc-log")]
             chain,
+            #[cfg(feature = "gc-log")]
+            what_if,
             ..
         } = leader;
         lanes.push(lane);
@@ -3341,6 +3544,7 @@ impl SharedHeap {
                     install_ns: started
                         .checked_add(pause)
                         .map_or(0, |end| ns(clear_end, end)),
+                    what_if,
                 }),
                 switched: placed.switched,
                 returned: placed.returned,
