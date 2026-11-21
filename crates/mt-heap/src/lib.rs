@@ -160,6 +160,11 @@ pub mod rule;
 // ADR-034 E.4 (slice WS-RC0): the layout oracle against the copy and its seeded defects.
 #[cfg(test)]
 mod settings_tests;
+// ADR-034 A.4 as amended (the administrator's decision D132; slice WS-RC6): the shadow slides —
+// the plan's cut, the pool, the slides into buffers and their copies back — against the layout
+// oracle, and their seeded defects.
+#[cfg(test)]
+mod shadow_tests;
 #[cfg(test)]
 mod slide_tests;
 // ADR-034 E.4 (slice WS-RC0): the layout oracle, a serial sliding compaction, for the tests and

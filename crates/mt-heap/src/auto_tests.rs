@@ -10,7 +10,6 @@ use std::sync::atomic::Ordering;
 
 use mt_core::{Branch, ClassIndex, Format, Oop};
 
-use crate::compact::longest_chain;
 use crate::gc::{copy_unfit_once_here, give_back_min_here, side_table_words};
 use crate::rule::Method;
 use crate::{
@@ -649,34 +648,6 @@ fn the_rule_reads_the_pause_per_method() {
     let e = copy.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Copy);
     assert_eq!(d, e);
     assert_eq!(Method::Compact.name(), "compact");
-}
-
-/// B.4's longest chain of waits (`gc-log`): one more than the longest of the regions waited for,
-/// over windows whose bounds rise.
-#[test]
-fn the_longest_chain_of_waits() {
-    let ne = [0u32; 6];
-    // None waits: chains of one.
-    assert_eq!(longest_chain(&ne, |_| (0, 0)), 1);
-    // Each waits for the one before it: a chain through all six.
-    assert_eq!(longest_chain(&ne, |j| (j.saturating_sub(1), j)), 6);
-    // Each waits for the two before it.
-    assert_eq!(longest_chain(&ne, |j| (j.saturating_sub(2), j)), 6);
-    // Two independent runs of three: 0←1←2, 3←4←5.
-    let waits = [(0, 0), (0, 1), (1, 2), (3, 3), (3, 4), (4, 5)];
-    assert_eq!(longest_chain(&ne, |j| waits[j]), 3);
-    assert_eq!(longest_chain(&[], |_| (0, 0)), 0);
-    // Slice WS-RC5's prototype: shadow slides cut a chain through all at the cap.
-    let all = |j: usize| (j.saturating_sub(1), j);
-    assert_eq!(
-        crate::compact::cut_chain(1000, all, |_| 100, 64),
-        (65, 15, 1500)
-    );
-    // A region whose write range passes two regions (a large object) is never shadowed.
-    assert_eq!(
-        crate::compact::cut_chain(1000, all, |_| 4097, 64),
-        (1000, 0, 0)
-    );
 }
 
 // ---- The independent review's findings (2026-11-18), their demonstrations as checks ----

@@ -27,7 +27,7 @@ use crate::space::Chunk;
 use crate::{AllocRequest, Compaction, Heap, HeapConfig, RootSet};
 
 /// The configuration of [`config`] whose full and requested collections compact.
-fn compacting(threads: u32) -> HeapConfig {
+pub(crate) fn compacting(threads: u32) -> HeapConfig {
     HeapConfig {
         compaction: Compaction::Always,
         ..config(threads)
@@ -37,7 +37,7 @@ fn compacting(threads: u32) -> HeapConfig {
 /// Everything a collection left that the layout is: the active semispace's words below its top,
 /// the chunk table, the `IdTable`, the roots, and what the statistics say it did.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Snapshot {
+pub(crate) struct Snapshot {
     words: Vec<u64>,
     chunks: Vec<Chunk>,
     ids: Vec<(u64, u64)>,
@@ -46,7 +46,7 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn of(heap: &Heap, roots: &RootSet, before: &crate::GcStats) -> Snapshot {
+    pub(crate) fn of(heap: &Heap, roots: &RootSet, before: &crate::GcStats) -> Snapshot {
         let space = heap.shared.active_space();
         let words = (0..space.top()).map(|i| space.load(i)).collect();
         let mut ids: Vec<(u64, u64)> = crate::lock(&heap.shared.ids)
@@ -64,7 +64,7 @@ impl Snapshot {
     }
 
     /// Where `self` differs from `other`, the oracle's: the first word, or the first part.
-    fn difference(&self, other: &Snapshot) -> Option<String> {
+    pub(crate) fn difference(&self, other: &Snapshot) -> Option<String> {
         if self.words != other.words {
             let at = self
                 .words
@@ -467,10 +467,14 @@ fn the_adversarial_order_lays_the_heap_out_as_the_oracle() {
 }
 
 /// A.3: the side tables are 360 bytes per region of 16 KiB — 256 of bitmap, 64 of block offsets,
-/// 40 of record —, about 2.2 % of the words they cover.
+/// 32 of record and, since slice WS-RC6 (D132), 8 of shadow pool —, about 2.2 % of the words they
+/// cover.
 #[test]
 fn the_side_tables_are_360_bytes_a_region() {
-    assert_eq!(size_of::<crate::compact::Region>(), 40);
+    assert_eq!(
+        size_of::<crate::compact::Region>() + 8 * crate::compact::POOL_WORDS_PER_REGION,
+        40
+    );
     let words = 1 << 27;
     let bytes = side_table_bytes(words);
     let regions = words / crate::compact::REGION_WORDS;
@@ -515,7 +519,7 @@ fn the_side_tables_are_360_bytes_a_region() {
 // The seeded defects (E.4's table).
 
 /// The message of a panic's payload.
-fn message(payload: Box<dyn std::any::Any + Send>) -> String {
+pub(crate) fn message(payload: Box<dyn std::any::Any + Send>) -> String {
     payload
         .downcast_ref::<&str>()
         .map(|s| s.to_string())
@@ -525,7 +529,7 @@ fn message(payload: Box<dyn std::any::Any + Send>) -> String {
 
 /// Runs `f` with `defect` seeded into the one-thread compactions this thread leads, which unwind on
 /// a panic: the panic's message, or `None`.
-fn seeded(defect: Defect, f: impl FnOnce()) -> Option<String> {
+pub(crate) fn seeded(defect: Defect, f: impl FnOnce()) -> Option<String> {
     seed_defect(Some(defect));
     unwind_here(true);
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
@@ -562,7 +566,7 @@ fn caught_against_the_oracle(defect: Defect, rounds_seeded: usize) -> String {
 }
 
 /// Whether `what` names one of the checks E.4 names for a defect.
-fn by_one_of(what: &str, checks: &[&str]) -> bool {
+pub(crate) fn by_one_of(what: &str, checks: &[&str]) -> bool {
     checks.iter().any(|c| what.contains(c))
 }
 
@@ -575,7 +579,7 @@ const THIRD_VISIT: &str = "the third visit";
 /// verifier when the heap comes out whole, or, when the overwritten words are read again inside the
 /// slide — a large object's slots rewritten in pieces after another region's slide overwrote them,
 /// a header read where an object lay —, `Space::index`'s assertion or the shape's.
-const OVERWRITTEN: &[&str] = &[
+pub(crate) const OVERWRITTEN: &[&str] = &[
     LAYOUT_ORACLE,
     VERIFIER,
     "valid header",
