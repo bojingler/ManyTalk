@@ -3871,3 +3871,64 @@ counted such picks: 6 in 160 000 seeds at 63 workers and 15 at 8 workers under `
 Level 0 documents as stale, is read from the code. With the fix, the image's suite passes under
 the reference executor with and without `--level0`, as do the tests of `mt-sched`, `mt-interp` and
 `mt-facilities`.
+
+## Fix notes (WS-K29, after 0.5.0): a wait left by a cancellation at a checkpoint (2026-11-21)
+
+The WS-K28 review's m1, left open by its re-check: a process cancelled while held at a declared
+checkpoint keeps its entry in the hold list. B.4 delivers the cancellation at the `Resend` frame's
+safepoint and leaves the wait unperformed, and the process never arrives at the checkpoint again,
+so nothing took the entry off: only a release, an uninstall or the next install do. The same holds
+for an `await:`'s registration among the awaiters, and for the Level 0 holds delivered at a
+`ReExecute` or `Level0Checkpoint` frame (ADR-022 N.2, F.4), which list the process's own pid.
+
+### What a leftover did
+
+- **The release woke the pid** (from the code). B.2 tolerates such a wake by construction: pids
+  are never reused, a terminated process's wake is moot, and a process waiting for something else
+  re-validates and parks again. Harmless, but a spurious wake for nothing.
+- **The deadlock report named the wait the process had left** (confirmed). It looks a parked
+  process up by its pid, the first entry first: a process cancelled at `#k29Held` whose `ensure:`
+  block then awaited `#k29After` was reported "parked at #k29Held waiting for #k29Late"; an awaiter
+  cancelled at `#k29Never` and awaiting `#k29Cleanup` from its `ensure:` block, "awaiting
+  #k29Never".
+- **A counted awaiter kept parallel mode's unscripted passes on the lock** (confirmed). The
+  awaiters' count stayed raised, so every later checkpoint pass without a script took the
+  checkpoint lock to wake the awaiter (`pass_if_unscripted` answered `false`; the M2 exit's
+  measurements showed that lock at 8 % of 15 workers), until somebody arrived at the name or a
+  script was uninstalled. From the code: `manytalk test --parallel` cancels the processes a test
+  left behind, awaiters among them, and uninstalls only a script, so such an awaiter stayed
+  counted for the rest of the run.
+- **A settlement's later hold** no longer waits for the old entry since WS-K28 compares the
+  hold's own checkpoint (`holds_at_checkpoint`).
+- **Not affected.** A script's completion and `orders` read the script's progress, where the
+  arrival stays recorded (A.1: a process cancelled while holding still completes the script);
+  `RuntimeDiagnostics processes` and the Processes view read each process's own wait edge.
+
+### Fix
+
+`Scheduler::withdraw_checkpoint_waits(pid)` takes, under the checkpoints' lock, the process's
+entries off the hold list and off the awaiters, and lowers the awaiters' count by the entries it
+took. The interpreter calls it where a wait resumes and the cancellation is delivered — the
+`Resend`, `ReExecute` and `Level0Checkpoint` frames, through `exec::safepoint_at_wait` — before the
+unwinding runs any `ensure:` block. A process is listed for the one wait it parked at, so every
+entry naming it is that wait's. The arrival and the name's holder stay recorded: a process that
+arrives at the name again from an `ensure:` block is the holder's re-arrival, as before, held
+until the release, and `reach` now lists it again when its entry was withdrawn (a re-arrival used
+to find itself listed). A helper's hold entry (ADR-022 F.4) is listed under its own id, never the
+owner's pid, and the owner's cancellation reaches it through the attempt's abandonment (C.8), not
+through this path: its token is stale at the release, whose pick retires it. Without a script and
+without an awaiter the withdrawal is two loads at a cancellation's delivery to a parked process;
+no other path changes.
+
+### Tests
+
+In `mt-interp`'s executor tests, under the reference executor:
+`a_hold_cancelled_at_its_checkpoint_leaves_the_hold_list` (the deadlock report names the await,
+the hold list no longer names the process),
+`an_await_cancelled_at_its_checkpoint_leaves_the_awaiters` (no script), and
+`a_cancelled_hold_arriving_again_holds_until_its_release` (the re-arrival from the `ensure:` block
+holds and resumes on the release); under the parallel executor at two workers,
+`an_await_cancelled_under_the_parallel_executor_leaves_the_unscripted_pass_free`. The first, second
+and fourth fail without the fix, the third passes without it. Two mutations: without the
+re-arrival's listing the third fails; withdrawing the hold but not the await fails the second and
+the fourth.

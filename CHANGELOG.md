@@ -67,6 +67,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `ConformanceTransferTest>>testRecipientTerminatesWhileProducerInsidePublication` about one seed
   in 30 000 to 90 000 at 63 workers under `--level0`, in 0.4.0 and 0.5.0 alike. A program
   without a `ScheduleScript` runs as before.
+- A process cancelled while it holds at a scripted checkpoint, or while it waits in `Checkpoint
+  await:`, no longer stays listed there (ADR-011's fix notes "WS-K29"; the WS-K28 review's m1): the
+  deadlock report named the wait it had left once its `ensure:` block waited elsewhere, the
+  checkpoint's release woke it for nothing, and under the parallel executor a cancelled awaiter
+  kept every later checkpoint pass on the checkpoint lock until somebody arrived at its name. An
+  arrival at the same name from the `ensure:` block still holds until the release.
 
 ## [0.5.0] - 2026-11-21
 

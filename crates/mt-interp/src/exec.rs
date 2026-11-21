@@ -241,6 +241,30 @@ pub(crate) fn safepoint(
     None
 }
 
+/// The safepoint where a wait resumes — a `Resend`, `ReExecute` or `Level0Checkpoint` frame on
+/// top (ADR-011 B.2, B.4): a cancellation delivered here leaves the wait unperformed, so the
+/// process first withdraws from the checkpoints it waits at, its hold-list entry and its
+/// registration among the awaiters (`Scheduler::withdraw_checkpoint_waits`; slice WS-K29), before
+/// the unwinding runs its `ensure:` blocks. Without a cancellation it is [`safepoint`]; without a
+/// script and an awaiter the withdrawal is two loads.
+pub(crate) fn safepoint_at_wait(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+) -> Option<Step> {
+    if process.accept_cancellation() {
+        interp
+            .sched
+            .withdraw_checkpoint_waits(mt_core::Pid(process.pid));
+        return Some(interp.unwind(
+            heap,
+            process,
+            Pending::Terminate(mt_process::Termination::Cancelled),
+        ));
+    }
+    None
+}
+
 /// Whether an attempt of restricted Level 0 lives in `process`'s table (ADR-022 D.6: the one
 /// load every barrier and observation of the `Level0` mode pays while none does).
 #[inline(always)]
