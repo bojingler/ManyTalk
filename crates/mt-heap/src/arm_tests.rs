@@ -51,11 +51,15 @@ fn alloc(heap: &mut Heap, class: ClassIndex, roots: &mut RootSet, slots: usize, 
 }
 
 /// The side tables' bytes committed for a compaction whose carved top is `top`: every table's
-/// share of whole regions up to the one that holds the top (`SideTables::take_up`).
+/// share of whole regions up to the one that holds the top (`SideTables::take_up`), the shadow
+/// pool's among them (slice WS-RC6).
 fn committed_for(top: usize) -> usize {
     let regions = (top + 1).div_ceil(REGION_WORDS);
     let blocks = regions * (REGION_WORDS / 64);
-    blocks * 8 + blocks * 2 + regions * size_of::<crate::compact::Region>()
+    blocks * 8
+        + blocks * 2
+        + regions
+            * (size_of::<crate::compact::Region>() + 8 * crate::compact::POOL_WORDS_PER_REGION)
 }
 
 /// ADR-034 A.9, C.4, C.5 (slice WS-RC3): on the arm the side tables are reservations of their own

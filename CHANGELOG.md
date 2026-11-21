@@ -50,6 +50,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   by `serve` or `mcp`, `runSchedule:during:` skips: a schedule script would steer every process of
   the image. Two primitives: `scheduleInstalled` and `faultClear`.
 
+### Changed
+
+- The compaction's slide bounds its chains of waits (ADR-034 A.4 as amended; the administrator's
+  decision D132; slice WS-RC6): a region whose chain would pass 256 regions becomes a **shadow**,
+  which slides into a buffer of its own, waiting for none, and is copied back once its own waits
+  are done; the buffers are a side table of one word per region, one buffer per 4 096 regions,
+  within the side tables' 360 bytes per region (the region record gave up 8), so the ceiling's
+  arithmetic is unchanged; a shadow whose waits end before a thread takes it slides in place.
+  The layout is unchanged at any thread count; the words a shadow buffers are copied twice. In
+  the untimed `gc-log` readings of the `switch` and `compact` rows every compaction with a buffer
+  plans chains of at most 257 regions, where A.4's ran to 35 453. 0.5.0's known limit "A heap that
+  slides nearly whole waits in one long chain" is so bounded in the plan; its times on the x86-64
+  machines are still to be read, and a compaction of fewer than 4 096 carved regions (64 MiB) has
+  no buffer, its chains A.4's. The `gc-log` record's `chain=` is the chain with the cut, beside
+  `chain_uncut=` and the shadows' counts; WS-RC5's dense-prefix what-ifs stay in it.
+
 ### Fixed
 
 - The MCP endpoint's `image_info` counts, in `changesLost`, a gap of the change records' feed that

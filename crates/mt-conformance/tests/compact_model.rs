@@ -761,9 +761,12 @@ fn layouts() -> Vec<Vec<(usize, bool)>> {
     out
 }
 
+/// A cut and a pool: the cap in regions and the buffers.
+type Cut = (usize, u8);
+
 /// The cuts and pools the shadows are checked at (D132): a cap of one or two regions, so that the
 /// small layouts' chains pass it, with one buffer — taken again by shadow after shadow — and two.
-const CUTS: &[(usize, u8)] = &[(1, 1), (1, 2), (2, 1)];
+const CUTS: &[Cut] = &[(1, 1), (1, 2), (2, 1)];
 
 #[test]
 fn the_slides_waits_hold_on_every_layout() {
@@ -831,7 +834,7 @@ fn the_shadows_and_their_copies_back_hold_on_every_layout() {
 
 /// Each seeded defect, the property its counterexample must break on some layout, and the cut and
 /// pool it is checked at (none for the plan's own defects).
-const SEEDED: &[(Defect, &str, Option<(usize, u8)>)] = &[
+const SEEDED: &[(Defect, &str, Option<Cut>)] = &[
     (Defect::WaitsOneShort, PROPERTY_W, None),
     (Defect::UnblockOneShort, PROPERTY_S, None),
     (Defect::ShadowNotJoined, PROPERTY_W, Some((1, 2))),

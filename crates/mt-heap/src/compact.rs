@@ -31,9 +31,12 @@
 //!    [`BLOCK_WORDS`] the live words before it in its region, by stripes of regions in parallel;
 //!    each region's destination D(r) by an exclusive prefix sum (the stripes' totals scanned on the
 //!    leader, the regions filled in parallel), so that **new(A) = D(r) + offset(b) + popcount(bits
-//!    of b below A)**, with no forwarding word. Then on the leader, two sweeps over the regions'
-//!    records give each region the regions it waits for and the range it unblocks (A.4), and the
-//!    dense prefix, the regions below the first dead word, exact (question 5).
+//!    of b below A)**, with no forwarding word. Then on the leader the dense prefix, the regions
+//!    below the first dead word, exact (question 5), and **the plan**, one sweep over the regions'
+//!    records ([`plan_slides`]; A.4, since slice WS-RC6 as the administrator's decision D132
+//!    amended it): the regions each waits for, the range each unblocks, and each region's chain of
+//!    waits, **a region whose chain would pass [`SHADOW_CAP`] made a shadow** where its write
+//!    range fits a buffer of two regions.
 //! 3. **Slide** (A.4). The roots' **second visit** ([`Visit::Rewrite`]) on the leader before any
 //!    slide starts — each oop mapped once, a discarded chunk's object to `nil`, an oop of the
 //!    semispace to new(oop), its bit asserted in every build (A.3's guard) —, the two visits'
@@ -42,7 +45,14 @@
 //!    their waits allow: a region's objects in address order, each moved down to new(A) and each
 //!    of its reference slots rewritten from the tables alone; a large object moved whole, its slots
 //!    rewritten in pieces pushed as work; a region that finishes lowers the counts of those it
-//!    unblocks and pushes those that reach zero. The dense prefix's regions move nothing.
+//!    unblocks and pushes those that reach zero. The dense prefix's regions move nothing. **A
+//!    shadow** (D132) is taken, lowest first, by a thread with no other work and a free buffer of
+//!    the shadow pool: it slides into the buffer, waiting for none, and unblocks the regions above
+//!    it; once its own waits are done it is copied back (`Job::copy_back`), its objects past a
+//!    piece rewritten in pieces after, and the buffer goes back to the pool. A shadow whose waits
+//!    end before a thread takes it slides in place, as without shadows; one thread never takes a
+//!    buffer. So the chains are at most about the cap and two, and the words shadowed are copied
+//!    twice.
 //! 4. **Install**. No flip: the top lowered to the live words, the chunk table and the `IdTable`
 //!    installed, the ephemeron roots settled, the census's hooks, the rule's threshold, the
 //!    statistics; the bitmap and the regions' first-object records cleared by the job (see the
@@ -56,8 +66,9 @@
 //! old one nor the new, at any thread count.
 //!
 //! **The side tables** (`SideTables`; A.3, C.4): the bitmap (one bit per word and one word more),
-//! the block offsets (16 bits per block) and the region records (40 bytes), 360 bytes per region
-//! of 16 KiB, made at the heap's first compaction over the semispace's reservation's share: off
+//! the block offsets (16 bits per block), the region records (32 bytes) and, since slice WS-RC6,
+//! the shadow pool (one word per region, [`POOL_WORDS_PER_REGION`]), 360 bytes per region of
+//! 16 KiB, made at the heap's first compaction over the semispace's reservation's share: off
 //! Windows' reservation arm three zeroed allocations backed as touched; on the arm (slice WS-RC3;
 //! A.9, C.4) three reservations of their own, nothing committed, whose share of the carved words
 //! each compaction commits ahead of its mark (`SideTables::take_up`); under `--zeroed-semispaces`
@@ -307,8 +318,9 @@ impl Compaction {
 }
 
 /// C′ in words for a ceiling of `ceiling` words (ADR-034 C.1): C × 16 384 ÷ 16 744, about 0.978 C
-/// — the threshold and its side tables (A.3's 360 bytes per region of 16 KiB) within the ceiling,
-/// counted in the ceiling's unit, the heap's memory.
+/// — the threshold and its side tables (A.3's 360 bytes per region of 16 KiB, the shadow pool's
+/// share among them since slice WS-RC6) within the ceiling, counted in the ceiling's unit, the
+/// heap's memory.
 pub fn compacting_bound_words(ceiling: usize) -> usize {
     let per_region = (REGION_WORDS * 8) as u128;
     let with_tables =
@@ -749,8 +761,8 @@ pub(crate) struct Region {
 }
 
 /// The side tables of a compaction (A.3; see the module documentation): the bitmap of live words,
-/// the block offsets and the region records, beside the heap and kept from one compaction to the
-/// next.
+/// the block offsets, the region records and the shadow pool (D132; slice WS-RC6), beside the heap
+/// and kept from one compaction to the next.
 ///
 /// **What they hold between compactions** (ADR-034 C.5; slice WS-RC2c), word by word:
 ///
@@ -4247,7 +4259,7 @@ impl SharedHeap {
 }
 
 /// The side tables' share of `words` carved words, in bytes (A.3: 360 bytes per region of 16 KiB,
-/// about 2.2 %).
+/// about 2.2 %, the shadow pool's 8 among them).
 pub fn side_table_bytes(words: usize) -> usize {
     (words / BLOCK_WORDS + 1) * 10
         + (words / REGION_WORDS + 1) * (size_of::<Region>() + POOL_WORDS_PER_REGION * 8)
