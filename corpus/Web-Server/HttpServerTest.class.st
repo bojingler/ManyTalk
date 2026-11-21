@@ -11,24 +11,45 @@ HttpServerTest >> crlf [
 ]
 
 { #category : #support }
+HttpServerTest >> port [
+	"The port the tests' servers and handlers are configured with — never bound — and their requests' Host names (ADR-035 D.3: every request names 127.0.0.1:<port> or localhost:<port>)."
+	^ 8799
+]
+
+{ #category : #support }
+HttpServerTest >> host [
+	^ 'Host: 127.0.0.1:', self port printString
+]
+
+{ #category : #support }
 HttpServerTest >> server [
-	^ HttpServer on: 0 token: (SessionToken withText: 'secret')
+	^ HttpServer on: self port token: (SessionToken withText: 'secret')
 ]
 
 { #category : #support }
 HttpServerTest >> handler [
-	"A request handler with the test token, declining upgrades until a session class is set."
-	^ HttpRequestHandler token: (SessionToken withText: 'secret')
+	"A request handler with the test token and port, declining upgrades until a session class is set."
+	^ (HttpRequestHandler token: (SessionToken withText: 'secret')) port: self port; yourself
 ]
 
 { #category : #support }
 HttpServerTest >> request: aString [
-	^ HttpRequest parseHead: aString utf8Encoded
+	"A request from its head; one without a Host header names the server's (ADR-035 D.3), as browsers and MCP clients do."
+	| request |
+	request := HttpRequest parseHead: aString utf8Encoded.
+	(request headerAt: 'host') isNil ifTrue: [ request addHeaderLine: self host ].
+	^ request
+]
+
+{ #category : #support }
+HttpServerTest >> mcpServer [
+	"A server with the route of /mcp (ADR-035 C.5; slice WS-MC3): the MCP token 'mcpsecret', a queue for the inbox, and an exchange class that is never reached by routeRequest:."
+	^ self server mcpRoute: (HttpMcpRoute token: 'mcpsecret' inbox: (SharedQueue new: 4) reference exchangeClass: Object); yourself
 ]
 
 { #category : #support }
 HttpServerTest >> upgradeHead [
-	^ 'GET /ws?token=secret HTTP/1.1', self crlf, 'Host: 127.0.0.1', self crlf, 'Upgrade: websocket', self crlf, 'Connection: Upgrade', self crlf, 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==', self crlf, 'Sec-WebSocket-Version: 13'
+	^ 'GET /ws?token=secret HTTP/1.1', self crlf, self host, self crlf, 'Upgrade: websocket', self crlf, 'Connection: Upgrade', self crlf, 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==', self crlf, 'Sec-WebSocket-Version: 13'
 ]
 
 { #category : #support }
@@ -119,14 +140,65 @@ HttpServerTest >> testWebSocketUpgradeNeedsTheToken [
 ]
 
 { #category : #tests }
+HttpServerTest >> testEveryRouteNeedsTheServersHost [
+	"ADR-035 D.3 (slice WS-MC3), the second line against DNS rebinding: the page, the assets, /ws and /mcp answer only a request whose Host names 127.0.0.1:<port> or localhost:<port> — the name in any case —, every other is 403 before its token is read."
+	| server |
+	server := self mcpServer.
+	#('Host: 127.0.0.1:8799' 'Host: localhost:8799' 'Host: LocalHost:8799') do: [ :host |
+		self assert: (server routeRequest: (self request: 'GET /web/app.js HTTP/1.1', self crlf, host)) status equals: 200.
+		self assert: (server routeRequest: (self request: 'GET /?token=secret HTTP/1.1', self crlf, host)) status equals: 200 ].
+	#('Host: evil.example:8799' 'Host: 127.0.0.1' 'Host: 127.0.0.1:8798' 'Host: localhost' 'Host: 127.0.0.1:8799.evil.example') do: [ :host |
+		#('GET /?token=secret HTTP/1.1' 'GET /web/app.js HTTP/1.1' 'GET /ws?token=secret HTTP/1.1' 'POST /mcp HTTP/1.1' 'GET /favicon.ico HTTP/1.1') do: [ :line |
+			self assert: (server routeRequest: (self request: line, self crlf, host)) status equals: 403 ] ].
+	self assert: ((HttpRequestHandler token: (SessionToken withText: 'secret')) routeRequest: (self request: 'GET /web/app.js HTTP/1.1')) status equals: 403
+]
+
+{ #category : #tests }
+HttpServerTest >> testAWebSocketUpgradeFromAnotherOriginIsRefused [
+	"ADR-035 D.3: a /ws upgrade carrying an Origin other than the server's is refused 403 before its token; the server's own origin, under either name, and none at all go on."
+	| server |
+	server := self server.
+	self assert: (server routeRequest: (self request: self upgradeHead, self crlf, 'Origin: http://127.0.0.1:8799')) isNil.
+	self assert: (server routeRequest: (self request: self upgradeHead, self crlf, 'Origin: http://localhost:8799')) isNil.
+	self assert: (server routeRequest: (self request: self upgradeHead)) isNil.
+	#('Origin: http://evil.example' 'Origin: null' 'Origin: http://127.0.0.1:8798' 'Origin: https://127.0.0.1:8799') do: [ :origin |
+		self assert: (server routeRequest: (self request: self upgradeHead, self crlf, origin)) status equals: 403 ]
+]
+
+{ #category : #tests }
+HttpServerTest >> testEachTokenOpensItsOwnRoutesAlone [
+	"ADR-035 D.3 (the administrator's decision D119, question 9): the MCP token, as Authorization: Bearer, opens /mcp alone — the page's token there is a wrong token, 401 with WWW-Authenticate: Bearer —, and the page and /ws compare the page's token alone, so the MCP token there is 403; an Origin other than the server's is 403 on /mcp; GET on /mcp is 405; without a route /mcp is no route (405 for a POST, as for every path)."
+	| server |
+	server := self mcpServer.
+	self assert: (server routeRequest: (self request: 'POST /mcp HTTP/1.1', self crlf, 'Authorization: Bearer mcpsecret')) equals: #mcp.
+	self assert: (server routeRequest: (self request: 'DELETE /mcp HTTP/1.1', self crlf, 'Authorization: bearer mcpsecret')) equals: #mcp.
+	#('' 'Authorization: Bearer secret' 'Authorization: Bearer wrong' 'Authorization: Basic mcpsecret' 'Authorization: mcpsecret') do: [ :header | | response |
+		response := server routeRequest: (self request: 'POST /mcp HTTP/1.1', (header isEmpty ifTrue: [ '' ] ifFalse: [ self crlf, header ])).
+		self assert: response status equals: 401.
+		self assert: (response headerAt: 'WWW-Authenticate') equals: 'Bearer' ].
+	self assert: (server routeRequest: (self request: 'POST /mcp?token=secret HTTP/1.1')) status equals: 401.
+	"DELETE, which ends a legacy session, needs the MCP token too (the review of slice WS-MC3, m1)."
+	#('' 'Authorization: Bearer secret' 'Authorization: Bearer wrong') do: [ :header |
+		self assert: (server routeRequest: (self request: 'DELETE /mcp HTTP/1.1', (header isEmpty ifTrue: [ '' ] ifFalse: [ self crlf, header ]))) status equals: 401 ].
+	self assert: (server routeRequest: (self request: 'POST /mcp HTTP/1.1', self crlf, 'Authorization: Bearer mcpsecret', self crlf, 'Origin: http://evil.example')) status equals: 403.
+	self assert: (server routeRequest: (self request: 'POST /mcp HTTP/1.1', self crlf, 'Authorization: Bearer mcpsecret', self crlf, 'Origin: http://127.0.0.1:8799')) equals: #mcp.
+	self assert: (server routeRequest: (self request: 'GET /mcp HTTP/1.1', self crlf, 'Authorization: Bearer mcpsecret')) status equals: 405.
+	self assert: (server routeRequest: (self request: 'GET /?token=mcpsecret HTTP/1.1')) status equals: 403.
+	self assert: (server routeRequest: (self request: 'GET /ws?token=mcpsecret HTTP/1.1')) status equals: 403.
+	self assert: (server routeRequest: (self request: 'GET /?token=secret HTTP/1.1', self crlf, 'Authorization: Bearer mcpsecret')) status equals: 200.
+	self assert: (self server routeRequest: (self request: 'POST /mcp HTTP/1.1', self crlf, 'Authorization: Bearer mcpsecret')) status equals: 405.
+	self assert: (HttpMcpRoute token: 'mcpsecret' inbox: nil exchangeClass: Object) printString equals: 'an HttpMcpRoute'
+]
+
+{ #category : #tests }
 HttpServerTest >> testUrlCarriesTheToken [
-	self assert: self server url equals: 'http://127.0.0.1:0/?token=secret'
+	self assert: self server url equals: 'http://127.0.0.1:8799/?token=secret'
 ]
 
 { #category : #tests }
 HttpServerTest >> testHandlesAWholeHttpConnection [
 	| socket written |
-	socket := MemorySocket on: ('GET /web/style.css HTTP/1.1', self crlf, 'Host: 127.0.0.1', self crlf, self crlf) utf8Encoded.
+	socket := MemorySocket on: ('GET /web/style.css HTTP/1.1', self crlf, self host, self crlf, self crlf) utf8Encoded.
 	self assert: (self server handleConnection: socket) isNil.
 	written := socket written.
 	self assert: (WebText does: written utf8Decoded startWith: 'HTTP/1.1 200 OK').
@@ -145,9 +217,30 @@ HttpServerTest >> testAnswersBadRequestsAndSilentClients [
 	self server handleConnection: socket.
 	self assert: socket written equals: #[].
 	self deny: socket isOpen.
+	socket := MemorySocket on: ('GET / HTTP/1.1', self crlf, self host, self crlf, 'Content-Length: 99999999', self crlf, self crlf) utf8Encoded.
+	self server handleConnection: socket.
+	self assert: (WebText does: socket written utf8Decoded startWith: 'HTTP/1.1 400 Bad Request').
+	"Without the server's Host the Host rule answers first, before the body (ADR-035 D.3; slice WS-MC3's review, m7)."
 	socket := MemorySocket on: ('GET / HTTP/1.1', self crlf, 'Content-Length: 99999999', self crlf, self crlf) utf8Encoded.
 	self server handleConnection: socket.
-	self assert: (WebText does: socket written utf8Decoded startWith: 'HTTP/1.1 400 Bad Request')
+	self assert: (WebText does: socket written utf8Decoded startWith: 'HTTP/1.1 403 Forbidden')
+]
+
+{ #category : #tests }
+HttpServerTest >> testAnMcpRequestIsRefusedBeforeItsBodyIsRead [
+	"ADR-035 D.3 (slice WS-MC3's review, m7): on /mcp the Host rule, the Origin rule and the MCP token decide before the body is read — an oversize body with a wrong Host is 403 and without the token 401, its bytes never read —, and an oversize body with the token is 413 with JSON-RPC's parse error (-32700), as manytalk mcp answers an oversize line."
+	| socket written |
+	#( #('Host: evil.example:8799' 'Authorization: Bearer mcpsecret' '403 Forbidden')
+	   #('Host: 127.0.0.1:8799' 'Authorization: Bearer secret' '401 Unauthorized')
+	   #('Host: 127.0.0.1:8799' 'Origin: http://evil.example' '403 Forbidden') ) do: [ :case | | refused |
+		refused := MemorySocket on: ('POST /mcp HTTP/1.1', self crlf, (case at: 1), self crlf, (case at: 2), self crlf, 'Content-Length: 2000000', self crlf, self crlf) utf8Encoded.
+		self mcpServer handleConnection: refused.
+		self assert: (WebText does: refused written utf8Decoded startWith: 'HTTP/1.1 ', (case at: 3)) ].
+	socket := MemorySocket on: ('POST /mcp HTTP/1.1', self crlf, self host, self crlf, 'Authorization: Bearer mcpsecret', self crlf, 'Content-Length: 2000000', self crlf, self crlf) utf8Encoded.
+	self mcpServer handleConnection: socket.
+	written := socket written utf8Decoded.
+	self assert: (WebText does: written startWith: 'HTTP/1.1 413').
+	self assert: (written includesSubstring: '"code":-32700')
 ]
 
 { #category : #tests }
@@ -181,7 +274,7 @@ HttpServerTest >> testDeclinedUpgradesAreClosed [
 HttpServerTest >> testConnectionTaskServesARequest [
 	| control socket task |
 	control := SharedStorage size: 1 initial: #request.
-	socket := MemorySocket on: ('GET /web/style.css HTTP/1.1', self crlf, 'Host: 127.0.0.1', self crlf, self crlf) utf8Encoded.
+	socket := MemorySocket on: ('GET /web/style.css HTTP/1.1', self crlf, self host, self crlf, self crlf) utf8Encoded.
 	task := ConnectionTask onSocket: socket handler: self handler controlReference: control.
 	self assert: task run isNil.
 	self assert: (WebText does: socket written utf8Decoded startWith: 'HTTP/1.1 200 OK').
@@ -424,7 +517,7 @@ HttpServerTest >> testAnUpgradePresentsItsSessionOnlyWithTheToken [
 	handler sessionClass: EchoSession.
 	self assert: handler presentedSession isNil.
 	writer := ByteWriter new.
-	writer nextPutUtf8: ('GET /ws?token=secret&session=someSessionId HTTP/1.1', self crlf, 'Host: 127.0.0.1', self crlf, 'Upgrade: websocket', self crlf, 'Connection: Upgrade', self crlf, 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==', self crlf, 'Sec-WebSocket-Version: 13'); nextPutUtf8: self crlf; nextPutUtf8: self crlf.
+	writer nextPutUtf8: ('GET /ws?token=secret&session=someSessionId HTTP/1.1', self crlf, self host, self crlf, 'Upgrade: websocket', self crlf, 'Connection: Upgrade', self crlf, 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==', self crlf, 'Sec-WebSocket-Version: 13'); nextPutUtf8: self crlf; nextPutUtf8: self crlf.
 	socket := MemorySocket on: writer contents.
 	self assert: ((handler handleConnection: socket) isKindOf: EchoSession).
 	self assert: 'someSessionId' equals: handler presentedSession

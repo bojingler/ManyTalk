@@ -87,6 +87,32 @@
 //! (SECURITY.md), the same trust domain as the terminal. A launch failure is a note on standard
 //! error, not a command failure — the URL is opened by hand as it is without the flag.
 //!
+//! # The MCP endpoint (ADR-035 C.5, D.3; slice WS-MC3)
+//!
+//! `--mcp` also serves the image's MCP endpoint at `POST /mcp` beside the page and `/ws`, over
+//! Streamable HTTP. The doit is then `McpHttp serveOn:…` (`corpus/Mcp-Server`): the listener with
+//! the route of `/mcp`, the sources writer, and the endpoint's carrier, answering `{ carrier.
+//! reference. url }`; the command re-arms the doit's process with the carrier's `serve`, so that
+//! the endpoint and its workspaces are that process's, as `manytalk mcp` does. Each `POST` is a
+//! connection task that hands its message to the endpoint and waits for the reply — a JSON object,
+//! or an event stream of its progress and then the response —; both eras are served, the legacy
+//! one in sessions named by `Mcp-Session-Id`. A clean stop ends the endpoint with the listener:
+//! every workspace is closed. `--mcp-tools read` serves the read-only profile (D.5), a boundary
+//! here, since the MCP token opens nothing else.
+//!
+//! **The tokens** (D.3; the administrator's decision D119, question 9) are two, each made afresh
+//! at every start from 16 bytes of operating-system entropy, here in the command and apart from
+//! the image's body (J.9: a supervisor holds them across children), and handed to the doit: the
+//! page's, printed once on the serving line as before and, with `--token-file`, written with the
+//! URL to that file; and under `--mcp` the MCP token, presented only as `Authorization: Bearer`
+//! on `/mcp` and written alone to `--mcp-token-file` (by default
+//! `~/.manytalk/tokens/<port>.mcp.token`, outside every project). Each opens its own routes
+//! alone. Both files are created afresh, readable by their user alone (mode 0600 on POSIX; a
+//! directory made for them 0700), written before the serving line, so that a script that read the
+//! line finds them, and removed at a clean stop; standard error names the MCP token's file, never
+//! the token. `Host` is checked on every route and `Origin` on `/ws` and `/mcp`
+//! (`HttpRequestHandler`).
+//!
 //! # Output policy (SECURITY.md)
 //!
 //! Standard output carries the URL line, which is the one place the token appears, and the
@@ -142,6 +168,15 @@ pub struct ServeArgs {
     /// browser's write-back granted the project's sources root and confined to the application's
     /// packages (B.4, B.5).
     pub project: crate::project::ProjectArgs,
+    /// `--token-file FILE` (ADR-035 D.3): the page's URL with its token also written to the file.
+    pub token_file: Option<PathBuf>,
+    /// `--mcp` (ADR-035 C.5): the MCP endpoint at `/mcp`.
+    pub mcp: bool,
+    /// `--mcp-token-file FILE` (D.3): where the MCP token goes; by default
+    /// [`crate::mcp::default_mcp_token_file`] of the bound port.
+    pub mcp_token_file: Option<PathBuf>,
+    /// `--mcp-tools all|read` (D.5); `None` when not given (all).
+    pub mcp_tools: Option<crate::mcp::ToolProfile>,
 }
 
 impl Default for ServeArgs {
@@ -154,6 +189,10 @@ impl Default for ServeArgs {
             open: false,
             runtime: RuntimeOptions::default(),
             project: crate::project::ProjectArgs::default(),
+            token_file: None,
+            mcp: false,
+            mcp_token_file: None,
+            mcp_tools: None,
         }
     }
 }
@@ -349,30 +388,133 @@ fn directory_literal(dir: Option<&Path>) -> Result<String, String> {
 /// The doit that binds the port and spawns the listener actor — and, with a sources directory,
 /// the sources writer actor —, answering `{ reference. url }`. Under a project (ADR-035 B.4) the
 /// application's package names follow as a literal Array of Symbols, which confines the writer
-/// and the browser's changes to them (B.5).
+/// and the browser's changes to them (B.5). With `token` the page's token is the command's
+/// (slice WS-MC3, J.9), a literal of the doit: a compile error names a line and a column, never
+/// the source.
 fn listener_source(
     port: u16,
     assets_dir: Option<&Path>,
     sources_dir: Option<&Path>,
     application: Option<&[String]>,
+    token: Option<&str>,
 ) -> Result<String, String> {
     let assets = directory_literal(assets_dir)?;
     let sources = directory_literal(sources_dir)?;
-    Ok(match application {
-        None => {
-            format!("WebTools spawnListenerOn: {port} assetsDir: {assets} sourcesDir: {sources}")
-        }
-        Some(packages) => {
-            let names: Vec<String> = packages
-                .iter()
-                .map(|name| format!("#{}", smalltalk_string(name)))
-                .collect();
-            format!(
-                "WebTools spawnListenerOn: {port} assetsDir: {assets} sourcesDir: {sources} applicationPackages: #({})",
-                names.join(" ")
-            )
-        }
+    let base =
+        format!("WebTools spawnListenerOn: {port} assetsDir: {assets} sourcesDir: {sources}");
+    Ok(match (application, token) {
+        (None, None) => base,
+        (application, None) => format!(
+            "{base} applicationPackages: {}",
+            crate::mcp::packages_literal(application)
+        ),
+        (application, Some(token)) => format!(
+            "{base} applicationPackages: {} token: {}",
+            crate::mcp::packages_literal(application),
+            smalltalk_string(token)
+        ),
     })
+}
+
+/// The doit of `--mcp` (ADR-035 C.5): `McpHttp serveOn:…`, the listener with the route of `/mcp`,
+/// the sources writer and the endpoint's carrier, answering `{ carrier. reference. url }`.
+fn mcp_setup_source(
+    port: u16,
+    assets_dir: Option<&Path>,
+    sources_dir: Option<&Path>,
+    application: Option<&[String]>,
+    tokens: &Tokens,
+    profile: crate::mcp::ToolProfile,
+    host: &[(&str, String)],
+) -> Result<String, String> {
+    let assets = directory_literal(assets_dir)?;
+    let sources = directory_literal(sources_dir)?;
+    let mcp = tokens.mcp.as_deref().unwrap_or("");
+    Ok(format!(
+        "McpHttp serveOn: {port} assetsDir: {assets} sourcesDir: {sources} applicationPackages: {} pageToken: {} mcpToken: {} profile: {} host: {}",
+        crate::mcp::packages_literal(application),
+        smalltalk_string(&tokens.page),
+        smalltalk_string(mcp),
+        profile.literal(),
+        crate::mcp::host_literal(host)
+    ))
+}
+
+/// The two tokens of ADR-035 D.3, made by the command — apart from the image's body (J.9) — at
+/// every start: the page's, and under `--mcp` the MCP token, each 16 bytes of operating-system
+/// entropy as 32 hex digits, neither derived from the other. Never printed: [`Tokens`]' `Debug`
+/// shows neither.
+pub(crate) struct Tokens {
+    /// The page's token (ADR-008): the `token` query parameter of the page and `/ws`.
+    pub page: String,
+    /// The MCP token, presented as `Authorization: Bearer` on `/mcp` alone; `None` without
+    /// `--mcp`.
+    pub mcp: Option<String>,
+}
+
+impl std::fmt::Debug for Tokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Tokens { .. }")
+    }
+}
+
+impl Tokens {
+    /// Two fresh tokens, the MCP one with `mcp`.
+    pub fn make(mcp: bool) -> Result<Tokens, String> {
+        let fresh = || {
+            mt_net::entropy::session_token()
+                .map_err(|error| format!("cannot draw a token from the operating system: {error}"))
+        };
+        Ok(Tokens {
+            page: fresh()?,
+            mcp: if mcp { Some(fresh()?) } else { None },
+        })
+    }
+}
+
+/// The token files of a start (D.3), removed at a clean stop — each only while it is still the
+/// file this process wrote, holding its token (the review of slice WS-MC3, m2): a second server
+/// given the same path since keeps its own live file.
+#[derive(Debug, Default)]
+struct TokenFiles {
+    files: Vec<crate::mcp::OwnFile>,
+}
+
+impl TokenFiles {
+    /// Writes `line` to `path` for `flag` and keeps the file for its removal; a path one of the
+    /// files written already names is refused, so that the two tokens never share a file.
+    fn write(&mut self, path: &Path, flag: &str, line: &str) -> Result<(), String> {
+        if let Some(other) = self
+            .files
+            .iter()
+            .find(|file| crate::mcp::same_path(file.path(), path))
+        {
+            return Err(format!(
+                "{flag} {} is the file of the page's token too ({}): each token has a file of its own (ADR-035 D.3)",
+                path.display(),
+                other.path().display()
+            ));
+        }
+        self.files
+            .push(crate::mcp::OwnFile::write(path, flag, line)?);
+        Ok(())
+    }
+
+    /// Removes the files written that are still this process's.
+    fn remove(&mut self) {
+        for file in self.files.drain(..) {
+            file.remove();
+        }
+    }
+}
+
+/// The port of the URL the doit answered, `http://127.0.0.1:<port>/?token=…`.
+fn port_of(url: &str) -> Option<u16> {
+    url.strip_prefix("http://127.0.0.1:")?
+        .split_once('/')?
+        .0
+        .parse()
+        .ok()
 }
 
 /// The canonical directory a `flag` grants, which must exist and be a directory.
@@ -471,6 +613,41 @@ enum Ended {
 }
 
 fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
+    // A file the command would replace is one it wrote there, or an empty one (as `manytalk
+    // mcp`'s, its review's n4).
+    if let Some(path) = &args.token_file {
+        crate::mcp::replaceable(path, "--token-file", crate::mcp::Written::TokenFile)?;
+    }
+    if let Some(path) = &args.mcp_token_file {
+        crate::mcp::replaceable(path, "--mcp-token-file", crate::mcp::Written::McpToken)?;
+        if args
+            .token_file
+            .as_deref()
+            .is_some_and(|page| crate::mcp::same_path(page, path))
+        {
+            return Err(format!(
+                "--token-file and --mcp-token-file name the same file, {}: each token has a file of its own (ADR-035 D.3)",
+                path.display()
+            ));
+        }
+    }
+    // The front (ADR-035 J.9): what a supervisor would hold across the image's restarts — both
+    // tokens (D.3), made here, apart from the image's body, and the files they are written to.
+    let tokens = Tokens::make(args.mcp)?;
+    let mut files = TokenFiles::default();
+    let result = serve_with(args, &tokens, &mut files);
+    // A start that failed leaves no token file behind; a clean stop removes them too.
+    files.remove();
+    result
+}
+
+/// The body: builds or finds the image, loads it, runs the setup doit with `tokens`, writes the
+/// token files into `files` once the port is known, and serves until the listener stops.
+fn serve_with(
+    args: &ServeArgs,
+    tokens: &Tokens,
+    files: &mut TokenFiles,
+) -> Result<ExitCode, String> {
     let assets_root = args.assets_dir.as_deref().map(assets_root).transpose()?;
     let project = crate::project::resolve(&args.project)?;
     // ADR-035 B.5: under a project the grant is the project's sources root, confined by the host
@@ -501,15 +678,42 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     *session.settings.file_root.borrow_mut() = assets_root.clone();
     *session.settings.sources_root.borrow_mut() = sources_root.clone();
 
-    let source = listener_source(
-        args.port,
-        assets_root.as_deref(),
-        sources_root.as_deref(),
-        project.as_ref().map(|p| p.application.as_slice()),
-    )?;
+    let application = project.as_ref().map(|p| p.application.as_slice());
+    let source = if args.mcp {
+        let mut host: Vec<(&str, String)> = vec![
+            ("release", env!("CARGO_PKG_VERSION").to_string()),
+            ("imageFormat", mt_heap::FORMAT_VERSION.to_string()),
+            ("bytecode", mt_bytecode::BYTECODE_VERSION.to_string()),
+            ("transport", "http".to_string()),
+        ];
+        if let Some(project) = &project {
+            host.push(("project", project.project.name().to_string()));
+        }
+        if let Some(root) = &sources_root {
+            host.push(("sourcesRoot", root.display().to_string()));
+        }
+        mcp_setup_source(
+            args.port,
+            assets_root.as_deref(),
+            sources_root.as_deref(),
+            application,
+            tokens,
+            args.mcp_tools.unwrap_or_default(),
+            &host,
+        )?
+    } else {
+        listener_source(
+            args.port,
+            assets_root.as_deref(),
+            sources_root.as_deref(),
+            application,
+            Some(&tokens.page),
+        )?
+    };
+    let package = if args.mcp { "Mcp-Server" } else { "Web-Tools" };
     let method = session
         .compile(&source)
-        .map_err(|error| format!("{error} (does the image contain the Web-Tools package?)"))?;
+        .map_err(|error| format!("{error} (does the image contain the {package} package?)"))?;
     let pid = session
         .spawn_eval(method)
         .map_err(|error| error.to_string())?;
@@ -523,7 +727,10 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
             && session.heap.len(pair) > i)
             .then(|| session.heap.slot(pair, i))
     };
-    let (Some(reference), Some(url)) = (slots(0), slots(1)) else {
+    // `{ reference. url }`, or under --mcp `{ carrier. reference. url }`.
+    let first = usize::from(args.mcp);
+    let carrier = if args.mcp { slots(0) } else { None };
+    let (Some(reference), Some(url)) = (slots(first), slots(first + 1)) else {
         return Err("the server could not start: no listener reference and URL".to_string());
     };
     if !(url.is_reference() && session.heap.format(url) == Format::Bytes) {
@@ -538,6 +745,53 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     // reclaimed, after which it names nobody — the loop below then sees no record: stopped.
     let pin = session.interp.pinned().len();
     session.interp.pinned().push(reference);
+    // Under --mcp the doit's process, re-armed with the carrier's `serve`, is the endpoint's: the
+    // endpoint and its workspaces are that process's (ADR-035 C.5, as `manytalk mcp` does).
+    let endpoint = match carrier {
+        Some(carrier) => {
+            let selector = session
+                .symbol("serve")
+                .ok_or_else(|| "the image has no selector serve".to_string())?;
+            let mut process = session
+                .sched
+                .take_terminal(pid)
+                .ok_or_else(|| "the setup process cannot be re-armed".to_string())?;
+            session
+                .interp
+                .start_send(&mut session.heap, &mut process, carrier, selector, &[])
+                .map_err(|error| error.to_string())?;
+            session
+                .executor()
+                .readmit(process)
+                .map_err(|error| error.to_string())?;
+            Some(pid)
+        }
+        None => None,
+    };
+    // The token files (D.3), before the serving line, so that a script that read it finds them.
+    let port = port_of(&url)
+        .ok_or_else(|| "the server could not start: no port in its URL".to_string())?;
+    if let Some(path) = &args.token_file {
+        files.write(path, "--token-file", &url)?;
+    }
+    if let Some(token) = &tokens.mcp {
+        let path = match &args.mcp_token_file {
+            Some(path) => path.clone(),
+            None => {
+                let path = crate::mcp::default_mcp_token_file(port).ok_or_else(|| {
+                    "no home directory for the MCP token's file: name one with --mcp-token-file"
+                        .to_string()
+                })?;
+                crate::mcp::replaceable(&path, "--mcp-token-file", crate::mcp::Written::McpToken)?;
+                path
+            }
+        };
+        files.write(&path, "--mcp-token-file", token)?;
+        errln!(
+            "manytalk serve: the MCP endpoint serves http://127.0.0.1:{port}/mcp; its token is in {}",
+            path.display()
+        );
+    }
 
     let stdin = stdin_kind();
     {
@@ -617,7 +871,28 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
         deliver_reports(&mut session, &mut deliveries);
     };
 
+    // Under --mcp the listener's stop put the end of serving on the endpoint's inbox: the endpoint
+    // closes every workspace and its process ends (C.5), within the grace.
+    let endpoint_failed = match (endpoint, &ended) {
+        (Some(pid), Ended::Stopped) => match session.run(pid, None, Some(Instant::now() + GRACE)) {
+            Outcome::Step(Step::Done(_)) => None,
+            other => Some(describe(&other)),
+        },
+        _ => None,
+    };
     let code = match ended {
+        Ended::Stopped if endpoint_failed.is_some() => {
+            let _ = session
+                .executor()
+                .run_all_until(None, Some(Instant::now() + GRACE));
+            session.drain_transcript(Some(Instant::now() + GRACE));
+            flush_reports(&session);
+            errln!(
+                "manytalk serve: the MCP endpoint did not stop cleanly ({})",
+                endpoint_failed.unwrap_or_default()
+            );
+            ExitCode::from(1)
+        }
         Ended::Stopped => {
             // The cancelled connection tasks unwind and close their sockets; whatever an
             // evaluation left running beyond them is abandoned with the process.
@@ -667,16 +942,21 @@ mod tests {
     #[test]
     fn the_listener_doit_quotes_the_assets_and_sources_directories() {
         assert_eq!(
-            listener_source(8765, None, None, None).unwrap(),
+            listener_source(8765, None, None, None, None).unwrap(),
             "WebTools spawnListenerOn: 8765 assetsDir: nil sourcesDir: nil"
         );
         assert_eq!(
-            listener_source(0, Some(Path::new("/tmp/it's web")), None, None).unwrap(),
+            listener_source(0, Some(Path::new("/tmp/it's web")), None, None, None).unwrap(),
             "WebTools spawnListenerOn: 0 assetsDir: '/tmp/it''s web' sourcesDir: nil"
         );
         assert_eq!(
-            listener_source(0, None, Some(Path::new("/tmp/corpus copy")), None).unwrap(),
+            listener_source(0, None, Some(Path::new("/tmp/corpus copy")), None, None).unwrap(),
             "WebTools spawnListenerOn: 0 assetsDir: nil sourcesDir: '/tmp/corpus copy'"
+        );
+        // Slice WS-MC3 (ADR-035 J.9): the page's token is the command's.
+        assert_eq!(
+            listener_source(0, None, None, None, Some("00ff")).unwrap(),
+            "WebTools spawnListenerOn: 0 assetsDir: nil sourcesDir: nil applicationPackages: nil token: '00ff'"
         );
         // ADR-035 B.4 (slice WS-AP1): under a project the application's packages follow.
         assert_eq!(
@@ -684,12 +964,69 @@ mod tests {
                 0,
                 None,
                 Some(Path::new("/p/src")),
-                Some(&["Shapes".to_string(), "Shape's-Tests".to_string()])
+                Some(&["Shapes".to_string(), "Shape's-Tests".to_string()]),
+                None
             )
             .unwrap(),
             "WebTools spawnListenerOn: 0 assetsDir: nil sourcesDir: '/p/src' applicationPackages: #(#'Shapes' #'Shape''s-Tests')"
         );
         assert_eq!(smalltalk_string("plain"), "'plain'");
+    }
+
+    #[test]
+    fn the_two_tokens_never_share_a_file() {
+        // The review of slice WS-MC3, m2.
+        let dir = std::env::temp_dir().join(format!("manytalk-serve-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut files = TokenFiles::default();
+        files
+            .write(
+                &dir.join("page.token"),
+                "--token-file",
+                "http://127.0.0.1:1/?token=00",
+            )
+            .unwrap();
+        let error = files
+            .write(
+                &dir.join(".").join("page.token"),
+                "--mcp-token-file",
+                &"c".repeat(32),
+            )
+            .unwrap_err();
+        assert!(error.contains("a file of its own"), "{error}");
+        files.remove();
+        assert!(!dir.join("page.token").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_mcp_doit_carries_both_tokens_the_profile_and_the_host_words() {
+        // ADR-035 C.5, D.3, D.5 (slice WS-MC3).
+        let tokens = Tokens {
+            page: "aa".to_string(),
+            mcp: Some("bb".to_string()),
+        };
+        assert_eq!(
+            mcp_setup_source(
+                0,
+                None,
+                Some(Path::new("/p/src")),
+                Some(&["Shapes".to_string()]),
+                &tokens,
+                crate::mcp::ToolProfile::Read,
+                &[("transport", "http".to_string())],
+            )
+            .unwrap(),
+            "McpHttp serveOn: 0 assetsDir: nil sourcesDir: '/p/src' applicationPackages: #(#'Shapes') pageToken: 'aa' mcpToken: 'bb' profile: #read host: #(#('transport' 'http'))"
+        );
+        assert_eq!(format!("{tokens:?}"), "Tokens { .. }");
+        let fresh = Tokens::make(true).unwrap();
+        let mcp = fresh.mcp.clone().unwrap();
+        assert!(crate::mcp::is_token(&fresh.page) && crate::mcp::is_token(&mcp));
+        assert_ne!(fresh.page, mcp);
+        assert!(Tokens::make(false).unwrap().mcp.is_none());
+        assert_eq!(port_of("http://127.0.0.1:8796/?token=00ff"), Some(8796));
+        assert_eq!(port_of("http://localhost:1/"), None);
     }
 
     #[test]

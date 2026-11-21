@@ -66,6 +66,21 @@
 //! tab's **Cancel…** of a workspace's evaluation reaches the endpoint through the listener
 //! (`HttpServer >> cancelEvaluation:`; WS-MC1a's departure 12, m5 of its review).
 //!
+//! # `--mcp-tools` (D.5; slice WS-MC3)
+//!
+//! `--mcp-tools read` serves the read-only profile: browsing, the transcript, `image_info` and the
+//! diagnostics alone. Over stdio it is a profile, not a boundary: the process that starts the image
+//! owns it. Under `manytalk serve --mcp`, with the MCP token of its own, it is one
+//! ([`crate::serve`]).
+//!
+//! # `manytalk mcp header` (D.3; slice WS-MC3)
+//!
+//! [`header`] prints `{"Authorization": "Bearer <token>"}` from the MCP token's file of a `manytalk
+//! serve --mcp` — named, or the default file of a port ([`default_mcp_token_file`]) —, what
+//! Claude Code's `headersHelper` runs on every connection: the token is in no configuration file,
+//! and a restarted server, whose token is new, is reached without an edit. The token reaches its
+//! standard output alone, never standard error.
+//!
 //! # `--list-tools`
 //!
 //! Prints the tool table of a fresh image — `tools/list`'s definitions, one JSON object a line in
@@ -130,8 +145,104 @@ pub struct McpArgs {
     pub token_file: Option<PathBuf>,
     /// `--trace-file FILE`: every line in and out copied to the file ([`crate::channel::Trace`]).
     pub trace_file: Option<PathBuf>,
+    /// `--mcp-tools all|read` (D.5): the endpoint's profile.
+    pub tools: ToolProfile,
     /// The runtime flags.
     pub runtime: RuntimeOptions,
+}
+
+/// The endpoint's tools (ADR-035 D.5): every tool, or the read-only profile.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolProfile {
+    /// Every tool of the table (the default).
+    #[default]
+    All,
+    /// The read-only profile: browsing, the transcript, `image_info` and the diagnostics.
+    Read,
+}
+
+impl ToolProfile {
+    /// The profile `--mcp-tools` names.
+    pub fn parse(text: &str) -> Result<ToolProfile, String> {
+        match text {
+            "all" => Ok(ToolProfile::All),
+            "read" => Ok(ToolProfile::Read),
+            other => Err(format!(
+                "`--mcp-tools {other}`: the profiles are all and read (ADR-035 D.5)"
+            )),
+        }
+    }
+
+    /// The profile as `McpEndpoint >> profile:` takes it, a Symbol literal.
+    pub fn literal(self) -> &'static str {
+        match self {
+            ToolProfile::All => "#all",
+            ToolProfile::Read => "#read",
+        }
+    }
+}
+
+/// Which MCP token's file `manytalk mcp header` reads (D.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HeaderSource {
+    /// `--token-file FILE`.
+    File(PathBuf),
+    /// `--port N`: the default file of the server on port N.
+    Port(u16),
+}
+
+/// The directory of the MCP tokens' default files, under the user's home and outside every
+/// project (D.3: Claude Code reads files under its working directory without asking).
+pub fn tokens_dir() -> Option<PathBuf> {
+    std::env::home_dir().map(|home| home.join(".manytalk").join("tokens"))
+}
+
+/// The default file of the MCP token of the server on `port`:
+/// `~/.manytalk/tokens/<port>.mcp.token`.
+pub fn default_mcp_token_file(port: u16) -> Option<PathBuf> {
+    tokens_dir().map(|dir| dir.join(format!("{port}.mcp.token")))
+}
+
+/// Whether `text` is a token as the server makes them: 32 hex digits (16 bytes of
+/// operating-system entropy, D.3).
+pub(crate) fn is_token(text: &str) -> bool {
+    text.len() == 32 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// `manytalk mcp header` (D.3): prints `{"Authorization": "Bearer <token>"}` from the MCP token's
+/// file, exit 0; a file that cannot be read or holds no token is a message on standard error that
+/// names the file, never a token, exit 1.
+pub fn header(source: &HeaderSource) -> ExitCode {
+    let path = match source {
+        HeaderSource::File(path) => path.clone(),
+        HeaderSource::Port(port) => match default_mcp_token_file(*port) {
+            Some(path) => path,
+            None => {
+                errln!("manytalk mcp header: no home directory to find the MCP token's file in");
+                return ExitCode::from(1);
+            }
+        },
+    };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) => {
+            errln!(
+                "manytalk mcp header: cannot read the MCP token's file {}: {error} (is manytalk serve --mcp running?)",
+                path.display()
+            );
+            return ExitCode::from(1);
+        }
+    };
+    let token = text.lines().next().unwrap_or("").trim();
+    if !is_token(token) {
+        errln!(
+            "manytalk mcp header: {} holds no MCP token (manytalk serve --mcp writes one line of 32 hex digits)",
+            path.display()
+        );
+        return ExitCode::from(1);
+    }
+    outln!("{{\"Authorization\": \"Bearer {token}\"}}");
+    ExitCode::SUCCESS
 }
 
 /// The body's phases, as [`HostProgress`] reports them.
@@ -241,6 +352,8 @@ pub struct Body {
     pub web_port: Option<u16>,
     /// `--token-file`.
     pub token_file: Option<PathBuf>,
+    /// `--mcp-tools` (D.5).
+    pub tools: ToolProfile,
     /// The runtime flags.
     pub runtime: RuntimeOptions,
 }
@@ -295,11 +408,13 @@ fn run_diverted(args: &McpArgs) -> ExitCode {
 
 /// What a file the command writes holds, by which an old one is known as the command's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Written {
+pub(crate) enum Written {
     /// `--token-file`: one line, `http://127.0.0.1:<port>/?token=<hex digits>`.
     TokenFile,
     /// `--trace-file`: lines of milliseconds, `<` or `>` and a message.
     Trace,
+    /// `serve --mcp`'s `--mcp-token-file`: one line, the MCP token (slice WS-MC3).
+    McpToken,
 }
 
 /// Whether `text`, a file's first bytes, is what the command writes as `kind`.
@@ -323,13 +438,14 @@ fn is_written_as(text: &[u8], kind: Written) -> bool {
                 && millis.bytes().all(|b| b.is_ascii_digit())
                 && (rest.starts_with("< ") || rest.starts_with("> "))
         }),
+        Written::McpToken => is_token(first.trim_end()),
     }
 }
 
 /// Whether the command may replace what is at `path` for `flag` (the review's n4): nothing, an
 /// empty regular file, or a regular file the command wrote as `kind` — never a link, a
 /// directory or another file, which is a usage error.
-fn replaceable(path: &Path, flag: &str, kind: Written) -> Result<(), String> {
+pub(crate) fn replaceable(path: &Path, flag: &str, kind: Written) -> Result<(), String> {
     let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -353,7 +469,7 @@ fn replaceable(path: &Path, flag: &str, kind: Written) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "{flag} {} holds a file manytalk mcp did not write; refused (remove it, or name another)",
+            "{flag} {} holds a file manytalk did not write; refused (remove it, or name another)",
             path.display()
         ))
     }
@@ -421,6 +537,7 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
         note,
         web_port: args.web_port,
         token_file: args.token_file.clone(),
+        tools: args.tools,
         runtime: args.runtime.clone(),
     };
     let code = body(&config, &channel, &progress);
@@ -622,6 +739,7 @@ fn setup_source(
     sources: Option<&Path>,
     application: Option<&[String]>,
     web_port: Option<u16>,
+    profile: ToolProfile,
     host: &[(&str, String)],
 ) -> Result<String, String> {
     let sources = match sources {
@@ -631,20 +749,19 @@ fn setup_source(
                 .ok_or_else(|| format!("{} is not valid UTF-8", dir.display()))?,
         ),
     };
-    let application = match application {
-        None => "nil".to_string(),
-        Some(names) => format!(
-            "#({})",
-            names
-                .iter()
-                .map(|name| format!("#{}", literal(name)))
-                .collect::<Vec<_>>()
-                .join(" ")
-        ),
-    };
+    let application = packages_literal(application);
     let port = web_port.map_or_else(|| "nil".to_string(), |port| port.to_string());
-    // The format versions are numbers, every other value a String.
-    let host = host
+    Ok(format!(
+        "McpStdio sourcesDir: {sources} applicationPackages: {application} webPort: {port} profile: {} host: {}",
+        profile.literal(),
+        host_literal(host)
+    ))
+}
+
+/// The host's words for `image_info` as a literal Array of pairs: the format versions numbers,
+/// every other value a String.
+pub(crate) fn host_literal(host: &[(&str, String)]) -> String {
+    let pairs = host
         .iter()
         .map(|(key, value)| {
             let number = matches!(*key, "imageFormat" | "bytecode");
@@ -658,20 +775,43 @@ fn setup_source(
         })
         .collect::<Vec<_>>()
         .join(" ");
-    Ok(format!(
-        "McpStdio sourcesDir: {sources} applicationPackages: {application} webPort: {port} host: #({host})"
-    ))
+    format!("#({pairs})")
+}
+
+/// The application's package names as a literal Array of Symbols, or `nil`.
+pub(crate) fn packages_literal(application: Option<&[String]>) -> String {
+    match application {
+        None => "nil".to_string(),
+        Some(names) => format!(
+            "#({})",
+            names
+                .iter()
+                .map(|name| format!("#{}", literal(name)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+    }
 }
 
 /// A file created afresh at `path` for `flag`, readable by its user alone (mode 0600 on POSIX; on
 /// Windows the directory's ACL, which WS-MC4 verifies): an old file there is removed first, a
 /// missing parent directory created.
-fn create_private_file(path: &Path, flag: &str) -> Result<File, String> {
+pub(crate) fn create_private_file(path: &Path, flag: &str) -> Result<File, String> {
     let failed = |error: std::io::Error| format!("cannot write {flag} {}: {error}", path.display());
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
+        && !parent.is_dir()
     {
-        std::fs::create_dir_all(parent).map_err(failed)?;
+        // A directory made here is its user's alone on POSIX (D.3); on Windows it inherits the
+        // profile's owner-only ACL, which WS-MC4 verifies.
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(parent).map_err(failed)?;
     }
     match std::fs::remove_file(path) {
         Ok(()) => {}
@@ -689,11 +829,85 @@ fn create_private_file(path: &Path, flag: &str) -> Result<File, String> {
 }
 
 /// Writes the browser tools' URL to `path` (D.3): created afresh, readable by its user alone.
-fn write_token_file(path: &Path, url: &str) -> Result<(), String> {
-    let mut file = create_private_file(path, "--token-file")?;
-    writeln!(file, "{url}")
+fn write_token_file(path: &Path, url: &str) -> Result<OwnFile, String> {
+    OwnFile::write(path, "--token-file", url)
+}
+
+/// A private file the command wrote — a token file (D.3) —, removed at its stop only while it
+/// still is the file the command wrote, holding what it wrote (the review of slice WS-MC3, m2): a
+/// second server given the same path since keeps its own live file.
+#[derive(Debug)]
+pub(crate) struct OwnFile {
+    path: PathBuf,
+    line: String,
+    identity: Option<(u64, u64)>,
+}
+
+impl OwnFile {
+    /// Writes `line` to a file created afresh at `path` for `flag` ([`write_private_line`]) and
+    /// keeps what identifies it.
+    pub(crate) fn write(path: &Path, flag: &str, line: &str) -> Result<OwnFile, String> {
+        write_private_line(path, flag, line)?;
+        Ok(OwnFile {
+            path: path.to_path_buf(),
+            line: line.to_string(),
+            identity: file_identity(path),
+        })
+    }
+
+    /// The file's path.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Whether the file at the path is still this one: the same file (device and inode on POSIX)
+    /// holding the line written.
+    pub(crate) fn is_ours(&self) -> bool {
+        std::fs::read_to_string(&self.path).is_ok_and(|text| text == format!("{}\n", self.line))
+            && file_identity(&self.path) == self.identity
+    }
+
+    /// Removes the file when it is still this one; answers whether it did.
+    pub(crate) fn remove(self) -> bool {
+        self.is_ours() && std::fs::remove_file(&self.path).is_ok()
+    }
+}
+
+/// A file's identity, its device and inode on POSIX; `None` elsewhere, where the content alone
+/// tells.
+fn file_identity(path: &Path) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path)
+            .ok()
+            .map(|meta| (meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Whether `a` and `b` name the same file: equal absolute paths, or, where both exist, the same
+/// canonical one.
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
+    if let (Ok(a), Ok(b)) = (std::path::absolute(a), std::path::absolute(b))
+        && a == b
+    {
+        return true;
+    }
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Writes one line to a file created afresh at `path` for `flag`, readable by its user alone: the
+/// page's URL with its token (`--token-file`), the MCP token (`--mcp-token-file`; D.3).
+pub(crate) fn write_private_line(path: &Path, flag: &str, line: &str) -> Result<(), String> {
+    let mut file = create_private_file(path, flag)?;
+    writeln!(file, "{line}")
         .and_then(|()| file.sync_all())
-        .map_err(|error| format!("cannot write --token-file {}: {error}", path.display()))
+        .map_err(|error| format!("cannot write {flag} {}: {error}", path.display()))
 }
 
 /// The slots of the setup doit's answer: `{ carrier. url or nil. listener or nil }`.
@@ -824,6 +1038,7 @@ fn serve_body(
         sources_root.as_deref(),
         config.project.as_ref().map(|p| p.application.as_slice()),
         config.web_port,
+        config.tools,
         &host,
     )?;
     let method = session
@@ -864,12 +1079,12 @@ fn serve_body(
     });
     let token_file = match (&url, &config.token_file) {
         (Some(url), Some(path)) => {
-            write_token_file(path, url)?;
+            let file = write_token_file(path, url)?;
             errln!(
                 "manytalk mcp: the browser tools serve this image; their URL, with its token, is in {}",
                 path.display()
             );
-            Some(path.clone())
+            Some(file)
         }
         _ => None,
     };
@@ -951,8 +1166,8 @@ fn serve_body(
             .saturating_duration_since(Instant::now())
             .max(SLICE),
     );
-    if let Some(path) = &token_file {
-        let _ = std::fs::remove_file(path);
+    if let Some(file) = token_file {
+        file.remove();
     }
     session.stop_workers();
     let slices = progress.reading().slices;
@@ -1062,26 +1277,28 @@ mod tests {
                 None,
                 None,
                 None,
+                ToolProfile::All,
                 &[
                     ("transport", "stdio".to_string()),
                     ("bytecode", "2".to_string())
                 ]
             )
             .unwrap(),
-            "McpStdio sourcesDir: nil applicationPackages: nil webPort: nil host: #(#('transport' 'stdio') #('bytecode' 2))"
+            "McpStdio sourcesDir: nil applicationPackages: nil webPort: nil profile: #all host: #(#('transport' 'stdio') #('bytecode' 2))"
         );
         assert_eq!(
             setup_source(
                 Some(Path::new("/p/it's/src")),
                 Some(&["Shapes".to_string(), "Shapes-Tests".to_string()]),
                 Some(0),
+                ToolProfile::Read,
                 &[
                     ("project", "Shapes".to_string()),
                     ("note", "a 'note'".to_string())
                 ],
             )
             .unwrap(),
-            "McpStdio sourcesDir: '/p/it''s/src' applicationPackages: #(#'Shapes' #'Shapes-Tests') webPort: 0 host: #(#('project' 'Shapes') #('note' 'a ''note'''))"
+            "McpStdio sourcesDir: '/p/it''s/src' applicationPackages: #(#'Shapes' #'Shapes-Tests') webPort: 0 profile: #read host: #(#('project' 'Shapes') #('note' 'a ''note'''))"
         );
     }
 
@@ -1203,6 +1420,30 @@ mod tests {
             let error = replaceable(&link, "--token-file", Written::Trace).unwrap_err();
             assert!(error.contains("not a regular file"), "{error}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_token_file_is_removed_only_while_it_is_the_one_written() {
+        // The review of slice WS-MC3, m2: a second server given the same path keeps its file.
+        let dir = scratch("own-file");
+        let path = dir.join("tokens").join("8796.mcp.token");
+        let first = OwnFile::write(&path, "--mcp-token-file", &"a".repeat(32)).unwrap();
+        assert!(first.is_ours());
+        let second = OwnFile::write(&path, "--mcp-token-file", &"b".repeat(32)).unwrap();
+        assert!(!first.is_ours());
+        assert!(
+            !first.remove(),
+            "the first server's stop leaves the second's file"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!("{}\n", "b".repeat(32))
+        );
+        assert!(second.remove());
+        assert!(!path.exists());
+        assert!(same_path(&dir, &dir.join(".")));
+        assert!(!same_path(&dir.join("x"), &dir.join("y")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

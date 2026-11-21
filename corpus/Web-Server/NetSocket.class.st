@@ -99,6 +99,17 @@ NetSocket >> poll: milliseconds [
 ]
 
 { #category : #reading }
+NetSocket >> hasClosedWithin: milliseconds [
+	"Whether the peer has closed the connection, waiting at most milliseconds for its end (ADR-035 C.5: a client's closing of its response stream is its request's cancellation; slice WS-MC3): true at the end of the input or a failed read, false when the time passes; bytes the peer sends meanwhile — after a request read whole there are none to be read — are dropped, so that a peer that keeps sending never answers at once. External effect; a timeout is never an error."
+	| chunk |
+	open ifFalse: [ ^ true ].
+	position := buffer size + 1.
+	chunk := [ self class primRead: handle max: self class readChunkSize timeout: milliseconds ] on: NetError do: [ :error | error return: #[] ].
+	chunk isNil ifTrue: [ ^ false ].
+	^ chunk size = 0
+]
+
+{ #category : #reading }
 NetSocket >> next: count timeout: milliseconds [
 	"Exactly count bytes; a NetError if the connection closes or the timeout passes first."
 	| result |

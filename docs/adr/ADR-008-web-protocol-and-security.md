@@ -1329,3 +1329,38 @@ cancelled through its own session's request, as a tab's is. The handle naming a 
 profile (`--mcp-tools read`, D.5) lists and answers browsing, the transcript, `image_info` and the
 diagnostics alone. No route, token or header changes here: `/mcp`, its token of its own, the
 `Host` and `Origin` checks are WS-MC3's.
+
+## Amendment (ADR-035 C.5, D.3; slice WS-MC3, 2026-11-21): `/mcp`, two tokens, `Host`, `Origin`
+
+- **The route.** Under `manytalk serve --mcp` the listener serves `POST /mcp` (and `DELETE /mcp`,
+  which ends a legacy session) beside the page and `/ws`: the image's MCP endpoint over Streamable
+  HTTP. Each request is a connection task, as every request is (one request per connection,
+  `Connection: close`); the task hands the message to the endpoint's inbox and waits for the reply,
+  a JSON object or an event stream (`text/event-stream`, `X-Accel-Buffering: no`). `GET /mcp` is
+  `405`; without `--mcp` there is no `/mcp`. The route's values cross into the listener actor and
+  every connection task as one value, `HttpMcpRoute` (the MCP token's text, the inbox's reference,
+  the exchange class), a field of `HttpListenerSpec`.
+- **Two tokens** (the administrator's decision D119, question 9). The page's token stays as this
+  record has it: printed once on the serving line, presented as `?token=` by the page and the `/ws`
+  upgrade — and, with `--token-file`, written with the URL to that file. Under `--mcp` the server
+  has a second, the **MCP token**: 16 bytes of operating-system entropy, made afresh at every start,
+  presented only as `Authorization: Bearer <token>` on `/mcp`, compared in constant time, written
+  alone to `--mcp-token-file` (by default `~/.manytalk/tokens/<port>.mcp.token`) and never printed.
+  Each opens its own routes alone: the page's token on `/mcp` is a wrong token, `401` with
+  `WWW-Authenticate: Bearer`; the MCP token on the page or `/ws` is `403`, as any wrong token there.
+  Both tokens are made by `manytalk serve`, apart from the image's body, and handed to the image
+  (ADR-035 J.9), so that a supervisor can later hold them across a restart.
+- **`Host` on every request** — the page, the assets, `/ws` and `/mcp` —: it must name
+  `127.0.0.1:<port>` or `localhost:<port>` (the name in any case), else `403` once the head is
+  read, before the token and before any body; **`Origin`** on `/ws` and `/mcp`: present and not
+  the server's own (`http://127.0.0.1:<port>`, `http://localhost:<port>`), `403` before the token.
+  On `/mcp` the MCP token and the method are checked before the body is read too, and a body above
+  1 MiB with the token is `413`. A page that DNS rebinding pointed at the loopback fails before any
+  token is read; the token still decides.
+- **The read-only profile** (`--mcp-tools read`, D.5) is, over HTTP with the MCP token of its own,
+  a boundary for an agent that never sees the page's token: no request on `/mcp` evaluates,
+  changes code or cancels.
+
+Unchanged: the loopback binding, the page's token flow, the one task per connection, the bound of
+a body (1 MiB), the security headers of every ordinary response. The protocol, the process model
+and what the slice verified are ADR-035's implementation notes of slice WS-MC3.

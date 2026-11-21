@@ -66,16 +66,21 @@ Commands:
   test [--image <image>] [--filter <text>]... [--coverage -o <file>] [--seed <n> | --seeds <a>..<b>]
                                   run the image's SUnit tests, one process per test and seed
   serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>] [--open]
-                                  serve the browser tools on 127.0.0.1 and print their URL
+        [--token-file <file>] [--mcp [--mcp-token-file <file>] [--mcp-tools all|read]]
+                                  serve the browser tools on 127.0.0.1 and print their URL;
+                                  with --mcp also the MCP endpoint at /mcp (ADR-035 C.5)
   run, test, serve and lint --project <dir> [--kernel <dir>]
                                   the same over an application project: run, test and serve build
                                   its image afresh first; serve lets the browser write its
                                   sources alone, test runs its tests, lint reports its findings
                                   (ADR-035 B)
   mcp [--project <dir> [--kernel <dir>] | --image <image>] [--web-port <n> --token-file <file>]
-      [--trace-file <file>] [--list-tools]
+      [--trace-file <file>] [--mcp-tools all|read] [--list-tools]
                                   serve the image's MCP endpoint over standard input and output,
                                   for Claude Code or another MCP client (ADR-035 C.3)
+  mcp header (--token-file <file> | --port <n>)
+                                  print the Authorization header of a manytalk serve --mcp, for
+                                  a client's headers helper (ADR-035 D.3)
   pack                            build a parcel                              (from M10)
   version                         print the version and the image format, bytecode and runtime
                                   layout versions this build expects (also --version, -V)
@@ -378,7 +383,8 @@ macro_rules! serve_usage {
         concat!(
             "\
 Usage: manytalk serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>]
-                      [--open]
+                      [--open] [--token-file <file>]
+                      [--mcp [--mcp-token-file <file>] [--mcp-tools all|read]]
 
 Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
 directory, else kernel.mtimage next to the executable (the release archive's layout; built
@@ -397,8 +403,16 @@ regions and inspector tools until it is stopped. A clean stop (exit status 0) co
             $background,
             " keeps running), or
 from the page's Stop server button (the `server.stop` operation); Ctrl-C ends the process at once.
-The server never binds any other address. Transcript output is shown in the browser, not on the
-terminal.
+The server never binds any other address, and it answers only a request whose Host header names
+it, 127.0.0.1:<port> or localhost:<port> (ADR-035 D.3). Transcript output is shown in the
+browser, not on the terminal.
+
+With --mcp the same server also serves the image's MCP endpoint (corpus/Mcp-Server, ADR-035) at
+http://127.0.0.1:<port>/mcp over Streamable HTTP, for Claude Code or another MCP client attached
+to the running image, which a browser tab may share. The endpoint has a token of its own, the MCP
+token, presented only as `Authorization: Bearer <token>` on /mcp: it opens no page and no /ws, and
+the page's token opens no /mcp. The MCP token is written to its file alone — never to standard
+output, standard error or a log —, which a client's headers helper reads (manytalk mcp header).
 
 Options:
   --image <image>            the image to load
@@ -425,6 +439,20 @@ Options:
             "),
                              after the serving line; off by default — the URL carries the
                              session token (SECURITY.md), so opening it is opt-in
+  --token-file <file>        also write the URL with the page's token to <file>, for a script:
+                             created afresh, readable by its user alone, removed at a clean stop;
+                             a file there is replaced only when empty or written by manytalk
+  --mcp                      also serve the MCP endpoint at /mcp (ADR-035 C.5), with a token of
+                             its own; under --project its code tools write the project's sources
+                             root, as the browser does
+  --mcp-token-file <file>    with --mcp: the file the MCP token is written to, alone (default
+                             ~/.manytalk/tokens/<port>.mcp.token, outside every project): created
+                             afresh, readable by its user alone, removed at a clean stop;
+                             standard error names the file, never the token
+  --mcp-tools all|read       with --mcp: the endpoint's tools — all (the default), or read, the
+                             read-only profile (ADR-035 D.5): browsing, the transcript, image_info
+                             and the diagnostics alone; with the MCP token of its own a boundary:
+                             no request on /mcp evaluates, changes code or cancels
   --level0                   run restricted Level 0 in every connection's doit (ADR-022 A.1;
                              also --level0=restricted), off by default; --level0=broad runs
                              broader Level 0 (ADR-028 A.2)
@@ -495,8 +523,19 @@ Options:
                              start and < or >, to <file> (created afresh, readable by its user
                              alone): what the client sent and was answered — sources and print
                              strings among them
+  --mcp-tools all|read       the endpoint's tools: all (the default), or read, the read-only
+                             profile (ADR-035 D.5) — over stdio a profile, not a boundary: the
+                             process that starts the image owns it
   --list-tools               print the tool table of a fresh image — the tools/list definitions,
                              one JSON object a line, in the table's order — and exit
+
+       manytalk mcp header (--token-file <file> | --port <n>)
+
+Prints `{\"Authorization\": \"Bearer <token>\"}`, the header a client presents on the /mcp of a
+manytalk serve --mcp, read from the MCP token's file — <file>, or the default file of the server on
+port <n>, ~/.manytalk/tokens/<n>.mcp.token —, for Claude Code's headersHelper, which runs it on
+every connection: the token is in no configuration file, and a restarted server, whose token is
+new, is reached without an edit (ADR-035 D.3). Exit status 1 when the file cannot be read.
 ";
 
 /// The subcommands the CLI knows about, in the order they become available.
@@ -553,6 +592,8 @@ pub enum Command {
     Serve(ServeArgs),
     /// `mcp` (ADR-035 C.3).
     Mcp(crate::mcp::McpArgs),
+    /// `mcp header` (ADR-035 D.3; slice WS-MC3): the MCP token's file it reads.
+    McpHeader(crate::mcp::HeaderSource),
     /// `convert` (ADR-012 §7).
     Convert(crate::convert::ConvertArgs),
     /// `lint` (ADR-012 §7).
@@ -1222,6 +1263,21 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
                 serve.sources_dir = Some(PathBuf::from(value(args, &mut i, "--sources-dir")?));
             }
             "--open" => serve.open = true,
+            "--token-file" => {
+                serve.token_file = Some(PathBuf::from(value(args, &mut i, "--token-file")?));
+            }
+            "--mcp" => serve.mcp = true,
+            "--mcp-token-file" => {
+                serve.mcp_token_file =
+                    Some(PathBuf::from(value(args, &mut i, "--mcp-token-file")?));
+            }
+            "--mcp-tools" => {
+                serve.mcp_tools = Some(crate::mcp::ToolProfile::parse(&value(
+                    args,
+                    &mut i,
+                    "--mcp-tools",
+                )?)?);
+            }
             flag if is_help(flag) => return Ok(Command::Help(Some("serve".into()))),
             flag => {
                 if !parse_runtime_flag(args, &mut i, &mut serve.runtime)? {
@@ -1239,11 +1295,61 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
                 .to_string(),
         );
     }
+    if !serve.mcp && (serve.mcp_token_file.is_some() || serve.mcp_tools.is_some()) {
+        return Err(
+            "`--mcp-token-file` and `--mcp-tools` are options of the MCP endpoint: add `--mcp` (ADR-035 C.5)"
+                .to_string(),
+        );
+    }
     Ok(Command::Serve(serve))
+}
+
+/// Parses `manytalk mcp header`'s arguments (ADR-035 D.3; slice WS-MC3): the MCP token's file,
+/// or the port of the server whose default file it is.
+fn parse_mcp_header(args: &[&String]) -> Result<Command, String> {
+    let mut file = None;
+    let mut port = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--token-file" => {
+                file = Some(PathBuf::from(value(args, &mut i, "--token-file")?));
+            }
+            "--port" => {
+                let text = value(args, &mut i, "--port")?;
+                port = Some(
+                    text.parse::<u16>()
+                        .ok()
+                        .filter(|port| *port != 0)
+                        .ok_or_else(|| format!("`{text}` is not a port number (1–65535)"))?,
+                );
+            }
+            flag if is_help(flag) => return Ok(Command::Help(Some("mcp".into()))),
+            flag => return Err(format!("unknown mcp header option `{flag}`")),
+        }
+        i += 1;
+    }
+    let source = match (file, port) {
+        (Some(file), None) => crate::mcp::HeaderSource::File(file),
+        (None, Some(port)) => crate::mcp::HeaderSource::Port(port),
+        _ => {
+            return Err(
+                "`mcp header` reads one MCP token's file: give `--token-file <file>` or `--port <n>` (ADR-035 D.3)"
+                    .to_string(),
+            );
+        }
+    };
+    Ok(Command::McpHeader(source))
 }
 
 /// Parses `manytalk mcp`'s arguments (ADR-035 C.3; slice WS-MC1b).
 fn parse_mcp(args: &[&String], runtime: RuntimeOptions) -> Result<Command, String> {
+    if args.first().is_some_and(|first| first.as_str() == "header") {
+        if runtime != RuntimeOptions::default() {
+            return Err("`mcp header` takes no runtime option".to_string());
+        }
+        return parse_mcp_header(&args[1..]);
+    }
     let mut mcp = crate::mcp::McpArgs {
         runtime,
         ..crate::mcp::McpArgs::default()
@@ -1270,6 +1376,9 @@ fn parse_mcp(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
                 mcp.trace_file = Some(PathBuf::from(value(args, &mut i, "--trace-file")?));
             }
             "--list-tools" => mcp.list_tools = true,
+            "--mcp-tools" => {
+                mcp.tools = crate::mcp::ToolProfile::parse(&value(args, &mut i, "--mcp-tools")?)?;
+            }
             flag if is_help(flag) => return Ok(Command::Help(Some("mcp".into()))),
             flag => {
                 if !parse_runtime_flag(args, &mut i, &mut mcp.runtime)? {
@@ -1388,6 +1497,7 @@ pub fn run(command: Command) -> ExitCode {
         Command::Test(args) => crate::test::run(&args),
         Command::Serve(args) => crate::serve::run(&args),
         Command::Mcp(args) => crate::mcp::run(&args),
+        Command::McpHeader(source) => crate::mcp::header(&source),
         Command::Convert(args) => crate::convert::run(&args),
         Command::Lint(args) => crate::lint::run(&args),
         Command::NotImplemented { name, reference } => {
@@ -2149,6 +2259,7 @@ mod tests {
                 open: false,
                 runtime: RuntimeOptions::default(),
                 project: ProjectArgs::default(),
+                ..ServeArgs::default()
             })
         );
         assert_eq!(
@@ -2173,6 +2284,52 @@ mod tests {
         );
         assert!(SERVE_USAGE.contains("--assets-dir"));
         // `--open` (ADR-021 G.4): parsed, off by default, in the help.
+        // ADR-035 C.5, D.3, D.5 (slice WS-MC3): the MCP endpoint's options, which need --mcp.
+        let Command::Serve(mcp) = parse(&args(&[
+            "serve",
+            "--mcp",
+            "--mcp-token-file",
+            "m.token",
+            "--mcp-tools",
+            "read",
+            "--token-file",
+            "p.token",
+        ]))
+        .unwrap() else {
+            panic!("not serve")
+        };
+        assert!(mcp.mcp);
+        assert_eq!(mcp.mcp_token_file, Some(PathBuf::from("m.token")));
+        assert_eq!(mcp.mcp_tools, Some(crate::mcp::ToolProfile::Read));
+        assert_eq!(mcp.token_file, Some(PathBuf::from("p.token")));
+        for (line, needle) in [
+            (&["serve", "--mcp-tools", "read"][..], "add `--mcp`"),
+            (&["serve", "--mcp-token-file", "m"], "add `--mcp`"),
+            (&["serve", "--mcp", "--mcp-tools", "write"], "all and read"),
+        ] {
+            let error = parse(&args(line)).unwrap_err();
+            assert!(error.contains(needle), "{line:?}: {error}");
+        }
+        assert_eq!(
+            parse(&args(&["mcp", "header", "--token-file", "f"])).unwrap(),
+            Command::McpHeader(crate::mcp::HeaderSource::File(PathBuf::from("f")))
+        );
+        assert_eq!(
+            parse(&args(&["mcp", "header", "--port", "8796"])).unwrap(),
+            Command::McpHeader(crate::mcp::HeaderSource::Port(8796))
+        );
+        for line in [
+            &["mcp", "header"][..],
+            &["mcp", "header", "--port", "1", "--token-file", "f"],
+            &["mcp", "header", "--port", "0"],
+            &["mcp", "header", "--bogus"],
+        ] {
+            assert!(parse(&args(line)).is_err(), "{line:?}");
+        }
+        let Command::Mcp(read) = parse(&args(&["mcp", "--mcp-tools", "read"])).unwrap() else {
+            panic!("not mcp")
+        };
+        assert_eq!(read.tools, crate::mcp::ToolProfile::Read);
         let open = parse(&args(&["serve", "--open"])).unwrap();
         assert!(matches!(open, Command::Serve(ref s) if s.open));
         assert!(!ServeArgs::default().open);

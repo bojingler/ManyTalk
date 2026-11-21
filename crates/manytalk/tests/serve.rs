@@ -217,7 +217,11 @@ fn connect(port: u16) -> TcpStream {
 /// One HTTP request; answers the status code, the head and the body.
 fn get(port: u16, target: &str) -> (u16, String, Vec<u8>) {
     let mut stream = connect(port);
-    write!(stream, "GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+    write!(
+        stream,
+        "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
+    )
+    .unwrap();
     stream.flush().unwrap();
     let mut response = Vec::new();
     stream.read_to_end(&mut response).unwrap();
@@ -239,7 +243,11 @@ fn get(port: u16, target: &str) -> (u16, String, Vec<u8>) {
 fn status_of(port: u16, target: &str) -> Option<u16> {
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).ok()?;
     stream.set_read_timeout(Some(PATIENCE)).ok()?;
-    write!(stream, "GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").ok()?;
+    write!(
+        stream,
+        "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
+    )
+    .ok()?;
     let mut response = Vec::new();
     stream.read_to_end(&mut response).ok()?;
     let head = String::from_utf8_lossy(&response);
@@ -275,7 +283,7 @@ fn upgrade_presenting(port: u16, token: &str, session: Option<&str>) -> (TcpStre
     let presented = session.map_or(String::new(), |id| format!("&session={id}"));
     write!(
         stream,
-        "GET /ws?token={token}{presented} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        "GET /ws?token={token}{presented} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
     )
     .unwrap();
     stream.flush().unwrap();
@@ -2689,4 +2697,1163 @@ fn an_evaluations_idle_actors_are_reclaimed_by_a_collection() {
         "the token leaked to standard error: {err}"
     );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+// ---------------------------------------------------------------------------------------------
+// `serve --mcp`: Streamable HTTP at /mcp (ADR-035 C.5, D.3, D.5, E.4; slice WS-MC3).
+// ---------------------------------------------------------------------------------------------
+
+/// The modern revision's `_meta` (ADR-035 C.2).
+const MODERN_META: &str = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#;
+
+/// A `manytalk serve --mcp` on `--port 0` with its MCP token's file in a scratch directory, the
+/// token read from that file — never from an output (D.8).
+struct McpServer {
+    server: Server,
+    token: String,
+    token_file: PathBuf,
+}
+
+impl McpServer {
+    /// Starts `manytalk serve --mcp --mcp-token-file <dir>/mcp.token` on `image` with `extra`
+    /// arguments, standard input a pipe the test holds.
+    fn start(image: &Path, extra: &[&str]) -> McpServer {
+        let token_file = image.parent().unwrap().join("tokens").join("mcp.token");
+        let mut args = vec![
+            "--image",
+            image.to_str().unwrap(),
+            "--mcp",
+            "--mcp-token-file",
+            token_file.to_str().unwrap(),
+        ];
+        args.extend_from_slice(extra);
+        let server = Server::start_args(&args, true);
+        let token = std::fs::read_to_string(&token_file)
+            .expect("the MCP token's file is written before the serving line")
+            .trim()
+            .to_string();
+        assert_eq!(token.len(), 32);
+        assert!(token.chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(
+            token != server.token,
+            "the MCP token is a token of its own (D.3)"
+        );
+        McpServer {
+            server,
+            token,
+            token_file,
+        }
+    }
+
+    /// Stops the server with a `stop` line and answers its status, standard output and error.
+    fn stop(mut self) -> (ExitStatus, String, String) {
+        let mut stdin = self.server.stdin.take().unwrap();
+        writeln!(stdin, "stop").unwrap();
+        stdin.flush().unwrap();
+        let result = self.server.wait_for_exit();
+        drop(stdin);
+        result
+    }
+}
+
+/// One HTTP reply: the status, the head and the body.
+#[derive(Debug)]
+struct Reply {
+    status: u16,
+    head: String,
+    body: String,
+}
+
+impl Reply {
+    /// The value of the header `name` (in any case), or `None`.
+    fn header(&self, name: &str) -> Option<String> {
+        self.head.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim()
+                .eq_ignore_ascii_case(name)
+                .then(|| value.trim().to_string())
+        })
+    }
+}
+
+/// Sends one HTTP request to the server on `port` over a fresh connection — `Host` naming the
+/// server unless `headers` names another — and reads the whole reply (`Connection: close`).
+fn http(port: u16, method: &str, target: &str, headers: &[(&str, &str)], body: &str) -> Reply {
+    let mut stream = connect(port);
+    write_request(&mut stream, port, method, target, headers, body);
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).unwrap();
+    parse_reply(&response)
+}
+
+fn write_request(
+    stream: &mut TcpStream,
+    port: u16,
+    method: &str,
+    target: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) {
+    let mut request = format!("{method} {target} HTTP/1.1\r\n");
+    if !headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("host"))
+    {
+        request.push_str(&format!("Host: 127.0.0.1:{port}\r\n"));
+    }
+    for (name, value) in headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    request.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+    stream.write_all(request.as_bytes()).unwrap();
+    stream.flush().unwrap();
+}
+
+fn parse_reply(response: &[u8]) -> Reply {
+    let text = String::from_utf8_lossy(response).into_owned();
+    let (head, body) = text
+        .split_once("\r\n\r\n")
+        .unwrap_or_else(|| panic!("no head in {text:?}"));
+    let status = head
+        .split(' ')
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("no status in {head:?}"));
+    Reply {
+        status,
+        head: head.to_string(),
+        body: body.to_string(),
+    }
+}
+
+/// The headers of an MCP POST: the MCP token as `Authorization: Bearer` (D.3), the content types
+/// and `extra`.
+fn mcp_headers<'a>(token: &'a str, extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, String)> {
+    let mut headers = vec![
+        ("Authorization", format!("Bearer {token}")),
+        ("Content-Type", "application/json".to_string()),
+        ("Accept", "application/json, text/event-stream".to_string()),
+    ];
+    headers.extend(extra.iter().map(|(name, value)| (*name, value.to_string())));
+    headers
+}
+
+/// A POST of `body` to `/mcp` with the MCP token and `extra` headers.
+fn mcp_post(port: u16, token: &str, extra: &[(&str, &str)], body: &str) -> Reply {
+    let headers = mcp_headers(token, extra);
+    let borrowed: Vec<(&str, &str)> = headers.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    http(port, "POST", "/mcp", &borrowed, body)
+}
+
+/// A modern request (2026-07-28): `method` with `params` (an object's members, no braces) and
+/// the protocol headers — `Mcp-Name` for a `tools/call` naming `name`.
+fn modern(
+    port: u16,
+    token: &str,
+    id: u32,
+    method: &str,
+    name: Option<&str>,
+    params: &str,
+) -> Reply {
+    let mut extra = vec![
+        ("MCP-Protocol-Version", "2026-07-28"),
+        ("Mcp-Method", method),
+    ];
+    if let Some(name) = name {
+        extra.push(("Mcp-Name", name));
+    }
+    let comma = if params.is_empty() { "" } else { "," };
+    let body = format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{{{params}{comma}{MODERN_META}}}}}"#
+    );
+    mcp_post(port, token, &extra, &body)
+}
+
+/// A modern `tools/call` of `tool` with `arguments` (an object's text).
+fn modern_call(port: u16, token: &str, id: u32, tool: &str, arguments: &str) -> Reply {
+    modern(
+        port,
+        token,
+        id,
+        "tools/call",
+        Some(tool),
+        &format!(r#""name":"{tool}","arguments":{arguments}"#),
+    )
+}
+
+/// A legacy session's request (2025-11-25) naming `session`.
+fn legacy(port: u16, token: &str, session: &str, id: u32, method: &str, params: &str) -> Reply {
+    mcp_post(
+        port,
+        token,
+        &[
+            ("Mcp-Session-Id", session),
+            ("MCP-Protocol-Version", "2025-11-25"),
+        ],
+        &format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{{{params}}}}}"#),
+    )
+}
+
+/// Opens a legacy session (`initialize`, then `notifications/initialized`) and answers its id.
+fn legacy_session(port: u16, token: &str) -> String {
+    let reply = mcp_post(
+        port,
+        token,
+        &[],
+        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"serve.rs","version":"1"}}}"#,
+    );
+    assert_eq!(reply.status, 200, "{reply:?}");
+    assert!(
+        reply.body.contains(r#""protocolVersion":"2025-11-25""#),
+        "{reply:?}"
+    );
+    let session = reply
+        .header("Mcp-Session-Id")
+        .unwrap_or_else(|| panic!("no Mcp-Session-Id: {reply:?}"));
+    assert_eq!(session.len(), 32, "{session}");
+    let initialized = mcp_post(
+        port,
+        token,
+        &[("Mcp-Session-Id", &session)],
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    );
+    assert_eq!(initialized.status, 202, "{initialized:?}");
+    assert_eq!(initialized.body, "");
+    session
+}
+
+/// The workspace handle an `open_workspace` reply names.
+fn workspace_of(reply: &Reply) -> String {
+    json_string(&reply.body, "workspace").unwrap_or_else(|| panic!("no workspace: {reply:?}"))
+}
+
+/// `text` with every one of `tokens` replaced by `<token>`, for a failing assertion's message (the
+/// review of slice WS-MC3, n5): no test prints a token.
+fn redacted(text: &str, tokens: &[&str]) -> String {
+    tokens
+        .iter()
+        .filter(|token| !token.is_empty())
+        .fold(text.to_string(), |text, token| {
+            text.replace(token, "<token>")
+        })
+}
+
+/// The outputs of a stopped server hold neither token (D.8).
+fn assert_no_token(outputs: &[&str], tokens: &[&str]) {
+    for output in outputs {
+        for token in tokens {
+            assert!(
+                !output.contains(token),
+                "a token leaked: {}",
+                redacted(output, tokens)
+            );
+        }
+    }
+}
+
+/// ADR-035 C.2, C.5 and D.3 over a real socket, in both eras: the modern revision served
+/// statelessly with its protocol headers checked against the body (HeaderMismatch); the legacy one
+/// in a session whose id the initialize's response names, a session it does not hold 404, DELETE
+/// ending it; a notification 202 and GET 405; each token refused on the other's routes (401 with
+/// `WWW-Authenticate: Bearer` on `/mcp`, 403 on the page and `/ws`); `Host` on every route and
+/// `Origin` on `/mcp` and `/ws`; the MCP token's file made for its user alone and removed at the
+/// clean stop, and neither token on an output.
+#[test]
+fn the_mcp_endpoint_serves_both_eras_and_each_token_opens_its_own_routes() {
+    let Some(image) = kernel("mcp-eras") else {
+        return;
+    };
+    let mcp = McpServer::start(&image, &[]);
+    let (port, page, token) = (mcp.server.port, mcp.server.token.clone(), mcp.token.clone());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&mcp.token_file)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    // The modern era: discovery, the tool list, a call, with the headers mirroring the body.
+    let discover = modern(port, &token, 1, "server/discover", None, "");
+    assert_eq!(discover.status, 200, "{discover:?}");
+    assert_eq!(
+        discover.header("Content-Type").as_deref(),
+        Some("application/json")
+    );
+    assert!(
+        discover
+            .body
+            .contains(r#""supportedVersions":["2026-07-28","2025-11-25","2025-06-18"]"#),
+        "{discover:?}"
+    );
+    let list = modern(port, &token, 2, "tools/list", None, "");
+    assert!(list.body.contains(r#""name":"evaluate""#), "{list:?}");
+    let info = modern_call(port, &token, 3, "image_info", "{}");
+    assert_eq!(info.status, 200, "{info:?}");
+    assert!(
+        info.body.contains(r#"\"transport\":\"http\""#)
+            || info.body.contains(r#""transport":"http""#),
+        "{info:?}"
+    );
+    // A header missing or not matching the body is 400 with HeaderMismatch (-32020).
+    for extra in [
+        vec![("Mcp-Method", "tools/call"), ("Mcp-Name", "image_info")],
+        vec![
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Name", "image_info"),
+        ],
+        vec![
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "tools/call"),
+        ],
+        vec![
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "tools/list"),
+            ("Mcp-Name", "image_info"),
+        ],
+        vec![
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "list_packages"),
+        ],
+        vec![
+            ("MCP-Protocol-Version", "2025-11-25"),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "image_info"),
+        ],
+    ] {
+        let reply = mcp_post(
+            port,
+            &token,
+            &extra,
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"image_info","arguments":{{}},{MODERN_META}}}}}"#
+            ),
+        );
+        assert_eq!(reply.status, 400, "{extra:?}: {reply:?}");
+        assert!(reply.body.contains(r#""code":-32020"#), "{reply:?}");
+    }
+    // Mcp-Name in its Base64 sentinel form ("image_info").
+    let encoded = mcp_post(
+        port,
+        &token,
+        &[
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "=?base64?aW1hZ2VfaW5mbw==?="),
+        ],
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{{"name":"image_info","arguments":{{}},{MODERN_META}}}}}"#
+        ),
+    );
+    assert_eq!(encoded.status, 200, "{encoded:?}");
+    // A method not found is 404 with -32601, an unsupported revision 400; a body that is no JSON
+    // 400 with -32700, a batch 400.
+    let unknown = modern(port, &token, 6, "ping", None, "");
+    assert_eq!(unknown.status, 404, "{unknown:?}");
+    assert!(unknown.body.contains(r#""code":-32601"#), "{unknown:?}");
+    let future = mcp_post(
+        port,
+        &token,
+        &[
+            ("MCP-Protocol-Version", "2027-01-01"),
+            ("Mcp-Method", "tools/list"),
+        ],
+        r#"{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2027-01-01","io.modelcontextprotocol/clientCapabilities":{}}}}"#,
+    );
+    assert_eq!(future.status, 400, "{future:?}");
+    assert!(future.body.contains(r#""supported""#), "{future:?}");
+    assert_eq!(mcp_post(port, &token, &[], "not json").status, 400);
+    assert_eq!(mcp_post(port, &token, &[], "[]").status, 400);
+
+    // The legacy era: a session named by Mcp-Session-Id.
+    let session = legacy_session(port, &token);
+    let packages = legacy(
+        port,
+        &token,
+        &session,
+        8,
+        "tools/call",
+        r#""name":"list_packages","arguments":{}"#,
+    );
+    assert_eq!(packages.status, 200, "{packages:?}");
+    assert!(packages.body.contains("Kernel-Objects"), "{packages:?}");
+    assert!(
+        !packages.body.contains("resultType"),
+        "no modern field in a legacy reply: {packages:?}"
+    );
+    let ping = legacy(port, &token, &session, 9, "ping", "");
+    assert!(ping.body.contains(r#""result":{}"#), "{ping:?}");
+    // Without a session id a legacy request is 400, with one the endpoint does not hold 404.
+    let anonymous = mcp_post(
+        port,
+        &token,
+        &[],
+        r#"{"jsonrpc":"2.0","id":10,"method":"tools/list","params":{}}"#,
+    );
+    assert_eq!(anonymous.status, 400, "{anonymous:?}");
+    let stranger = legacy(
+        port,
+        &token,
+        "0123456789abcdef0123456789abcdef",
+        11,
+        "tools/list",
+        "",
+    );
+    assert_eq!(stranger.status, 404, "{stranger:?}");
+    // DELETE ends the session; afterwards it is 404.
+    let delete = http(
+        port,
+        "DELETE",
+        "/mcp",
+        &[
+            ("Authorization", &format!("Bearer {token}")),
+            ("Mcp-Session-Id", &session),
+        ],
+        "",
+    );
+    assert_eq!(delete.status, 200, "{delete:?}");
+    assert_eq!(legacy(port, &token, &session, 12, "ping", "").status, 404);
+    // GET is 405: no stream of the server's own.
+    let get_mcp = http(
+        port,
+        "GET",
+        "/mcp",
+        &[("Authorization", &format!("Bearer {token}"))],
+        "",
+    );
+    assert_eq!(get_mcp.status, 405, "{get_mcp:?}");
+
+    // Each token opens its own routes alone (D.3).
+    for bearer in [
+        None,
+        Some(page.as_str()),
+        Some("0123456789abcdef0123456789abcdef"),
+    ] {
+        let mut headers = vec![("Content-Type", "application/json".to_string())];
+        if let Some(bearer) = bearer {
+            headers.push(("Authorization", format!("Bearer {bearer}")));
+        }
+        let borrowed: Vec<(&str, &str)> = headers.iter().map(|(n, v)| (*n, v.as_str())).collect();
+        let refused = http(
+            port,
+            "POST",
+            "/mcp",
+            &borrowed,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#,
+        );
+        assert_eq!(refused.status, 401, "{refused:?}");
+        assert_eq!(
+            refused.header("WWW-Authenticate").as_deref(),
+            Some("Bearer")
+        );
+    }
+    let query = http(port, "POST", &format!("/mcp?token={page}"), &[], "{}");
+    assert_eq!(
+        query.status, 401,
+        "the page's token in a query opens no /mcp"
+    );
+    assert_eq!(
+        get(port, &format!("/?token={token}")).0,
+        403,
+        "the MCP token opens no page"
+    );
+    assert_eq!(get(port, &format!("/?token={page}")).0, 200);
+    let mut ws = connect(port);
+    write!(ws, "GET /ws?token={token} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").unwrap();
+    assert!(
+        read_head(&mut ws).starts_with("HTTP/1.1 403"),
+        "the MCP token opens no /ws"
+    );
+
+    // Host on every route, Origin on /mcp and /ws (D.3).
+    let localhost = format!("localhost:{port}");
+    let evil = format!("evil.example:{port}");
+    assert_eq!(
+        http(
+            port,
+            "GET",
+            &format!("/?token={page}"),
+            &[("Host", &localhost)],
+            ""
+        )
+        .status,
+        200
+    );
+    for target in [
+        format!("/?token={page}"),
+        "/web/app.js".to_string(),
+        format!("/ws?token={page}"),
+    ] {
+        let shown = redacted(&target, &[&page, &token]);
+        assert_eq!(
+            http(port, "GET", &target, &[("Host", &evil)], "").status,
+            403,
+            "{shown}"
+        );
+        assert_eq!(
+            http(port, "GET", &target, &[("Host", "127.0.0.1")], "").status,
+            403,
+            "{shown}"
+        );
+    }
+    let mut rebound = mcp_headers(&token, &[]);
+    rebound.push(("Host", evil.clone()));
+    let borrowed: Vec<(&str, &str)> = rebound.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    assert_eq!(http(port, "POST", "/mcp", &borrowed, "{}").status, 403);
+    let foreign = modern_with_origin(port, &token, "http://evil.example");
+    assert_eq!(foreign.status, 403, "{foreign:?}");
+    let own = modern_with_origin(port, &token, &format!("http://127.0.0.1:{port}"));
+    assert_eq!(own.status, 200, "{own:?}");
+    let mut upgrade_from_elsewhere = connect(port);
+    write!(upgrade_from_elsewhere, "GET /ws?token={page} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://evil.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").unwrap();
+    assert!(read_head(&mut upgrade_from_elsewhere).starts_with("HTTP/1.1 403"));
+    let (_tab, attached) = upgrade_presenting(port, &page, None);
+    assert!(attached.contains("session.attached"));
+
+    // `manytalk mcp header` prints the header from the file (D.3); the clean stop removes it.
+    let helper = manytalk()
+        .args([
+            "mcp",
+            "header",
+            "--token-file",
+            mcp.token_file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(helper.status.success());
+    assert!(
+        String::from_utf8_lossy(&helper.stdout)
+            == format!("{{\"Authorization\": \"Bearer {token}\"}}\n"),
+        "mcp header does not print the header (its output not shown: it holds the token)"
+    );
+    assert!(helper.stderr.is_empty());
+    let token_file = mcp.token_file.clone();
+    let (status, rest, err) = mcp.stop();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert!(
+        err.contains("its token is in"),
+        "standard error names the file: {err}"
+    );
+    assert_no_token(&[&rest, &err], &[&token, &page]);
+    assert!(
+        !token_file.exists(),
+        "the clean stop removes the MCP token's file"
+    );
+    let missing = manytalk()
+        .args([
+            "mcp",
+            "header",
+            "--token-file",
+            token_file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// A modern `tools/list` carrying `Origin: origin`.
+fn modern_with_origin(port: u16, token: &str, origin: &str) -> Reply {
+    mcp_post(
+        port,
+        token,
+        &[
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "tools/list"),
+            ("Origin", origin),
+        ],
+        &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{{{MODERN_META}}}}}"#),
+    )
+}
+
+/// Reads an event stream's next event's data line, or `None` at its end.
+fn next_event(reader: &mut BufReader<TcpStream>) -> Option<String> {
+    let mut data = None;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            return data;
+        }
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line.is_empty() {
+            if data.is_some() {
+                return data;
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("data: ") {
+            data = Some(rest.to_string());
+        }
+    }
+}
+
+/// ADR-035 C.5 and E.4 over a real socket, the modern revision: an evaluation with a
+/// `progressToken` is answered as an event stream (`text/event-stream`, `X-Accel-Buffering: no`)
+/// of its `notifications/progress`, then its response; a closed stream cancels its request, so
+/// that the workspace's next evaluation, which waits for the one before, answers at once; a
+/// request without progress is a JSON object.
+#[test]
+fn an_mcp_evaluation_streams_its_progress_and_a_closed_stream_cancels_it() {
+    let Some(image) = kernel("mcp-stream") else {
+        return;
+    };
+    let mcp = McpServer::start(&image, &[]);
+    let (port, token) = (mcp.server.port, mcp.token.clone());
+    let open = modern_call(port, &token, 1, "open_workspace", r#"{"name":"stream"}"#);
+    let workspace = workspace_of(&open);
+    // E.4 over HTTP: an evaluation's limit is at most 240 s, below Claude Code's idle window.
+    let over = modern_call(
+        port,
+        &token,
+        9,
+        "evaluate",
+        &format!(r#"{{"workspace":"{workspace}","source":"1","timeoutSeconds":241}}"#),
+    );
+    assert!(
+        over.body.contains("between 1 and 240"),
+        "the HTTP bound of a call: {over:?}"
+    );
+
+    // Progress, then the response, on one stream.
+    let body = format!(
+        r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"evaluate","arguments":{{"workspace":"{workspace}","source":"SystemClock sleepMillis: 6000. 42"}},"_meta":{{"progressToken":"p-1","io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{{}}}}}}}}"#
+    );
+    let headers = mcp_headers(
+        &token,
+        &[
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "evaluate"),
+        ],
+    );
+    let borrowed: Vec<(&str, &str)> = headers.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    let mut stream = connect(port);
+    write_request(&mut stream, port, "POST", "/mcp", &borrowed, &body);
+    let mut reader = BufReader::new(stream);
+    let head = read_head_buffered(&mut reader);
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(head.contains("Content-Type: text/event-stream"), "{head}");
+    assert!(head.contains("X-Accel-Buffering: no"), "{head}");
+    let progress = next_event(&mut reader).expect("a progress notification");
+    assert!(
+        progress.contains(r#""method":"notifications/progress""#),
+        "{progress}"
+    );
+    assert!(progress.contains(r#""progressToken":"p-1""#), "{progress}");
+    let mut last = progress;
+    while !last.contains(r#""id":2"#) {
+        last = next_event(&mut reader).expect("the response ends the stream");
+    }
+    assert!(last.contains(r#""printString":"42""#), "{last}");
+    assert!(
+        next_event(&mut reader).is_none(),
+        "the response ends the stream"
+    );
+
+    // A closed stream cancels its request (C.5): the next evaluation of the workspace answers
+    // long before the 60 s the first would sleep.
+    let long = format!(
+        r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"evaluate","arguments":{{"workspace":"{workspace}","source":"SystemClock sleepMillis: 60000. 1","timeoutSeconds":120}},"_meta":{{"progressToken":"p-2","io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{{}}}}}}}}"#
+    );
+    let mut stream = connect(port);
+    write_request(&mut stream, port, "POST", "/mcp", &borrowed, &long);
+    let mut reader = BufReader::new(stream);
+    assert!(read_head_buffered(&mut reader).contains("text/event-stream"));
+    assert!(
+        next_event(&mut reader)
+            .unwrap()
+            .contains("notifications/progress")
+    );
+    drop(reader);
+    let started = Instant::now();
+    let after = modern_call(
+        port,
+        &token,
+        4,
+        "evaluate",
+        &format!(r#"{{"workspace":"{workspace}","source":"3 + 4"}}"#),
+    );
+    assert_eq!(after.status, 200, "{after:?}");
+    assert_eq!(
+        after.header("Content-Type").as_deref(),
+        Some("application/json")
+    );
+    assert!(after.body.contains(r#""printString":"7""#), "{after:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "the cancelled evaluation held up its workspace for {:?}",
+        started.elapsed()
+    );
+    let (status, rest, err) = mcp.stop();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert_no_token(&[&rest, &err], &[&token]);
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// Reads an HTTP head through a buffered reader.
+fn read_head_buffered(reader: &mut BufReader<TcpStream>) -> String {
+    let mut head = String::new();
+    loop {
+        let mut line = String::new();
+        assert_ne!(
+            reader.read_line(&mut line).unwrap(),
+            0,
+            "closed inside the head: {head}"
+        );
+        if line == "\r\n" {
+            return head;
+        }
+        head.push_str(&line);
+    }
+}
+
+/// ADR-035 C.2 and C.5, the legacy revision: a disconnect is no cancellation, but
+/// `notifications/cancelled` naming the request in its session is — its POST, still waiting,
+/// ends without a reply, the workspace goes on, and another session's request of the same id is
+/// not touched.
+#[test]
+fn a_legacy_cancel_ends_its_call_and_the_workspace_goes_on() {
+    let Some(image) = kernel("mcp-legacy-cancel") else {
+        return;
+    };
+    let mcp = McpServer::start(&image, &[]);
+    let (port, token) = (mcp.server.port, mcp.token.clone());
+    let session = legacy_session(port, &token);
+    let other = legacy_session(port, &token);
+    let open = legacy(
+        port,
+        &token,
+        &session,
+        1,
+        "tools/call",
+        r#""name":"open_workspace","arguments":{}"#,
+    );
+    let workspace = workspace_of(&open);
+    let open_other = legacy(
+        port,
+        &token,
+        &other,
+        1,
+        "tools/call",
+        r#""name":"open_workspace","arguments":{}"#,
+    );
+    let other_workspace = workspace_of(&open_other);
+    let call = |session: &str, workspace: &str, id: u32, source: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"evaluate","arguments":{{"workspace":"{workspace}","source":"{source}"}}}}}}"#
+        )
+        .replace("SESSION", session)
+    };
+    let headers = |session: &str| {
+        mcp_headers(&token, &[])
+            .into_iter()
+            .chain([("Mcp-Session-Id", session.to_string())])
+            .collect::<Vec<_>>()
+    };
+    // Both sessions run a long evaluation under the same request id, 7.
+    let mut waiting = Vec::new();
+    for (session, workspace) in [(&session, &workspace), (&other, &other_workspace)] {
+        let mut stream = connect(port);
+        let owned = headers(session);
+        let borrowed: Vec<(&str, &str)> = owned.iter().map(|(n, v)| (*n, v.as_str())).collect();
+        write_request(
+            &mut stream,
+            port,
+            "POST",
+            "/mcp",
+            &borrowed,
+            &call(session, workspace, 7, "SystemClock sleepMillis: 4000. 99"),
+        );
+        waiting.push(stream);
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let cancel = mcp_post(
+        port,
+        &token,
+        &[("Mcp-Session-Id", &session)],
+        r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7,"reason":"the test"}}"#,
+    );
+    assert_eq!(cancel.status, 202, "{cancel:?}");
+    // The cancelled call gets no JSON-RPC reply: its POST is answered 202 with no body (the
+    // review's m5).
+    let mut first = Vec::new();
+    waiting[0].read_to_end(&mut first).unwrap();
+    let first = parse_reply(&first);
+    assert_eq!(first.status, 202, "the cancelled call: {first:?}");
+    assert_eq!(first.body, "", "the cancelled call: {first:?}");
+    let mut second = Vec::new();
+    waiting[1].read_to_end(&mut second).unwrap();
+    let second = parse_reply(&second);
+    assert!(
+        second.body.contains(r#""printString":"99""#),
+        "the other session's call 7 ran on: {second:?}"
+    );
+    let after = legacy(
+        port,
+        &token,
+        &session,
+        8,
+        "tools/call",
+        &format!(r#""name":"evaluate","arguments":{{"workspace":"{workspace}","source":"1 + 1"}}"#),
+    );
+    assert!(after.body.contains(r#""printString":"2""#), "{after:?}");
+    let (status, rest, err) = mcp.stop();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert_no_token(&[&rest, &err], &[&token]);
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// ADR-035 D.5 over HTTP: under `--mcp-tools read` the MCP token of its own is a boundary — the
+/// tool list holds browsing, the transcript, `image_info` and the diagnostics alone, and a call of
+/// any other tool (evaluate, a workspace, a code change, the cancel) is refused before effect,
+/// while the token opens no page and no `/ws`.
+#[test]
+fn the_read_only_profile_is_a_boundary_over_http() {
+    let Some(image) = kernel("mcp-read") else {
+        return;
+    };
+    let mcp = McpServer::start(&image, &["--mcp-tools", "read"]);
+    let (port, token) = (mcp.server.port, mcp.token.clone());
+    let list = modern(port, &token, 1, "tools/list", None, "");
+    for listed in [
+        "image_info",
+        "list_packages",
+        "method_source",
+        "transcript",
+        "diagnostics",
+    ] {
+        assert!(
+            list.body.contains(&format!(r#""name":"{listed}""#)),
+            "{listed}: {list:?}"
+        );
+    }
+    for absent in [
+        "open_workspace",
+        "evaluate",
+        "inspect",
+        "run_tests",
+        "save_method",
+        "define_class",
+        "remove_method",
+        "cancel_evaluation",
+        "collect_garbage",
+    ] {
+        assert!(
+            !list.body.contains(&format!(r#""name":"{absent}""#)),
+            "{absent} is listed: {list:?}"
+        );
+        let refused = modern_call(port, &token, 2, absent, "{}");
+        assert!(
+            refused.body.contains(r#""code":-32602"#),
+            "{absent}: {refused:?}"
+        );
+    }
+    let save = modern_call(
+        port,
+        &token,
+        3,
+        "save_method",
+        r#"{"class":"Object","side":"instance","source":"probe ^ 1"}"#,
+    );
+    assert!(save.body.contains("Unknown tool"), "{save:?}");
+    let source = modern_call(
+        port,
+        &token,
+        4,
+        "method_source",
+        r#"{"class":"Object","side":"instance","selector":"probe"}"#,
+    );
+    assert!(
+        !source.body.contains("probe ^ 1"),
+        "nothing was saved: {source:?}"
+    );
+    let packages = modern_call(port, &token, 5, "list_packages", "{}");
+    assert!(packages.body.contains("Kernel-Objects"), "{packages:?}");
+    assert_eq!(get(port, &format!("/?token={token}")).0, 403);
+    let (status, rest, err) = mcp.stop();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert_no_token(&[&rest, &err], &[&token]);
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// ADR-035 C.4: a workspace is named by its handle, never held by a connection or a legacy
+/// session — it survives the session's end and a client's reconnect, its objects with it, and a
+/// modern request names it as a legacy one does.
+#[test]
+fn an_mcp_workspace_survives_a_reconnect() {
+    let Some(image) = kernel("mcp-reconnect") else {
+        return;
+    };
+    let mcp = McpServer::start(&image, &[]);
+    let (port, token) = (mcp.server.port, mcp.token.clone());
+    let first = legacy_session(port, &token);
+    let open = legacy(
+        port,
+        &token,
+        &first,
+        1,
+        "tools/call",
+        r#""name":"open_workspace","arguments":{"name":"kept"}"#,
+    );
+    let workspace = workspace_of(&open);
+    let evaluated = legacy(
+        port,
+        &token,
+        &first,
+        2,
+        "tools/call",
+        &format!(
+            r#""name":"evaluate","arguments":{{"workspace":"{workspace}","source":"OrderedCollection new add: 41; add: 1; yourself"}}"#
+        ),
+    );
+    let handle = json_number(&evaluated.body, "object")
+        .unwrap_or_else(|| panic!("no handle: {evaluated:?}"));
+    // The client goes away: its session ends; it comes back in a new one.
+    let delete = http(
+        port,
+        "DELETE",
+        "/mcp",
+        &[
+            ("Authorization", &format!("Bearer {token}")),
+            ("Mcp-Session-Id", &first),
+        ],
+        "",
+    );
+    assert_eq!(delete.status, 200);
+    let second = legacy_session(port, &token);
+    let inspected = legacy(
+        port,
+        &token,
+        &second,
+        1,
+        "tools/call",
+        &format!(r#""name":"inspect","arguments":{{"workspace":"{workspace}","handle":{handle}}}"#),
+    );
+    assert!(
+        inspected.body.contains("OrderedCollection"),
+        "{inspected:?}"
+    );
+    let modern_eval = modern_call(
+        port,
+        &token,
+        3,
+        "evaluate",
+        &format!(r#"{{"workspace":"{workspace}","source":"6 * 7"}}"#),
+    );
+    assert!(
+        modern_eval.body.contains(r#""printString":"42""#),
+        "{modern_eval:?}"
+    );
+    let info = modern_call(port, &token, 4, "image_info", "{}");
+    assert!(
+        info.body.contains(&workspace),
+        "image_info lists the workspace: {info:?}"
+    );
+    let (status, rest, err) = mcp.stop();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert_no_token(&[&rest, &err], &[&token]);
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// ADR-035 D.3: without `--mcp-token-file` the MCP token goes to `~/.manytalk/tokens/<port>.mcp.token`
+/// (here under a scratch home), its directory made for its user alone, and `manytalk mcp header
+/// --port` reads it; `--token-file` writes the page's URL with its token beside the serving line;
+/// both files are removed at the clean stop, and a file the command did not write is refused.
+#[test]
+fn the_token_files_and_the_header_helper() {
+    let Some(image) = kernel("mcp-files") else {
+        return;
+    };
+    let dir = image.parent().unwrap().to_path_buf();
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let page_file = dir.join("page.token");
+    let notes = dir.join("notes.txt");
+    std::fs::write(&notes, "my notes\n").unwrap();
+    let refused = manytalk()
+        .env("HOME", &home)
+        .args([
+            "serve",
+            "--port",
+            "0",
+            "--image",
+            image.to_str().unwrap(),
+            "--mcp",
+            "--mcp-token-file",
+            notes.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("did not write"));
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "my notes\n");
+
+    let mut child = manytalk()
+        .env("HOME", &home)
+        .args([
+            "serve",
+            "--port",
+            "0",
+            "--image",
+            image.to_str().unwrap(),
+            "--mcp",
+            "--token-file",
+            page_file.to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    stdout.read_line(&mut line).unwrap();
+    let url = line
+        .trim_end()
+        .strip_prefix("serving ")
+        .unwrap()
+        .to_string();
+    let port: u16 = url
+        .strip_prefix("http://127.0.0.1:")
+        .unwrap()
+        .split('/')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        std::fs::read_to_string(&page_file).unwrap() == format!("{url}\n"),
+        "--token-file does not hold the serving line's URL (neither shown: they hold the token)"
+    );
+    let token_file = home
+        .join(".manytalk")
+        .join("tokens")
+        .join(format!("{port}.mcp.token"));
+    let token = std::fs::read_to_string(&token_file)
+        .unwrap()
+        .trim()
+        .to_string();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&token_file), 0o600);
+        assert_eq!(mode(token_file.parent().unwrap()), 0o700);
+        assert_eq!(mode(&page_file), 0o600);
+    }
+    let helper = manytalk()
+        .env("HOME", &home)
+        .args(["mcp", "header", "--port", &port.to_string()])
+        .output()
+        .unwrap();
+    assert!(helper.status.success());
+    assert!(
+        String::from_utf8_lossy(&helper.stdout)
+            == format!("{{\"Authorization\": \"Bearer {token}\"}}\n"),
+        "mcp header does not print the header (its output not shown: it holds the token)"
+    );
+    let reply = modern(port, &token, 1, "tools/list", None, "");
+    assert_eq!(reply.status, 200, "{reply:?}");
+    let mut stdin = child.stdin.take().unwrap();
+    writeln!(stdin, "stop").unwrap();
+    stdin.flush().unwrap();
+    let status = child.wait().unwrap();
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert!(err.contains(&token_file.display().to_string()), "{err}");
+    assert!(
+        !token_file.exists() && !page_file.exists(),
+        "the clean stop removes both files"
+    );
+    assert_no_token(&[&err], &[&token]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The review of slice WS-MC3, m2: two servers given the same `--mcp-token-file` — the second
+/// replaces the first's file — each remove only their own file at their stop, so the first's stop
+/// leaves the second's live token in place; and one path for both tokens is refused.
+#[test]
+fn a_shared_token_file_is_removed_by_its_last_writer_alone() {
+    let Some(image) = kernel("mcp-shared-file") else {
+        return;
+    };
+    let dir = image.parent().unwrap().to_path_buf();
+    let file = dir.join("shared.mcp.token");
+    let args = [
+        "--image",
+        image.to_str().unwrap(),
+        "--mcp",
+        "--mcp-token-file",
+        file.to_str().unwrap(),
+    ];
+    let mut first = Server::start_args(&args, true);
+    let first_token = std::fs::read_to_string(&file).unwrap();
+    let mut second = Server::start_args(&args, true);
+    let second_token = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        first_token != second_token,
+        "the second server's token replaced the first's"
+    );
+    let stop = |server: &mut Server| {
+        let mut stdin = server.stdin.take().unwrap();
+        writeln!(stdin, "stop").unwrap();
+        stdin.flush().unwrap();
+        stdin
+    };
+    let first_stdin = stop(&mut first);
+    let (status, _, err) = first.wait_for_exit();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert!(
+        std::fs::read_to_string(&file).is_ok_and(|text| text == second_token),
+        "the first server's stop removed or changed the second's live file"
+    );
+    let second_port = second.port;
+    let token = second_token.trim().to_string();
+    let reply = modern(second_port, &token, 1, "tools/list", None, "");
+    assert_eq!(
+        reply.status, 200,
+        "the second server's token still opens /mcp"
+    );
+    let second_stdin = stop(&mut second);
+    let (status, _, err) = second.wait_for_exit();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert!(!file.exists(), "the last writer's stop removes the file");
+    drop((first_stdin, second_stdin));
+
+    let same = dir.join("both.token");
+    let refused = manytalk()
+        .args([
+            "serve",
+            "--port",
+            "0",
+            "--image",
+            image.to_str().unwrap(),
+            "--mcp",
+            "--token-file",
+            same.to_str().unwrap(),
+            "--mcp-token-file",
+            same.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("a file of its own"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(!same.exists());
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -2385,3 +2385,15 @@ evaluator writes the run's progress into the control cell it shares with the end
 extends the call's deadline at each test's end up to a cap for the whole run, and answers a run
 its cap or a cancel ends with the counts so far. In a served image `runSchedule:during:` skips: a
 schedule script is runtime-wide (ADR-011 A.1) and would steer the listener and every session.
+
+*Streamable HTTP (ADR-035 C.5, D.3; slice WS-MC3, 2026-11-21).* `manytalk serve --mcp` routes
+`POST /mcp` beside the page and `/ws` on the one listener actor. Each request stays a connection
+task (`McpHttpExchange`): it checks the protocol headers against the body, puts the message on the
+endpoint's inbox — a queue of many producers (the tasks, and the listener's `stop`) and one
+consumer — with the reference of a reply queue of its own, and waits on that queue while it polls
+its socket, so that a client's closing of a modern response stream reaches the endpoint as that
+request's cancellation. The endpoint's carrier (`McpHttp`) runs in the process `serve` re-armed
+after its setup doit, as `manytalk mcp`'s does; the endpoint stays transport-free, told only which
+message ends an exchange and which call its client gave up. Both tokens are made by the command,
+apart from the image's body, and handed in (J.9); the handler checks `Host` on every route and
+`Origin` on `/ws` and `/mcp` before any token.
