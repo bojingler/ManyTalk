@@ -1890,7 +1890,15 @@ impl SharedHeap {
         } else {
             Method::Copy
         };
-        let decision = match self.config.fixed_words {
+        // ADR-033 stage C (G.2): a fixed heap less the frozen region's words.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let fixed_words = self
+            .config
+            .fixed_words
+            .map(|f| f.saturating_sub(self.config.region_words));
+        #[cfg(not(all(feature = "frozen", not(windows))))]
+        let fixed_words = self.config.fixed_words;
+        let decision = match fixed_words {
             Some(fixed) => Decision {
                 budget: fixed.saturating_sub(r.live),
                 grew: false,

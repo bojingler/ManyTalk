@@ -575,6 +575,16 @@ impl Heap {
             crate::frozen::region::set_pending(space);
             (slots, starts, started)
         });
+        // G.2: a ceiling and a fixed heap count the region's words once.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let config = HeapConfig {
+            region_words: if formed.is_some() {
+                crate::frozen::region::pending_words()
+            } else {
+                0
+            },
+            ..config
+        };
         let shared =
             SharedHeap::try_new(config).map_err(|refused| ImageError::ReservationRefused {
                 bytes: refused.bytes,
@@ -734,7 +744,15 @@ impl Heap {
         };
         #[cfg(not(all(feature = "frozen", not(windows))))]
         let live_for_floor = live;
-        let capacity = match shared.config.fixed_words {
+        // ADR-033 stage C (G.2): a fixed heap less the frozen region's words.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let fixed_words = shared
+            .config
+            .fixed_words
+            .map(|f| f.saturating_sub(shared.config.region_words));
+        #[cfg(not(all(feature = "frozen", not(windows))))]
+        let fixed_words = shared.config.fixed_words;
+        let capacity = match fixed_words {
             Some(fixed) => fixed,
             None => shared.capacity_words().max(live_for_floor * 2).min(bound),
         };

@@ -545,6 +545,11 @@ pub(crate) mod region {
         PENDING.with(|p| *p.borrow_mut() = Some(region));
     }
 
+    /// The words of the region pending on this thread (0 without one).
+    pub(crate) fn pending_words() -> usize {
+        PENDING.with(|p| p.borrow().as_ref().map_or(0, Space::top))
+    }
+
     /// The region pending for a heap at `heap_base`, or an empty one there.
     pub(crate) fn take_pending(heap_base: u64) -> Space {
         PENDING

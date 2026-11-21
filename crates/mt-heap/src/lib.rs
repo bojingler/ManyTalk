@@ -401,6 +401,10 @@ pub struct HeapConfig {
     /// builder's, the count-up's scratch heap —, set by `manytalk`'s session under the feature.
     #[cfg(all(feature = "frozen", not(windows)))]
     pub frozen: bool,
+    /// The frozen region's words, which a ceiling and a fixed heap count once (ADR-033 stage C,
+    /// G.2): set by the load that formed the region, 0 otherwise.
+    #[cfg(all(feature = "frozen", not(windows)))]
+    pub region_words: usize,
 }
 
 impl HeapConfig {
@@ -438,12 +442,29 @@ impl HeapConfig {
     /// B.1, B.3, C.1), and the copying bound, a few MiB below half the ceiling, divides `auto`'s
     /// pages (B.2).
     pub fn bound_words(&self) -> usize {
-        match (self.fixed_words, self.ceiling_words) {
+        // ADR-033 stage C (G.2): the frozen region's words counted once against a fixed heap or a
+        // ceiling, so that held cells compare with the base's.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let (fixed_words, ceiling_words) = self.held_less_region();
+        #[cfg(not(all(feature = "frozen", not(windows))))]
+        let (fixed_words, ceiling_words) = (self.fixed_words, self.ceiling_words);
+        match (fixed_words, ceiling_words) {
             (Some(fixed), _) => fixed,
             (None, Some(ceiling)) => ceiling / 2,
             (None, None) => self.max_words,
         }
         .min(self.max_words)
+    }
+
+    /// The fixed heap and the ceiling less the frozen region's words (ADR-033 stage C, G.2).
+    #[cfg(all(feature = "frozen", not(windows)))]
+    fn held_less_region(&self) -> (Option<usize>, Option<usize>) {
+        (
+            self.fixed_words
+                .map(|f| f.saturating_sub(self.region_words)),
+            self.ceiling_words
+                .map(|c| c.saturating_sub(self.region_words)),
+        )
     }
 
     /// The copying bound in words (ADR-034 B.2; slice WS-RC2) for `workers` allocating workers,
@@ -466,7 +487,11 @@ impl HeapConfig {
         workers: usize,
         next_tails: usize,
     ) -> usize {
-        match (self.fixed_words, self.ceiling_words) {
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let (fixed_words, ceiling_words) = self.held_less_region();
+        #[cfg(not(all(feature = "frozen", not(windows))))]
+        let (fixed_words, ceiling_words) = (self.fixed_words, self.ceiling_words);
+        match (fixed_words, ceiling_words) {
             (None, Some(ceiling)) if compaction != Compaction::Never => {
                 let tlab = workers.saturating_mul((self.max_words / 64).clamp(64, CHUNK_WORDS));
                 (ceiling / 2)
@@ -483,7 +508,11 @@ impl HeapConfig {
     /// ceiling less its side tables, `ceiling × 16 384 ÷ 16 744`, about 0.978 of it; the fixed heap
     /// (C.3: a compaction holds it as a copy does), or the reservation without either.
     pub fn compacting_bound_words(&self) -> usize {
-        match (self.fixed_words, self.ceiling_words) {
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let (fixed_words, ceiling_words) = self.held_less_region();
+        #[cfg(not(all(feature = "frozen", not(windows))))]
+        let (fixed_words, ceiling_words) = (self.fixed_words, self.ceiling_words);
+        match (fixed_words, ceiling_words) {
             (None, Some(ceiling)) => compact::compacting_bound_words(ceiling).min(self.max_words),
             _ => self.bound_words(),
         }
@@ -522,6 +551,8 @@ impl Default for HeapConfig {
             serial_copies: false,
             #[cfg(all(feature = "frozen", not(windows)))]
             frozen: false,
+            #[cfg(all(feature = "frozen", not(windows)))]
+            region_words: 0,
         }
     }
 }
