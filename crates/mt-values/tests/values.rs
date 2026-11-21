@@ -60,6 +60,8 @@ struct Fx {
 }
 
 impl Fx {
+    // The base below fills only the frozen region's fields (ADR-033 stage C, branch `ws-z5`).
+    #[allow(clippy::needless_update)]
     fn with_config(seed: u64, initial_words: usize, float_format: Format) -> Fx {
         let heap = Heap::new(HeapConfig {
             base: BASE_A,
@@ -85,6 +87,9 @@ impl Fx {
             // ADR-034 B.1 (slice WS-RC1): every collection copies, the library's default.
             compaction: mt_heap::Compaction::Never,
             serial_copies: false,
+            // ADR-033 stage C (branch `ws-z5`): the frozen region's fields, which a workspace build
+            // with `manytalk/frozen` gives the heap; none to fill without it.
+            ..HeapConfig::default()
         });
         let define = |f, b, n| heap.classes_mut().define(record(f, b, n)).unwrap();
         let object = define(Format::Pointers, Branch::Identity, 1);
