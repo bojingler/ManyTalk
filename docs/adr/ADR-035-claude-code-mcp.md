@@ -2318,3 +2318,8 @@ selected, with the running test's name".
   reference executor with `--level0`, and of 200 under `--workers 63 --level0` (at the rates before,
   about 14, 12, 21 and 4 failures were due); the class's runs passed 10 of 10 under `--parallel
   --level0` and under `--parallel`.
+- *On the release machine*, after WS-Z3r's holds (15 workers, the same binary for both images):
+  under `--parallel --level0` the class's runs failed in 2 of 8 on main's image and in none of 8
+  with the fix, and the leg alone in 6 of 50 seeds before and none of 50 after; the new leg failed
+  in 5 of 5 seeds before the fix under the reference executor and under `--parallel --level0`, and
+  passed in 30 of 30 after it under both.
