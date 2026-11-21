@@ -3925,9 +3925,9 @@ fn still_serving(server: &mut Server, token: &str) -> bool {
 /// with the status the signal gave it before (that of a process that catches nothing). Two servers
 /// share one `--mcp-token-file`, the second replacing the first's file (the review of slice
 /// WS-MC3, m2): the first's signal removes its page file and leaves the second's live MCP token,
-/// which still opens `/mcp`; the second's signal removes both of its files. Neither token reaches an
-/// output. Where the test's environment ignores the signal, the server ignores it too, as before,
-/// and keeps its files.
+/// which still opens `/mcp`; the second's signal removes both of its files. Neither token reaches
+/// an output. Where the test's environment ignores the signal, the server ignores it too, as
+/// before, and keeps its files.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn a_signal_removes_the_token_files(signal: &str, name: &str) {
     use std::os::unix::process::ExitStatusExt;
@@ -4021,6 +4021,29 @@ fn sigterm_removes_the_token_files_and_ends_serve_as_before() {
     a_signal_removes_the_token_files("-TERM", "sigterm-files");
 }
 
+/// A shell that runs a server as its background job, stopped when dropped — the job by its pid
+/// while the shell still waits for it, so that the pid is still the job's, then the shell —, so
+/// that a failing assertion leaves nothing running (the review of slice WS-MC3b, n4).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+struct ShellJob {
+    shell: Child,
+    job: Option<u32>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl Drop for ShellJob {
+    fn drop(&mut self) {
+        if let (Some(job), Ok(None)) = (self.job, self.shell.try_wait()) {
+            let _ = Command::new("/bin/kill")
+                .arg("-KILL")
+                .arg(job.to_string())
+                .status();
+        }
+        let _ = self.shell.kill();
+        let _ = self.shell.wait();
+    }
+}
+
 /// D134 changes nothing a signal did before: a background job of a non-interactive shell starts
 /// with `SIGINT` ignored, and `manytalk serve … &` in a script went on serving through a `SIGINT`.
 /// It still does, its files in place; `SIGTERM`, which the job does not ignore, removes them and
@@ -4039,7 +4062,7 @@ fn a_signal_ignored_at_the_start_stays_ignored() {
     let (page_file, mcp_file) = (dir.join("page.token"), dir.join("mcp.token"));
     // The shell starts the server as a background job, `SIGINT` ignored, and names its pid on
     // standard error; the server's standard output is the shell's.
-    let mut shell = common::command_at("/bin/sh")
+    let shell = common::command_at("/bin/sh")
         .arg("-c")
         .arg("\"$@\" < /dev/null & job=$!; echo \"$job\" >&2; wait \"$job\"")
         .arg("sh")
@@ -4059,14 +4082,16 @@ fn a_signal_ignored_at_the_start_stays_ignored() {
         .stderr(Stdio::piped())
         .spawn()
         .expect("/bin/sh runs");
-    let mut err = BufReader::new(shell.stderr.take().unwrap());
+    let mut job = ShellJob { shell, job: None };
+    let mut err = BufReader::new(job.shell.stderr.take().unwrap());
     let mut pid = String::new();
     err.read_line(&mut pid).unwrap();
     let pid: u32 = pid
         .trim()
         .parse()
         .unwrap_or_else(|_| panic!("no pid: {pid:?}"));
-    let mut out = BufReader::new(shell.stdout.take().unwrap());
+    job.job = Some(pid);
+    let mut out = BufReader::new(job.shell.stdout.take().unwrap());
     let mut line = String::new();
     out.read_line(&mut line).unwrap();
     let port: u16 = line
@@ -4092,7 +4117,7 @@ fn a_signal_ignored_at_the_start_stays_ignored() {
     send_signal("-TERM", pid);
     // The shell's `wait` answers the job's status as a shell reports it, 128 + 15, and the shell
     // exits with it.
-    let status = shell.wait().unwrap();
+    let status = job.shell.wait().unwrap();
     assert_eq!(status.code(), Some(128 + 15), "{status:?}, {uncaught:?}");
     assert!(
         !page_file.exists() && !mcp_file.exists(),
@@ -4106,11 +4131,11 @@ fn a_signal_ignored_at_the_start_stays_ignored() {
 
 /// The re-check of slice WS-MC3, m8 (slice WS-MC3b): a body is read in time proportional to its
 /// length — before, each 4 KiB chunk copied the whole buffer again, and 128 KB took 12 to 16 s, 1
-/// MiB about 12 minutes. A body of 512 KiB on `/mcp`, sent whole, is read and answered (400, not
-/// JSON) within a limit far below the quadratic cost even of a debug build; a body of 8 KiB, read
-/// past the buffered chunk straight into one buffer, reaches the endpoint intact (a `tools/list`
-/// whose `_meta` carries it is answered 200). The routes that take no body answer a head that
-/// declares 512 KiB at once, without waiting for it: a GET 400, a POST 405.
+/// MiB about 12 minutes. A body of 1 MiB, the most `/mcp` takes, sent whole, is read and answered
+/// (400, not JSON) within a limit far below the quadratic cost even of a debug build; a body of 8
+/// KiB, read past the buffered chunk, reaches the endpoint intact (a `tools/list` whose params
+/// carry it is answered 200). The routes that take no body answer a head that declares 512 KiB at
+/// once, without waiting for it: a GET 400, a POST 405.
 #[test]
 fn a_long_body_is_read_in_linear_time_and_a_route_without_one_refuses_it_unread() {
     let Some(image) = kernel("long-body") else {
@@ -4118,8 +4143,8 @@ fn a_long_body_is_read_in_linear_time_and_a_route_without_one_refuses_it_unread(
     };
     let mcp = McpServer::start(&image, &[]);
     let (port, token) = (mcp.server.port, mcp.token.clone());
-    const LIMIT: Duration = Duration::from_secs(120);
-    let body = vec![b'x'; 512 * 1024];
+    const LIMIT: Duration = Duration::from_secs(180);
+    let body = vec![b'x'; 1024 * 1024];
     let mut stream = connect(port);
     stream.set_read_timeout(Some(LIMIT)).unwrap();
     stream.set_write_timeout(Some(LIMIT)).unwrap();
@@ -4138,9 +4163,9 @@ fn a_long_body_is_read_in_linear_time_and_a_route_without_one_refuses_it_unread(
     assert_eq!(reply.status, 400, "{}", redacted(&reply.body, &[&token]));
     assert!(reply.body.contains("\"code\":-32700"), "{reply:?}");
     assert!(reply.body.contains("the body is not JSON"), "{reply:?}");
-    assert!(took < LIMIT, "512 KiB took {took:?}");
+    assert!(took < LIMIT, "1 MiB took {took:?}");
     println!(
-        "a body of 512 KiB read and answered in {} ms",
+        "a body of 1 MiB read and answered in {} ms",
         took.as_millis()
     );
 
@@ -4186,6 +4211,28 @@ fn a_long_body_is_read_in_linear_time_and_a_route_without_one_refuses_it_unread(
     }
     let (status, _, err) = mcp.stop();
     assert_eq!(status.code(), Some(0), "{}", redacted(&err, &[&token]));
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// The output of `command`, which must end within `limit`: else it is killed and the test fails,
+/// so that a refusal that does not come never hangs the test (the review of slice WS-MC3b, n4).
+fn output_within(mut command: Command, limit: Duration) -> std::process::Output {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the manytalk binary runs");
+    let deadline = Instant::now() + limit;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{command:?} did not end within {limit:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.wait_with_output().unwrap()
 }
 
 /// Slice WS-MC3b (n6 of the review of slice WS-MC3): `serve --project --mcp` takes C.3's project
@@ -4225,27 +4272,24 @@ fn serve_project_mcp_takes_the_projects_lock() {
     let holder = server.child.id().to_string();
     assert_eq!(std::fs::read_to_string(&lock).unwrap().trim(), holder);
     let second_file = dir.join("second.mcp.token");
+    let mut second = manytalk();
+    second
+        .args([
+            "serve",
+            "--port",
+            "0",
+            "--project",
+            p,
+            "--kernel",
+            k,
+            "--mcp",
+        ])
+        .args(["--mcp-token-file", second_file.to_str().unwrap()]);
+    let mut stdio = manytalk();
+    stdio.args(["mcp", "--project", p, "--kernel", k]);
     let refused = [
-        manytalk()
-            .args([
-                "serve",
-                "--port",
-                "0",
-                "--project",
-                p,
-                "--kernel",
-                k,
-                "--mcp",
-            ])
-            .args(["--mcp-token-file", second_file.to_str().unwrap()])
-            .stdin(Stdio::null())
-            .output()
-            .unwrap(),
-        manytalk()
-            .args(["mcp", "--project", p, "--kernel", k])
-            .stdin(Stdio::null())
-            .output()
-            .unwrap(),
+        output_within(second, PATIENCE),
+        output_within(stdio, PATIENCE),
     ];
     for output in &refused {
         let err = String::from_utf8_lossy(&output.stderr);
@@ -4276,4 +4320,57 @@ fn serve_project_mcp_takes_the_projects_lock() {
         "the clean stop removes the token file"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The resident memory of the process `pid` in KiB, read by `ps -o rss=` run as a process.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn resident_kib(pid: u32) -> u64 {
+    let output = Command::new("ps")
+        .args(["-o", "rss=", "-p", &pid.to_string()])
+        .output()
+        .expect("ps runs");
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .unwrap_or_else(|_| panic!("no resident size for {pid}"))
+}
+
+/// The review of slice WS-MC3b, m1: a read holds memory in proportion to what arrived, not to what
+/// a peer declared. Four WebSocket frames each declare a payload of 16 MiB — the most a frame may
+/// carry — and send 16 bytes of it; while their reads wait for the rest, the server's resident
+/// memory grows by less than one declared payload (a buffer of the declared length, allocated
+/// before anything arrived, made it grow by 96 MiB for the four).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_declared_payload_holds_no_memory_before_it_arrives() {
+    let Some(image) = kernel("declared-payload") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let pid = server.child.id();
+    let mut sockets: Vec<TcpStream> = (0..4).map(|_| upgrade(port, &token)).collect();
+    std::thread::sleep(Duration::from_secs(1));
+    let before = resident_kib(pid);
+    let mask = [0x37u8, 0xfa, 0x21, 0x3d];
+    for socket in &mut sockets {
+        // FIN and binary, masked, the 64-bit length 16 MiB, the key, then 16 bytes of the payload.
+        let mut frame = vec![0x82, 0x80 | 127];
+        frame.extend_from_slice(&(16u64 * 1024 * 1024).to_be_bytes());
+        frame.extend_from_slice(&mask);
+        frame.extend((0..16).map(|i| b'x' ^ mask[i % 4]));
+        socket.write_all(&frame).unwrap();
+        socket.flush().unwrap();
+    }
+    std::thread::sleep(Duration::from_secs(2));
+    let after = resident_kib(pid);
+    let grown = after.saturating_sub(before);
+    println!("four declared payloads of 16 MiB: resident {before} KiB, then {after} KiB");
+    assert!(
+        grown < 16 * 1024,
+        "the server grew by {grown} KiB for four payloads it was only told of"
+    );
+    drop(sockets);
+    let _ = server.finish();
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }

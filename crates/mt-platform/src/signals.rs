@@ -195,9 +195,15 @@ pub fn last_termination_signal() -> Option<TerminationSignal> {
 /// ended with before it caught the signal): on macOS and Linux the signal's default disposition
 /// put back (`signal` with `SIG_DFL`) and the signal sent to this process by `/bin/kill`, run as a
 /// process — no foreign call but `signal` —, after which the process ends at once, its parent
-/// reading "ended by the signal". Should it still run two seconds later — `/bin/kill` missing or
-/// refused —, and on every other system, it exits with 128 and the signal's number, the status a
-/// shell reports for a process the signal ended.
+/// reading "ended by the signal".
+///
+/// **The fallback** (the review of slice WS-MC3b, n1): when the disposition cannot be put back, or
+/// `/bin/kill` cannot be started or answers a failure — a minimal container without it —, the
+/// process exits at once; when the signal was sent and the process still runs two seconds later,
+/// it exits then; and on every other system it exits at once. Each time with 128 and the signal's
+/// number, 130 or 143: what a shell reports for a process the signal ended, but its parent's
+/// `waitpid` then reads an exit code, not the signal — the one case where the status differs
+/// from the one before D134.
 pub fn end_by(signal: TerminationSignal) -> ! {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if imp::restore_default(signal.number()) {
@@ -212,7 +218,7 @@ pub fn end_by(signal: TerminationSignal) -> ! {
             .is_ok_and(|status| status.success());
         if sent {
             // The signal is pending or delivered: the process ends when it is, at the latest as
-            // this thread's next sleep is interrupted by it.
+            // this thread's next sleep is interrupted by it. Not sent: the fallback, at once.
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
             while std::time::Instant::now() < deadline {
                 std::thread::sleep(std::time::Duration::from_millis(5));

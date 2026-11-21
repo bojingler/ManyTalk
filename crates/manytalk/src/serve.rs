@@ -133,14 +133,15 @@
 //! [`mt_platform::on_termination_unless_ignored`], the handler that only sets a flag (D127's
 //! `signal`); the watcher looks at the flag every [`TERMINATION_POLL`], removes the files under
 //! their list's lock, which it holds to the end so that no file is written after, and calls
-//! [`mt_platform::end_by`] — the signal's default disposition put back and the signal sent again
-//! by `/bin/kill`, a process —, so the process ends by the signal at once wherever its main thread
-//! is. A signal the process started ignoring stays ignored (a background job of a script has
-//! `SIGINT` ignored, and `serve … &` went on serving through it). Without a token file — no
-//! `--mcp`, no `--token-file` — nothing is caught. `SIGKILL`, a crash, `SIGHUP` (the terminal
-//! closed) and, on Windows, a console's Ctrl-C (exit status `0xC000013A`; catching it would need a
-//! foreign function D127 does not cover) still end the process at once and leave the files: the
-//! next start on the port replaces a default MCP token file.
+//! [`mt_platform::end_by`] — the signal's default disposition put back and the signal sent again by
+//! `/bin/kill`, a process; where that cannot run, an exit with 130 or 143, an exit code a parent
+//! tells from the signal —, so the process ends at once wherever its main thread is. A signal the
+//! process started ignoring stays ignored (a background job of a script has `SIGINT` ignored, and
+//! `serve … &` went on serving through it). Without a token file — no `--mcp`, no `--token-file` —
+//! nothing is caught. `SIGKILL`, a crash, `SIGHUP` (the terminal closed) and, on Windows, a
+//! console's Ctrl-C (exit status `0xC000013A`; catching it would need a foreign function D127 does
+//! not cover) still end the process at once and leave the files: the next start on the port
+//! replaces a default MCP token file.
 //!
 //! # Output policy (SECURITY.md)
 //!
@@ -574,10 +575,10 @@ impl TokenFiles {
     /// D134: on macOS and Linux starts the termination watcher and then installs the handler of
     /// `SIGINT` and `SIGTERM`, which only sets [`TERMINATION`]; the watcher removes the files and
     /// ends the process. A signal the process ignores stays ignored — `manytalk serve … &` in a
-    /// script starts with `SIGINT` ignored, and it does not end there, as before. The watcher comes first, so that no signal is caught without one to act
-    /// on it: a watcher that cannot start leaves the signals' default, as on Windows, where nothing
-    /// is caught (D127's scope: Ctrl-C in a console ends the process at once there and leaves the
-    /// files).
+    /// script starts with `SIGINT` ignored, and it does not end there, as before. The watcher
+    /// comes first, so that no signal is caught without one to act on it: a watcher that cannot
+    /// start leaves the signals' default, as on Windows, where nothing is caught (D127's scope:
+    /// Ctrl-C in a console ends the process at once there and leaves the files).
     fn catch_signals(&self) {
         if !cfg!(any(target_os = "macos", target_os = "linux")) {
             return;

@@ -1886,7 +1886,8 @@ sockets against the built binary, two tabs at once.
 | `GET /favicon.ico` | `204`, no icon yet (keeps the browser console quiet) |
 | any other path | `404` |
 | any other method | `405` with `Allow: GET` (`/mcp` without `--mcp` among them), before any body is read (since WS-MC3b) |
-| a malformed head, a body above 1 MiB, a head above 16 KiB | `400` |
+| a malformed head | `400` |
+| a head above 16 KiB | the connection closed unanswered |
 
 Every ordinary response carries the tool-page security headers and closes the connection:
 

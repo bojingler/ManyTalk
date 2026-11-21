@@ -1,4 +1,4 @@
-"A TCP connection accepted by a NetListener, identified by the small integer handle mt-net hands out. Reads are buffered so readUntilDoubleCrlf:timeout: (the HTTP head) and next:timeout: (bodies and WebSocket frames) can be mixed freely. The buffer is a ByteBuffer, made at the first read, whose bytes position to limit are read and not yet consumed: a chunk is copied once behind them, the buffer sliding them to its front or doubling when the chunk does not fit, and a count longer than a chunk beyond what is buffered is read into one ByteBuffer of that count allocated up front, so that a read costs time in proportion to its length (the re-check of slice WS-MC3, m8: a copy of the whole buffer per 4 KiB chunk made a 1 MiB body take minutes). poll: asks whether input is waiting without consuming it (a read of at most the given time, which parks the calling process, ADR-011 B.3), which is how a connection task serves its transcript queue between messages and how the acceptor's turn stays short; a write either sends everything or signals NetError. Timeouts are milliseconds, nil waits indefinitely. Every primitive is described in PRIMITIVES.md; a failed primitive falls through to the method body, which signals NetError."
+"A TCP connection accepted by a NetListener, identified by the small integer handle mt-net hands out. Reads are buffered so readUntilDoubleCrlf:timeout: (the HTTP head) and next:timeout: (bodies and WebSocket frames) can be mixed freely. The buffer is a ByteBuffer, made at the first read, whose bytes position to limit are read and not yet consumed: a chunk is copied once behind them, the buffer sliding them to its front or doubling when the chunk does not fit, and a count longer than a chunk beyond what is buffered is read in chunks kept as they arrive and copied once into one ByteBuffer of that count when the last has arrived, so that a read costs time in proportion to its length (the re-check of slice WS-MC3, m8: a copy of the whole buffer per 4 KiB chunk made a 1 MiB body take minutes) and holds memory in proportion to what has arrived, never to what a peer declared (the review of slice WS-MC3b, m1). poll: asks whether input is waiting without consuming it (a read of at most the given time, which parks the calling process, ADR-011 B.3), which is how a connection task serves its transcript queue between messages and how the acceptor's turn stays short; a write either sends everything or signals NetError. Timeouts are milliseconds, nil waits indefinitely. Every primitive is described in PRIMITIVES.md; a failed primitive falls through to the method body, which signals NetError."
 Class {
 	#name : #NetSocket,
 	#superclass : #IdentityObject,
@@ -154,7 +154,7 @@ NetSocket >> hasClosedWithin: milliseconds [
 
 { #category : #reading }
 NetSocket >> next: count timeout: milliseconds [
-	"Exactly count bytes; a NetError if the connection closes or the timeout passes first. A count longer than a chunk beyond what is buffered — a body, a WebSocket payload — is read into one buffer allocated up front (readLong:timeout:)."
+	"Exactly count bytes; a NetError if the connection closes or the timeout passes first. A count longer than a chunk beyond what is buffered — a body, a WebSocket payload — is read by readLong:timeout:, whose memory follows what has arrived."
 	count - self available > self class readChunkSize ifTrue: [ ^ self readLong: count timeout: milliseconds ].
 	[ self available < count ] whileTrue: [
 		(self fill: milliseconds) ifFalse: [ ^ NetError signal: 'connection closed before ', count printString, ' bytes arrived' ] ].
@@ -163,20 +163,26 @@ NetSocket >> next: count timeout: milliseconds [
 
 { #category : #private }
 NetSocket >> readLong: count timeout: milliseconds [
-	"Exactly count bytes, more than are buffered: one ByteBuffer of count bytes allocated up front, the buffered bytes copied into it, then the rest read straight from the connection — never more than count bytes in all, so nothing is left to buffer — each chunk copied once (the re-check of slice WS-MC3, m8). A NetError if the connection closes or the timeout passes first."
-	| result var filled |
+	"Exactly count bytes, more than are buffered: the buffered bytes, then chunks of at most longReadChunkSize read straight from the connection — never more than count bytes in all, so nothing is left to buffer —, kept as they arrive and copied once into one ByteBuffer of count bytes when the last has arrived (one chunk that holds them all is answered as it is). The read costs time in proportion to count (the re-check of slice WS-MC3, m8) and holds memory in proportion to what has arrived, never to what the peer declared (the review of slice WS-MC3b, m1: a buffer of count bytes made before any arrived let a WebSocket frame that declares 16 MiB and sends nothing hold 16 MiB while its read waits). A NetError if the connection closes or the timeout passes first."
+	| chunks var filled result var at |
 	open ifFalse: [ ^ NetError signal: 'the connection is closed' ].
-	result := ByteBuffer new: count.
+	chunks := OrderedCollection new.
 	filled := self available.
-	result replaceFrom: 1 to: filled with: buffer startingAt: position.
+	filled > 0 ifTrue: [ chunks add: (self take: filled) ].
 	position := 1.
 	limit := 0.
 	[ filled < count ] whileTrue: [ | chunk |
 		chunk := self class primRead: handle max: (count - filled min: self class longReadChunkSize) timeout: milliseconds.
 		chunk isNil ifTrue: [ ^ NetError signal: 'timed out waiting for the peer' ].
 		chunk size = 0 ifTrue: [ ^ NetError signal: 'connection closed before ', count printString, ' bytes arrived' ].
-		result replaceFrom: filled + 1 to: filled + chunk size with: chunk startingAt: 1.
+		chunks add: chunk.
 		filled := filled + chunk size ].
+	chunks size = 1 ifTrue: [ ^ chunks first ].
+	result := ByteBuffer new: count.
+	at := 0.
+	chunks do: [ :chunk |
+		result replaceFrom: at + 1 to: at + chunk size with: chunk startingAt: 1.
+		at := at + chunk size ].
 	^ result asByteArray
 ]
 

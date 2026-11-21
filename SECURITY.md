@@ -204,13 +204,15 @@ The baseline protections, as implemented in milestones M1 to M9:
   token, so that a second server given the same path keeps its own; one path for both tokens is
   refused. `SIGINT` (Ctrl-C) and `SIGTERM` remove it too (the administrator's decision D134, slice
   WS-MC3b): a handler that stores two atomics (D127's `signal`), a watcher thread that removes the
-  files the server wrote and still holds and then ends the process as the signal would have. A
-  server ended otherwise — `SIGKILL`, a crash, the terminal closed (`SIGHUP`), Ctrl-C in a Windows
-  console, which nothing catches there — leaves the file behind, holding a token no server accepts
-  any more, and the next start on that port replaces it; meanwhile a client's helper still presents
-  that dead token to whatever listens on the port, which then also receives the client's requests
-  (their sources and arguments): another local process that took the port could read them. Stop
-  the server with `stop`, its Stop server button or Ctrl-C, each of which removes the file. Under
+  files the server wrote and still holds and then ends the process as the signal would have — by
+  `/bin/kill`, and where that cannot run, by an exit with 130 or 143, an exit code its parent tells
+  from the signal. A server ended otherwise — `SIGKILL`, a crash, the terminal closed (`SIGHUP`),
+  Ctrl-C in a Windows console, which nothing catches there — leaves the file behind, holding a
+  token no server accepts any more, and the next start on that port replaces it; meanwhile a
+  client's helper still presents that dead token to whatever listens on the port, which then also
+  receives the client's requests (their sources and arguments): another local process that took
+  the port could read them. Stop the server with `stop` or its Stop server button, or on macOS and
+  Linux with Ctrl-C, each of which removes the file; in a Windows console Ctrl-C does not. Under
   `--project` the server takes the project's lock (`build/mcp.lock`), as `manytalk mcp --project`
   does, so that one MCP endpoint writes a project's sources (slice WS-MC3b). A client without a
   helper may set the header from the file by other means; keep the token out of the project's

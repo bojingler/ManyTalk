@@ -2400,5 +2400,5 @@ apart from the image's body, and handed in (J.9); the handler checks `Host` on e
 project lock under `--project --mcp`, and a watcher thread that, once `SIGINT` or `SIGTERM` has set
 the flag of D127's handler, removes the token files and ends the process as the signal would have
 (the administrator's decision D134); `NetSocket` reads in time proportional to a read's length —
-its buffer slides or doubles, and a long count is read into one buffer allocated up front —, and
-only `/mcp` reads a body.
+its buffer slides or doubles, and a long count is read in chunks kept as they arrive, so that its
+memory follows what arrived —, and only `/mcp` reads a body.

@@ -629,7 +629,10 @@ manytalk serve … &` keeps serving; start a background job of an interactive sh
 `< /dev/null`. Ctrl-C ends the process at once. **Signals** (the administrator's decision D134;
 slice WS-MC3b): with a token file — `--token-file`, or the MCP token's under `--mcp` — `SIGINT`
 (Ctrl-C) and `SIGTERM` remove the files this server wrote and still holds, and the process then
-ends as the signal ended it before, its status the signal's (a shell reports 130 and 143); a
+ends as the signal ended it before, its status the signal's (a shell reports 130 and 143) — the
+signal sent again by `/bin/kill`; where that cannot run (a minimal container without it), the
+process exits at once with 130 or 143 as an exit code, which a parent's `waitpid` tells from a
+signal —; a
 signal the process started ignoring — `SIGINT` in a script's background job — stays ignored, so
 such a job keeps serving through it, as before. `SIGKILL`, a crash and the terminal's closing
 (`SIGHUP`) leave the files; so does Ctrl-C in a Windows console, which ends the process with status

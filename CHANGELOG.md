@@ -130,9 +130,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   4 KiB chunk, so that a body cost the square of its length — 128 KB took 12 to 16 s, 1 MiB about
   12 minutes of its connection's task, on any route and without any token, since a body was read
   before the route answered. The buffer is now a `ByteBuffer` whose unconsumed bytes slide to its
-  front or move into one twice as large, and a count longer than a chunk beyond them is read into
-  one buffer allocated up front: on the release machine 128 KB is read in 0.08 s, 512 KiB in 0.28 s
-  and 1 MiB in 0.56 s (release build, indicative). In every release since 0.1.0.
+  front or move into one twice as large, and a count longer than a chunk beyond them is read in
+  chunks kept as they arrive and copied once when the last has, so that a read holds memory in
+  proportion to what arrived, never to what a peer declared: on the release machine 128 KB is read
+  in 0.08 s, 512 KiB in 0.28 s and 1 MiB in 0.55 s (release build, indicative). In every release
+  since 0.1.0.
 
 ## [0.5.0] - 2026-11-21
 

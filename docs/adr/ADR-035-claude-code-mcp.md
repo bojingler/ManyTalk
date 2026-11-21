@@ -2513,9 +2513,11 @@ above as built; ADR-007 carries the note D134 asks for.
   take at most half of it, else they move into a buffer twice as large (or as large as needed), so
   every byte is copied a bounded number of times on average; a consumed run is answered by the
   primitive copy `byteArrayFrom:to:`. A count longer than a chunk beyond what is buffered — a body,
-  a WebSocket payload — is read by `readLong:timeout:` into one `ByteBuffer` of the count allocated
-  up front, the buffered bytes first, then chunks of at most 64 KiB straight from the connection,
-  never more than the count, each copied once. The other callers of `fill:`: `readUntilDoubleCrlf:`
+  a WebSocket payload — is read by `readLong:timeout:`: the buffered bytes, then chunks of at most
+  64 KiB straight from the connection, never more than the count, kept as they arrive and copied
+  once into one `ByteBuffer` of the count when the last has arrived (one chunk that holds them all
+  is answered as it is), so that its memory follows what arrived (the review's m1, below). The
+  other callers of `fill:`: `readUntilDoubleCrlf:`
   (heads; bounded by 16 KiB, quadratic in its chunks before) and `next:timeout:`'s short counts
   (the WebSocket frames' headers, masks and payloads up to a chunk) go through the same buffer; the
   WebSocket message's assembly (`ByteWriter`, doubling) and `MemorySocket` were linear already.
@@ -2540,19 +2542,21 @@ above as built; ADR-007 carries the note D134 asks for.
   `HttpServerTest`, a new leg (a route without a body refusing a declared one unread, eight cases)
   and the 413/400 texts in `testAnMcpRequestIsRefusedBeforeItsBodyIsRead`. Rust: `signals.rs`' test
   checks the stored number and the names; `tests/serve.rs` five legs — `SIGINT` and `SIGTERM` each
-  to two servers sharing one `--mcp-token-file` (the first's signal removes its page file and
-  leaves the second's live MCP token, which still opens `/mcp`; the second's removes both; each
-  status equal to that of `/bin/sleep` ended by the same signal; no token on an output; where the
+  to two servers sharing one `--mcp-token-file` (the first's signal removes its page file and leaves
+  the second's live MCP token, which still opens `/mcp`; the second's removes both; each status
+  equal to that of `/bin/sleep` ended by the same signal; no token on an output; where the
   environment ignores the signal, the server is checked to ignore it too); a `SIGINT` ignored from
   the start (a background job of `/bin/sh`) leaving the server serving and its files in place, and
-  `SIGTERM` then removing them (the shell's `wait` reading 143); a 512 KiB body on `/mcp` answered
-  within 120 s (7.9 s in a debug build on the release machine), an 8 KiB one reaching the endpoint
-  intact, and `GET` and `POST` heads declaring 512 KiB answered at once; `serve --project --mcp`
-  holding the lock against a second `serve --project --mcp` and a `manytalk mcp --project`, both
-  refused naming its pid before they build, the clean stop releasing it. On the release machine:
-  `tests/serve.rs` 32 legs, `tests/mcp.rs` 12, `tests/cli.rs` 4, the binary's 88 unit tests and
-  `mt-platform`'s 35 pass (debug); the corpus tests of `Web-Server`, `Web-Tools` and `Mcp-Server`,
-  273, under both executors (release); and the browser checks' 15 legs (`tools/browser_legs.py`).
+  `SIGTERM` then removing them (the shell's `wait` reading 143); a 1 MiB body on `/mcp` answered
+  within 180 s (16 s in a debug build on the release machine), an 8 KiB one reaching the endpoint
+  intact, and `GET` and `POST` heads declaring 512 KiB answered at once; four WebSocket frames that
+  declare 16 MiB and send 16 bytes holding no memory for what has not arrived (the review's m1);
+  `serve --project --mcp` holding the lock against a second `serve --project --mcp` and a `manytalk
+  mcp --project`, both refused naming its pid before they build, the clean stop releasing it. On the
+  release machine: `tests/serve.rs` 33 legs, `tests/mcp.rs` 12, `tests/cli.rs` 4, the binary's 88
+  unit tests and `mt-platform`'s 35 pass (debug); the corpus tests of `Web-Server`, `Web-Tools` and
+  `Mcp-Server`, 273, under both executors (release); and the browser checks' 15 legs
+  (`tools/browser_legs.py`).
 
 **Windows** (the brief's question). Nothing is caught there, as D127 decided for `manytalk mcp`:
 Ctrl-C in a console ends `serve` at once through the console's default handler, with exit status
@@ -2593,12 +2597,38 @@ token file meanwhile.
    it a matter of microseconds but is a kernel primitive of another stream's, a follow-up if wanted.
    `ByteWriter >> contents` copies byte by byte too, where `byteArrayFrom:to:` would do.
 
+**After the review** (the independent review of the slice and the integrator's ruling,
+2026-11-21: no majors; merge after fixes, m1 fixed, not recorded).
+
+- **m1, a buffer of the declared length** (`readLong:timeout:`): the first version allocated the
+  count before any of it arrived, so that after a WebSocket upgrade a frame declaring 16 MiB held
+  16 MiB while its read waited (10 s a read, longer for a peer that trickles; the reviewer's eight
+  connections took the server from 41 to 201 MiB), and a `POST` to `/mcp` 1 MiB; both need a
+  token. The chunks are now kept as they arrive and copied once into the count's buffer when the
+  last has arrived. The reviewer proposed a buffer that starts at 64 KiB and doubles; the kept
+  chunks bound the memory alike and copy each byte once where the doubling copies it about twice,
+  half the cost of a debug build's 1 MiB. Tested by the footprint leg above (96 MiB more for its
+  four frames before the fix, 16 KiB after) and the 1 MiB leg (0.55 s in a release build, as
+  before).
+- **n1**: when `/bin/kill` cannot run, `end_by` exits at once with 130 or 143, an exit code a
+  parent's `waitpid` tells from the signal; its rustdoc, `docs/cli.md` and `SECURITY.md` say so,
+  and the rustdoc's timing is the code's (at once when the signal was not sent, two seconds after
+  one that was). **n2**: `SECURITY.md` says that Ctrl-C in a Windows console removes no file.
+  **n3**: `docs/web-tools.md`'s row of a body above 1 MiB is gone; a head above 16 KiB is listed as
+  what it gets, the connection closed unanswered (the head's `NetError` ends the connection, as
+  before the slice). **n4**: the ignored-signal leg stops its server in a guard when an assertion
+  fails, the lock leg bounds its refused commands, the long-body leg removes its image. **n5**: the
+  rustdoc lines of 117 and 154 characters are rewrapped.
+
 **Findings.**
 
 - Indicative times on the release machine under other slices' load (not measurements): before, a
   128 KB body on `/mcp` took 16 s and a `GET` head declaring a body waited the 10 s of the body's
   read and closed unanswered; after, 128 KB in 0.08 s, 512 KiB in 0.28 s, 1 MiB in 0.56 s (release
   build), the `GET` answered 400 in 0.01 s. A signal ends the server within about 40 ms.
+- A head above 16 KiB is answered with nothing: the head's read signals a `NetError`, which ends
+  the connection unanswered — older than the slice; a `431` would need the head's error told apart
+  from a network failure.
 - A request refused before its body is read leaves the body unread, and the close that follows may
   reset a connection whose client is still sending, so that client may see the reset before the
   answer; on the loopback every test read its answer. This holds on `/mcp` since WS-MC3's m7.
