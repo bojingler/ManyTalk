@@ -23,14 +23,15 @@ fn ret(v: Oop) -> Out {
     Ok(PrimResult::Return(v))
 }
 
-/// Whether `oop` is a `BlockClosure` the block primitives may activate: since slice WS-K34 one
-/// over a block the runtime made, whose outer context, if any, the runtime made too
-/// ([`Interpreter::is_runtime_closure`]). A `BlockClosure basicNew:` naming a `CompiledBlock
-/// basicNew:` ran bytecodes nothing verified (§28.3), and one naming a runtime-protected object
-/// as its outer context would have the block's outer accesses read it.
+/// Whether `oop` is a `BlockClosure`. Since slice WS-K34 its activation
+/// ([`Interpreter::activate_block`]) refuses one over a block or an outer context the runtime did
+/// not make ([`VmError::ForgedClosure`], which the block primitives answer as a failure): a
+/// `BlockClosure basicNew:` naming a `CompiledBlock basicNew:` ran bytecodes nothing verified
+/// (§28.3), and a closure's copy given a forged outer context had the block's outer stores write
+/// whatever that context's slots named. `safeCallableCreate` takes such a closure no more than any
+/// capture does (`capture::resolve`).
 fn is_block(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     interp.is_instance_of_well_known(heap, oop, well_known_classes::BLOCK_CLOSURE)
-        && interp.is_runtime_closure(heap, oop)
 }
 
 /// `BlockClosure >> value` ... `value:value:value:value:` (arity from the sending method).
@@ -51,7 +52,7 @@ pub fn block_value(
             crate::level0_bound::block_by_value(process);
             Ok(PrimResult::Pushed)
         }
-        Err(VmError::WrongArity { .. }) => Ok(PrimResult::Fail),
+        Err(VmError::WrongArity { .. } | VmError::ForgedClosure) => Ok(PrimResult::Fail),
         Err(e) => Err(e),
     }
 }
@@ -78,6 +79,11 @@ pub fn block_value_with_arguments(
         Ok(arguments) => arguments,
         Err(f) => return Ok(fault(interp, heap, process, call, f)),
     };
+    // Slice WS-K34: a forged closure is refused before the arguments replace the Array.
+    let closure = call.receiver(process);
+    if !interp.is_runtime_closure(heap, closure) {
+        return Ok(PrimResult::Fail);
+    }
     process.stack.truncate(call.base);
     process.stack.extend(arguments);
     interp.activate_block(heap, process, closure, n)?;

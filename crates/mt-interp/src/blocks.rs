@@ -245,11 +245,16 @@ impl Interpreter {
         };
         self.is_instance_of_well_known(heap, cb, well_known_classes::COMPILED_BLOCK)
             && self.is_runtime_code(heap, cb)
-            && (outer.is_null()
-                || outer == self.nil
-                || (outer.is_reference()
-                    && heap.tag(outer) == Tag::RUNTIME
-                    && self.is_instance_of_well_known(heap, outer, well_known_classes::CONTEXT)))
+            && (outer.is_null() || outer == self.nil || self.is_runtime_context(heap, outer))
+    }
+
+    /// Whether `oop` is a `Context` the runtime made (runtime-protected, as
+    /// [`Interpreter::materialise`] allocates every one; slice WS-K34): what a closure's outer
+    /// context must be.
+    pub fn is_runtime_context(&self, heap: &Heap, oop: Oop) -> bool {
+        oop.is_reference()
+            && heap.tag(oop) == Tag::RUNTIME
+            && self.is_instance_of_well_known(heap, oop, well_known_classes::CONTEXT)
     }
 
     /// The arity of a `BlockClosure`, or `None` for anything else.
@@ -266,7 +271,11 @@ impl Interpreter {
     /// created is activated only when its environment holds no mutable lexical cell
     /// ([`VmError::ForeignEnvironment`] otherwise; §6.8.1, §6.8.11; ADR-018 A9.1): a captured
     /// cell is managed storage of its creator's activation, which a closure's representation
-    /// grants no authority over, while immutable bindings read as values.
+    /// grants no authority over, while immutable bindings read as values. Since slice WS-K34 a
+    /// closure over a block or an outer context the runtime did not make is refused the same way,
+    /// before anything is read through them ([`VmError::ForgedClosure`]; what
+    /// [`Interpreter::is_runtime_closure`] asks, checked here on the slots the activation loads
+    /// anyway, so that an activation reads nothing more).
     pub fn activate_block(
         &mut self,
         heap: &Heap,
@@ -275,6 +284,11 @@ impl Interpreter {
         nargs: usize,
     ) -> Result<(), VmError> {
         let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
+        if !self.is_runtime_code(heap, cb)
+            || !self.is_instance_of_well_known(heap, cb, well_known_classes::COMPILED_BLOCK)
+        {
+            return Err(VmError::ForgedClosure);
+        }
         let num_args = rt_int(heap, cb, block::NUM_ARGS)?;
         if num_args != nargs as i64 {
             return Err(VmError::WrongArity {
@@ -320,7 +334,14 @@ impl Interpreter {
         cb: Oop,
     ) -> Result<bool, VmError> {
         let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
-        if outer.is_null() || outer == self.nil || process.object.is_null() {
+        if outer.is_null() || outer == self.nil {
+            return Ok(false);
+        }
+        // Slice WS-K34: an outer context the runtime made, before anything is read through it.
+        if !self.is_runtime_context(heap, outer) {
+            return Err(VmError::ForgedClosure);
+        }
+        if process.object.is_null() {
             return Ok(false);
         }
         if rt_slot(heap, outer, context::PROCESS)? == process.object {
@@ -380,14 +401,16 @@ impl Interpreter {
     ) -> Step {
         process.stack.push(block);
         process.stack.extend_from_slice(args);
-        // Slice WS-K34: a closure over the runtime's code and context alone; any other is sent
-        // `value`, whose primitive refuses it the same way.
-        if self.is_instance_of_well_known(heap, block, well_known_classes::BLOCK_CLOSURE)
-            && self.is_runtime_closure(heap, block)
-        {
+        if self.is_instance_of_well_known(heap, block, well_known_classes::BLOCK_CLOSURE) {
             match self.activate_block(heap, process, block, args.len()) {
                 Ok(()) => return Step::Continue,
-                Err(VmError::WrongArity { .. } | VmError::ForeignEnvironment) => {}
+                // Slice WS-K34: a forged closure is sent `value`, whose primitive refuses it the
+                // same way.
+                Err(
+                    VmError::WrongArity { .. }
+                    | VmError::ForeignEnvironment
+                    | VmError::ForgedClosure,
+                ) => {}
                 Err(e) => return Step::Error(e),
             }
         }
