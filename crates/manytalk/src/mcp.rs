@@ -24,8 +24,9 @@
 //!
 //! With `--project <dir>` and a `project.st` there, the front takes the project's lock — a second
 //! `manytalk mcp` for the project (a second Claude Code session in it) is refused at once, naming
-//! the holder on standard error; a lock whose holder is gone is taken over, since the operating
-//! system releases a lock with its process, killed or not —, removes the leftover temporaries of
+//! the holder on standard error, and so is one while `manytalk serve --project --mcp`, which takes
+//! the same lock (slice WS-MC3b), serves the project; a lock whose holder is gone is taken over,
+//! since the operating system releases a lock with its process, killed or not —, removes the leftover temporaries of
 //! processes that are gone, each named on standard error, and the body builds the image into
 //! `<dir>/build/` (B.3), its messages on standard error. Without a `project.st` the command serves
 //! the kernel image with no write grant and takes no lock, and `image_info` says so; it never

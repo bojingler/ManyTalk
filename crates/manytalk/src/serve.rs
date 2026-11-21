@@ -49,7 +49,9 @@
 //! manytalk serve … &` keeps serving whatever happens to its input. A background job of an
 //! interactive shell still has the terminal as its input: reading it would suspend the process
 //! (`SIGTTIN`), so such a job is started with `< /dev/null` (`docs/getting-started.md`). Ctrl-C
-//! (or any signal) still ends the process at once; the image on disk is never touched. On Windows
+//! (or any signal) still ends the process at once, with the status it always had — `SIGINT` and
+//! `SIGTERM` now remove the token files first ([below](#signals-d134-slice-ws-mc3b)) —; the image
+//! on disk is never touched. On Windows
 //! (ADR-024 B.2) the same rule holds through `GetFileType` (the platform crate's `file_type`): a
 //! console or Git Bash's pseudo-terminal is a terminal, a pipe or a socket is watched, the `NUL`
 //! device — Windows' `/dev/null` — and a file are not; the hint leaves out the end-of-input key,
@@ -109,9 +111,36 @@
 //! `~/.manytalk/tokens/<port>.mcp.token`, outside every project). Each opens its own routes
 //! alone. Both files are created afresh, readable by their user alone (mode 0600 on POSIX; a
 //! directory made for them 0700), written before the serving line, so that a script that read the
-//! line finds them, and removed at a clean stop; standard error names the MCP token's file, never
-//! the token. `Host` is checked on every route and `Origin` on `/ws` and `/mcp`
-//! (`HttpRequestHandler`).
+//! line finds them, and removed at a clean stop and at `SIGINT` and `SIGTERM` (below); standard
+//! error names the MCP token's file, never the token. `Host` is checked on every route and `Origin`
+//! on `/ws` and `/mcp` (`HttpRequestHandler`).
+//!
+//! **The project's lock** (C.3; slice WS-MC3b, n6 of WS-MC3's review): under `--project --mcp` the
+//! command takes `<dir>/build/mcp.lock` before it builds, as `manytalk mcp --project` does
+//! ([`crate::mcp::ProjectLock`]), so that one MCP endpoint writes a project's sources: a second
+//! Claude Code session attaches to this server over HTTP, and a `manytalk mcp --project` or a
+//! second `serve --project --mcp` for the project is refused at once, naming the holder. The clean
+//! stop releases it; a process that ends otherwise leaves its pid, and the system's lock goes with
+//! it. `serve --project` without `--mcp`, the browser alone, takes none, as before.
+//!
+//! # Signals (D134; slice WS-MC3b)
+//!
+//! The administrator's decision D134: once a token file is to be written, `SIGINT` and `SIGTERM`
+//! make the command remove the token files it wrote and still holds — each only while it is still
+//! this process's file, holding its token (`mcp::OwnFile`) —, and then end as the signal ended it
+//! before: no clean stop, no message, the same status for its parent. Before the first file is
+//! written the command starts a watcher thread and installs, with
+//! [`mt_platform::on_termination_unless_ignored`], the handler that only sets a flag (D127's
+//! `signal`); the watcher looks at the flag every [`TERMINATION_POLL`], removes the files under
+//! their list's lock, which it holds to the end so that no file is written after, and calls
+//! [`mt_platform::end_by`] — the signal's default disposition put back and the signal sent again
+//! by `/bin/kill`, a process —, so the process ends by the signal at once wherever its main thread
+//! is. A signal the process started ignoring stays ignored (a background job of a script has
+//! `SIGINT` ignored, and `serve … &` went on serving through it). Without a token file — no
+//! `--mcp`, no `--token-file` — nothing is caught. `SIGKILL`, a crash, `SIGHUP` (the terminal
+//! closed) and, on Windows, a console's Ctrl-C (exit status `0xC000013A`; catching it would need a
+//! foreign function D127 does not cover) still end the process at once and leave the files: the
+//! next start on the port replaces a default MCP token file.
 //!
 //! # Output policy (SECURITY.md)
 //!

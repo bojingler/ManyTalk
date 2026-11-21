@@ -436,7 +436,9 @@ it for an authenticated server.
 
 - *Start.* `manytalk serve --mcp [--project <dir>] [--mcp-token-file <file>] [--mcp-tools read]`:
   the listener routes `POST /mcp` beside the page and `/ws`, and the endpoint starts with the
-  server, with no workspace open.
+  server, with no workspace open. Under `--project` the command first takes C.3's project lock, as
+  `manytalk mcp --project` does (amended as built by WS-MC3b): one endpoint writes a project's
+  sources, and a second Claude Code session in the project attaches to the running server.
 - *An exchange* (amended as built by WS-MC3). Each `POST` is a connection task, as every request is
   today (one request per connection, `Connection: close`). It checks the request (D.3) and, for a
   modern request, the protocol headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` against
@@ -456,7 +458,9 @@ it for an authenticated server.
   request (its socket read ends); under the legacy one only `notifications/cancelled` does, as its
   revision says a disconnect is not a cancellation.
 - *Stop.* A `stop` line, the end of a watched standard input or **Stop server…** closes every
-  workspace with the server; Claude Code retries five times, then marks the server failed. A restart
+  workspace with the server; Claude Code retries five times, then marks the server failed.
+  `SIGINT` and `SIGTERM` end the process at once, as before, after removing the token files (the
+  administrator's decision D134; as built by WS-MC3b). A restart
   makes both tokens afresh, and the client's helper reads the MCP token's new file (D.3).
 - *A crash* loses the image's state, as for the browser; the files keep every written change.
 - *Windows.* As `serve` today (ADR-024).
@@ -485,7 +489,8 @@ binds no port unless `--web-port` asks.
   or `/ws` is refused `403`, as a wrong token there is today.
 - *The MCP token's file*: `--mcp-token-file <file>`, by default
   `~/.manytalk/tokens/<port>.mcp.token`, holds the MCP token alone — created afresh, readable by its
-  user alone, removed at a clean stop. Its place is in the user's home and outside every project,
+  user alone, removed at a clean stop and, by the administrator's decision D134 (WS-MC3b), at
+  `SIGINT` and `SIGTERM`. Its place is in the user's home and outside every project,
   because Claude Code reads files under its working directory without asking: a token in the project
   would be the agent's for the reading. On POSIX the file has mode 0600; on Windows the directory
   under the user's profile inherits the profile's owner-only ACL, which the slice verifies. The
@@ -2373,9 +2378,10 @@ the amendment this record lists.
   the 10 s limit of a test, as 12 of main's 258 do there. On the release machine the browser
   checks of the release gate's step 4 (`tools/browser_legs.py`, all 15 legs, the release binary
   over a fresh image) pass under the `Host` and `Origin` rules: the page names its server and its
-  WebSocket upgrades carry the page's origin. After the review's fixes (below), on the release machine:
-  `tests/serve.rs` 27 legs, `tests/mcp.rs` 12, `tests/cli.rs` 4 and the binary's 88 unit tests
-  pass, the corpus's 268 under both executors (release), and the browser checks' 15 legs again.
+  WebSocket upgrades carry the page's origin. After the review's fixes (below), on the release
+  machine: `tests/serve.rs` 27 legs, `tests/mcp.rs` 12, `tests/cli.rs` 4 and the binary's 88 unit
+  tests pass, the corpus's 268 under both executors (release), and the browser checks' 15 legs
+  again.
 
 **Departures and decisions of the slice, each with its reason.**
 
@@ -2456,7 +2462,8 @@ m6 and the notes recorded).
   D127 lets `manytalk mcp` do, would change `serve`'s documented Ctrl-C and is left for the
   administrator's word. `serve --project --mcp` takes no project lock (C.3's lock is
   `manytalk mcp`'s): a `manytalk mcp` and a `serve --mcp` may serve one project at once, each
-  writing its sources; a follow-up.
+  writing its sources; a follow-up. (Both halves are resolved by slice WS-MC3b, below: D134, and
+  the lock taken.)
 
 **What the record does not settle, read by the administrator's Claude Code session.** Whether
 Claude Code expands a credential variable as empty in a remote server's headers, whether its debug
