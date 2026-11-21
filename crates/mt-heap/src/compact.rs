@@ -1395,10 +1395,6 @@ struct Lane {
     copied_back: usize,
     /// The shadows of the plan it slid in place, their waits ended before a buffer was taken.
     in_place: usize,
-    /// The deepest of the run's depths its items reached (`Run`; the test and `gc-log` builds),
-    /// merged over the lanes at the install: no shared word on the slide's path.
-    #[cfg(any(test, feature = "gc-log"))]
-    run_longest: u32,
     moved: u64,
     busy: bool,
     /// Every slid object's old and new address and its words (measuring build `gc-census`).
@@ -1422,8 +1418,6 @@ impl Lane {
             buffered: 0,
             copied_back: 0,
             in_place: 0,
-            #[cfg(any(test, feature = "gc-log"))]
-            run_longest: 0,
             moved: 0,
             busy: false,
             #[cfg(feature = "gc-census")]
@@ -1547,6 +1541,8 @@ struct Run {
     ready: std::sync::OnceLock<Box<[AtomicU32]>>,
     /// Per buffer, the depth of the copy back that last returned it.
     buffers: Box<[AtomicU32]>,
+    /// The deepest so far, in shards by region (no word shared by the slides: `RunShard`).
+    longest: Box<[RunShard]>,
 }
 
 /// One compaction, shared by its threads.
@@ -1962,10 +1958,6 @@ impl<'a> Job<'a> {
             lane.in_place += 1;
         }
         let depth = self.run_depth(j, 0);
-        #[cfg(any(test, feature = "gc-log"))]
-        {
-            lane.run_longest = lane.run_longest.max(depth);
-        }
         self.unblock(lane, j, depth);
     }
 
@@ -1980,7 +1972,9 @@ impl<'a> Job<'a> {
                 .ready
                 .get()
                 .map_or(0, |r| r[j].load(Ordering::Acquire));
-            ready.max(after) + 1
+            let depth = ready.max(after) + 1;
+            self.run.longest[j % RUN_SHARDS].note(depth);
+            depth
         }
         #[cfg(not(any(test, feature = "gc-log")))]
         {
@@ -2150,7 +2144,7 @@ impl<'a> Job<'a> {
         #[cfg(any(test, feature = "gc-log"))]
         let depth = {
             let depth = self.run.buffers[b].load(Ordering::Acquire) + 1;
-            lane.run_longest = lane.run_longest.max(depth);
+            self.run.longest[j % RUN_SHARDS].note(depth);
             self.run_waits(j, depth);
             depth
         };
@@ -2218,10 +2212,7 @@ impl<'a> Job<'a> {
         // shadow waits for it.
         let depth = self.run_depth(j, 0);
         #[cfg(any(test, feature = "gc-log"))]
-        {
-            lane.run_longest = lane.run_longest.max(depth);
-            self.run.buffers[b].store(depth, Ordering::Release);
-        }
+        self.run.buffers[b].store(depth, Ordering::Release);
         #[cfg(not(any(test, feature = "gc-log")))]
         let _ = depth;
         if !seeded!(self.switches, BufferReleasedEarly) {
@@ -3088,8 +3079,7 @@ impl Leader<'_, '_> {
         // Slice WS-RC5's what-ifs of a dense prefix with dead words (measuring build `gc-log`).
         #[cfg(feature = "gc-log")]
         {
-            self.what_if =
-                what_ifs().then(|| what_if(side, &ne, live, job.top, job.regions, dense));
+            self.what_if = what_if_on(side, &ne, live, job.top, job.regions, dense);
         }
         job.live.store(live, Ordering::Relaxed);
         // The buffers lent: the pool's, the plan's shadows at most (the integrator's ruling).
@@ -3120,30 +3110,13 @@ pub struct PlanReadings {
     /// The longest chain of waits among the slides, in regions, a shadow's copy back among them:
     /// a shadow's slide into its buffer waits for none, its copy back for A.4's waits.
     pub chain: usize,
-    /// The longest chain without shadows, A.4's as before D132 (0 but in the test builds of
-    /// `mt-heap` and the measuring build `gc-log` under `MANYTALK_GC_WHATIF=1`).
+    /// The longest chain without shadows, A.4's as before D132 (0 but in the test builds and under
+    /// the measuring build `gc-log`'s `MANYTALK_GC_WHATIF=1`).
     pub uncut: usize,
     /// The regions the plan made shadows.
     pub shadows: usize,
     /// Their write ranges' words: each copied twice where its shadow takes a buffer.
     pub shadow_words: usize,
-}
-
-/// Whether the compactions read their what-ifs (the test builds, and the measuring build `gc-log`
-/// under `MANYTALK_GC_WHATIF=1`): the plan's chain without shadows ([`PlanReadings::uncut`]) and
-/// WS-RC5's dense-prefix what-ifs (`what_if`), measuring work off the measured pause by default
-/// (WS-RC6's timed rows: the summary read 2 to 4 ms longer with them).
-#[cfg(any(test, feature = "gc-log"))]
-fn what_ifs() -> bool {
-    #[cfg(test)]
-    {
-        true
-    }
-    #[cfg(not(test))]
-    {
-        static WHAT_IFS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *WHAT_IFS.get_or_init(|| std::env::var_os("MANYTALK_GC_WHATIF").is_some_and(|v| v == "1"))
-    }
 }
 
 /// The longest chain in a window of the regions that hold an object, `from..to`, both bounds
@@ -3245,12 +3218,7 @@ pub fn plan_slides(plan: &mut impl SlidePlan, live: usize, cap: usize) -> PlanRe
     // The regions whose unblocked range's start, and end, the sweep has not yet passed.
     let (mut opened, mut closed) = (0, 0);
     #[cfg(any(test, feature = "gc-log"))]
-    let what_ifs = what_ifs();
-    #[cfg(any(test, feature = "gc-log"))]
-    let (mut uncut, mut uncut_window) = (
-        Vec::<u32>::with_capacity(if what_ifs { n } else { 0 }),
-        Window::default(),
-    );
+    let (mut uncut, mut uncut_window) = (Vec::<u32>::new(), Window::default());
     for j in 0..n {
         let w_start = plan.new_first(j);
         let w_end = if j + 1 < n {
@@ -3281,7 +3249,7 @@ pub fn plan_slides(plan: &mut impl SlidePlan, live: usize, cap: usize) -> PlanRe
             plan.set_chain(j, chain);
         }
         #[cfg(any(test, feature = "gc-log"))]
-        if what_ifs {
+        if what_ifs() {
             let c = uncut_window.longest(from, to, |i| uncut[i]) + 1;
             uncut.push(c);
             readings.uncut = readings.uncut.max(c as usize);
@@ -3846,6 +3814,7 @@ impl SharedHeap {
             run: Run {
                 ready: std::sync::OnceLock::new(),
                 buffers: (0..buffers).map(|_| AtomicU32::new(0)).collect(),
+                longest: (0..RUN_SHARDS).map(|_| RunShard::default()).collect(),
             },
             deques: (0..threads).map(|_| Donation::new()).collect(),
             next_seat: AtomicUsize::new(1),
@@ -4149,13 +4118,11 @@ impl SharedHeap {
             "ADR-034 A.4 (D132): every shadow copied back before the slide's phase ended"
         );
         let in_place: usize = lanes.iter().map(|l| l.in_place).sum();
-        #[cfg(any(test, feature = "gc-log"))]
-        let run_chain = lanes.iter().map(|l| l.run_longest).max().unwrap_or(0);
         #[cfg(test)]
         LAST_SLIDE.with(|l| {
             l.set(Some(SlideReadings {
                 plan,
-                run_chain: run_chain as usize,
+                run_chain: run_longest(&job.run) as usize,
                 buffers: job.lent.load(Ordering::Relaxed),
                 buffered,
                 in_place,
@@ -4315,7 +4282,7 @@ impl SharedHeap {
                     shadows_buffered: buffered as u64,
                     shadows_in_place: in_place as u64,
                     shadow_buffers: job.lent.load(Ordering::Relaxed) as u64,
-                    chain_run: u64::from(run_chain),
+                    chain_run: u64::from(run_longest(&job.run)),
                     rescans,
                     mark_ns: ns(started, mark_end),
                     summary_ns: ns(mark_end, summary_end),
@@ -4418,4 +4385,64 @@ impl SharedHeap {
 /// shadow pool apart ([`shadow_buffers`]).
 pub fn side_table_bytes(words: usize) -> usize {
     (words / BLOCK_WORDS + 1) * 10 + (words / REGION_WORDS + 1) * size_of::<Region>()
+}
+
+/// The run counter's shards (`Run::longest`; the test and `gc-log` builds): one 128-byte line each,
+/// a region's depth kept in the shard of its position, so that no word is shared by the slides
+/// (WS-RC6's first timed `compact` row read the slide up to 3 ms longer at 127 threads with one).
+#[cfg(any(test, feature = "gc-log"))]
+const RUN_SHARDS: usize = 64;
+
+/// One shard of the run counter, alone on its line.
+#[cfg(any(test, feature = "gc-log"))]
+#[derive(Default)]
+#[repr(align(128))]
+struct RunShard(AtomicU32);
+
+#[cfg(any(test, feature = "gc-log"))]
+impl RunShard {
+    /// Keeps `depth` if it is the deepest so far.
+    fn note(&self, depth: u32) {
+        self.0.fetch_max(depth, Ordering::Relaxed);
+    }
+}
+
+/// The deepest of the run's depths, over the shards (`Run`).
+#[cfg(any(test, feature = "gc-log"))]
+fn run_longest(run: &Run) -> u32 {
+    run.longest
+        .iter()
+        .map(|s| s.0.load(Ordering::Relaxed))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Whether the compactions read their what-ifs (the test builds, and the measuring build `gc-log`
+/// under `MANYTALK_GC_WHATIF=1`): the plan's chain without shadows ([`PlanReadings::uncut`]) and
+/// WS-RC5's dense-prefix what-ifs (`what_if`), measuring work kept off the measured pause by
+/// default (WS-RC6's first timed `compact` row read the summary 2 to 4 ms longer with them).
+#[cfg(any(test, feature = "gc-log"))]
+fn what_ifs() -> bool {
+    #[cfg(test)]
+    {
+        true
+    }
+    #[cfg(not(test))]
+    {
+        static WHAT_IFS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *WHAT_IFS.get_or_init(|| std::env::var_os("MANYTALK_GC_WHATIF").is_some_and(|v| v == "1"))
+    }
+}
+
+/// [`what_if`] where the compactions read their what-ifs ([`what_ifs`]), else nothing.
+#[cfg(feature = "gc-log")]
+fn what_if_on(
+    side: Side<'_>,
+    ne: &[u32],
+    live: usize,
+    top: usize,
+    regions: usize,
+    dense: usize,
+) -> Option<[u64; crate::gc_log::WHAT_IF_FIELDS]> {
+    what_ifs().then(|| what_if(side, ne, live, top, regions, dense))
 }
