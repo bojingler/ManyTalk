@@ -2,8 +2,10 @@
 
 Status: Proposed (2026-11-13; reviewed and revised the same day, the findings and their resolution
 at the end; its questions decided by the administrator the same day, D102 and D103; amended to
-match, "The administrator's decisions (D102, 2026-11-13)" at the end, D103 with them). Written by
-the administrator's decisions D99, D100 and D101, taken on a review of
+match, "The administrator's decisions (D102, 2026-11-13)" at the end, D103 with them; its
+outcome stated on 2026-11-21 by slice WS-Z4, "Outcome (WS-Z4, 2026-11-21)" at the end, the
+integrator's recommendation awaiting the administrator's decision whether zoning is built). Written
+by the administrator's decisions D99, D100 and D101, taken on a review of
 two papers (VisualWorks' memory management and arXiv 2512.23768). Documents only; no code changed.
 Date: 2026-11-13. Spec: §3.2, §4.10, §27.6.8, §28.4, §28.5, §29, §29.1, §34.4. ADR-001, -005, -011,
 -015, -019, -020, -022, -023, -030, -030A, -031, -032; roadmap decisions D82, D86, D92 to D101; [the
@@ -2419,3 +2421,287 @@ sample came near its reservation (the largest footprint, rung 10's base at 1 GiB
   over the timed runs, and in stage T's row if the re-read decides the cell (ten timed runs of
   stage I over the two evenings, nine at 30.9 to 33.4 ms and one at 58.68; the base's ten at 33.4
   to 35.7) — that reading is the integrator's.
+
+## Outcome (WS-Z4, 2026-11-21)
+
+**Status: the outcome stated; the integrator's recommendation below is a draft, awaiting the
+administrator's decision whether zoning is built** (F; D100: no pass mark). Written by slice WS-Z4,
+documents only, from WS-Z3r's readings (its notes above; `crates/mt-conformance/benches/RESULTS.md`,
+"Zoning: the release machine's readings (WS-Z3r)") and the records behind them; no reading was
+taken. Every quantity is in MiB copied (D102). The base is main 5369a32e (D.4's "main at 0.4.0",
+the integrator's reading); stage T is read at N_Y = 16 MiB, its other N_Y and T1 in `RESULTS.md`.
+The readings are the release machine's alone.
+
+### The contested cell: rung 10 at 512 MiB under the reference executor, stage I
+
+Two readings of one cell, each five timed runs of stage I and of the base alternating run by run:
+hold Z10 (2026-11-20 00:22) and the re-read Z10r (2026-11-21 02:08, the integrator's word of
+2026-11-20 08:17). Per timed run, the loop's one collection (the pause the sample reads around its
+loop, one collection in every run of both settings), the collection requested after the loop
+(`req_pause_us`) and D.1's number of that run, the larger of the two:
+
+| hold | setting | the loop's collection, ms (runs 0 to 4) | the request after the loop, ms | D.1's number per run, ms | median of five | most |
+|---|---|---|---|---|---:|---:|
+| Z10 | the base | 32.17, 29.84, 30.41, 30.45, 30.19 | 35.66, 33.84, 33.90, 33.93, 34.04 | 35.66, 33.84, 33.90, 33.93, 34.04 | 33.93 | 35.66 |
+| Z10 | stage I | 36.82, 30.63, 31.60, 30.55, 56.64 | 33.43, 31.40, 32.53, 31.45, 58.68 | 36.82, 31.40, 32.53, 31.45, 58.68 | 32.53 | 58.68 |
+| Z10r | the base | 30.07, 30.07, 29.90, 29.96, 31.58 | 33.41, 33.67, 33.54, 33.66, 33.55 | the requests | 33.55 | 33.67 |
+| Z10r | stage I | 30.17, 30.40, 30.35, 30.32, 30.50 | 30.89, 31.16, 31.19, 31.09, 31.14 | the requests | 31.14 | 31.19 |
+
+**D.1's method, and the settlement.** D.1 fixes the pause number of a counted sample as "the longest
+of the loop's collections of either kind; where the loop had no full collection, also the full
+collection the sample requests after its loop, at the same setting; the larger of the two is the
+number": a number of one run, its loop and the one request after it. D.1 takes WS-P8.2's and ADR-032
+G.1's definitions "for the share" and fixes the pause number itself (the review's M1, which settled
+which collections count, not how a cell's runs combine). For a cell's runs it names one rule, its
+method, ADR-031 J.4's "medians of five"; and D.5's criteria (i) and (ii) judge the loop's longest
+pause and a D92 number against "that sample's run-to-run spread", which a number per run has and a
+maximum over the runs does not. **So by D.1's method the cell's pause number is the median of its
+five runs' numbers: stage I 32.53 ms against the base's 33.93 in Z10, and 31.14 against 33.55 in
+Z10r**, below 50 ms and below the base's in both holds. Stage I then falls in D.5's row "more MiB
+copied, or a worse number within D92" (below).
+
+**What the tables report for the base.** WS-Z3r's tables give every cell's pause number, the base's
+as the build's, as the most over the cell's timed runs, the request's median beside: the base 35.66
+ms (median 33.93) in Z10 and 33.67 (33.55) in Z10r. That is the form of WS-P8.2's and ADR-032 G.1's
+tables ("the pause number is the most ... and the median of the runs' maxima beside it", WS-P9.1),
+whose 50 ms column reads the most.
+
+**The other reading, beside it (D75).** Read as those tables read it, the longest pause over the
+cell's timed runs, stage I's number is 58.68 ms in Z10 against the base's 35.66: a D92 number
+failing where the base passed, D.5's row "Leave it out" for stage I. On the re-read it is 31.19
+against 33.67. Over both holds, one of stage I's ten timed runs lies above 50 ms (its request 58.68
+and its loop's collection 56.64 ms), the other nine at 30.89 to 33.43 ms (the request) and 30.17 to
+36.82 (the loop); the base's ten at 33.41 to 35.66 and 29.84 to 32.17. Under either reading no other
+cell of either stage changes its side of 50 ms: rung 10 at 1 GiB fails in every setting, the base
+too, and every other cell passes.
+
+**The 58.68 ms run** (Z10's round 4) **was unmarked**: its round's CPU bracket read 2.4 % before
+and 2.9 % after the round, whose first run it was; the hold's command that ran it, the whole grid
+of 29 minutes, read 6.74 % after it, as 83 of the first evening's 93 tries did (WS-Z3r's notes: by
+inference the command's own exit). Its record says more, beside the reading and explaining nothing
+away: its count-up chose a knee of 4 copy threads after a prelude of 19.75 ms, where the cell's
+other four starts chose 8 after 10.65 to 12.40 ms, and its request after the loop ran on 4 threads
+(`last_threads`). Of Z10's 150 starts of the zoned build two chose 4 (141 chose 8, seven 15), both
+stage I's under the reference executor and each the first run of its round (stage I under the
+reference executor opens rounds 0, 2 and 4 of every cell: nine of the 150 starts): this one, and
+round 2 at 128 MiB, whose request of 17.52 ms is that cell's most (its median 11.21). The base's
+timed runs do not record their knee. The count-up is the build's default and the base's (ADR-032
+D.4 to D.6; WS-P9.1 read a knee of 4 once among its starts); why these two starts chose 4 is not
+established.
+
+### D.5's rows, per stage
+
+| Stage | (iv) correctness | (i) gain | (ii) harm | (iii) baseline | D.5's row, by D.1's method | under the other reading |
+|---|---|---|---|---|---|---|
+| I | holds | holds | more MiB copied, and worse numbers within D92 | fails | "more MiB copied, or a worse number within D92": **None, the trade stated per sample** | "a D92 number now fails where the base passed": Leave it out |
+| T at 16 MiB | holds | holds | more MiB copied, and worse numbers within D92; no D92 number fails where the base passed | fails | the same row: **None, the trade stated per sample** | the same row |
+
+- *(iv)*: C.4's determinism and the stage gates at 300 seeds passed on f1e562d1, the code read, in
+  both stages; D.4's verifiers, seeded defects and image-suite runs on fed9bc61 (WS-Z3a's and
+  WS-Z3b's notes), which f1e562d1 changes only in the young zone's rule; D39's three checks met in
+  both stages (below). The one failure on fed9bc61's stage T gate was main's, failing in the base
+  and v0.4.0 as well (WS-Z3r's notes).
+- *(i)*: stage I copies less on every program of rung 11, its share falling beyond its spread (S
+  0.62 → 0.51 %, spread 0.02); stage T copies less on every program of rung 11 (F 1 826 → 379 MiB)
+  and its loop's longest pause on rung 10 at 512 MiB and 1 GiB at 15 workers falls from 30.55 and
+  57.84 ms to 0.95 and 0.94.
+- *(ii)*: stage I copies more on rung 10 at 1 GiB (1 094 → 2 175 MiB; 2 187 → 3 256 at 15 workers)
+  and at 15 workers at 128 MiB; its numbers worsen within D92 on S (3.61 → 12.26 ms; 3.29 → 13.45),
+  on F under the reference executor (2.64 → 10.04) and on rung 10 at 128 MiB by the most (13.32 →
+  17.52; 9.22 → 10.75). Stage T copies more on rung 10 under the reference executor at 128 MiB (591
+  → 836) and 1 GiB (1 094 → 1 640); its numbers worsen within D92 on S (13.20 and 14.40 ms), on rung
+  10 at 128 MiB and 512 MiB at 15 workers (9.22 → 9.67; 30.55 → 31.86) and its share on rung 10
+  (to 2.7 to 3.2 %, under 5 %); at 1 GiB at 15 workers 58.96 → 65.01 ms, both past 50 ms.
+- *(iii)*: in both stages a third of §34.4's timed cells lie outside 1 + σ (below); it does not
+  decide the row either stage falls in. Stage I's §34.4 rows were read at L0 alone (the
+  integrator's cut of 2026-11-19).
+
+### Statements per sample (D.5's form)
+
+Each cell the base → stage I / stage T at 16 MiB. *MiB copied* over the run: rung 11 the whole run,
+rung 10 its loop and the request after it; under the reference executor the exact counts, at 15
+workers the timed holds' `gc-log` runs for rung 11 and the three untimed runs after the holds for
+rung 10. *The pause number*: the tables' most over the timed runs, its source "L" the loop or "R"
+the request after it, and for rung 10 the request's median of five beside it (the contested cell
+above); rung 11 requests nothing after its work, so its run is its loop and its loop's longest pause
+is its pause number. *Share* in % of elapsed; *footprint* the process's peak in MiB.
+
+| sample | executor | MiB copied | pause number, ms | rung 10: the request's median, ms | the loop's longest, ms | share, % | footprint, MiB |
+|---|---|---|---|---|---|---|---|
+| S | reference | 2 284 → 1 720 / 1 722 | 3.61 → 12.26 / 13.20 | – | the pause number | 0.62 → 0.51 / 0.50 | 122 → 115 / 139 |
+| S | 15 workers | 2 273 → 1 695 / 1 670 | 3.29 → 13.45 / 14.40 | – | the pause number | 0.67 → 0.58 / 0.55 | 127 → 120 / 147 |
+| T1 | reference | 199 → 0.3 / 0.1 | 1.42 → 0.05 / 0.04 | – | the pause number | 0.16 → 0.01 / 0.00 | 83 → 75 / 91 |
+| T1 | 15 workers | 199 → 0.3 / 0.2 | 1.34 → 0.07 / 0.06 | – | the pause number | 0.16 → 0.01 / 0.01 | 85 → 79 / 95 |
+| T2 | reference | 140 → 17.2 / 14.8 | 1.27 → 1.23 / 1.43 | – | the pause number | 0.25 → 0.07 / 0.05 | 85 → 86 / 101 |
+| T2 | 15 workers | 128 → 17.2 / 14.6 | 2.00 → 1.34 / 2.10 | – | the pause number | 0.22 → 0.10 / 0.07 | 87 → 88 / 104 |
+| T3 | reference | 87.5 → 0.4 / 0.0 | 1.33 → 0.27 / 0.03 | – | the pause number | 0.43 → 0.03 / 0.01 | 89 → 77 / 91 |
+| T3 | 15 workers | 100 → 0.6 / 0.1 | 1.66 → 0.55 / 0.07 | – | the pause number | 0.58 → 0.07 / 0.02 | 87 → 102 / 99 |
+| T4 | reference | 37.5 → 0.4 / 0.1 | 10.09 → 0.08 / 0.08 | – | the pause number | 0.18 → 0.02 / 0.01 | 83 → 75 / 90 |
+| T4 | 15 workers | 37.5 → 0.5 / 0.2 | 2.00 → 0.35 / 0.12 | – | the pause number | 0.27 → 0.04 / 0.02 | 84 → 81 / 97 |
+| T5 | reference | 24.9 → 0.0 / 0.0 | 1.20 → 0.03 / 0.04 | – | the pause number | 0.18 → 0.01 / 0.01 | 82 → 75 / 90 |
+| T5 | 15 workers | 24.9 → 0.0 / 0.0 | 1.54 → 0.06 / 0.05 | – | the pause number | 0.19 → 0.01 / 0.01 | 83 → 77 / 93 |
+| F | reference | 1 826 → 766 / 379 | 2.64 → 10.04 / 3.13 | – | the pause number | 0.24 → 0.23 / 0.12 | 161 → 143 / 180 |
+| F | 15 workers | 1 161 → 214 / 170 | 4.98 → 4.60 / 5.15 | – | the pause number | 0.71 → 0.53 / 0.65 | 258 → 246 / 245 |
+| F1 | reference | 12.8 → 0.3 / 0.1 | 1.39 → 0.16 / 0.07 | – | the pause number | 0.22 → 0.04 / 0.01 | 127 → 129 / 129 |
+| F1 | 15 workers | 12.9 → 0.3 / 0.1 | 1.63 → 0.29 / 0.21 | – | the pause number | 0.37 → 0.12 / 0.05 | 129 → 130 / 134 |
+| rung 10, 128 MiB | reference | 591 → 554 / 836 | 13.32 L → 17.52 R / 8.52 R | 8.68 → 11.21 / 8.37 | 13.32 → 12.01 / 8.49 | 0.98 → 0.96 / 3.24 | 2 228 → 2 116 / 722 |
+| rung 10, 128 MiB | 15 workers | 1 477–1 625 → 1 636 / 835 | 9.22 L → 10.75 R / 9.67 R | 7.84 → 8.61 / 8.61 | 9.22 → 8.05 / 8.43 | 2.53 → 2.49 / 2.92 | 1 021 → 910 / 722 |
+| rung 10, 512 MiB | reference | 1 106 → 1 094 / 1 099 | 35.66 R → 58.68 R / 31.43 R; Z10r 33.67 → 31.19 | 33.93 → 32.53 / 30.07; Z10r 33.55 → 31.14 | 30.29 → 31.45 / 0.91 | 0.95 → 0.97 / 3.11 | 3 407 → 3 415 / 1 772 |
+| rung 10, 512 MiB | 15 workers | 2 212 → 2 175–2 716 / 1 098 | 30.55 L → 31.61 R / 31.86 R | 28.22 → 31.24 / 30.34 | 30.55 → 26.55 / 0.95 | 2.78 → 2.45 / 2.74 | 2 505 → 2 336 / 1 787 |
+| rung 10, 1 GiB | reference | 1 094 → 2 175 / 1 640 | 66.49 R → 58.30 R / 58.83 R, all past 50 | 63.36 → 58.19 / 58.21 | none → 52.28 / 1.06 | 0.00 → 1.63 / 3.17 | 4 648 → 4 578 / 2 857 |
+| rung 10, 1 GiB | 15 workers | 2 187 → 3 256 / 1 639 | 58.96 R → 55.04 R / 65.01 R, all past 50 | 56.74 → 54.61 / 59.37 | 57.84 → 50.24 / 0.94 | 1.82 → 3.05 / 2.73 | 4 500 → 4 408 / 2 858 |
+
+What the rows say, per stage:
+
+- **Stage I** leaves the image's 12.5 MiB where it is at every minor collection, so every program
+  of rung 11 copies less (25 % less on S, whose requested collections stay full, 134 and 135 of
+  them, C.3; 58 to 100 % less on the others) and its share falls; T1, T3 to T5, F and F1 make no
+  full collection. Its longest pause rises on S, from 3.3 to 3.6 ms to 12.3 to 13.5 ms (its one
+  compacting full collection, WS-Z3a's serial slide of the old zone), and on F under the
+  reference executor, to 10.0 ms (a minor collection); it falls on T1, T3, T4, T5 and F1. On rung
+  10 the retained heap stays young (D.6), so each minor collection copies it whole: at 1 GiB the
+  MiB copied rise 1.5 to 2 times, and the loop's one or two minor pauses read 50.2 to 52.3 ms
+  where the base's loop had none or 57.8.
+- **Stage T** tenures the churned `Array`s of rung 10 at their second survival, so its minor
+  pauses stay at 0.9 to 1.1 ms at every heap (at 128 MiB one full collection the old zone's
+  threshold forces reads 8.4 to 8.5 ms) and its pause number is the request after the loop, the
+  whole copy as the base's (31.4 to 31.9 ms at 512 MiB, 58.8 to 65.0 at 1 GiB); it copies the
+  `Array`s twice, at their first survival and when they tenure, so under the reference executor,
+  whose base collects three times, once or not at all in the loop, it copies more at 128 MiB and
+  1 GiB, and at 15 workers less at every heap (0.5 to 0.75 of the base's). Its share on rung 10
+  rises to 2.7 to 3.2 %. Rung 11 as in stage I, with F's MiB falling further (379; 95 at 64 MiB)
+  and S's pause number its compacting collection's, 13.2 to 14.4 ms (11.5 to 14.3 at the other
+  N_Y). D.6's expectation for the old zone's pre-touch is not borne out: the request after the
+  loop at 1 GiB reads 58.1 and 58.7 ms with and without it.
+
+**§34.4's rows** (D100; ADR-021 E.1's categories, ADR-026 A.1's σ).
+
+- *Stage I* (L0): D39's three checks met, 10.48×, 9.00× and 5.56× cold against the base's 9.61×,
+  8.87× and 6.01× (D38's row at least 5×); of 743 timed cells 265 lie outside 1 + σ and 138 below
+  1 − σ: `gc-heap`'s requested full collections 0 to 21 % slower (19 of 26 cells outside),
+  `gc-rate`'s allocation rows faster (34 of 50 below), the soak's pauses at 0.14 of the base's,
+  `strings` 73 of 130 outside (up to +21 %); ADR-032 G.3's guard rows 14 of 39 above 1 + σ (the
+  interpreter's `SmallInteger` and `loop` rows +1.8 to +3.4 %, `family_costs --only scaling` up to
+  +5.4 %; the `garbage` row 32 to 36 % faster); G.2's shapes' full collections 0.90 to 1.51 times
+  the base's (the long chain 1.42 to 1.51).
+- *Stage T* (L0 and L1): D39's checks 10.22×, 8.96× and 5.89× (L1 9.52×, 8.48×, 6.01×); 238 and 303
+  of 743 cells outside 1 + σ, 99 and 82 below 1 − σ: `gc-heap` 25 and 23 of 26 outside, `gc-rate`
+  27 and 26 below, the soak's pauses at 0.12 and 0.13 of the base's, `strings` 72 and 75 of 130;
+  G.3's guard rows 12 of 41 above; G.2's shapes 1.01 to 1.47 times, the open attempts 0.92 to 0.96.
+- *Both*: `Plain`'s medians 0.3 to 1.7 % above the base's over the three configurations, at or
+  just outside σ; the checks' operations within −6.5 to +9.5 % of the base's.
+
+**Memory, (v)** (each process's peak footprint; the default ceiling a quarter of the release
+machine's 128 GiB, every footprint read at most 4 648 MiB, the base's on rung 10 at 1 GiB):
+
+- *Stage I*: rung 10 from 11 % below to 0.2 % above the base's (0.89 to 1.00 times); rung 11 75 to
+  246 MiB against 82 to 258, from 18 MiB below to 15 MiB above the base's; the gates' broad soak
+  (40 seeds, 15 workers, untimed) 225 MB peak resident against the base's 190.
+- *Stage T*: rung 10 0.32 to 0.71 of the base's (0.3 to 0.9 over N_Y), the old zone's pre-touch
+  249 to 296 MiB of it at 1 GiB; rung 11 2 to 20 MiB above the base's (F at 15 workers 13 below;
+  at 64 MiB S 236 and F 266 MiB against 121 and 160); the gates' broad soak 165 MB against 190.
+
+**The adverse samples, beside** (blocking nothing, question 4), in MiB copied over the loop, the
+base → stage I / stage T at 16 MiB (T at 4 MiB, T at 64 MiB and T1 in `RESULTS.md`):
+
+| sample | reference executor | 15 workers |
+|---|---|---|
+| rung 3, the 1 MiB window | 201 → 189 / 137 | 726 → 202 / 137 |
+| rung 3, the 8 MiB window | 197 → 190 / 1 005 (T at 4 MiB 4 061) | 854 → 553 / 1 005 (T at 4 MiB 4 374) |
+| rung 3, the 32 MiB window | 217 → 214 / 3 944 (T at 4 MiB 4 131) | 932 → 1 279 / 3 876 (T at 4 MiB 5 015) |
+| the `serve` soak, ten minutes | – | 4 662 → 33.2 / 5.4, no full collection against 373 |
+
+Rung 3 is D.6's adverse case for stage T: objects that outlive two minor intervals tenure and die
+old, so in the 8 and 32 MiB windows stage T at 4 and 16 MiB and T1 copy 5 to 21 times the base's MiB
+under the reference executor and 1.2 to 5.4 times at 15 workers, the old zone's threshold forcing
+5 to 10 full collections under the reference executor and 25 to 46 at 15 workers, where their
+pauses sum to 72 to 331 ms against the base's 46 and 39; T at 64 MiB 0.3 to 4.6 times in those
+windows. Stage I copies the window about as the base does (0.94 to 0.99 times under the reference
+executor; 0.28 to 1.37 times at 15 workers). The `serve` soak collects in the young zone alone in
+every zoned setting, its pauses summing to 5 to 83 ms against 391, the longest 0.11 to 1.52 ms
+against 2.28.
+
+### The integrator's recommendation (a draft of WS-Z4, awaiting the administrator's decision)
+
+D.5's table gives neither stage "Build" (each harms some counted sample) and, by D.1's method,
+neither "Leave it out" (no D92 number fails where its base passed, and (iv) holds). For both stages
+the recommendation is therefore **None: the trade stated per sample**, with (v) beside, for the
+administrator to weigh (D.5; D100). Stage I falls in "Leave it out" under the other reading of the
+contested cell (above); that reading is the administrator's to weigh as well.
+
+**Stage I: none; the trade.**
+
+- *What it gains*: rung 11 copies 25 to 100 % fewer MiB (the image's 12.5 MiB at every
+  non-requested collection) and spends less of its time in pauses (S 0.62 → 0.51 %; T1 to T5 and F1
+  0.16 to 0.58 % → 0.01 to 0.12 %); the longest pause falls on five of its eight programs (1.2 to
+  10.1 ms → 0.03 to 0.55); the `serve` soak, beside, copies 33 MiB against 4 662 with no full
+  collection; §34.4's soak pauses fall to 0.14 of the base's.
+- *What it costs*: rung 10's retained heap is copied whole at each minor collection (D.6), so the
+  1 GiB churn copies 1.5 to 2 times the base's MiB and its loop's minor collections pause 50 to
+  52 ms (the base's loop: none under the reference executor, 57.8 ms at 15 workers); S's pause
+  number rises to 12.3 to 13.5 ms (the prototype's serial slide of the old zone, below) and F's to
+  10.0 ms under the reference executor, all within D92's 50 ms; the contested cell as stated above;
+  about a third of §34.4's cells outside 1 + σ at L0, `gc-heap`'s requested full collections up to
+  21 % slower, G.2's full collections up to 1.51 times, the interpreter's guard rows +2 to +3 %.
+- *(v)*: footprint within −11 % and +0.2 % of the base's on rung 10, within −18 and +15 MiB of it
+  on rung 11.
+
+**Stage T: none; the trade.**
+
+- *What it gains*: rung 10's loop pauses fall to about 1 ms at 512 MiB and 1 GiB (30.3 to 57.8 →
+  0.9 to 1.1 ms), and at 15 workers it copies 0.5 to 0.75 of the base's MiB at every heap; rung 11
+  copies less still than in stage I (F 1 826 → 379 MiB; 95 at 64 MiB); the `serve` soak, beside,
+  5.4 MiB against 4 662; §34.4's soak pauses 0.12 to 0.13 of the base's; the footprint on rung 10
+  0.3 to 0.7 of the base's.
+- *What it costs*: the counted pause number on rung 10 stays the request after the loop, the
+  whole copy, so the 1 GiB churn still fails 50 ms (58.8 to 65.0 ms, as the base's 59.0 to 66.5)
+  and the pre-touch does not change it; under the reference executor rung 10 copies more at 128 MiB
+  and 1 GiB (the `Array`s copied twice) and its share rises to about 3 %; S's pause number 13.2 to
+  14.4 ms (the same serial slide); rung 3, beside, copies up to 21 times the base's MiB with up to
+  46 forced full collections; §34.4 much as stage I's, at both layouts, G.2's full collections up to
+  1.47 times.
+- *(v)*: footprint 0.3 to 0.9 of the base's on rung 10; 2 to 20 MiB above it on rung 11, up to
+  115 MiB above at N_Y = 64 MiB.
+
+### What either decision brings (F)
+
+- **Zoning built** (stage I, stage T or both; stage T is built on stage I's zones, A.4's tenuring
+  and A.8's young floor added, so building it carries stage I's barrier and minor collections):
+  F's set of slices, planned then by this record's amendment, about L — the zones on Windows'
+  reservation arm and under `--zeroed-semispaces` (the prototype compiled Windows with zoning off,
+  and no x86-64 machine read it), the `PointerBody` hardening, per-worker roots, since E.2's trigger
+  fires on rung 11 at 15 workers (the roots 41 to 83 % of median minor pauses of 0.04 to 0.26 ms on
+  S, T1, T3, T4 and T5 in both stages and on F1 in stage I), D.4's verifiers as gates, C.3's
+  `collectYoungGarbage`, the documents and the gates —; J0 follows its release, the JIT's design
+  round waiting for it (the Consequences). The readings add what the amendment would carry: the
+  young zone's rule as f1e562d1 fixed it (a zoned collection's ĉ over both zones' copied words);
+  the old zone's compaction as ADR-034's parallel slide, not the prototype's serial one (WS-Z3a's
+  departure 6; below); D115's cards; old weak objects and ephemerons settled whole (WS-Z3b's n7) or
+  C.2's per-slot form.
+- **Zoning not built**: the no-op store site stays (D101; shipped since 0.5.0, its bypass test in
+  `scripts/check.sh`), J0 follows WS-Z4 and takes B's contract as an input; the prototype stays on
+  its branches, never merged, and C.3's young requests do not ship.
+
+Either way ADR-031 gains its outcome note after the decision (the integrator's, "Amendments to
+earlier records"), this record's status follows the decision, and sliding compaction, released in
+0.5.0, is unaffected (D102).
+
+### What WS-RC6's shadow slides change for the old zone's slide (S's 12 to 14 ms)
+
+Nothing in what was read. S's pause number in both stages and at every N_Y (11.4 to 14.4 ms in the
+`gc-log` runs of the rung 11 holds, against the base's 2.5 to 3.6) is its one compacting full
+collection, 1.65 M words (12.6 MiB) of the old zone slid serially on the leader after the parallel
+mark (WS-Z3a's departure 6). That slide does not run ADR-034 A.4's parallel plan, so it has no chain
+of waits for shadow slides to cut (D132; WS-RC6 is on its branch from c5ec27cd, its rows not yet
+timed on the x86-64 machines and not yet reviewed).
+
+For a build the change is small, derived and not read. A built old zone compacts by ADR-034's slide
+(E.3). The base's compaction of S's heap with that slide (the same 1.65 M words, 1.61 to 1.63 M of
+them moved) reads 2.5 to 3.6 ms in the same holds, its chain of waits 166 to 294 regions, its slide
+1.0 to 1.7 ms and its mark 1.0 to 1.8 ms (the base's `gc-log` records; main 5369a32e, before the
+shadows). WS-RC6's cap of 256 regions, with its floor's one buffer for a compaction of 257 to 4 095
+regions (S's old zone is about 805), cuts only the chains above 256, to 257 or 258. So S's number in
+a build would be expected near the base's 2.5 to 3.6 ms, with or without the shadows, rather than at
+12 to 14 ms; the shadows bound the near-whole slides of large heaps (the `switch` row's chains of
+1 217 to 35 453 regions, WS-RC5 and WS-RC6), not this one. G.2's shapes' full collections (1.01 to
+1.51 times the base's) may hold the same serial slide; that bench does not separate it.

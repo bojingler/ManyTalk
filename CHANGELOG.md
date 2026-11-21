@@ -49,6 +49,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   isolated test's failure as data without the report of an unhandled exception. In an image served
   by `serve` or `mcp`, `runSchedule:during:` skips: a schedule script would steer every process of
   the image. Two primitives: `scheduleInstalled` and `faultClear`.
+- Zoning's readings and outcome, documents only (ADR-033 D.4, D.5; slices WS-Z3r and WS-Z4; nothing
+  of zoning ships, the store site stays a no-op): in `crates/mt-conformance/benches/RESULTS.md` the
+  release machine's readings of the prototype's two stages, an image zone and then tenuring, each
+  against its base — per counted sample the MiB copied, the pause number and the share under both
+  executors, rung 3 and the `serve` soak beside, §34.4's baseline at two layouts, ADR-032 G.3's
+  guard rows and G.2's shapes —; in ADR-033 the notes of slices WS-Z3a, WS-Z3b and WS-Z3r and the
+  outcome by D.5's table, both stages in its row "None: the trade stated per sample", with the
+  integrator's recommendation awaiting the administrator's decision whether zoning is built.
 
 ### Fixed
 
