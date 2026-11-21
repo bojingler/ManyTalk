@@ -2411,6 +2411,8 @@ WS-MC4's.
 **Findings.**
 
 - `Host: 127.0.0.1` without the port, which `tests/serve.rs` sent, is refused now: a script that
-  talks to `serve` by hand must send what a browser sends.
+  talks to `serve` by hand must send what a browser sends. A tunnel that forwards another local
+  port to the server's (an SSH `-L 9000:127.0.0.1:8765`) is refused too, since the browser then
+  names port 9000: forward the same port number.
 - A `401` carries no OAuth metadata (`resource_metadata`): a client that tries OAuth discovery after
   a `401` reads `/.well-known/…`, which answers `404`; the session reads what Claude Code does.
