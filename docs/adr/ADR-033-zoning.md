@@ -2842,15 +2842,15 @@ as every other reference. The class table's `name_symbol` (in the region) and `c
 
 **G.6 Where new code lives, and the region's garbage.** New code lives in the ordinary heap, copied
 as anything else (a method with its blocks and literals about 1.6 KiB). So **the region never grows,
-and its own garbage is bounded by its own words (13.15 MiB on the prototype's image), whatever
-the code churn**: a method compiled after the load never enters it, and a second replacement frees
+and its own garbage is bounded by its own words (13.15 MiB on the prototype's image), whatever the
+code churn**: a method compiled after the load never enters it, and a second replacement frees
 ordinary heap. *What that garbage keeps alive is not so bounded* (the review's m3): a dead region
-object's outward slots stay roots, so a class the code named and a package's removal took away,
-its class variables' values and a removed global's value stay reached — semispace objects copied
-at every collection though garbage, bounded by what the image's code named at the load and what
-that reaches, until a re-form (G.7) or the next load. Read untimed, by the measuring build `frozen-census` (the rule's selection followed through
-the base's collections by forwarding headers) and again by the region verifier's mark on the
-prototype:
+object's outward slots stay roots, so a class the code named and a package's removal took away, its
+class variables' values and a removed global's value stay reached — semispace objects copied at
+every collection though garbage, bounded by what the image's code named at the load and what that
+reaches, until a re-form (G.7) or the next load. Read untimed, by the measuring build
+`frozen-census` (the rule's selection followed through the base's collections by forwarding headers)
+and again by the region verifier's mark on the prototype:
 
 | workload | saves | region garbage after the first pass | after the last pass |
 |---|---:|---|---|
@@ -3033,19 +3033,19 @@ loop and the request after it; the process's peak footprint by `/usr/bin/time -l
 At its default (the review's M1 fixed: the load's first budget the base's; counted again on
 b8be6cda, the C column, the own-L column unchanged by the fix) stage C's collections fall where the
 base's do wherever the floor sets the budget (S 204 against 199, F 125 and T1, T2, T4, T5, F1 alike,
-T3 one more), and every counted sample copies less: rung 11 5 to 20 % of the base's MiB (S 7 %, F
-20 %), rung 10 1 to 32 % less. Where B* sets it — rung 10's setup, its buffer growing — the
-semispace's own pauses, which copy no region, give budgets about half the base's (B* on the
-semispace's own L, G.2), so the setup collects at other points: at 128 MiB the loop then makes 3
-collections against 4; at 1 GiB the setup copies 550 MiB more before its request (outside the
-counted loop) and the peak footprint is 5 006 MiB against 4 539 (+10 %), not looked into further
-(D75; the holds read it). The footprint is 4 to 17 MiB below the base's on rung 11 (before the fix
-10 to 16 MiB above on T1 to T4: the late first budget beside the region, M1). Under its own L the rule collects
-about twice as often at its floor, the footprint 15 to 31 % below the base's on rung 11, and rung 10
-at 1 GiB makes a loop collection the base does not — its setup's collections, at a smaller L, leave
-a smaller budget before the setup's request, which E.4 does not raise — and copies twice the base's
-MiB; that is the one harm the counts show, and the reason the default counts the region (the
-integrator's word, 2026-11-21 14:00).
+T3 one more), and every counted sample copies less: rung 11 5 to 20 % of the base's MiB (S 7 %, F 20
+%), rung 10 1 to 32 % less. Where B* sets it — rung 10's setup, its buffer growing — the semispace's
+own pauses, which copy no region, give budgets about half the base's (B* on the semispace's own L,
+G.2), so the setup collects at other points: at 128 MiB the loop then makes 3 collections against 4;
+at 1 GiB the setup copies 550 MiB more before its request (outside the counted loop) and the peak
+footprint is 5 006 MiB against 4 539 (+10 %), not looked into further (D75; the holds read it). The
+footprint is 4 to 17 MiB below the base's on rung 11 (before the fix 10 to 16 MiB above on T1 to T4:
+the late first budget beside the region, M1). Under its own L the rule collects about twice as often
+at its floor, the footprint 15 to 31 % below the base's on rung 11, and rung 10 at 1 GiB makes a
+loop collection the base does not — its setup's collections, at a smaller L, leave a smaller budget
+before the setup's request, which E.4 does not raise — and copies twice the base's MiB; that is the
+one harm the counts show, and the reason the default counts the region (the integrator's word,
+2026-11-21 14:00).
 
 **Departures.**
 
@@ -3107,13 +3107,13 @@ was done (b8be6cda, 712d8257, the merge e293280d, b994f488, 96e29291):
   fixed in b994f488, the workspace then clean in every setting.
 
 The reruns after the fixes, on 96e29291 (the `frozen` binary and its `gc-log` build from the archive
-the holds use, its image, and the worktree's `frozen-verify` build; under the measuring lock 18:56:31
-to 19:02:33, a first time on e293280d 18:41:59 to 18:47:40 with the same results): the region
-verifier and the heap verifier under `MANYTALK_GC_STRESS=10000` at the reference executor, 15
+the holds use, its image, and the worktree's `frozen-verify` build; under the measuring lock
+18:56:31 to 19:02:33, a first time on e293280d 18:41:59 to 18:47:40 with the same results): the
+region verifier and the heap verifier under `MANYTALK_GC_STRESS=10000` at the reference executor, 15
 workers and 15 workers under `--gc-compact always`, 1 958 tests, 1 828 passed, 0 failed, 130 skipped
 each (1 574, 1 532 and 1 533 collections verified); the suite under both executors the same, as the
 base's archive build reads it; C.4's determinism under the rule, seeds 1..300 at one copy thread
-twice, at 15 and under the count-up, 13 972 collections alike. **The stage 6 to 8 gates were not run again**: the fixes move the
-first budget after the load and two ceiling tests no gate's heap has, and add a test build's guard;
-the stage gates' interleavings and their fault injection are the collector's, unchanged (the
-integrator's word, 18:28).
+twice, at 15 and under the count-up, 13 972 collections alike. **The stage 6 to 8 gates were not run
+again**: the fixes move the first budget after the load and two ceiling tests no gate's heap has,
+and add a test build's guard; the stage gates' interleavings and their fault injection are the
+collector's, unchanged (the integrator's word, 18:28).

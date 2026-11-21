@@ -44192,19 +44192,19 @@ loop and the request after it; the process's peak footprint by `/usr/bin/time -l
 At its default (the review's M1 fixed: the load's first budget the base's; counted again on
 b8be6cda, the C column, the own-L column unchanged by the fix) stage C's collections fall where the
 base's do wherever the floor sets the budget (S 204 against 199, F 125 and T1, T2, T4, T5, F1 alike,
-T3 one more), and every counted sample copies less: rung 11 5 to 20 % of the base's MiB (S 7 %, F
-20 %), rung 10 1 to 32 % less. Where B* sets it — rung 10's setup, its buffer growing — the
-semispace's own pauses, which copy no region, give budgets about half the base's (B* on the
-semispace's own L, G.2), so the setup collects at other points: at 128 MiB the loop then makes 3
-collections against 4; at 1 GiB the setup copies 550 MiB more before its request (outside the
-counted loop) and the peak footprint is 5 006 MiB against 4 539 (+10 %), not looked into further
-(D75; the holds read it). The footprint is 4 to 17 MiB below the base's on rung 11 (before the fix
-10 to 16 MiB above on T1 to T4: the late first budget beside the region, M1). Under its own L the rule collects
-about twice as often at its floor, the footprint 15 to 31 % below the base's on rung 11, and rung 10
-at 1 GiB makes a loop collection the base does not — its setup's collections, at a smaller L, leave
-a smaller budget before the setup's request, which E.4 does not raise — and copies twice the base's
-MiB; that is the one harm the counts show, and the reason the default counts the region (the
-integrator's word, 2026-11-21 14:00).
+T3 one more), and every counted sample copies less: rung 11 5 to 20 % of the base's MiB (S 7 %, F 20
+%), rung 10 1 to 32 % less. Where B* sets it — rung 10's setup, its buffer growing — the semispace's
+own pauses, which copy no region, give budgets about half the base's (B* on the semispace's own L,
+G.2), so the setup collects at other points: at 128 MiB the loop then makes 3 collections against 4;
+at 1 GiB the setup copies 550 MiB more before its request (outside the counted loop) and the peak
+footprint is 5 006 MiB against 4 539 (+10 %), not looked into further (D75; the holds read it). The
+footprint is 4 to 17 MiB below the base's on rung 11 (before the fix 10 to 16 MiB above on T1 to T4:
+the late first budget beside the region, M1). Under its own L the rule collects about twice as often
+at its floor, the footprint 15 to 31 % below the base's on rung 11, and rung 10 at 1 GiB makes a
+loop collection the base does not — its setup's collections, at a smaller L, leave a smaller budget
+before the setup's request, which E.4 does not raise — and copies twice the base's MiB; that is the
+one harm the counts show, and the reason the default counts the region (the integrator's word,
+2026-11-21 14:00).
 
 **What a collection still does with the region** (the prototype's report, `MANYTALK_FROZEN_REPORT`,
 untimed, a busy machine): the load's rule and layout 12 to 16 ms; the outward list's trace 60 to
