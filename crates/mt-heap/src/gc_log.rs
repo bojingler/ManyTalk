@@ -125,8 +125,27 @@ pub struct CompactLog {
     pub moved_words: u64,
     /// Its dense prefix in words (A.4, question 5).
     pub dense_prefix_words: u64,
-    /// The longest chain of waits among its slides, in regions (A.4).
+    /// The longest chain of waits among its slides, in regions (A.4), the shadows' cut included
+    /// (D132; slice WS-RC6): the plan's, a shadow's copy back among them.
     pub chain: u64,
+    /// The longest chain the plan would have without shadows (A.4 before D132): read under
+    /// `MANYTALK_GC_WHATIF=1` alone, so that the measured pause carries no measuring work of it.
+    pub chain_uncut: Option<u64>,
+    /// The longest chain of waits the run met (the independent review's M1): each slide one more
+    /// than the latest of what it waited for, a shadow's slide into its buffer one more than the
+    /// copy back that last returned that buffer — so that it reads the pool's buffers, which the
+    /// plan's chain does not.
+    pub chain_run: u64,
+    /// The regions the plan made shadows (D132).
+    pub shadows: u64,
+    /// Their write ranges' words.
+    pub shadow_words: u64,
+    /// The shadows slid into a buffer and copied back (D132).
+    pub shadows_buffered: u64,
+    /// The shadows slid in place, their waits done before a thread took them with a buffer.
+    pub shadows_in_place: u64,
+    /// The buffers of the compaction's shadow pool (D132).
+    pub shadow_buffers: u64,
     /// Its marking's rescans after a stack overflowed (A.2).
     pub rescans: u64,
     /// Nanoseconds of the mark (see the type's documentation).
@@ -139,7 +158,35 @@ pub struct CompactLog {
     pub clear_ns: u64,
     /// The installation.
     pub install_ns: u64,
+    /// Slice WS-RC5's what-ifs of a dense prefix that leaves dead words in place (ADR-034 B.6,
+    /// still its choice by readings after D132): the plan's chain under that choice, computed from
+    /// this compaction's plan alone (`compact::what_if`; nothing slides differently), under
+    /// `MANYTALK_GC_WHATIF=1` alone. Printed as [`WHAT_IF_NAMES`].
+    pub what_if: Option<[u64; WHAT_IF_FIELDS]>,
 }
+
+/// How many what-ifs a compaction's record carries (slice WS-RC5's, kept by slice WS-RC6).
+pub const WHAT_IF_FIELDS: usize = 12;
+
+/// The what-ifs' names in the record line (slice WS-RC5's): `dw4r_*`, `dw01_*`, `dw1_*` a dense
+/// prefix that leaves dead words in place up to 4 regions' words, 0.1 % and 1 % of the live words
+/// (its words, the dead words it leaves, about the words that would move, the chain without
+/// shadows). WS-RC5's shadow what-ifs (`sh64_*`, `sh256_*`, `dw01sh64_*`) are gone since slice
+/// WS-RC6: the shadows built report their own chain and counts.
+pub const WHAT_IF_NAMES: [&str; WHAT_IF_FIELDS] = [
+    "dw4r_prefix",
+    "dw4r_dead",
+    "dw4r_moved",
+    "dw4r_chain",
+    "dw01_prefix",
+    "dw01_dead",
+    "dw01_moved",
+    "dw01_chain",
+    "dw1_prefix",
+    "dw1_dead",
+    "dw1_moved",
+    "dw1_chain",
+];
 
 /// What a parallel copy (`crate::gc_par`; ADR-032) did: its copying threads, the time of each of
 /// its steps, the serial ones apart from the parallel scans, and the words its busiest and idlest
@@ -323,12 +370,19 @@ pub fn line(n: usize, r: &GcRecord) -> String {
     }
     if let Some(c) = &r.compact {
         line.push_str(&format!(
-            " threads={} moved_words={} dense_prefix_words={} chain={} rescans={} mark_ns={} \
-             summary_ns={} slide_ns={} clear_ns={} install_ns={}",
+            " threads={} moved_words={} dense_prefix_words={} chain={} chain_run={} shadows={} \
+             shadow_words={} shadows_buffered={} shadows_in_place={} shadow_buffers={} \
+             rescans={} mark_ns={} summary_ns={} slide_ns={} clear_ns={} install_ns={}",
             c.threads,
             c.moved_words,
             c.dense_prefix_words,
             c.chain,
+            c.chain_run,
+            c.shadows,
+            c.shadow_words,
+            c.shadows_buffered,
+            c.shadows_in_place,
+            c.shadow_buffers,
             c.rescans,
             c.mark_ns,
             c.summary_ns,
@@ -336,6 +390,12 @@ pub fn line(n: usize, r: &GcRecord) -> String {
             c.clear_ns,
             c.install_ns
         ));
+        if let Some(uncut) = c.chain_uncut {
+            line.push_str(&format!(" chain_uncut={uncut}"));
+        }
+        for (name, value) in WHAT_IF_NAMES.iter().zip(c.what_if.into_iter().flatten()) {
+            line.push_str(&format!(" {name}={value}"));
+        }
     }
     if let Some(p) = &r.par {
         line.push_str(&format!(
@@ -522,6 +582,19 @@ mod tests {
             assert!(c.moved_words <= r.copied_words);
             assert!(c.dense_prefix_words <= r.copied_words);
             assert!(c.chain >= 1);
+            // D132 (slice WS-RC6): the shadows' cut never lengthens the chain, and a compaction of
+            // at most the cap's regions (this heap's) needs no buffer: its chains cannot pass it.
+            assert!(
+                c.chain <= c.chain_uncut.expect("the test builds read it"),
+                "{c:?}"
+            );
+            assert!(c.what_if.is_some(), "{c:?}");
+            assert_eq!(c.shadow_buffers, 0, "{c:?}");
+            assert_eq!(
+                c.shadows + c.shadows_buffered + c.shadows_in_place,
+                0,
+                "{c:?}"
+            );
             let phases = c.mark_ns + c.summary_ns + c.slide_ns + c.clear_ns + c.install_ns;
             assert!(
                 phases <= r.pause.as_nanos() as u64 + 1,
@@ -534,6 +607,13 @@ mod tests {
                 " moved_words=",
                 " dense_prefix_words=",
                 " chain=",
+                " chain_uncut=",
+                " chain_run=",
+                " shadows=",
+                " shadow_words=",
+                " shadows_buffered=",
+                " shadows_in_place=",
+                " shadow_buffers=",
                 " rescans=",
                 " mark_ns=",
                 " summary_ns=",

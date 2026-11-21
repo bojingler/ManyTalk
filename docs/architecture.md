@@ -416,7 +416,19 @@ engine plan's rows RZ and RC).*
   each block of 64 its offset, so that new(A) is three loads and a popcount with no forwarding
   word, the roots visited twice in the stop — to mark, then to rewrite, their records compared in
   every build —, and the regions slid in the order their waits allow, each object's references
-  rewritten as it moves; the dense prefix below the first dead word moves nothing. The survivors
+  rewritten as it moves; the dense prefix below the first dead word moves nothing. **Shadow
+  slides** (ADR-034 A.4 as amended; the administrator's decision D132; slice WS-RC6) bound the
+  chains of those waits: the plan, one sweep, makes a region whose chain would pass 256 regions a
+  shadow where its write range fits two regions; a thread with no other work takes it, lowest
+  first, with a buffer of the shadow pool — a buffer of two regions for each copy thread the heap
+  may run with (the start's count or the machine's most for a run-time setting, whichever is
+  more), at most a 128th of its memory, made and counted with the side tables —, slides it
+  into the buffer, waiting for none, and once its own waits are done copies it back and returns
+  the buffer; a shadow whose waits end first slides in place. The cap bounds the plan's chains;
+  the pool's buffer a thread bounds the run's, about n ÷ T + 256 regions for n regions slid at T
+  threads, where too few buffers would leave about n ÷ (B + 1). So a heap that slides nearly
+  whole no longer waits in one chain, and the layout is unchanged; regions of objects larger than
+  two regions are never shadowed and still chain. The survivors
   lie from the base in address order with no gap, the layout oracle's at any thread count, and the
   collections fall where the copy's fall; the side tables, 2.2 % of the semispace, are made at the
   first compaction. An image's save copies. **When it runs** (ADR-034 B, C; slice WS-RC2):

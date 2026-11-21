@@ -257,13 +257,21 @@ nothing answers; 32 GiB on the release machine). Each semispace reserves the cei
 (`HeapConfig::ceiling_words`), the collection threshold's bound is the ceiling less the
 compaction's side tables, about 0.98 of it, under `--gc-compact auto` and `always` and half of it
 under `never` (ADR-034 B.1, B.3, C.1), and the heap rule (E.2) adapts the threshold below it,
-keeping pauses near 2.5 % of the time. A ceiling below what the
-image needs is a usage error, exit status 2, naming what it needs — under `--gc-compact never` twice
-the image, under `auto` and `always` the image and its side tables, about 1.02 times it (ADR-034
-C.3) —, and so is a ceiling the system refuses to reserve; a refused default ceiling is halved, down
-to 2 GiB, and the lowering said once on standard error. At the bound, a request that still does not
-fit after a collection is what heap exhaustion is without it: `ResourceExhausted` under an
-allocation lease, in plain code the existing fatal error, exit status 1.
+keeping pauses near 2.5 % of the time. **The compacting bound** (C′, below) also reserves the
+compaction's shadow pool (slice WS-RC6): a buffer of 32 KiB for each copy thread the machine
+allows — `RuntimeDiagnostics heap`'s `copyThreadsMaximum`, the processors the process may use less
+one, or the start's `--gc-threads` where higher —, at most a 128th of the ceiling: 480 KiB on the
+release machine (15 copy threads). So the bound is the machine's: the same at every
+start on one machine, whatever the count-up chooses and with or without `--gc-threads`, and
+different on a machine with other processors, by at most the 128th; a bound meant to repeat is
+stated per machine, with its `copyThreadsMaximum` (on a 64M ceiling 8 152 026 words at 15 and
+8 148 016 at 16 or more). A ceiling below what the image needs is a usage error, exit status 2,
+naming what it needs — under `--gc-compact never` twice the image, under `auto` and `always` the
+image and its side tables, about 1.02 times it (ADR-034 C.3) —, and so is a ceiling the system
+refuses to reserve; a refused default ceiling is halved, down to 2 GiB, and the lowering said once
+on standard error. At the bound, a request that still does not fit after a collection is what heap
+exhaustion is without it: `ResourceExhausted` under an allocation lease, in plain code the existing
+fatal error, exit status 1.
 
 **On Windows the ceiling bounds the commit charge too** ([ADR-034
 C.6](adr/ADR-034-sliding-compaction.md); the administrator's decisions D124 and D125; slice
@@ -371,12 +379,15 @@ meaning: V₀'s rule off, every collection copying with at most N threads. N run
 processors the process may use less one (`RuntimeDiagnostics heap`'s `copyThreadsMaximum`); the
 start's `--gc-threads` keeps its range of 1 to 4 096, and setting the start's count again is always
 taken and brings the start's V₀ back. The world is stopped for the change, so it applies from the
-next collection on, never inside one. A higher count's copy threads are made after the stop, where
-the heap makes copy threads at all (past 32 MiB live); a lower count leaves the threads beyond it
-parked. The copying bound counts a copy chunk per thread, so `auto`'s switch is decided again
-(below). The count-up's knee stays reported in `RuntimeDiagnostics copyThreads`;
-`RuntimeDiagnostics heap` reports the count in force. It is refused under the reference executor
-with a Level 0 form, where every copy stays at one thread so that a seed repeats.
+next collection on, never inside one. Every count it can set finds the compaction's shadow buffers
+waiting (slice WS-RC6): the pool is sized at the start by `copyThreadsMaximum`, or the start's
+count where higher, so a raised count neither grows the pool nor moves the compacting bound. A
+higher count's copy threads are made after the stop, where the heap makes copy threads at all (past
+32 MiB live); a lower count leaves the threads beyond it parked. The copying bound counts a copy
+chunk per thread, so `auto`'s switch is decided again (below). The count-up's knee stays reported in
+`RuntimeDiagnostics copyThreads`; `RuntimeDiagnostics heap` reports the count in force. It is
+refused under the reference executor with a Level 0 form, where every copy stays at one thread so
+that a seed repeats.
 
 **Replay.** A change a program makes, `RuntimeDiagnostics copyThreads:` or `compactionSetting:` in
 its own code, is part of the run: under the reference executor it falls where the program and the
@@ -398,9 +409,12 @@ WS-RC2, WS-RC2d) says which full collections compact the heap in place instead o
   compacts. On Windows, where the heap commits its reservation as it fills, the test also asks
   the system for the copy's commit ahead, and a copy whose commit is refused compacts instead of
   ending the process out of memory (ADR-034 B.2; slice WS-RC3). The threshold's bound is C′ from
-  the start (the administrator's decision D116; C′ = the ceiling × 16 384 ÷ 16 744, about 0.978
-  of it: the threshold and its side tables,
-  `HeapConfig::compacting_bound_words`), so that `--heap-limit` holds a live set up to about 0.98
+  the start (the administrator's decision D116; C′ = (the ceiling − the shadow pool) × 16 384 ÷
+  16 736 since slice WS-RC6, about 0.979 of it: the threshold and its side tables, the pool a
+  buffer of 32 KiB for each copy thread the machine allows (`copyThreadsMaximum`, or the start's
+  count where higher), at most a 128th of the ceiling, the bound so the machine's;
+  `HeapConfig::compacting_bound_words`), so that
+  `--heap-limit` holds a live set up to about 0.98
   of itself and a heap whose live words pass about a quarter of the ceiling compacts at the heap
   rule's floor of twice them instead of collecting more often. The **copying bound** — half the
   ceiling less the last copy's tails, a TLAB tail a worker and half the next copy's tails as the
@@ -852,6 +866,7 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_LEVEL0_BOUND=FILE` | `level0-bound` | Appends the Level 0 levers' census, one JSON report; under a `--level0` form K row 6's no-record candidacies |
 | `MANYTALK_LEVEL0_BOUND_TIMING=FILE` | `level0-bound` | Samples the time inside primitives and collections (ADR-029 A.3's `π`) |
 | `MANYTALK_GC_LOG` | `gc-log` | Report: one record per collection |
+| `MANYTALK_GC_WHATIF=1` | `gc-log` | Adds to each compaction's record the plan's chain without shadows (`chain_uncut=`) and WS-RC5's dense-prefix what-ifs, work the measured pause otherwise does not carry; any other value is off (ADR-034 A.4, B.6; slice WS-RC6) |
 | `MANYTALK_GC_CENSUS` | `gc-census` | Report: the census's counts |
 | `MANYTALK_GC_NURSERY=SIZE` | `gc-log`, `gc-census` | Places the collections every B_Y = max(N_Y, U) words carved above the last copy's top: bytes, or with `K`, `M`, `G`; at least 64K; a malformed value stops the start (ADR-033 D.2) |
 | `MANYTALK_COUNT_UP_SALT=<per mille>` | `count-up-knobs` | The share of the count-up's scratch graph's words in salt, 0 to 700 (D105) |

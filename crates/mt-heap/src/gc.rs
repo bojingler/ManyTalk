@@ -925,14 +925,31 @@ pub(crate) fn give_back_min_here(words: Option<usize>) {
     GIVE_BACK_MIN.with(|m| m.set(words));
 }
 
-/// The words of the side tables' pages touched over `words` heap words (ADR-034 A.3: 360 bytes
-/// per region of 16 KiB), 0 for none.
-pub(crate) fn side_table_words(words: usize) -> usize {
+/// The words of the side tables' pages touched over `words` heap words (ADR-034 A.3: 352 bytes
+/// per region of 16 KiB since slice WS-RC6), the shadow pool's `config` holds among them — the
+/// pool counts against the ceiling as the tables do, held and given back with them (A.4 as
+/// amended, C.1) —, 0 for none.
+pub(crate) fn side_table_words(config: &crate::HeapConfig, words: usize) -> usize {
     if words == 0 {
         0
     } else {
-        side_table_bytes(words) / 8
+        side_table_bytes(words) / 8 + config.shadow_pool_words()
     }
+}
+
+/// The most copy threads a run-time setting takes ([`SharedHeap::copy_threads_maximum`]; slice
+/// WS-E10.2): the processors the process may use less one (`available_parallelism`, a cgroup's
+/// quota honoured), at least one, at most [`MAX_COPY_THREADS`]; read once. Since slice WS-RC6 the
+/// shadow pool is sized by it too (`HeapConfig::shadow_pool_words`), so that every count a
+/// run-time setting can reach finds its buffers.
+pub(crate) fn copy_threads_maximum() -> u32 {
+    static MOST: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| {
+        let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+        u32::try_from(processors.saturating_sub(1).max(1))
+            .unwrap_or(MAX_COPY_THREADS)
+            .min(MAX_COPY_THREADS)
+    })
 }
 
 /// One collection's readings for the rule step ([`SharedHeap::rule_after`]; ADR-032 E.1, ADR-034
@@ -1222,7 +1239,7 @@ impl SharedHeap {
         let worst = carved
             .saturating_add(threads.saturating_mul(lane))
             .saturating_add(labels.saturating_mul(serial));
-        let side = side_table_words(state.side_touched);
+        let side = side_table_words(&self.config, state.side_touched);
         active.saturating_add(idle.max(worst)).saturating_add(side) <= ceiling
     }
 
@@ -1406,7 +1423,7 @@ impl SharedHeap {
         let peak = seen.max(held + r.side_committed);
         let side_now = tables.map_or(0, |_| r.side_committed);
         let side = match tables {
-            Some(true) => side_now.max(side_table_words(index)),
+            Some(true) => side_now.max(side_table_words(&self.config, index)),
             _ => side_now,
         };
         // The round's request is carved at the top after this step (the review's n8), in a chunk
@@ -1516,13 +1533,7 @@ impl SharedHeap {
     /// honoured), at least one, at most [`MAX_COPY_THREADS`]. The start's count, `--gc-threads`'
     /// 1 to 4 096, keeps its range: setting it again is always taken.
     pub fn copy_threads_maximum(&self) -> u32 {
-        static MOST: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-        *MOST.get_or_init(|| {
-            let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
-            u32::try_from(processors.saturating_sub(1).max(1))
-                .unwrap_or(MAX_COPY_THREADS)
-                .min(MAX_COPY_THREADS)
-        })
+        copy_threads_maximum()
     }
 
     /// Sets the copy threads at run time (ADR-032 B, D.4 as amended by slice WS-E10.2), the world
@@ -1998,7 +2009,7 @@ impl SharedHeap {
             switched: switched_now,
             returned,
             drop_side,
-            side_words: side_table_words(state.side_touched),
+            side_words: side_table_words(&self.config, state.side_touched),
             given_back,
             charge,
             charge_cuts,

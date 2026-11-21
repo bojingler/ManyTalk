@@ -103,6 +103,32 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   was 413), the 413's message the error's own text, `Parse error: request body larger than
   1048576 bytes …`, where it read `Parse error: Error …` (slice WS-MC3b, the re-check of WS-MC3).
 
+### Changed
+
+- The compaction's slide bounds its chains of waits (ADR-034 A.4 as amended; the administrator's
+  decision D132; slice WS-RC6): a region whose chain would pass 256 regions becomes a **shadow**,
+  which slides into a buffer of its own, waiting for none, and is copied back once its own waits are
+  done; a shadow whose waits end before a thread takes it slides in place. The buffers are a pool of
+  one 32 KiB buffer for each copy thread the heap may run with — the start's count or the most
+  `RuntimeDiagnostics copyThreads:` takes, the processors less one, whichever is more —, at most a
+  128th of its memory, made and counted with the side tables, whose region record shrank to 32
+  bytes (352 bytes per region): C′ is (the ceiling − the pool) × 16 384 ÷ 16 736, the machine's,
+  the same at every start on one machine — at the release machine's 32 GiB and 15 threads about
+  31.33 GiB (31.31 before); at 64M 8 152 026 words there, where it was 8 208 250.
+  The cap bounds the plan's chains at 257 regions; the buffer a thread bounds the run's, which reads
+  a buffer's reuse as a wait, at about n ÷ T + 256 for n regions slid at T threads (4 160 regions:
+  1 093 at 4 threads, 514 at 15, where one buffer left 2 120). The layout is unchanged at any thread
+  count; the words a shadow buffers are copied twice. 0.5.0's known limit "A heap that slides nearly
+  whole waits in one long chain" is so bounded: on the administrator's Linux machine the `switch`
+  row's longest slides took 0.06 to 0.19 of the base's (265 against 15.8 ms where A.4's chain ran to
+  35 429 regions, at half the base's copy threads) and the `compact` row's at 1 GiB, f 0.999
+  scattered, 0.49 and 0.44 at 63 and 127 threads (16 gain little there: 0.95); what stays of it:
+  regions of objects larger than two regions are never shadowed, so a run of them still waits in one
+  chain, each step one object's move, its slots rewritten in pieces off the chain. The `gc-log`
+  record's `chain=` is the plan's chain with the cut, beside `chain_run=` and the shadows' counts;
+  `MANYTALK_GC_WHATIF=1` adds `chain_uncut=` and WS-RC5's dense-prefix what-ifs, measuring work kept
+  off the measured pause by default.
+
 ### Fixed
 
 - The MCP endpoint's `image_info` counts, in `changesLost`, a gap of the change records' feed that

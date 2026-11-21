@@ -31,9 +31,12 @@
 //!    [`BLOCK_WORDS`] the live words before it in its region, by stripes of regions in parallel;
 //!    each region's destination D(r) by an exclusive prefix sum (the stripes' totals scanned on the
 //!    leader, the regions filled in parallel), so that **new(A) = D(r) + offset(b) + popcount(bits
-//!    of b below A)**, with no forwarding word. Then on the leader, two sweeps over the regions'
-//!    records give each region the regions it waits for and the range it unblocks (A.4), and the
-//!    dense prefix, the regions below the first dead word, exact (question 5).
+//!    of b below A)**, with no forwarding word. Then on the leader the dense prefix, the regions
+//!    below the first dead word, exact (question 5), and **the plan**, one sweep over the regions'
+//!    records ([`plan_slides`]; A.4, since slice WS-RC6 as the administrator's decision D132
+//!    amended it): the regions each waits for, the range each unblocks, and each region's chain of
+//!    waits, **a region whose chain would pass [`SHADOW_CAP`] made a shadow** where its write
+//!    range fits a buffer of two regions.
 //! 3. **Slide** (A.4). The roots' **second visit** ([`Visit::Rewrite`]) on the leader before any
 //!    slide starts — each oop mapped once, a discarded chunk's object to `nil`, an oop of the
 //!    semispace to new(oop), its bit asserted in every build (A.3's guard) —, the two visits'
@@ -42,7 +45,19 @@
 //!    their waits allow: a region's objects in address order, each moved down to new(A) and each
 //!    of its reference slots rewritten from the tables alone; a large object moved whole, its slots
 //!    rewritten in pieces pushed as work; a region that finishes lowers the counts of those it
-//!    unblocks and pushes those that reach zero. The dense prefix's regions move nothing.
+//!    unblocks and pushes those that reach zero. The dense prefix's regions move nothing. **A
+//!    shadow** (D132) is taken, lowest first, by a thread with no other work and a free buffer of
+//!    the shadow pool: it slides into the buffer, waiting for none, and unblocks the regions above
+//!    it; once its own waits are done it is copied back (`Job::copy_back`), its objects past a
+//!    piece rewritten in pieces after, and the buffer goes back to the pool. A shadow whose waits
+//!    end before a thread takes it slides in place, as without shadows; one thread never takes a
+//!    buffer. So the plan's chains are at most about the cap and two, and **with a buffer for
+//!    each copy thread the run's chain of waits** — a buffer's reuse among its waits — **is about
+//!    n ÷ T + k** for n regions slid at T threads (the integrator's ruling on the independent
+//!    review's M1: the cap bounds the plan; the pool's size bounds the run). The words shadowed
+//!    are copied twice. A region whose write range passes two regions (a large object's) is never
+//!    shadowed, so a run of such regions still chains: each step one object's move, its slots
+//!    rewritten in pieces off the chain.
 //! 4. **Install**. No flip: the top lowered to the live words, the chunk table and the `IdTable`
 //!    installed, the ephemeron roots settled, the census's hooks, the rule's threshold, the
 //!    statistics; the bitmap and the regions' first-object records cleared by the job (see the
@@ -56,20 +71,23 @@
 //! old one nor the new, at any thread count.
 //!
 //! **The side tables** (`SideTables`; A.3, C.4): the bitmap (one bit per word and one word more),
-//! the block offsets (16 bits per block) and the region records (40 bytes), 360 bytes per region
-//! of 16 KiB, made at the heap's first compaction over the semispace's reservation's share: off
-//! Windows' reservation arm three zeroed allocations backed as touched; on the arm (slice WS-RC3;
-//! A.9, C.4) three reservations of their own, nothing committed, whose share of the carved words
-//! each compaction commits ahead of its mark (`SideTables::take_up`); under `--zeroed-semispaces`
-//! three zeroed allocations committed whole. A refusal — of the tables, or on the arm of that
-//! commit, whose pages are then given back — leaves the compaction impossible: the collection
-//! copies within its reservation, the round at the copying bound (C.4; slice WS-RC2,
+//! the block offsets (16 bits per block) and the region records (32 bytes since slice WS-RC6), 352
+//! bytes per region of 16 KiB, and since slice WS-RC6 the shadow pool beside them, a buffer of two
+//! regions for each copy thread the heap may run with — the start's count or the most a run-time
+//! setting takes, whichever is more —, at most a 128th of its memory ([`shadow_buffers`]); made at
+//! the heap's first compaction, the three over the semispace's reservation's share: off Windows'
+//! reservation arm four zeroed allocations backed as touched; on the arm (slice WS-RC3; A.9, C.4)
+//! four reservations of their own, nothing committed, the tables' share of the carved words and the
+//! pool whole committed ahead of each compaction's mark (`SideTables::take_up`); under
+//! `--zeroed-semispaces` four zeroed allocations committed whole. A refusal — of the tables, or on
+//! the arm of that commit, whose pages are then given back — leaves the compaction impossible: the
+//! collection copies within its reservation, the round at the copying bound (C.4; slice WS-RC2,
 //! `SharedHeap::side_tables_refused`). Since slice WS-RC2 they are held while the heap compacts
 //! alone, and given back on `auto`'s return, after a requested compaction and after any collection
 //! that leaves the heap copying: since slice WS-RC2c, on macOS and Linux, by giving the pages of
 //! their share in use back and keeping the tables, the next compaction taking back what it uses
-//! (C.5; `SideTables`' documentation says what each table holds between compactions and why a
-//! page given back may hold its words' values or zero); on the arm by decommitting every page and
+//! (C.5; `SideTables`' documentation says what each table holds between compactions and why a page
+//! given back may hold its words' values or zero); on the arm by decommitting every page and
 //! keeping the reservations (slice WS-RC3); elsewhere — under `--zeroed-semispaces` and in the
 //! measuring build `zeroed-semispaces` — and where the system refuses the give-back, by freeing
 //! them, as WS-RC2 did everywhere (`SharedHeap::give_back_side_tables`).
@@ -156,6 +174,72 @@ const RESCAN_WORDS: usize = 128 << 10;
 
 /// A region record's first object when no marked object starts in it.
 const NO_FIRST: u16 = u16::MAX;
+
+/// **D132's cap k** (ADR-034 A.4 as amended 2026-11-21; slice WS-RC6), in regions: a region whose
+/// chain of waits would pass it slides into a shadow, a buffer of its own, and the chain above it
+/// starts again at one, so that every chain of the plan is at most about k + 2. 256, from WS-RC5's
+/// what-ifs over the `switch` and `compact` rows' heaps: at 256 every chain read 257 or 258 where
+/// it read up to 35 456, with 3 to 529 regions shadowed and 0.01 to 1.07 M words copied twice; at
+/// 64 the chains read 65 or 66 with about four times the shadows and 2.5 times the words. A chain
+/// of 258 regions at one thread's rate (0.33 to 0.56 ms per live MiB, WS-P10.2) is about 1.4 to
+/// 2.3 ms, and the worst slide read, 35 456 regions, then offers about 137 chains' worth of
+/// parallel work, past the 15 threads the slide's bandwidth already bounds (a judgement).
+pub const SHADOW_CAP: usize = 256;
+
+/// A shadow's buffer, in words: two regions, the longest write range a shadow may have (D132), so
+/// that a large object's region, whose write range holds the object, is never shadowed.
+pub const SHADOW_BUFFER_WORDS: usize = 2 * REGION_WORDS;
+
+/// **The shadow pool's bound** (ADR-034 A.3, A.4 and C.1 as amended 2026-11-21; slice WS-RC6, the
+/// integrator's ruling on the independent review's M1): the pool holds at most one 128th of the
+/// heap's memory, its ceiling (or its fixed size, or its reservation), in buffers of
+/// [`SHADOW_BUFFER_WORDS`]; at most 0.8 % of it.
+pub const SHADOW_POOL_SHARE: usize = 128;
+
+/// **The shadow pool's buffers** (ADR-034 A.4 as amended; the integrator's ruling on the review's
+/// M1 and the re-check's m1): one for each copy thread the heap may run with (`threads`, at least
+/// one: the start's count or the most a run-time setting takes, whichever is more,
+/// `HeapConfig::shadow_pool_words`), at most [`SHADOW_POOL_SHARE`]'s share of `words`, the heap's
+/// memory, and at most `MAX_SHADOW_BUFFERS` (4 095). A buffer is held from its shadow's take to its
+/// copy back, which waits about [`SHADOW_CAP`] regions for the segment below; with a buffer for
+/// every thread the slides of as many segments run at once, so that the run's chain of waits is
+/// about n ÷ T + k regions for n regions slid at T threads, where fewer buffers leave it about n ÷
+/// (B + 1). None below 128 buffers' words (4 MiB of a heap of 2 048-word regions), whose
+/// compactions cannot have a chain past the cap. Made with the side tables, a table of its own
+/// beside theirs, and counted, committed and given back with them (`SideTables`); C′ reserves it
+/// ([`compacting_bound_words`]).
+pub fn shadow_buffers(threads: usize, words: usize) -> usize {
+    threads
+        .clamp(1, crate::MAX_COPY_THREADS as usize)
+        .min(words / SHADOW_POOL_SHARE / SHADOW_BUFFER_WORDS)
+        .min(MAX_SHADOW_BUFFERS)
+}
+
+/// The most buffers one compaction's pool holds: the shadow state's twelve bits of buffer.
+const MAX_SHADOW_BUFFERS: usize = (1 << 12) - 1;
+
+/// A region's shadow state (`Region::shadow`; D132): its kind in the top three bits, a flag that
+/// its buffer holds an object past a piece, the buffer in the low twelve. `NONE` for a region the
+/// plan did not make a shadow.
+const SHADOW_KIND: u16 = 7 << 13;
+/// The buffer holds an object of more than [`PIECE`] slots, rewritten after the copy back.
+const SHADOW_LARGE: u16 = 1 << 12;
+/// The buffer's index.
+const SHADOW_BUFFER: u16 = (1 << 12) - 1;
+/// Not a shadow.
+const NONE: u16 = 0;
+/// A shadow of the plan, not yet taken: it waits for a thread with no other work and a buffer.
+const PLANNED: u16 = 1 << 13;
+/// Taken with a buffer, its slide into the buffer running.
+const TAKEN: u16 = 2 << 13;
+/// Its slide into the buffer done; A.4's waits not yet.
+const SLID: u16 = 3 << 13;
+/// A.4's waits done; its slide into the buffer not yet.
+const READY: u16 = 4 << 13;
+/// A.4's waits ended before a thread took it: it slides in place, waiting as without shadows.
+const IN_PLACE: u16 = 5 << 13;
+/// Copied back.
+const COPIED: u16 = 6 << 13;
 
 /// The test builds' poison of the side tables' words a compaction writes before it reads them
 /// (`Job::clear`; ADR-034 C.5, slice WS-RC2c): a block offset or first object past every region's
@@ -255,13 +339,17 @@ impl Compaction {
     }
 }
 
-/// C′ in words for a ceiling of `ceiling` words (ADR-034 C.1): C × 16 384 ÷ 16 744, about 0.978 C
-/// — the threshold and its side tables (A.3's 360 bytes per region of 16 KiB) within the ceiling,
-/// counted in the ceiling's unit, the heap's memory.
-pub fn compacting_bound_words(ceiling: usize) -> usize {
+/// C′ in words for a ceiling of `ceiling` words and a shadow pool of `pool` words (ADR-034 C.1, as
+/// amended 2026-11-21 by slice WS-RC6): (C − P) × 16 384 ÷ 16 736 — the threshold and its side
+/// tables (A.3's 352 bytes per region of 16 KiB) within the ceiling less the pool, all counted in
+/// the ceiling's unit, the heap's memory. The pool is at most one 128th of the ceiling
+/// ([`shadow_buffers`]), so C′ is at least about 0.971 C, about 0.979 C where the pool is small
+/// against it (15 threads' 480 KiB at the release machine's 32 GiB).
+pub fn compacting_bound_words(ceiling: usize, pool: usize) -> usize {
     let per_region = (REGION_WORDS * 8) as u128;
-    let with_tables = per_region + (REGION_BLOCKS * 10 + size_of::<Region>()) as u128;
-    usize::try_from(ceiling as u128 * per_region / with_tables).unwrap_or(usize::MAX)
+    let tables = (REGION_BLOCKS * 10 + size_of::<Region>()) as u128;
+    let bound = (ceiling.saturating_sub(pool) as u128) * per_region / (per_region + tables);
+    usize::try_from(bound).unwrap_or(usize::MAX)
 }
 
 /// Runs `f`, the part of a compaction that `who` runs, and **aborts the process when it panics**
@@ -310,6 +398,77 @@ thread_local! {
     /// visit's walk of the compacted chunks and the heap verifier —, so that a seeded defect's heap
     /// reaches the layout oracle's comparison ([`quiet_here`]).
     static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// D132's cap of the compactions this thread leads ([`shadow_cap_here`]).
+    static CAP: std::cell::Cell<usize> = const { std::cell::Cell::new(SHADOW_CAP) };
+    /// A pool of so many buffers of its own for the compactions this thread leads, in place of the
+    /// side tables' share ([`shadow_buffers_here`]).
+    static BUFFERS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// The compactions this thread leads take every shadow they can before other work
+    /// ([`eager_here`]).
+    static EAGER: std::cell::Cell<Eager> = const { std::cell::Cell::new(Eager::Off) };
+    /// What the last compaction this thread led planned and did with its shadows
+    /// ([`last_slide`]).
+    static LAST_SLIDE: std::cell::Cell<Option<SlideReadings>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// What a compaction planned and did with its shadows (D132; the tests, [`last_slide`]).
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SlideReadings {
+    /// The plan's answers.
+    pub(crate) plan: PlanReadings,
+    /// The run's chain of waits (`Run`; the review's M1).
+    pub(crate) run_chain: usize,
+    /// The pool's buffers lent.
+    pub(crate) buffers: usize,
+    /// The shadows slid into a buffer, each copied back once.
+    pub(crate) buffered: usize,
+    /// The shadows slid in place, their waits done before a buffer was taken.
+    pub(crate) in_place: usize,
+}
+
+/// Sets D132's cap of the compactions this thread leads (the tests), or [`SHADOW_CAP`].
+#[cfg(test)]
+pub(crate) fn shadow_cap_here(cap: usize) {
+    CAP.with(|c| c.set(cap));
+}
+
+/// Gives the compactions this thread leads a pool of `buffers` buffers of their own in place of
+/// the side tables' share (the tests: a small heap's share holds none), or the share again.
+#[cfg(test)]
+pub(crate) fn shadow_buffers_here(buffers: Option<usize>) {
+    BUFFERS.with(|b| b.set(buffers));
+}
+
+/// The tests' eager orders of the shadows' take (D132): a one-thread compaction, which otherwise
+/// slides every shadow in place, then slides its shadows into buffers.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Eager {
+    /// The job's order: a thread takes a shadow when it has no other work.
+    #[default]
+    Off,
+    /// A thread takes every shadow it can before its other work and slides it at once, so that a
+    /// copy back pushed too soon overwrites what the regions below have yet to read.
+    First,
+    /// A thread takes every shadow it can before its other work and slides it behind that work, so
+    /// that the regions below finish first, its copy back returns its buffer and the next shadow
+    /// takes it.
+    Behind,
+}
+
+/// Has the compactions this thread leads take their shadows in the eager order `eager` (the
+/// tests).
+#[cfg(test)]
+pub(crate) fn eager_here(eager: Eager) {
+    EAGER.with(|e| e.set(eager));
+}
+
+/// What the last compaction this thread led planned and did with its shadows (the tests).
+#[cfg(test)]
+pub(crate) fn last_slide() -> Option<SlideReadings> {
+    LAST_SLIDE.with(std::cell::Cell::get)
 }
 
 /// Quiets the test build's own checks after the compactions this thread leads (the third visit's
@@ -388,6 +547,10 @@ pub(crate) enum Defect {
     LabelLost,
     /// The pieces of a large object's slots after the first are not rewritten.
     PiecesNotRewritten,
+    /// A shadow's slide pushes its copy back at its end, its waits not awaited (D132).
+    ShadowNotJoined,
+    /// A shadow's buffer goes back to the pool at its slide's end, before its copy back (D132).
+    BufferReleasedEarly,
 }
 
 /// Seeds `defect` into the compactions this thread leads, or none (the tests).
@@ -524,10 +687,11 @@ impl<T: mt_platform::Atomics> Table<T> {
 #[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
 thread_local! {
     /// The heap words whose share each side table this thread makes may commit — the bitmap, the
-    /// block offsets, the region records — or `None` for no limit
+    /// block offsets, the region records —, and the shadow pool's words it may commit (slice
+    /// WS-RC6, the review's n4), or `None` for no limit
     /// ([`side_commit_limit_here`], [`side_table_commit_limits_here`]).
-    static SIDE_COMMIT_LIMITS: std::cell::Cell<[Option<usize>; 3]> =
-        const { std::cell::Cell::new([None; 3]) };
+    static SIDE_COMMIT_LIMITS: std::cell::Cell<[Option<usize>; 4]> =
+        const { std::cell::Cell::new([None; 4]) };
 }
 
 /// Has the side tables this thread makes on the reservation's arm refuse every commit past the
@@ -535,14 +699,14 @@ thread_local! {
 /// of C.4's refusal on the arm (ADR-034 C.4, A.9; WS-RC2's review n2; slice WS-RC3).
 #[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
 pub(crate) fn side_commit_limit_here(words: Option<usize>) {
-    side_table_commit_limits_here([words; 3]);
+    side_table_commit_limits_here([words, words, words, None]);
 }
 
 /// [`side_commit_limit_here`] for each table of its own — the bitmap, the block offsets, the
-/// region records —, so that a commit ahead may be granted for one table and refused for a later
-/// one (WS-RC3's review m3).
+/// region records, in heap words, and the shadow pool, in its own words (slice WS-RC6) —, so that
+/// a commit ahead may be granted for one table and refused for a later one (WS-RC3's review m3).
 #[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
-pub(crate) fn side_table_commit_limits_here(words: [Option<usize>; 3]) {
+pub(crate) fn side_table_commit_limits_here(words: [Option<usize>; 4]) {
     SIDE_COMMIT_LIMITS.with(|l| l.set(words));
 }
 
@@ -595,7 +759,8 @@ fn touch_pages<T>(slice: &[T], touch: impl Fn(&T)) {
     }
 }
 
-/// One region's record (A.3, A.4): 40 bytes.
+/// One region's record (A.3, A.4): 32 bytes since slice WS-RC6 (D132), the shadow state in its
+/// old padding: the plan's one sweep no longer keeps the range each region waits for.
 #[derive(Debug)]
 #[repr(C)]
 pub(crate) struct Region {
@@ -607,22 +772,24 @@ pub(crate) struct Region {
     /// after the region's start begin: the larger of the region's start and that end. Zero again
     /// after the compaction.
     start: AtomicUsize,
-    /// The regions it waits for (A.4), lowered as they finish.
+    /// The regions it waits for (A.4), lowered as they finish: a shadow's gate its copy back's.
     waits: AtomicU32,
-    /// The regions it unblocks, `from..to` in the list of the regions that hold an object.
+    /// The regions it unblocks, `from..to` in the list of the regions that hold an object. While
+    /// the plan's sweep runs, `unblock_to` holds the region's chain until the sweep knows the
+    /// range's end ([`SlidePlan::set_chain`]).
     unblock_from: AtomicU32,
     unblock_to: AtomicU32,
-    /// The regions it waits for, `from..to` in the same list (the first sweep's, for the second).
-    wait_from: AtomicU32,
-    wait_to: AtomicU32,
     /// The first word of the first marked object that starts in the region, less the region's
     /// start; [`NO_FIRST`] when none does.
     first: AtomicU16,
+    /// Whether the plan made the region a shadow and where its slide stands (D132; `PLANNED` and
+    /// the others), written by the plan for every region that holds an object.
+    shadow: AtomicU16,
 }
 
 /// The side tables of a compaction (A.3; see the module documentation): the bitmap of live words,
-/// the block offsets and the region records, beside the heap and kept from one compaction to the
-/// next.
+/// the block offsets, the region records and the shadow pool (D132; slice WS-RC6), beside the heap
+/// and kept from one compaction to the next.
 ///
 /// **What they hold between compactions** (ADR-034 C.5; slice WS-RC2c), word by word:
 ///
@@ -630,12 +797,14 @@ pub(crate) struct Region {
 ///   A.6's departure);
 /// - *the regions' first-object records* (`Region::start`): zero, cleared with the bitmap;
 /// - *the block offsets and the records' other fields* (the destination, the first object, the
-///   waits and the two ranges): the last compaction's values where one wrote them — a poison in
-///   the test builds, written at the clear —, zero where none did, which a compaction writes
-///   before it reads them, for every block and region up to its carved top: the count writes each
-///   region's live words, its blocks' offsets and its first object; the prefix sum its
-///   destination; the plan's two sweeps the waits and ranges of the regions that hold an object,
-///   the only ones read.
+///   waits, the range and the shadow state): the last compaction's values where one wrote them —
+///   a poison in the test builds, written at the clear —, zero where none did, which a compaction
+///   writes before it reads them, for every block and region up to its carved top: the count
+///   writes each region's live words, its blocks' offsets and its first object; the prefix sum
+///   its destination; the plan's sweep the waits, the range and the shadow state of the regions
+///   that hold an object, the only ones read;
+/// - *the shadow pool* (D132; slice WS-RC6): whatever the last shadows left, a buffer's words
+///   written by its shadow's slide before its copy back reads them.
 ///
 /// So the mark needs zero in the first two alone, and a give-back that leaves each word its value
 /// or zero — macOS's `MADV_FREE_REUSABLE`, Linux's zero (`mt_platform::give_back`), the zero of a
@@ -653,11 +822,13 @@ pub(crate) struct Region {
 /// share of whole regions ahead of the mark and of the work between rounds' touch, a refusal
 /// answered (C.4), and a give-back decommits every committed page and keeps the reservations; the
 /// next commit hands the pages out zeroed. Elsewhere, under `--zeroed-semispaces`, and where the
-/// system refuses a give-back, they are freed instead (`SharedHeap::give_back_side_tables`).
+/// system refuses a give-back, they are freed instead (`SharedHeap::give_back_side_tables`). **The
+/// shadow pool** (slice WS-RC6) is taken up, committed and given back whole with the tables' first
+/// share, and counted whole with them wherever they are counted (`gc::side_table_words`).
 ///
 /// **One borrow for a compaction's stop** (A.9; slice WS-RC3): a compaction reads and writes the
 /// tables through [`Side`], borrowed once after its commit ahead ([`view`](Self::view)): on the
-/// arm the three committed prefixes, elsewhere the tables themselves.
+/// arm the four committed prefixes, elsewhere the tables themselves.
 ///
 /// **The last region's tail** (the review's n2, accepted): a compaction's count and clear write
 /// the blocks of the region that holds its top whole, up to 31 bitmap and block-offset words past
@@ -675,6 +846,13 @@ pub(crate) struct SideTables {
     offsets: Storage<AtomicU16>,
     /// Per region, its record.
     regions: Storage<Region>,
+    /// The shadow pool (D132): the heap's [`shadow_buffers`] buffers of [`SHADOW_BUFFER_WORDS`], a
+    /// compaction's those of its copy threads, a table of its own beside the others, in use with
+    /// them and given back with them whole.
+    pool: Storage<AtomicU64>,
+    /// The pool's words, committed whole on the arm.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pool_words: usize,
     /// The words the tables cover: a semispace's carved words up to it.
     words: usize,
     /// The heap words whose share of the tables is in use: taken up by a compaction or the touch
@@ -707,6 +885,7 @@ pub(crate) struct Side<'a> {
     bits: &'a [AtomicU64],
     offsets: &'a [AtomicU16],
     regions: &'a [Region],
+    pool: &'a [AtomicU64],
 }
 
 /// The elements of a table that hold the heap words `from..to`, `per` words an element (a block's
@@ -846,15 +1025,17 @@ impl Side<'_> {
 }
 
 impl SideTables {
-    /// Tables over `words` words, or `None` when the system refuses them (C.4).
+    /// Tables over `words` words and a shadow pool of `pool` words, or `None` when the system
+    /// refuses them (C.4).
     #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
-    pub(crate) fn try_new(words: usize) -> Option<SideTables> {
+    pub(crate) fn try_new(words: usize, pool: usize) -> Option<SideTables> {
         let blocks = words / BLOCK_WORDS + 1;
         let regions = words / REGION_WORDS + 1;
         Some(SideTables {
             bits: try_zeroed(blocks)?,
             offsets: try_zeroed(blocks)?,
             regions: try_zeroed(regions)?,
+            pool: try_zeroed(pool)?,
             words,
             used: AtomicUsize::new(0),
             given: AtomicUsize::new(0),
@@ -863,25 +1044,28 @@ impl SideTables {
         })
     }
 
-    /// Tables over `words` words on Windows' reservation arm (A.9, C.4; slice WS-RC3): three
-    /// reservations, none of it committed, or under `--zeroed-semispaces` (`plain`) three zeroed
-    /// allocations committed whole (C.4); `None` when the system refuses them.
+    /// Tables over `words` words and a shadow pool of `pool` words on Windows' reservation arm
+    /// (A.9, C.4; slice WS-RC3, the pool since WS-RC6): four reservations, none of it committed,
+    /// or under `--zeroed-semispaces` (`plain`) four zeroed allocations committed whole (C.4);
+    /// `None` when the system refuses them.
     #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-    pub(crate) fn try_new(words: usize, plain: bool) -> Option<SideTables> {
+    pub(crate) fn try_new(words: usize, pool: usize, plain: bool) -> Option<SideTables> {
         let blocks = words / BLOCK_WORDS + 1;
         let regions = words / REGION_WORDS + 1;
         // The tests of a refused commit (`side_table_commit_limits_here`): each table's share of
-        // so many words.
+        // so many words, the pool's so many of its own words.
         #[cfg(test)]
         let limits = SIDE_COMMIT_LIMITS.with(std::cell::Cell::get);
         #[cfg(not(test))]
-        let limits: [Option<usize>; 3] = [None; 3];
-        let [bits_limit, offsets_limit, regions_limit] = limits;
+        let limits: [Option<usize>; 4] = [None; 4];
+        let [bits_limit, offsets_limit, regions_limit, pool_limit] = limits;
         let blocks_of = |w: usize| w / BLOCK_WORDS + 1;
         Some(SideTables {
             bits: Table::new(blocks, plain, bits_limit.map(blocks_of))?,
             offsets: Table::new(blocks, plain, offsets_limit.map(blocks_of))?,
             regions: Table::new(regions, plain, regions_limit.map(|w| w / REGION_WORDS + 1))?,
+            pool: Table::new(pool, plain, pool_limit)?,
+            pool_words: pool,
             words,
             used: AtomicUsize::new(0),
             given: AtomicUsize::new(0),
@@ -913,6 +1097,7 @@ impl SideTables {
             bits: self.bits.lent(),
             offsets: self.offsets.lent(),
             regions: self.regions.lent(),
+            pool: self.pool.lent(),
         }
     }
 
@@ -945,6 +1130,10 @@ impl SideTables {
                 &self.regions,
                 share(&self.regions, REGION_WORDS, used, given),
             ));
+            // The pool, given back whole with the tables, taken back whole with their first share.
+            if used == 0 {
+                let _ = mt_platform::take_back(&self.pool[..]);
+            }
         }
         self.used.store(to, Ordering::Relaxed);
         true
@@ -967,7 +1156,8 @@ impl SideTables {
         let regions = to.div_ceil(REGION_WORDS);
         let granted = self.bits.commit_to(regions * REGION_BLOCKS)
             && self.offsets.commit_to(regions * REGION_BLOCKS)
-            && self.regions.commit_to(regions);
+            && self.regions.commit_to(regions)
+            && self.pool.commit_to(self.pool_words);
         if granted {
             self.used.store(to, Ordering::Relaxed);
         }
@@ -999,7 +1189,8 @@ impl SideTables {
         let bits = mt_platform::give_back(share(&self.bits, BLOCK_WORDS, 0, used));
         let offsets = mt_platform::give_back(share(&self.offsets, BLOCK_WORDS, 0, used));
         let regions = mt_platform::give_back(share(&self.regions, REGION_WORDS, 0, used));
-        let bytes = bits.ok()? + offsets.ok()? + regions.ok()?;
+        let pool = mt_platform::give_back(&self.pool[..]);
+        let bytes = bits.ok()? + offsets.ok()? + regions.ok()? + pool.ok()?;
         #[cfg(test)]
         self.given_bytes.fetch_add(bytes, Ordering::Relaxed);
         Some(bytes)
@@ -1025,8 +1216,12 @@ impl SideTables {
         self.given.fetch_max(used, Ordering::Relaxed);
         // SAFETY: the caller's contract is `decommit_from`'s for every slice these tables lent
         // (`view`): none is used after the call until a commit, and no other thread commits them.
-        let bytes =
-            unsafe { self.bits.decommit()? + self.offsets.decommit()? + self.regions.decommit()? };
+        let bytes = unsafe {
+            self.bits.decommit()?
+                + self.offsets.decommit()?
+                + self.regions.decommit()?
+                + self.pool.decommit()?
+        };
         #[cfg(test)]
         self.given_bytes.fetch_add(bytes, Ordering::Relaxed);
         Some(bytes)
@@ -1044,12 +1239,13 @@ impl SideTables {
     }
 
     /// The bytes the tables hold committed on the reservation's arm: each table's committed
-    /// elements, or an allocation's whole — three acquire loads, no system call.
+    /// elements, or an allocation's whole — four acquire loads, no system call.
     #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
     pub(crate) fn committed_bytes(&self) -> usize {
         self.bits.committed() * 8
             + self.offsets.committed() * 2
             + self.regions.committed() * size_of::<Region>()
+            + self.pool.committed() * 8
     }
 
     /// The words the tables hold committed on the reservation's arm, their part of the heap's
@@ -1098,13 +1294,18 @@ impl SideTables {
                 .dest
                 .compare_exchange(v, v, Ordering::Relaxed, Ordering::Relaxed);
         });
+        // The shadow pool is touched by the shadows that take its buffers, in the pause; on the
+        // arm the take-up above committed it.
         true
     }
 
     /// The bytes the tables reserve (A.3: about 2.2 % of the covered words; the tests).
     #[cfg(test)]
     pub(crate) fn bytes(&self) -> usize {
-        self.bits.len() * 8 + self.offsets.len() * 2 + self.regions.len() * size_of::<Region>()
+        self.bits.len() * 8
+            + self.offsets.len() * 2
+            + self.regions.len() * size_of::<Region>()
+            + self.pool.len() * 8
     }
 }
 
@@ -1165,8 +1366,12 @@ enum Work {
     Count(usize),
     /// Stripe `k` of the summary's fill: the regions' destinations.
     Fill(usize),
-    /// The region at position `j` of the list of regions that hold an object, to slide.
+    /// The region at position `j` of the list of regions that hold an object, to slide in place.
     Slide(usize),
+    /// The shadow at position `j`, taken with a buffer, to slide into it (D132).
+    Shadow(usize),
+    /// The shadow at position `j`, slid into its buffer and its waits done, to copy back (D132).
+    Back(usize),
     /// The slots `start..end` of a moved large object, at its destination, to rewrite.
     Rewrite(usize, usize),
     /// Stripe `k` of the side tables, cleared after the slide.
@@ -1187,6 +1392,11 @@ struct Lane {
     words: u64,
     discarded_cleared: u64,
     slid: usize,
+    /// The shadows it slid into a buffer, and those it copied back (D132).
+    buffered: usize,
+    copied_back: usize,
+    /// The shadows of the plan it slid in place, their waits ended before a buffer was taken.
+    in_place: usize,
     moved: u64,
     busy: bool,
     /// Every slid object's old and new address and its words (measuring build `gc-census`).
@@ -1207,6 +1417,9 @@ impl Lane {
             words: 0,
             discarded_cleared: 0,
             slid: 0,
+            buffered: 0,
+            copied_back: 0,
+            in_place: 0,
             moved: 0,
             busy: false,
             #[cfg(feature = "gc-census")]
@@ -1281,6 +1494,8 @@ struct Switches {
     defect: Option<Defect>,
     #[cfg(test)]
     adversarial: bool,
+    #[cfg(test)]
+    eager: Eager,
 }
 
 impl Switches {
@@ -1290,6 +1505,8 @@ impl Switches {
             defect: DEFECT.with(std::cell::Cell::get),
             #[cfg(test)]
             adversarial: ADVERSARIAL.with(std::cell::Cell::get),
+            #[cfg(test)]
+            eager: EAGER.with(std::cell::Cell::get),
         }
     }
 
@@ -1311,6 +1528,23 @@ macro_rules! seeded {
         };
         seeded
     }};
+}
+
+/// **The run's chain of waits** (D132 as the independent review's M1 reads it; the test and
+/// `gc-log` builds): the depth each slide, slide into a buffer and copy back reaches as the run
+/// makes it — one more than the latest of what it waited for: a slide its waits' reads, a shadow's
+/// slide into its buffer the copy back that last returned that buffer, a copy back its waits' reads
+/// and its own slide —, so that a buffer's reuse counts as the wait it is. The plan's chain
+/// ([`PlanReadings::chain`]) counts no buffer.
+#[cfg(any(test, feature = "gc-log"))]
+struct Run {
+    /// Per region of the list, the latest depth of the reads it waits for (and, for a shadow, of
+    /// its own slide into its buffer).
+    ready: std::sync::OnceLock<Box<[AtomicU32]>>,
+    /// Per buffer, the depth of the copy back that last returned it.
+    buffers: Box<[AtomicU32]>,
+    /// The deepest so far, in shards by region (no word shared by the slides: `RunShard`).
+    longest: Box<[RunShard]>,
 }
 
 /// One compaction, shared by its threads.
@@ -1344,6 +1578,26 @@ pub(crate) struct Job<'a> {
     dense_regions: AtomicUsize,
     /// The same list for the slides to read, set before the slide phase.
     ne: std::sync::OnceLock<Box<[u32]>>,
+    /// The live words, set by the summary (the last region's write range ends there).
+    live: AtomicUsize,
+    /// D132's cap in force: [`SHADOW_CAP`], or the tests' ([`shadow_cap_here`]).
+    cap: usize,
+    /// The shadow pool's words: the side tables' share of the carved regions, or the tests'.
+    pool: &'a [AtomicU64],
+    /// Its buffers of [`SHADOW_BUFFER_WORDS`].
+    buffers: usize,
+    /// The buffers free, and how many (a hint read without the lock).
+    free: Mutex<Vec<u16>>,
+    free_count: AtomicUsize,
+    /// The buffers the pool hands out: its buffers, the plan's shadows at most; set by the summary.
+    lent: AtomicUsize,
+    /// The plan's shadows, positions in `ne`, ascending; set with `ne`.
+    shadows: std::sync::OnceLock<Box<[u32]>>,
+    /// The run's chain of waits (the test and `gc-log` builds; the review's M1).
+    #[cfg(any(test, feature = "gc-log"))]
+    run: Run,
+    /// The first of them a thread may still take: those below it are taken or slid in place.
+    next_shadow: AtomicUsize,
     deques: Box<[Donation]>,
     next_seat: AtomicUsize,
     /// The phase: `generation << 32 | registered << 16 | busy` (ADR-032 A.3).
@@ -1637,13 +1891,8 @@ impl<'a> Job<'a> {
             {
                 region.dest.store(POISON_WORD, Ordering::Relaxed);
                 region.first.store(POISON_16, Ordering::Relaxed);
-                for field in [
-                    &region.waits,
-                    &region.unblock_from,
-                    &region.unblock_to,
-                    &region.wait_from,
-                    &region.wait_to,
-                ] {
+                region.shadow.store(POISON_16, Ordering::Relaxed);
+                for field in [&region.waits, &region.unblock_from, &region.unblock_to] {
                     field.store(POISON_32, Ordering::Relaxed);
                 }
             }
@@ -1707,26 +1956,362 @@ impl<'a> Job<'a> {
             }
         }
         lane.slid += 1;
-        let region = &side.regions[s];
+        if side.regions[s].shadow.load(Ordering::Relaxed) == IN_PLACE {
+            lane.in_place += 1;
+        }
+        let depth = self.run_depth(j, 0);
+        self.unblock(lane, j, depth);
+    }
+
+    /// The run's depth of an item of the `j`-th region (`Run`; the test and `gc-log` builds): one
+    /// more than the latest of its waits' reads and `after`; 0 elsewhere.
+    #[inline]
+    fn run_depth(&self, j: usize, after: u32) -> u32 {
+        #[cfg(any(test, feature = "gc-log"))]
+        {
+            let ready = self
+                .run
+                .ready
+                .get()
+                .map_or(0, |r| r[j].load(Ordering::Acquire));
+            let depth = ready.max(after) + 1;
+            self.run.longest[j % RUN_SHARDS].note(depth);
+            depth
+        }
+        #[cfg(not(any(test, feature = "gc-log")))]
+        {
+            let _ = (j, after);
+            0
+        }
+    }
+
+    /// Records that the `d`-th region waits for a read of the run's depth `depth` (`Run`).
+    #[inline]
+    fn run_waits(&self, d: usize, depth: u32) {
+        #[cfg(any(test, feature = "gc-log"))]
+        if let Some(ready) = self.run.ready.get() {
+            ready[d].fetch_max(depth, Ordering::AcqRel);
+        }
+        #[cfg(not(any(test, feature = "gc-log")))]
+        let _ = (d, depth);
+    }
+
+    /// Lowers the counts of the regions the `j`-th one unblocks, its read range read at the run's
+    /// depth `depth` (`Run`), and hands those that reach zero on
+    /// ([`waits_done`](Self::waits_done)), so that the lowest is taken first (the highest under the
+    /// tests' adversarial order).
+    fn unblock(&self, lane: &mut Lane, j: usize, depth: u32) {
+        let side = self.side;
+        let region = &side.regions[self.holding(j)];
         let (from, to) = (
             region.unblock_from.load(Ordering::Relaxed) as usize,
             region.unblock_to.load(Ordering::Relaxed) as usize,
         );
-        // The regions it unblocks, pushed so that the lowest is taken first (the highest under
-        // the tests' adversarial order).
         let mut unblock = |d: usize| {
+            self.run_waits(d, depth);
             if side.regions[self.holding(d)]
                 .waits
                 .fetch_sub(1, Ordering::AcqRel)
                 == 1
             {
-                lane.work.push(Work::Slide(d));
+                self.waits_done(lane, d);
             }
         };
         if self.adversarial() {
             (from..to).for_each(&mut unblock);
         } else {
             (from..to).rev().for_each(&mut unblock);
+        }
+    }
+
+    /// The `d`-th region's waits are done (A.4), seen by the slide that lowered its count to zero:
+    /// a region the plan did not shadow slides in place; **a shadow** (D132) not yet taken slides
+    /// in place too, waiting as without shadows; one taken whose slide into its buffer still runs
+    /// is marked so, for that slide's end to push its copy back; one slid into its buffer is
+    /// copied back. The join is the shadow state's: whichever of its slide's end and its waits'
+    /// end comes second pushes the copy back, once.
+    fn waits_done(&self, lane: &mut Lane, d: usize) {
+        let state = &self.side.regions[self.holding(d)].shadow;
+        let mut now = state.load(Ordering::Acquire);
+        loop {
+            let next = match now & SHADOW_KIND {
+                NONE => {
+                    lane.work.push(Work::Slide(d));
+                    return;
+                }
+                PLANNED => IN_PLACE,
+                TAKEN => now & !SHADOW_KIND | READY,
+                SLID => {
+                    lane.work.push(Work::Back(d));
+                    return;
+                }
+                // The seeded defect `ShadowNotJoined`: its copy back ran, or was pushed, already.
+                _ if seeded!(self.switches, ShadowNotJoined) => return,
+                kind => unreachable!("ADR-034 A.4 (D132): a shadow's waits end once ({kind:#x})"),
+            };
+            match state.compare_exchange_weak(now, next, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) if next == IN_PLACE => {
+                    lane.work.push(Work::Slide(d));
+                    return;
+                }
+                Ok(_) => return,
+                Err(seen) => now = seen,
+            }
+        }
+    }
+
+    /// The `j`-th region's write range W (A.4): where its first object goes, and where the next
+    /// region's goes, the live words for the last.
+    fn write_range(&self, j: usize) -> (usize, usize) {
+        let ne = self.ne.get().expect("the slide's list is set");
+        let new_first = |j: usize| {
+            let s = ne[j] as usize;
+            let region = &self.side.regions[s];
+            region.dest.load(Ordering::Relaxed) + region.start.load(Ordering::Relaxed)
+                - s * REGION_WORDS
+        };
+        let end = if j + 1 < ne.len() {
+            new_first(j + 1)
+        } else {
+            self.live.load(Ordering::Relaxed)
+        };
+        (new_first(j), end)
+    }
+
+    /// The words of buffer `b` of the pool.
+    fn buffer(&self, b: usize) -> &[AtomicU64] {
+        &self.pool[b * SHADOW_BUFFER_WORDS..(b + 1) * SHADOW_BUFFER_WORDS]
+    }
+
+    /// **A shadow's slide** (D132): the `j`-th region, taken with a buffer, slides into it — its
+    /// objects in address order, each read where it lies and written to its place in the buffer,
+    /// W's start at the buffer's, and each reference slot of an object within a piece rewritten
+    /// there; an object past a piece is flagged, its slots rewritten after the copy back —, so that
+    /// it writes nothing of the heap and waits for none. Then the regions it unblocks, its read
+    /// range read, and the join (a copy back pushed where the region's waits are done).
+    fn shadow(&self, lane: &mut Lane, j: usize) {
+        let side = self.side;
+        let s = self.holding(j);
+        let state = &side.regions[s].shadow;
+        let b = usize::from(state.load(Ordering::Acquire) & SHADOW_BUFFER);
+        let buffer = self.buffer(b);
+        let end = (s * REGION_WORDS + REGION_WORDS).min(self.top);
+        let mut at = side.first(s).expect("a region in the list holds an object");
+        let base = side.new_index(at);
+        let mut large = false;
+        loop {
+            let shape = self
+                .space
+                .shape_at(at)
+                .expect("marked objects have valid headers");
+            let n = shape.total_words();
+            let dst = side.new_index(at) - base;
+            debug_assert!(
+                dst + n <= SHADOW_BUFFER_WORDS,
+                "D132: a shadow's write range fits its buffer"
+            );
+            for k in 0..n {
+                buffer[dst + k].store(self.space.load(at + k), Ordering::Relaxed);
+            }
+            lane.moved += n as u64;
+            #[cfg(feature = "gc-census")]
+            lane.census_moves.push((
+                self.space.address(at).raw(),
+                self.space.address(base + dst).raw(),
+                n as u64,
+            ));
+            if shape.format.holds_oops() {
+                let (from, to) = (dst + shape.body_offset, dst + n);
+                if to - from > PIECE {
+                    large = true;
+                } else {
+                    self.rewrite_words(&buffer[from..to]);
+                }
+            }
+            match side.next_set(at + n, end) {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        lane.slid += 1;
+        lane.buffered += 1;
+        if large {
+            state.fetch_or(SHADOW_LARGE, Ordering::AcqRel);
+        }
+        if seeded!(self.switches, BufferReleasedEarly) {
+            self.give_buffer(b);
+        }
+        // The run's depth: one more than the copy back that last returned the buffer, and the
+        // copy back's wait for this slide.
+        #[cfg(any(test, feature = "gc-log"))]
+        let depth = {
+            let depth = self.run.buffers[b].load(Ordering::Acquire) + 1;
+            self.run.longest[j % RUN_SHARDS].note(depth);
+            self.run_waits(j, depth);
+            depth
+        };
+        #[cfg(not(any(test, feature = "gc-log")))]
+        let depth = 0;
+        self.unblock(lane, j, depth);
+        // The join: the second of this slide's end and the waits' end pushes the copy back, on
+        // top of the regions just unblocked, so that the buffer comes back first.
+        let mut now = state.load(Ordering::Acquire);
+        loop {
+            match now & SHADOW_KIND {
+                _ if seeded!(self.switches, ShadowNotJoined) => {
+                    lane.work.push(Work::Back(j));
+                    break;
+                }
+                TAKEN => match state.compare_exchange_weak(
+                    now,
+                    now & !SHADOW_KIND | SLID,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => break,
+                    Err(seen) => now = seen,
+                },
+                READY => {
+                    lane.work.push(Work::Back(j));
+                    break;
+                }
+                kind => unreachable!("ADR-034 A.4 (D132): a shadow's slide ends once ({kind:#x})"),
+            }
+        }
+    }
+
+    /// **A shadow's copy back** (D132): its buffer's words copied into its write range W, its
+    /// waits done — every region whose read range W meets has read it —, then the slots of each
+    /// object past a piece rewritten there, in pieces pushed as work, as a large object's are;
+    /// the buffer returned to the pool. Nothing waits for it: the regions above waited for the
+    /// read alone, and no other slide reads or writes W.
+    fn copy_back(&self, lane: &mut Lane, j: usize) {
+        let state = &self.side.regions[self.holding(j)].shadow;
+        let now = state.load(Ordering::Acquire);
+        let b = usize::from(now & SHADOW_BUFFER);
+        let (start, end) = self.write_range(j);
+        for (k, word) in self.buffer(b)[..end - start].iter().enumerate() {
+            self.space.store(start + k, word.load(Ordering::Relaxed));
+        }
+        if now & SHADOW_LARGE != 0 {
+            let mut at = start;
+            while at < end {
+                let shape = self
+                    .space
+                    .shape_at(at)
+                    .expect("a shadow copies whole objects back");
+                let n = shape.total_words();
+                if shape.format.holds_oops() && n - shape.body_offset > PIECE {
+                    lane.work
+                        .push(Work::Rewrite(at + shape.body_offset, at + n));
+                }
+                at += n;
+            }
+        }
+        state.store(COPIED | (now & SHADOW_BUFFER), Ordering::Release);
+        lane.copied_back += 1;
+        // The run's depth: one more than its waits' reads and its own slide; the buffer's next
+        // shadow waits for it.
+        let depth = self.run_depth(j, 0);
+        #[cfg(any(test, feature = "gc-log"))]
+        self.run.buffers[b].store(depth, Ordering::Release);
+        #[cfg(not(any(test, feature = "gc-log")))]
+        let _ = depth;
+        if !seeded!(self.switches, BufferReleasedEarly) {
+            self.give_buffer(b);
+        }
+    }
+
+    /// Takes the next shadow of the plan a thread may take with a buffer (D132), for a thread
+    /// with no other work: those below it slid in place are passed, ascending, so that the lowest
+    /// segments of a long chain run first and each buffer comes back soon; `false` when none is
+    /// left or no buffer is free. A thread never goes idle while it could take one
+    /// ([`run_phase`](Self::run_phase), [`idle_wait`](Self::idle_wait)): where every buffer is
+    /// held, the lowest holder's waits depend on regions below it alone, every shadow below it
+    /// taken or slid in place, so some thread is busy until its copy back returns a buffer.
+    fn take_shadow(&self, lane: &mut Lane) -> bool {
+        let Some(shadows) = self.shadows.get() else {
+            return false;
+        };
+        loop {
+            let c = self.next_shadow.load(Ordering::Acquire);
+            let Some(&j) = shadows.get(c) else {
+                return false;
+            };
+            let j = j as usize;
+            let state = &self.side.regions[self.holding(j)].shadow;
+            if state.load(Ordering::Acquire) == PLANNED {
+                let Some(b) = self.take_buffer() else {
+                    return false;
+                };
+                if state
+                    .compare_exchange(
+                        PLANNED,
+                        TAKEN | b as u16,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    )
+                    .is_ok()
+                {
+                    let _ = self.next_shadow.compare_exchange(
+                        c,
+                        c + 1,
+                        Ordering::AcqRel,
+                        Ordering::Relaxed,
+                    );
+                    lane.work.push(Work::Shadow(j));
+                    return true;
+                }
+                self.give_buffer(b);
+            }
+            let _ =
+                self.next_shadow
+                    .compare_exchange(c, c + 1, Ordering::AcqRel, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether a shadow may be there to take: one left, and a buffer free (hints).
+    fn shadow_offered(&self) -> bool {
+        self.free_count.load(Ordering::Relaxed) > 0
+            && self
+                .shadows
+                .get()
+                .is_some_and(|s| self.next_shadow.load(Ordering::Relaxed) < s.len())
+    }
+
+    /// A free buffer of the pool, if one is.
+    fn take_buffer(&self) -> Option<usize> {
+        if self.free_count.load(Ordering::Relaxed) == 0 {
+            return None;
+        }
+        let mut free = lock(&self.free);
+        let b = free.pop()?;
+        self.free_count.store(free.len(), Ordering::Relaxed);
+        Some(usize::from(b))
+    }
+
+    /// Returns buffer `b` to the pool.
+    fn give_buffer(&self, b: usize) {
+        let mut free = lock(&self.free);
+        free.push(b as u16);
+        self.free_count.store(free.len(), Ordering::Release);
+    }
+
+    /// The tests' eager orders ([`eager_here`]): a thread takes every shadow it can before its
+    /// other work, and slides it at once or behind that work.
+    #[cfg(test)]
+    fn eager_take(&self, lane: &mut Lane) {
+        match self.switches.eager {
+            Eager::Off => {}
+            Eager::First => {
+                self.take_shadow(lane);
+            }
+            Eager::Behind => {
+                if self.take_shadow(lane) {
+                    let shadow = lane.work.pop().expect("the shadow taken");
+                    lane.work.insert(0, shadow);
+                }
+            }
         }
     }
 
@@ -1769,6 +2354,28 @@ impl<'a> Job<'a> {
         }
     }
 
+    /// [`rewrite_range`](Self::rewrite_range) over words of a shadow's buffer (D132).
+    fn rewrite_words(&self, words: &[AtomicU64]) {
+        for word in words {
+            let w = Oop::from_raw(word.load(Ordering::Relaxed));
+            if !w.is_reference() {
+                continue;
+            }
+            let j = self.space.index(w);
+            debug_assert!(
+                self.side.marked(j),
+                "ADR-034 A.2: a marked object's reference {w:?} to an unmarked word"
+            );
+            if seeded!(self.switches, SlotNotRewritten) && j != self.side.new_index(j) {
+                continue;
+            }
+            word.store(
+                self.space.address(self.side.new_index(j)).raw(),
+                Ordering::Relaxed,
+            );
+        }
+    }
+
     // ---------------------------------------------------------------------------------------
     // The phases (ADR-032 A.3: `gc_par`'s protocol, the same steps, checked by `copy_model.rs`).
 
@@ -1780,6 +2387,8 @@ impl<'a> Job<'a> {
             Work::Count(k) => self.count(k),
             Work::Fill(k) => self.fill(k),
             Work::Slide(j) => self.slide(lane, j),
+            Work::Shadow(j) => self.shadow(lane, j),
+            Work::Back(j) => self.copy_back(lane, j),
             Work::Rewrite(b, e) => self.rewrite(lane, b, e),
             Work::Clear(k) => self.clear(k),
         }
@@ -1872,6 +2481,18 @@ impl<'a> Job<'a> {
                         break 'wait false;
                     }
                 }
+                // A shadow to take with a free buffer (D132), as a deque's work.
+                if self.shadow_offered() {
+                    if !self.busy_up() {
+                        break 'wait false;
+                    }
+                    if self.take_shadow(lane) {
+                        break 'wait true;
+                    }
+                    if self.busy_down() {
+                        break 'wait false;
+                    }
+                }
                 backoff.snooze();
             }
         };
@@ -1884,6 +2505,8 @@ impl<'a> Job<'a> {
     fn run_phase(&self, lane: &mut Lane) {
         loop {
             loop {
+                #[cfg(test)]
+                self.eager_take(lane);
                 if let Some(waiter) = lane.released.pop() {
                     self.release(lane, waiter);
                 } else if let Some(w) = lane.work.pop() {
@@ -1896,7 +2519,10 @@ impl<'a> Job<'a> {
                     self.donate(lane);
                 }
             }
-            if self.deques[lane.me].take(&mut lane.work) || self.steal(lane) {
+            if self.deques[lane.me].take(&mut lane.work)
+                || self.steal(lane)
+                || self.take_shadow(lane)
+            {
                 continue;
             }
             if !self.idle_wait(lane) {
@@ -2079,9 +2705,11 @@ struct Leader<'j, 'a> {
     symbols_dropped: u64,
     weak_cleared: u64,
     rescans: u64,
-    /// The longest chain of waits among the slides, in regions (measuring build `gc-log`; B.4).
+    /// What the plan answered (A.4, D132; B.4's record, the tests).
+    plan: PlanReadings,
+    /// Slice WS-RC5's what-ifs (measuring build `gc-log`; [`what_if`]).
     #[cfg(feature = "gc-log")]
-    chain: usize,
+    what_if: Option<[u64; crate::gc_log::WHAT_IF_FIELDS]>,
 }
 
 impl Leader<'_, '_> {
@@ -2416,75 +3044,117 @@ impl Leader<'_, '_> {
                 .filter(|&r| side.first(r).is_some())
                 .map(|r| r as u32),
         );
-        // A.4's two sweeps over them: the regions each waits for, the range each unblocks.
-        plan_slides(
-            &mut Plan {
-                side,
-                ne: &ne,
-                short: seeded!(job.switches, WaitsOneShort),
-            },
-            live,
-        );
+        // A.4's sweep over them: the regions each waits for, the range each unblocks, and the
+        // shadows' cut at D132's cap, none without a buffer to take.
+        let cap = if job.buffers == 0 {
+            usize::MAX
+        } else {
+            job.cap
+        };
+        let mut plan = Plan {
+            side,
+            ne: &ne,
+            short: seeded!(job.switches, WaitsOneShort),
+            shadows: Vec::new(),
+        };
+        self.plan = plan_slides(&mut plan, live, cap);
+        let shadows = plan.shadows;
         // The slide's first work: the regions that wait for none, the lowest taken first (the
-        // highest under the tests' adversarial order).
-        let ready = (0..ne.len())
-            .filter(|&j| side.regions[ne[j] as usize].waits.load(Ordering::Relaxed) == 0);
-        let ready: Vec<Work> = ready.map(Work::Slide).collect();
+        // highest under the tests' adversarial order). A shadow always waits (its chain passed
+        // the cap) but under the seeded defect `WaitsOneShort`, which slides it in place.
+        let ready: Vec<Work> = (0..ne.len())
+            .filter(|&j| {
+                let region = &side.regions[ne[j] as usize];
+                let ready = region.waits.load(Ordering::Relaxed) == 0;
+                if ready && region.shadow.load(Ordering::Relaxed) == PLANNED {
+                    region.shadow.store(IN_PLACE, Ordering::Relaxed);
+                }
+                ready
+            })
+            .map(Work::Slide)
+            .collect();
         if job.adversarial() {
             self.lane.work.extend(ready);
         } else {
             self.lane.work.extend(ready.into_iter().rev());
         }
-        // B.4 (measuring build `gc-log`): the longest chain of waits, read from the plan.
+        // Slice WS-RC5's what-ifs of a dense prefix with dead words (measuring build `gc-log`).
         #[cfg(feature = "gc-log")]
         {
-            self.chain = longest_chain(&ne, |j| {
-                let region = &side.regions[ne[j] as usize];
-                (
-                    region.wait_from.load(Ordering::Relaxed) as usize,
-                    region.wait_to.load(Ordering::Relaxed) as usize,
-                )
-            });
+            self.what_if = what_if_on(side, &ne, live, job.top, job.regions, dense);
         }
+        job.live.store(live, Ordering::Relaxed);
+        // The buffers lent: the pool's, the plan's shadows at most (the integrator's ruling).
+        let lent = job.buffers.min(shadows.len());
+        {
+            let mut free = lock(&job.free);
+            free.retain(|&b| usize::from(b) < lent);
+            job.free_count.store(free.len(), Ordering::Relaxed);
+        }
+        job.lent.store(lent, Ordering::Relaxed);
+        #[cfg(any(test, feature = "gc-log"))]
+        let _ = job
+            .run
+            .ready
+            .set((0..ne.len()).map(|_| AtomicU32::new(0)).collect());
         let _ = job.ne.set(ne.into_boxed_slice());
+        let _ = job.shadows.set(shadows.into_boxed_slice());
         live
     }
 }
 
-/// The longest chain of waits among the slides of the regions `ne` (ADR-034 A.4, B.4's `gc-log`
-/// field, E.2's `compact` row), in regions: a region's chain is one more than the longest of the
-/// regions it waits for, `waits(j)` the range `from..to` of positions it waits for. Both bounds
-/// rise with `j` (A.4's two pointers), so a window's maximum by a monotone deque, in linear time.
-#[cfg(any(test, feature = "gc-log"))]
-pub(crate) fn longest_chain(ne: &[u32], waits: impl Fn(usize) -> (usize, usize)) -> usize {
-    let mut chain = vec![0usize; ne.len()];
-    let mut window: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
-    let mut pushed = 0;
-    let mut longest = 0;
-    for j in 0..ne.len() {
-        let (from, to) = waits(j);
-        while pushed < to {
-            while window.back().is_some_and(|&k| chain[k] <= chain[pushed]) {
-                window.pop_back();
-            }
-            window.push_back(pushed);
-            pushed += 1;
-        }
-        while window.front().is_some_and(|&k| k < from) {
-            window.pop_front();
-        }
-        let before = if from < to {
-            window.front().map_or(0, |&k| chain[k])
-        } else {
-            0
-        };
-        chain[j] = before + 1;
-        longest = longest.max(chain[j]);
-    }
-    longest
+/// What A.4's plan answers (ADR-034 A.4 as amended 2026-11-21, D132; slice WS-RC6), for B.4's
+/// `gc-log` record and the tests: its longest chain of waits with the shadows' cut, the regions it
+/// made shadows and their write ranges' words, and in the test and `gc-log` builds the chain the
+/// plan would have without shadows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlanReadings {
+    /// The longest chain of waits among the slides, in regions, a shadow's copy back among them:
+    /// a shadow's slide into its buffer waits for none, its copy back for A.4's waits.
+    pub chain: usize,
+    /// The longest chain without shadows, A.4's as before D132 (0 but in the test builds and under
+    /// the measuring build `gc-log`'s `MANYTALK_GC_WHATIF=1`).
+    pub uncut: usize,
+    /// The regions the plan made shadows.
+    pub shadows: usize,
+    /// Their write ranges' words: each copied twice where its shadow takes a buffer.
+    pub shadow_words: usize,
 }
 
-/// The regions that hold an object, ascending, as A.4's two sweeps read and write them
+/// The longest chain in a window of the regions that hold an object, `from..to`, both bounds
+/// rising with the region whose waits they are (A.4's two pointers): a monotone deque of
+/// positions and their chains, its front the window's longest, so that a sweep is linear.
+#[derive(Default)]
+struct Window {
+    deque: std::collections::VecDeque<(usize, u32)>,
+    /// The positions below it have entered the window.
+    pushed: usize,
+}
+
+impl Window {
+    /// The longest chain among the positions `from..to`, those not yet entered read from `chain`
+    /// as they enter (0 for an empty window).
+    fn longest(&mut self, from: usize, to: usize, chain: impl Fn(usize) -> u32) -> u32 {
+        while self.pushed < to {
+            let c = chain(self.pushed);
+            while self.deque.back().is_some_and(|&(_, b)| b <= c) {
+                self.deque.pop_back();
+            }
+            self.deque.push_back((self.pushed, c));
+            self.pushed += 1;
+        }
+        while self.deque.front().is_some_and(|&(k, _)| k < from) {
+            self.deque.pop_front();
+        }
+        if from < to {
+            self.deque.front().map_or(0, |&(_, c)| c)
+        } else {
+            0
+        }
+    }
+}
+
+/// The regions that hold an object, ascending, as A.4's plan reads and writes them
 /// ([`plan_slides`]): the compaction's region records, and the bounded model check's layouts
 /// (`mt-conformance`'s `tests/compact_model.rs`, E.4).
 pub trait SlidePlan {
@@ -2495,25 +3165,62 @@ pub trait SlidePlan {
     /// new(first(j)): where that object goes, the start of the region's write range W.
     fn new_first(&self, j: usize) -> usize;
     /// Records the `j`-th region's waits: the regions `from..to` (positions in the same list), and
-    /// their count `waits` to lower as they finish.
+    /// their count `waits` to lower as they finish — for a shadow the gate of its copy back.
     fn set_waits(&mut self, j: usize, waits: u32, from: u32, to: u32);
-    /// The `j`-th region's waits as [`set_waits`](Self::set_waits) recorded them.
-    fn waits(&self, j: usize) -> (u32, u32);
-    /// Records the regions the `j`-th one unblocks: `from..to`, positions in the same list.
-    fn set_unblock(&mut self, j: usize, from: u32, to: u32);
+    /// Records where the range of the regions the `i`-th one unblocks begins (a position).
+    fn set_unblock_from(&mut self, i: usize, from: u32);
+    /// Records where that range ends: called once for every `i`, after
+    /// [`set_unblock_from`](Self::set_unblock_from).
+    fn set_unblock_to(&mut self, i: usize, to: u32);
+    /// Keeps the `j`-th region's chain for the sweep, which reads it back
+    /// ([`chain`](Self::chain)) only before it calls [`set_unblock_to`](Self::set_unblock_to) for
+    /// `j`, so that the two may share a word.
+    fn set_chain(&mut self, j: usize, chain: u32);
+    /// The chain [`set_chain`](Self::set_chain) kept.
+    fn chain(&self, j: usize) -> u32;
+    /// Makes the `j`-th region a shadow (D132): it slides into a buffer of its own, its copy back
+    /// gated by its waits. Called at most once for a `j`, after its waits are set.
+    fn set_shadow(&mut self, j: usize);
+    /// A buffer's words, the longest write range a shadow may have: [`SHADOW_BUFFER_WORDS`] (the
+    /// model check's regions are smaller).
+    fn buffer_words(&self) -> usize {
+        SHADOW_BUFFER_WORDS
+    }
 }
 
-/// A.4's two sweeps over the regions that hold an object (`plan` ascending, `live` the live words):
-/// the first gives each region s the regions s' below it whose read range R(s') = [first(s'),
-/// first(next)) meets its write range W(s) = [new(first(s)), new(first(next))) — a range of the
-/// list, both of whose bounds rise with s, found by two pointers —; the second gives each region
-/// the range of those that wait for it, again two pointers. No slide then writes a word another
-/// region has not read: W(s) lies below first(next) ≤ the read ranges above s, and s waits for
-/// every region below it whose read range W(s) meets. The dense prefix's regions, whose W(s) is
-/// R(s), wait for none.
-pub fn plan_slides(plan: &mut impl SlidePlan, live: usize) {
+/// **A.4's plan, one sweep** over the regions that hold an object (`plan` ascending, `live` the
+/// live words; amended 2026-11-21 by D132, slice WS-RC6), with **the shadows' cut at `cap`**
+/// regions (`usize::MAX`: none).
+///
+/// - *The waits*: each region s waits for the regions s' below it whose read range R(s') =
+///   [first(s'), first(next)) meets its write range W(s) = [new(first(s)), new(first(next))) — a
+///   range of the list, both of whose bounds rise with s, found by two pointers. No slide then
+///   writes a word another region has not read: W(s) lies below first(next) ≤ the read ranges
+///   above s, and s waits for every region below it whose read range W(s) meets. The dense
+///   prefix's regions, whose W(s) is R(s), wait for none.
+/// - *The ranges each region unblocks*, those whose waits hold it, from the same pointers as they
+///   pass it: the range of a region i begins at the first region whose waits end past it and ends
+///   at the first whose waits begin past it (the second sweep before D132, folded in).
+/// - *The chain*: a region's is one more than the longest of the regions it waits for (a monotone
+///   deque over the window). **A region whose chain would pass `cap`** becomes a shadow where its
+///   waits are not empty and its write range is at most a buffer's words
+///   ([`SlidePlan::buffer_words`], two regions), so that a large object's region never does: its
+///   slide into its buffer reads R(s) and writes nothing of the heap, so it waits for none, and the
+///   regions above that wait for it see a chain of one; its copy back, gated by its waits, ends a
+///   chain of at most about the cap plus one. Every chain of the plan is then at most about `cap` +
+///   2 but where unshadowed large objects' regions follow one another. The answers are
+///   [`PlanReadings`].
+pub fn plan_slides(plan: &mut impl SlidePlan, live: usize, cap: usize) -> PlanReadings {
     let n = plan.regions();
+    let cap = cap.max(1);
+    let buffer_words = plan.buffer_words();
+    let mut readings = PlanReadings::default();
     let (mut cp, mut cq) = (0, 0);
+    let mut window = Window::default();
+    // The regions whose unblocked range's start, and end, the sweep has not yet passed.
+    let (mut opened, mut closed) = (0, 0);
+    #[cfg(any(test, feature = "gc-log"))]
+    let (mut uncut, mut uncut_window) = (Vec::<u32>::new(), Window::default());
     for j in 0..n {
         let w_start = plan.new_first(j);
         let w_end = if j + 1 < n {
@@ -2532,27 +3239,61 @@ pub fn plan_slides(plan: &mut impl SlidePlan, live: usize) {
         let from = cp.saturating_sub(1);
         let to = cq.min(j).max(from);
         plan.set_waits(j, (to - from) as u32, from as u32, to as u32);
-    }
-    let (mut a, mut b) = (0, 0);
-    for i in 0..n {
-        // The regions whose waits hold i: those from the first whose range ends past i, up to the
-        // first whose range starts past i.
-        while a < n && plan.waits(a).1 as usize <= i {
-            a += 1;
+        let chain = window.longest(from, to, |i| plan.chain(i)) + 1;
+        readings.chain = readings.chain.max(chain as usize);
+        let words = w_end - w_start;
+        if chain as usize > cap && from < to && words <= buffer_words {
+            plan.set_shadow(j);
+            readings.shadows += 1;
+            readings.shadow_words += words;
+            plan.set_chain(j, 1);
+        } else {
+            plan.set_chain(j, chain);
         }
-        while b < n && plan.waits(b).0 as usize <= i {
-            b += 1;
+        #[cfg(any(test, feature = "gc-log"))]
+        if what_ifs() {
+            let c = uncut_window.longest(from, to, |i| uncut[i]) + 1;
+            uncut.push(c);
+            readings.uncut = readings.uncut.max(c as usize);
         }
-        plan.set_unblock(i, a as u32, b.max(a) as u32);
+        // The regions whose range of waiting regions begins here: those below `to` the waits of
+        // no region before held; and ends here: those below `from`, which no region from here on
+        // waits for.
+        while opened < to {
+            plan.set_unblock_from(opened, j as u32);
+            opened += 1;
+        }
+        while closed < from {
+            plan.set_unblock_to(closed, j as u32);
+            closed += 1;
+        }
     }
+    while opened < n {
+        plan.set_unblock_from(opened, n as u32);
+        opened += 1;
+    }
+    while closed < n {
+        plan.set_unblock_to(closed, n as u32);
+        closed += 1;
+    }
+    readings
 }
 
-/// The compaction's [`SlidePlan`]: the region records of the regions in `ne`.
+/// The compaction's [`SlidePlan`]: the region records of the regions in `ne`, the shadows it makes
+/// listed ascending for the slide's take (D132).
 struct Plan<'a> {
     side: Side<'a>,
     ne: &'a [u32],
     /// The seeded defect `WaitsOneShort` (the tests): every region that waits counts one short.
     short: bool,
+    /// The shadows, positions in `ne`, ascending.
+    shadows: Vec<u32>,
+}
+
+impl Plan<'_> {
+    fn region(&self, j: usize) -> &Region {
+        &self.side.regions[self.ne[j] as usize]
+    }
 }
 
 impl SlidePlan for Plan<'_> {
@@ -2575,31 +3316,158 @@ impl SlidePlan for Plan<'_> {
             - s * REGION_WORDS
     }
 
-    fn set_waits(&mut self, j: usize, waits: u32, from: u32, to: u32) {
-        let region = &self.side.regions[self.ne[j] as usize];
+    fn set_waits(&mut self, j: usize, waits: u32, _from: u32, _to: u32) {
         let waits = if self.short {
             waits.saturating_sub(1)
         } else {
             waits
         };
+        let region = self.region(j);
         region.waits.store(waits, Ordering::Relaxed);
-        region.wait_from.store(from, Ordering::Relaxed);
-        region.wait_to.store(to, Ordering::Relaxed);
+        region.shadow.store(NONE, Ordering::Relaxed);
     }
 
-    fn waits(&self, j: usize) -> (u32, u32) {
-        let region = &self.side.regions[self.ne[j] as usize];
-        (
-            region.wait_from.load(Ordering::Relaxed),
-            region.wait_to.load(Ordering::Relaxed),
-        )
+    fn set_unblock_from(&mut self, i: usize, from: u32) {
+        self.region(i).unblock_from.store(from, Ordering::Relaxed);
     }
 
-    fn set_unblock(&mut self, j: usize, from: u32, to: u32) {
-        let region = &self.side.regions[self.ne[j] as usize];
-        region.unblock_from.store(from, Ordering::Relaxed);
-        region.unblock_to.store(to, Ordering::Relaxed);
+    fn set_unblock_to(&mut self, i: usize, to: u32) {
+        self.region(i).unblock_to.store(to, Ordering::Relaxed);
     }
+
+    // The chain shares `unblock_to`, which the sweep sets after its last read of the chain.
+    fn set_chain(&mut self, j: usize, chain: u32) {
+        self.region(j).unblock_to.store(chain, Ordering::Relaxed);
+    }
+
+    fn chain(&self, j: usize) -> u32 {
+        self.region(j).unblock_to.load(Ordering::Relaxed)
+    }
+
+    fn set_shadow(&mut self, j: usize) {
+        self.region(j).shadow.store(PLANNED, Ordering::Relaxed);
+        self.shadows.push(j as u32);
+    }
+}
+
+/// Slice WS-RC5's prototype, kept (measuring build `gc-log`): a [`SlidePlan`] over vectors for
+/// [`what_if`], which reads the chain alone.
+#[cfg(feature = "gc-log")]
+struct VecPlan<'a> {
+    first: &'a [usize],
+    new_first: &'a [usize],
+    chain: Vec<u32>,
+}
+
+#[cfg(feature = "gc-log")]
+impl SlidePlan for VecPlan<'_> {
+    fn regions(&self) -> usize {
+        self.first.len()
+    }
+
+    fn first(&self, j: usize) -> usize {
+        self.first[j]
+    }
+
+    fn new_first(&self, j: usize) -> usize {
+        self.new_first[j]
+    }
+
+    fn set_waits(&mut self, _j: usize, _waits: u32, _from: u32, _to: u32) {}
+
+    fn set_unblock_from(&mut self, _i: usize, _from: u32) {}
+
+    fn set_unblock_to(&mut self, _i: usize, _to: u32) {}
+
+    fn set_chain(&mut self, j: usize, chain: u32) {
+        self.chain[j] = chain;
+    }
+
+    fn chain(&self, j: usize) -> u32 {
+        self.chain[j]
+    }
+
+    fn set_shadow(&mut self, _j: usize) {}
+}
+
+/// Slice WS-RC5's what-ifs of a dense prefix that leaves dead words in place (measuring build
+/// `gc-log`; ADR-034 B.6, still its choice by readings after D132): this compaction's chain of
+/// waits under that choice, from its plan alone — nothing slides differently. `dense` the exact
+/// dense prefix in regions. For each budget (4 regions' words, 0.1 % and 1 % of the live words)
+/// the highest region p from the exact prefix up, below the region of the last object, whose dead
+/// words below stay within it: below p nothing moves, above it new(x) is the plan's new(x) plus
+/// those dead words. Its words, the dead words it leaves, about the words that would move (the
+/// live words from the first region at or above p that is not full) and the chain without
+/// shadows, A.4's sweep over the changed write ranges. The fields are `gc_log::WHAT_IF_NAMES`'.
+/// WS-RC5's shadow what-ifs are gone: the shadows built report their own chain and counts.
+#[cfg(feature = "gc-log")]
+fn what_if(
+    side: Side<'_>,
+    ne: &[u32],
+    live: usize,
+    top: usize,
+    regions: usize,
+    dense: usize,
+) -> [u64; crate::gc_log::WHAT_IF_FIELDS] {
+    let mut out = [0u64; crate::gc_log::WHAT_IF_FIELDS];
+    let n = ne.len();
+    if n == 0 {
+        return out;
+    }
+    let plan = Plan {
+        side,
+        ne,
+        short: false,
+        shadows: Vec::new(),
+    };
+    let first: Vec<usize> = (0..n).map(|j| plan.first(j)).collect();
+    let new_first: Vec<usize> = (0..n).map(|j| plan.new_first(j)).collect();
+    // D(r), the live words below region r's start; the live words past the last region.
+    let dest = |r: usize| {
+        if r >= regions {
+            live
+        } else {
+            side.regions[r].dest.load(Ordering::Relaxed)
+        }
+    };
+    let dead_below = |r: usize| (r * REGION_WORDS).min(top) - dest(r);
+    let full =
+        |r: usize| dest(r + 1) - dest(r) == REGION_WORDS.min(top.saturating_sub(r * REGION_WORDS));
+    // The prefix never takes the region of the last object: past it lies only garbage, which a
+    // prefix would keep for nothing.
+    let last = ne[n - 1] as usize;
+    for (k, budget) in [(0, 4 * REGION_WORDS), (4, live / 1000), (8, live / 100)] {
+        let mut p = dense.min(regions);
+        while p < last && dead_below(p + 1) <= budget {
+            p += 1;
+        }
+        let left = dead_below(p);
+        let mut q = p;
+        while q < regions && full(q) {
+            q += 1;
+        }
+        let moved = live - dest(q);
+        let news: Vec<usize> = (0..n)
+            .map(|j| {
+                if (ne[j] as usize) < p {
+                    first[j]
+                } else {
+                    new_first[j] + left
+                }
+            })
+            .collect();
+        let mut vp = VecPlan {
+            first: &first,
+            new_first: &news,
+            chain: vec![0; n],
+        };
+        let chain = plan_slides(&mut vp, live + left, usize::MAX).chain;
+        out[k] = (p * REGION_WORDS).min(top) as u64;
+        out[k + 1] = left as u64;
+        out[k + 2] = moved as u64;
+        out[k + 3] = chain as u64;
+    }
+    out
 }
 
 /// What the leader's steps under the job leave for the install.
@@ -2759,11 +3627,15 @@ impl SharedHeap {
             *held = None;
             let words = active.max_words().max(top);
             #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
-            let made = SideTables::try_new(words);
+            let made = SideTables::try_new(words, self.config.shadow_pool_words());
             // On the arm (A.9, C.4): reserved, nothing committed; under `--zeroed-semispaces`
             // zeroed allocations committed whole, as its semispaces are (ADR-027 B.2).
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-            let made = SideTables::try_new(words, self.config.zeroed_semispaces);
+            let made = SideTables::try_new(
+                words,
+                self.config.shadow_pool_words(),
+                self.config.zeroed_semispaces,
+            );
             match made {
                 Some(side) => *held = Some(side),
                 None => return false,
@@ -2897,6 +3769,23 @@ impl SharedHeap {
         let bound = STACK_BOUND.with(std::cell::Cell::get);
         #[cfg(not(test))]
         let bound = MARK_STACK_ITEMS;
+        // D132: the shadow pool, the side tables' share of the carved regions (A.3 as amended),
+        // or in the tests a pool of their own.
+        #[cfg(test)]
+        let own_pool: Option<Box<[AtomicU64]>> = BUFFERS.with(std::cell::Cell::get).map(|n| {
+            (0..n * SHADOW_BUFFER_WORDS)
+                .map(|_| AtomicU64::new(0))
+                .collect()
+        });
+        let pool = &side.pool[..(threads * SHADOW_BUFFER_WORDS)
+            .min(side.pool.len() / SHADOW_BUFFER_WORDS * SHADOW_BUFFER_WORDS)];
+        #[cfg(test)]
+        let pool = own_pool.as_deref().unwrap_or(pool);
+        let buffers = (pool.len() / SHADOW_BUFFER_WORDS).min(MAX_SHADOW_BUFFERS);
+        #[cfg(test)]
+        let cap = CAP.with(std::cell::Cell::get);
+        #[cfg(not(test))]
+        let cap = SHADOW_CAP;
         let job = Job {
             space,
             top,
@@ -2914,6 +3803,21 @@ impl SharedHeap {
             regions,
             dense_regions: AtomicUsize::new(0),
             ne: std::sync::OnceLock::new(),
+            live: AtomicUsize::new(0),
+            cap,
+            pool,
+            buffers,
+            free: Mutex::new((0..buffers as u16).rev().collect()),
+            free_count: AtomicUsize::new(buffers),
+            lent: AtomicUsize::new(0),
+            shadows: std::sync::OnceLock::new(),
+            next_shadow: AtomicUsize::new(0),
+            #[cfg(any(test, feature = "gc-log"))]
+            run: Run {
+                ready: std::sync::OnceLock::new(),
+                buffers: (0..buffers).map(|_| AtomicU32::new(0)).collect(),
+                longest: (0..RUN_SHARDS).map(|_| RunShard::default()).collect(),
+            },
             deques: (0..threads).map(|_| Donation::new()).collect(),
             next_seat: AtomicUsize::new(1),
             phase: AtomicU64::new(0),
@@ -2937,8 +3841,9 @@ impl SharedHeap {
             symbols_dropped: 0,
             weak_cleared: 0,
             rescans: 0,
+            plan: PlanReadings::default(),
             #[cfg(feature = "gc-log")]
-            chain: 0,
+            what_if: None,
         };
         let erased: &dyn Helpable = &job;
         // SAFETY: only the trait object's lifetime bound changes (the layout is the same); the
@@ -3140,6 +4045,25 @@ impl SharedHeap {
             }
             // The slides (A.4), in the order their waits allow.
             job.lead_phase(&mut leader.lane, &mut leader.weak);
+            // The test builds (D132): every shadow of the plan copied back or slid in place, every
+            // buffer back in the pool, before the clear poisons the records.
+            #[cfg(any(test, feature = "heap-verify"))]
+            if let (Some(shadows), Some(ne)) = (job.shadows.get(), job.ne.get()) {
+                for &j in shadows.iter() {
+                    let state = side.regions[ne[j as usize] as usize]
+                        .shadow
+                        .load(Ordering::Relaxed);
+                    assert!(
+                        matches!(state & SHADOW_KIND, COPIED | IN_PLACE),
+                        "ADR-034 A.4 (D132): the shadow at {j} ended in state {state:#x}"
+                    );
+                }
+                assert_eq!(
+                    lock(&job.free).len(),
+                    job.lent.load(Ordering::Relaxed),
+                    "D132: every buffer back in the pool"
+                );
+            }
             #[cfg(feature = "gc-log")]
             let slide_end = Instant::now();
             let ne_len = job.ne.get().map_or(0, |ne| ne.len());
@@ -3177,16 +4101,37 @@ impl SharedHeap {
             symbols_dropped,
             weak_cleared,
             rescans,
+            plan,
             #[cfg(feature = "gc-log")]
-            chain,
+            what_if,
             ..
         } = leader;
         lanes.push(lane);
         let slid: usize = lanes.iter().map(|l| l.slid).sum();
         assert_eq!(
             slid, holding,
-            "ADR-034 A.4: every region that holds an object slid"
+            "ADR-034 A.4: every region that holds an object slid, once"
         );
+        // D132: every shadow slid into a buffer was copied back before the phase ended.
+        let buffered: usize = lanes.iter().map(|l| l.buffered).sum();
+        let copied_back: usize = lanes.iter().map(|l| l.copied_back).sum();
+        assert_eq!(
+            copied_back, buffered,
+            "ADR-034 A.4 (D132): every shadow copied back before the slide's phase ended"
+        );
+        let in_place: usize = lanes.iter().map(|l| l.in_place).sum();
+        #[cfg(test)]
+        LAST_SLIDE.with(|l| {
+            l.set(Some(SlideReadings {
+                plan,
+                run_chain: run_longest(&job.run) as usize,
+                buffers: job.lent.load(Ordering::Relaxed),
+                buffered,
+                in_place,
+            }))
+        });
+        #[cfg(not(any(test, feature = "gc-log")))]
+        let _ = (plan, in_place);
         let (mut objects, mut words, mut moved, mut discarded_cleared) = (0, 0, 0, 0);
         for lane in &lanes {
             objects += lane.objects;
@@ -3332,7 +4277,14 @@ impl SharedHeap {
                     threads: u32::try_from(used).unwrap_or(u32::MAX),
                     moved_words: moved,
                     dense_prefix_words: dense_prefix_words.min(live) as u64,
-                    chain: chain as u64,
+                    chain: plan.chain as u64,
+                    chain_uncut: what_ifs().then_some(plan.uncut as u64),
+                    shadows: plan.shadows as u64,
+                    shadow_words: plan.shadow_words as u64,
+                    shadows_buffered: buffered as u64,
+                    shadows_in_place: in_place as u64,
+                    shadow_buffers: job.lent.load(Ordering::Relaxed) as u64,
+                    chain_run: u64::from(run_longest(&job.run)),
                     rescans,
                     mark_ns: ns(started, mark_end),
                     summary_ns: ns(mark_end, summary_end),
@@ -3341,6 +4293,7 @@ impl SharedHeap {
                     install_ns: started
                         .checked_add(pause)
                         .map_or(0, |end| ns(clear_end, end)),
+                    what_if,
                 }),
                 switched: placed.switched,
                 returned: placed.returned,
@@ -3429,8 +4382,69 @@ impl SharedHeap {
     }
 }
 
-/// The side tables' share of `words` carved words, in bytes (A.3: 360 bytes per region of 16 KiB,
-/// about 2.2 %).
+/// The side tables' share of `words` carved words, in bytes (A.3: 352 bytes per region of 16 KiB
+/// since slice WS-RC6, about 2.15 %): the bitmap, the block offsets and the region records, the
+/// shadow pool apart ([`shadow_buffers`]).
 pub fn side_table_bytes(words: usize) -> usize {
     (words / BLOCK_WORDS + 1) * 10 + (words / REGION_WORDS + 1) * size_of::<Region>()
+}
+
+/// The run counter's shards (`Run::longest`; the test and `gc-log` builds): one 128-byte line each,
+/// a region's depth kept in the shard of its position, so that no word is shared by the slides
+/// (WS-RC6's first timed `compact` row read the slide up to 3 ms longer at 127 threads with one).
+#[cfg(any(test, feature = "gc-log"))]
+const RUN_SHARDS: usize = 64;
+
+/// One shard of the run counter, alone on its line.
+#[cfg(any(test, feature = "gc-log"))]
+#[derive(Default)]
+#[repr(align(128))]
+struct RunShard(AtomicU32);
+
+#[cfg(any(test, feature = "gc-log"))]
+impl RunShard {
+    /// Keeps `depth` if it is the deepest so far.
+    fn note(&self, depth: u32) {
+        self.0.fetch_max(depth, Ordering::Relaxed);
+    }
+}
+
+/// The deepest of the run's depths, over the shards (`Run`).
+#[cfg(any(test, feature = "gc-log"))]
+fn run_longest(run: &Run) -> u32 {
+    run.longest
+        .iter()
+        .map(|s| s.0.load(Ordering::Relaxed))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Whether the compactions read their what-ifs (the test builds, and the measuring build `gc-log`
+/// under `MANYTALK_GC_WHATIF=1`): the plan's chain without shadows ([`PlanReadings::uncut`]) and
+/// WS-RC5's dense-prefix what-ifs (`what_if`), measuring work kept off the measured pause by
+/// default (WS-RC6's first timed `compact` row read the summary 2 to 4 ms longer with them).
+#[cfg(any(test, feature = "gc-log"))]
+fn what_ifs() -> bool {
+    #[cfg(test)]
+    {
+        true
+    }
+    #[cfg(not(test))]
+    {
+        static WHAT_IFS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *WHAT_IFS.get_or_init(|| std::env::var_os("MANYTALK_GC_WHATIF").is_some_and(|v| v == "1"))
+    }
+}
+
+/// [`what_if`] where the compactions read their what-ifs ([`what_ifs`]), else nothing.
+#[cfg(feature = "gc-log")]
+fn what_if_on(
+    side: Side<'_>,
+    ne: &[u32],
+    live: usize,
+    top: usize,
+    regions: usize,
+    dense: usize,
+) -> Option<[u64; crate::gc_log::WHAT_IF_FIELDS]> {
+    what_ifs().then(|| what_if(side, ne, live, top, regions, dense))
 }
