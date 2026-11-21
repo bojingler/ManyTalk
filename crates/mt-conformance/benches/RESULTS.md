@@ -44003,6 +44003,74 @@ readings 1.9 to 10.2 % (0.4.0's: 0 bytes 30 runs, 0 repeated, 0 kept marked; rea
 1280 bytes 30 runs, 6 repeated, 5 kept marked; readings 1.4 to 16.8 %; 2560 bytes 30 runs, 4
 repeated, 3 kept marked; readings 1.4 to 15.6 %).
 
+## Zoning: the frozen code region's census and prototype (WS-Z5; D133)
+
+The administrator, 2026-11-21 (D133): "Please prototype and measure this to have a better decision
+base." ADR-033's stage C — the image's immutable objects in a region no collection copies or
+traces, their slots that refer out of it a list of roots made at the load, no store barrier — is
+designed in ADR-033 ("Stage C, the frozen code region") and prototyped on branch `ws-z5`, which
+never merges. This section gives slice WS-Z5's census and its untimed readings; the timed readings
+by D.5's form are WS-Z5r's, added below once taken. It reads; it decides nothing (D100).
+
+**The census** (untimed): mt-boot's example `frozen_census` over the kernel image of the prototype's
+commit (1bddb627: main 858ebb13 with WS-K33; 175 654 objects, 13.87 MiB walked), every object by
+class and H1 tag, the rule's selection (ADR-033 G.1) beside. The census of main c5ec27cd's image,
+taken first (13.72 MiB), selects 163 750 objects, 13.00 MiB, 94.7 %.
+
+| class | tag | objects | MiB | frozen objects | frozen MiB |
+|---|---|---:|---:|---:|---:|
+| String | 1 | 21 009 | 6.30 | 21 009 | 6.30 |
+| Array | 0 | 52 725 | 1.78 | 46 031 | 1.30 |
+| Array | 1 | 47 251 | 1.32 | 45 325 | 1.26 |
+| CompiledMethod | 0 | 7 882 | 1.31 | 7 882 | 1.31 |
+| CompiledBlock | 0 | 8 669 | 1.12 | 8 669 | 1.12 |
+| ByteArray | 1 | 16 674 | 0.92 | 16 674 | 0.92 |
+| CaptureManifest | 1 | 8 669 | 0.53 | 8 669 | 0.53 |
+| Symbol | 1 | 11 065 | 0.40 | 11 065 | 0.40 |
+| class objects (instances of metaclasses) | 0 | 607 | 0.08 | 0 | 0.00 |
+| Metaclass | 0 | 607 | 0.08 | 0 | 0.00 |
+| Array (region 0: `var` bindings and the like) | 2 | 37 | 0.02 | 0 | 0.00 |
+| ExceptionEscapeSchema, ValueDescriptor | 1 | 143 | 0.01 | 0 | 0.00 |
+| Package, CapturePlan, Float and 33 more rows | 0, 1, 2 | 316 | 0.01 | 217 | 0.00 |
+| all | | 175 654 | 13.87 | 165 541 | 13.15 |
+
+- *The selection*: 165 541 objects, 13.15 MiB, 94.8 % of the image's words (the code-only variant,
+  no value but those code reaches: 164 797 objects, 12.19 MiB, 87.8 %). The tag-0 `Array`s frozen
+  are the code's inner objects (temporaries' declarations, pragmas, primitive declarations, block
+  source ranges); the tag-1 `Array`s the read-only literals and the code's nested ones. Not frozen:
+  the 698 global and class-variable bindings (tag-1 `Array`s that `globalAtPut`'s `rebind` writes in
+  place), method dictionaries and their arrays, class objects, the symbol table's array.
+- *The outward slots* (the region's slots that refer out of it, the list made at the load): 19 496
+  to 1 426 objects — the methods' `CLASS` slots to class and metaclass objects, and the bindings
+  (sealed ones of tag 1, 63 `var` ones of region 0) —, held by methods, blocks and 45 package
+  values. On main c5ec27cd's image: 19 264 to 1 413 (7 761 `CLASS` slots, 11 503 bindings).
+- *The pointers in* from the rest of the image (c5ec27cd): 54 612 slots — Symbols 24 335, `nil`
+  21 796, methods 7 761 (method dictionaries), class comments' Strings 612 —, at run time also
+  frames, closures and caches; the address test leaves every one in place.
+- *The store paths* (the slice's audit, ADR-033's notes of WS-Z5): nothing writes a frozen object
+  after the load but three trusted primitives reached through a forged receiver, each overwriting a
+  slot of an existing `CompiledMethod` on main (WS-K33 fixes them: `behaviorInstallMethod`,
+  `behaviorRemoveSelector`, `regionRegisterRange`).
+
+**The region's garbage** (untimed; ADR-033 G.6): the measuring build `frozen-census` follows the
+rule's selection through the base's collections by forwarding headers (a dead one is what a region
+would keep), and the prototype's region verifier (`frozen-verify`) counts the region's unreached
+objects by a mark of the whole heap; both read the same:
+
+| workload | saves | after the first pass | after the last pass |
+|---|---:|---|---|
+| `Kernel-Collections` re-saved whole (20 classes, 357 methods), 5 passes, `collectGarbage` after each | 1 785 | 26 553 words, 0.20 MiB, 3 174 objects (459 methods and blocks) | the same |
+| `Kernel-Compiler` re-saved whole (48 classes, 919 methods), 3 passes | 2 757 | 102 057 words, 0.78 MiB, 9 991 objects (1 271 methods and blocks) | the same |
+| the `serve` soak, 10 minutes, 4 sessions, 15 workers (`frozen-census`) | 2 626 | none: its saves are new code | none over 315 collections |
+| every run | | the values state's `ByteArray` (persisted root 0, 4 words), dead once restored | |
+
+With new code in the ordinary heap the region's garbage is bounded by the region's own 13.15 MiB
+and flat after a first pass over the code it replaces.
+
+**What a collection still does with the region** (the prototype's report, `MANYTALK_FROZEN_REPORT`,
+untimed, a busy machine): the load's rule and layout 12 to 16 ms; the outward list's trace 60 to
+90 µs a collection (801 collections of a GC-stress run, 73 ms in all, under the verifiers).
+
 ## Commands
 
 ```
