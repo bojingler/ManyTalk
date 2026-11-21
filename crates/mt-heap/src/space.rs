@@ -346,8 +346,8 @@ pub(crate) fn try_zeroed_words(n: usize) -> Option<Box<[AtomicU64]>> {
 }
 
 /// [`try_zeroed_words`], a refusal being the process's out-of-memory report (`handle_alloc_error`),
-/// as `vec![0; n]`'s was: the reservations that cannot be refused for a reason the user chose
-/// (the loader's from-space is the image's own size; the tests').
+/// as `vec![0; n]`'s was: the blocks that cannot be refused for a reason the user chose (the class
+/// table, `barrier-verify`'s log; the loader's words take [`loader_words`] since slice WS-K30).
 pub(crate) fn zeroed_words(n: usize) -> Box<[AtomicU64]> {
     try_zeroed_words(n).unwrap_or_else(|| {
         std::alloc::handle_alloc_error(
@@ -479,8 +479,9 @@ mod words {
 
     /// A semispace's reservation, which carves its chunks off its own bump pointer and commits
     /// ahead of them (`Reservation::carve`; ADR-027 B.1 (ii), ADR-026 B.1 (d)), or the words the
-    /// loader — or the switch `zeroed_semispaces` — allocated whole (`Space::over`,
-    /// `Space::zeroed`), carved by the space's bump pointer. Operations borrow the words below
+    /// loader — or the switch `zeroed_semispaces` — allocated whole (`Space::loaded` over
+    /// [`loader`], `Space::over` for the tests; `Space::zeroed`), carved by the space's bump
+    /// pointer. Operations borrow the words below
     /// either bump pointer ([`carved`]), so no word is reachable before its page is committed; the
     /// dereference is the committed prefix, or the allocation, for the tests and the measuring
     /// build `placement`'s report.

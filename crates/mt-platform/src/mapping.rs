@@ -14,10 +14,12 @@
 //! and unmaps them when freed, which a mapping does on both systems alike.
 //!
 //! **Elsewhere** — Windows, where the heap's reservation arm makes its semispaces with
-//! `Reservation` and only the measuring build `zeroed-semispaces` takes this type, and any other
-//! system — a [`Mapping`] is the global allocator's zeroed allocation, as every semispace was off
-//! Windows before D130 (D.8's `std`-only fallback): on Windows the process heap commits it whole
-//! when it makes it, the meaning that measuring build has (ADR-025 V4).
+//! `Reservation` and only the measuring build `zeroed-semispaces` takes this type, Linux on an
+//! architecture other than x86-64 and AArch64 (whose `MAP_ANONYMOUS` and `off_t` the declarations
+//! below do not claim), and any other system — a [`Mapping`] is the global allocator's zeroed
+//! allocation, as every semispace was off Windows before D130 (D.8's `std`-only fallback): on
+//! Windows the process heap commits it whole when it makes it, the meaning that measuring build
+//! has (ADR-025 V4).
 //!
 //! **A refusal** is the caller's: `mmap` answering `MAP_FAILED` (Linux's overcommit heuristic
 //! refuses a private writable mapping larger than memory and swap, as it refused the allocator's
@@ -113,7 +115,15 @@ impl std::fmt::Debug for Mapping {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+// The systems whose declarations below hold: macOS (64-bit on either architecture) and Linux on
+// x86-64 and AArch64, where `MAP_ANONYMOUS` is 0x20 and `off_t` 64 bits (the review's n3).
+#[cfg(any(
+    target_os = "macos",
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
 mod imp {
     use std::ffi::{c_int, c_void};
     use std::io;
@@ -123,7 +133,8 @@ mod imp {
     /// `PROT_READ | PROT_WRITE`, 1 and 2 on both systems (`sys/mman.h`).
     const PROT_READ_WRITE: c_int = 1 | 2;
     /// `MAP_PRIVATE | MAP_ANON`: `MAP_PRIVATE` is 2 on both; `MAP_ANON` 0x1000 on macOS,
-    /// `MAP_ANONYMOUS` 0x20 on Linux (x86-64 and AArch64).
+    /// `MAP_ANONYMOUS` 0x20 on Linux's x86-64 and AArch64 (other architectures differ: the gate
+    /// above leaves them the fallback).
     #[cfg(target_os = "macos")]
     const MAP_PRIVATE_ANON: c_int = 0x0002 | 0x1000;
     #[cfg(target_os = "linux")]
@@ -133,8 +144,8 @@ mod imp {
 
     unsafe extern "C" {
         /// `void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset)`: the
-        /// mapping's address, or `MAP_FAILED` with `errno` set. `off_t` is 64 bits on both
-        /// 64-bit systems.
+        /// mapping's address, or `MAP_FAILED` with `errno` set. `off_t` is 64 bits on macOS and on
+        /// Linux's x86-64 and AArch64 (the gate above).
         fn mmap(
             addr: *mut c_void,
             len: usize,
@@ -180,13 +191,24 @@ mod imp {
         // SAFETY: the caller's contract: a mapping of this process that `map` made and nothing
         // reaches after the call.
         let result = unsafe { munmap(start.as_ptr().cast::<c_void>(), bytes) };
-        // `munmap` fails only for a range that is not a mapping (EINVAL), which the contract rules
-        // out; were it to fail, the pages would stay mapped, nothing worse.
-        debug_assert_eq!(result, 0, "munmap: {}", io::Error::last_os_error());
+        // A failure is ignored, never a panic, since this runs in a drop (the review's n2):
+        // `EINVAL` is a range that is no mapping, which the contract rules out, and Linux answers
+        // `ENOMEM` where unmapping would split a mapping past `vm.max_map_count` (the range here
+        // is the whole mapping `map` made, so it splits none, but a system may still refuse).
+        // Either way the pages stay mapped and nothing reaches them: address space and their
+        // touched pages are lost to the process, nothing is unsound, and no caller is there to
+        // tell.
+        let _ = result;
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(
+    target_os = "macos",
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+)))]
 mod imp {
     use std::alloc::Layout;
     use std::io;
@@ -241,7 +263,13 @@ mod tests {
                 .step_by(512)
                 .all(|w| w.load(Ordering::Relaxed) == 0)
         );
-        if cfg!(any(target_os = "macos", target_os = "linux")) {
+        if cfg!(any(
+            target_os = "macos",
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )
+        )) {
             assert_eq!(words.as_ptr() as usize % 4096, 0);
         }
         for (i, w) in words.iter().enumerate().step_by(4096) {
@@ -256,10 +284,36 @@ mod tests {
         assert!(empty.is_empty());
     }
 
+    /// A refused mapping is an error, never a fallback (ADR-032 E.9; D130): 2^59 words, 2^62
+    /// bytes, below `isize::MAX` so that the call is made, and past every address space a system
+    /// grants a process (x86-64's 47 bits, 56 with five-level paging; AArch64's 48, 52 with large
+    /// addresses; macOS's), so that `mmap` answers `MAP_FAILED` with `errno` on macOS and Linux
+    /// whatever their overcommit (the review's m1: the cases before stopped at the byte count's
+    /// check and never reached the call). Past `isize::MAX` bytes, and past the word count's
+    /// overflow, the error comes before any call.
     #[test]
     fn a_refused_mapping_is_an_error() {
-        // Past any address space, and an overflow of the byte count: errors, never a fallback.
-        assert!(Mapping::new(1 << 60).is_err());
-        assert!(Mapping::new(usize::MAX).is_err());
+        let refused = Mapping::new(1 << 59).expect_err("no system maps 2^62 bytes");
+        if cfg!(any(
+            target_os = "macos",
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )
+        )) {
+            assert!(
+                refused.raw_os_error().is_some(),
+                "mmap's refusal, with errno: {refused}"
+            );
+        }
+        for words in [1 << 60, usize::MAX] {
+            let error = Mapping::new(words).expect_err("past isize::MAX bytes");
+            assert_eq!(
+                error.kind(),
+                io::ErrorKind::InvalidInput,
+                "{words}: {error}"
+            );
+            assert!(error.raw_os_error().is_none(), "{words}: no call made");
+        }
     }
 }

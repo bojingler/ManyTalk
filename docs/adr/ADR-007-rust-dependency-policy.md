@@ -236,9 +236,14 @@ would write ourselves.
   reached by nothing afterwards — the drop keeps), the slice the type lends through `Deref` (its
   own words until the drop, atomics read through shared borrows alone), the plain `&mut [u64]`
   view `words_mut` lends while the value is borrowed alone (the loader's decode), and `Send` and
-  `Sync`, as `Box<[AtomicU64]>`'s; the fallback's `alloc_zeroed` and `dealloc` calls. In `mt-heap`
-  the measuring build `placement` lends its offset words from a `Mapping` (its blocks were the
-  allocator's before), and on Windows' reservation arm one block views the loader's plain words as
+  `Sync`, as `Box<[AtomicU64]>`'s; the fallback's `alloc_zeroed` and `dealloc` calls. The
+  declarations hold on macOS and on Linux's x86-64 and AArch64 (`MAP_ANONYMOUS` 0x20, a 64-bit
+  `off_t`), the systems the type maps on; Linux elsewhere takes the fallback (the review's n3). A
+  failed `munmap` is ignored, never a panic in the drop: the pages stay mapped and nothing reaches
+  them (n2). In `mt-heap` the default arm adds no `unsafe`; the measuring build `placement` lends
+  its offset words from a `Mapping` (its blocks were the allocator's before), with one new block,
+  `plain_mut`'s view of its lent words as `u64`s for the loader's decode, its drop's block that
+  rebuilt a box gone; and on Windows' reservation arm one block views the loader's plain words as
   `u64`s for its decode, where `Space::over`'s cast of the loader's vector stood. No dependency is
   added.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
