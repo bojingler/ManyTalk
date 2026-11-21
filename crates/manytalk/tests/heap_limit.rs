@@ -341,20 +341,24 @@ fn a_live_set_above_half_the_ceiling_runs_under_auto_and_is_out_of_memory_under_
 }
 
 /// ADR-034 E.4, C.1 (`heap_limit.rs`' second check; slice WS-RC2): out of memory falls at C′ — a
-/// heap filled under a 64 MiB ceiling reports its capacity at C′, 8 208 164 words (since slice
-/// WS-RC6 the shadow pool's one buffer lies beside the tables below 4 096 regions), where
-/// `--gc-compact never` reports it at half the ceiling, 4 194 304 words —, the request that does
-/// not fit the fill's; and the heap's switch is said by `compactions`, read under a lease that
-/// catches the exhaustion.
+/// heap filled under a 64 MiB ceiling at four copy threads reports its capacity at C′, 8 196 135
+/// words (since slice WS-RC6 the ceiling less the shadow pool's four buffers, 16 384 words, and
+/// the side tables' 352 bytes per region; 8 208 250 before), where `--gc-compact never` reports
+/// it at half the ceiling, 4 194 304 words —, the request that does not fit the fill's; and the
+/// heap's switch is said by `compactions`, read under a lease that catches the exhaustion.
 #[test]
 fn out_of_memory_falls_at_c_prime() {
     let Some(image) = kernel() else { return };
     let ceiling = 64 << 17;
-    let c_prime = mt_heap::compact::compacting_bound_words(ceiling);
-    assert_eq!(c_prime, 8_208_164);
+    let pool = mt_heap::compact::shadow_buffers(4, ceiling) * mt_heap::compact::SHADOW_BUFFER_WORDS;
+    assert_eq!(pool, 16_384);
+    let c_prime = mt_heap::compact::compacting_bound_words(ceiling, pool);
+    assert_eq!(c_prime, 8_196_135);
     let fill = "| list | list := OrderedCollection new: 100000. \
                 [ true ] whileTrue: [ list add: (Array new: 1000) ]. 1";
     for executor in EXECUTORS {
+        let threads = [executor, &["--gc-threads", "4"][..]].concat();
+        let executor: &[&str] = &threads;
         let output = limited(image, ["--heap-limit", "64M"], fill, executor);
         assert_fatal_out_of_memory(&output, "auto");
         assert_eq!(requested_words(&output), 1002);
@@ -370,7 +374,8 @@ fn out_of_memory_falls_at_c_prime() {
 /// at the same collection points whether it copies (`auto`, which copies a fixed heap) or compacts
 /// (`always`) — the iterations at which the collection count moved, compared one by one (the
 /// review's n5) —, and under `always` every collection compacted, its side tables held over the
-/// carved words alone — at most about 2.2 % of the fixed heap's words —, the idle semispace never
+/// carved words alone — at most about 2.2 % of the fixed heap's words, and since slice WS-RC6 the
+/// shadow pool beside them, at most a 128th —, the idle semispace never
 /// touched (`mt-heap`'s `a_fixed_heap_under_always_holds_about_1_02_times_its_size` reads the
 /// pages).
 #[test]
@@ -425,7 +430,7 @@ fn the_fixed_heap_under_always_compacts_at_the_copys_collection_points() {
     );
     let side_words = compacted[1];
     assert!(
-        side_words > 0 && side_words <= (32 << 17) * 23 / 1000,
+        side_words > 0 && side_words <= (32 << 17) * 22 / 1000 + (32 << 17) / 128,
         "{side_words} words of side tables"
     );
 }

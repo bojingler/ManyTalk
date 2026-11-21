@@ -466,24 +466,22 @@ fn the_adversarial_order_lays_the_heap_out_as_the_oracle() {
     result.unwrap();
 }
 
-/// A.3: the side tables are 360 bytes per region of 16 KiB — 256 of bitmap, 64 of block offsets,
-/// 32 of record and, since slice WS-RC6 (D132), 8 of shadow pool —, about 2.2 % of the words they
-/// cover.
+/// A.3: the side tables are 352 bytes per region of 16 KiB since slice WS-RC6 (D132) — 256 of
+/// bitmap, 64 of block offsets, 32 of record —, about 2.15 % of the words they cover; C.1 as
+/// amended: C′ = (C − P) × 16 384 ÷ 16 736, P the shadow pool, a buffer of 4 096 words for each
+/// copy thread the heap starts with, at most one 128th of the ceiling.
 #[test]
-fn the_side_tables_are_360_bytes_a_region() {
-    assert_eq!(
-        size_of::<crate::compact::Region>() + 8 * crate::compact::POOL_WORDS_PER_REGION,
-        40
-    );
+fn the_side_tables_are_352_bytes_a_region_and_c_prime_reserves_the_pool() {
+    assert_eq!(size_of::<crate::compact::Region>(), 32);
     let words = 1 << 27;
     let bytes = side_table_bytes(words);
     let regions = words / crate::compact::REGION_WORDS;
     assert!(
-        (bytes - 360 * regions) < 400,
+        (bytes - 352 * regions) < 400,
         "{bytes} for {regions} regions"
     );
     let share = bytes as f64 / (words * 8) as f64;
-    assert!((0.0219..0.0221).contains(&share), "{share}");
+    assert!((0.0214..0.0215).contains(&share), "{share}");
     assert_eq!(Compaction::parse("always"), Some(Compaction::Always));
     assert_eq!(Compaction::parse(" never"), Some(Compaction::Never));
     // Slice WS-RC2 (B.1): `auto`, the default; slice WS-RC2d (B.3, D116): `budget` retired.
@@ -493,50 +491,46 @@ fn the_side_tables_are_360_bytes_a_region() {
     assert_eq!(Compaction::parse("budget"), None);
     assert_eq!(Compaction::Always.name(), "always");
     assert_eq!(Compaction::Auto.name(), "auto");
-    // C.1: C′ = C × 16 384 ÷ 16 744, the threshold and its side tables within the ceiling: the
-    // release machine's default 32 GiB ceiling bounds the threshold at about 31.3 GiB.
-    let ceiling = 32usize << 27;
-    let c_prime = crate::compact::compacting_bound_words(ceiling);
+    // The pool: a buffer for each copy thread at the start, at most a 128th of the memory.
+    let buffers = crate::compact::shadow_buffers;
+    let buffer = crate::compact::SHADOW_BUFFER_WORDS;
+    let gib = 1usize << 27;
+    assert_eq!(buffers(15, 32 * gib), 15);
+    assert_eq!(buffers(63, 32 * gib), 63);
+    assert_eq!(buffers(127, 32 * gib), 127);
+    assert_eq!(buffers(0, 32 * gib), 1, "at least one thread");
     assert_eq!(
-        c_prime,
-        ceiling / 16_744 * 16_384 + ceiling % 16_744 * 16_384 / 16_744
+        buffers(15, 8 << 20),
+        15,
+        "15 of the 16 a 64 MiB ceiling allows"
     );
-    // Within the ceiling but for the tables' one block and one region more (`side_table_bytes`).
-    assert!((c_prime + side_table_bytes(c_prime) / 8).abs_diff(ceiling) < 64);
-    // Where the threshold covers 257 to 4 095 regions the shadow pool is one buffer beside the
-    // tables (WS-RC6, the integrator's ruling): C′ less about its 4 096 words, or the cap's
-    // regions where that leaves no more; the threshold and the tables within the ceiling, and C′
-    // the largest such threshold but for the tables' one block and region more; the forms meet
-    // at 256 and at 4 096 regions.
-    let held = |t: usize| t + side_table_bytes(t) / 8;
-    for ceiling in [
-        8000,
-        530_000,
-        536_000,
-        540_000,
-        1 << 20,
-        6 << 20,
-        8 << 20,
-        8_572_928,
-        9 << 20,
+    assert_eq!(buffers(63, 8 << 20), 16, "a 128th of 64 MiB: 16 buffers");
+    assert_eq!(buffers(15, (1 << 19) - 1), 0, "none below 4 MiB");
+    assert_eq!(buffers(15, 1 << 19), 1);
+    for (threads, ceiling) in [
+        (15, 32 * gib),
+        (63, 32 * gib),
+        (127, 32 * gib),
+        (15, 8 << 20),
     ] {
-        let c_prime = crate::compact::compacting_bound_words(ceiling);
-        assert!(held(c_prime) <= ceiling + 64, "{ceiling}: {c_prime}");
+        let pool = buffers(threads, ceiling) * buffer;
+        assert!(pool * 128 <= ceiling, "{threads} threads: at most a 128th");
+        let c_prime = crate::compact::compacting_bound_words(ceiling, pool);
+        let plain =
+            (ceiling - pool) / 16_736 * 16_384 + (ceiling - pool) % 16_736 * 16_384 / 16_736;
+        assert_eq!(c_prime, plain, "{threads} threads, {ceiling} words");
+        // The threshold, its tables and the pool within the ceiling but for the tables' one block
+        // and one region more (`side_table_bytes`).
         assert!(
-            held(c_prime + 65) > ceiling,
-            "{ceiling}: {c_prime} is not the largest"
+            (c_prime + side_table_bytes(c_prime) / 8 + pool).abs_diff(ceiling) < 64,
+            "{threads} threads"
         );
-        let plain = ceiling / 16_744 * 16_384 + ceiling % 16_744 * 16_384 / 16_744;
-        assert!(
-            plain - c_prime <= 4096,
-            "{ceiling}: {plain} against {c_prime}"
-        );
-        if ceiling <= 530_000 || ceiling >= 8_572_928 {
-            assert_eq!(c_prime, plain, "{ceiling}: the shared form");
-        }
     }
-    let gib = c_prime as f64 * 8.0 / f64::from(1 << 30);
-    assert!((31.3..31.32).contains(&gib), "{gib} GiB");
+    // The release machine's default 32 GiB ceiling at 15 threads: the pool 480 KiB, the threshold
+    // about 31.3 GiB, as before.
+    let c_prime = crate::compact::compacting_bound_words(32 * gib, 15 * buffer);
+    let threshold = c_prime as f64 * 8.0 / f64::from(1 << 30);
+    assert!((31.3..31.33).contains(&threshold), "{threshold} GiB");
     // Made at the first compaction over the reservation (C.4).
     let (mut heap, survivors) = moving_heap_with(8, Compaction::Always);
     assert_eq!(heap.shared.rule.compactor.side_table_bytes(), 0);
@@ -605,7 +599,7 @@ pub(crate) fn by_one_of(what: &str, checks: &[&str]) -> bool {
 const LAYOUT_ORACLE: &str = "from the layout oracle's";
 const VERIFIER: &str = "heap-verify (ADR-034";
 const RECORDS: &str = "the roots' records differ between the mark and the rewrite visit";
-const THIRD_VISIT: &str = "the third visit";
+pub(crate) const THIRD_VISIT: &str = "the third visit";
 
 /// What catches a slide that overwrote words another slide had not read: the layout oracle or the
 /// verifier when the heap comes out whole, or, when the overwritten words are read again inside the

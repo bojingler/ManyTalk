@@ -51,8 +51,13 @@
 //!    it; once its own waits are done it is copied back (`Job::copy_back`), its objects past a
 //!    piece rewritten in pieces after, and the buffer goes back to the pool. A shadow whose waits
 //!    end before a thread takes it slides in place, as without shadows; one thread never takes a
-//!    buffer. So the chains are at most about the cap and two, and the words shadowed are copied
-//!    twice.
+//!    buffer. So the plan's chains are at most about the cap and two, and **with a buffer for
+//!    each copy thread the run's chain of waits** — a buffer's reuse among its waits — **is about
+//!    n ÷ T + k** for n regions slid at T threads (the integrator's ruling on the independent
+//!    review's M1: the cap bounds the plan; the pool's size bounds the run). The words shadowed
+//!    are copied twice. A region whose write range passes two regions (a large object's) is never
+//!    shadowed, so a run of such regions still chains: each step one object's move, its slots
+//!    rewritten in pieces off the chain.
 //! 4. **Install**. No flip: the top lowered to the live words, the chunk table and the `IdTable`
 //!    installed, the ephemeron roots settled, the census's hooks, the rule's threshold, the
 //!    statistics; the bitmap and the regions' first-object records cleared by the job (see the
@@ -66,13 +71,14 @@
 //! old one nor the new, at any thread count.
 //!
 //! **The side tables** (`SideTables`; A.3, C.4): the bitmap (one bit per word and one word more),
-//! the block offsets (16 bits per block), the region records (32 bytes) and, since slice WS-RC6,
-//! the shadow pool (one word per region, [`POOL_WORDS_PER_REGION`]), 360 bytes per region of
-//! 16 KiB, made at the heap's first compaction over the semispace's reservation's share: off
-//! Windows' reservation arm three zeroed allocations backed as touched; on the arm (slice WS-RC3;
-//! A.9, C.4) three reservations of their own, nothing committed, whose share of the carved words
-//! each compaction commits ahead of its mark (`SideTables::take_up`); under `--zeroed-semispaces`
-//! three zeroed allocations committed whole. A refusal — of the tables, or on the arm of that
+//! the block offsets (16 bits per block) and the region records (32 bytes since slice WS-RC6),
+//! 352 bytes per region of 16 KiB, and since slice WS-RC6 the shadow pool beside them, a buffer of
+//! two regions for each copy thread the heap starts with, at most a 128th of its memory
+//! ([`shadow_buffers`]); made at the heap's first compaction, the three over the semispace's
+//! reservation's share: off Windows' reservation arm four zeroed allocations backed as touched; on
+//! the arm (slice WS-RC3; A.9, C.4) four reservations of their own, nothing committed, the
+//! tables' share of the carved words and the pool whole committed ahead of each compaction's mark
+//! (`SideTables::take_up`); under `--zeroed-semispaces` four zeroed allocations committed whole. A refusal — of the tables, or on the arm of that
 //! commit, whose pages are then given back — leaves the compaction impossible: the collection
 //! copies within its reservation, the round at the copying bound (C.4; slice WS-RC2,
 //! `SharedHeap::side_tables_refused`). Since slice WS-RC2 they are held while the heap compacts
@@ -183,32 +189,27 @@ pub const SHADOW_CAP: usize = 256;
 /// that a large object's region, whose write range holds the object, is never shadowed.
 pub const SHADOW_BUFFER_WORDS: usize = 2 * REGION_WORDS;
 
-/// **The shadow pool's share** (ADR-034 A.3 as amended 2026-11-21; slice WS-RC6), in words per
-/// region of the words the side tables cover: one, 8 bytes, the share the region record gave up (40
-/// bytes to 32), so that the side tables stay A.3's 360 bytes per region and the pool is made,
-/// taken up, touched, committed, counted and given back with them (C.1, C.5, C.6). A compaction's
-/// pool is the share of its carved regions: one buffer of [`SHADOW_BUFFER_WORDS`] per 4 096
-/// regions, 64 MiB of heap — 16 buffers at 1 GiB —, and one from 257 regions ([`pool_share`]),
-/// every buffer returned at its shadow's copy back and taken again (a judgement: about one buffer
-/// per thread at work keeps the slide at its parallel rate, and the slide's bandwidth bounds that
-/// rate near 15 threads).
-pub const POOL_WORDS_PER_REGION: usize = 1;
+/// **The shadow pool's bound** (ADR-034 A.3, A.4 and C.1 as amended 2026-11-21; slice WS-RC6, the
+/// integrator's ruling on the independent review's M1): the pool holds at most one 128th of the
+/// heap's memory, its ceiling (or its fixed size, or its reservation), in buffers of
+/// [`SHADOW_BUFFER_WORDS`]; at most 0.8 % of it.
+pub const SHADOW_POOL_SHARE: usize = 128;
 
-/// The shadow pool's words that the side tables' share of the heap words below `to` holds (A.3 as
-/// amended): [`POOL_WORDS_PER_REGION`] for each region of the share, **and at least one buffer**
-/// where the share passes [`SHADOW_CAP`] regions, so that a compaction under 64 MiB carved has a
-/// buffer too (the integrator's ruling of 2026-11-21 on WS-RC6's question: D132 bounds every chain
-/// at the cap). A share of at most the cap's regions needs none: no chain of its compaction can
-/// pass the cap. The buffer's 32 KiB, beside the tables from 257 to 4 095 regions, lowers C′ there
-/// ([`compacting_bound_words`]).
-pub const fn pool_share(to: usize) -> usize {
-    let regions = to.div_ceil(REGION_WORDS);
-    let share = regions * POOL_WORDS_PER_REGION;
-    if regions <= SHADOW_CAP || share >= SHADOW_BUFFER_WORDS {
-        share
-    } else {
-        SHADOW_BUFFER_WORDS
-    }
+/// **The shadow pool's buffers** (ADR-034 A.4 as amended; the integrator's ruling on the review's
+/// M1): one for each of the heap's copy threads at its start (`threads`, at least one), at most
+/// [`SHADOW_POOL_SHARE`]'s share of `words`, the heap's memory, and at most
+/// [`MAX_SHADOW_BUFFERS`]. A buffer is held from its shadow's take to its copy back, which waits
+/// about [`SHADOW_CAP`] regions for the segment below; with a buffer for every thread the slides
+/// of as many segments run at once, so that the run's chain of waits is about n ÷ T + k regions
+/// for n regions slid at T threads, where fewer buffers leave it about n ÷ (B + 1). None below
+/// 128 buffers' words (4 MiB of a heap of 2 048-word regions), whose compactions cannot have a
+/// chain past the cap. Made with the side tables, a table of its own beside theirs, and counted,
+/// committed and given back with them ([`SideTables`]); C′ reserves it ([`compacting_bound_words`]).
+pub fn shadow_buffers(threads: usize, words: usize) -> usize {
+    threads
+        .clamp(1, crate::MAX_COPY_THREADS as usize)
+        .min(words / SHADOW_POOL_SHARE / SHADOW_BUFFER_WORDS)
+        .min(MAX_SHADOW_BUFFERS)
 }
 
 /// The most buffers one compaction's pool holds: the shadow state's twelve bits of buffer.
@@ -335,36 +336,16 @@ impl Compaction {
     }
 }
 
-/// C′ in words for a ceiling of `ceiling` words (ADR-034 C.1): C × 16 384 ÷ 16 744, about 0.978 C
-/// — the threshold and its side tables (A.3's 360 bytes per region of 16 KiB, the shadow pool's
-/// share among them since slice WS-RC6) within the ceiling, counted in the ceiling's unit, the
-/// heap's memory. Where that threshold would cover 257 to 4 095 regions (a ceiling of about 4.1
-/// to 65.4 MiB) the pool is one buffer of 4 096 words beside the tables' 352 bytes per region
-/// ([`pool_share`]), so there C′ is (C − 4 096) × 16 384 ÷ 16 736, about 32 KiB less, or the cap's
-/// 256 regions less a word where that leaves no more.
-pub fn compacting_bound_words(ceiling: usize) -> usize {
+/// C′ in words for a ceiling of `ceiling` words and a shadow pool of `pool` words (ADR-034 C.1, as
+/// amended 2026-11-21 by slice WS-RC6): (C − P) × 16 384 ÷ 16 736 — the threshold and its side
+/// tables (A.3's 352 bytes per region of 16 KiB) within the ceiling less the pool, all counted in
+/// the ceiling's unit, the heap's memory. The pool is at most one 128th of the ceiling
+/// ([`shadow_buffers`]), so C′ is at least about 0.971 C, about 0.979 C where the pool is small
+/// against it (15 threads' 480 KiB at the release machine's 32 GiB).
+pub fn compacting_bound_words(ceiling: usize, pool: usize) -> usize {
     let per_region = (REGION_WORDS * 8) as u128;
     let tables = (REGION_BLOCKS * 10 + size_of::<Region>()) as u128;
-    let pool = (POOL_WORDS_PER_REGION * 8) as u128;
-    let regions = |words: u128| words / REGION_WORDS as u128 + 1;
-    let (cap, whole) = (
-        SHADOW_CAP as u128,
-        (SHADOW_BUFFER_WORDS / POOL_WORDS_PER_REGION) as u128,
-    );
-    let shared = ceiling as u128 * per_region / (per_region + tables + pool);
-    let bound = if regions(shared) <= cap || regions(shared) >= whole {
-        shared
-    } else {
-        // From 257 to 4 095 regions the pool is one buffer beside the tables (`pool_share`); where
-        // that leaves no more than the cap's regions, the threshold is the cap's regions.
-        let buffered = (ceiling as u128).saturating_sub(SHADOW_BUFFER_WORDS as u128) * per_region
-            / (per_region + tables);
-        if regions(buffered) > cap {
-            buffered
-        } else {
-            cap * REGION_WORDS as u128 - 1
-        }
-    };
+    let bound = (ceiling.saturating_sub(pool) as u128) * per_region / (per_region + tables);
     usize::try_from(bound).unwrap_or(usize::MAX)
 }
 
@@ -433,7 +414,9 @@ thread_local! {
 pub(crate) struct SlideReadings {
     /// The plan's answers.
     pub(crate) plan: PlanReadings,
-    /// The pool's buffers.
+    /// The run's chain of waits (`Run`; the review's M1).
+    pub(crate) run_chain: usize,
+    /// The pool's buffers lent.
     pub(crate) buffers: usize,
     /// The shadows slid into a buffer, each copied back once.
     pub(crate) buffered: usize,
@@ -700,10 +683,11 @@ impl<T: mt_platform::Atomics> Table<T> {
 #[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
 thread_local! {
     /// The heap words whose share each side table this thread makes may commit — the bitmap, the
-    /// block offsets, the region records — or `None` for no limit
+    /// block offsets, the region records —, and the shadow pool's words it may commit (slice
+    /// WS-RC6, the review's n4), or `None` for no limit
     /// ([`side_commit_limit_here`], [`side_table_commit_limits_here`]).
-    static SIDE_COMMIT_LIMITS: std::cell::Cell<[Option<usize>; 3]> =
-        const { std::cell::Cell::new([None; 3]) };
+    static SIDE_COMMIT_LIMITS: std::cell::Cell<[Option<usize>; 4]> =
+        const { std::cell::Cell::new([None; 4]) };
 }
 
 /// Has the side tables this thread makes on the reservation's arm refuse every commit past the
@@ -711,14 +695,14 @@ thread_local! {
 /// of C.4's refusal on the arm (ADR-034 C.4, A.9; WS-RC2's review n2; slice WS-RC3).
 #[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
 pub(crate) fn side_commit_limit_here(words: Option<usize>) {
-    side_table_commit_limits_here([words; 3]);
+    side_table_commit_limits_here([words, words, words, None]);
 }
 
 /// [`side_commit_limit_here`] for each table of its own — the bitmap, the block offsets, the
-/// region records —, so that a commit ahead may be granted for one table and refused for a later
-/// one (WS-RC3's review m3).
+/// region records, in heap words, and the shadow pool, in its own words (slice WS-RC6) —, so that
+/// a commit ahead may be granted for one table and refused for a later one (WS-RC3's review m3).
 #[cfg(all(test, windows, not(feature = "zeroed-semispaces")))]
-pub(crate) fn side_table_commit_limits_here(words: [Option<usize>; 3]) {
+pub(crate) fn side_table_commit_limits_here(words: [Option<usize>; 4]) {
     SIDE_COMMIT_LIMITS.with(|l| l.set(words));
 }
 
@@ -771,9 +755,8 @@ fn touch_pages<T>(slice: &[T], touch: impl Fn(&T)) {
     }
 }
 
-/// One region's record (A.3, A.4): 32 bytes since slice WS-RC6 (D132), the 8 it gave up the shadow
-/// pool's share ([`POOL_WORDS_PER_REGION`]): the plan's one sweep no longer keeps the range each
-/// region waits for.
+/// One region's record (A.3, A.4): 32 bytes since slice WS-RC6 (D132), the shadow state in its
+/// old padding: the plan's one sweep no longer keeps the range each region waits for.
 #[derive(Debug)]
 #[repr(C)]
 pub(crate) struct Region {
@@ -835,11 +818,13 @@ pub(crate) struct Region {
 /// share of whole regions ahead of the mark and of the work between rounds' touch, a refusal
 /// answered (C.4), and a give-back decommits every committed page and keeps the reservations; the
 /// next commit hands the pages out zeroed. Elsewhere, under `--zeroed-semispaces`, and where the
-/// system refuses a give-back, they are freed instead (`SharedHeap::give_back_side_tables`).
+/// system refuses a give-back, they are freed instead (`SharedHeap::give_back_side_tables`). **The
+/// shadow pool** (slice WS-RC6) is taken up, committed and given back whole with the tables' first
+/// share, and counted whole with them wherever they are counted (`gc::side_table_words`).
 ///
 /// **One borrow for a compaction's stop** (A.9; slice WS-RC3): a compaction reads and writes the
 /// tables through [`Side`], borrowed once after its commit ahead ([`view`](Self::view)): on the
-/// arm the three committed prefixes, elsewhere the tables themselves.
+/// arm the four committed prefixes, elsewhere the tables themselves.
 ///
 /// **The last region's tail** (the review's n2, accepted): a compaction's count and clear write
 /// the blocks of the region that holds its top whole, up to 31 bitmap and block-offset words past
@@ -857,10 +842,13 @@ pub(crate) struct SideTables {
     offsets: Storage<AtomicU16>,
     /// Per region, its record.
     regions: Storage<Region>,
-    /// The shadow pool (D132): [`POOL_WORDS_PER_REGION`] words per region and at least one buffer
-    /// ([`pool_share`]), a compaction's buffers
-    /// the share of its carved regions, [`SHADOW_BUFFER_WORDS`] each.
+    /// The shadow pool (D132): the heap's [`shadow_buffers`] buffers of [`SHADOW_BUFFER_WORDS`], a
+    /// compaction's those of its copy threads, a table of its own beside the others, in use with
+    /// them and given back with them whole.
     pool: Storage<AtomicU64>,
+    /// The pool's words, committed whole on the arm.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pool_words: usize,
     /// The words the tables cover: a semispace's carved words up to it.
     words: usize,
     /// The heap words whose share of the tables is in use: taken up by a compaction or the touch
@@ -1033,16 +1021,17 @@ impl Side<'_> {
 }
 
 impl SideTables {
-    /// Tables over `words` words, or `None` when the system refuses them (C.4).
+    /// Tables over `words` words and a shadow pool of `pool` words, or `None` when the system
+    /// refuses them (C.4).
     #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
-    pub(crate) fn try_new(words: usize) -> Option<SideTables> {
+    pub(crate) fn try_new(words: usize, pool: usize) -> Option<SideTables> {
         let blocks = words / BLOCK_WORDS + 1;
         let regions = words / REGION_WORDS + 1;
         Some(SideTables {
             bits: try_zeroed(blocks)?,
             offsets: try_zeroed(blocks)?,
             regions: try_zeroed(regions)?,
-            pool: try_zeroed(pool_share(words + 1))?,
+            pool: try_zeroed(pool)?,
             words,
             used: AtomicUsize::new(0),
             given: AtomicUsize::new(0),
@@ -1051,26 +1040,28 @@ impl SideTables {
         })
     }
 
-    /// Tables over `words` words on Windows' reservation arm (A.9, C.4; slice WS-RC3): three
-    /// reservations, none of it committed, or under `--zeroed-semispaces` (`plain`) three zeroed
-    /// allocations committed whole (C.4); `None` when the system refuses them.
+    /// Tables over `words` words and a shadow pool of `pool` words on Windows' reservation arm
+    /// (A.9, C.4; slice WS-RC3, the pool since WS-RC6): four reservations, none of it committed,
+    /// or under `--zeroed-semispaces` (`plain`) four zeroed allocations committed whole (C.4);
+    /// `None` when the system refuses them.
     #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-    pub(crate) fn try_new(words: usize, plain: bool) -> Option<SideTables> {
+    pub(crate) fn try_new(words: usize, pool: usize, plain: bool) -> Option<SideTables> {
         let blocks = words / BLOCK_WORDS + 1;
         let regions = words / REGION_WORDS + 1;
         // The tests of a refused commit (`side_table_commit_limits_here`): each table's share of
-        // so many words.
+        // so many words, the pool's so many of its own words.
         #[cfg(test)]
         let limits = SIDE_COMMIT_LIMITS.with(std::cell::Cell::get);
         #[cfg(not(test))]
-        let limits: [Option<usize>; 3] = [None; 3];
-        let [bits_limit, offsets_limit, regions_limit] = limits;
+        let limits: [Option<usize>; 4] = [None; 4];
+        let [bits_limit, offsets_limit, regions_limit, pool_limit] = limits;
         let blocks_of = |w: usize| w / BLOCK_WORDS + 1;
         Some(SideTables {
             bits: Table::new(blocks, plain, bits_limit.map(blocks_of))?,
             offsets: Table::new(blocks, plain, offsets_limit.map(blocks_of))?,
             regions: Table::new(regions, plain, regions_limit.map(|w| w / REGION_WORDS + 1))?,
-            pool: Table::new(pool_share(words + 1), plain, None)?,
+            pool: Table::new(pool, plain, pool_limit)?,
+            pool_words: pool,
             words,
             used: AtomicUsize::new(0),
             given: AtomicUsize::new(0),
@@ -1135,9 +1126,10 @@ impl SideTables {
                 &self.regions,
                 share(&self.regions, REGION_WORDS, used, given),
             ));
-            let n = self.pool.len();
-            let (p0, p1) = (pool_share(used).min(n), pool_share(given).min(n));
-            let _ = mt_platform::take_back(widened(&self.pool, &self.pool[p0.min(p1)..p1]));
+            // The pool, given back whole with the tables, taken back whole with their first share.
+            if used == 0 {
+                let _ = mt_platform::take_back(&self.pool[..]);
+            }
         }
         self.used.store(to, Ordering::Relaxed);
         true
@@ -1161,7 +1153,7 @@ impl SideTables {
         let granted = self.bits.commit_to(regions * REGION_BLOCKS)
             && self.offsets.commit_to(regions * REGION_BLOCKS)
             && self.regions.commit_to(regions)
-            && self.pool.commit_to(pool_share(to));
+            && self.pool.commit_to(self.pool_words);
         if granted {
             self.used.store(to, Ordering::Relaxed);
         }
@@ -1193,7 +1185,7 @@ impl SideTables {
         let bits = mt_platform::give_back(share(&self.bits, BLOCK_WORDS, 0, used));
         let offsets = mt_platform::give_back(share(&self.offsets, BLOCK_WORDS, 0, used));
         let regions = mt_platform::give_back(share(&self.regions, REGION_WORDS, 0, used));
-        let pool = mt_platform::give_back(&self.pool[..pool_share(used).min(self.pool.len())]);
+        let pool = mt_platform::give_back(&self.pool[..]);
         let bytes = bits.ok()? + offsets.ok()? + regions.ok()? + pool.ok()?;
         #[cfg(test)]
         self.given_bytes.fetch_add(bytes, Ordering::Relaxed);
@@ -1243,7 +1235,7 @@ impl SideTables {
     }
 
     /// The bytes the tables hold committed on the reservation's arm: each table's committed
-    /// elements, or an allocation's whole — three acquire loads, no system call.
+    /// elements, or an allocation's whole — four acquire loads, no system call.
     #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
     pub(crate) fn committed_bytes(&self) -> usize {
         self.bits.committed() * 8
@@ -1298,14 +1290,8 @@ impl SideTables {
                 .dest
                 .compare_exchange(v, v, Ordering::Relaxed, Ordering::Relaxed);
         });
-        let (p0, p1) = (
-            pool_share(from).min(side.pool.len()),
-            pool_share(to).min(side.pool.len()),
-        );
-        touch_pages(&side.pool[p0.min(p1)..p1], |word| {
-            let v = word.load(Ordering::Relaxed);
-            let _ = word.compare_exchange(v, v, Ordering::Relaxed, Ordering::Relaxed);
-        });
+        // The shadow pool is touched by the shadows that take its buffers, in the pause; on the
+        // arm the take-up above committed it.
         true
     }
 
@@ -1540,6 +1526,23 @@ macro_rules! seeded {
     }};
 }
 
+/// **The run's chain of waits** (D132 as the independent review's M1 reads it; the test and `gc-log`
+/// builds): the depth each slide, slide into a buffer and copy back reaches as the run makes it —
+/// one more than the latest of what it waited for: a slide its waits' reads, a shadow's slide into
+/// its buffer the copy back that last returned that buffer, a copy back its waits' reads and its
+/// own slide —, so that a buffer's reuse counts as the wait it is. The plan's chain
+/// ([`PlanReadings::chain`]) counts no buffer.
+#[cfg(any(test, feature = "gc-log"))]
+struct Run {
+    /// Per region of the list, the latest depth of the reads it waits for (and, for a shadow, of
+    /// its own slide into its buffer).
+    ready: std::sync::OnceLock<Box<[AtomicU32]>>,
+    /// Per buffer, the depth of the copy back that last returned it.
+    buffers: Box<[AtomicU32]>,
+    /// The deepest so far.
+    longest: AtomicU32,
+}
+
 /// One compaction, shared by its threads.
 pub(crate) struct Job<'a> {
     /// The active semispace, one view for the whole stop (A.9).
@@ -1582,8 +1585,13 @@ pub(crate) struct Job<'a> {
     /// The buffers free, and how many (a hint read without the lock).
     free: Mutex<Vec<u16>>,
     free_count: AtomicUsize,
+    /// The buffers the pool hands out: its buffers, the plan's shadows at most; set by the summary.
+    lent: AtomicUsize,
     /// The plan's shadows, positions in `ne`, ascending; set with `ne`.
     shadows: std::sync::OnceLock<Box<[u32]>>,
+    /// The run's chain of waits (the test and `gc-log` builds; the review's M1).
+    #[cfg(any(test, feature = "gc-log"))]
+    run: Run,
     /// The first of them a thread may still take: those below it are taken or slid in place.
     next_shadow: AtomicUsize,
     deques: Box<[Donation]>,
@@ -1947,13 +1955,48 @@ impl<'a> Job<'a> {
         if side.regions[s].shadow.load(Ordering::Relaxed) == IN_PLACE {
             lane.in_place += 1;
         }
-        self.unblock(lane, j);
+        let depth = self.run_depth(j, 0);
+        self.unblock(lane, j, depth);
     }
 
-    /// Lowers the counts of the regions the `j`-th one unblocks, its read range read, and hands
-    /// those that reach zero on ([`waits_done`](Self::waits_done)), so that the lowest is taken
-    /// first (the highest under the tests' adversarial order).
-    fn unblock(&self, lane: &mut Lane, j: usize) {
+    /// The run's depth of an item of the `j`-th region (`Run`; the test and `gc-log` builds): one
+    /// more than the latest of its waits' reads and `after`; 0 elsewhere.
+    #[inline]
+    fn run_depth(&self, j: usize, after: u32) -> u32 {
+        #[cfg(any(test, feature = "gc-log"))]
+        {
+            let ready = self
+                .run
+                .ready
+                .get()
+                .map_or(0, |r| r[j].load(Ordering::Acquire));
+            let depth = ready.max(after) + 1;
+            self.run.longest.fetch_max(depth, Ordering::Relaxed);
+            depth
+        }
+        #[cfg(not(any(test, feature = "gc-log")))]
+        {
+            let _ = (j, after);
+            0
+        }
+    }
+
+    /// Records that the `d`-th region waits for a read of the run's depth `depth` (`Run`).
+    #[inline]
+    fn run_waits(&self, d: usize, depth: u32) {
+        #[cfg(any(test, feature = "gc-log"))]
+        if let Some(ready) = self.run.ready.get() {
+            ready[d].fetch_max(depth, Ordering::AcqRel);
+        }
+        #[cfg(not(any(test, feature = "gc-log")))]
+        let _ = (d, depth);
+    }
+
+    /// Lowers the counts of the regions the `j`-th one unblocks, its read range read at the run's
+    /// depth `depth` (`Run`), and hands those that reach zero on
+    /// ([`waits_done`](Self::waits_done)), so that the lowest is taken first (the highest under the
+    /// tests' adversarial order).
+    fn unblock(&self, lane: &mut Lane, j: usize, depth: u32) {
         let side = self.side;
         let region = &side.regions[self.holding(j)];
         let (from, to) = (
@@ -1961,6 +2004,7 @@ impl<'a> Job<'a> {
             region.unblock_to.load(Ordering::Relaxed) as usize,
         );
         let mut unblock = |d: usize| {
+            self.run_waits(d, depth);
             if side.regions[self.holding(d)]
                 .waits
                 .fetch_sub(1, Ordering::AcqRel)
@@ -2093,7 +2137,18 @@ impl<'a> Job<'a> {
         if seeded!(self.switches, BufferReleasedEarly) {
             self.give_buffer(b);
         }
-        self.unblock(lane, j);
+        // The run's depth: one more than the copy back that last returned the buffer, and the
+        // copy back's wait for this slide.
+        #[cfg(any(test, feature = "gc-log"))]
+        let depth = {
+            let depth = self.run.buffers[b].load(Ordering::Acquire) + 1;
+            self.run.longest.fetch_max(depth, Ordering::Relaxed);
+            self.run_waits(j, depth);
+            depth
+        };
+        #[cfg(not(any(test, feature = "gc-log")))]
+        let depth = 0;
+        self.unblock(lane, j, depth);
         // The join: the second of this slide's end and the waits' end pushes the copy back, on
         // top of the regions just unblocked, so that the buffer comes back first.
         let mut now = state.load(Ordering::Acquire);
@@ -2151,6 +2206,13 @@ impl<'a> Job<'a> {
         }
         state.store(COPIED | (now & SHADOW_BUFFER), Ordering::Release);
         lane.copied_back += 1;
+        // The run's depth: one more than its waits' reads and its own slide; the buffer's next
+        // shadow waits for it.
+        let depth = self.run_depth(j, 0);
+        #[cfg(any(test, feature = "gc-log"))]
+        self.run.buffers[b].store(depth, Ordering::Release);
+        #[cfg(not(any(test, feature = "gc-log")))]
+        let _ = depth;
         if !seeded!(self.switches, BufferReleasedEarly) {
             self.give_buffer(b);
         }
@@ -3018,6 +3080,19 @@ impl Leader<'_, '_> {
             self.what_if = what_if(side, &ne, live, job.top, job.regions, dense);
         }
         job.live.store(live, Ordering::Relaxed);
+        // The buffers lent: the pool's, the plan's shadows at most (the integrator's ruling).
+        let lent = job.buffers.min(shadows.len());
+        {
+            let mut free = lock(&job.free);
+            free.retain(|&b| usize::from(b) < lent);
+            job.free_count.store(free.len(), Ordering::Relaxed);
+        }
+        job.lent.store(lent, Ordering::Relaxed);
+        #[cfg(any(test, feature = "gc-log"))]
+        let _ = job
+            .run
+            .ready
+            .set((0..ne.len()).map(|_| AtomicU32::new(0)).collect());
         let _ = job.ne.set(ne.into_boxed_slice());
         let _ = job.shadows.set(shadows.into_boxed_slice());
         live
@@ -3547,11 +3622,15 @@ impl SharedHeap {
             *held = None;
             let words = active.max_words().max(top);
             #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
-            let made = SideTables::try_new(words);
+            let made = SideTables::try_new(words, self.config.shadow_pool_words());
             // On the arm (A.9, C.4): reserved, nothing committed; under `--zeroed-semispaces`
             // zeroed allocations committed whole, as its semispaces are (ADR-027 B.2).
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-            let made = SideTables::try_new(words, self.config.zeroed_semispaces);
+            let made = SideTables::try_new(
+                words,
+                self.config.shadow_pool_words(),
+                self.config.zeroed_semispaces,
+            );
             match made {
                 Some(side) => *held = Some(side),
                 None => return false,
@@ -3693,7 +3772,8 @@ impl SharedHeap {
                 .map(|_| AtomicU64::new(0))
                 .collect()
         });
-        let pool = &side.pool[..pool_share(top + 1).min(side.pool.len())];
+        let pool = &side.pool[..(threads * SHADOW_BUFFER_WORDS)
+            .min(side.pool.len() / SHADOW_BUFFER_WORDS * SHADOW_BUFFER_WORDS)];
         #[cfg(test)]
         let pool = own_pool.as_deref().unwrap_or(pool);
         let buffers = (pool.len() / SHADOW_BUFFER_WORDS).min(MAX_SHADOW_BUFFERS);
@@ -3724,8 +3804,15 @@ impl SharedHeap {
             buffers,
             free: Mutex::new((0..buffers as u16).rev().collect()),
             free_count: AtomicUsize::new(buffers),
+            lent: AtomicUsize::new(0),
             shadows: std::sync::OnceLock::new(),
             next_shadow: AtomicUsize::new(0),
+            #[cfg(any(test, feature = "gc-log"))]
+            run: Run {
+                ready: std::sync::OnceLock::new(),
+                buffers: (0..buffers).map(|_| AtomicU32::new(0)).collect(),
+                longest: AtomicU32::new(0),
+            },
             deques: (0..threads).map(|_| Donation::new()).collect(),
             next_seat: AtomicUsize::new(1),
             phase: AtomicU64::new(0),
@@ -3968,7 +4055,7 @@ impl SharedHeap {
                 }
                 assert_eq!(
                     lock(&job.free).len(),
-                    job.buffers,
+                    job.lent.load(Ordering::Relaxed),
                     "D132: every buffer back in the pool"
                 );
             }
@@ -4032,7 +4119,8 @@ impl SharedHeap {
         LAST_SLIDE.with(|l| {
             l.set(Some(SlideReadings {
                 plan,
-                buffers: job.buffers,
+                run_chain: job.run.longest.load(Ordering::Relaxed) as usize,
+                buffers: job.lent.load(Ordering::Relaxed),
                 buffered,
                 in_place,
             }))
@@ -4190,7 +4278,8 @@ impl SharedHeap {
                     shadow_words: plan.shadow_words as u64,
                     shadows_buffered: buffered as u64,
                     shadows_in_place: in_place as u64,
-                    shadow_buffers: job.buffers as u64,
+                    shadow_buffers: job.lent.load(Ordering::Relaxed) as u64,
+                    chain_run: u64::from(job.run.longest.load(Ordering::Relaxed)),
                     rescans,
                     mark_ns: ns(started, mark_end),
                     summary_ns: ns(mark_end, summary_end),
@@ -4288,11 +4377,9 @@ impl SharedHeap {
     }
 }
 
-/// The side tables' share of `words` carved words, in bytes (A.3: 360 bytes per region of 16 KiB,
-/// about 2.2 %, the shadow pool's 8 among them; one buffer of pool, 32 KiB, from 257 to 4 095
-/// regions: [`pool_share`]).
+/// The side tables' share of `words` carved words, in bytes (A.3: 352 bytes per region of 16 KiB
+/// since slice WS-RC6, about 2.15 %): the bitmap, the block offsets and the region records, the
+/// shadow pool apart ([`shadow_buffers`]).
 pub fn side_table_bytes(words: usize) -> usize {
-    (words / BLOCK_WORDS + 1) * 10
-        + (words / REGION_WORDS + 1) * size_of::<Region>()
-        + pool_share(words + 1) * 8
+    (words / BLOCK_WORDS + 1) * 10 + (words / REGION_WORDS + 1) * size_of::<Region>()
 }

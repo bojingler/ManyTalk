@@ -50,7 +50,7 @@ fn memory(heap: &Heap) -> (usize, usize, usize) {
     let ([a, b], side) = heap.shared.rule.touched();
     let active = heap.shared.active.load(Ordering::Acquire);
     let (active, idle) = if active == 0 { (a, b) } else { (b, a) };
-    (idle, active, side_table_words(side))
+    (idle, active, side_table_words(&heap.shared.config, side))
 }
 
 /// ADR-034 B.2 (the switch and the return, each tested; E.2's `switch` row's shape): a heap
@@ -256,7 +256,8 @@ fn a_give_back_keeps_the_side_tables_and_the_next_compaction_makes_none() {
         if KEPT {
             assert_eq!(
                 compactor.side_table_bytes(),
-                crate::compact::side_table_bytes(ceiling),
+                crate::compact::side_table_bytes(ceiling)
+                    + heap.shared.config.shadow_pool_words() * 8,
                 "{compaction:?}: the side tables kept over the reservation"
             );
             let (used, given, bytes) = compactor.side_table_marks();

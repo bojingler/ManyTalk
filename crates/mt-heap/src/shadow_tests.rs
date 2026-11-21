@@ -11,11 +11,11 @@
 use mt_core::Oop;
 
 use crate::compact::{
-    Defect, Eager, PlanReadings, REGION_WORDS, Region, SHADOW_BUFFER_WORDS, SHADOW_CAP, SlidePlan,
-    adversarial_here, eager_here, last_slide, plan_slides, pool_share, shadow_buffers_here,
-    shadow_cap_here, side_table_bytes,
+    Defect, Eager, PlanReadings, REGION_WORDS, Region, SHADOW_BUFFER_WORDS, SHADOW_CAP,
+    SHADOW_POOL_SHARE, SlidePlan, adversarial_here, eager_here, last_slide, plan_slides,
+    shadow_buffers, shadow_buffers_here, shadow_cap_here, side_table_bytes,
 };
-use crate::compact_tests::{OVERWRITTEN, Snapshot, by_one_of, compacting, seeded};
+use crate::compact_tests::{OVERWRITTEN, Snapshot, THIRD_VISIT, by_one_of, compacting, seeded};
 use crate::copy_tests::{Rng, classes, counts};
 use crate::{AllocRequest, Heap, HeapConfig, RootSet};
 
@@ -316,45 +316,47 @@ fn the_sweep_waits_and_unblocks_as_a4_s_two_sweeps_did_and_its_chains_are_the_lo
     }
 }
 
-/// A.3 as amended (D132): the region record gave the shadow pool its 8 bytes, so the side tables
-/// stay 360 bytes per region — 256 of bitmap, 64 of block offsets, 32 of record, 8 of pool —, and
-/// C′ is unchanged from 4 096 regions up; a compaction's buffers are the share of its carved
-/// regions, one per 4 096, and below 4 096 regions one buffer, 32 KiB beside the tables (the
-/// integrator's ruling, 2026-11-21).
+/// A.3 and A.4 as amended (D132; the integrator's ruling on the review's M1): the side tables are
+/// 352 bytes per region — 256 of bitmap, 64 of block offsets, 32 of record — and the shadow pool a
+/// table beside them, a buffer of two regions' words for each copy thread the heap starts with, at
+/// most one 128th of its memory; none for a heap under 4 MiB, whose compactions cannot have a
+/// chain past the cap; the pool counted with the tables.
 #[test]
-fn the_pool_is_the_side_tables_share_within_360_bytes_a_region_and_a_buffer_below_it() {
+fn the_pool_holds_a_buffer_for_each_copy_thread_at_most_a_128th_of_the_heap() {
     assert_eq!(size_of::<Region>(), 32);
     let words = 1 << 27;
     let regions = words / REGION_WORDS;
-    assert!(side_table_bytes(words) - 360 * regions < 400);
+    assert!(side_table_bytes(words) - 352 * regions < 400);
     assert_eq!(SHADOW_BUFFER_WORDS, 2 * REGION_WORDS);
-    // One word of pool per region, a buffer two regions' words: one buffer per 4 096 regions.
-    assert_eq!(pool_share(words) / SHADOW_BUFFER_WORDS, 16);
-    assert_eq!(pool_share((1 << 27) + 1), regions + 1);
-    // Up to the cap's regions no buffer (no chain can pass the cap), from 257 to 4 096 regions one.
-    assert_eq!(pool_share(0), 0);
-    assert_eq!(pool_share(1), 1);
-    assert_eq!(pool_share(SHADOW_CAP * REGION_WORDS), SHADOW_CAP);
-    for words in [
-        SHADOW_CAP * REGION_WORDS + 1,
-        1000 * REGION_WORDS,
-        4096 * REGION_WORDS,
-    ] {
-        assert_eq!(pool_share(words), SHADOW_BUFFER_WORDS, "{words}");
-    }
-    assert_eq!(pool_share(4096 * REGION_WORDS + 1), SHADOW_BUFFER_WORDS + 1);
-    // The tables of a small heap: 360 bytes per region; of 1 000 regions, 352 and the buffer's
-    // 32 KiB.
-    let small = 1 << 18;
+    assert_eq!(shadow_buffers(15, words), 15);
+    assert_eq!(shadow_buffers(4096, words), 256, "a 128th of 1 GiB");
+    assert_eq!(shadow_buffers(15, SHADOW_CAP * REGION_WORDS - 1), 0);
+    // A heap below a 128th's buffer holds at most the cap's regions: its chains cannot pass it.
+    const { assert!(SHADOW_CAP * REGION_WORDS <= SHADOW_POOL_SHARE * SHADOW_BUFFER_WORDS) };
+    // The heap's configuration: its start's copy threads, its ceiling, fixed size or reservation.
+    let config = |threads: u32, max_words: usize, ceiling: Option<usize>| HeapConfig {
+        copy_threads: threads,
+        max_words,
+        ceiling_words: ceiling,
+        ..HeapConfig::default()
+    };
     assert_eq!(
-        side_table_bytes(small),
-        (small / 64 + 1) * 10 + (small / REGION_WORDS + 1) * 40
+        config(15, 1 << 28, None).shadow_pool_words(),
+        15 * SHADOW_BUFFER_WORDS
     );
-    let middle = 1000 * REGION_WORDS - 1;
     assert_eq!(
-        side_table_bytes(middle),
-        (middle / 64 + 1) * 10 + 1000 * 32 + SHADOW_BUFFER_WORDS * 8
+        config(63, 1 << 28, Some(8 << 20)).shadow_pool_words(),
+        16 * SHADOW_BUFFER_WORDS,
+        "a 128th of a 64 MiB ceiling"
     );
+    assert_eq!(config(15, 1 << 18, None).shadow_pool_words(), 0);
+    // Counted with the tables wherever they are counted.
+    let heap = config(4, 1 << 22, None);
+    assert_eq!(
+        crate::gc::side_table_words(&heap, 1 << 20),
+        side_table_bytes(1 << 20) / 8 + 4 * SHADOW_BUFFER_WORDS
+    );
+    assert_eq!(crate::gc::side_table_words(&heap, 0), 0);
 }
 
 // -------------------------------------------------------------------------------------------
@@ -518,8 +520,8 @@ fn a_near_whole_slide_cut_into_shadows_equals_the_layout_oracle_at_every_thread_
 
 /// D132's bound with its own cap and pool: a slide of 4 160 regions that A.4 would wait through in
 /// one chain plans every chain within [`SHADOW_CAP`] and two, its shadows taking the side tables'
-/// pool, one buffer (one per 4 096 regions) taken again and again, and lays the heap out as the
-/// layout oracle does.
+/// pool — a buffer for each copy thread, taken again and again at one thread in the eager order —,
+/// and lays the heap out as the layout oracle does.
 #[test]
 fn a_near_whole_slide_s_longest_chain_is_at_most_the_cap_and_two() {
     let regions = 4096 + 64;
@@ -537,21 +539,75 @@ fn a_near_whole_slide_s_longest_chain_is_at_most_the_cap_and_two() {
         assert!(slide.plan.uncut > regions - 64, "{slide:?}");
         assert!(slide.plan.chain <= SHADOW_CAP + 2, "{slide:?}");
         assert!(slide.plan.shadows >= regions / SHADOW_CAP - 1, "{slide:?}");
-        assert_eq!(slide.buffers, 1, "{slide:?}");
+        assert_eq!(slide.buffers, threads as usize, "{slide:?}");
         if eager == Eager::Behind {
             assert!(slide.buffered > 1, "the buffer taken again: {slide:?}");
         }
     }
 }
 
-/// The integrator's ruling of 2026-11-21 (D132: every chain bounded at the cap): a compaction under
-/// 64 MiB carved has the pool's one buffer. A heap whose semispace reserves 4 Mi words (32 MiB, so
-/// that the side tables' pool is that buffer alone) slides 1 040 regions nearly whole: with
-/// [`SHADOW_CAP`] its plan's chain is at most the cap and two where A.4's runs through all of it,
-/// the buffer taken again at one thread in the eager order, and the heap laid out as the layout
-/// oracle does, at 1 and 4 threads.
+/// **The run's chain** (D132; the integrator's ruling on the independent review's M1): with a
+/// buffer for each of its T copy threads a slide of n = 4 160 regions that A.4 would wait through
+/// in one chain runs its chain of waits — the run's, a buffer's reuse a wait (`Run`) — within
+/// about n ÷ T + k regions (a slack of 64), at 4 and 15 threads, or at the counts `MT_COPY_COUNTS`
+/// lists past one (63 on the administrator's Linux machine), the layout the oracle's. A pool of
+/// one buffer at the same threads is read beside it: about n ÷ 2, the review's finding.
 #[test]
-fn a_near_whole_slide_under_64_mib_has_its_one_buffer_and_a_chain_within_the_cap_and_two() {
+fn a_near_whole_slide_runs_its_chain_within_n_over_t_and_the_cap_with_a_buffer_a_thread() {
+    let regions = 4096 + 64;
+    let expected = oracle(regions, false);
+    let threads: Vec<u32> = if std::env::var_os("MT_COPY_COUNTS").is_some() {
+        counts().into_iter().filter(|&t| t > 1).collect()
+    } else {
+        vec![4, 15]
+    };
+    for threads in threads {
+        for buffers in [None, Some(1)] {
+            let _switches = Switches::set(SHADOW_CAP, buffers, Eager::Off, false);
+            let (mut heap, mut roots) = near_whole(compacting(threads), regions, false);
+            let rounds = two_rounds(&mut heap, &mut roots, |heap, roots| {
+                heap.collect(&mut [roots]);
+            });
+            if let Some(d) = rounds[1].difference(&expected[1]) {
+                panic!("{threads} threads, {buffers:?}: {d}");
+            }
+            let slide = last_slide().expect("a compaction ran");
+            let bound = regions / threads as usize + SHADOW_CAP + 64;
+            eprintln!(
+                "run chain: {threads} threads, pool {buffers:?}: run {} plan {} uncut {}, \
+                 {} buffers, {} shadows ({} in a buffer), bound {bound}",
+                slide.run_chain,
+                slide.plan.chain,
+                slide.plan.uncut,
+                slide.buffers,
+                slide.plan.shadows,
+                slide.buffered
+            );
+            assert!(
+                slide.run_chain >= slide.plan.chain.min(regions),
+                "{slide:?}"
+            );
+            if buffers.is_none() {
+                assert_eq!(slide.buffers, (threads as usize).min(slide.plan.shadows));
+                assert!(
+                    slide.run_chain <= bound,
+                    "{threads} threads: the run's chain {} past n / T + k + 64 = {bound}: \
+                     {slide:?}",
+                    slide.run_chain
+                );
+            }
+        }
+    }
+}
+
+/// A small heap's slide (D132; the integrator's rulings of 2026-11-21): a heap whose semispace
+/// reserves 4 Mi words (32 MiB) slides 1 040 regions nearly whole. Its pool holds a buffer for
+/// each copy thread, at most a 128th of the reservation (8 buffers): with [`SHADOW_CAP`] its plan's
+/// chain is at most the cap and two where A.4's runs through all of it, the buffer taken again at
+/// one thread in the eager order, the tables and the pool made at the first compaction, and the
+/// heap laid out as the layout oracle does, at 1 and 4 threads.
+#[test]
+fn a_small_heaps_near_whole_slide_has_its_threads_buffers_and_a_chain_within_the_cap_and_two() {
     let regions = 1040;
     let config = |threads: u32| HeapConfig {
         initial_words: 3 << 20,
@@ -580,11 +636,11 @@ fn a_near_whole_slide_under_64_mib_has_its_one_buffer_and_a_chain_within_the_cap
         }
         assert_eq!(
             heap.shared.rule.compactor.side_table_bytes(),
-            side_table_bytes(4 << 20),
-            "the tables over the reservation, the pool one buffer"
+            side_table_bytes(4 << 20) + threads as usize * SHADOW_BUFFER_WORDS * 8,
+            "the tables over the reservation, the pool a buffer a thread"
         );
         let slide = last_slide().expect("a compaction ran");
-        assert_eq!(slide.buffers, 1, "{slide:?}");
+        assert_eq!(slide.buffers, threads as usize, "{slide:?}");
         assert!(slide.plan.uncut > regions - 16, "{slide:?}");
         assert!(slide.plan.chain <= SHADOW_CAP + 2, "{slide:?}");
         assert!(slide.plan.shadows >= regions / SHADOW_CAP - 1, "{slide:?}");
@@ -602,8 +658,8 @@ fn a_near_whole_slide_under_64_mib_has_its_one_buffer_and_a_chain_within_the_cap
 }
 
 /// The near-whole heap compacted twice at one thread, the eager order that slides a shadow at once
-/// and the adversarial order, a cap of 4 and one buffer, with `defect` seeded into the second compaction, against the layout oracle:
-/// what caught it.
+/// and the adversarial order, a cap of 4 and one buffer, with `defect` seeded into the second
+/// compaction, against the layout oracle: what caught it.
 fn caught(defect: Defect) -> String {
     let expected = oracle(40, true);
     let _switches = Switches::set(4, Some(1), Eager::First, true);
@@ -624,10 +680,12 @@ fn caught(defect: Defect) -> String {
 }
 
 /// What catches a shadow's words overwritten or copied back wrong: a slide's overwrite's checks,
-/// or the copy back's walk of its objects past a piece.
+/// the copy back's walk of its objects past a piece, or the third visit (the review's n2: with the
+/// cut a region higher or lower, a root lands among the words copied back wrong).
 fn shadow_checks() -> Vec<&'static str> {
     let mut checks = OVERWRITTEN.to_vec();
     checks.push("a shadow copies whole objects back");
+    checks.push(THIRD_VISIT);
     checks
 }
 

@@ -130,6 +130,11 @@ pub struct CompactLog {
     pub chain: u64,
     /// The longest chain the plan would have without shadows (A.4 before D132).
     pub chain_uncut: u64,
+    /// The longest chain of waits the run met (the independent review's M1): each slide one more
+    /// than the latest of what it waited for, a shadow's slide into its buffer one more than the
+    /// copy back that last returned that buffer — so that it reads the pool's buffers, which the
+    /// plan's chain does not.
+    pub chain_run: u64,
     /// The regions the plan made shadows (D132).
     pub shadows: u64,
     /// Their write ranges' words.
@@ -364,7 +369,7 @@ pub fn line(n: usize, r: &GcRecord) -> String {
     }
     if let Some(c) = &r.compact {
         line.push_str(&format!(
-            " threads={} moved_words={} dense_prefix_words={} chain={} chain_uncut={} shadows={} \
+            " threads={} moved_words={} dense_prefix_words={} chain={} chain_uncut={} chain_run={} shadows={} \
              shadow_words={} shadows_buffered={} shadows_in_place={} shadow_buffers={} \
              rescans={} mark_ns={} summary_ns={} slide_ns={} clear_ns={} install_ns={}",
             c.threads,
@@ -372,6 +377,7 @@ pub fn line(n: usize, r: &GcRecord) -> String {
             c.dense_prefix_words,
             c.chain,
             c.chain_uncut,
+            c.chain_run,
             c.shadows,
             c.shadow_words,
             c.shadows_buffered,
@@ -595,6 +601,7 @@ mod tests {
                 " dense_prefix_words=",
                 " chain=",
                 " chain_uncut=",
+                " chain_run=",
                 " shadows=",
                 " shadow_words=",
                 " shadows_buffered=",

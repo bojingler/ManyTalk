@@ -678,7 +678,7 @@ fn below(config: &HeapConfig, words: usize) -> Option<ImageError> {
             {
                 bytes(words).saturating_mul(2)
             } else {
-                bytes(words.saturating_add(crate::gc::side_table_words(words)))
+                bytes(words.saturating_add(crate::gc::side_table_words(config, words)))
             },
             fixed: false,
         }),

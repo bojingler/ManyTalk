@@ -925,13 +925,15 @@ pub(crate) fn give_back_min_here(words: Option<usize>) {
     GIVE_BACK_MIN.with(|m| m.set(words));
 }
 
-/// The words of the side tables' pages touched over `words` heap words (ADR-034 A.3: 360 bytes
-/// per region of 16 KiB), 0 for none.
-pub(crate) fn side_table_words(words: usize) -> usize {
+/// The words of the side tables' pages touched over `words` heap words (ADR-034 A.3: 352 bytes
+/// per region of 16 KiB since slice WS-RC6), the shadow pool's `config` holds among them — the
+/// pool counts against the ceiling as the tables do, held and given back with them (A.4 as
+/// amended, C.1) —, 0 for none.
+pub(crate) fn side_table_words(config: &crate::HeapConfig, words: usize) -> usize {
     if words == 0 {
         0
     } else {
-        side_table_bytes(words) / 8
+        side_table_bytes(words) / 8 + config.shadow_pool_words()
     }
 }
 
@@ -1222,7 +1224,7 @@ impl SharedHeap {
         let worst = carved
             .saturating_add(threads.saturating_mul(lane))
             .saturating_add(labels.saturating_mul(serial));
-        let side = side_table_words(state.side_touched);
+        let side = side_table_words(&self.config, state.side_touched);
         active.saturating_add(idle.max(worst)).saturating_add(side) <= ceiling
     }
 
@@ -1406,7 +1408,7 @@ impl SharedHeap {
         let peak = seen.max(held + r.side_committed);
         let side_now = tables.map_or(0, |_| r.side_committed);
         let side = match tables {
-            Some(true) => side_now.max(side_table_words(index)),
+            Some(true) => side_now.max(side_table_words(&self.config, index)),
             _ => side_now,
         };
         // The round's request is carved at the top after this step (the review's n8), in a chunk
@@ -1998,7 +2000,7 @@ impl SharedHeap {
             switched: switched_now,
             returned,
             drop_side,
-            side_words: side_table_words(state.side_touched),
+            side_words: side_table_words(&self.config, state.side_touched),
             given_back,
             charge,
             charge_cuts,

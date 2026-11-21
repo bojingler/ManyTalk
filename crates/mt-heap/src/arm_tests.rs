@@ -51,15 +51,12 @@ fn alloc(heap: &mut Heap, class: ClassIndex, roots: &mut RootSet, slots: usize, 
 }
 
 /// The side tables' bytes committed for a compaction whose carved top is `top`: every table's
-/// share of whole regions up to the one that holds the top (`SideTables::take_up`), the shadow
-/// pool's among them (slice WS-RC6).
-fn committed_for(top: usize) -> usize {
+/// share of whole regions up to the one that holds the top (`SideTables::take_up`), and the shadow
+/// pool of `pool` words whole (slice WS-RC6).
+fn committed_for(top: usize, pool: usize) -> usize {
     let regions = (top + 1).div_ceil(REGION_WORDS);
     let blocks = regions * (REGION_WORDS / 64);
-    blocks * 8
-        + blocks * 2
-        + regions * size_of::<crate::compact::Region>()
-        + crate::compact::pool_share(top + 1) * 8
+    blocks * 8 + blocks * 2 + regions * size_of::<crate::compact::Region>() + pool * 8
 }
 
 /// ADR-034 A.9, C.4, C.5 (slice WS-RC3): on the arm the side tables are reservations of their own
@@ -76,6 +73,8 @@ fn the_side_tables_are_reserved_committed_ahead_of_the_mark_and_decommitted() {
         compaction: Compaction::Always,
         ..HeapConfig::with_ceiling(ceiling)
     });
+    let pool = heap.shared.config.shadow_pool_words();
+    assert!(pool > 0, "a buffer for the copy thread");
     let mut roots = RootSet::new();
     for i in 0..48_000 {
         alloc(&mut heap, class, &mut roots, 30, i % 2 == 0);
@@ -95,12 +94,12 @@ fn the_side_tables_are_reserved_committed_ahead_of_the_mark_and_decommitted() {
     assert_eq!(compactor.side_tables_made(), 1);
     assert_eq!(
         compactor.side_table_bytes(),
-        side_table_bytes(ceiling),
-        "reserved over the semispace's reservation's share"
+        side_table_bytes(ceiling) + pool * 8,
+        "reserved over the semispace's reservation's share, the pool beside them"
     );
     assert_eq!(
         compactor.side_table_committed(),
-        committed_for(top),
+        committed_for(top, pool),
         "committed ahead of the mark: whole regions up to the top's, no more"
     );
     assert_eq!(compactor.side_table_marks().0, top + 1, "the share in use");
@@ -109,7 +108,10 @@ fn the_side_tables_are_reserved_committed_ahead_of_the_mark_and_decommitted() {
     heap.collect_compacting(&mut [&mut roots]);
     let compactor = &heap.shared.rule.compactor;
     assert_eq!(compactor.side_tables_made(), 1, "kept");
-    assert_eq!(compactor.side_table_bytes(), side_table_bytes(ceiling));
+    assert_eq!(
+        compactor.side_table_bytes(),
+        side_table_bytes(ceiling) + pool * 8
+    );
     assert_eq!(
         compactor.side_table_committed(),
         0,
@@ -117,7 +119,10 @@ fn the_side_tables_are_reserved_committed_ahead_of_the_mark_and_decommitted() {
     );
     let (used, given, bytes) = compactor.side_table_marks();
     assert_eq!(used, 0);
-    assert!(given > 0 && bytes >= committed_for(1), "{given} {bytes}");
+    assert!(
+        given > 0 && bytes >= committed_for(1, pool),
+        "{given} {bytes}"
+    );
     assert!(heap.shared.pages_counts().2 - given_before >= (bytes / 8) as u64);
     assert_eq!(heap.stats().side_table_words, 0);
     assert_eq!(heap.shared.rule.touched().1, 0);
@@ -129,7 +134,7 @@ fn the_side_tables_are_reserved_committed_ahead_of_the_mark_and_decommitted() {
     heap.collect(&mut [&mut roots]);
     let compactor = &heap.shared.rule.compactor;
     assert_eq!(compactor.side_tables_made(), 1);
-    assert_eq!(compactor.side_table_committed(), committed_for(top));
+    assert_eq!(compactor.side_table_committed(), committed_for(top, pool));
     for (i, &o) in roots.iter().enumerate() {
         assert_eq!(heap.len(o), 30, "survivor {i}");
     }
@@ -220,9 +225,9 @@ fn a_later_tables_refused_commit_gives_back_what_the_earlier_ones_committed() {
     assert!(regions > 1);
     let given_before = heap.shared.pages_counts().2;
     // The tables are made at this collection, its leader this thread, and keep the limits.
-    side_table_commit_limits_here([None, None, Some(1)]);
+    side_table_commit_limits_here([None, None, Some(1), None]);
     heap.collect(&mut [&mut roots]);
-    side_table_commit_limits_here([None; 3]);
+    side_table_commit_limits_here([None; 4]);
     let st = heap.stats();
     assert_eq!(
         (st.collections, st.compactions),
@@ -246,6 +251,56 @@ fn a_later_tables_refused_commit_gives_back_what_the_earlier_ones_committed() {
         heap.shared.pages_counts().2 - given_before >= (committed / 8) as u64,
         "counted with the pauses' pages: {} words, {committed} bytes committed",
         heap.shared.pages_counts().2 - given_before
+    );
+    for (i, &o) in roots.iter().enumerate() {
+        assert_eq!(heap.len(o), 30, "survivor {i}");
+    }
+}
+
+/// The review's n4 (slice WS-RC6): the shadow pool, the side tables' fourth reservation, is committed
+/// ahead of the mark after the other three; where the system refuses its commit — here no word of
+/// it (`side_table_commit_limits_here`) — the compaction is impossible as for any of the tables:
+/// the collection copies (C.4), the tables kept, and what the three committed is given back,
+/// counted with the pauses' pages.
+#[test]
+fn the_pools_refused_commit_gives_back_what_the_tables_committed() {
+    let (mut heap, class) = heap_of(HeapConfig {
+        compaction: Compaction::Always,
+        ..HeapConfig::fixed(1 << 22)
+    });
+    assert!(
+        heap.shared.config.shadow_pool_words() > 0,
+        "a pool to commit"
+    );
+    let mut roots = RootSet::new();
+    for _ in 0..6000 {
+        alloc(&mut heap, class, &mut roots, 30, true);
+    }
+    let top = heap.shared.active_space().top();
+    let regions = (top + 1).div_ceil(REGION_WORDS);
+    let given_before = heap.shared.pages_counts().2;
+    side_table_commit_limits_here([None, None, None, Some(0)]);
+    heap.collect(&mut [&mut roots]);
+    side_table_commit_limits_here([None; 4]);
+    let st = heap.stats();
+    assert_eq!(
+        (st.collections, st.compactions),
+        (1, 0),
+        "a copy (C.4): {st:?}"
+    );
+    let compactor = &heap.shared.rule.compactor;
+    assert_eq!(compactor.side_tables_made(), 1, "the tables kept");
+    assert_eq!(
+        compactor.side_table_committed(),
+        0,
+        "the tables' pages given back"
+    );
+    assert_eq!(st.side_table_words, 0);
+    let blocks = regions * (REGION_WORDS / 64);
+    let committed = blocks * 8 + blocks * 2 + regions * size_of::<crate::compact::Region>();
+    assert!(
+        heap.shared.pages_counts().2 - given_before >= (committed / 8) as u64,
+        "counted with the pauses' pages"
     );
     for (i, &o) in roots.iter().enumerate() {
         assert_eq!(heap.len(o), 30, "survivor {i}");
@@ -411,7 +466,10 @@ fn under_zeroed_semispaces_the_side_tables_are_allocations_and_the_threshold_sta
         compactor.side_table_bytes(),
         "committed whole"
     );
-    assert_eq!(compactor.side_table_bytes(), side_table_bytes(ceiling / 2));
+    assert_eq!(
+        compactor.side_table_bytes(),
+        side_table_bytes(ceiling / 2) + heap.shared.config.shadow_pool_words() * 8
+    );
     let made = compactor.side_tables_made();
     heap.collect_compacting(&mut [&mut roots]);
     assert_eq!(

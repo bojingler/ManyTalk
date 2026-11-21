@@ -55,18 +55,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - The compaction's slide bounds its chains of waits (ADR-034 A.4 as amended; the administrator's
   decision D132; slice WS-RC6): a region whose chain would pass 256 regions becomes a **shadow**,
   which slides into a buffer of its own, waiting for none, and is copied back once its own waits are
-  done; the buffers are a side table of one word per region, one buffer per 4 096 regions, within
-  the side tables' 360 bytes per region (the region record gave up 8), so outside 4 to 64 MiB the
-  ceiling's arithmetic is unchanged; a shadow whose waits end before a thread takes it slides in
-  place. The layout is unchanged at any thread count; the words a shadow buffers are copied twice.
-  In the untimed `gc-log` readings of the `switch` and `compact` rows every compaction with a buffer
-  plans chains of at most 257 regions, where A.4's ran to 35 453. 0.5.0's known limit "A heap that
-  slides nearly whole waits in one long chain" is so bounded in the plan; its times on the x86-64
-  machines are still to be read. A compaction of 257 to 4 095 carved regions (4 to 64 MiB) has one
-  buffer, 32 KiB beside the side tables, so under a ceiling of about 4 to 65 MiB C′ is that much
-  less (8 208 164 words at 64M, where it was 8 208 250). The `gc-log` record's `chain=` is the chain
-  with the cut, beside `chain_uncut=` and the shadows' counts; WS-RC5's dense-prefix what-ifs stay
-  in it.
+  done; a shadow whose waits end before a thread takes it slides in place. The buffers are a pool of
+  one 32 KiB buffer for each copy thread the heap starts with, at most a 128th of its memory, made
+  and counted with the side tables, whose region record shrank to 32 bytes (352 bytes per region):
+  C′ is (the ceiling − the pool) × 16 384 ÷ 16 736 — at the release machine's 32 GiB and 15 threads
+  about 31.33 GiB (31.31 before); at 64M and four threads 8 196 135 words, where it was 8 208 250. The
+  cap bounds the plan's chains at 257 regions; the buffer a thread bounds the run's, which reads a
+  buffer's reuse as a wait, at about n ÷ T + 256 for n regions slid at T threads (4 160 regions:
+  1 093 at 4 threads, 514 at 15, where one buffer left 2 120). The layout is unchanged at any thread
+  count; the words a shadow buffers are copied twice. 0.5.0's known limit "A heap that slides nearly
+  whole waits in one long chain" is so bounded, its times on the x86-64 machines still to be read;
+  what stays of it: regions of objects larger than two regions are never shadowed, so a run of them
+  still waits in one chain, each step one object's move, its slots rewritten in pieces off the
+  chain. The `gc-log` record's `chain=` is the plan's chain with the cut, beside `chain_uncut=`,
+  `chain_run=` and the shadows' counts; WS-RC5's dense-prefix what-ifs stay in it.
 
 ### Fixed
 

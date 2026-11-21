@@ -195,14 +195,13 @@ observer (ADR-032 D.5) compares copies alone with the count-up.
 - *Amended 2026-11-21 (the administrator's decision D132; slice WS-RC6), as built.* **The record is
   32 bytes**: its destination, its first objects' start, its count, the range it unblocks, its
   first object and its shadow state (A.4's amendment); the range it waits for is no longer kept,
-  the plan being one sweep. **Its 8 bytes are the shadow pool's**, a fourth table of one word per
-  region (`compact::POOL_WORDS_PER_REGION`), so that the tables stay 360 bytes per region — 256
-  of bitmap, 64 of block offsets, 32 of record, 8 of pool —, and C.1's C′, C.5's give-back and
-  C.6's charge count the pool as they count the others, unchanged. **At least one buffer**
-  (`compact::pool_share`; the integrator's ruling of 2026-11-21): from 257 to 4 095 regions the
-  pool is one buffer, 32 KiB beside the tables' 352 bytes per region, which lowers C′ there (C.1's
-  amendment); a share of at most the cap's 256 regions needs none, since no chain of its
-  compaction can pass the cap.
+  the plan being one sweep. So **the tables are 352 bytes per region** — 256 of bitmap, 64 of
+  block offsets, 32 of record —, about 2.15 % of the carved words, and **the shadow pool lies
+  beside them**, a fourth table sized by the heap's copy threads, not by its words (A.4's
+  amendment): made, taken up, committed, counted and given back with the tables, and reserved by
+  C′ (C.1's amendment). *As first built the record's 8 bytes were the pool's, one word per region;
+  the independent review's M1 and the integrator's ruling on it sized the pool by threads
+  instead, the same day.*
 
 **A.4 The slide: regions moved in dependency order, each object's references rewritten in the same
 pass.**
@@ -281,15 +280,34 @@ WS-RC6), as built: **shadow slides**, every chain of waits bounded at a cap.*
 - *The join* is the region's shadow state (`Region::shadow`: planned, taken, slid, ready, in place,
   copied): whichever of its slide's end and its waits' end comes second pushes the copy back, each
   one compare-and-swap.
-- *The pool*: the side tables' fourth table (A.3's amendment), a compaction's buffers the share of
-  its carved regions, two regions' words each: one buffer per 4 096 regions, 16 at 1 GiB, and
-  one from 257 to 4 095 regions (4 to 64 MiB carved), so that every compaction whose chains could
-  pass the cap has a buffer.
-  **Buffers are taken again**: a thread takes a shadow only when it has no other work, the lowest
-  first, with a free buffer, and returns the buffer at the copy back. **A would-be shadow without
-  a buffer waits as before**: where its waits end before a thread takes it, it slides in place, as
-  without shadows. The pool's memory counts against the ceiling as the tables' do, being one of
-  them (C.1, C.5, C.6), C′ unchanged.
+- *The pool* (the integrator's ruling on the independent review's M1): a table beside the side
+  tables (A.3's amendment) of **one buffer of two regions' words for each copy thread the heap
+  starts with, at most a 128th of its memory** — the ceiling, else the fixed heap, else the
+  reservation — (`compact::shadow_buffers`; none below 4 MiB, whose compactions cannot have a
+  chain past the cap); a compaction lends min(its copy threads, the pool's buffers, its planned
+  shadows). **Buffers are taken again**: a thread takes a shadow only when it has no other work,
+  the lowest first, with a free buffer, and returns the buffer at the copy back. **A would-be
+  shadow without a buffer waits as before**: where its waits end before a thread takes it, it
+  slides in place, as without shadows. The pool's memory counts against the ceiling as the
+  tables' do — made, taken up, committed, counted and given back with them —, and C′ reserves it
+  (C.1's amendment).
+- **The bound is on the run, with the pool sized by threads.** The cap bounds the plan's chain,
+  which counts no buffer; but a buffer is held from its shadow's take to its copy back, which
+  waits about k regions for the segment below, so a shadow that finds no buffer free waits for a
+  copy back: with B buffers only about B + 1 segments slide at once, and **the run's chain** — the
+  chain of waits the run met, a shadow's slide one more than the copy back that returned its
+  buffer (`gc-log`'s `chain_run=`) — is about max(n ÷ T, n ÷ (B + 1)) + k for n regions slid at
+  T threads (the review read 530 of 1 040 regions at one buffer, and 2 120, 1 542, 1 028 and 514
+  of 4 160 at 15 threads with 1, 2, 4 and 16 buffers, the plan's chain 257 in each). With a buffer
+  for each copy thread it is about n ÷ T + k: 4 160 regions read 1 093 at 4 threads and 514 at 15.
+- *What the cut does not reach* (the review's m1): **a region whose write range passes two
+  regions, a large object's, is never shadowed**, so a run of such regions still waits in one
+  chain, one region for each object. Each step moves one object of more than 4 096 words whole,
+  its slots rewritten in pieces off the chain, so the time along it is at most those objects'
+  words at one thread's copy rate. No cheap bound was found: moving the object in pieces in
+  parallel overlaps its own unread words wherever it moves down less than its size, as in a
+  near-whole slide; a buffer as large as the object would cut it, at the object's words. Recorded,
+  not built.
 - *The invariants.* **No write into an unread range**: a shadow writes the heap only at its copy
   back, after A.4's waits, and its buffer is its own from its take to its copy back. **One
   thread's order and A.8's layout**: one thread takes a shadow only once it has no other work, by
@@ -302,6 +320,9 @@ WS-RC6), as built: **shadow slides**, every chain of waits bounded at a cap.*
   with a free buffer, and where every buffer is held the lowest holder's waits depend on regions
   below it alone, every shadow below it taken or slid in place, so some thread is busy until that
   holder's copy back returns its buffer.
+- *Planned against run*: `chain=` reads the plan's chain, at most about k + 2; `chain_run=` the
+  run's, the measure of the slide's waits (the test and `gc-log` builds keep a depth for each
+  region and buffer: `compact::Run`).
 - *The cost*: the words a shadow takes into a buffer are copied twice (0.01 to 1.07 M words of a
   compaction at k = 256 in WS-RC5's what-ifs), and a shadow is two items of work.
 
@@ -689,13 +710,18 @@ within the ceiling (derived from A.3's 360 bytes per 16 KiB). The ceiling keeps 
 the heap's memory, and counts the side tables' touched pages in it. So under `auto` a ceiling
 admits a live set up to about 0.98 C less a budget where today it admits C/2: on the release
 machine the default 32 GiB ceiling bounds the threshold at about 31.3 GiB compacting against
-16 GiB copying (derived). *Amended 2026-11-21 (D132; slice WS-RC6, the integrator's ruling on its
-question), as built:* past the cap's 256 regions the side tables hold at least one shadow buffer,
-4 096 words (A.3's and A.4's amendments), which the pool's 8 bytes per region cover from 4 096
-regions up; from 257 to 4 095 regions the buffer lies beside the tables' 352 bytes per region, so
-where C × 16 384 ÷ 16 744 would cover that many regions — a ceiling of about 4.1 to 65.4 MiB —
-**C′ = (C − 4 096) × 16 384 ÷ 16 736**, about 32 KiB less, or 256 regions less a word where that
-leaves no more (`compact::compacting_bound_words`); elsewhere C′ is unchanged.
+16 GiB copying (derived). *Amended 2026-11-21 (D132; slice WS-RC6 and the integrator's ruling on
+the independent review's M1), as built:* the tables are 352 bytes per region (A.3's amendment)
+and the shadow pool P lies beside them, a buffer of 4 096 words (32 KiB) for each copy thread the
+heap starts with, at most a 128th of the ceiling (`compact::shadow_buffers`,
+`HeapConfig::shadow_pool_words`), so **C′ = (C − P) × 16 384 ÷ 16 736**
+(`compact::compacting_bound_words`), at least about 0.971 C. P is 480 KiB at the release
+machine's 15 threads, 1.97 MiB at 63 and 3.97 MiB at 127; the 128th binds below a ceiling of
+60 MiB, 252 MiB and 508 MiB. At the default 32 GiB ceiling C′ is 31.327, 31.325 and 31.323 GiB
+(31.312 before: the 8 bytes per region the record gave up outweigh the pool); at 64M, 8 196 135
+words at four threads and 8 152 026 at 15, where it was 8 208 250. Copy threads set at run time
+past the start's take no more buffers. The charge on Windows' reservation arm (C.6) reads the
+pool's committed prefix too: six acquire loads where it read five.
 
 **C.2 E's rule.** Its form is unchanged: B = max(B*, floor), then min(B, bound − L), the bound C/2
 or C′ (B.1). ĉ is read per method, the median of the last three collections of that method (before
@@ -1035,7 +1061,9 @@ estimate; F.1).
   and two buffers, a thread taking a shadow with a free buffer at any step, its slide into the
   buffer, the join and the copy back each a step — and checks that no copy back writes before its
   waits, that every buffer's words are its shadow's when copied back, and that every shadow ends
-  copied back or in place, every buffer back.
+  copied back or in place, every buffer back. And the run's chain: a near-whole slide of n
+  regions at T copy threads, a buffer each, runs its chain within n ÷ T + k + 64 regions at 4 and
+  15 threads, and at 63 on the administrator's Linux machine.
 - *Seeded defects*, each found by a named check:
 
   | Defect | Found by |
