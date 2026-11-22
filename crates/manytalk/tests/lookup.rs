@@ -197,6 +197,10 @@ fn the_image_is_found_by_flag_then_environment_then_working_directory_then_next_
 }
 
 #[test]
+#[cfg_attr(
+    all(windows, feature = "zeroed-semispaces"),
+    ignore = "zeroed-semispaces: the default ceiling's refused commit notes it (ADR-032 E.9)"
+)]
 fn the_corpus_next_to_the_executable_builds_the_default_image_into_the_working_directory() {
     let corpus = corpus_dir();
     if !corpus.is_dir() {
