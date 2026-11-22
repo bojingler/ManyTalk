@@ -1002,6 +1002,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("schedulerSeed", E::Diagnostics, system::scheduler_seed),
     entry("copyThreadsSet", E::Diagnostics, system::copy_threads_set),
     entry("compactionSet", E::Diagnostics, system::compaction_set),
+    // ADR-033 stage C, H.1 (slice WS-FC1): the frozen code region's read-only record.
+    entry("frozenCodeStats", E::Diagnostics, system::frozen_code_stats),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     entry("clockMonotonicMillis", E::External, system::host_operation),
     entry("clockSleepMillis", E::Suspension, system::clock_sleep),
@@ -1573,8 +1575,12 @@ mod tests {
         // WS-E10.2's four of the System reporter: `heapStats`, `schedulerSeed`, `copyThreadsSet`
         // and `compactionSet`; slice WS-MC1b's two host primitives of `manytalk mcp`'s stdio
         // channel, `stdioReadLine` and `stdioWriteLine` (ADR-035 C.3); slice WS-MC2's two of the
-        // test runner's hygiene in the image, `scheduleInstalled` and `faultClear` (ADR-035 E.3).
-        assert_eq!(PRIMITIVES.len(), 137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2);
+        // test runner's hygiene in the image, `scheduleInstalled` and `faultClear` (ADR-035 E.3);
+        // slice WS-FC1's `frozenCodeStats`, the frozen code region's record (ADR-033 H.1).
+        assert_eq!(
+            PRIMITIVES.len(),
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1
+        );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

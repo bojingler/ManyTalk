@@ -1625,7 +1625,7 @@ impl<'a> Job<'a> {
             return false;
         }
         // ADR-033 stage C (G.3): the frozen region is neither marked nor traced.
-        #[cfg(all(feature = "frozen", not(windows)))]
+        #[cfg(not(windows))]
         if crate::space::in_region_range(self.space.base, w.raw()) {
             return false;
         }
@@ -2347,7 +2347,7 @@ impl<'a> Job<'a> {
                 continue;
             }
             // ADR-033 stage C: a reference into the frozen region stays as it is.
-            #[cfg(all(feature = "frozen", not(windows)))]
+            #[cfg(not(windows))]
             if crate::space::in_region_range(self.space.base, w.raw()) {
                 continue;
             }
@@ -2664,7 +2664,7 @@ fn visit_roots(
     heap.classes.trace(visitor);
     // ADR-033 stage C (G.3): the frozen region's outward list, marked in the first visit and
     // mapped and stored back in the second.
-    #[cfg(all(feature = "frozen", not(windows)))]
+    #[cfg(not(windows))]
     heap.trace_outward(visit, visitor);
     for r in roots.iter_mut() {
         r.trace(visit, visitor);
@@ -2799,7 +2799,7 @@ impl Leader<'_, '_> {
         }
         let job = self.job;
         // ADR-033 stage C: a key in the frozen region is always reached.
-        #[cfg(all(feature = "frozen", not(windows)))]
+        #[cfg(not(windows))]
         if crate::space::in_region_range(job.space.base, key.raw()) {
             return KeyState::Reached;
         }
@@ -2907,7 +2907,7 @@ impl Leader<'_, '_> {
                                 continue;
                             }
                             // ADR-033 stage C: a referent in the frozen region is always reached.
-                            #[cfg(all(feature = "frozen", not(windows)))]
+                            #[cfg(not(windows))]
                             if crate::space::in_region_range(job.space.base, w.raw()) {
                                 continue;
                             }
@@ -2965,9 +2965,9 @@ impl Leader<'_, '_> {
         for i in 0..table.size {
             let w = Oop::from_raw(job.space.load(body + i));
             // ADR-033 stage C: a Symbol in the frozen region is always kept.
-            #[cfg(all(feature = "frozen", not(windows)))]
+            #[cfg(not(windows))]
             let frozen = w.is_reference() && crate::space::in_region_range(job.space.base, w.raw());
-            #[cfg(not(all(feature = "frozen", not(windows))))]
+            #[cfg(windows)]
             let frozen = false;
             if frozen || !w.is_reference() || job.side.marked(job.space.index(w)) {
                 job.space.store(body + kept, w.raw());
@@ -3006,7 +3006,7 @@ impl Leader<'_, '_> {
             for s in at + shape.body_offset..at + shape.total_words() {
                 let w = Oop::from_raw(job.space.load(s));
                 // ADR-033 stage C: a referent in the frozen region is always reached.
-                #[cfg(all(feature = "frozen", not(windows)))]
+                #[cfg(not(windows))]
                 if w.is_reference() && crate::space::in_region_range(job.space.base, w.raw()) {
                     continue;
                 }
@@ -3991,9 +3991,9 @@ impl SharedHeap {
             }
             let old_nil = job.nil;
             // ADR-033 stage C: `nil` lies in the frozen region and stays there.
-            #[cfg(all(feature = "frozen", not(windows)))]
+            #[cfg(not(windows))]
             let in_space = !crate::space::in_region_range(space.base, old_nil.raw());
-            #[cfg(not(all(feature = "frozen", not(windows))))]
+            #[cfg(windows)]
             let in_space = true;
             let new_nil = if old_nil.is_reference() && in_space {
                 space.address(side.new_index(space.index(old_nil)))
@@ -4047,7 +4047,7 @@ impl SharedHeap {
             let mut drop_id = seeded!(switches, IdDropped);
             for (oop, id) in old_ids.iter() {
                 // ADR-033 stage C: the frozen region's objects keep their IDs where they lie.
-                #[cfg(all(feature = "frozen", not(windows)))]
+                #[cfg(not(windows))]
                 if crate::space::in_region_range(space.base, oop.raw()) {
                     new_ids.insert(oop, id);
                     continue;

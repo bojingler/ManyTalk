@@ -80,10 +80,10 @@ impl SharedHeap {
     /// The two semispaces, in their order, as the measuring build `placement` reports them: each
     /// one's virtual base (the first at the configured base, the second [`crate::SPACE_STRIDE`]
     /// above it), the real address of its first word, and the words it lends (on Windows the
-    /// committed prefix).
+    /// committed prefix). The semispaces alone: on macOS and Linux the frozen code region and the
+    /// empty fourth space follow them in `spaces` (ADR-033 stage C, G.2; slice WS-FC1).
     pub fn placement_addresses(&self) -> [(u64, usize, usize); 2] {
-        self.spaces
-            .each_ref()
+        [&self.spaces[0], &self.spaces[1]]
             .map(|space| (space.base, space.words.as_ptr() as usize, space.words.len()))
     }
 }

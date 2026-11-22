@@ -2989,6 +2989,56 @@ pub fn heap_stats(
     Ok(PrimResult::Return(record))
 }
 
+/// `RuntimeDiagnostics class >> frozenCode` (ADR-033 stage C, H.1; §29.1, §31; slice WS-FC1): the
+/// frozen code region the session's load formed, a read-only record `{ setting. words. objects.
+/// outwardSlots. formMillis. loadMillis }` — `#on` where the load formed it (`manytalk
+/// --gc-frozen-code on`, or `MANYTALK_GC_FROZEN_CODE=on`, on macOS and Linux) and `#off` otherwise
+/// (the option off, the default until slice WS-FC4, and every Windows build until slice WS-FC2);
+/// the region's words and objects (G.1's selection: the image's code, its literals, the Symbols
+/// and the completed values); the outward list's slots, the region's slots that refer out of it,
+/// which every collection visits as roots (G.3); the milliseconds the region itself cost the load
+/// — the rule's walk and the layout, the outward list and the region's `IdTable` entries —; and
+/// the milliseconds the whole image load took, the reservation and the relocation copy among them,
+/// at either setting (both Floats; the review of slice WS-FC1, m2). Under `#off` every count 0 and
+/// `formMillis` 0.0; on Windows `loadMillis` 0.0 too until slice WS-FC2. Nothing of it changes
+/// while the session runs (the re-form is slice WS-FC3's). Counts only, never an address.
+/// Diagnostics: runs inside a transaction unrolled back.
+pub fn frozen_code_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let region = heap.frozen_code();
+    let count = |n: usize| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let mark = interp.scratch.len();
+    for nanos in [region.form_nanos, region.load_nanos] {
+        let millis = super::numbers::alloc_float(interp, heap, process, nanos as f64 / 1e6);
+        let millis = match millis {
+            Ok(millis) => millis,
+            Err(e) => {
+                interp.scratch.truncate(mark);
+                return Err(e);
+            }
+        };
+        interp.scratch.push(millis);
+    }
+    let setting = interp.intern(heap, process, if region.formed { b"on" } else { b"off" });
+    let (form, load) = (interp.scratch[mark], interp.scratch[mark + 1]);
+    interp.scratch.truncate(mark);
+    let setting = setting?;
+    let values = [
+        setting,
+        count(region.words),
+        count(region.objects),
+        count(region.outward_slots),
+        form,
+        load,
+    ];
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
 /// `RuntimeDiagnostics class >> seed` (ADR-011 A.1; §31; slice WS-E10.2): the seed of the
 /// scheduler — `manytalk --seed N`, 1 by default, the seed of the test's current repetition under
 /// `--seeds` —, from which the reference executor draws every scheduling decision; under the

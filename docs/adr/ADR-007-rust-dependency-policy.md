@@ -276,3 +276,10 @@ The image's MCP endpoint (`corpus/Mcp-Server`, ADR-035 C.1) is corpus code over 
 `Json`: JSON-RPC, both eras of the protocol, the tool table and the workspaces are Smalltalk, and
 no crate, no MCP SDK and no JSON library is added. The carriers that follow (WS-MC1b's standard
 input and output, WS-MC3's HTTP) move lines and bytes in the host's existing crates.
+
+## Note (ADR-033; slice WS-FC1, 2026-11-22): the frozen code region adds no dependency
+
+The frozen code region (ADR-033 stage C, `--gc-frozen-code on`) is a mapping of the region's words
+taken from `mt_platform::Mapping`, the semispaces' own since the administrator's decision D130
+(slice WS-K30), and Rust code in `mt-heap`: no crate and no foreign function is added. Windows'
+arm (slice WS-FC2) will take the reservation the semispaces take there (ADR-024 B.6).

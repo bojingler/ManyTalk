@@ -3777,3 +3777,17 @@ slice's branch alone (the slide, the pool, WS-RC5's measuring what-ifs); main's 
 
 **What is left**: the integrator's look at the re-check's fixes, and the merge. The Linux
 machine's work directory is removed; the records are in the slice's scratch.
+
+## Amendment (ADR-033 slice WS-FC1: B.2 and `never` with the frozen code region, 2026-11-22)
+
+Under `--gc-frozen-code on` (ADR-033 stage C, G.2, G.3, H.8) the image's code lies in a region of
+its own that a compaction neither marks, slides nor rewrites: the mark leaves a reference into it
+as it is (the address test), the outward list's slots are marked in the first visit and rewritten
+in the second as the roots' are, a key or referent in it counts as reached, a Symbol in it is kept,
+`nil` in it keeps its address and its objects' `IdTable` entries are carried over. The ceiling
+counts the region's words once: **B.2's copy-or-compact test** (`fits_under`) and **`never`'s
+twice-live check** (`compactionSetting: #never`, C.3) take the ceiling less the region's words, and
+C′ and the copying bound are computed from it so. The region's slide is slice WS-FC3's re-form (A's
+summary and slide over its range); E.4's oracles, the layout oracle among them, are taught the
+region by slice WS-FC4 — until then `MANYTALK_SLIDE_ORACLE` refuses a heap with one by an
+assertion. At `off`, the default until WS-FC4, nothing changes.

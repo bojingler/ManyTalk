@@ -676,3 +676,19 @@ Both answered (acceptance review, 2026-10-18):
   directory.~~ *Answered:* embedded, as `ByteArray` values answered by the generated `WebAssets`
   class (`web/embed.py`, ADR-008); `manytalk serve --assets-dir web/` serves from disk while
   developing.
+
+## Amendment (ADR-033 slice WS-FC1: the load forms the frozen code region, 2026-11-22)
+
+Under `--gc-frozen-code on` (ADR-033 stage C, G.1, G.3, G.5; the administrator's decisions D133,
+D135, D136) a session's load runs G.1's rule over the saved words and lays the selection — the
+compiled methods and blocks, their inner objects and read-only literals, the Symbols and the
+completed values — out in a region of its own before the heap's relocation copy, every region slot
+a root of that copy. **Image format 1, bytecode version 2 and runtime layout version 10 are
+unchanged**: the image carries no region; the load forms it, at about 5 ms (the rule's walk), and
+`manytalk build`, whose heap no load gave a region, saves as before. **A heap whose load formed
+the region does not save**: `Heap::save` answers `ImageError::FrozenRegion`, naming G.5, before it
+collects (slice WS-FC1; the prototype asserted). A running image's save would thaw the region —
+its live objects copied back as the semispace's, the next load forming a fresh region — and is
+M10's, beside ADR-035 J1 (d). **Not built**: the image carrying the region as a segment, so that a
+load would map it without the rule's walk (ADR-033 G.1, H.2): a format change, for J0 or M10 to
+raise.

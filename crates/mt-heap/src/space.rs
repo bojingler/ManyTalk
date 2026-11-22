@@ -58,15 +58,35 @@ pub const SPACE_STRIDE: u64 = 1 << 42;
 pub(crate) const SPACE_SHIFT: u32 = SPACE_STRIDE.trailing_zeros();
 
 /// Whether `addr` lies in the frozen code region of the heap whose semispace starts at
-/// `space_base` (ADR-033 stage C, G.2; the prototype's feature `frozen`): the region is two strides
+/// `space_base` (ADR-033 stage C, G.2; slice WS-FC1, macOS and Linux): the region is two strides
 /// above the heap's base, which the semispaces' pair is aligned to. The address test the collector
 /// applies before it treats a reference as a from-space object's: a precise range, so that a
 /// corrupt reference elsewhere still fails the from-space's index assertion.
-#[cfg(all(feature = "frozen", not(windows)))]
+///
+/// Sound only for a heap whose base makes it so (the review of slice WS-FC1, m1):
+/// [`region_test_sound`], which `SharedHeap`'s constructor asserts, and for a heap that forms the
+/// region a base aligned to `2·SPACE_STRIDE`, which the load asserts.
+#[cfg(not(windows))]
 #[inline(always)]
 pub(crate) fn in_region_range(space_base: u64, addr: u64) -> bool {
     let heap_base = space_base & !(2 * SPACE_STRIDE - 1);
     addr.wrapping_sub(heap_base) >> SPACE_SHIFT == 2
+}
+
+/// Whether no reference into either semispace of a heap at `base` reserving `max_words` words each
+/// reads as the frozen region's to [`in_region_range`] (ADR-033 stage C, G.2; the review of slice
+/// WS-FC1, m1): the test masks a semispace's base down to `2·SPACE_STRIDE`, so a semispace that
+/// lies `d` bytes above that boundary must end at most `2·SPACE_STRIDE` above it. Always so for a
+/// base aligned to `2·SPACE_STRIDE` — the default base and the count-up's scratch heap's —, and
+/// for any base whose semispaces are short enough (the tests' second base, `0x7F00_0000_0000`,
+/// below a TiB each).
+#[cfg(not(windows))]
+pub(crate) fn region_test_sound(base: u64, max_words: usize) -> bool {
+    let bytes = (max_words as u64).saturating_mul(8);
+    let pair = 2 * SPACE_STRIDE;
+    [Some(base), base.checked_add(SPACE_STRIDE)]
+        .into_iter()
+        .all(|semispace| semispace.is_some_and(|b| (b & (pair - 1)).saturating_add(bytes) <= pair))
 }
 /// Words in an ordinary allocation chunk (TLAB) and in a copy chunk of the collector.
 pub const CHUNK_WORDS: usize = 1 << 16;

@@ -1233,7 +1233,7 @@ mod imp {
             }
             // ADR-033 stage C (G.2): a reference into the frozen region, which no collection
             // copies, is left as it is — the address test.
-            #[cfg(all(feature = "frozen", not(windows)))]
+            #[cfg(not(windows))]
             if crate::space::in_region_range(self.from.base, w.raw()) {
                 return w;
             }
@@ -1396,7 +1396,7 @@ mod imp {
                     continue;
                 }
                 // ADR-033 stage C: the frozen region's references stay (G.2).
-                #[cfg(all(feature = "frozen", not(windows)))]
+                #[cfg(not(windows))]
                 if crate::space::in_region_range(self.from.base, w.raw()) {
                     continue;
                 }
@@ -2035,7 +2035,7 @@ mod imp {
                                 }
                                 // ADR-033 stage C: a referent in the frozen region is always
                                 // reached; the weak pass keeps it.
-                                #[cfg(all(feature = "frozen", not(windows)))]
+                                #[cfg(not(windows))]
                                 if crate::space::in_region_range(self.job.from.base, w.raw()) {
                                     continue;
                                 }
@@ -2286,7 +2286,7 @@ mod imp {
                 });
                 // ADR-033 stage C (G.3): the frozen region's outward list, the remembered set's
                 // place, forwarded and stored back into the region.
-                #[cfg(all(feature = "frozen", not(windows)))]
+                #[cfg(not(windows))]
                 self.trace_outward(Visit::Copy, &mut |o| {
                     visited += 1;
                     *o = leader.fwd(*o);

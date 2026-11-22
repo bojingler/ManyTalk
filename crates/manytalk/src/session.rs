@@ -375,6 +375,43 @@ fn env_gc_compact() -> Option<mt_heap::Compaction> {
     })
 }
 
+/// Whether a session's load forms the frozen code region when neither `--gc-frozen-code` nor
+/// `MANYTALK_GC_FROZEN_CODE` says (ADR-033 stage C, H.3, H.4; slice WS-FC1): off. The
+/// administrator's decision D136 makes the region on by default; H.4 switches the default at
+/// slice WS-FC4's end, once WS-FC2 has built Windows' arm, so that the gates check both settings
+/// first and the readings read the default that ships.
+pub const DEFAULT_GC_FROZEN_CODE: bool = false;
+
+/// `--gc-frozen-code on|off`'s and `MANYTALK_GC_FROZEN_CODE`'s value (ADR-033 stage C, H.3; slice
+/// WS-FC1): `on` forms the frozen code region at the session's load, `off` keeps the heap's two
+/// semispaces alone.
+pub fn parse_gc_frozen_code(text: &str) -> Result<bool, String> {
+    match text {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(format!(
+            "`{text}` is not whether the load freezes the image's code: on or off (ADR-033 G.1)"
+        )),
+    }
+}
+
+/// The environment's setting of the frozen code region (ADR-033 stage C, H.3: the option first),
+/// read by the session alone, never by `mt-heap`: `MANYTALK_GC_FROZEN_CODE=on|off`. A value that is
+/// no setting is reported on standard error and ignored. Read once a process.
+fn env_gc_frozen_code() -> Option<bool> {
+    static READ: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let text = std::env::var("MANYTALK_GC_FROZEN_CODE").ok()?;
+        match parse_gc_frozen_code(&text) {
+            Ok(setting) => Some(setting),
+            Err(e) => {
+                errln!("manytalk: MANYTALK_GC_FROZEN_CODE ignored: {e}");
+                None
+            }
+        }
+    })
+}
+
 /// The copy threads a session's start chose (ADR-032 B.4, D.3 to D.6; slice WS-R1P.4): the pool
 /// whose threads the session's heap takes over — holding the count-up's result when one ran —,
 /// its collections' thread count — the count-up's knee, `--gc-threads`' count or D.6's fallback
@@ -491,6 +528,14 @@ pub struct RuntimeOptions {
     /// without it `MANYTALK_GC_COMPACT`, then `auto`, the default since slice WS-RC2
     /// ([`RuntimeOptions::gc_compact`]; `HeapConfig::compaction`).
     pub gc_compact: Option<mt_heap::Compaction>,
+    /// `--gc-frozen-code on|off` (ADR-033 stage C, G.1, H.3; slice WS-FC1; `None` by default):
+    /// whether the session's load lays the image's code — its methods and blocks, their inner
+    /// objects and read-only literals, the Symbols and the completed values (G.1's rule) — out in
+    /// a region of its own that no collection copies or traces, its slots that refer out of it
+    /// roots of every collection (G.3). Without it `MANYTALK_GC_FROZEN_CODE`, then
+    /// [`DEFAULT_GC_FROZEN_CODE`], off until slice WS-FC4 ([`RuntimeOptions::gc_frozen_code`];
+    /// `HeapConfig::frozen`). On Windows accepted with no effect until slice WS-FC2.
+    pub gc_frozen_code: Option<bool>,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
     /// of `manytalk build`: a test device, deterministic), the monotonic clock for `manytalk
@@ -521,6 +566,7 @@ impl Default for RuntimeOptions {
             gc_threads: None,
             gc_placement: None,
             gc_compact: None,
+            gc_frozen_code: None,
             clock: Clock::Virtual,
         }
     }
@@ -585,12 +631,11 @@ impl RuntimeOptions {
             serial_copies: !self.is_parallel() && self.level0.is_on(),
             ..config
         };
-        // ADR-033 stage C (the prototype's feature `frozen`, D133; never shipped): every load of
-        // the session forms the frozen code region; `MANYTALK_FROZEN=0` keeps the heap of one
-        // space for a diagnosis.
-        #[cfg(all(feature = "frozen", not(windows)))]
+        // ADR-033 stage C (G.1, H.3; slice WS-FC1): the session's load forms the frozen code
+        // region where `--gc-frozen-code on` (or `MANYTALK_GC_FROZEN_CODE=on`) asks — off by
+        // default until slice WS-FC4 —; on Windows the setting has no effect until slice WS-FC2.
         let config = mt_heap::HeapConfig {
-            frozen: std::env::var_os("MANYTALK_FROZEN").is_none_or(|v| v != "0"),
+            frozen: self.gc_frozen_code(),
             ..config
         };
         // ADR-032 E.8 (the review's N3): the switch commits both semispaces whole when the heap is
@@ -646,6 +691,15 @@ impl RuntimeOptions {
     /// `MANYTALK_GC_COMPACT`, else `auto`, the default since slice WS-RC2.
     pub fn gc_compact(&self) -> mt_heap::Compaction {
         self.gc_compact.or_else(env_gc_compact).unwrap_or_default()
+    }
+
+    /// Whether the session's load forms the frozen code region (ADR-033 stage C, H.3: the option
+    /// first): `--gc-frozen-code`, else `MANYTALK_GC_FROZEN_CODE`, else
+    /// [`DEFAULT_GC_FROZEN_CODE`] (off until slice WS-FC4).
+    pub fn gc_frozen_code(&self) -> bool {
+        self.gc_frozen_code
+            .or_else(env_gc_frozen_code)
+            .unwrap_or(DEFAULT_GC_FROZEN_CODE)
     }
 
     /// The threads a collection copies with (ADR-032 D.4: the option first): `--gc-threads`, else

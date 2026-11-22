@@ -213,6 +213,15 @@ as the runtime's, not as the pair the closure was made over: a closure's copy gi
 context of its own process writes that context's argument slots, which `Context >> tempAt:put:`
 refuses (§6.8.1, §6.8.4). Closing that needs the closure's or the block's layout to bind the
 block to its outer code (ADR-005), a follow-up.
+**The rule for future writers** (ADR-033 G.4, H.3; slice WS-FC1): a trusted writer refuses an
+object of tag 1 and an object of tag 0 unless the lowering is building it, so that nothing writes
+a compiled method or block, its inner objects, a Symbol or a read-only literal once the method
+exists for anyone else. The frozen code region (`--gc-frozen-code on`; "The shared heap" below)
+rests on it: it has no store barrier, and a store into it would leave a slot outside its outward
+list. Every new writer keeps the rule — a primitive, the in-image compiler's install (which
+writes the method dictionary, never the method), M10's `become:` and save, the JIT's compiled
+stores —, and the region verifier's write guard (`frozen-verify`; a gate from slice WS-FC4) fails
+one that breaks it.
 
 **The caches measured, slice WS-P1.2 (ADR-021 E.4 a, c; 2026-10-27).** The sets stay
 direct-mapped, a tag's way `tag & 15`: the measuring build (`--features barrier-stats`, never
@@ -348,7 +357,9 @@ parallel copying alone instead (D93; ADR-032, decided by D94): one stop-the-worl
 copy the stopped workers and the heap's copy threads run together, built since slice WS-R1P.1
 ("Rounds" below), under ADR-032 E's heap rule and ceiling since slice WS-R1P.3, released as
 ManyTalk 0.4. Zoning by age and by provenance (ADR-033) is designed, Proposed, its prototypes read
-on a branch that never merges, and not built; sliding compaction (ADR-034) is built by slices
+on a branch that never merges, and not built; its stage C, the frozen code region, is built (the
+administrator's decisions D135 and D136; slices WS-FC1 onwards, "The frozen code region" below);
+sliding compaction (ADR-034) is built by slices
 WS-RC0 to WS-RC4, `--gc-compact auto` the default since WS-RC2, and released as ManyTalk 0.5
 (F.3); both come before the JIT's design round (the administrator's decisions D99 and D102; the
 engine plan's rows RZ and RC).*
@@ -467,6 +478,46 @@ engine plan's rows RZ and RC).*
   each is kept in force beside the heap rule, changed inside a world stop and read by the next
   collection from its start (`mt_heap::WorldStop::set_compaction`, `set_copy_threads`; ADR-034
   B.1 and ADR-032 B, D.4 as amended).
+- *The frozen code region* (ADR-033 stage C, G.1 to G.8, H; the administrator's decisions D133,
+  D135, D136; slice WS-FC1; `mt_heap::frozen`). Under `--gc-frozen-code on` (or
+  `MANYTALK_GC_FROZEN_CODE=on`; `off`, the default until slice WS-FC4) a session's load runs G.1's
+  rule over the saved words — every compiled method and block, their inner objects and read-only
+  literals that are no binding, every Symbol, `nil`, `true`, `false` and every completed value:
+  about 13 MiB of the kernel image's 13.9, 94.8 % — and lays the selection out at `base +
+  2·SPACE_STRIDE`, a mapping of exactly its words (`mt_platform::Mapping`) filled once, each
+  selected object's from-space header forwarding there so that the load's copy answers it at its
+  region address. No collection copies, marks or traces the region, requested ones and
+  compactions included: wherever the collector meets a reference it first asks whether it lies in
+  the region's stride (`space::in_region_range`, a precise range) and leaves it as it is — found by
+  masking a semispace's base down to `2·SPACE_STRIDE`, so a heap that forms the region has its base
+  aligned so, as the default base is, and no heap's semispace reaches past that boundary (both
+  asserted; the review of slice WS-FC1, m1). The
+  region's slots that refer out of it — the methods' `CLASS` slots and the bindings, about 19 500
+  on the kernel image — form the **outward list**, made at the load and roots of every collection:
+  the copy forwards them and stores the new address back (the collector's own store, inside the
+  stop), the compaction marks and rewrites them. A referent or key in the region counts as reached,
+  a Symbol in it is kept, its objects' `IdTable` entries are carried over unchanged. Nothing else
+  stores into it (G.4: "The rule for future writers" above), so it needs no barrier and the list
+  never changes. `locate` masks four spaces (`SharedHeap` declared `repr(C)` so that `active` stays
+  within an acquire load's reach) and the count-up's scratch heap lies four strides up, whether a
+  session forms the region or not. The heap rule's floor counts the region's words with the live
+  ones, so that collections fall where they fall without it; a ceiling and a fixed heap count them
+  once, B.2's test and `never`'s twice-live check on the ceiling less them (G.2). Code compiled
+  after the load lives in the ordinary heap. A replaced method stays in the region as floating
+  garbage, bounded by the region's words (G.6); **what only dead region code names** — a removed
+  global's value, a class no table names — stays reached through the outward list until the next
+  load (the review's m3; read as none on G.6's workloads), which slice WS-FC3's re-form (G.7, H.9)
+  will end. A heap with the region does not save (`ImageError::FrozenRegion`, G.5): only `manytalk
+  build` saves, from a heap no load gave a region, and a running image's save, which would thaw it,
+  is M10's. `RuntimeDiagnostics frozenCode` reads the region (`{ setting. words. objects.
+  outwardSlots. formMillis. loadMillis }`: the region's own cost at the load, then the whole
+  load's time); `collections`, `heap` and `compactions` count the semispaces alone.
+  Windows compiles the region off until slice WS-FC2 (Windows' reservation arm): the option is
+  accepted there with no effect. The measuring build `frozen-knobs` reports the region
+  (`MANYTALK_FROZEN_REPORT`) and keeps the floor's alternative read (`MANYTALK_FROZEN_FLOOR=own`),
+  the test build `frozen-verify` its verifier (a write guard in every physical store, the region
+  against its load's snapshot, the outward list's exactness, the symbol table's count) and seeded
+  defects (H.2).
 - *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the administrator's
   decisions D92 and D94; `mt_heap::rule`). Each collection places the next as a budget B above the
   copy's top, read from its own readings, nothing counted on the allocation path: the full

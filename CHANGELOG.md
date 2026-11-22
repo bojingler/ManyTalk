@@ -88,6 +88,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   budgets at 15 workers; the readings on the release machine and both x86-64 machines; release
   0.6.0, main's MCP commands in it as a preview; about L, before J0. Nothing changes in the shipped
   build yet.
+- The frozen code region in the shipped build (ADR-033 stage C, H.3; D135, D136; slice WS-FC1):
+  `--gc-frozen-code on|off` (or `MANYTALK_GC_FROZEN_CODE`) on `run`, `test`, `serve`, `verify
+  --fixpoint` and `mcp` has the session's load lay the image's code — its methods and blocks,
+  their literals, the Symbols and the completed values, about 13 MiB of the kernel image's 13.9 —
+  out in a region no collection copies or traces. **Off by default for now**: slice WS-FC4
+  switches it on once Windows' arm is built (D136, H.4); on Windows the option is accepted and
+  has no effect until slice WS-FC2. `RuntimeDiagnostics frozenCode` answers `{ setting. words.
+  objects. outwardSlots. formMillis. loadMillis }`, what the region cost the load and what the
+  whole load took (primitive `frozenCodeStats`). A heap with the region does
+  not save: `ImageError::FrozenRegion` names G.5 where the prototype asserted. The prototype's
+  feature `frozen` and its `MANYTALK_FROZEN=0` are retired; the report and the floor's
+  alternative read move to the measuring build `frozen-knobs`, and `frozen-verify` keeps the
+  region verifier. At `off` the collector behaves as before: the image suite's counts, the
+  fixpoint and C.4's determinism are main's.
 
 ### Changed
 
