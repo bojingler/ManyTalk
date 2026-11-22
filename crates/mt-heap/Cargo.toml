@@ -94,8 +94,9 @@ count-up-knobs = []
 frozen-census = []
 # A measuring build of the frozen code region's knobs (ADR-033 stage C, H.2; slice WS-FC1; never
 # shipped, nothing on Windows): `MANYTALK_FROZEN_REPORT` — the region's words, objects, outward
-# slots, the load's time, the outward list's traces and their time, and under `frozen-verify` the
-# region's garbage — and `MANYTALK_FROZEN_FLOOR=own`, the heap rule's floor on the semispace's own
+# slots, the region's own cost at the load and the whole load's time, the outward list's traces
+# and their time, and under `frozen-verify` the region's garbage — and
+# `MANYTALK_FROZEN_FLOOR=own`, the heap rule's floor on the semispace's own
 # live words (the alternative read, kept for slice WS-FC5's look). The region itself is the
 # shipped build's since slice WS-FC1 (the feature `frozen` retired): formed where
 # `HeapConfig::frozen` asks, compiled on macOS and Linux. The default build compiles none of this.

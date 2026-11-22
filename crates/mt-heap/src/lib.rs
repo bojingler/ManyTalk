@@ -304,7 +304,12 @@ pub struct FrozenCode {
     /// The outward list's slots (G.3): the region's slots that refer out of it, roots of every
     /// collection.
     pub outward_slots: usize,
-    /// The nanoseconds the load spent on the rule's walk and the region's layout (G.1).
+    /// The nanoseconds the region itself cost the load (G.1, G.3): the rule's walk and the layout,
+    /// the outward list and the region's `IdTable` entries; 0 where the load formed none.
+    pub form_nanos: u64,
+    /// The nanoseconds the whole load took (`Heap::load_configured`: decoding, validation, the
+    /// reservation, the class table, the relocation copy and the region's cost, if any), at either
+    /// setting; 0 for a heap no load made, and on Windows until slice WS-FC2.
     pub load_nanos: u64,
 }
 
@@ -425,11 +430,15 @@ pub struct HeapConfig {
     /// Whether the image's load forms the frozen code region (ADR-033 stage C, G.1, H.3; slice
     /// WS-FC1): `false` by default — the library's heaps, the builder's (whose image a save writes,
     /// G.5), the count-up's scratch heap —; `manytalk`'s session sets it from `--gc-frozen-code` or
-    /// `MANYTALK_GC_FROZEN_CODE`. Read by [`Heap::load_configured`] alone. On Windows it has no
-    /// effect: the region is compiled off there until slice WS-FC2 ([`FROZEN`]).
+    /// `MANYTALK_GC_FROZEN_CODE`. Read by [`Heap::load_configured`] alone, which asserts the base
+    /// aligned to `2·SPACE_STRIDE` where it is set, as the default base is (the region's address
+    /// test finds the region's stride by that alignment; the review of slice WS-FC1, m1). On
+    /// Windows it has no effect: the region is compiled off there until slice WS-FC2 ([`FROZEN`]).
     pub frozen: bool,
     /// The frozen region's words, which a ceiling and a fixed heap count once (ADR-033 stage C,
-    /// G.2): set by the load that formed the region, 0 otherwise (and always on Windows).
+    /// G.2): **the heap's own** — `SharedHeap`'s constructor sets it from the region the load
+    /// formed, 0 without one (and always on Windows), and a caller's value is ignored (the review
+    /// of slice WS-FC1, n4). Read it from [`SharedHeap::config`].
     pub region_words: usize,
 }
 
@@ -795,7 +804,10 @@ impl SharedHeap {
     ///
     /// Panics when `config.base` is zero or misaligned, when `max_words · 8` reaches
     /// [`SPACE_STRIDE`], when the fixed heap or half the ceiling exceeds `max_words`, when both are
-    /// set, or when `workers` is zero; a reservation the system refuses is the process's
+    /// set, or when `workers` is zero; on macOS and Linux also when a semispace would reach past
+    /// the next `2·SPACE_STRIDE` boundary above its base's, where the frozen region's address test
+    /// would misread its references (ADR-033 G.2; never at an aligned base, the default one among
+    /// them); a reservation the system refuses is the process's
     /// out-of-memory report (`std::alloc::handle_alloc_error`), as before. [`SharedHeap::try_new`]
     /// answers the refusal instead.
     pub fn new(config: HeapConfig) -> Arc<SharedHeap> {
@@ -847,6 +859,16 @@ impl SharedHeap {
             "a fixed heap or a ceiling, not both"
         );
         assert!(config.workers > 0, "at least one worker");
+        // ADR-033 stage C (G.2; the review of slice WS-FC1, m1): the collector's address test
+        // finds the region's stride by masking a semispace's base, so no reference into either
+        // semispace may read as the region's — whether the heap forms one or not.
+        #[cfg(not(windows))]
+        assert!(
+            space::region_test_sound(config.base, config.max_words),
+            "a heap base whose semispaces reach past the next 2·SPACE_STRIDE boundary: the frozen \
+             region's address test would misread their references (ADR-033 G.2); align the base \
+             to 2·SPACE_STRIDE or reserve less"
+        );
         let refused = ReservationRefused {
             bytes: (config.max_words as u64).saturating_mul(16),
         };
@@ -863,6 +885,22 @@ impl SharedHeap {
         let space = |base| Space::try_new(base, config.max_words);
         let first = space(config.base).ok_or(refused)?;
         let second = space(config.base + SPACE_STRIDE).ok_or(refused)?;
+        // ADR-033 stage C (G.2; the review of slice WS-FC1, n4): the region the loader formed on
+        // this thread, or an empty one; its words are the heap's own `region_words`, whatever the
+        // caller's configuration said, so that a ceiling and a fixed heap count exactly the region
+        // the heap holds.
+        #[cfg(not(windows))]
+        let region = frozen::region::take_pending(config.base);
+        #[cfg(not(windows))]
+        let config = HeapConfig {
+            region_words: region.top(),
+            ..config
+        };
+        #[cfg(windows)]
+        let config = HeapConfig {
+            region_words: 0,
+            ..config
+        };
         // ADR-034 B.2 (slices WS-RC2, WS-RC2d): under `auto` within the copying bound, so that
         // the heap starts copying, its pages ADR-032's, and a heap whose threshold stays within
         // it copies from its first collection on (its bound C′ since D116, its first collection
@@ -893,7 +931,7 @@ impl SharedHeap {
             spaces: [
                 first,
                 second,
-                frozen::region::take_pending(config.base),
+                region,
                 Space::over(config.base + 3 * SPACE_STRIDE, Vec::new()),
             ],
             active: AtomicUsize::new(0),
@@ -1381,9 +1419,10 @@ impl SharedHeap {
     }
 
     /// The frozen code region as `RuntimeDiagnostics frozenCode` reads it (ADR-033 stage C, H.1;
-    /// slice WS-FC1): whether the load formed it, its words, objects and outward slots, and what
-    /// the load spent on the rule's walk and the layout. A heap no load gave a region — the
-    /// option off, the library's heaps, every heap on Windows until slice WS-FC2 — answers
+    /// slice WS-FC1): whether the load formed it, its words, objects and outward slots, what the
+    /// region cost the load and what the whole load took. A heap no load gave a region — the
+    /// option off, the library's heaps — answers no region and zero counts, with the whole load's
+    /// time where a load made it; every heap on Windows until slice WS-FC2 answers
     /// [`FrozenCode::default`]. Nothing of it changes after the load until slice WS-FC3's re-form.
     pub fn frozen_code(&self) -> FrozenCode {
         #[cfg(not(windows))]
@@ -1394,7 +1433,8 @@ impl SharedHeap {
                 words,
                 objects: self.frozen.starts.get().map_or(0, |s| s.len()),
                 outward_slots: self.frozen.outward().len(),
-                load_nanos: self.frozen.form_ns.load(Ordering::Relaxed),
+                form_nanos: self.frozen.form_ns.load(Ordering::Relaxed),
+                load_nanos: self.frozen.load_ns.load(Ordering::Relaxed),
             }
         }
         #[cfg(windows)]
@@ -3046,6 +3086,126 @@ mod tests {
                 assert_eq!(heap.len(o), if i < 200 { 4 } else { half_and_one });
             }
         }
+    }
+
+    /// A small image of 1 500 objects (the frozen region's tests below).
+    #[cfg(not(windows))]
+    fn small_image() -> Vec<u8> {
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        for _ in 0..1500 {
+            let o = heap_alloc(&mut heap, &mut roots, class);
+            roots.push(o);
+        }
+        heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap()
+    }
+
+    /// ADR-033 stage C, G.2 (the review of slice WS-FC1, m1): the address test masks a
+    /// semispace's base down to 2·SPACE_STRIDE, so a heap's semispaces must not reach past the
+    /// next such boundary — always so at an aligned base, so at the tests' second base for small
+    /// semispaces, not where a semispace starts a GiB below a boundary and reserves two.
+    #[cfg(not(windows))]
+    #[test]
+    fn the_region_address_test_is_sound_at_the_bases_heaps_take() {
+        let pair = 2 * SPACE_STRIDE;
+        assert!(space::region_test_sound(
+            HeapConfig::default().base,
+            1 << 28
+        ));
+        assert!(space::region_test_sound(
+            pair,
+            (SPACE_STRIDE / 8 - 1) as usize
+        ));
+        assert!(space::region_test_sound(0x0000_7F00_0000_0000, 1 << 28));
+        assert!(!space::region_test_sound(
+            0x0000_7F00_0000_0000,
+            (1 << 40) / 8 + 1
+        ));
+        assert!(!space::region_test_sound(pair - (1 << 30), 1 << 28));
+        assert!(!space::region_test_sound(u64::MAX - 7, 1));
+    }
+
+    /// The review of slice WS-FC1, m1: a heap whose semispaces would let the address test misread
+    /// their references is refused when it is made, before anything is reserved.
+    #[cfg(not(windows))]
+    #[test]
+    #[should_panic(expected = "the frozen region's address test would misread their references")]
+    fn a_heap_base_the_region_test_would_misread_is_refused() {
+        let _ = SharedHeap::try_new(HeapConfig {
+            base: 2 * SPACE_STRIDE - (1 << 30),
+            max_words: 1 << 28,
+            ..HeapConfig::default()
+        });
+    }
+
+    /// The review of slice WS-FC1, m1: a load that would form the frozen region at a base not
+    /// aligned to 2·SPACE_STRIDE — the tests' second base — is refused before it forms anything,
+    /// where it panicked at the first collection before.
+    #[cfg(not(windows))]
+    #[test]
+    #[should_panic(expected = "aligned to 2·SPACE_STRIDE (ADR-033 G.2): 0x7f0000000000 is not")]
+    fn a_frozen_load_at_an_unaligned_base_is_refused() {
+        let image = small_image();
+        let _ = Heap::load_configured(
+            &image,
+            HeapConfig {
+                base: 0x0000_7F00_0000_0000,
+                frozen: true,
+                ..HeapConfig::default()
+            },
+        );
+    }
+
+    /// ADR-033 stage C (the review of slice WS-FC1, m1 and n4): at an aligned base other than the
+    /// default a frozen load is taken and its heap collects, the same image at the tests' second
+    /// base without the region loads as before, and `region_words` is the heap's own — a caller's
+    /// value is ignored, the region the load formed counted.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_frozen_load_at_an_aligned_base_collects_and_region_words_is_the_heaps() {
+        let image = small_image();
+        let aligned = 4 * SPACE_STRIDE + HeapConfig::default().base;
+        let mut loaded = Heap::load_configured(
+            &image,
+            HeapConfig {
+                base: aligned,
+                frozen: true,
+                region_words: 12_345,
+                ..HeapConfig::default()
+            },
+        )
+        .unwrap();
+        let code = loaded.heap.frozen_code();
+        assert_eq!(loaded.heap.config().region_words, code.words);
+        assert!(code.load_nanos > 0);
+        let mut roots = RootSet::new();
+        roots.extend(loaded.roots.iter().copied());
+        loaded.heap.collect(&mut [&mut roots]);
+        loaded.heap.collect(&mut [&mut roots]);
+        assert_eq!(loaded.heap.frozen_code().words, code.words);
+        let plain = Heap::load_configured(
+            &image,
+            HeapConfig {
+                base: 0x0000_7F00_0000_0000,
+                region_words: 12_345,
+                ..HeapConfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(plain.heap.config().region_words, 0);
+        assert!(!plain.heap.frozen_code().formed);
+        assert_eq!(plain.heap.frozen_code().form_nanos, 0);
+        let made = Heap::new(HeapConfig {
+            region_words: 12_345,
+            ..HeapConfig::default()
+        });
+        assert_eq!(made.config().region_words, 0, "a caller's value is ignored");
+        assert_eq!(made.frozen_code(), FrozenCode::default());
     }
 
     /// ADR-032 E.5, E.8 (ADR-031 J.2, brief point 2 of slice WS-K15): `Heap::load_configured`

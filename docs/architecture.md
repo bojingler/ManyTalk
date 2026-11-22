@@ -488,7 +488,10 @@ engine plan's rows RZ and RC).*
   selected object's from-space header forwarding there so that the load's copy answers it at its
   region address. No collection copies, marks or traces the region, requested ones and
   compactions included: wherever the collector meets a reference it first asks whether it lies in
-  the region's stride (`space::in_region_range`, a precise range) and leaves it as it is. The
+  the region's stride (`space::in_region_range`, a precise range) and leaves it as it is — found by
+  masking a semispace's base down to `2·SPACE_STRIDE`, so a heap that forms the region has its base
+  aligned so, as the default base is, and no heap's semispace reaches past that boundary (both
+  asserted; the review of slice WS-FC1, m1). The
   region's slots that refer out of it — the methods' `CLASS` slots and the bindings, about 19 500
   on the kernel image — form the **outward list**, made at the load and roots of every collection:
   the copy forwards them and stores the new address back (the collector's own store, inside the
@@ -507,7 +510,8 @@ engine plan's rows RZ and RC).*
   will end. A heap with the region does not save (`ImageError::FrozenRegion`, G.5): only `manytalk
   build` saves, from a heap no load gave a region, and a running image's save, which would thaw it,
   is M10's. `RuntimeDiagnostics frozenCode` reads the region (`{ setting. words. objects.
-  outwardSlots. loadMillis }`); `collections`, `heap` and `compactions` count the semispaces alone.
+  outwardSlots. formMillis. loadMillis }`: the region's own cost at the load, then the whole
+  load's time); `collections`, `heap` and `compactions` count the semispaces alone.
   Windows compiles the region off until slice WS-FC2 (Windows' reservation arm): the option is
   accepted there with no effect. The measuring build `frozen-knobs` reports the region
   (`MANYTALK_FROZEN_REPORT`) and keeps the floor's alternative read (`MANYTALK_FROZEN_FLOOR=own`),

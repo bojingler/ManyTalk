@@ -3679,9 +3679,11 @@ H.3's row, the region moved from the prototype's measuring feature into the ship
   the default at WS-FC4's end, once WS-FC2 has merged, so that the gates check both settings first.
   On Windows the option is accepted and has no effect. `MANYTALK_FROZEN=0` is retired.
 - *`RuntimeDiagnostics frozenCode`* (H.1's sixth row; primitive `frozenCodeStats`, a diagnostic):
-  the read-only `{ setting. words. objects. outwardSlots. loadMillis }`, `#on` where the load
-  formed the region and `#off` otherwise, its words, objects and outward slots, and the load's time
-  spent on the rule's walk and the layout (`mt_heap::SharedHeap::frozen_code`, `FrozenCode`). On
+  the read-only `{ setting. words. objects. outwardSlots. formMillis. loadMillis }`, `#on` where
+  the load formed the region and `#off` otherwise, its words, objects and outward slots, what the
+  region itself cost the load (the rule's walk, the layout, the outward list and its `IdTable`
+  entries) and what the whole image load took, at either setting — two numbers since the review's
+  m2 (below) — (`mt_heap::SharedHeap::frozen_code`, `FrozenCode`). On
   the kernel image of this branch at `on`: 1 727 628 words (13.18 MiB) and 165 899 objects of the
   image's 175 862, 19 535 outward slots; at `off` every count 0. Its row in `corpus/PRIMITIVES.md`,
   the class comment and the method's; the registry's count 267, its diagnostics 41.
@@ -3734,7 +3736,7 @@ alike with main's.
 | The fixpoint (`verify corpus <image> --fixpoint`, the reference executor): main's; this branch's at `off` and `on` | 7 898 methods, 8 683 blocks, 0 differences on main; 7 899 (`frozenCode` the one more), 8 683, 0 differences at both settings |
 | C.4's determinism (`tools/gc_checks.py determinism`, the release gate's form under the rule: the interleaving rows, seeds 1..300, `MANYTALK_GC_STRESS=1000`, one copy thread twice, 15 and the count-up), `gc-log` builds | passed at `off` and at `on` on this branch's image (13 975 collections and 18 900 checkpoint traces at one thread each), and main's on its image (13 972) |
 | Main's binary and this branch's at `off` on main's image, those determinism runs compared run by run (every collection's cause, carved, copied, weak, ephemeron and Symbol counts at one thread; every result) | 1 200 runs alike, 0 differing; the 13 972 collections at one thread the same, collection by collection |
-| `crates/manytalk/tests/frozen.rs` | the default build's five pass: the record at both settings under both executors, the variable and the option's precedence, the first collection within two allocations of `off`'s at `on` (the review's M1), GC stress at both settings under `auto` and `always`, the save's refusal and a save at `off`; under `frozen-verify` eight, adding the report, the region verifier under GC stress and the four seeded defects, each caught by its verifier |
+| `crates/manytalk/tests/frozen.rs` | the default build's five pass: the record at both settings under both executors, the variable and the option's precedence, the first collection within two allocations of `off`'s at `on` (the review's M1), GC stress at both settings under `auto` and `always`, the save's refusal and a save at `off`; under `frozen-verify` eight, adding the report, the region verifier under GC stress and the four seeded defects, each caught by its verifier; with `frozen-census` too nine, the census refused with the region formed (after the review) |
 | `manytalk mcp --gc-frozen-code on` and `off` over standard input, its `collect_garbage` tool | the semispace's live words after the collection 99 081 at `on`, 1 826 705 at `off` |
 | The option's parsing (`cli.rs`' unit tests) | `run`, `test`, `serve`, `mcp` and `verify --fixpoint`, before the command and after it; the default; refused words, a missing value, `build`, `verify` without `--fixpoint` and `mcp header` |
 | Lints | clippy `-D warnings` over the workspace, `frozen-knobs`, `frozen-verify`, `frozen-census` and `frozen-verify` with `frozen-census` and `gc-log`, both Windows targets with default and all features; rustdoc `-D warnings` on macOS and Windows; `tools/cli_doc_check.py`, `tools/docs_check.py`, the tool tests |
@@ -3759,3 +3761,41 @@ alike with main's.
 - *The bench `gc_costs`' `:own` key* (WS-Z5r's, `MANYTALK_FROZEN_FLOOR=own`) needs the
   `frozen-knobs` build with `MANYTALK_GC_FROZEN_CODE=on` in its environment now; its rustdoc, which
   names "the frozen build", is left to WS-FC5 and WS-P12.1, who read with it.
+
+**The review** (independent, of 27a87119; the integrator's message of 2026-11-22 12:17): no major
+finding; the equality with main at `off` confirmed, the compaction's path included (C.3's
+determinism, 750 runs under `--gc-compact always` and 600 under `--heap-fixed 16M`, alike to
+main's). What was done:
+
+- *m1, the address test assumed an aligned base*: `space::in_region_range` masks a semispace's
+  base down to `2·SPACE_STRIDE`, and the load checked only `base & 7`, so `frozen: true` at the
+  tests' second base, `0x7F00_0000_0000`, panicked at the first collection. The load now asserts
+  the base aligned to `2·SPACE_STRIDE` where `HeapConfig::frozen` is set, and the heap's
+  constructor, at either setting, that no semispace reaches past the next such boundary above its
+  base's (`space::region_test_sound`), where a reference would read as the region's — never at an
+  aligned base, so at the tests' second base for semispaces below a TiB; unit tests for both and
+  for a frozen load at another aligned base.
+- *m2, `loadMillis` timed the whole load*, not the walk and the layout the documents said: the
+  record has two numbers now, `formMillis`, the region's own cost (the rule's walk and the layout,
+  the outward list and its `IdTable` entries), and `loadMillis`, the whole `Heap::load_configured`
+  (decoding, validation, the reservation, the class table, the relocation copy), at either
+  setting; the report has `form_ns` and `load_ns`; every document says which is which.
+- *n1*: `gc_costs`' `:own` key sets `MANYTALK_GC_FROZEN_CODE=on` beside the floor's variable (it
+  measured the base before). *n2*: `frozen-census` with the region formed is refused at the load
+  (its census follows the base's collections), with a test. *n4*: `HeapConfig::region_words` is
+  the heap's own — the constructor sets it from the region it takes, a caller's value ignored —,
+  with tests.
+- *Handed on*: n3, clippy over `frozen-knobs`, `frozen-verify` and `frozen-census` in
+  `scripts/check.sh` (run by hand here), to WS-FC4 with the verifier's gate; n5, the option end to
+  end on Windows, to WS-FC2.
+- *The observation*: the reviewer's runs under `MANYTALK_GC_STRESS=10000` had
+  `ToolSessionTest>>testCollectsGarbageOnRequestWithThePauseAndTheHeapBeforeAndAfter` fail 3 of 77
+  times on the branch at `off` and 0 of 64 on main. Settled on main's image, main's binary and the
+  branch's (27a87119's code, `off`) alternating, the reference executor, untimed: the test alone,
+  150 runs each, none failed; the class `ToolSessionTest` whole, 150 runs each in five streams side
+  by side, the test failed 4 times on main's binary and 2 times on the branch's, every other test
+  passing. Each failure is the test's last assertion, the collections' count one higher than the
+  test read it before its refused request ("Expected 126 but was 127"): a collection GC stress
+  triggers between the two reads, at an allocation count that the printed pauses' lengths move from
+  run to run. The rates are alike within noise; it is **the test's race**, not the branch's (WS-K35
+  saw it on a branch without the region, the integrator's message of 12:35), handed to a K-slice.

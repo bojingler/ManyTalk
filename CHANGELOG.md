@@ -95,7 +95,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   out in a region no collection copies or traces. **Off by default for now**: slice WS-FC4
   switches it on once Windows' arm is built (D136, H.4); on Windows the option is accepted and
   has no effect until slice WS-FC2. `RuntimeDiagnostics frozenCode` answers `{ setting. words.
-  objects. outwardSlots. loadMillis }` (primitive `frozenCodeStats`). A heap with the region does
+  objects. outwardSlots. formMillis. loadMillis }`, what the region cost the load and what the
+  whole load took (primitive `frozenCodeStats`). A heap with the region does
   not save: `ImageError::FrozenRegion` names G.5 where the prototype asserted. The prototype's
   feature `frozen` and its `MANYTALK_FROZEN=0` are retired; the report and the floor's
   alternative read move to the measuring build `frozen-knobs`, and `frozen-verify` keeps the

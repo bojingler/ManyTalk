@@ -76,26 +76,30 @@ fn run(image: &Path, doit: &str, args: &[&str], env: &[(&str, &str)]) -> (bool, 
 }
 
 /// The region's record, `RuntimeDiagnostics frozenCode`, parsed from the doit's last printed
-/// Array `#(#on 1727628 165899 19535 34.1)`: the setting and the four numbers.
-fn record(stdout: &str) -> (String, u64, u64, u64, f64) {
+/// Array `#(#on 1727628 165899 19535 12.9 21.4)`: the setting, the three counts and the two times.
+type Record = (String, u64, u64, u64, f64, f64);
+
+fn record(stdout: &str) -> Record {
     let line = stdout.lines().last().unwrap_or_default();
     let start = line
         .rfind("#(#")
         .unwrap_or_else(|| panic!("no record in {stdout}"));
     let inner = line[start + 2..].trim_end_matches(')');
     let fields: Vec<&str> = inner.split_whitespace().collect();
-    assert_eq!(fields.len(), 5, "{line}");
+    assert_eq!(fields.len(), 6, "{line}");
     (
         fields[0].trim_start_matches('#').to_owned(),
         fields[1].parse().unwrap(),
         fields[2].parse().unwrap(),
         fields[3].parse().unwrap(),
-        fields[4].trim_end_matches(')').parse().unwrap(),
+        fields[4].parse().unwrap(),
+        fields[5].trim_end_matches(')').parse().unwrap(),
     )
 }
 
-/// H.1, H.3: off by default — `#off`, no words, no load cost —, and `--gc-frozen-code on` forms
-/// the region at the load: most of the image's words, its outward slots, a load cost; the doit's
+/// H.1, H.3: off by default — `#off`, no words, the region's cost 0.0, the whole load's time —,
+/// and `--gc-frozen-code on` forms the region at the load: most of the image's words, its outward
+/// slots, the region's cost within the whole load's (the review of slice WS-FC1, m2); the doit's
 /// answer the same at both settings, the ID observed on a region object (G.3's `IdTable` entries)
 /// and a requested collection among its work, under both executors.
 #[test]
@@ -106,7 +110,9 @@ fn the_option_forms_the_region_and_the_record_reads_it() {
     for executor in [&[][..], &["--parallel", "--workers", "4"]] {
         let (ok, out, err) = run(&image, DOIT, executor, &[]);
         assert!(ok, "{err}");
-        assert!(out.contains("#(3000 #(#off 0 0 0 0.0))"), "{out}");
+        assert!(out.contains("#(3000 #(#off 0 0 0 0.0 "), "{out}");
+        let (_, _, _, _, form, load) = record(&out);
+        assert!(form == 0.0 && load > 0.0, "{out}");
         let explicit = run(
             &image,
             DOIT,
@@ -114,7 +120,7 @@ fn the_option_forms_the_region_and_the_record_reads_it() {
             &[],
         );
         assert!(explicit.0, "{}", explicit.2);
-        assert!(explicit.1.contains("#(#off 0 0 0 0.0)"), "{}", explicit.1);
+        assert!(explicit.1.contains("#(#off 0 0 0 0.0 "), "{}", explicit.1);
         let (ok, out, err) = run(
             &image,
             DOIT,
@@ -123,7 +129,7 @@ fn the_option_forms_the_region_and_the_record_reads_it() {
         );
         assert!(ok, "{err}");
         assert!(out.contains("#(3000 #(#on "), "{out}");
-        let (setting, words, objects, outward, millis) = record(&out);
+        let (setting, words, objects, outward, form, load) = record(&out);
         assert_eq!(setting, "on");
         assert!(
             words > 1_000_000,
@@ -131,7 +137,7 @@ fn the_option_forms_the_region_and_the_record_reads_it() {
         );
         assert!(objects > 100_000, "{out}");
         assert!(outward > 1_000, "{out}");
-        assert!(millis > 0.0, "{out}");
+        assert!(form > 0.0 && load > form, "{out}");
     }
 }
 
@@ -245,7 +251,8 @@ impl Roots for Held {
 }
 
 /// G.5, H.1 (slice WS-FC1, where the prototype asserted): a heap whose load formed the region does
-/// not save — the error names G.5 —, and the same image loaded without one saves as before.
+/// not save — the error names G.5 —, and the same image loaded without one saves as before. The
+/// heap's `region_words` is the region's, a caller's value ignored (the review's n4).
 #[test]
 fn a_heap_with_a_frozen_region_does_not_save() {
     let Some(image) = kernel("save") else {
@@ -254,10 +261,14 @@ fn a_heap_with_a_frozen_region_does_not_save() {
     let bytes = std::fs::read(&image).unwrap();
     let frozen = HeapConfig {
         frozen: true,
+        region_words: 1,
         ..HeapConfig::default()
     };
     let opened = open_image_bytes_with(&bytes, frozen).expect("the image opens");
-    assert!(opened.heap.frozen_code().formed);
+    let code = opened.heap.frozen_code();
+    assert!(code.formed && code.words > 1_000_000);
+    assert_eq!(opened.heap.config().region_words, code.words);
+    assert!(code.form_nanos > 0 && code.load_nanos > code.form_nanos);
     let mut heap = opened.heap;
     let mut persisted = Held(opened.roots.clone());
     let refused = heap
@@ -271,9 +282,16 @@ fn a_heap_with_a_frozen_region_does_not_save() {
     assert_eq!(heap.collections(), collections + 1);
     assert!(heap.frozen_code().formed);
     drop(heap);
-    let opened =
-        open_image_bytes_with(&bytes, HeapConfig::default()).expect("the image opens again");
+    let opened = open_image_bytes_with(
+        &bytes,
+        HeapConfig {
+            region_words: 1,
+            ..HeapConfig::default()
+        },
+    )
+    .expect("the image opens again");
     assert!(!opened.heap.frozen_code().formed);
+    assert_eq!(opened.heap.config().region_words, 0);
     let mut heap = opened.heap;
     let mut persisted = Held(opened.roots.clone());
     let saved = heap
@@ -283,6 +301,36 @@ fn a_heap_with_a_frozen_region_does_not_save() {
         open_image_bytes_with(&saved, frozen).is_ok(),
         "and loads with one"
     );
+}
+
+/// H.2 (the measuring build `frozen-census`; the review of slice WS-FC1, n2): the census follows
+/// the rule's selection through the base's collections, so it is refused with the region formed
+/// and writes its load line at `off`.
+#[cfg(feature = "frozen-census")]
+#[test]
+fn the_census_is_refused_with_the_region_formed() {
+    let Some(image) = kernel("census") else {
+        return;
+    };
+    let file = image.with_file_name("census.txt");
+    let census = file.to_str().unwrap();
+    let (ok, out, err) = run(
+        &image,
+        "3 + 4",
+        &["--gc-frozen-code", "on"],
+        &[("MANYTALK_FROZEN_CENSUS", census)],
+    );
+    assert!(!ok, "{out}{err}");
+    assert!(err.contains("run it at --gc-frozen-code off"), "{err}");
+    let (ok, _, err) = run(
+        &image,
+        "3 + 4",
+        &["--gc-frozen-code", "off"],
+        &[("MANYTALK_FROZEN_CENSUS", census)],
+    );
+    assert!(ok, "{err}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("load\timage_words="), "{text}");
 }
 
 /// H.2 (the measuring build `frozen-knobs`): `MANYTALK_FROZEN_REPORT` reports the region the load

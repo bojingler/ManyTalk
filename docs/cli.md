@@ -488,13 +488,15 @@ the image's code out in a region of its own (`HeapConfig::frozen`). Without it
   (the methods' classes, the bindings: about 19 500, the **outward list**) are roots of every
   collection. Code compiled after the load lives in the ordinary heap, as before. The heap rule's
   floor counts the region's words, so that collections fall where they fall at `off`; a ceiling
-  and a fixed heap count them once (G.2). The load takes about 5 ms more (the rule's walk).
+  and a fixed heap count them once (G.2). WS-Z5r read the load about 5 ms longer (the rule's walk
+  and the layout).
 - **`off`**, the default until slice WS-FC4 switches it on (D136; ADR-033 H.4: once Windows' arm
   is built, so that the gates check both settings first): the heap's two semispaces alone, as
   before slice WS-FC1.
 
 What it changes for a program: nothing it may observe but the collector's work and
-`RuntimeDiagnostics frozenCode` (`{ setting. words. objects. outwardSlots. loadMillis }`;
+`RuntimeDiagnostics frozenCode` (`{ setting. words. objects. outwardSlots. formMillis.
+loadMillis }`: the region's own cost at the load and the whole load's time;
 [section 7](#7-diagnostics-from-inside-the-image)). Nothing stores into the region after the load:
 the store paths that could — a method's literal, a Symbol, a read-only literal — refuse already
 (G.4). A method replaced after the load leaves its region copy as floating garbage, at most the
@@ -910,7 +912,7 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_COUNT_UP_NIL=1` | `count-up-knobs` | Gives the scratch heap a `nil` of its own |
 | `MANYTALK_GC_PROBE=1` | `count-up-knobs` | The probe of more threads on the session's full collections over 64 MiB live (D108; not shipped, D109) |
 | `MANYTALK_FROZEN_CENSUS=FILE` | `frozen-census` | Appends the frozen code region's census: the rule's selection at the load, then one line a collection with the selected words still live and those found dead (ADR-033 stage C, G.6); followed through the base's collections, at `--gc-frozen-code off` |
-| `MANYTALK_FROZEN_REPORT` | `frozen-knobs` | Report: the frozen region's words, objects, outward slots, the load's time, the outward list's traces and their time, and under `frozen-verify` the region's garbage; `frozen: no region` at `--gc-frozen-code off` (ADR-033 H.2) |
+| `MANYTALK_FROZEN_REPORT` | `frozen-knobs` | Report: the frozen region's words, objects, outward slots, the region's own cost at the load (`form_ns`) and the whole load's time (`load_ns`), the outward list's traces and their time, and under `frozen-verify` the region's garbage; `frozen: no region` at `--gc-frozen-code off` (ADR-033 H.2) |
 | `MANYTALK_FROZEN_FLOOR=own` | `frozen-knobs` | The heap rule's floor on the semispace's own live words; without it the floor counts the frozen region's words too, so that collections fall where they fall at `off` (G.2; kept for slice WS-FC5's look, H.2) |
 | `MANYTALK_FROZEN_MARK=every` | `frozen-verify` | The region's garbage counted at every collection, not only requested ones |
 | `MANYTALK_FROZEN_DEFECT` | `frozen-verify` | A seeded defect, `store`, `outward`, `ids` or `symbols`, which the region verifier or the heap verifier must catch (G.8; with `--gc-frozen-code on`) |
@@ -1010,8 +1012,9 @@ What a session runs with, read from inside it (`corpus/System/RuntimeDiagnostics
   (`--heap-fixed`), the threshold, the carved and touched words, the last pause, the session's wall
   time, the copy threads and V₀ in force and `auto`'s switch; `RuntimeDiagnostics seed` — `--seed`;
 - `RuntimeDiagnostics frozenCode` (slice WS-FC1) — `--gc-frozen-code`'s region: `#on` or `#off`,
-  its words, objects and outward slots and the load's time spent forming it (`collections`, `heap`
-  and `compactions` count the semispaces alone).
+  its words, objects and outward slots, the milliseconds the region itself cost the load (the
+  rule's walk, the layout, the outward list, its IDs) and those the whole image load took, at
+  either setting (`collections`, `heap` and `compactions` count the semispaces alone).
 
 Two of the options change while the session runs: `RuntimeDiagnostics copyThreads: N`
 (`--gc-threads`) and `compactionSetting: aSymbol` (`--gc-compact`), each answering what it

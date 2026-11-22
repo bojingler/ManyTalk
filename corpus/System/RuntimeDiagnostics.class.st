@@ -194,9 +194,10 @@ The frozen code region (ADR-033 stage C, H.1; slice WS-FC1): under manytalk --gc
 the session's load lays the image's code — its methods and blocks, their inner objects and
 read-only literals, the Symbols and the completed values — out in a region of its own that no
 collection copies or traces, its slots that refer out of it visited as roots. frozenCode answers
-the read-only { setting. words. objects. outwardSlots. loadMillis }: #on or #off, the region's
-words, objects and outward slots and the load's time spent forming it. Nothing changes during a
-run; collections, heap and compactions count the semispaces alone."
+the read-only { setting. words. objects. outwardSlots. formMillis. loadMillis }: #on or #off, the
+region's words, objects and outward slots, what the region itself cost the load and what the whole
+load took. Nothing changes during a run; collections, heap and compactions count the semispaces
+alone."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -641,16 +642,18 @@ RuntimeDiagnostics class >> heap [
 { #category : #memory }
 RuntimeDiagnostics class >> frozenCode [
 	"The frozen code region the session's load formed, a read-only record { setting. words.
-	objects. outwardSlots. loadMillis } (ADR-033 stage C, G.1 to G.3, H.1; §29.1, §31; slice
-	WS-FC1): #on where the load laid the image's code out in a region of its own that no
+	objects. outwardSlots. formMillis. loadMillis } (ADR-033 stage C, G.1 to G.3, H.1; §29.1, §31;
+	slice WS-FC1): #on where the load laid the image's code out in a region of its own that no
 	collection copies or traces (manytalk --gc-frozen-code on, or MANYTALK_GC_FROZEN_CODE=on, on
 	macOS and Linux), #off otherwise (the option off, the default for now, and on Windows for now);
 	the region's words and objects — the image's methods and blocks, their inner objects and
 	read-only literals, the Symbols and the completed values; the outward slots, the region's slots
-	that refer out of it, which every collection visits as roots; and the milliseconds the load
-	spent forming it (a Float). Every count 0 and loadMillis 0.0 under #off. collections, heap and
-	compactions count the semispaces alone. Nothing here changes while the session runs. Counts
-	only, never an address."
+	that refer out of it, which every collection visits as roots; the milliseconds the region
+	itself cost the load — the rule's walk, the layout, the outward list and the region's IDs —;
+	and the milliseconds the whole image load took, its reservation and relocation copy among
+	them, at either setting (both Floats). Under #off every count 0 and formMillis 0.0; on Windows
+	loadMillis 0.0 too, for now. collections, heap and compactions count the semispaces alone.
+	Nothing here changes while the session runs. Counts only, never an address."
 	<primitive: #frozenCodeStats>
 	self primitiveFailed
 ]

@@ -164,9 +164,10 @@
 //!   caller's whose standard error reports the peak in `/usr/bin/time -l`'s two lines — on Windows
 //!   the process's peak private commit as its footprint and its peak working set as its resident
 //!   set, read with `GetProcessMemoryInfo` after it exits; the `m6` and `switch` rows read it as
-//!   well. Since slice WS-Z5r (ADR-033 stage C, D133; the frozen code region's prototype, on a
-//!   branch that never merges) a key of the build takes `:own` (`MANYTALK_FROZEN_FLOOR=own`, the
-//!   heap rule's floor on the semispace's own live words, the alternative read; `default:own`),
+//!   well. Since slice WS-Z5r (ADR-033 stage C, D133) a key of the build takes `:own`
+//!   (`MANYTALK_FROZEN_FLOOR=own` with `MANYTALK_GC_FROZEN_CODE=on` since slice WS-FC1, on a
+//!   `frozen-knobs` build: the heap rule's floor on the semispace's own live words, the region
+//!   formed, the alternative read; `default:own`),
 //!   the base takes `+always` (the
 //!   re-form's upper bound, `base-ref+always`), and G10's sample reads the collection it requests
 //!   after its loop from `RuntimeDiagnostics collections` (`req_collections`, `req_pause_us` on its
@@ -5654,9 +5655,10 @@ struct G1Cond {
     /// peak live words (`--peaks`), rounded up to a KiB; `None` the default ceiling. A run under it
     /// may end out of memory or refused, which the lines record instead of failing the bench.
     factor: Option<f64>,
-    /// The frozen code region's measuring row (ADR-033 stage C, G.2; slice WS-Z5r, on a branch
-    /// that never merges): a key's `:own`, `MANYTALK_FROZEN_FLOOR=own` on the frozen build, the
-    /// heap rule's floor on the semispace's own live words (the build counts the region's).
+    /// The frozen code region's measuring row (ADR-033 stage C, G.2; slice WS-Z5r): a key's
+    /// `:own`, `MANYTALK_FROZEN_FLOOR=own` with `MANYTALK_GC_FROZEN_CODE=on` on a build with the
+    /// measuring feature `frozen-knobs` (slice WS-FC1), the heap rule's floor on the semispace's
+    /// own live words (by default it counts the region's).
     own_floor: bool,
 }
 
@@ -5706,6 +5708,9 @@ impl G1Cond {
             env.extend(knobs.env());
         }
         if self.own_floor {
+            // Since slice WS-FC1 the region is the shipped build's option (ADR-033 H.3): the
+            // alternative read needs it formed (the review of WS-FC1, n1).
+            env.push(("MANYTALK_GC_FROZEN_CODE", "on"));
             env.push(("MANYTALK_FROZEN_FLOOR", "own"));
         }
         env

@@ -373,6 +373,13 @@ pub(crate) mod census {
 
     /// At a load: the rule's selection over the relocated image, followed from now on (the
     /// first loaded heap of the process alone).
+    ///
+    /// # Panics
+    ///
+    /// Under `MANYTALK_FROZEN_CENSUS` with a heap whose load formed the region (`region_words`
+    /// above 0; `--gc-frozen-code on`): the census follows the selection through the base's
+    /// collections, which copy the image's code, and would count nothing there (the review of
+    /// slice WS-FC1, n2) — a measuring build's knob refused as a malformed one is.
     pub(crate) fn loaded(
         space: &Space,
         base: u64,
@@ -380,10 +387,16 @@ pub(crate) mod census {
         nil: Oop,
         root: Oop,
         classes: &ClassTable,
+        region_words: usize,
     ) {
         let Some(path) = std::env::var_os("MANYTALK_FROZEN_CENSUS") else {
             return;
         };
+        assert!(
+            region_words == 0,
+            "MANYTALK_FROZEN_CENSUS follows the rule's selection through the base's collections \
+             (ADR-033 G.6): run it at --gc-frozen-code off, not with the region formed"
+        );
         let mut state = STATE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -517,9 +530,15 @@ pub(crate) mod region {
         /// The region's words as the load left them (the region verifier's snapshot, G.8).
         #[cfg(feature = "frozen-verify")]
         pub(crate) snapshot: OnceLock<Box<[u64]>>,
-        /// The nanoseconds the load spent on the rule and the region's layout
-        /// (`RuntimeDiagnostics frozenCode`'s load cost, H.1).
+        /// The nanoseconds the region itself cost the load (`RuntimeDiagnostics frozenCode`'s
+        /// `formMillis`, H.1; the review of slice WS-FC1, m2): the rule's walk and the layout
+        /// before the heap's relocation copy, the `IdTable`'s region entries and the outward list
+        /// after it; 0 where the load formed no region.
         pub(crate) form_ns: AtomicU64,
+        /// The nanoseconds the whole load took (`Heap::load_configured`: decoding, validation, the
+        /// reservation, the class table, the relocation copy and the region's cost, if any;
+        /// `frozenCode`'s `loadMillis`), at either setting; 0 for a heap no load made.
+        pub(crate) load_ns: AtomicU64,
         /// The collections that traced the outward list, and the nanoseconds it took them (the
         /// measuring build `frozen-knobs`).
         #[cfg(feature = "frozen-knobs")]
@@ -560,11 +579,6 @@ pub(crate) mod region {
     /// Hands `region` to the next heap this thread makes.
     pub(crate) fn set_pending(region: Space) {
         PENDING.with(|p| *p.borrow_mut() = Some(region));
-    }
-
-    /// The words of the region pending on this thread (0 without one).
-    pub(crate) fn pending_words() -> usize {
-        PENDING.with(|p| p.borrow().as_ref().map_or(0, Space::top))
     }
 
     /// The region pending for a heap at `heap_base`, or an empty one there.
@@ -677,12 +691,14 @@ pub(crate) mod region {
     #[cfg(feature = "frozen-knobs")]
     pub(crate) fn report_line(region: &Space, state: &Region) -> String {
         format!(
-            "frozen: region_words={} objects={} outward_slots={} form_ns={} traces={} trace_ns={} \
-             garbage_marks={} garbage_objects={} garbage_words={} kept_objects={} kept_words={}",
+            "frozen: region_words={} objects={} outward_slots={} form_ns={} load_ns={} traces={} \
+             trace_ns={} garbage_marks={} garbage_objects={} garbage_words={} kept_objects={} \
+             kept_words={}",
             region.top(),
             state.starts.get().map_or(0, |s| s.len()),
             state.outward().len(),
             state.form_ns.load(Ordering::Relaxed),
+            state.load_ns.load(Ordering::Relaxed),
             state.traces.load(Ordering::Relaxed),
             state.trace_ns.load(Ordering::Relaxed),
             state.garbage_marks.load(Ordering::Relaxed),
