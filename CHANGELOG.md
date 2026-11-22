@@ -255,6 +255,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   --project` or `serve --project --mcp` named "another process" and nobody could read the pid. The
   system's lock is now held on `build/mcp.held` beside it, and `mcp.lock` holds the pid unlocked,
   written by the holder alone; macOS and Linux keep the lock and the pid in `mcp.lock`.
+- `serve`'s test of the MCP token's default file gives the server a scratch home on Windows too
+  (`USERPROFILE` beside `HOME`, which `std::env::home_dir` reads there; slice WS-K35): it wrote the
+  token into the real profile and left it.
 
 ## [0.5.0] - 2026-11-21
 
