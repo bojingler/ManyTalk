@@ -3745,6 +3745,10 @@ image WS-Z5r read), this branch's `bfdd56a9…` (one method more, `frozenCode`).
   the same five over three runs; this branch's at `off` on main's image printed main's five in one
   run of three, four of them and another set of five in the others. Every test's outcome was the
   same in every run.
+- *The measuring build `placement` did not compile with four spaces*: its report took every space
+  as the semispaces' pair (`SharedHeap::placement_addresses`); it takes the two semispaces now. No
+  build ever combined `placement` with the prototype's `frozen`; `scripts/check.sh`'s first run on
+  this branch found it.
 - *The library's saves are untouched*: every heap that saves — `manytalk build`'s, the tests' over
   `HeapConfig::default()` (`tests/object_id.rs` saves a loaded image's heap so) — has no region.
 - *The bench `gc_costs`' `:own` key* (WS-Z5r's, `MANYTALK_FROZEN_FLOOR=own`) needs the
