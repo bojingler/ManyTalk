@@ -81,6 +81,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   read in holds on the release machine beside stages I and T (RESULTS.md). Small programs copy 5 to
   22 % of the base's MiB and the `serve` soak 5.7 %, with no D92 number failing where the base
   passes. The default build is unchanged; the administrator decided to build stage C (D135).
+- Stage C's build planned, documents only (ADR-033's amendment "Stage C's build", slice WS-FC0;
+  D135): the region in the shipped build with an option and its diagnostics, Windows' arm, the
+  re-form, the verifiers as gates, a bounded look at the heap rule's budgets at 15 workers, the
+  readings on the release machine and the administrator's Windows machine, and the release, about
+  L, before J0; five questions put to the administrator. Nothing changes in the shipped build.
 
 ### Changed
 
