@@ -3336,8 +3336,8 @@ ToolSessionTest >> testAnswersTheSystemDiagnosticsInOneReply [
 
 { #category : #'tests - system' }
 ToolSessionTest >> testCollectsGarbageOnRequestWithThePauseAndTheHeapBeforeAndAfter [
-	"system.collectGarbage (slice WS-E10.2; ADR-034 B.4): a requested collection answers the collections so far, one more than before, the pause it took in milliseconds and the heap's words before and after it; compacting true compacts under every setting but never, where it copies (compacted false); compacting that is not a Boolean is a badRequest, nothing collected."
-	| before reply after compacting refusal |
+	"system.collectGarbage (slice WS-E10.2; ADR-034 B.4): a requested collection answers the collections so far, more than before, the pause it took in milliseconds and the heap's words before and after it; compacting true compacts under every setting but never, where it copies (compacted false); compacting that is not a Boolean is a badRequest, nothing collected. A collection nobody requested may fall inside any request — under MANYTALK_GC_STRESS=N one at every Nth allocation, wherever it falls —, so the counts are compared as more than before, and the refusal's over up to five refusals in a row, one of which must leave the count as it was (slice WS-K36): a refusal that collected moves it every time, while a stress collection falls N allocations after the last one, and a refusal's round trip with its two readings allocates about 200 objects — at check.sh's N of 10 000 or the release gate's 2 000 at most every other refusal is crossed."
+	| before reply compacting |
 	before := RuntimeDiagnostics collections at: 1.
 	reply := (self replyTo: '{"id": 1, "op": "system.collectGarbage", "args": {}}') at: 'result'.
 	self assert: #('after' 'before' 'collections' 'compacted' 'compacting' 'pauseMillis') equals: (self keysOf: reply).
@@ -3351,10 +3351,13 @@ ToolSessionTest >> testCollectsGarbageOnRequestWithThePauseAndTheHeapBeforeAndAf
 	self assert: true equals: (compacting at: 'compacting').
 	self assert: (compacting at: 'collections') > (reply at: 'collections').
 	self assert: (RuntimeDiagnostics compactions at: 8) ~= #never equals: (compacting at: 'compacted').
-	after := RuntimeDiagnostics collections at: 1.
-	refusal := self replyTo: '{"id": 3, "op": "system.collectGarbage", "args": {"compacting": "yes"}}'.
-	self assert: 'badRequest' equals: ((refusal at: 'error') at: 'tag').
-	self assert: after equals: (RuntimeDiagnostics collections at: 1)
+	self assert: ((1 to: 5) anySatisfy: [ :each |
+		| count refusal |
+		count := RuntimeDiagnostics collections at: 1.
+		refusal := self replyTo: '{"id": 3, "op": "system.collectGarbage", "args": {"compacting": "yes"}}'.
+		self assert: 'badRequest' equals: ((refusal at: 'error') at: 'tag').
+		count = (RuntimeDiagnostics collections at: 1) ])
+		description: 'each of five refused requests in a row moved the collection count'
 ]
 
 { #category : #'tests - system' }
