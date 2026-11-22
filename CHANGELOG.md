@@ -140,10 +140,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `MANYTALK_GC_WHATIF=1` adds `chain_uncut=` and WS-RC5's dense-prefix what-ifs, measuring work kept
   off the measured pause by default.
 - **The measuring build `zeroed-semispaces`' tests on Windows** (WS-RC3's review, n7; slice
-  WS-W1): `docs/development.md` names the run — every package but `manytalk` at cargo's default
-  test threads, then `manytalk`'s tests one at a time, since that build's processes commit their
-  semispaces at once and side by side reach the system's commit limit (`serve`, `test_cmd` and
-  `mcp` failed at their start) —, and four tests that assert what the build does not do are
+  WS-W1): `docs/development.md` names the run — every package but `manytalk` at 16 test threads,
+  then `manytalk`'s tests one at a time. The build commits a heap's two semispaces whole, twice its
+  ceiling: 4 GiB an image `executor.rs` opens, half the machine's memory a `manytalk` process at the
+  default ceiling; at cargo's default threads on the administrator's Windows machine the tests side
+  by side reached the system's commit limit (`serve`, `test_cmd` and `mcp` failed at their start,
+  `executor.rs` within 160 GiB of commit). Four tests that assert what the build does not do are
   ignored under it: three of `mt-heap`'s, which assert a give-back its zeroed allocations do not
   make, and one of `lookup`'s, whose empty standard error the default ceiling's refused commit
   breaks with its notice (ADR-032 E.9).
