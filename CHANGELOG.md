@@ -242,6 +242,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   closure's copy given another context of its own process writes that context's argument slots
   (§6.8.1, §6.8.4); binding a block to its outer code changes a layout (ADR-005), a follow-up.
   WS-K33's fix commit cited §28.1; §28.2, the protected runtime objects, is the section.
+- On Windows a heap whose ceiling, fixed size or reservation is under 4 MiB compacts again
+  (ADR-034 A.9, C.4; slice WS-K35, found by slice WS-W1 on the administrator's Windows machine).
+  Such a heap has no shadow pool (fewer than 128 buffers' words), and on the reservation arm the
+  side tables made the pool's table of no elements as a reservation of no bytes, which the system
+  refuses: no tables were made, and every collection that should have compacted copied (C.4's
+  fallback), twelve of `mt-heap`'s tests failing there. A table of no elements now reserves
+  nothing; macOS and Linux, whose empty table was an empty allocation, are unchanged.
 
 ## [0.5.0] - 2026-11-21
 
