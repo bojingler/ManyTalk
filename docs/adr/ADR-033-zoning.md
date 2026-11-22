@@ -6,8 +6,9 @@ match, "The administrator's decisions (D102, 2026-11-13)" at the end, D103 with 
 outcome stated on 2026-11-21 by slice WS-Z4, "Outcome (WS-Z4, 2026-11-21)" at the end, the
 integrator's recommendation awaiting the administrator's decision whether zoning is built, which
 waits for a frozen code region's readings, D133; that region designed as a third stage, C, on
-2026-11-21, "Stage C, the frozen code region" at the end, and prototyped by slice WS-Z5 on a branch
-that never merges). Written
+2026-11-21, "Stage C, the frozen code region" at the end, prototyped by slice WS-Z5 on a branch
+that never merges and read in timed holds by slice WS-Z5r on 2026-11-21 and 22, D.5's inputs for
+stage C in its notes at the end). Written
 by the administrator's decisions D99, D100 and D101, taken on a review of
 two papers (VisualWorks' memory management and arXiv 2512.23768). Documents only; no code changed.
 Date: 2026-11-13. Spec: §3.2, §4.10, §27.6.8, §28.4, §28.5, §29, §29.1, §34.4. ADR-001, -005, -011,
@@ -2887,7 +2888,8 @@ out of memory (ADR-034 B.2's physical test, the garbage in its count). None with
 garbage is bounded (G.6). Building it is about M (the mark over two spaces, the region's slide and
 mapping inside the copy, the fold-in, its verifier and seeded defects, the request's primitive), no
 format change; whether it is built is part of the administrator's decision. Its timed upper bound is
-WS-Z5r's row: the base's requested compaction of each counted sample's heap.
+WS-Z5r's row: the base's requested compaction of each counted sample's heap (WS-Z5r's notes: rung
+10's request 41, 63 and 116 ms at 128 MiB, 512 MiB and 1 GiB under the reference executor).
 
 **G.8 The verifiers.** The heap verifier (`heap-verify`) knows the region: a reference may reach an
 object's first word in it; its headers valid, none forwarded or marked; every region slot an
@@ -3117,3 +3119,181 @@ twice, at 15 and under the count-up, 13 972 collections alike. **The stage 6 to 
 again**: the fixes move the first budget after the load and two ceiling tests no gate's heap has,
 and add a test build's guard; the stage gates' interleavings and their fault injection are the
 collector's, unchanged (the integrator's word, 18:28).
+
+## Implementation notes of slice WS-Z5r (ADR-033 stage C, G.10, D.5; 2026-11-21 to 2026-11-22)
+
+The timed readings of stage C on the release machine, by D.5's form, beside stages I and T (WS-Z3r's
+readings, their base 5369a32e, not run again). The recommendation per D.5's table is the
+integrator's; the administrator decides (D100, D133).
+
+**What ran.** The binaries came from `git archive`s of 96e29291 (main da944a21 with WS-K34 merged,
+the review's fixes, the heap's constructor as main writes it). The base is that commit's default
+build, its code sections main da944a21's byte for byte (`335d75bc…`). Stage C is the same commit
+with `--features frozen`: the region formed at the load and counted in the heap rule's floor (G.2),
+with the semispace's own L as the alternative rows (`:own`). Each has L0 and L1 (`-C
+metadata=placement-1`, `step::<Plain>` moved in both pairs), `gc-log` and `gc-census` at L0, and
+`fault-injection` at L0 and L1. There was one image for all (`83d40f57…`); the bench was the
+commit's own `gc_costs` (the slice's scratch build driver, WS-Z3r's adapted). The holds ran from
+2026-11-21 19:22 to 2026-11-22 08:01 under WS-Z3r's rules (WS-Z3r's hold driver and chain, copied).
+Each hold had the measuring lock and `HOLD`, a quiet start of 60 s below 5 %, a floor of ten
+readings, a settle guard before every run and a run read at 5 % or more marked and repeated once; a
+voided hold was restarted once. C10 and C11 ran at L0 for both builds, with medians of five, F's
+too:
+
+| hold | what | lock | floor, median % |
+|---|---|---|---:|
+| C10 | rung 10 at 128, 512 and 1 024 MiB, both executors; the own-L rows at 1 GiB; the base under `always` | 19:22–19:40 | 2.79 |
+| C11r | rung 11 under the reference executor but F; S's own L | 20:19–20:50 (voided once at 20:09, floor 5.16) | 2.65 |
+| C11rF | F under the reference executor, five runs | 21:09–21:39 | 2.65 |
+| C11p | rung 11 at 15 workers but S | 21:43–22:00 | 2.23 |
+| C11pSa, C11pSb | S at 15 workers: `par`, `par:own`; `base-par`, `base-par+always` | 07:20–07:36, 07:47–08:01 | 2.91, 2.54 |
+| CG1 to CG3 | ADR-032 G.3's guard rows (`platform_study.py`'s `lever-frozen`, four configurations) | 23:52–00:14, 00:23–00:56, 01:06–01:30 | 2.51, 2.74, 2.67 |
+| CD | G.2's shapes, the base and stage C | 01:37–01:54 | 2.47 |
+| CC1a to CC6b | §34.4's flag-off cut over bL0, bL1, cL0, cL1 (WS-Z3r's block C, its `mkplan_c.py` adapted) in eleven parts | 02:09–06:54, CC1b 06:57–07:04 | 2.44 to 3.94 |
+
+*What did not read on the first try.* C11pS's first run was cut at its time limit at 22:56 (its est,
+4 minutes a condition, against 7.5 measured); it was set aside unread and run again at the night's
+end as C11pSa and C11pSb. CC1b was voided twice (floors 11.6 and 12.3 % at 02:35 and 02:45, a burst
+of unknown source right after the quiet span); it was set aside and passed at 06:57. C11r (20:09,
+floor 5.16) and CC3a (03:51, two settle guards over `knowledgeconstructiond` and
+`signpost_reporter`, about 50 and 45 %) were voided once and passed on their restart. The quiet
+starts waited 1 to 55 minutes: corespotlightd and spotlightknowledged until 22:29, when the
+administrator excluded the workspace's scratch and build directories from Spotlight (no Spotlight
+burst was sampled after); then WindowServer and Terminal (about 21 and 5 %, the session's animated
+status; CG1's 55 minutes); then the system's knowledge daemons around 03:50. The floors did not read
+lower after the exclusion (median 2.65 % before it, 2.67 after). From CC2a on every binary and image
+a hold uses was run and read once before its pre-wait (a warm-up script of the slice's scratch, the
+integrator's word of 02:47). The benches' brackets on the rung holds: 220 runs, 33 repeated, 28 kept
+marked (F's five of 15). The records set aside are kept with the slice's records, unread.
+
+**The counted samples, stage C against the base** (medians of five; MiB copied over the run, rung
+10's over its loop and the request after it, the gc-log runs' median; D.1's pause number, the loop's
+longest pause against the request after it, rung 11's the longest collection; the share as WS-Z3r
+computes it; the peak footprint from the timed runs). Every row is in RESULTS.md's section:
+
+| sample | executor | MiB copied: base → C | pause number, ms: base → C | share, %: base → C | footprint MiB: base → C |
+|---|---|---|---|---|---|
+| S | reference | 2 884.7 → 211.6 | 6.78 → 1.79 | 0.52 → 0.20 | 122 → 101 |
+| S | 15 workers | 2 842.1 → 202.3 | 3.67 → 3.12 | 0.47 → 0.21 | 122 → 107 |
+| T1 to T5 | reference | 27.8 to 214.3 → 1.5 to 16.4 | 1.36 to 3.43 → 0.43 to 1.54, T4 10.07 | 0.12 to 0.30 → 0.04 to 0.13 | 78 to 85 → 66 to 71 |
+| T1 to T5 | 15 workers | 27.8 to 228.9 → 1.5 to 15.6 | 1.38 to 20.06 → 0.47 to 2.04 | 0.12 to 0.39 → 0.04 to 0.16 | 79 to 84 → 68 to 73 |
+| F | reference | 2 048.2 → 402.9 | 3.46 → 3.32 | 0.23 → 0.13 | 185 → 172 |
+| F | 15 workers | 1 421.7 → 310.5 | 6.01 → 5.04 | 0.71 → 0.55 | 274 → 239 |
+| F1 | both | 14.3 → 1.1 | 1.51, 1.48 → 0.44, 0.77 | 0.22, 0.34 → 0.07, 0.15 | 132, 135 → 128 |
+| rung 10, 128 MiB | reference | 596.7 → 408.0 | 13.26 → 11.71 | 0.59 → 0.62 | 2 242 → 2 115 |
+| rung 10, 128 MiB | 15 workers | 1 641.0 → 1 564.1 | 9.34 → 37.32 | 2.63 → 2.52 | 1 109 → 750 |
+| rung 10, 512 MiB | reference | 1 109.1 → 1 082.7 | 33.67 → 31.46 | 0.55 → 0.79 | 3 399 → 3 396 |
+| rung 10, 512 MiB | 15 workers | 1 386.4 → **2 165.5** | 29.53 → 25.42 | 2.76 → 2.36 | 2 491 → 2 283 |
+| rung 10, 1 GiB | reference | 1 095.0 → 1 081.9 | 63.73 → 55.63 | 0 → 0 | 4 537 → **5 015** |
+| rung 10, 1 GiB | 15 workers | 2 737.6 → **3 245.6** | 57.42 → 50.00 | 3.48 → 3.04 | 4 494 → 4 408 |
+
+Two pause numbers are single collections of one gc-log run each. Rung 10 at 128 MiB at 15 workers
+had one collection of 31 at 37.32 ms, its scan phase 27 ms against 7; the timed runs' longest pause
+is 7.77 ms against the base's 28.01. T4 under the reference executor had one collection of nine at
+10.07 ms, neither its scan nor its roots longer than 0.2 ms. Rung 10 at 1 GiB at 15 workers reads
+49.997 ms. Its base, 57.42, and both builds under the reference executor at 1 GiB (the base 63.73)
+are past D92's 50 ms already.
+
+*The own-L rows* (`MANYTALK_FROZEN_FLOOR=own`). S collects 279 times under the reference executor
+(267 at 15 workers) against 205 (197), copies 293.3 MiB (279.7) against 211.6 (202.3), and its share
+is 0.27 % (0.28) against 0.20 (0.21) at a footprint of 87 MiB (95) against 101 (107). Rung 10 at 1
+GiB under the reference executor makes one loop collection (2 163.7 MiB, pause number 51.36 ms,
+footprint 4 553 MiB). At 15 workers it reads as the default. *The re-form's upper bound* (G.7: the
+base under `--gc-compact always`, a whole-heap sliding compaction at each collection): rung 10's
+pause number 41.37, 63.30 and 116.04 ms under the reference executor (21.62, 57.56 and 101.60 at 15
+workers) against the base's 13.26, 33.67 and 63.73 (9.34, 29.53, 57.42). S at 15 workers reads 6.81
+ms longest and a share of 0.95 % against 3.67 and 0.47.
+
+**ADR-032 G.3's guard rows** (CG1 to CG3, `platform_study.py keep`, four configurations at three
+rounds): one row of 63 above 1 + σ. It is the interpreter's garbage loop's pauses under the
+reference executor, 1 → 2 ms: five collections against the base's one. The same loop's time per
+allocation reads 0.88 of the base's. Every other row lies within, ρ₀ and ρ₁ 0.87 to 1.03.
+
+**G.2's shapes** (CD, the count-up's choice, 1 and 15 threads): stage C's full collections 0.50 to
+1.08 times the base's. Only weak objects and ephemerons at 15 threads are above, 8.76 against 8.14
+ms. The open attempts read 0.54 to 0.71 and the chain 0.78 to 0.88.
+
+**§34.4's flag-off cut** (WS-Z3r's comparison of the C holds, adapted, over CC1a to CC6b; a cell's σ
+is the largest of the base's layout move, stage C's own and the row's printed range). Of 746 timed
+cells, 105 lie outside 1 + σ at L0 and 99 at L1; 261 and 205 lie better than 1 − σ:
+
+| §34.4 category | timed cells | outside 1 + σ: cL0 / cL1 | better than 1 − σ: cL0 / cL1 |
+|---|---:|---|---|
+| explicit scheduling overhead | 112 | 18 / 17 | 37 / 31 |
+| context establishment | 26 | 2 / 6 | 14 / 10 |
+| ownership checks | 6 | 3 / 2 | 1 / 1 |
+| transaction tracking | 40 | 4 / 2 | 13 / 8 |
+| speculative bookkeeping | 71 | 10 / 10 | 10 / 14 |
+| conflict recovery | 69 | 19 / 11 | 8 / 8 |
+| fallback progress | – | not applicable: Level 0 is disabled (A.2), as in 0.4.0's section | – |
+| result and failure publication | 50 | 1 / 0 | 19 / 19 |
+| garbage collection | 136 | 18 / 18 | 91 / 87 |
+| E.4's rows (beside the nine) | 200 | 22 / 30 | 62 / 24 |
+| D39's checks | 36 | 8 / 3 | 6 / 3 |
+| **all** | 746 | 105 / 99 | 261 / 205 |
+
+The largest moves are derived cells (a difference of two medians). `gc-heap`'s "roots visited"
+counts the outward list's 19 534 slots each collection, as G.3 designs it. **D39's checks** are met
+at every pad and both layouts: the lowest readings are 9.73×, 8.60× and 5.65× at cL0 and 10.10×,
+9.03× and 5.87× at cL1, against the base's 9.82×, 8.66×, 5.95× and 9.81×, 8.75×, 5.93× and the bars
+of 8×, 7× and 5×.
+
+**The untimed tail** (2026-11-22 08:01 onwards, no lock, outside any hold; the slice's scratch
+script).
+
+*The adverse samples* (beside, blocking nothing). Rung 3 copies less than the base at every window
+and executor: at 1 MiB 181.5 against 207.8 MiB under the reference executor and 119.0 against 282.4
+at 15 workers; at 8 MiB 185.4 against 211.7 and 273.4 against 343.5; at 32 MiB 214.0 against 227.1
+and 477.7 against 734.7. But at 1 and 8 MiB it collects 2 to 7.5 times as often (105 collections
+against 14 at 1 MiB under the reference executor), with a pauses' sum up to 1.7 times the base's
+(46.7 against 27.9 ms) and a longest pause up to 3.1 times (6.95 against 2.27 ms at 8 MiB under the
+reference executor). The semispace's own short pauses give short budgets (B*), as on rung 10's
+setup. The `serve` soak copies 244 and 261 MiB against 4 290 and 4 598 (5.7 %) at the base's
+collection counts (307 and 328 against 307 and 329). Its pauses sum to 119 and 146 ms against 461
+and 441, and its longest pause is 0.61 and 0.54 ms against 2.99 and 4.22. Under its own L it makes
+595 and 644 collections and copies 473 and 512 MiB.
+
+*The method cache's lookups* (the gc-census builds, rung 11 under the reference executor) fall to
+0.33 to 0.93 of the base's on seven programs: S 3 717 848 against 4 912 763 (0.76), F 0.85, T3 0.33.
+T1 rises to 1.06. The cache's key holds the selector's address (`send.rs`'s `index`): a collection
+moves every Symbol in the base, and stage C's region does not move it.
+
+*The load*: `run --eval nil` takes 34.0 ms (32.5 to 37.1) with the region against 28.9 (26.9 to
+45.7) under `MANYTALK_FROZEN=0`, ten runs each, alternating. That is about 5 ms of the rule's walk
+and the layout.
+
+**D.5's inputs for stage C** (beside stages I and T above; the recommendation per D.5's table is the
+integrator's):
+
+- (i) *gain* holds. Every program of rung 11 copies 5 to 22 % of the base's MiB, and its share falls
+  beyond its runs' range: S 0.52 → 0.20 % (range 0.19 to 0.20 against 0.52 to 0.53) and 0.47 → 0.21
+  at 15 workers; F 0.23 → 0.13 and 0.71 → 0.55; T1 to T5 and F1 alike. S's pause number falls from
+  6.78 to 1.79 ms. Rung 10 copies less under the reference executor at all three heaps, and its
+  pause number falls there (13.26 → 11.71, 33.67 → 31.46, 63.73 → 55.63 ms).
+- (ii) *harm* in two places. More MiB copied on rung 10 at 15 workers: 1 386 → 2 166 at 512 MiB and
+  2 738 → 3 246 at 1 GiB, where the B* of the semispace's own pauses gives smaller budgets (the
+  counts' finding, G.2). Worse numbers within D92: rung 10 at 128 MiB at 15 workers (9.34 → 37.32
+  ms, one collection) and T4 under the reference executor (1.45 → 10.07, one collection). **No D92
+  number fails where the base passed**: rung 10 at 1 GiB at 15 workers passes at 49.997 ms where the
+  base fails at 57.42.
+- (iii) *baseline* fails as stages I's and T's do: 105 and 99 of 746 cells outside 1 + σ at L0 and
+  L1, in every category of E.1 but fallback progress (result publication none at L1), with 261 and
+  205 better; the `Plain` path within 0.9 %. G.3's guard rows have 1 of 63 above (stage I 14 of 39,
+  stage T 12 of 41).
+- (iv) *correctness* holds. D.4's checks passed (WS-Z5's notes: the suites, the verifiers under
+  stress, the seeded defects, C.4's determinism, the stage 6 to 8 gates, the fixpoint; after the
+  review the stress, the suites and C.4's determinism again on 96e29291). D39's checks are met as
+  the base's are. `scripts/check.sh` passed on f49d2ecb, 2026-11-21 19:04 to 19:19; WS-Z5r's commits
+  after it are documents and tools.
+- (v) *memory*: the peak footprint lies below the base's on every program of rung 11 (66 to 239 MiB
+  against 78 to 274) and on rung 10 but one cell, 1 GiB under the reference executor: 5 015 MiB
+  against 4 537 (+10.5 %), where the region adds its 13.2 MiB and the setup's smaller budgets touch
+  more of both semispaces. The own-L rows read 87 and 95 MiB on S and 4 553 at 1 GiB.
+- *The adverse samples, beside*: rung 3 copies less at every window but collects 2 to 7.5 times as
+  often at 1 and 8 MiB, its pauses' sum up to 1.7 times the base's; the `serve` soak copies 5.7 % of
+  the base's MiB at its collection counts, its pauses' sum about a quarter.
+- *This slice's reading of D.5's rows*: stage C falls in the row "more MiB copied, or a worse number
+  within D92" (None: the trade stated per sample), as stage T does, with (iii) not deciding that
+  row. Its trade is narrower than stage T's: rung 11 gains throughout, at no worse D92 number but
+  two single collections; rung 10 copies more only at 15 workers at the two larger heaps; no adverse
+  sample reads stage T's tenure-then-die multiples. That reading is the integrator's.
