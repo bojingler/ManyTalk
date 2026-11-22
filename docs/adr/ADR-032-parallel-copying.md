@@ -3828,3 +3828,22 @@ as glibc mapped the blocks afresh already: a build then a session with 2 GiB sem
 --list-tools` without an image 187 and 196, 198 and 198; `run` with an image 92 to 99 MiB before
 and 94 to 100 after over six runs each, the count-up's spread (43 to 44 MiB both with
 `--gc-threads 1`, no count-up).
+
+## Amendment (ADR-033 slice WS-FC1: the heap rule and the count-up with the region, 2026-11-22)
+
+ADR-033's stage C in the shipped build (the administrator's decisions D135, D136; G.2, H.8):
+
+- **E.2's floor** counts the frozen region's words with the live ones — max(L + R, initial −
+  (L + R)), R the region's words (`Rule::floor_extra`, set by the load that formed it) —, so that
+  collections fall where they fall without the region; L, B* and ĉ stay the semispace's own
+  readings. **E.5's first collection after the load** places E.5's index over the live and the
+  region's words, less the region's (the review's M1), so that the first budget too is the base's.
+  A **ceiling and a fixed heap** count the region's words once (`HeapConfig::region_words`): the
+  threshold's bound under `never` is half the ceiling less R, a fixed heap less R its budget. R is
+  0 at `--gc-frozen-code off`, the default until slice WS-FC4, where nothing changes. Whether B*
+  should also count R in its pause term is slice WS-FC5's bounded look (H.5's first effect).
+- **D.4's scratch heap** lies four strides above the default base, past the default heap's
+  semispaces, region and empty fourth space (A.2's move), on macOS and Linux whether a session
+  forms the region or not; on Windows two strides until slice WS-FC2.
+- **A.2's oracle**, the serial copy (`Copier`, `copier-oracle`), refuses a heap with the region by
+  an assertion naming it until slice WS-FC4 teaches it the address test and the outward list.

@@ -2064,3 +2064,15 @@ A sliding compaction (ADR-034 A.2, A.5, A.6; `--gc-compact always`) runs D.1, D.
 
 Nothing changes for the copy; the weak policy (B.2) and the weak pass decide and clear as before,
 over the marked weak objects in place.
+
+## Amendment (ADR-033 slice WS-FC1: D.1 and D.3 with the frozen code region, 2026-11-22)
+
+Under `--gc-frozen-code on` (ADR-033 stage C, G.3) the image's code, Symbols and completed values
+lie in a region no collection copies or traces. Its objects count as reached: **D.1**, an
+ephemeron's key in the region is reached (`KeyState::Reached`), so the pair is kept and its value
+part traced, in the copy and in a sliding compaction alike; a weak object's referent in the region
+is never cleared, the weak pass leaving it as it is; **D.3**, a Symbol in the region is kept by the
+symbol table's settlement where it lies, in the array's order with the semispace's survivors, and
+never counted among `symbolsDropped`. The weak policy (B.2) is unchanged; the region holds tags 0
+and 1 only and no ephemeron (format kind 5 is never a completed value's, D.1). At `off`, the
+default until slice WS-FC4, nothing changes.

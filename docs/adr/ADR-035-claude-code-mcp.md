@@ -2692,3 +2692,15 @@ token file meanwhile.
 - A request refused before its body is read leaves the body unread, and the close that follows may
   reset a connection whose client is still sending, so that client may see the reset before the
   answer; on the loopback every test read its answer. This holds on `/mcp` since WS-MC3's m7.
+
+## Note (ADR-033 slice WS-FC1, 2026-11-22): J1 (d)'s save and the frozen code region
+
+Under `--gc-frozen-code on` (ADR-033 stage C; on by default from slice WS-FC4, D136) a session's
+load lays the image's code out in a region no collection copies, and a heap with the region does
+not save (`ImageError::FrozenRegion`, ADR-033 G.5). J1 (d)'s save of the running image at M10
+therefore thaws the region first — its live objects copied back as the semispace's, the image
+format unchanged, the next load forming a fresh region (G.5, G.7: the re-form at a save). An
+application project's code is in the image `build` makes, so `mcp --project`'s load freezes it;
+its recompiles leave the replaced methods in the region as floating garbage within the region's
+words (G.6), which slice WS-FC3's re-form reclaims, and WS-RJ1's recovery installs into the
+ordinary heap.

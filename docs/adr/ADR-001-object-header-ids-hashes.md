@@ -449,3 +449,16 @@ the carved words and ahead of the next one between rounds as the threshold grows
 their pages given back — on `auto`'s return to the copy and after `RuntimeDiagnostics
 collectGarbageCompacting` (B.4), the next compaction making them again. No header word, bit, kind
 or tag changes; the runtime layout version stays 10 and the image format 1.
+
+## Amendment (ADR-033 slice WS-FC1: the frozen code region's stride, 2026-11-22)
+
+ADR-033's stage C (the administrator's decisions D133, D135, D136; G.2) adds a space beside the two
+semispaces: on macOS and Linux a heap's spaces are four strides of `SPACE_STRIDE` from its base —
+the semispaces 0 and 1, the frozen code region 2, an empty 3 —, `locate` masking two bits where it
+masked one, and the count-up's scratch heap lies four strides up. Under `--gc-frozen-code on` the
+region holds the image's code, Symbols and completed values from the load on, at fixed addresses
+never copied (Windows compiles it off until slice WS-FC2). **No header word, bit, kind or tag
+changes**: a region object's headers are the image's, of tag 0 or 1, and the only header bit ever
+set there is HAS_ID (`objectId`), with its `IdTable` entry, carried over by every collection
+unchanged since the key never moves (G.3). The identity hash, fixed at allocation, and the lazy ID
+are as before; the runtime layout version stays 10 and the image format 1.
