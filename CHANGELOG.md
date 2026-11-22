@@ -81,6 +81,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   read in holds on the release machine beside stages I and T (RESULTS.md). Small programs copy 5 to
   22 % of the base's MiB and the `serve` soak 5.7 %, with no D92 number failing where the base
   passes. The default build is unchanged; the administrator decided to build stage C (D135).
+- Stage C's build planned, documents only (ADR-033's amendment "Stage C's build", slice WS-FC0;
+  D135, D136): the region in the shipped build, on by default with `--gc-frozen-code off` its
+  opt-out, and its diagnostics; Windows' arm; the re-form, which reclaims the region's dead code
+  and folds surviving new code in; the verifiers as gates; a bounded look at the heap rule's
+  budgets at 15 workers; the readings on the release machine and both x86-64 machines; release
+  0.6.0, main's MCP commands in it as a preview; about L, before J0. Nothing changes in the shipped
+  build yet.
 
 ### Changed
 

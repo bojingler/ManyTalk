@@ -9,7 +9,9 @@ waits for a frozen code region's readings, D133; that region designed as a third
 2026-11-21, "Stage C, the frozen code region" at the end, prototyped by slice WS-Z5 on a branch
 that never merges and read in timed holds by slice WS-Z5r on 2026-11-21 and 22, D.5's inputs for
 stage C in its notes at the end; the administrator's decision D135, 2026-11-22: stage C is built,
-stages I and T are not, for now). Written
+stages I and T are not, for now; stage C's build planned on 2026-11-22 by slice WS-FC0, "Stage C's
+build (the administrator's decision D135; an amendment of 2026-11-22)" at the end, its five
+questions decided by the administrator the same day, D136). Written
 by the administrator's decisions D99, D100 and D101, taken on a review of
 two papers (VisualWorks' memory management and arXiv 2512.23768). Documents only; no code changed.
 Date: 2026-11-13. Spec: §3.2, §4.10, §27.6.8, §28.4, §28.5, §29, §29.1, §34.4. ADR-001, -005, -011,
@@ -3298,3 +3300,357 @@ integrator's):
   row. Its trade is narrower than stage T's: rung 11 gains throughout, at no worse D92 number but
   two single collections; rung 10 copies more only at 15 workers at the two larger heaps; no adverse
   sample reads stage T's tenure-then-die multiples. That reading is the integrator's.
+
+## Stage C's build (the administrator's decision D135; an amendment of 2026-11-22)
+
+*The administrator, 2026-11-22 (D135), shown D.5's statements for the three stages — each in the
+row "None: the trade stated per sample" — and the integrator's reading beyond the rule, chose
+"Build stage C (my reading)": the frozen code region is built to production — Windows' arm, its
+re-form, its verifiers as gates —, planned by an amendment of this record; the store site stays a
+no-op (D101); J0 follows stage C's release; stages I and T are not built, for now.* F says that a
+build "is a set of slices this record's amendment plans then"; this is that amendment, for stage C
+alone, written by slice WS-FC0 (documents only) from G.1 to G.10, the notes of WS-Z5 and WS-Z5r
+with the review's findings, D.5's statements and RESULTS.md's "Zoning: the frozen code region's
+timed readings". F's list for the zones (their reservation arm, the `PointerBody` hardening,
+per-worker roots, C.3's `collectYoungGarbage`) does not apply: stage C has no zone. The prototype
+was merged on 2026-11-22 (d5120ee6) behind the measuring feature `frozen`, off by default, the
+default build's code sections main's. H.6's questions were decided by the administrator the same
+day (D136): three as recommended, the re-form with surviving new code folded in, and the readings on
+both x86-64 machines. The plan follows the decisions; the fold-in is designed in H.9.
+
+**H.1 What the prototype leaves to the build.**
+
+| | The prototype (d5120ee6) | The build | Slice |
+|---|---|---|---|
+| The region's code | behind the measuring feature `frozen`, never on Windows | in the shipped build, formed at the load where the option asks | WS-FC1 |
+| The default and its option | `MANYTALK_FROZEN=0` keeps one space in the `frozen` build | `--gc-frozen-code on` or `off`, `MANYTALK_GC_FROZEN_CODE`, on every command that loads an image; on by default (D136) | WS-FC1; the default switched on by WS-FC4 |
+| Windows | compiled off | the region on the reservation arm and under `--zeroed-semispaces` | WS-FC2 |
+| The re-form | priced (G.7), its upper bound read by WS-Z5r | built with its triggers, reclaiming dead objects and folding surviving new code in (D136; H.9) | WS-FC3 |
+| The verifiers | the test build `frozen-verify`, run by hand; the serial oracles assert that the heap has no region (WS-Z5's departure 1) | gates in `scripts/check.sh` and the release gate; the copy's oracle and the layout oracle taught the region | WS-FC4 |
+| `RuntimeDiagnostics` | the semispace alone (G.2); the region in `MANYTALK_FROZEN_REPORT` | a read-only record of the region; the re-form's counts in it | WS-FC1; WS-FC3 |
+| A running image's save | asserted none (G.5) | refused with an error naming G.5; the thaw is M10's, with that save (ADR-035 J1 (d)) | WS-FC1 |
+| The budgets at 15 workers | read (D.5 (ii)) | a bounded look first, any fix decided separately (D136) | WS-FC5 |
+
+**H.2 What the build keeps, what stays a measuring build, and what is not built.**
+
+- *Kept as built and read*: G.1's rule over every completed value of the image (the code-only
+  variant a census row); G.2's place — the third stride, `locate`'s mask over four spaces, the
+  count-up's scratch heap at four strides — and the address test as a precise range; the region
+  counted in the heap rule's floor and in E.5's index after the load less its words (the default
+  WS-Z5r read; the review's M1); a ceiling and a fixed heap counting the region once, B.2's
+  copy-or-compact test and `never`'s twice-live check on the ceiling less its words (the review's
+  m1); G.3's treatment and the outward list; G.4's proof, with WS-K33's and WS-K34's refusals (both
+  on main since 2026-11-21); G.6's rule that new code lives in the ordinary heap, now until a
+  re-form folds it in, so that the region changes only at a re-form (H.9).
+- *A measuring or test build, never shipped*: `frozen-census` (the rule's selection followed
+  through the base's collections) and `mt-boot`'s example `frozen_census`; the floor on the
+  semispace's own L (`MANYTALK_FROZEN_FLOOR=own`), kept for WS-FC5's look and retired after it
+  unless the look's proposal uses it; `MANYTALK_FROZEN_REPORT` with the garbage mark
+  (`MANYTALK_FROZEN_MARK`); the region verifier, the test build `frozen-verify` with its seeded
+  defects (`MANYTALK_FROZEN_DEFECT`), as `heap-verify` and `barrier-verify` are, run by the gates
+  (WS-FC4); `platform_study.py`'s `lever-frozen`, which then compares the option's two settings.
+- *Not built, each with its reason*: the image carrying the region as a segment, so that a load
+  maps it without the rule's walk (G.1: an image format change, for J0 or M10 to raise; the walk
+  costs about 5 ms a load today); new code added to the region at its install (G.6's "Not
+  taken": a copy cannot tell the code's inner objects by their headers), surviving new code being
+  folded in at a re-form instead (D136; H.9); a running image's save with its thaw (G.5: M10's,
+  beside ADR-035 J1 (d)'s save of the running image); `become:` of a region object (§28.5, M10;
+  G.5).
+
+**H.3 The slices.**
+
+| Slice | What | Size | After | Machines |
+|---|---|---|---|---|
+| WS-FC1 | The region in the shipped build: the feature `frozen` retired, its paths compiled on macOS and Linux and chosen at the load by `HeapConfig::frozen`; `--gc-frozen-code on` or `off` and `MANYTALK_GC_FROZEN_CODE` on `run`, `test`, `serve`, `verify` and `mcp` (`build` forms no region, G.1), off until WS-FC4 switches the default on (D136); `MANYTALK_FROZEN=0` retired; `RuntimeDiagnostics`' record of the region (its setting, objects, words and outward slots) with its row in `corpus/PRIMITIVES.md` and the class comment; the save's assertion a refusal returned; H.2's knobs behind a measuring feature; G.4's rule for future writers (a trusted writer refuses tags 0 and 1 outside the lowering) in `docs/architecture.md` and `docs/development.md`; `docs/cli.md`, the CHANGELOG, rustdoc; the suite under both settings and `scripts/check.sh` | M | D136 | Release machine |
+| WS-FC2 | Windows' arm (ADR-024 B.6, WS-RC3's arm): the region from a reservation beyond its load's words (H.9), committed as the load fills it and as each re-form adds to it, counted once in the commit charge under the ceiling (D124, D125); under `--zeroed-semispaces` the semispaces stay half the ceiling and the region's words lie above it, stated in `docs/cli.md` as D126 states the side tables'; the count-up's scratch heap's stride; `not(windows)` removed; clippy on both Windows targets; run there: the suite under both executors at both settings, the heap and region verifiers under GC stress at 63 workers and under `--gc-compact always`, the seeded defects, C.4's determinism at the machine's counts | S to M | WS-FC1 | Written on the release machine; run on the administrator's Windows machine, about two hours, told a day ahead |
+| WS-FC3 | The re-form (G.7; D136), reclaiming the region's dead objects and folding surviving new code in (H.9): in one stop a full mark from the roots, the region traced as any object and the outward list no root; the fold-in's selection, G.1's rule run from the installed methods over the marked semispace; the region's marked objects slid down by ADR-034's summary and slide over its range, every reference into it mapped (the semispace's slots, the roots, the region's own); the selection copied above the slid top behind forwarding headers; then the semispace's copy, its `fwd` mapping region references through the slide and following the folded objects' headers; the outward list, the region's `IdTable` entries and the heap rule's floor remade, the pages above the new top given back. Its triggers, one set for both halves: the build and a save (free), `RuntimeDiagnostics collectCodeGarbage`, and under a ceiling where the region's garbage would make the heap compact or report out of memory (ADR-034 B.2's test, the garbage counted). The region's reservation to its bound (H.9); the region verifier's snapshot taken again after each re-form; seeded defects for both halves (H.9); GC stress with re-forms under the suite, which installs methods as it runs, and C.4's determinism with them; its rows in one hold (H.9's cost); the review before it merges | M to L | WS-FC1 | Release machine, one hold |
+| WS-FC4 | The verifiers as gates (G.8; D.4): `frozen-verify` in `scripts/check.sh`'s verifying binary beside `barrier-verify` and `heap-verify`, its three runs under GC stress (the reference executor, 15 workers, `--gc-compact always`) with the region formed and one leg at `off`, `cargo test --features frozen-verify` (the seeded defects) in the quiet tail; the copy's oracle (`Copier`, `copier-oracle`; ADR-032 A.2) and the layout oracle (`MANYTALK_SLIDE_ORACLE`) taught the region — the address test, the outward list as roots — so that the release gate's step 1d (the aligned comparisons and C.4's determinism, copying and compacting) runs the default that ships, its runs at `off` beside; `tools/gc_checks.py`; then the default switched on (D136), once WS-FC2 has merged | S to M | WS-FC1; WS-FC2 for the switch | Release machine |
+| WS-FC5 | The heap rule's budgets at 15 workers, a bounded look (D75, in D131's form, about two hours): where rung 10's extra MiB come from at 512 MiB and 1 GiB at 15 workers (its setup or its loop), and the 1 GiB setup's 550 MiB and +10.5 % footprint under the reference executor, all read as B* on the semispace's own pauses (G.2); whether one change — the region's words in B*'s pause term, as they are in the floor — gives back the base's budgets and keeps rung 11's gain; a fix it proposes decided separately (D136) | S | WS-FC1 | Release machine, one hold of at most 60 minutes and untimed counts |
+| WS-P12.1 | The readings on the release machine, of the candidate (WS-FC3, WS-FC4, WS-FC5 and a fix decided) at both settings, against 0.5.0 where the mutator's path is read: D.5's counted samples under both executors, D.5 (ii)'s two single collections over five `gc-log` runs each, ADR-032 G.3's guard rows at two layouts, the re-form's rows with and without new code (H.9), the MiB a session's new code adds to each collection before a re-form, the load's time, the `serve` soak and rung 3 beside; what WS-Z5r read is not read again where the code is unchanged; §34.4's baseline is the release gate's step 5 (WS-P11's form) | S to M | WS-FC3, WS-FC4, WS-FC5 | Release machine, about three holds of at most 60 minutes |
+| WS-P12.2 | The readings on x86-64 (D136: both machines): on the administrator's Windows machine and Linux machine each, the counted samples at the machine's default workers (63 and 127) and under the reference executor at both settings, rung 10's budgets at that count, the re-form's rows with and without new code, G.3's guard rows at two layouts; on Windows also the commit charge with the region under the default ceiling and `--zeroed-semispaces`, and first WS-FC3's checks there (about an hour, untimed) where WS-FC3 merged after WS-FC2's run | M to L | WS-P12.1, WS-FC2 | The administrator's Windows and Linux machines, side by side where both are free: about three to four hours in holds each and one untimed, each told a day ahead; on the Linux machine a start below 1 % (D55) |
+| WS-FCH | The release, 0.6.0 (D136), as WS-RCH's: the version, the CHANGELOG's entry with H.5's known limits and main's MCP commands as a preview (MCP's own release, 0.7.0, after it), the documents (README, SECURITY, CONTRIBUTING, the roadmap, getting-started, architecture, the engine plan), the release gate on both machines over 1000 seeds (D112), step 5's baseline on the release machine, the archives; this record's status at the acceptance the administrator's, as D129 accepted ADR-034 | S, and the gates | WS-P12.2 | The release machine and the administrator's Windows machine |
+
+About L in all (M, S to M, M to L, S to M, S, S to M, M to L and S), the prototype's code the
+start; the fold-in and the Linux machine (D136) put it at the upper end of L.
+
+**H.4 The order.** WS-FC1 comes first and alone: every other slice builds on the region in the
+shipped build. Then WS-FC2, WS-FC3, WS-FC4 and WS-FC5 run side by side; their files barely meet
+(WS-FC2 the heap's spaces and `mt-platform`'s Windows arm, WS-FC3 the compaction's and the region's
+modules with one primitive, WS-FC4 the oracles, `scripts/check.sh`, `scripts/release-gate.sh` and
+`tools/gc_checks.py`, WS-FC5 nothing until its proposal is decided), and their holds take turns on
+the release machine, one each for WS-FC3 and WS-FC5. WS-FC2 and WS-FC3 meet at one point, the
+region's reservation beyond its load's words (H.9): WS-FC2 builds Windows' arm for it and WS-FC3
+fills it, whichever merges second adapting to the other. The default is switched on at WS-FC4's
+end, once WS-FC2 has merged, so that the gates check both settings first and the readings read the
+default that ships (D136). WS-P12.1 reads the candidate, WS-P12.2 follows on both x86-64 machines,
+then WS-FCH. The critical path is WS-FC1, WS-FC3 (the longest of the four with the fold-in,
+reviewed before it merges), WS-P12.1, WS-P12.2 and WS-FCH. The administrator's Windows machine is
+asked for three times, each told a day ahead: WS-FC2's two hours early, WS-P12.2's half day late
+(with WS-FC3's checks there first where WS-FC3 merged after WS-FC2's run), and the release gate;
+the Linux machine once, for WS-P12.2's half day, beside Windows' where both are free.
+
+*What D136 changed from the recommended plan*: WS-FC3 gains the fold-in (H.9), M to L where the
+reclaim alone was M, and WS-P12.2 reads on the Linux machine too, M to L where the Windows machine
+alone was M. The default switched on at WS-FC4's end, the bounded look (WS-FC5) and the release,
+0.6.0 with main's MCP commands as a preview, are as planned.
+
+**H.5 Known effects, and what the build does with each** (D.5's inputs for stage C, WS-Z5r's
+notes).
+
+- *Rung 10 at 15 workers copies more*: 1 386 → 2 166 MiB at 512 MiB and 2 738 → 3 246 at 1 GiB,
+  while its share (2.76 → 2.36 %; 3.48 → 3.04) and its pause number (29.53 → 25.42 ms; from
+  57.42 to 50.00) fall. The B* of the semispace's own, shorter pauses gives smaller budgets where
+  B* sets them (G.2; ADR-032 E.2). WS-FC5's look; question 3.
+- *Rung 10 at 1 GiB under the reference executor*: the peak footprint 5 015 MiB against 4 537
+  (+10.5 %), its setup copying 550 MiB more before its request, outside the counted loop; the same
+  cause. WS-FC5's look.
+- *Two single collections worse within D92*: rung 10 at 128 MiB at 15 workers, one collection of
+  31 at 37.32 ms against 9.34 (its scan phase 27 ms against 7; the timed runs' longest pause 7.77
+  ms against 28.01), and T4 under the reference executor, one of nine at 10.07 ms against 1.45.
+  WS-P12.1 reads both again; the release states what it reads.
+- *m3, what dead region code keeps alive*: a dead region object's outward slots stay roots, so a
+  removed global's value, or a class no table names, that only dead region code named stays
+  reached until a re-form or the next load (G.6; read as none on G.6's workloads, a package's
+  classes removed one by one among them). WS-FC3's re-form ends it; `docs/architecture.md` states
+  it.
+- *Stage C requires WS-K33's and WS-K34's refusals* (G.4), both on main. WS-K34's open m1, a
+  closure over another runtime context of its own process, writes that `Context` alone, which the
+  rule never freezes. WS-FC1 states G.4's rule for future writers; WS-FC4's gate, the region
+  verifier's write guard in every physical store under the suite and GC stress, fails a writer
+  that breaks it, M10's and the JIT's included.
+- *The method cache's lookups* fall to 0.33 to 0.93 of the base's on seven programs of rung 11 and
+  rise to 1.06 on T1: the cache is indexed by the selector's address, which the region holds
+  still. Reported (D75); the index independent of addresses stays one of the roadmap's smaller
+  items.
+- *The load* takes about 5 ms more (`run --eval nil` 34.0 against 28.9 ms, ten runs each): the
+  rule's walk and the layout. Reported; H.2's segment, not built, would remove it.
+- *§34.4 and the guard rows* (D.5 (iii)): 105 and 99 of 746 cells outside 1 + σ at L0 and L1, 261
+  and 205 better, D39's three checks met (9.73×, 8.60× and 5.65× the lowest); G.3's guard rows 1
+  of 63 above (the interpreter's garbage loop's pauses, five collections against one). The
+  release's step 5 measures the release's baseline; no slice's criterion (D100).
+- *Under `--zeroed-semispaces` on Windows* the region's words, about 13 MiB, lie above the
+  ceiling's commit, as D126's side tables do; WS-FC2 documents it.
+
+**H.6 Questions for the administrator (decided on 2026-11-22 by D136).**
+
+The administrator, 2026-11-22 (D136), answering the questions as put: question 1 "On, with opt-out
+(Recommended)", question 2 "Also fold in new code" (the recommendation was reclaim only), question
+3 "Bounded look first (Recommended)", question 4 "0.6.0, MCP as preview (Recommended)", question 5
+"Windows and Linux" (the recommendation was Windows only). The record follows the decisions — H.9
+and WS-FC3 for question 2, WS-P12.2 for question 5 —, and the options stay as they were put.
+
+1. **The default: on with an opt-out, or opt-in first?**
+   - (a) *On by default*, `--gc-frozen-code off` (or `MANYTALK_GC_FROZEN_CODE=off`) the opt-out,
+     on every command that loads an image.
+   - (b) *Opt-in first*: off by default in the first release, `--gc-frozen-code on` the opt-in, the
+     default decided for the release after on its users' experience and the x86-64 readings.
+   - (c) *On, with no option*: the region always formed, as the copy is; the variable a measuring
+     knob alone.
+   - *Recommendation: (a).* Every program of rung 11 copies 5 to 22 % of the base's MiB, its share
+     lower and its footprint below the base's, the `serve` soak 5.7 %, and no D92 number fails
+     where the base passed. On by default, the gates and every session check the setting that
+     ships, where an opt-in leaves it to the few who ask; the opt-out is the way back for a
+     workload of rung 10's shape at many workers (more MiB copied, though its share and pause
+     fall). Its cost is the gates' runs at both settings (WS-FC4).
+   - *Decided 2026-11-22 by D136*: (a), as recommended.
+2. **The re-form: in the first release, or later?**
+   - (a) *In the first release, reclaiming only*: WS-FC3 with its triggers — the build and a save
+     (free), `RuntimeDiagnostics collectCodeGarbage` (G.7's selector, D6: class-side, beside
+     `collectGarbage` and `collectGarbageCompacting`), and under a ceiling where the region's
+     garbage would make the heap compact or report out of memory; new code stays in the ordinary
+     heap.
+   - (b) *In the first release, with new code folded in*: (a), and at each re-form the rule run
+     over the live semispace's code, what it selects copied into the region (G.7's fold-in); a long
+     session's code frozen too, the region growing at re-forms; about S more and a verifier's case.
+   - (c) *Later*: the first release without it, the region's garbage bounded by its own words
+     (13.15 MiB on the prototype's image, G.6) and m3 known limits; J0 starts earlier by about
+     WS-FC3's M, designed against a region that may later move.
+   - *Recommendation: (a).* D133's and D135's words make the re-form part of the region; it is the
+     one remedy for m3 short of a restart, and the request lets an application developer's long
+     MCP session reclaim what its recompiles leave; and J0 gets a settled contract: region objects
+     move only in a re-form's stop, which ADR-034 A.5's two root visits already cover. The fold-in
+     waits: G.6's reason stands (a copy cannot decide promotion by an object's header), and a
+     region that grows needs readings of its own.
+   - *Decided 2026-11-22 by D136*: (b), "Also fold in new code", not the recommendation. A re-form
+     also moves surviving new code into the region, by G.1's rule run after its full mark, which
+     sees the paths a copy does not (H.9: what qualifies, the growth and its bound, the outward
+     list remade, the triggers, the cost and its reading); WS-FC3 grows to M to L.
+3. **The budgets at 15 workers: looked into before the release, or a known limit?**
+   - (a) *A bounded look before the release* (WS-FC5, about two hours, D75, in D131's form), beside
+     WS-FC3 and off the critical path; a fix it proposes put to the administrator separately, and
+     without one the release states the effect as a known limit.
+   - (b) *A known limit now*: no look; the CHANGELOG states rung 10's extra MiB at 15 workers and
+     the 1 GiB footprint.
+   - (c) *A fix before the release*: the base's budgets restored whatever a look reads (the region's
+     words in B*'s pause term), its rows read by WS-P12.1; about S to M more and a hold.
+   - *Recommendation: (a).* The effect is in MiB copied — processor time on 15 threads —, not in
+     the counted pause or the share, which both fall; the look costs about two hours off the
+     critical path, and whether a change to the heap rule ships stays the administrator's.
+   - *Decided 2026-11-22 by D136*: (a), as recommended.
+4. **The release: a minor version of its own, or a place in the MCP release?** Since 0.5.0 main
+   has gained `manytalk mcp`, `serve --mcp` and `run_tests` (WS-MC1b, WS-MC2, WS-MC3, WS-MC3b);
+   ADR-035's remainder is WS-CC1, WS-CC2, WS-MC4, WS-RJ1 and WS-RJ2, about L to XL, with the
+   administrator's Claude Code and Windows machine; the MCP work ships in a minor release of its
+   own (D119).
+   - (a) *0.6.0, stage C's own*: cut from main once WS-P12.2 is done, carrying main's MCP commands
+     as a preview, said so in the README and the CHANGELOG, without the plugin, the guide, Windows'
+     half or recovery; the MCP release, 0.7.0, follows with ADR-035's remainder; J0 starts after
+     0.6.0 (D135).
+   - (b) *One release, 0.6.0, with stage C and the MCP work complete*: J0 waits for the later of
+     the two.
+   - (c) *0.6.0 for stage C without the MCP commands*: held out of the release build by a feature,
+     a slice to hide them and one to bring them back.
+   - *Recommendation: (a).* It keeps D135's order without tying J0 to ADR-035's remainder, and the
+     MCP work keeps its release of its own, as 0.5.0 carried WS-MC1a's endpoint in the image before
+     its commands existed.
+   - *Decided 2026-11-22 by D136*: (a), as recommended.
+5. **The readings on the x86-64 machines.**
+   - (a) *The administrator's Windows machine*: WS-FC2's run (about two hours) and WS-P12.2's
+     readings (about three to four hours in holds and one untimed); the Linux machine not read,
+     since nothing ships for Linux.
+   - (b) *Both x86-64 machines*, as WS-P10.2 read ADR-034: (a), and on the Linux machine the
+     counted samples at its default workers, about three hours in holds.
+   - (c) *No x86-64 readings*: WS-FC2's run and the release gate on Windows alone; stage C ships
+     there read on the release machine only.
+   - *Recommendation: (a).* Windows ships stage C, on by default under question 1 (a); its arm is
+     new code, and the budget effect may grow with the worker count, 63 there. The Linux machine
+     would add the largest count for a platform that ships nothing.
+   - *Decided 2026-11-22 by D136*: (b), "Windows and Linux", not the recommendation. WS-P12.2 reads
+     on both machines, about three to four hours in holds each, each told a day ahead, the Linux
+     machine's starts below 1 % (D55); it grows to M to L.
+
+**H.7 J0 and ADR-035's slices: the order and the overlap.**
+
+- *J0 follows WS-FCH* (D135). Beside B's store-site contract, unchanged and still a no-op (D101),
+  and ADR-034 A.5's two root visits, it takes stage C's facts as inputs: the image's code objects,
+  Symbols and read-only literals lie at fixed addresses from the load, never copied or traced, so
+  compiled code's references to them need no rewriting at an ordinary collection; they move only
+  in a re-form's stop (question 2), whose mapping visits compiled code's embedded references as
+  A.5's visits do; code compiled after the load lives in the ordinary heap, moving at every
+  collection, until a re-form folds it in (H.9), and from then on moves only in a re-form's stop;
+  `locate` masks four spaces; the method cache's index is stable for the image's
+  selectors; compiled stores keep the tag-0 and tag-1 refusals G.4 rests on; H.2's segment is J0's
+  or M10's to raise. J0 starts after 0.6.0 (D136), not waiting for ADR-035's remainder.
+- *ADR-035's remaining slices* (WS-CC1, WS-CC2, WS-MC4, WS-RJ1, WS-RJ2) touch neither the heap nor
+  the formats (ADR-035 I) and run beside WS-FC1 to WS-FCH; they need no timing. Where they meet:
+  - *files*: `crates/manytalk`'s options and session (WS-FC1's option; WS-RJ2's supervisor, which
+    runs `manytalk mcp` as a child), `docs/cli.md` and the CHANGELOG: small rebases, each slice's
+    own lines;
+  - *machines*: the administrator's Windows machine for WS-FC2 (about two hours), WS-P12.2 (half a
+    day) and WS-MC4 (about two hours), each told a day ahead, two on one day where both are ready,
+    and the Linux machine for WS-P12.2's half day;
+    the release machine's quiet holds are stage C's alone (WS-FC3, WS-FC5, WS-P12.1 and the
+    release gate's step 5);
+  - *behaviour*: an application project's code is in the image `build` makes, so a session's load
+    freezes it (`mcp --project` builds, then loads); its recompiles leave the replaced methods in
+    the region as garbage within the region's words (G.6), which a re-form reclaims, folding the
+    application's surviving new methods in (H.9); WS-RJ1's
+    recovery installs again into the ordinary heap; ADR-035 J1 (d)'s save of the running image,
+    at M10, thaws the region (G.5);
+  - *the release*: 0.6.0's gates run main's MCP tests as they stand (D136), and the MCP release,
+    0.7.0, follows beside J0.
+
+**H.8 Amendments to earlier records (applied by the slices named).**
+
+- **ADR-032**: E.2's floor and E.5's first collections with the region's words, as G.2 states, and
+  D.4's scratch heap at four strides (WS-FC1); B* as WS-FC5's proposal, if decided, leaves it; A.2's
+  oracle, the copier, taught the region (WS-FC4).
+- **ADR-034**: B.2's copy-or-compact test and `never`'s check on the ceiling less the region's words
+  (WS-FC1); the region's slide in the re-form by A's summary and slide (WS-FC3); E.4's oracles, the
+  layout oracle among them, with the region (WS-FC4); C.6 with the region's commit (WS-FC2).
+- **ADR-024** B.6: the region on the reservation arm, reserved beyond its load's words and
+  committed as a re-form fills it, and under `--zeroed-semispaces` (WS-FC2, WS-FC3).
+- **ADR-001**'s notes of the semispaces: the region's stride; no header change (WS-FC1).
+- **ADR-005**: image format 1 unchanged; the load forms the region; the save refuses a heap with
+  one; the segment not built (WS-FC1).
+- **ADR-023** D.1 and D.3: a referent or a key in the region counts as reached, a Symbol in the
+  region is kept (WS-FC1).
+- **ADR-007**: no foreign function added, the region taking the semispaces' `Mapping` (D130) and
+  Windows' reservation (WS-FC1, WS-FC2).
+- **ADR-035** J1 (d): the running image's save at M10 thaws the region (a note, WS-FC1).
+- **ADR-031**: its outcome note after D135 (the integrator's).
+- `corpus/PRIMITIVES.md` and `RuntimeDiagnostics`' class comment (the region's record, WS-FC1;
+  `collectCodeGarbage`, WS-FC3); `docs/cli.md` (WS-FC1, WS-FC2); `docs/architecture.md`,
+  `docs/development.md` (the gates, the variables), `README.md` and `CHANGELOG.md` with each slice;
+  the roadmap and the engine plan at each merge (the integrator's).
+
+**H.9 The fold-in (the administrator's decision D136, question 2).** *The administrator,
+2026-11-22, chose "Also fold in new code"*: a re-form reclaims the region's dead objects and also
+moves surviving new code into the region — methods compiled since the load or the last re-form,
+their blocks, their inner objects, their read-only literals and the Symbols and completed values
+they name, by G.1's rule. G.6 did not take new code at its install for two reasons: a copy cannot
+decide promotion by an object's header, the code's inner `Array`s being told apart only by the path
+that reaches them, and the region would grow with the churn. A re-form answers both: its full mark
+has the paths, and it reclaims what an earlier re-form folded once that code is replaced.
+
+- *What qualifies*, decided after the mark in the same stop: G.1's rule run from the **installed**
+  code — every method of the method dictionaries of the classes in the class table, a root —
+  over the marked semispace objects. Each such method qualifies; so do the `CompiledBlock`s, the
+  inner objects (from `TEMPS`, `PRAGMAS`, `PRIMITIVE`, a block's `MANIFEST` and `SOURCE`, the
+  target and the `Array`s and `CaptureManifest`s of tag 0 or 1 it holds, at any depth) and the
+  read-only literals that are no binding, reached from it through code and immutable literals only,
+  and the Symbols and completed values those name. The walk itself carries the path a copy lacks:
+  which header or literal slot reached an `Array`. Never folded: a method no dictionary holds (a
+  doit's, one replaced and still running in a context, one the lowering is still building); any
+  binding, the globals' and the class variables' (G.1's exclusion by name); an object whose tag is
+  not 0 or 1; one in an open attempt's chunk (`attempt_of`). A slot of folded code that refers to
+  one of them is an outward slot. G.4's proof covers what is folded as it covers the load's
+  selection: an installed method is complete, the install writing the dictionary after the
+  lowering, and its inner objects, Symbols, completed values and tag-1 literals have no writer.
+- *Where it goes*: above the slid region's top, in address order, each folded object's semispace
+  header made a forwarding header to its region address, as the load lays the region out (G.3).
+  The stop's copy follows those headers as it follows any forwarding one, so that every slot and
+  root naming a folded object takes its region address, the region's own slots among them (outward
+  slots until then); a folded object with an id carries its `IdTable` entry to its new key; a
+  folded Symbol is a region Symbol, kept in the symbol table (G.3). Then the outward list is remade
+  by a walk of the new region, the heap rule's floor counts the region's new words (G.2's
+  `Rule::floor_extra`, set at each re-form; a ceiling counts them once, as B.2's test does), the
+  region verifier's snapshot is taken again, and the method and operation caches are emptied as at
+  every collection.
+- *The growth and its bound*: after a re-form the region holds the code installed at that stop and
+  what G.1's rule reaches from it — the image's code that survived and the new code folded in —,
+  so its size follows the program's installed code, not the churn: a method replaced after a
+  re-form leaves its region copy as garbage, at most once each, until the next re-form reclaims it.
+  So between two re-forms the region holds at most twice the installed code of the last one (G.6's
+  bound, counted from that re-form). The code a program installs would lie in the semispace without
+  the fold-in, copied at every collection; the region adds no memory but the garbage G.6 bounds.
+  The region's mapping is reserved at the load beyond its words, to a bound WS-FC3 states (a
+  judgement, in its notes), its pages touched as a re-form fills them — on Windows' reservation arm
+  committed then, within the commit charge (D124; WS-FC2) —; references are virtual, `base + 8 ×
+  index`, so the reservation's size moves no oop. A fold-in that would pass the reservation folds
+  what fits, in address order, and counts the rest, which stays in the semispace behind outward
+  slots; it never fails a re-form.
+- *When*: the reclaim's triggers, and no other (G.7): the image's build and save (free: the next
+  load forms the region from the whole image's code), `RuntimeDiagnostics collectCodeGarbage`, and
+  under a ceiling where the region's garbage would make the heap compact or report out of memory.
+  Without one of them new code is copied at every collection, as today (about 1.6 KiB a method,
+  G.6). A trigger by the volume of new code is not taken: no threshold is fixed before readings
+  (D102), and WS-P12.1 reads what a session's new code adds to each collection.
+- *Its cost, and how it is read*: the fold-in adds to G.7's re-form a walk of the method
+  dictionaries (about 7 900 methods on the image, each a region one skipped by its address), the
+  rule's closure over the new code and a copy of the words folded, beside the full mark, the
+  region's slide and the semispace's copy that the reclaim pays; the words folded leave every
+  later collection's copy. WS-FC3 reads it in its hold, WS-P12.1 and WS-P12.2 again on the
+  candidate: the re-form's pause by phase (`gc-log`: the mark, the selection, the slide, the fold,
+  the copy), with no new code on rung 10's three heaps and S (the reclaim alone, against G.7's
+  upper bound) and with new code on G.6's recompile workloads (`Kernel-Collections` re-saved five
+  times, `Kernel-Compiler` three) and the `serve` soak with requests between its passes; the words
+  folded and reclaimed and the region's words before and after; the MiB the collections after a
+  re-form copy against those before it, the gain the fold-in buys.
+- *Its checks*, beside the reclaim's (WS-FC3): the heap verifier after every re-form (a folded
+  object's semispace copy still named is a from-space reference after the copy); the region
+  verifier's snapshot, outward list and symbol table after it; seeded defects, each caught by its
+  verifier — an object of another tag folded (the write guard at its next store), a forwarding
+  header of a folded object not followed (the heap verifier), an outward slot kept after its
+  target was folded (the outward list's exactness), a folded Symbol dropped from the symbol table
+  (the region verifier's count); GC stress with re-forms under the image suite, which installs and
+  removes methods as it runs, under both executors and `--gc-compact always`; C.4's determinism
+  with re-forms.
+
+**What this amendment does not settle.** Whether a fix WS-FC5 proposes ships (D136: decided
+separately); a trigger of the fold-in by the volume of new code, which no reading yet supports (no
+threshold before readings, D102; WS-P12.1 reads what a session's new code adds to each collection);
+the bound of the region's reservation, WS-FC3's (H.9); this record's status at the release, the
+administrator's at the acceptance; stages I and T, designed and prototyped (D.4, the Outcome) and
+not built for now (D135), a later decision on readings of their own, with which stage C composes
+(G.10); the image's segment (H.2).
