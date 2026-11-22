@@ -3256,6 +3256,10 @@ mod tests {
     /// `madvise`, on Windows' reservation arm by a decommit; nothing elsewhere), and the other
     /// semispace's after the next flip; the heap keeps every object and allocates again.
     #[test]
+    #[cfg_attr(
+        all(windows, feature = "zeroed-semispaces"),
+        ignore = "zeroed-semispaces: zeroed allocations give no page back (ADR-032 D.8's fallback)"
+    )]
     fn a_quiet_heap_shrinks_and_gives_its_pages_back() {
         let mut heap = Heap::new(HeapConfig {
             pages: true,

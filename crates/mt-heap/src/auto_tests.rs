@@ -1241,6 +1241,10 @@ fn under_a_small_ceiling_the_heap_returns_after_a_drop() {
 /// pauses gave pages back — and at every collection the heap stayed within the ceiling and two copy
 /// chunks.
 #[test]
+#[cfg_attr(
+    all(windows, feature = "zeroed-semispaces"),
+    ignore = "zeroed-semispaces: zeroed allocations give no page back (ADR-032 D.8's fallback)"
+)]
 fn near_the_copying_bound_the_switch_and_the_return_do_not_oscillate() {
     let ceiling = 64 << 17;
     let (mut heap, class) = heap_of(HeapConfig {
@@ -1335,6 +1339,10 @@ fn active_touched_and_top(heap: &Heap) -> (usize, usize) {
 /// round (1 859 584 words given back a cycle before, the request's re-touched at once): no
 /// give-back starts below them.
 #[test]
+#[cfg_attr(
+    all(windows, feature = "zeroed-semispaces"),
+    ignore = "zeroed-semispaces: zeroed allocations give no page back (ADR-032 D.8's fallback)"
+)]
 fn a_recurring_large_temporary_switches_and_returns_each_time() {
     let ceiling = 1 << 22;
     let (mut heap, class) = heap_of(HeapConfig {
