@@ -162,6 +162,12 @@ pub(crate) fn verify_marked(
                 continue;
             }
             references += 1;
+            // ADR-033 stage C: a reference into the frozen region, which no compaction marks, is
+            // no fault (its base two strides above the heap's, the semispaces' pair aligned).
+            #[cfg(all(feature = "frozen", not(windows)))]
+            if crate::space::in_region_range(space.base, target.raw()) {
+                continue;
+            }
             let i = index_below(space, top, target).map_err(|what| HeapFault::Reference {
                 holder: Some(at),
                 slot,
@@ -252,7 +258,38 @@ impl SharedHeap {
             }
         }
         done.objects = objects.len();
+        // ADR-033 stage C (G.8): the frozen region's objects, walked from its base, every header
+        // valid, none forwarded or marked; their first words noted apart.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let region = self.region_space();
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let mut region_starts = Starts::new(region.top());
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let mut region_objects = Vec::new();
+        #[cfg(all(feature = "frozen", not(windows)))]
+        {
+            let mut at = 0;
+            while at < region.top() {
+                let h0 = region.load(at);
+                let header = Header0::from_raw(h0);
+                let fault = |what| HeapFault::Header { at, h0, what };
+                if header.format().is_none() {
+                    return Err(fault("in the frozen region has an unassigned format kind"));
+                }
+                if header.raw() & Header0::GC_BITS != 0 {
+                    return Err(fault("in the frozen region carries a GC bit"));
+                }
+                let shape = region
+                    .shape_at(at)
+                    .ok_or(fault("in the frozen region has no shape"))?;
+                region_starts.set(at);
+                region_objects.push((at, shape));
+                with_id += usize::from(header.has_id());
+                at += shape.total_words();
+            }
+        }
         // Every reference slot at an object's first word below the top.
+        #[cfg(not(all(feature = "frozen", not(windows))))]
         let check = |holder: Option<usize>, slot: usize, target: Oop| {
             let i = index_below(space, top, target).map_err(|what| HeapFault::Reference {
                 holder,
@@ -271,6 +308,61 @@ impl SharedHeap {
                 })
             }
         };
+        // ADR-033 stage C: a reference may reach an object's first word in the frozen region too.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let check = |holder: Option<usize>, slot: usize, target: Oop| {
+            if region.covers(target.raw()) {
+                let i = ((target.raw() - region.base) >> 3) as usize;
+                return if i < region.top() && region_starts.get(i) {
+                    Ok(())
+                } else {
+                    Err(HeapFault::Reference {
+                        holder,
+                        slot,
+                        target,
+                        what: "not an object's first word in the frozen region",
+                    })
+                };
+            }
+            let i = index_below(space, top, target).map_err(|what| HeapFault::Reference {
+                holder,
+                slot,
+                target,
+                what,
+            })?;
+            if starts.get(i) {
+                Ok(())
+            } else {
+                Err(HeapFault::Reference {
+                    holder,
+                    slot,
+                    target,
+                    what: "not an object's first word",
+                })
+            }
+        };
+        // The frozen region's slots: each an immediate, a region object's or an active one's.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        for &(at, shape) in &region_objects {
+            if !shape.format.holds_oops() {
+                continue;
+            }
+            for slot in at + shape.body_offset..at + shape.total_words() {
+                let target = Oop::from_raw(region.load(slot));
+                if target.is_reference() {
+                    done.references += 1;
+                    check(None, slot, target).map_err(|f| HeapFault::Reference {
+                        holder: Some(at),
+                        slot,
+                        target,
+                        what: match f {
+                            HeapFault::Reference { what, .. } => what,
+                            _ => "a frozen region's slot",
+                        },
+                    })?;
+                }
+            }
+        }
         for &(at, shape) in &objects {
             if !shape.format.holds_oops() {
                 continue;
@@ -298,7 +390,15 @@ impl SharedHeap {
             check(None, usize::MAX, oop).map_err(|f| HeapFault::Ids {
                 what: format!("a key: {f}"),
             })?;
-            if !Header0::from_raw(space.load(((oop.raw() - space.base) >> 3) as usize)).has_id() {
+            #[cfg(all(feature = "frozen", not(windows)))]
+            let word = if region.covers(oop.raw()) {
+                region.load(((oop.raw() - region.base) >> 3) as usize)
+            } else {
+                space.load(((oop.raw() - space.base) >> 3) as usize)
+            };
+            #[cfg(not(all(feature = "frozen", not(windows))))]
+            let word = space.load(((oop.raw() - space.base) >> 3) as usize);
+            if !Header0::from_raw(word).has_id() {
                 return Err(HeapFault::Ids {
                     what: format!("{oop:?} has an entry and no ID bit"),
                 });
@@ -319,5 +419,216 @@ impl SharedHeap {
         if let Err(fault) = self.verify_heap() {
             panic!("heap-verify (ADR-034 E.4) after {what}: {fault}");
         }
+        // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier with it.
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        self.verify_region(what);
+    }
+}
+
+/// **The region verifier** (ADR-033 stage C, G.8; the test build `frozen-verify`): after every
+/// collection the frozen region against its load's snapshot — every word the same but the outward
+/// slots and a header's HAS_ID bit —, the outward list exactly the region's slots that refer out
+/// of it, and the symbol table still holding every region Symbol it held at the load; and before a
+/// requested collection, under `MANYTALK_FROZEN_REPORT`, a mark of the whole heap from the roots
+/// with the region traced as any object, the outward list no root, which counts the region's
+/// garbage (G.6's second reading).
+#[cfg(all(feature = "frozen-verify", not(windows)))]
+impl SharedHeap {
+    /// The region's Symbols the symbol table holds.
+    pub(crate) fn region_table_symbols(&self) -> u64 {
+        let space = self.active_space();
+        let Some(table) = crate::gc::SymbolTable::find(space, self.image_root()) else {
+            return 0;
+        };
+        let array = ((table.array.raw() - space.base) >> 3) as usize;
+        let shape = space
+            .shape_at(array)
+            .expect("the symbol array has a header");
+        (0..table.size)
+            .filter(|&k| self.in_region(Oop::from_raw(space.load(array + shape.body_offset + k))))
+            .count() as u64
+    }
+
+    /// The region verifier's checks after a collection, a fault a panic that names it.
+    pub(crate) fn verify_region(&self, what: &str) {
+        let region = self.region_space();
+        let state = self.region_state();
+        let Some(snapshot) = state.snapshot.get() else {
+            return;
+        };
+        let fault = |text: String| -> ! {
+            panic!("frozen-verify (ADR-033 stage C, G.8) after {what}: {text}");
+        };
+        let outward: HashSet<u32> = state.outward().iter().copied().collect();
+        let starts: HashSet<u32> = state
+            .starts
+            .get()
+            .map_or_else(HashSet::new, |s| s.iter().copied().collect());
+        if region.top() != snapshot.len() {
+            fault(format!(
+                "{} words, {} at the load",
+                region.top(),
+                snapshot.len()
+            ));
+        }
+        // The region's oop slots, by its objects' shapes.
+        let mut oop_slots = Starts::new(region.top());
+        for &k in state.starts.get().map_or(&[][..], |s| s) {
+            let k = k as usize;
+            if let Some(shape) = region.shape_at(k)
+                && shape.format.holds_oops()
+            {
+                for slot in k + shape.body_offset..k + shape.total_words() {
+                    oop_slots.set(slot);
+                }
+            }
+        }
+        for (k, &was) in snapshot.iter().enumerate() {
+            let now = region.load(k);
+            let k32 = k as u32;
+            if outward.contains(&k32) {
+                let o = Oop::from_raw(now);
+                if o.is_reference() && region.covers(now) {
+                    fault(format!("outward slot {k} refers into the region: {o:?}"));
+                }
+                continue;
+            }
+            let same = if starts.contains(&k32) {
+                (now ^ was) & !Header0::HAS_ID == 0
+            } else {
+                now == was
+            };
+            if !same {
+                fault(format!("word {k} is {now:#018x}, {was:#018x} at the load"));
+            }
+            let o = Oop::from_raw(now);
+            if oop_slots.get(k) && o.is_reference() && !region.covers(now) {
+                // A reference out of the region in a slot the list does not name (the exactness
+                // check: a slot that was outward at the load is in the list).
+                fault(format!(
+                    "word {k} refers out of the region and is no outward slot"
+                ));
+            }
+        }
+        let symbols = self.region_table_symbols();
+        let at_load = state
+            .table_symbols
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if symbols < at_load {
+            fault(format!(
+                "the symbol table holds {symbols} region Symbols, {at_load} at the load"
+            ));
+        }
+    }
+
+    /// The region verifier's mark before a requested collection (G.6, G.8): the region's objects
+    /// no root reaches, counted into the region's state.
+    pub(crate) fn count_region_garbage(
+        &self,
+        roots: &mut [&mut dyn crate::Roots],
+        lent: &[&crate::WorkerSlot],
+    ) {
+        use std::sync::atomic::Ordering;
+        let space = self.active_space();
+        let region = self.region_space();
+        let Some(starts) = self.region_state().starts.get() else {
+            return;
+        };
+        let symbol_array = crate::gc::SymbolTable::find(space, self.image_root()).map(|t| t.array);
+        let mut active = Starts::new(space.top());
+        let mut frozen = Starts::new(region.top());
+        let mut work: Vec<Oop> = Vec::new();
+        let mut push = |o: &mut Oop| work.push(*o);
+        let mut nil = self.nil();
+        push(&mut nil);
+        let mut root = self.image_root();
+        push(&mut root);
+        self.classes.trace(&mut push);
+        for r in roots.iter_mut() {
+            r.trace(crate::Visit::Read, &mut push);
+        }
+        for slot in lent {
+            slot.trace_lent(crate::Visit::Read, &mut push);
+        }
+        // The mark: `kept` counts the semispace's words it marks in its second phase.
+        let mark = |work: &mut Vec<Oop>,
+                    active: &mut Starts,
+                    frozen: &mut Starts,
+                    kept: &mut (u64, u64)| {
+            while let Some(o) = work.pop() {
+                if !o.is_reference() {
+                    continue;
+                }
+                let (view, i): (&crate::space::Space, usize) = if region.covers(o.raw()) {
+                    let i = ((o.raw() - region.base) >> 3) as usize;
+                    if frozen.get(i) {
+                        continue;
+                    }
+                    frozen.set(i);
+                    (region, i)
+                } else if space.covers(o.raw()) {
+                    let i = ((o.raw() - space.base) >> 3) as usize;
+                    if i >= space.top() || active.get(i) {
+                        continue;
+                    }
+                    active.set(i);
+                    (space, i)
+                } else {
+                    continue;
+                };
+                let Some(shape) = view.shape_at(i) else {
+                    continue;
+                };
+                if std::ptr::eq(view, space) {
+                    kept.0 += 1;
+                    kept.1 += shape.total_words() as u64;
+                }
+                let strong = matches!(
+                    shape.format,
+                    mt_core::Format::Pointers
+                        | mt_core::Format::CompiledCode
+                        | mt_core::Format::Ephemeron
+                ) && Some(o) != symbol_array;
+                if strong {
+                    for s in i + shape.body_offset..i + shape.total_words() {
+                        work.push(Oop::from_raw(view.load(s)));
+                    }
+                }
+            }
+        };
+        let mut first = (0u64, 0u64);
+        mark(&mut work, &mut active, &mut frozen, &mut first);
+        let (mut objects, mut words) = (0u64, 0u64);
+        let mut dead = Vec::new();
+        for &k in starts.iter() {
+            let k = k as usize;
+            if !frozen.get(k) {
+                objects += 1;
+                words += region.shape_at(k).map_or(0, |s| s.total_words()) as u64;
+                dead.push(k);
+            }
+        }
+        // The review's m3 (G.6): what the dead region objects' outward slots keep alive in the
+        // semispace beyond what the roots reach — copied at every collection though garbage.
+        for k in dead {
+            if let Some(shape) = region.shape_at(k)
+                && shape.format.holds_oops()
+            {
+                for s in k + shape.body_offset..k + shape.total_words() {
+                    let o = Oop::from_raw(region.load(s));
+                    if o.is_reference() && !region.covers(o.raw()) {
+                        work.push(o);
+                    }
+                }
+            }
+        }
+        let mut kept = (0u64, 0u64);
+        mark(&mut work, &mut active, &mut frozen, &mut kept);
+        let state = self.region_state();
+        state.garbage_marks.fetch_add(1, Ordering::Relaxed);
+        state.garbage_objects.store(objects, Ordering::Relaxed);
+        state.garbage_words.store(words, Ordering::Relaxed);
+        state.kept_objects.store(kept.0, Ordering::Relaxed);
+        state.kept_words.store(kept.1, Ordering::Relaxed);
     }
 }

@@ -825,6 +825,12 @@ impl Heap {
     /// The attempt that allocated `oop` (`None`: committed state). A chunk-table lookup; this
     /// worker's own chunk tops are published first.
     pub fn attempt_of(&self, oop: Oop) -> Option<AttemptId> {
+        // ADR-033 stage C: an object of the frozen region is the image's committed state, in no
+        // chunk.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        if self.shared.in_region(oop) {
+            return None;
+        }
         self.publish_tlab();
         let i = self.shared.index(oop);
         let table = mt_core::sync::lock(&self.shared.chunks);

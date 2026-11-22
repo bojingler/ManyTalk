@@ -5,7 +5,10 @@ at the end; its questions decided by the administrator the same day, D102 and D1
 match, "The administrator's decisions (D102, 2026-11-13)" at the end, D103 with them; its
 outcome stated on 2026-11-21 by slice WS-Z4, "Outcome (WS-Z4, 2026-11-21)" at the end, the
 integrator's recommendation awaiting the administrator's decision whether zoning is built, which
-waits for a frozen code region's readings, D133). Written
+waits for a frozen code region's readings, D133; that region designed as a third stage, C, on
+2026-11-21, "Stage C, the frozen code region" at the end, prototyped by slice WS-Z5 on a branch
+that never merges and read in timed holds by slice WS-Z5r on 2026-11-21 and 22, D.5's inputs for
+stage C in its notes at the end). Written
 by the administrator's decisions D99, D100 and D101, taken on a review of
 two papers (VisualWorks' memory management and arXiv 2512.23768). Documents only; no code changed.
 Date: 2026-11-13. Spec: §3.2, §4.10, §27.6.8, §28.4, §28.5, §29, §29.1, §34.4. ADR-001, -005, -011,
@@ -2709,3 +2712,588 @@ a build would be expected near the base's 2.5 to 3.6 ms, with or without the sha
 12 to 14 ms; the shadows bound the near-whole slides of large heaps (the `switch` row's chains of
 1 217 to 35 453 regions, WS-RC5 and WS-RC6), not this one. G.2's shapes' full collections (1.01 to
 1.51 times the base's) may hold the same serial slide; that bench does not separate it.
+
+## Stage C, the frozen code region (the administrator's decision D133; an amendment of 2026-11-21)
+
+*The administrator, 2026-11-21 (D133), shown WS-Z4's outcome: "Please prototype and measure this to
+have a better decision base." And the same day, on a replaced method left in such a region: the
+region needs a collector that reclaims it and re-forms it (VisualWorks' perm space and its perm save
+the analogue).* A third stage of A.1, beside I and T and independent of them: it needs no zone, no
+store barrier and no remembered set. Designed and prototyped by slice WS-Z5 on a branch that never
+merges (its notes below), read by D.5's form against the base, stages I and T beside, by WS-Z5r. The
+integrator's word of 2026-11-21 on the check-in: build it as designed (the feature `frozen`, the
+default build's text the base's), price the re-form without building it, freeze every completed
+value of the image (the code-only variant a census row), read E's rule on the semispace's own live
+words with the region counted in the floor as one row for S and the `serve` soak, and fix the forged
+receivers the census found as a slice of their own (WS-K33).
+
+**G.1 What the region holds, and when it is made.**
+
+- *The rule* (`mt_heap::frozen::select`, over the words the load placed): seeds every
+  `CompiledMethod` and `CompiledBlock`, every `Symbol`, `nil`, `true` and `false`, and after the
+  code's closure every completed value of the image (value branch, COMPLETED: §1.3, never written
+  after completion); from a code object's header slots `TEMPS`, `PRAGMAS`, `PRIMITIVE`, a block's
+  `MANIFEST` and `SOURCE`, the target and recursively the `Array`s and `CaptureManifest`s of tag 0
+  or 1 it holds (the code's inner objects: the lowering writes them before the method exists for
+  anyone else, and only code refers to them); from a code object's literal slots, the read-only
+  literals (`Array`s and `CapturePlan`s of tag 1) that are **no binding**. Excluded by name: the
+  globals' and every class's class-variable bindings (698 on the census's image), which code
+  modification rebinds in place (`globalAtPut`'s `rebind`) though a sealed binding carries tag 1:
+  for an identity object "tag 1" is not "immutable". *What the walk does, exactly* (the review's
+  note): the seeds — methods, blocks, Symbols — are taken by their class, not their tag (every one
+  on the image is tag 0 or tag 1); the inner mark passes on through every object the walk takes
+  from a header or a literal slot, a value or a literal `Array` among them, so that an `Array` or a
+  `CaptureManifest` of tag 0 or 1 reached so, at any depth, is taken as the code's inner object.
+- *What that is*: on the census's image (main c5ec27cd, 13.72 MiB walked) 163 750 objects, 13.00
+  MiB, 94.7 % of the image's words; on the prototype's (1bddb627, 13.87 MiB) 165 541 objects, 13.15
+  MiB, 94.8 %. The code-only variant (no value but those code reaches): 12.05 and 12.19 MiB, 87.8 %.
+  What stays copied: about 0.72 MiB — method dictionaries and their arrays, class and metaclass
+  objects, bindings, the symbol table's array, the globals table, the runtime's tables.
+- *When*: at every session's load (`Heap::load_configured` where `HeapConfig::frozen` asks; `run`,
+  `test`, `serve`, `verify`, `mcp`), never at the image's build. Image format 1, bytecode 2 and
+  runtime layout 10 unchanged. *Not built, a format question*: the build lays the region out and the
+  image carries it as a segment, so that a load could map it without the rule's walk.
+
+**G.2 Where it lies, and the address test.**
+
+- The region is a space of its own at `base + 2·SPACE_STRIDE`, a mapping of exactly the selected
+  words (`mt_platform::Mapping`, as the semispaces' since D130), filled once at the load, never
+  carved, flipped or given back until the heap is dropped. `locate` masks `(off >> SPACE_SHIFT) & 3`
+  over four spaces (the semispaces 0 and 1, the region 2, an empty 3; `SharedHeap` declared
+  `repr(C)` so that `active` stays where an acquire load reaches it, as WS-Z3a found); the
+  count-up's scratch heap moves to `base + 4·SPACE_STRIDE` (A.2's move). Windows compiles it off.
+- *The address test*, wherever the collector meets a reference: the reference lies in the region's
+  stride (`space::in_region_range`, a precise range, so that a corrupt reference elsewhere still
+  fails the from-space's index assertion) — then it is left as it is.
+- *The heap rule* (ADR-032 E) counts the region's words with the live ones in its floor
+  `max(L, initial − L)` (each heap's `Rule::floor_extra`, set at the load that formed its region)
+  and in E.5's threshold after the load — the base's index over the live and the region's words,
+  less the region's, so that the first collection too falls a base's budget above the load (the
+  review's M1: it fell a region's words late before) —, so that collections fall where the base's
+  do and the MiB comparison is clean (the integrator's word of 2026-11-21,
+  14:00, on the counts: it removes the one harm they showed, rung 10 at 1 GiB); L, B* and ĉ stay
+  the semispace's own readings. *The alternative read* (`MANYTALK_FROZEN_FLOOR=own`, a row for S,
+  rung 10 at 1 GiB and the `serve` soak): the floor on the semispace's own L, as stage I's young
+  zone reads its own (A.8), which falls from about the image's words to `initial` less L, so
+  collections at the floor come about twice as often, each copying a fraction of today's. A ceiling
+  and a fixed heap count the region's words once (`HeapConfig::region_words`), so that held cells
+  compare with the base's (B.2's copy-or-compact test and `never`'s twice-live check too).
+`RuntimeDiagnostics`' live words and heap figures count the semispace alone; the region's words
+are reported by `MANYTALK_FROZEN_REPORT`.
+
+**G.3 How a collection treats it.**
+
+| | Every collection, a copy or a compaction |
+|---|---|
+| Copies | The semispace's reached objects as today; nothing of the region |
+| Roots | Every root holder as today, and **the outward list's slots** |
+| The region | Neither copied, marked nor traced; references into it left as they are by the address test |
+| Weak objects and ephemerons | As today; a referent or a key in the region counts as reached |
+| Symbol table | Weak and compacted as today; a Symbol in the region is kept |
+| `IdTable` | Rebuilt as today; the region's entries carried over unchanged (their keys never move) |
+| Tag census | As today: the region holds tags 0 and 1 only, which no census counts |
+| Discarded chunks | As today; a region object is the image's committed state, in no chunk (`attempt_of` answers none) |
+| Method and operation caches | Emptied as today; the method cache's index, by the selector's address, is stable for the image's selectors (a layout effect, reported, D75) |
+
+- *The outward list* replaces the remembered set: made at the load, the region's slots that refer
+  out of it — 19 496 on the prototype's image, to 1 426 objects: the methods' `CLASS` slots (to
+  class and metaclass objects) and the bindings (sealed ones of tag 1, `var` ones of region 0), held
+  by methods, blocks and a few package values. A slot of the list is a root of every collection: the
+  copy forwards it and stores the new address into the region (the collector's own store, inside the
+  stop), a compaction's `Mark` visit marks its target and its `Rewrite` visit maps it. Since nothing
+  else stores into the region (G.4), the list never changes after the load, and no region slot ever
+  refers to an object newer than the load.
+- *At the load* the region is formed before the heap: the selected objects are laid out in address
+  order, each one's from-space header made a forwarding one to its region address, and every oop
+  slot of the region is a root of the load's copy, which relocates it in place — a selected object
+  answered at its region address, any other copied —; then the outward list and the region's
+  `IdTable` entries.
+
+**G.4 Why no barrier.** Nothing stores into the region after the load (the census's proof, the notes
+of WS-Z5): the barrier refuses a tag-1 store (`Immutable`) and a tag-0 store (`Ownership`) of
+Smalltalk code, its byte and word paths too; the trusted writers refuse tag 1 and write a tag-0 code
+object only while the lowering builds it; the in-image compiler's install writes the method
+dictionary, never the method; a method's category or source changes only by a new method
+(`MethodSave`); retagging needs ownership, which no tag-0 or tag-1 object has; Level 0's guarded
+mode refuses every tag-0 and tag-1 write; a rollback restores only slots a transaction wrote through
+the barrier; the image is saved only by `manytalk build`, whose heap has no region. **Stage C
+requires WS-K33's and WS-K34's refusals**: three trusted primitives took their targets from a forged
+receiver (the census's finding; fixed by WS-K33), and a closure copied by `shallowCopy` with an
+outer context of the program's making had `StoreOuterTemporary` write a region method's literal
+slot (`exec.rs`; the review of this branch, confirmed by the region verifier's write guard; fixed
+by WS-K34, which takes a closure's block and outer context only where the runtime made them).
+WS-K34's open m1 — a closure over another runtime context of its own process — writes that
+`Context` alone, and no `Context` is ever frozen: the rule takes no object of that class (not code,
+a value, a Symbol, an `Array` or a manifest). Of the headers only HAS_ID is ever set in the region
+(`objectId`), with its `IdTable` entry. So B's store
+site stays the shipped no-op (D101): stage C adds nothing to a mutator's path but `locate`'s wider
+mask.
+
+**G.5 A full collection, the image's save, a method replaced, `become:`, the class table.** There is
+one kind of collection, and every one skips the region, requested ones too (stage I's stay full,
+C.3). Only `manytalk build` saves, from a heap no load gave a region (the prototype asserts it); a
+running image's save (M10) would copy the region's live objects as from-space objects, the image
+format 1, the next load forming a fresh region — the re-form at a save (G.7). A replaced method (an
+install, a `MethodSave`, a class reshaped, a package removed) and what only it reaches stay in the
+region as floating garbage, its outward slots keeping their targets alive (an old class after a
+reshape); bounded by G.6. `become:` (§28.5, M10) is not built: should it be, a region object is
+never its argument, and a `become:` of an outward target is a stop that rewrites the outward slots
+as every other reference. The class table's `name_symbol` (in the region) and `class_object`
+(outside) are traced as today; a method's `CLASS` slot follows its class through the outward list.
+
+**G.6 Where new code lives, and the region's garbage.** New code lives in the ordinary heap, copied
+as anything else (a method with its blocks and literals about 1.6 KiB). So **the region never grows,
+and its own garbage is bounded by its own words (13.15 MiB on the prototype's image), whatever the
+code churn**: a method compiled after the load never enters it, and a second replacement frees
+ordinary heap. *What that garbage keeps alive is not so bounded* (the review's m3): a dead region
+object's outward slots stay roots, so a class the code named and a package's removal took away, its
+class variables' values and a removed global's value stay reached — semispace objects copied at
+every collection though garbage, bounded by what the image's code named at the load and what that
+reaches, until a re-form (G.7) or the next load. Read untimed, by the measuring build
+`frozen-census` (the rule's selection followed through the base's collections by forwarding headers)
+and again by the region verifier's mark on the prototype:
+
+| workload | saves | region garbage after the first pass | after the last pass |
+|---|---:|---|---|
+| `Kernel-Collections` re-saved whole (20 classes, 357 methods), 5 passes | 1 785 | 0.20 MiB (26 553 words, 3 174 objects) | the same |
+| `Kernel-Compiler` re-saved whole (48 classes, 919 methods), 3 passes | 2 757 | 0.78 MiB (102 057 words, 9 991 objects) | the same |
+| the `serve` soak, 10 minutes, 4 sessions, 15 workers | 2 626 | none (its saves are new code) | none |
+
+What only dead region objects' outward slots keep alive in the semispace (m3), read untimed by the
+region verifier's mark (`kept_words` in `MANYTALK_FROZEN_REPORT`'s line, the test build): none
+on both recompile workloads (a replaced method's outward slots name what lives on — its class,
+bindings, the class table's objects) and none after `Examples-ProgrammingModel`'s 53 classes removed
+one by one (`ClassRemoval`), the class table keeping every record it defined, so that a removed
+class and what it holds stay reached through it whatever the region does. The case the bound
+misses is a removed global's value, or a class no table names, that only dead region code names;
+none of the workloads reaches it.
+
+*Not taken*: new code appended to the region, which would need a promotion step a copy cannot decide
+by an object's header (the code's inner `Array`s are told apart only by the path that reaches them)
+and would grow with the churn, a re-form then necessary.
+
+**G.7 The re-form, priced and not built.** In one stop: a full mark of the heap from the roots, the
+region traced as any object and the outward list no root; the region's marked objects slid down in
+address order (ADR-034's summary and slide over its range); every reference into it — the
+semispace's slots, the roots, the region's own — mapped by the slide's offsets; should new code be
+folded in, the rule run over the live semispace from its live code and those objects copied above
+the slid top with forwarding headers; then the stop's copy of the semispace, whose `fwd` maps region
+references through the slide; the outward list remade by a walk of the new region. Its cost is a
+full mark of the live heap and a slide of at most the region's words beside the copy a full
+collection makes anyway: about a compaction of the whole heap. *When*, with no threshold fixed
+before readings (D102): at the image's build or save (free: the next load re-forms); at an explicit
+request, `RuntimeDiagnostics collectCodeGarbage` (D6: a class-side selector beside
+`collectGarbage`); under a ceiling, where the region's garbage would make the heap compact or report
+out of memory (ADR-034 B.2's physical test, the garbage in its count). None without a ceiling: the
+garbage is bounded (G.6). Building it is about M (the mark over two spaces, the region's slide and
+mapping inside the copy, the fold-in, its verifier and seeded defects, the request's primitive), no
+format change; whether it is built is part of the administrator's decision. Its timed upper bound is
+WS-Z5r's row: the base's requested compaction of each counted sample's heap (WS-Z5r's notes: rung
+10's request 41, 63 and 116 ms at 128 MiB, 512 MiB and 1 GiB under the reference executor).
+
+**G.8 The verifiers.** The heap verifier (`heap-verify`) knows the region: a reference may reach an
+object's first word in it; its headers valid, none forwarded or marked; every region slot an
+immediate, a region object's or an active one's first word; the slide's check skips region
+references. The region verifier (the test build `frozen-verify`, with the heap verifier): a write
+guard in every physical store; after every collection the region against its load's snapshot (only
+the outward slots and HAS_ID may differ), the outward list exactly the region's oop slots that refer
+out of it, and the symbol table holding every region Symbol it held at the load; and, under
+`MANYTALK_FROZEN_REPORT`, before a requested collection (or every collection,
+`MANYTALK_FROZEN_MARK=every`) a mark of the whole heap that counts the region's garbage. Seeded
+defects (`MANYTALK_FROZEN_DEFECT`), each caught by its verifier: a store into a region slot (the
+guard); an outward slot left out of the list (the heap verifier: a region slot refers outside the
+active semispace after the next copy); the region's `IdTable` entries dropped (the heap verifier's
+`IdTable` check); a region Symbol dropped from the symbol table (the region verifier's count).
+
+**G.9 D.5 for stage C.** The same criteria (i) to (v) against the base, stated per sample beside
+stages I and T (WS-Z3r's readings, their own base 5369a32e). The base is the same commit at two
+settings, Z3a's pattern: the branch's default build, whose `__TEXT,__text` is main's with WS-K33
+byte for byte, and its build with `frozen`. Read beside: the load's time with the rule's walk; the
+outward list's trace (`gc-log`'s roots); the region's garbage on G.6's workloads; the re-form's
+priced row; the method cache's lookups. *What the record lets one expect* (derived, then counted
+untimed by WS-Z5, its notes): every collection skips 13 MiB of the image's 13.9, requested ones
+too, at the base's collection points, so rung 11 and the `serve` soak copy a fraction of the base's
+MiB and their pauses lose the image's copy; rung 10 saves 1 to 9 % of its MiB and its pause number
+stays the retained heap's copy; §34.4 meets no barrier, `locate`'s mask and the stable method cache
+index its only change on the interpreter's side; the footprint loses a semispace's copy of the image
+where the heap is large and gains about the region's words where it is small (the semispaces keep
+the base's budget).
+
+**G.10 What stage C does not do.** No zone, no tenuring, no barrier, no remembered set, no header
+bit, no format change. It composes with stages I and T — the region outside both zones, stage I's
+old zone then holding the image's 0.72 MiB of mutable objects — and is not built with them here.
+
+## Implementation notes of slice WS-Z5 (ADR-033 stage C, D133; 2026-11-21)
+
+On branch `ws-z5` from main c5ec27cd, main 858ebb13 and WS-K33 merged in (never merges, never
+pushed), on the release machine: the census, the design (stage C above, sent to the integrator
+before anything of the region was built), the prototype and its gates. No timing was read
+(WS-Z5r's). `crates/mt-conformance/benches/RESULTS.md`, "Zoning: the frozen code region's census and
+prototype (WS-Z5; D133)", has the tables.
+
+**What was built** (never shipped; Windows compiles all of it off).
+
+- *The rule and the census* (`mt_heap::frozen::select`; mt-boot's example `frozen_census`, which
+  reads the compiled-code layout from `mt_bytecode` and agrees with the rule's counts word for word;
+  the measuring build `frozen-census`, which follows the rule's selection through the base's
+  collections by forwarding headers under `MANYTALK_FROZEN_CENSUS`).
+- *The region* (`mt-heap`'s and `manytalk`'s feature `frozen`; `mt_heap::frozen::region`;
+  `HeapConfig::frozen`, set by `manytalk`'s session under the feature, `MANYTALK_FROZEN=0` keeping
+  one space): G.1 to G.5 as written — the region formed at the load before the heap (the selection
+  laid out in a mapping of its own, from-space headers forwarding, every region slot a root of the
+  load's copy), `locate` over four spaces with `SharedHeap` declared `repr(C)`, the address test in
+  the copy (`fwd`, the batched claims, the application-weak treatment), in `key_state`, the symbol
+  table's settlement and the weak pass, and in the compaction (its mark, its slot rewriting, its key
+  states, its weak and symbol passes, `nil`'s mapping, the `IdTable`'s rekeying); the outward list
+  traced as roots by the copy (`Visit::Copy`) and the compaction (`Mark`, `Rewrite`); the
+  `IdTable`'s region entries carried over; `Heap::attempt_of` answering committed state for a region
+  object; the count-up's scratch heap at four strides; a ceiling and a fixed heap counting the
+  region once (`HeapConfig::region_words`); the save asserting no region (G.5); the region's words
+  in the heap rule's floor by default, `MANYTALK_FROZEN_FLOOR=own` the alternative read; the report
+  `MANYTALK_FROZEN_REPORT`.
+- *The verifiers* (G.8): the heap verifier extended to the region; the test build `frozen-verify`
+  (the write guard, the snapshot, the outward list's exactness, the symbol table's count, the
+  garbage mark under `MANYTALK_FROZEN_REPORT`, at every collection with
+  `MANYTALK_FROZEN_MARK=every`) and its four seeded defects (`MANYTALK_FROZEN_DEFECT`);
+  `crates/manytalk/tests/frozen.rs`.
+
+**The census, answered** (ADR-033 G.1, G.3, G.6; the brief's first item).
+
+- *The image by class*: 175 654 objects, 13.87 MiB on the prototype's image; Strings 6.30 MiB,
+  `Array`s 3.12, methods 1.31, blocks 1.12, `ByteArray`s 0.92, manifests 0.53, Symbols 0.40, class
+  and metaclass objects 0.16.
+- *Immutable by the runtime's rules*: G.1's selection, 165 541 objects, 13.15 MiB, 94.8 % (code only
+  12.19 MiB, 87.8 %). *The trap*: a sealed binding carries tag 1 and `globalAtPut` still rebinds it
+  in place (`rebind`), so the rule excludes bindings by name, not by tag.
+- *The store paths* (a reading of every physical store's callers, `mt-interp`, `mt-facilities`,
+  `mt-authority`, `mt-tx`, `mt-values` and `manytalk`, by the object each can write): the barrier's
+  slot, byte and word writes dispatch on the tag (tag 1 `Immutable`, tag 0 `Ownership`); the trusted
+  writers refuse tag 1; `set_tag`'s callers retag only fresh objects, bindings at code modification
+  and a subregion's members of the caller's own region (tags 2 and up); `complete_value` refuses a
+  completed object; `basicResize` refuses tags 0 and 1; no write anywhere names a compiled method's
+  or block's slot after the lowering; header bits 6 and 7 have no writer; the GC mark is the
+  collector's alone; HAS_ID is set by `objectId` on identity objects, region ones included (G.4).
+  **Three trusted primitives took their targets from the receiver after a shape-only check**, so a
+  forged receiver had them write a tag-0 object: `behaviorInstallMethod` and
+  `behaviorRemoveSelector` (an instance of `Object class` made by `basicNew`, its method
+  dictionary's `METHODS` array a `CompiledMethod`, whose literal slot each overwrote) and
+  `regionRegisterRange` through `append_registration` (a `RegionControl basicNew: 4` naming the
+  caller's own region, its `FOOTPRINTS` a `CompiledMethod`, whose arity slot received a
+  `FootprintDescriptor`). Main's latent hole, which under a region would leave a region slot outside
+  the outward list; fixed by slice WS-K33 (the integrator's word: standalone commits on branch
+  `ws-k33` from main 858ebb13 — the three tests first, failing, then the class-table check for
+  behaviors and the runtime tag for controls — brought to main with a review of their own, merged
+  into this branch).
+- *The outward slots and the pointers in*: G.3; RESULTS.md's census.
+- *The saving per collection*: the selection's 13.15 MiB at every collection, requested ones too.
+  Derived for the check-in on WS-Z3r's base counts (its image 12.5 MiB, about 11.8 MiB a collection
+  at 94.8 %), at the base's collection points: S 2 284 → about 160 MiB, T1 199 → 10, F 1 826 → 375,
+  rung 10 591, 1 106 and 1 094 → 544, 1 082 and 1 082, the `serve` soak's 4 662 → 260; counted
+  since (below, "The checks"), at the build's default: S 2 820 → 210, F 2 045 → 401.
+- *The region's garbage*: G.6's table — flat after a first pass, bounded by the region's words.
+
+**The checks** (the brief's fourth item) ran on two builds: **1bddb627**, the floor on the
+semispace's own L as first built, and **cee2e916** (with c8676b46's rustdoc fix), the region
+counted in the floor, the default the readings use (the integrator's word of 2026-11-21 14:00). The
+table names each check's build; those of 1bddb627 that depend on collection points were run again
+on the default.
+
+| Check (the brief's list; D.4's as WS-Z3r ran it) | Where | Result |
+|---|---|---|
+| The image suite, the region formed | `manytalk --features frozen`, both executors, seed 1 | 1 952 tests, 1 822 passed, 0 failed, 130 skipped in each, as the base; on 1bddb627 and again on cee2e916 |
+| With `--level0` and `--level0=broad` | the same binary, both executors | 1 870 passed, 82 skipped; 1 905 passed, 47 skipped; 0 failed in each of the four |
+| The heap verifier and the region verifier under GC stress | `--features frozen-verify` (with `heap-verify`), `MANYTALK_GC_STRESS=10000`: the reference executor, 15 workers, 15 workers under `--gc-compact always` | all three passed, 1 822 each, on the builds before 1bddb627 and again on cee2e916's (1 570, 1 526 and 1 525 collections, every one verified: the region against its snapshot, the outward list, the symbol table's count, the heap verifier over both spaces, every compaction under `always` too) |
+| The seeded defects (G.8) | `MANYTALK_FROZEN_DEFECT`, `crates/manytalk/tests/frozen.rs` | each caught by its verifier: `store` the write guard, `outward` the heap verifier (a region slot refers outside the active semispace after the next copy), `ids` the heap verifier's `IdTable` check, `symbols` the region verifier's count; the run without a defect passes |
+| C.4's determinism | `tools/gc_checks.py determinism`, the `frozen,gc-log` build, seeds 1..300 over the stage gates' interleaving rows at one copy thread twice, at 15 and under the count-up | on 1bddb627 all three forms passed: GC stress (1 000; 13 972 collections), `--heap-fixed 16M` (900), GC stress under `--gc-compact always` (13 972, each seed also copied at one thread alike); on cee2e916 GC stress passed again |
+| The stage 6 to 8 gates at 300 seeds | `scripts/stage8-gate.sh --seeds 300 --no-build` over the frozen binaries (`target/release`, `target/fi`, `target/l0t`, each with `frozen`) in a `git archive` of the build, under the measuring lock | on 1bddb627 all three passed (12:38:30 to 13:49:37): stage 6 (290 rows), 7 (292) and 8 (300), every test of stages 1 to 8 over 300+ seeds; the soaks at 15 workers flag off 903 passed of 1 033 (130 skipped), restricted Level 0 951 (82), broad 986 (47), 0 failed each, their peak resident sizes 656, 544 and 568 MB; the fault-injection soaks 235, 235 and 237; the interleaving rows, GC stress under each form, one worker, the workloads, the trace, the differential check, the Rust rows, the exit tests, the model checks and every stage plan; on c8676b46, the default, all three passed again (16:53:22 to 18:02:43): the same rows, the soaks 903, 951 and 986 passed, 0 failed, their peaks 692, 535 and 536 MB, the fault-injection soaks 235, 235 and 237 |
+| The fixpoint | `manytalk verify corpus image --fixpoint`, the reference executor | 7 882 methods, 8 669 blocks, 0 differences |
+| The unit tests with the features | `cargo test -p mt-heap --features frozen-verify,frozen-census` | 193 and 35 passed (the library's heaps form no region) |
+| WS-K33's three tests | `crates/manytalk/tests/forged_receivers.rs` | fail on main, pass with the fix |
+| The default build | `otool -t` of the branch's default `manytalk` against main 858ebb13 with WS-K33; after the review, the code sections' digest (WS-Z3r's `platform_study.py`) of 96e29291's against main da944a21's, archive builds | byte for byte, `66ddfe03…`; again byte for byte, `335d75bc…` (e293280d's was two instructions longer in the heap's constructor, 96e29291 writes it as main does) |
+| Lints and `scripts/check.sh` | clippy `-D warnings`: the workspace by default, `frozen`, `frozen-verify` with `frozen-census`, both Windows targets with every feature; rustdoc `-D warnings`; `tools/cli_doc_check.py`, `tools/docs_check.py`; `scripts/check.sh` under the measuring lock | clean; check.sh green on c8676b46 (16:19:37 to 16:36:05; its run on 9e182365 failed on one rustdoc link to a field the feature alone has, fixed) |
+
+**The counted samples' counts** (untimed, exact under the reference executor: one `gc-log` run a
+cell, the branch's default build with `gc-log` as the base and `frozen,gc-log` as stage C — at its
+default, the region counted in the heap rule's floor, and under `MANYTALK_FROZEN_FLOOR=own`, the
+semispace's own L, the alternative read —, one image; MiB copied over the run, rung 10's over its
+loop and the request after it; the process's peak footprint by `/usr/bin/time -l`):
+
+| sample | collections (requested): base → C; C under its own L | MiB copied: base → C; own L | footprint MiB: base → C; own L |
+|---|---|---|---|
+| S | 199 (135) → 204 (135); 279 (134) | 2 819.7 → 210.2; 292.6 | 120 → 103; 85 |
+| T1 | 15 → 15; 30 | 208.3 → 11.1; 22.2 | 78 → 67; 54 |
+| T2 | 15 (3) → 15 (3); 27 (3) | 213.7 → 16.4; 29.3 | 81 → 70; 55 |
+| T3 | 7 → 8; 15 | 97.3 → 6.3; 11.4 | 84 → 68; 56 |
+| T4 | 3 → 3; 6 | 41.8 → 2.4; 4.7 | 77 → 67; 55 |
+| T5 | 2 → 2; 4 | 27.8 → 1.5; 2.9 | 76 → 66; 55 |
+| F | 125 → 125; 332 | 2 044.5 → 400.7; 1 115.8 | 169 → 156; 144 |
+| F1 | 1 → 1; 2 | 14.2 → 1.1; 1.7 | 131 → 127; 127 |
+| rung 10, 128 MiB | 4 (1) → 3 (1); 4 (1) | 596.6 → 408.0; 544.0 | 2 243 → 2 113; 2 095 |
+| rung 10, 512 MiB | 2 (1) → 2 (1); 2 (1) | 1 109.0 → 1 082.7; 1 082.7 | 3 398 → 3 387; 3 387 |
+| rung 10, 1 GiB | 1 (1) → 1 (1); 2 (1) | 1 095.0 → 1 081.9; 2 163.7 | 4 539 → 5 006; 4 551 |
+
+At its default (the review's M1 fixed: the load's first budget the base's; counted again on
+b8be6cda, the C column, the own-L column unchanged by the fix) stage C's collections fall where the
+base's do wherever the floor sets the budget (S 204 against 199, F 125 and T1, T2, T4, T5, F1 alike,
+T3 one more), and every counted sample copies less: rung 11 5 to 20 % of the base's MiB (S 7 %, F 20
+%), rung 10 1 to 32 % less. Where B* sets it — rung 10's setup, its buffer growing — the semispace's
+own pauses, which copy no region, give budgets about half the base's (B* on the semispace's own L,
+G.2), so the setup collects at other points: at 128 MiB the loop then makes 3 collections against 4;
+at 1 GiB the setup copies 550 MiB more before its request (outside the counted loop) and the peak
+footprint is 5 006 MiB against 4 539 (+10 %), not looked into further (D75; the holds read it). The
+footprint is 4 to 17 MiB below the base's on rung 11 (before the fix 10 to 16 MiB above on T1 to T4:
+the late first budget beside the region, M1). Under its own L the rule collects about twice as often
+at its floor, the footprint 15 to 31 % below the base's on rung 11, and rung 10 at 1 GiB makes a
+loop collection the base does not — its setup's collections, at a smaller L, leave a smaller budget
+before the setup's request, which E.4 does not raise — and copies twice the base's MiB; that is the
+one harm the counts show, and the reason the default counts the region (the integrator's word,
+2026-11-21 14:00).
+
+**Departures.**
+
+1. *The serial oracles do not know the region*: the copy's (`Copier`, `--gc-threads 0` and the
+   measuring feature `copier-oracle`) asserts that the heap has no region, and the layout oracle's
+   compaction (`MANYTALK_SLIDE_ORACLE`) was not run on the prototype; the parallel copy and the
+   shipped compaction carry the address test, and the heap verifier runs after both.
+2. *The region verifier's oracle is no keep-check*: a reference a missing outward slot holds is
+   caught by the heap verifier after the next copy (it points into the old from-space), the list's
+   exactness and the snapshot by the region verifier; the whole-heap mark counts garbage and checks
+   nothing else (WS-Z3a's minor oracle had a keep-check of its own, which a heap with no partial
+   collection does not need: every collection keeps what the outward list and the roots reach).
+3. *The rule's compiled-code slots are repeated in `mt-heap`* (no dependency on `mt-bytecode`); the
+   census example reads them from `mt_bytecode` and agrees word for word.
+4. *`PointerBody` is not guarded*: it lends the slots for the versioned protocol's orec operations,
+   reads included; no region object has an orec (bindings and cells are not frozen).
+5. *The region's words are one mapping touched at the load* and never given back: E.3's give-back is
+   the semispaces'.
+
+**Findings.**
+
+- *The address test must be a precise range*: "not in the from-space" let two compaction tests with
+  seeded defects (a region count one short, the dense prefix one region too high) pass silently, a
+  corrupt reference read as a region one; `space::in_region_range` keeps the index assertion for
+  every other address.
+- *`attempt_of` read a region object's word index against the semispace's chunk table* (the image
+  suite's first run under the prototype, `ConformanceTransactionalAllocationTest`): fixed, a region
+  object is committed state.
+- *The default build is the base*: `__TEXT,__text` of the branch's default `manytalk` (1bddb627) is
+  main 858ebb13 with WS-K33's (01f95777) byte for byte, `66ddfe03…`, built from archives at paths of
+  the same length; after the review's merge 96e29291's is main da944a21's (`335d75bc…`, the code
+  sections' digest); so WS-Z5r's base is that commit's default build, Z3a's two settings.
+- *What the region costs a collection*: the outward list's trace, 60 to 90 µs (untimed); the load
+  pays 12 to 16 ms for the rule's walk and the layout (untimed).
+
+**The review** (independent, of 4547b4f4; the integrator's message of 2026-11-21 18:28) and what
+was done (b8be6cda, 712d8257, the merge e293280d, b994f488, 96e29291):
+
+- *M1, the load counted the region twice*: E.5's index after the load was max(initial, 2(L + R))
+  over a semispace holding L alone, so that the first budget was the base's and R more; the
+  index is now that less R (`image.rs`), and `the_first_collection_falls_where_the_base_puts_it`
+  (`tests/frozen.rs`) counts `Array new: 1000` to the first collection: 1 777 under the base's
+  placement (`MANYTALK_FROZEN=0`) and at the default, 3 459 before the fix, 932 under the own L.
+  Rung 11 and rung 10 counted again (the table above).
+- *M2, WS-K34's forged closure wrote a region method* (`StoreOuterTemporary`): main da944a21 with
+  WS-K34 merged; the doit answers `#(#refused true true)` under the region verifier's write guard
+  (it stopped on the guard before), and WS-K33's and WS-K34's 18 tests of
+  `tests/forged_receivers.rs` pass in the `frozen-verify` build, a region formed. G.4 states the
+  requirement and WS-K34's open m1.
+- *m1*: B.2's copy-or-compact test (`fits_under`) and `never`'s twice-live check take the ceiling
+  less the region's words. *m2*: `update_unit_seqcst` has the write guard. *m3*: G.6 (what dead
+  region code keeps alive; read as none).
+- *The notes*: the floor's extra is each heap's (`Rule::floor_extra`, set by `RuleCell::loaded`
+  from `HeapConfig::region_words`; the `own` variable read once); G.1 says what the walk takes;
+  `RuntimeDiagnostics` counts the semispace alone (G.2); a refused reservation drops the pending
+  region (`frozen::region::drop_pending`).
+- *Also found*: `cargo clippy --workspace` with `manytalk/frozen` did not compile `mt-values`' test
+  heap, whose `HeapConfig` literal named every field (the lints above were run per package);
+  fixed in b994f488, the workspace then clean in every setting.
+
+The reruns after the fixes, on 96e29291 (the `frozen` binary and its `gc-log` build from the archive
+the holds use, its image, and the worktree's `frozen-verify` build; under the measuring lock
+18:56:31 to 19:02:33, a first time on e293280d 18:41:59 to 18:47:40 with the same results): the
+region verifier and the heap verifier under `MANYTALK_GC_STRESS=10000` at the reference executor, 15
+workers and 15 workers under `--gc-compact always`, 1 958 tests, 1 828 passed, 0 failed, 130 skipped
+each (1 574, 1 532 and 1 533 collections verified); the suite under both executors the same, as the
+base's archive build reads it; C.4's determinism under the rule, seeds 1..300 at one copy thread
+twice, at 15 and under the count-up, 13 972 collections alike. **The stage 6 to 8 gates were not run
+again**: the fixes move the first budget after the load and two ceiling tests no gate's heap has,
+and add a test build's guard; the stage gates' interleavings and their fault injection are the
+collector's, unchanged (the integrator's word, 18:28).
+
+## Implementation notes of slice WS-Z5r (ADR-033 stage C, G.10, D.5; 2026-11-21 to 2026-11-22)
+
+The timed readings of stage C on the release machine, by D.5's form, beside stages I and T (WS-Z3r's
+readings, their base 5369a32e, not run again). The recommendation per D.5's table is the
+integrator's; the administrator decides (D100, D133).
+
+**What ran.** The binaries came from `git archive`s of 96e29291 (main da944a21 with WS-K34 merged,
+the review's fixes, the heap's constructor as main writes it). The base is that commit's default
+build, its code sections main da944a21's byte for byte (`335d75bc…`). Stage C is the same commit
+with `--features frozen`: the region formed at the load and counted in the heap rule's floor (G.2),
+with the semispace's own L as the alternative rows (`:own`). Each has L0 and L1 (`-C
+metadata=placement-1`, `step::<Plain>` moved in both pairs), `gc-log` and `gc-census` at L0, and
+`fault-injection` at L0 and L1. There was one image for all (`83d40f57…`); the bench was the
+commit's own `gc_costs` (the slice's scratch build driver, WS-Z3r's adapted). The holds ran from
+2026-11-21 19:22 to 2026-11-22 08:01 under WS-Z3r's rules (WS-Z3r's hold driver and chain, copied).
+Each hold had the measuring lock and `HOLD`, a quiet start of 60 s below 5 %, a floor of ten
+readings, a settle guard before every run and a run read at 5 % or more marked and repeated once; a
+voided hold was restarted once. C10 and C11 ran at L0 for both builds, with medians of five, F's
+too:
+
+| hold | what | lock | floor, median % |
+|---|---|---|---:|
+| C10 | rung 10 at 128, 512 and 1 024 MiB, both executors; the own-L rows at 1 GiB; the base under `always` | 19:22–19:40 | 2.79 |
+| C11r | rung 11 under the reference executor but F; S's own L | 20:19–20:50 (voided once at 20:09, floor 5.16) | 2.65 |
+| C11rF | F under the reference executor, five runs | 21:09–21:39 | 2.65 |
+| C11p | rung 11 at 15 workers but S | 21:43–22:00 | 2.23 |
+| C11pSa, C11pSb | S at 15 workers: `par`, `par:own`; `base-par`, `base-par+always` | 07:20–07:36, 07:47–08:01 | 2.91, 2.54 |
+| CG1 to CG3 | ADR-032 G.3's guard rows (`platform_study.py`'s `lever-frozen`, four configurations) | 23:52–00:14, 00:23–00:56, 01:06–01:30 | 2.51, 2.74, 2.67 |
+| CD | G.2's shapes, the base and stage C | 01:37–01:54 | 2.47 |
+| CC1a to CC6b | §34.4's flag-off cut over bL0, bL1, cL0, cL1 (WS-Z3r's block C, its `mkplan_c.py` adapted) in eleven parts | 02:09–06:54, CC1b 06:57–07:04 | 2.44 to 3.94 |
+
+*What did not read on the first try.* C11pS's first run was cut at its time limit at 22:56 (its est,
+4 minutes a condition, against 7.5 measured); it was set aside unread and run again at the night's
+end as C11pSa and C11pSb. CC1b was voided twice (floors 11.6 and 12.3 % at 02:35 and 02:45, a burst
+of unknown source right after the quiet span); it was set aside and passed at 06:57. C11r (20:09,
+floor 5.16) and CC3a (03:51, two settle guards over `knowledgeconstructiond` and
+`signpost_reporter`, about 50 and 45 %) were voided once and passed on their restart. The quiet
+starts waited 1 to 55 minutes: corespotlightd and spotlightknowledged until 22:29, when the
+administrator excluded the workspace's scratch and build directories from Spotlight (no Spotlight
+burst was sampled after); then WindowServer and Terminal (about 21 and 5 %, the session's animated
+status; CG1's 55 minutes); then the system's knowledge daemons around 03:50. The floors did not read
+lower after the exclusion (median 2.65 % before it, 2.67 after). From CC2a on every binary and image
+a hold uses was run and read once before its pre-wait (a warm-up script of the slice's scratch, the
+integrator's word of 02:47). The benches' brackets on the rung holds: 220 runs, 33 repeated, 28 kept
+marked (F's five of 15). The records set aside are kept with the slice's records, unread.
+
+**The counted samples, stage C against the base** (medians of five; MiB copied over the run, rung
+10's over its loop and the request after it, the gc-log runs' median; D.1's pause number, the loop's
+longest pause against the request after it, rung 11's the longest collection; the share as WS-Z3r
+computes it; the peak footprint from the timed runs). Every row is in RESULTS.md's section:
+
+| sample | executor | MiB copied: base → C | pause number, ms: base → C | share, %: base → C | footprint MiB: base → C |
+|---|---|---|---|---|---|
+| S | reference | 2 884.7 → 211.6 | 6.78 → 1.79 | 0.52 → 0.20 | 122 → 101 |
+| S | 15 workers | 2 842.1 → 202.3 | 3.67 → 3.12 | 0.47 → 0.21 | 122 → 107 |
+| T1 to T5 | reference | 27.8 to 214.3 → 1.5 to 16.4 | 1.36 to 3.43 → 0.43 to 1.54, T4 10.07 | 0.12 to 0.30 → 0.04 to 0.13 | 78 to 85 → 66 to 71 |
+| T1 to T5 | 15 workers | 27.8 to 228.9 → 1.5 to 15.6 | 1.38 to 20.06 → 0.47 to 2.04 | 0.12 to 0.39 → 0.04 to 0.16 | 79 to 84 → 68 to 73 |
+| F | reference | 2 048.2 → 402.9 | 3.46 → 3.32 | 0.23 → 0.13 | 185 → 172 |
+| F | 15 workers | 1 421.7 → 310.5 | 6.01 → 5.04 | 0.71 → 0.55 | 274 → 239 |
+| F1 | both | 14.3 → 1.1 | 1.51, 1.48 → 0.44, 0.77 | 0.22, 0.34 → 0.07, 0.15 | 132, 135 → 128 |
+| rung 10, 128 MiB | reference | 596.7 → 408.0 | 13.26 → 11.71 | 0.59 → 0.62 | 2 242 → 2 115 |
+| rung 10, 128 MiB | 15 workers | 1 641.0 → 1 564.1 | 9.34 → 37.32 | 2.63 → 2.52 | 1 109 → 750 |
+| rung 10, 512 MiB | reference | 1 109.1 → 1 082.7 | 33.67 → 31.46 | 0.55 → 0.79 | 3 399 → 3 396 |
+| rung 10, 512 MiB | 15 workers | 1 386.4 → **2 165.5** | 29.53 → 25.42 | 2.76 → 2.36 | 2 491 → 2 283 |
+| rung 10, 1 GiB | reference | 1 095.0 → 1 081.9 | 63.73 → 55.63 | 0 → 0 | 4 537 → **5 015** |
+| rung 10, 1 GiB | 15 workers | 2 737.6 → **3 245.6** | 57.42 → 50.00 | 3.48 → 3.04 | 4 494 → 4 408 |
+
+Two pause numbers are single collections of one gc-log run each. Rung 10 at 128 MiB at 15 workers
+had one collection of 31 at 37.32 ms, its scan phase 27 ms against 7; the timed runs' longest pause
+is 7.77 ms against the base's 28.01. T4 under the reference executor had one collection of nine at
+10.07 ms, neither its scan nor its roots longer than 0.2 ms. Rung 10 at 1 GiB at 15 workers reads
+49.997 ms. Its base, 57.42, and both builds under the reference executor at 1 GiB (the base 63.73)
+are past D92's 50 ms already.
+
+*The own-L rows* (`MANYTALK_FROZEN_FLOOR=own`). S collects 279 times under the reference executor
+(267 at 15 workers) against 205 (197), copies 293.3 MiB (279.7) against 211.6 (202.3), and its share
+is 0.27 % (0.28) against 0.20 (0.21) at a footprint of 87 MiB (95) against 101 (107). Rung 10 at 1
+GiB under the reference executor makes one loop collection (2 163.7 MiB, pause number 51.36 ms,
+footprint 4 553 MiB). At 15 workers it reads as the default. *The re-form's upper bound* (G.7: the
+base under `--gc-compact always`, a whole-heap sliding compaction at each collection): rung 10's
+pause number 41.37, 63.30 and 116.04 ms under the reference executor (21.62, 57.56 and 101.60 at 15
+workers) against the base's 13.26, 33.67 and 63.73 (9.34, 29.53, 57.42). S at 15 workers reads 6.81
+ms longest and a share of 0.95 % against 3.67 and 0.47.
+
+**ADR-032 G.3's guard rows** (CG1 to CG3, `platform_study.py keep`, four configurations at three
+rounds): one row of 63 above 1 + σ. It is the interpreter's garbage loop's pauses under the
+reference executor, 1 → 2 ms: five collections against the base's one. The same loop's time per
+allocation reads 0.88 of the base's. Every other row lies within, ρ₀ and ρ₁ 0.87 to 1.03.
+
+**G.2's shapes** (CD, the count-up's choice, 1 and 15 threads): stage C's full collections 0.50 to
+1.08 times the base's. Only weak objects and ephemerons at 15 threads are above, 8.76 against 8.14
+ms. The open attempts read 0.54 to 0.71 and the chain 0.78 to 0.88.
+
+**§34.4's flag-off cut** (WS-Z3r's comparison of the C holds, adapted, over CC1a to CC6b; a cell's σ
+is the largest of the base's layout move, stage C's own and the row's printed range). Of 746 timed
+cells, 105 lie outside 1 + σ at L0 and 99 at L1; 261 and 205 lie better than 1 − σ:
+
+| §34.4 category | timed cells | outside 1 + σ: cL0 / cL1 | better than 1 − σ: cL0 / cL1 |
+|---|---:|---|---|
+| explicit scheduling overhead | 112 | 18 / 17 | 37 / 31 |
+| context establishment | 26 | 2 / 6 | 14 / 10 |
+| ownership checks | 6 | 3 / 2 | 1 / 1 |
+| transaction tracking | 40 | 4 / 2 | 13 / 8 |
+| speculative bookkeeping | 71 | 10 / 10 | 10 / 14 |
+| conflict recovery | 69 | 19 / 11 | 8 / 8 |
+| fallback progress | – | not applicable: Level 0 is disabled (A.2), as in 0.4.0's section | – |
+| result and failure publication | 50 | 1 / 0 | 19 / 19 |
+| garbage collection | 136 | 18 / 18 | 91 / 87 |
+| E.4's rows (beside the nine) | 200 | 22 / 30 | 62 / 24 |
+| D39's checks | 36 | 8 / 3 | 6 / 3 |
+| **all** | 746 | 105 / 99 | 261 / 205 |
+
+The largest moves are derived cells (a difference of two medians). `gc-heap`'s "roots visited"
+counts the outward list's 19 534 slots each collection, as G.3 designs it. **D39's checks** are met
+at every pad and both layouts: the lowest readings are 9.73×, 8.60× and 5.65× at cL0 and 10.10×,
+9.03× and 5.87× at cL1, against the base's 9.82×, 8.66×, 5.95× and 9.81×, 8.75×, 5.93× and the bars
+of 8×, 7× and 5×.
+
+**The untimed tail** (2026-11-22 08:01 onwards, no lock, outside any hold; the slice's scratch
+script).
+
+*The adverse samples* (beside, blocking nothing). Rung 3 copies less than the base at every window
+and executor: at 1 MiB 181.5 against 207.8 MiB under the reference executor and 119.0 against 282.4
+at 15 workers; at 8 MiB 185.4 against 211.7 and 273.4 against 343.5; at 32 MiB 214.0 against 227.1
+and 477.7 against 734.7. But at 1 and 8 MiB it collects 2 to 7.5 times as often (105 collections
+against 14 at 1 MiB under the reference executor), with a pauses' sum up to 1.7 times the base's
+(46.7 against 27.9 ms) and a longest pause up to 3.1 times (6.95 against 2.27 ms at 8 MiB under the
+reference executor). The semispace's own short pauses give short budgets (B*), as on rung 10's
+setup. The `serve` soak copies 244 and 261 MiB against 4 290 and 4 598 (5.7 %) at the base's
+collection counts (307 and 328 against 307 and 329). Its pauses sum to 119 and 146 ms against 461
+and 441, and its longest pause is 0.61 and 0.54 ms against 2.99 and 4.22. Under its own L it makes
+595 and 644 collections and copies 473 and 512 MiB.
+
+*The method cache's lookups* (the gc-census builds, rung 11 under the reference executor) fall to
+0.33 to 0.93 of the base's on seven programs: S 3 717 848 against 4 912 763 (0.76), F 0.85, T3 0.33.
+T1 rises to 1.06. The cache's key holds the selector's address (`send.rs`'s `index`): a collection
+moves every Symbol in the base, and stage C's region does not move it.
+
+*The load*: `run --eval nil` takes 34.0 ms (32.5 to 37.1) with the region against 28.9 (26.9 to
+45.7) under `MANYTALK_FROZEN=0`, ten runs each, alternating. That is about 5 ms of the rule's walk
+and the layout.
+
+**D.5's inputs for stage C** (beside stages I and T above; the recommendation per D.5's table is the
+integrator's):
+
+- (i) *gain* holds. Every program of rung 11 copies 5 to 22 % of the base's MiB, and its share falls
+  beyond its runs' range: S 0.52 → 0.20 % (range 0.19 to 0.20 against 0.52 to 0.53) and 0.47 → 0.21
+  at 15 workers; F 0.23 → 0.13 and 0.71 → 0.55; T1 to T5 and F1 alike. S's pause number falls from
+  6.78 to 1.79 ms. Rung 10 copies less under the reference executor at all three heaps, and its
+  pause number falls there (13.26 → 11.71, 33.67 → 31.46, 63.73 → 55.63 ms).
+- (ii) *harm* in two places. More MiB copied on rung 10 at 15 workers: 1 386 → 2 166 at 512 MiB and
+  2 738 → 3 246 at 1 GiB, where the B* of the semispace's own pauses gives smaller budgets (the
+  counts' finding, G.2). Worse numbers within D92: rung 10 at 128 MiB at 15 workers (9.34 → 37.32
+  ms, one collection) and T4 under the reference executor (1.45 → 10.07, one collection). **No D92
+  number fails where the base passed**: rung 10 at 1 GiB at 15 workers passes at 49.997 ms where the
+  base fails at 57.42.
+- (iii) *baseline* fails as stages I's and T's do: 105 and 99 of 746 cells outside 1 + σ at L0 and
+  L1, in every category of E.1 but fallback progress (result publication none at L1), with 261 and
+  205 better; the `Plain` path within 0.9 %. G.3's guard rows have 1 of 63 above (stage I 14 of 39,
+  stage T 12 of 41).
+- (iv) *correctness* holds. D.4's checks passed (WS-Z5's notes: the suites, the verifiers under
+  stress, the seeded defects, C.4's determinism, the stage 6 to 8 gates, the fixpoint; after the
+  review the stress, the suites and C.4's determinism again on 96e29291). D39's checks are met as
+  the base's are. `scripts/check.sh` passed on f49d2ecb, 2026-11-21 19:04 to 19:19; WS-Z5r's commits
+  after it are documents and tools.
+- (v) *memory*: the peak footprint lies below the base's on every program of rung 11 (66 to 239 MiB
+  against 78 to 274) and on rung 10 but one cell, 1 GiB under the reference executor: 5 015 MiB
+  against 4 537 (+10.5 %), where the region adds its 13.2 MiB and the setup's smaller budgets touch
+  more of both semispaces. The own-L rows read 87 and 95 MiB on S and 4 553 at 1 GiB.
+- *The adverse samples, beside*: rung 3 copies less at every window but collects 2 to 7.5 times as
+  often at 1 and 8 MiB, its pauses' sum up to 1.7 times the base's; the `serve` soak copies 5.7 % of
+  the base's MiB at its collection counts, its pauses' sum about a quarter.
+- *This slice's reading of D.5's rows*: stage C falls in the row "more MiB copied, or a worse number
+  within D92" (None: the trade stated per sample), as stage T does, with (iii) not deciding that
+  row. Its trade is narrower than stage T's: rung 11 gains throughout, at no worse D92 number but
+  two single collections; rung 10 copies more only at 15 workers at the two larger heaps; no adverse
+  sample reads stage T's tenure-then-die multiples. That reading is the integrator's.

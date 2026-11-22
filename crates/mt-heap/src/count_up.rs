@@ -1164,11 +1164,19 @@ impl Probe for Scratch {
 /// where it fits, else the sweep's last), the threshold at the reservation (its graph collects
 /// only when the count-up asks), a base of its own past the default heap's two semispaces, and no
 /// copy thread but those the count-up creates.
+/// The strides above the default base where the scratch heap lies: past the default heap's two
+/// semispaces, and in the prototype of ADR-033's stage C past its frozen region and fourth space
+/// too (A.2's move, as WS-Z3a's).
+#[cfg(not(all(feature = "frozen", not(windows))))]
+const SCRATCH_STRIDES: u64 = 2;
+#[cfg(all(feature = "frozen", not(windows)))]
+const SCRATCH_STRIDES: u64 = 4;
+
 fn scratch_config(plan: &CountUpPlan) -> HeapConfig {
     let words = 2 * plan.copy_words() + (1 << 16);
     let default = HeapConfig::default();
     HeapConfig {
-        base: default.base + 2 * SPACE_STRIDE,
+        base: default.base + SCRATCH_STRIDES * SPACE_STRIDE,
         initial_words: words,
         max_words: words,
         copy_threads: plan.cap.max(1) as u32,

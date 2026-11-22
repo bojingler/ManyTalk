@@ -44105,6 +44105,270 @@ clear). At 127 workers the heaps differ more between processes (the base's
 compaction at the same collection moved 0 to 54 M words), so the longest slide per process is the
 reading, not a matched compaction.
 
+## Zoning: the frozen code region's census and prototype (WS-Z5; D133)
+
+The administrator, 2026-11-21 (D133): "Please prototype and measure this to have a better decision
+base." ADR-033's stage C — the image's immutable objects in a region no collection copies or
+traces, their slots that refer out of it a list of roots made at the load, no store barrier — is
+designed in ADR-033 ("Stage C, the frozen code region") and prototyped on branch `ws-z5`, which
+never merges. This section gives slice WS-Z5's census and its untimed readings; the timed readings
+by D.5's form are WS-Z5r's, in the section after this one. It reads; it decides nothing (D100).
+
+**The census** (untimed): mt-boot's example `frozen_census` over the kernel image of the prototype's
+commit (1bddb627: main 858ebb13 with WS-K33; 175 654 objects, 13.87 MiB walked), every object by
+class and H1 tag, the rule's selection (ADR-033 G.1) beside. The census of main c5ec27cd's image,
+taken first (13.72 MiB), selects 163 750 objects, 13.00 MiB, 94.7 %.
+
+| class | tag | objects | MiB | frozen objects | frozen MiB |
+|---|---|---:|---:|---:|---:|
+| String | 1 | 21 009 | 6.30 | 21 009 | 6.30 |
+| Array | 0 | 52 725 | 1.78 | 46 031 | 1.30 |
+| Array | 1 | 47 251 | 1.32 | 45 325 | 1.26 |
+| CompiledMethod | 0 | 7 882 | 1.31 | 7 882 | 1.31 |
+| CompiledBlock | 0 | 8 669 | 1.12 | 8 669 | 1.12 |
+| ByteArray | 1 | 16 674 | 0.92 | 16 674 | 0.92 |
+| CaptureManifest | 1 | 8 669 | 0.53 | 8 669 | 0.53 |
+| Symbol | 1 | 11 065 | 0.40 | 11 065 | 0.40 |
+| class objects (instances of metaclasses) | 0 | 607 | 0.08 | 0 | 0.00 |
+| Metaclass | 0 | 607 | 0.08 | 0 | 0.00 |
+| Array (region 0: `var` bindings and the like) | 2 | 37 | 0.02 | 0 | 0.00 |
+| ExceptionEscapeSchema, ValueDescriptor | 1 | 143 | 0.01 | 0 | 0.00 |
+| Package, CapturePlan, Float and 33 more rows | 0, 1, 2 | 316 | 0.01 | 217 | 0.00 |
+| all | | 175 654 | 13.87 | 165 541 | 13.15 |
+
+- *The selection*: 165 541 objects, 13.15 MiB, 94.8 % of the image's words (the code-only variant,
+  no value but those code reaches: 164 797 objects, 12.19 MiB, 87.8 %). The tag-0 `Array`s frozen
+  are the code's inner objects (temporaries' declarations, pragmas, primitive declarations, block
+  source ranges); the tag-1 `Array`s the read-only literals and the code's nested ones. Not frozen:
+  the 698 global and class-variable bindings (tag-1 `Array`s that `globalAtPut`'s `rebind` writes in
+  place), method dictionaries and their arrays, class objects, the symbol table's array.
+- *The outward slots* (the region's slots that refer out of it, the list made at the load): 19 496
+  to 1 426 objects — the methods' `CLASS` slots to class and metaclass objects, and the bindings
+  (sealed ones of tag 1, 63 `var` ones of region 0) —, held by methods, blocks and 45 package
+  values. On main c5ec27cd's image: 19 264 to 1 413 (7 761 `CLASS` slots, 11 503 bindings).
+- *The pointers in* from the rest of the image (c5ec27cd): 54 612 slots — Symbols 24 335, `nil`
+  21 796, methods 7 761 (method dictionaries), class comments' Strings 612 —, at run time also
+  frames, closures and caches; the address test leaves every one in place.
+- *The store paths* (the slice's audit, ADR-033's notes of WS-Z5): nothing writes a frozen object
+  after the load but three trusted primitives reached through a forged receiver, each overwriting a
+  slot of an existing `CompiledMethod` on main (WS-K33 fixes them: `behaviorInstallMethod`,
+  `behaviorRemoveSelector`, `regionRegisterRange`).
+
+**The region's garbage** (untimed; ADR-033 G.6): the measuring build `frozen-census` follows the
+rule's selection through the base's collections by forwarding headers (a dead one is what a region
+would keep), and the prototype's region verifier (`frozen-verify`) counts the region's unreached
+objects by a mark of the whole heap; both read the same:
+
+| workload | saves | after the first pass | after the last pass |
+|---|---:|---|---|
+| `Kernel-Collections` re-saved whole (20 classes, 357 methods), 5 passes, `collectGarbage` after each | 1 785 | 26 553 words, 0.20 MiB, 3 174 objects (459 methods and blocks) | the same |
+| `Kernel-Compiler` re-saved whole (48 classes, 919 methods), 3 passes | 2 757 | 102 057 words, 0.78 MiB, 9 991 objects (1 271 methods and blocks) | the same |
+| the `serve` soak, 10 minutes, 4 sessions, 15 workers: `frozen-census`; the region verifier, a mark at each of 551 collections (`MANYTALK_FROZEN_MARK=every`) | 2 626; 2 441 | none: its saves are new code | none over 315 collections; the values state's 4 words alone over 552 |
+| every run | | the values state's `ByteArray` (persisted root 0, 4 words), dead once restored | |
+
+With new code in the ordinary heap the region's garbage is bounded by the region's own 13.15 MiB
+and flat after a first pass over the code it replaces.
+
+**The counted samples' counts** (untimed, exact under the reference executor: one `gc-log` run a
+cell, the branch's default build with `gc-log` as the base and `frozen,gc-log` as stage C — at its
+default, the region counted in the heap rule's floor, and under `MANYTALK_FROZEN_FLOOR=own`, the
+semispace's own L, the alternative read —, one image; MiB copied over the run, rung 10's over its
+loop and the request after it; the process's peak footprint by `/usr/bin/time -l`):
+
+| sample | collections (requested): base → C; C under its own L | MiB copied: base → C; own L | footprint MiB: base → C; own L |
+|---|---|---|---|
+| S | 199 (135) → 204 (135); 279 (134) | 2 819.7 → 210.2; 292.6 | 120 → 103; 85 |
+| T1 | 15 → 15; 30 | 208.3 → 11.1; 22.2 | 78 → 67; 54 |
+| T2 | 15 (3) → 15 (3); 27 (3) | 213.7 → 16.4; 29.3 | 81 → 70; 55 |
+| T3 | 7 → 8; 15 | 97.3 → 6.3; 11.4 | 84 → 68; 56 |
+| T4 | 3 → 3; 6 | 41.8 → 2.4; 4.7 | 77 → 67; 55 |
+| T5 | 2 → 2; 4 | 27.8 → 1.5; 2.9 | 76 → 66; 55 |
+| F | 125 → 125; 332 | 2 044.5 → 400.7; 1 115.8 | 169 → 156; 144 |
+| F1 | 1 → 1; 2 | 14.2 → 1.1; 1.7 | 131 → 127; 127 |
+| rung 10, 128 MiB | 4 (1) → 3 (1); 4 (1) | 596.6 → 408.0; 544.0 | 2 243 → 2 113; 2 095 |
+| rung 10, 512 MiB | 2 (1) → 2 (1); 2 (1) | 1 109.0 → 1 082.7; 1 082.7 | 3 398 → 3 387; 3 387 |
+| rung 10, 1 GiB | 1 (1) → 1 (1); 2 (1) | 1 095.0 → 1 081.9; 2 163.7 | 4 539 → 5 006; 4 551 |
+
+At its default (the review's M1 fixed: the load's first budget the base's; counted again on
+b8be6cda, the C column, the own-L column unchanged by the fix) stage C's collections fall where the
+base's do wherever the floor sets the budget (S 204 against 199, F 125 and T1, T2, T4, T5, F1 alike,
+T3 one more), and every counted sample copies less: rung 11 5 to 20 % of the base's MiB (S 7 %, F 20
+%), rung 10 1 to 32 % less. Where B* sets it — rung 10's setup, its buffer growing — the semispace's
+own pauses, which copy no region, give budgets about half the base's (B* on the semispace's own L,
+G.2), so the setup collects at other points: at 128 MiB the loop then makes 3 collections against 4;
+at 1 GiB the setup copies 550 MiB more before its request (outside the counted loop) and the peak
+footprint is 5 006 MiB against 4 539 (+10 %), not looked into further (D75; the holds read it). The
+footprint is 4 to 17 MiB below the base's on rung 11 (before the fix 10 to 16 MiB above on T1 to T4:
+the late first budget beside the region, M1). Under its own L the rule collects about twice as often
+at its floor, the footprint 15 to 31 % below the base's on rung 11, and rung 10 at 1 GiB makes a
+loop collection the base does not — its setup's collections, at a smaller L, leave a smaller budget
+before the setup's request, which E.4 does not raise — and copies twice the base's MiB; that is the
+one harm the counts show, and the reason the default counts the region (the integrator's word,
+2026-11-21 14:00).
+
+**What a collection still does with the region** (the prototype's report, `MANYTALK_FROZEN_REPORT`,
+untimed, a busy machine): the load's rule and layout 12 to 16 ms; the outward list's trace 60 to
+90 µs a collection (801 collections of a GC-stress run, 73 ms in all, under the verifiers).
+
+## Zoning: the frozen code region's timed readings (WS-Z5r; D133)
+
+ADR-033 stage C's holds on the release machine (ADR-033's notes of slice WS-Z5r state D.5's inputs
+beside stages I and T; the recommendation is the integrator's). Binaries from `git archive`s of
+96e29291: the base its default build (code sections main da944a21's, `335d75bc…`), stage C the same
+commit with `--features frozen` (the region counted in the heap rule's floor; `:own` the semispace's
+own L), L0 and L1 (`-C metadata=placement-1`), their `gc-log`, `gc-census` and `fault-injection`
+builds, one image (`83d40f57…`), the commit's own `gc_costs`. Holds 2026-11-21 19:22 to 2026-11-22
+08:01 under WS-Z3r's rules (the measuring lock and `HOLD`, a quiet start of 60 s below 5 %, a floor
+of ten readings, settle guards, a marked run repeated once, a voided hold restarted once); the
+floors' medians 2.23 to 3.94 %. C10 and C11 at L0, medians of five (F's too). Set aside and read
+again at the night's end: C11pS (its run cut at its time limit, est too low), CC1b (two voids on
+bursts after the quiet span); voided once and passed on the restart: C11r, CC3a. The quiet starts
+waited 1 to 55 minutes (Spotlight until the administrator's exclusion of the workspace's scratch and
+build directories at 22:29; WindowServer around 23:40; the system's knowledge daemons around 03:50);
+the floors read no lower after the exclusion (median 2.65 % before, 2.67 after). From CC2a on every
+binary and image of a hold was run once before its pre-wait (a warm-up script of the slice's
+scratch).
+
+**Rung 10 and rung 11** (C10, C11r, C11rF, C11p, C11pSa, C11pSb; MiB copied over the run, rung 10's
+over its loop and the request after it, the gc-log runs' median; D.1's pause number; the timed runs'
+own longest pause, rung 10; the share as WS-Z3r computes it, its runs' range; the peak footprint).
+`default` and `par` are stage C, `:own` its alternative read, `+always` the base under `--gc-compact
+always` (the re-form's upper bound, ADR-033 G.7):
+
+| sample | executor | setting | collections | MiB copied | pause number, ms | timed runs' longest, ms | share, % (range) | footprint MiB |
+|---|---|---|---:|---:|---:|---:|---|---:|
+| rung 10, 1024 MiB | reference | base-ref | 0 | 1 095.0 | 63.73 | 60.11 | 0.00 (0.00–0.00) | 4 537 |
+| rung 10, 1024 MiB | reference | default | 0 | 1 081.9 | 55.63 | 44.24 | 0.00 (0.00–0.00) | 5 015 |
+| rung 10, 1024 MiB | reference | default:own | 1 | 2 163.7 | 51.36 | 52.00 | 1.61 (1.60–1.64) | 4 553 |
+| rung 10, 1024 MiB | reference | base-ref+always | 0 | 1 095.0 | 116.04 | 124.96 | 0.00 (0.00–0.00) | 3 525 |
+| rung 10, 1024 MiB | 15 workers | base-par | 2 | 2 737.6 | 57.42 | 57.75 | 3.48 (1.77–3.50) | 4 494 |
+| rung 10, 1024 MiB | 15 workers | par | 2 | 3 245.6 | 50.00 | 49.61 | 3.04 (2.97–3.07) | 4 408 |
+| rung 10, 1024 MiB | 15 workers | par:own | 2 | 3 245.6 | 49.35 | 49.59 | 3.01 (2.99–3.05) | 4 384 |
+| rung 10, 1024 MiB | 15 workers | base-par+always | 1 | 2 190.1 | 101.60 | 138.28 | 3.36 (2.16–3.50) | 2 857 |
+| rung 10, 128 MiB | reference | base-ref | 3 | 596.7 | 13.26 | 14.51 | 0.59 (0.52–0.60) | 2 242 |
+| rung 10, 128 MiB | reference | default | 2 | 408.0 | 11.71 | 10.98 | 0.62 (0.47–0.63) | 2 115 |
+| rung 10, 128 MiB | reference | base-ref+always | 3 | 596.7 | 41.37 | 42.76 | 2.24 (2.11–2.32) | 1 238 |
+| rung 10, 128 MiB | 15 workers | base-par | 10 | 1 641.0 | 9.34 | 28.01 | 2.63 (2.37–3.16) | 1 109 |
+| rung 10, 128 MiB | 15 workers | par | 10 | 1 564.1 | 37.32 | 7.77 | 2.52 (2.35–2.67) | 750 |
+| rung 10, 128 MiB | 15 workers | base-par+always | 6 | 1 044.3 | 21.62 | 30.77 | 2.73 (2.65–3.13) | 737 |
+| rung 10, 512 MiB | reference | base-ref | 1 | 1 109.1 | 33.67 | 32.93 | 0.55 (0.55–0.94) | 3 399 |
+| rung 10, 512 MiB | reference | default | 1 | 1 082.7 | 31.46 | 31.27 | 0.79 (0.58–0.79) | 3 396 |
+| rung 10, 512 MiB | reference | base-ref+always | 1 | 1 109.1 | 63.30 | 85.19 | 1.65 (1.65–2.18) | 2 046 |
+| rung 10, 512 MiB | 15 workers | base-par | 2 | 1 386.4 | 29.53 | 30.43 | 2.76 (2.68–2.80) | 2 491 |
+| rung 10, 512 MiB | 15 workers | par | 3 | 2 165.5 | 25.42 | 25.50 | 2.36 (2.32–2.41) | 2 283 |
+| rung 10, 512 MiB | 15 workers | base-par+always | 2 | 1 663.6 | 57.56 | 79.07 | 3.46 (3.36–3.88) | 1 754 |
+| F | reference | base-ref | 125 | 2 048.2 | 3.46 | - | 0.23 (0.23–0.24) | 185 |
+| F | reference | default | 125 | 402.9 | 3.32 | - | 0.13 (0.13–0.14) | 172 |
+| F | 15 workers | base-par | 89 | 1 421.7 | 6.01 | - | 0.71 (0.70–0.76) | 274 |
+| F | 15 workers | par | 108 | 310.5 | 5.04 | - | 0.55 (0.53–0.56) | 239 |
+| F1 | reference | base-ref | 1 | 14.3 | 1.51 | - | 0.22 (0.20–0.24) | 132 |
+| F1 | reference | default | 1 | 1.1 | 0.44 | - | 0.07 (0.07–0.07) | 128 |
+| F1 | 15 workers | base-par | 1 | 14.3 | 1.48 | - | 0.34 (0.31–0.34) | 135 |
+| F1 | 15 workers | par | 1 | 1.1 | 0.77 | - | 0.15 (0.13–0.18) | 128 |
+| S | reference | base-ref | 203 | 2 884.7 | 6.78 | - | 0.52 (0.52–0.53) | 122 |
+| S | reference | default | 205 | 211.6 | 1.79 | - | 0.20 (0.19–0.20) | 101 |
+| S | reference | default:own | 279 | 293.3 | 1.82 | - | 0.27 (0.26–0.28) | 87 |
+| S | 15 workers | base-par | 200 | 2 842.1 | 3.67 | - | 0.47 (0.46–0.49) | 122 |
+| S | 15 workers | par | 197 | 202.3 | 3.12 | - | 0.21 (0.20–0.23) | 107 |
+| S | 15 workers | par:own | 267 | 279.7 | 2.83 | - | 0.28 (0.26–0.29) | 95 |
+| S | 15 workers | base-par+always | 200 | 2 842.0 | 6.81 | - | 0.95 (0.95–0.95) | 92 |
+| T1 | reference | base-ref | 15 | 208.8 | 1.58 | - | 0.14 (0.14–0.18) | 79 |
+| T1 | reference | default | 15 | 11.1 | 0.43 | - | 0.04 (0.04–0.05) | 69 |
+| T1 | 15 workers | base-par | 16 | 222.7 | 1.89 | - | 0.14 (0.14–0.15) | 79 |
+| T1 | 15 workers | par | 16 | 11.9 | 0.64 | - | 0.06 (0.05–0.06) | 70 |
+| T2 | reference | base-ref | 15 | 214.3 | 3.43 | - | 0.28 (0.27–0.29) | 83 |
+| T2 | reference | default | 15 | 16.4 | 1.54 | - | 0.11 (0.10–0.11) | 71 |
+| T2 | 15 workers | base-par | 16 | 228.9 | 20.06 | - | 0.29 (0.29–0.53) | 83 |
+| T2 | 15 workers | par | 14 | 15.6 | 2.04 | - | 0.11 (0.11–0.11) | 73 |
+| T3 | reference | base-ref | 7 | 97.5 | 1.43 | - | 0.30 (0.30–0.30) | 85 |
+| T3 | reference | default | 8 | 6.3 | 0.65 | - | 0.13 (0.12–0.13) | 70 |
+| T3 | 15 workers | base-par | 8 | 111.8 | 1.46 | - | 0.39 (0.38–0.40) | 84 |
+| T3 | 15 workers | par | 8 | 6.4 | 0.62 | - | 0.16 (0.15–0.16) | 72 |
+| T4 | reference | base-ref | 3 | 41.9 | 1.45 | - | 0.14 (0.14–0.15) | 78 |
+| T4 | reference | default | 3 | 2.4 | 10.07 | - | 0.05 (0.05–0.46) | 68 |
+| T4 | 15 workers | base-par | 3 | 41.9 | 1.38 | - | 0.14 (0.14–0.15) | 80 |
+| T4 | 15 workers | par | 3 | 2.4 | 0.47 | - | 0.05 (0.05–0.06) | 68 |
+| T5 | reference | base-ref | 2 | 27.8 | 1.36 | - | 0.12 (0.12–0.13) | 78 |
+| T5 | reference | default | 2 | 1.5 | 0.47 | - | 0.04 (0.04–0.04) | 66 |
+| T5 | 15 workers | base-par | 2 | 27.8 | 1.46 | - | 0.12 (0.11–0.13) | 79 |
+| T5 | 15 workers | par | 2 | 1.5 | 0.58 | - | 0.04 (0.04–0.06) | 69 |
+
+**ADR-032 G.3's guard rows** (CG1 to CG3; `tools/platform_study.py keep` over `lever-frozen`, the
+base and stage C at L0 and L1, three rounds): 1 row of 63 above 1 + σ, the interpreter's garbage
+loop's pauses under the reference executor (1 → 2 ms, five collections against one; the loop's time
+per allocation 0.88 of the base's); every other row's ρ₀ and ρ₁ 0.878 to 1.032.
+
+**G.2's shapes** (CD; stage C over the base, the medians' ratio): 0.50 (the committed attempts'
+control at 1 thread) to 1.08 (weak objects and ephemerons at 15 threads, 8.76 against 8.14 ms); the
+chain 0.78 to 0.88, the IDs 0.80 to 0.94, the open attempts 0.54 to 0.71, one attempt's graph 0.75
+to 0.86.
+
+**§34.4's flag-off cut** (CC1a to CC6b over bL0, bL1, cL0, cL1; WS-Z3r's comparison of the C holds,
+adapted, a cell's σ the largest of the base's layout move, stage C's own and the row's printed
+range; the counts left out): 746 timed cells.
+
+| §34.4 category | timed cells | outside 1 + σ: cL0 / cL1 | better than 1 − σ: cL0 / cL1 |
+|---|---:|---|---|
+| explicit scheduling overhead | 112 | 18 / 17 | 37 / 31 |
+| context establishment | 26 | 2 / 6 | 14 / 10 |
+| ownership checks | 6 | 3 / 2 | 1 / 1 |
+| transaction tracking | 40 | 4 / 2 | 13 / 8 |
+| speculative bookkeeping | 71 | 10 / 10 | 10 / 14 |
+| conflict recovery | 69 | 19 / 11 | 8 / 8 |
+| fallback progress | – | not applicable: Level 0 is disabled (A.2), as in 0.4.0's section | – |
+| result and failure publication | 50 | 1 / 0 | 19 / 19 |
+| garbage collection | 136 | 18 / 18 | 91 / 87 |
+| E.4's rows (beside the nine) | 200 | 22 / 30 | 62 / 24 |
+| D39's checks | 36 | 8 / 3 | 6 / 3 |
+| **all** | 746 | 105 / 99 | 261 / 205 |
+
+The `Plain` path (C.1, the ownership checks' rows) reads 0.998 to 1.009 of the base's median.
+`gc-heap`'s roots visited count the outward list's slots. D39's checks, the lowest reading of each
+over the pads and modes: cL0 9.73×, 8.60×, 5.65×; cL1 10.10×, 9.03×, 5.87×; the base 9.82×, 8.66×,
+5.95× (bL0) and 9.81×, 8.75×, 5.93× (bL1); the bars 8×, 7×, 5×.
+
+**The untimed tail** (2026-11-22 from 08:01, no lock; the slice's scratch script): the adverse
+samples under the gc-log builds (rung 3's windows of 1, 8 and 32 MiB, the `serve` soak of 10
+minutes, 4 sessions, throw-away servers on `--port 0`), one run each:
+
+| sample | executor | setting | minor | full | MiB minor / full | forced | longest ms | sum ms | doit (loop) |
+|---|---|---|---|---|---|---|---|---|---|
+| r3-1 | par | C | 0 | 69 | 0.0 / 119.0 | - | 10.11 | 52.8 | 2405 ms loop, 68 coll, 52.4 ms |
+| r3-1 | par | base | 0 | 19 | 0.0 / 282.4 | - | 4.30 | 56.2 | 2499 ms loop, 18 coll, 52.9 ms |
+| r3-1 | ref | C | 0 | 105 | 0.0 / 181.5 | - | 0.58 | 46.7 | 2432 ms loop, 104 coll, 46.3 ms |
+| r3-1 | ref | base | 0 | 14 | 0.0 / 207.8 | - | 7.52 | 27.9 | 2382 ms loop, 13 coll, 25.9 ms |
+| r3-32 | par | C | 0 | 16 | 0.0 / 477.7 | - | 4.91 | 32.3 | 2462 ms loop, 15 coll, 31.8 ms |
+| r3-32 | par | base | 0 | 17 | 0.0 / 734.7 | - | 7.04 | 51.2 | 2442 ms loop, 16 coll, 49.5 ms |
+| r3-32 | ref | C | 0 | 8 | 0.0 / 214.0 | - | 2.26 | 12.5 | 2404 ms loop, 7 coll, 12.0 ms |
+| r3-32 | ref | base | 0 | 6 | 0.0 / 227.1 | - | 3.13 | 15.0 | 2431 ms loop, 5 coll, 13.4 ms |
+| r3-8 | par | C | 0 | 32 | 0.0 / 273.4 | - | 10.99 | 40.3 | 2424 ms loop, 31 coll, 39.8 ms |
+| r3-8 | par | base | 0 | 16 | 0.0 / 343.5 | - | 5.23 | 36.4 | 2413 ms loop, 15 coll, 31.5 ms |
+| r3-8 | ref | C | 0 | 22 | 0.0 / 185.4 | - | 6.95 | 27.5 | 2387 ms loop, 21 coll, 27.2 ms |
+| r3-8 | ref | base | 0 | 10 | 0.0 / 211.7 | - | 2.27 | 17.0 | 2445 ms loop, 9 coll, 15.3 ms |
+| soak | par | C | 0 | 328 | 0.0 / 260.6 | - | 0.54 | 146.3 | - |
+| soak | par | Cown | 0 | 644 | 0.0 / 511.8 | - | 10.07 | 308.4 | - |
+| soak | par | base | 0 | 329 | 0.0 / 4597.5 | - | 4.22 | 440.8 | - |
+| soak | ref | C | 0 | 307 | 0.0 / 244.1 | - | 0.61 | 119.0 | - |
+| soak | ref | Cown | 0 | 595 | 0.0 / 473.0 | - | 0.63 | 221.2 | - |
+| soak | ref | base | 0 | 307 | 0.0 / 4290.2 | - | 2.99 | 461.3 | - |
+
+The method cache's lookups (the gc-census builds, rung 11 under the reference executor):
+
+| program | lookups: base → C | lookup loads: base → C | steps: base → C |
+|---|---|---|---|
+| S | 4 912 763 → 3 717 848 (0.76) | 258 365 290 → 195 291 720 | 1 738 332 551 → 1 739 098 099 |
+| T1 | 1 624 217 → 1 719 347 (1.06) | 65 705 091 → 73 608 700 | 526 835 351 → 526 835 351 |
+| T2 | 640 706 → 453 173 (0.71) | 36 455 972 → 31 431 128 | 254 216 608 → 254 150 088 |
+| T3 | 404 288 → 135 253 (0.33) | 24 056 065 → 7 215 139 | 72 308 619 → 72 308 721 |
+| T4 | 225 557 → 203 814 (0.90) | 11 184 410 → 10 993 912 | 73 558 998 → 73 558 998 |
+| T5 | 181 222 → 135 715 (0.75) | 7 687 433 → 5 232 080 | 52 775 993 → 52 775 993 |
+| F | 13 710 846 → 11 711 799 (0.85) | 592 921 178 → 485 736 784 | 3 282 665 557 → 3 282 665 566 |
+| F1 | 65 758 → 60 908 (0.93) | 2 833 865 → 2 528 770 | 15 791 046 → 15 791 046 |
+
+The load: `run --eval nil` takes 34.0 ms (32.5 to 37.1) with the region against 28.9 (26.9 to 45.7)
+under `MANYTALK_FROZEN=0`, ten runs each, alternating. That is about 5 ms of the rule's walk and the
+layout.
+
 ## Commands
 
 ```

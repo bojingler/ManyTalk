@@ -187,6 +187,10 @@ pub(crate) struct Rule {
     budget: usize,
     /// Full intervals in a row read below [`QUIET_SHARE`] with no growth among them.
     quiet: u32,
+    /// The words the floor counts beyond the live ones (ADR-033 stage C, G.2): the frozen
+    /// region's, set at the load that formed it; 0 otherwise.
+    #[cfg(all(feature = "frozen", not(windows)))]
+    pub(crate) floor_extra: usize,
 }
 
 impl Rule {
@@ -204,6 +208,8 @@ impl Rule {
             pauses: 0.0,
             budget: capacity.saturating_sub(live),
             quiet: 0,
+            #[cfg(all(feature = "frozen", not(windows)))]
+            floor_extra: 0,
         }
     }
 
@@ -222,6 +228,10 @@ impl Rule {
 
     /// The floor for `live` words (E.2): max(L, initial − L).
     pub(crate) fn floor(&self, live: usize) -> usize {
+        // ADR-033 stage C (G.2): the frozen region's words counted with the live ones, so that
+        // collections fall where the base's do; none under `MANYTALK_FROZEN_FLOOR=own`.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let live = live.saturating_add(self.floor_extra);
         live.max(self.initial.saturating_sub(live))
     }
 

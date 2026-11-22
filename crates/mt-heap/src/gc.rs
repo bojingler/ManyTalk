@@ -489,6 +489,11 @@ pub(crate) fn key_state(from: View<'_>, key: Oop) -> KeyState {
     if !key.is_reference() {
         return KeyState::Reached;
     }
+    // ADR-033 stage C (G.3): a key in the frozen region is always reached.
+    #[cfg(all(feature = "frozen", not(windows)))]
+    if crate::space::in_region_range(from.base, key.raw()) {
+        return KeyState::Reached;
+    }
     let ki = from.index(key);
     let h0 = Header0::from_raw(from.load(ki));
     match h0.forwarding_address() {
@@ -523,7 +528,21 @@ pub(crate) fn settle_symbols(
     let mut dropped = 0;
     for i in 0..table.size {
         let w = Oop::from_raw(to.load(body + i));
-        let survivor = if w.is_reference() {
+        // ADR-033 stage C (G.3): a Symbol in the frozen region is always kept, where it lies (the
+        // test build's seeded defect drops it, G.8).
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let frozen = w.is_reference() && crate::space::in_region_range(from.base, w.raw());
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        if frozen && crate::frozen::region::defect() == Some(crate::frozen::region::Defect::Symbols)
+        {
+            dropped += 1;
+            continue;
+        }
+        #[cfg(not(all(feature = "frozen", not(windows))))]
+        let frozen = false;
+        let survivor = if frozen {
+            Some(w.raw())
+        } else if w.is_reference() {
             // A Symbol something else reached is forwarded; one in a discarded chunk (forwarding
             // address 0) cannot be — the table's Symbols are allocated outside every attempt
             // (ADR-019 C.6) — and goes with the dead ones.
@@ -569,6 +588,11 @@ pub(crate) fn process_weak(from: View<'_>, to: View<'_>, nil: Oop, weak_pass: &[
         for s in at + shape.body_offset..at + shape.total_words() {
             let w = Oop::from_raw(to.load(s));
             if !w.is_reference() {
+                continue;
+            }
+            // ADR-033 stage C (G.3): a referent in the frozen region is always reached.
+            #[cfg(all(feature = "frozen", not(windows)))]
+            if crate::space::in_region_range(from.base, w.raw()) {
                 continue;
             }
             let h0 = Header0::from_raw(from.load(from.index(w)));
@@ -789,6 +813,11 @@ impl RuleCell {
         let mut state = lock(&self.state);
         state.switched = switched;
         state.rule = Rule::new(config.clock, config.initial_words, capacity, live);
+        // ADR-033 stage C (G.2): the region's words in this heap's floor.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        {
+            state.rule.floor_extra = crate::frozen::region::floor_extra(config.region_words);
+        }
         state.last_end = Instant::now();
         state.last_top = top;
         state.last_live = live;
@@ -1049,6 +1078,12 @@ impl SharedHeap {
     ) -> Collected {
         #[cfg(any(test, feature = "copier-oracle"))]
         if self.config.copy_threads == 0 {
+            // ADR-033 stage C: the serial oracle does not know the frozen region.
+            #[cfg(all(feature = "frozen", not(windows)))]
+            assert!(
+                self.region_space().top() == 0,
+                "ADR-033 stage C: the serial copy (`--gc-threads 0`) has no frozen region"
+            );
             return self.copy_serial(
                 from,
                 to,
@@ -1240,6 +1275,9 @@ impl SharedHeap {
             .saturating_add(threads.saturating_mul(lane))
             .saturating_add(labels.saturating_mul(serial));
         let side = side_table_words(&self.config, state.side_touched);
+        // ADR-033 stage C (G.2): the frozen region's words count once against the ceiling.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let ceiling = ceiling.saturating_sub(self.config.region_words);
         active.saturating_add(idle.max(worst)).saturating_add(side) <= ceiling
     }
 
@@ -1611,6 +1649,9 @@ impl SharedHeap {
                 return Err(SettingRefused::Switched);
             }
             if let (None, Some(ceiling)) = (self.config.fixed_words, self.config.ceiling_words) {
+                // ADR-033 stage C (G.2): the frozen region's words count once against it.
+                #[cfg(all(feature = "frozen", not(windows)))]
+                let ceiling = ceiling.saturating_sub(self.config.region_words);
                 if live.saturating_mul(2) > ceiling {
                     return Err(SettingRefused::CeilingBelowTwiceLive {
                         ceiling_words: ceiling,
@@ -1871,7 +1912,15 @@ impl SharedHeap {
         } else {
             Method::Copy
         };
-        let decision = match self.config.fixed_words {
+        // ADR-033 stage C (G.2): a fixed heap less the frozen region's words.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let fixed_words = self
+            .config
+            .fixed_words
+            .map(|f| f.saturating_sub(self.config.region_words));
+        #[cfg(not(all(feature = "frozen", not(windows))))]
+        let fixed_words = self.config.fixed_words;
+        let decision = match fixed_words {
             Some(fixed) => Decision {
                 budget: fixed.saturating_sub(r.live),
                 grew: false,
@@ -2374,6 +2423,10 @@ impl SharedHeap {
         // a compaction in place (`crate::compact`), the copy only where its side tables are
         // refused (C.4); the heap verifier after it in the test builds.
         if self.method_for(cause, threads) == Method::Compact {
+            // ADR-033 stage C (measuring build `frozen-census`): no forwarding header follows the
+            // selection through a slide.
+            #[cfg(all(feature = "frozen-census", not(windows)))]
+            crate::frozen::census::compacted();
             // B.4: a requested compaction gives the idle semispace's pages back before the side
             // tables are touched; since slice WS-E10.2 (the review's n2) every compaction under
             // `always` too — a no-op from the start, where every pause gave them back already, and
@@ -2407,6 +2460,9 @@ impl SharedHeap {
                 }
                 #[cfg(feature = "level0-bound")]
                 LEVEL0_BOUND_IN_GC.store(false, Ordering::Relaxed);
+                // ADR-033 stage C: the region's report line after the compaction.
+                #[cfg(all(feature = "frozen", not(windows)))]
+                crate::frozen::region::note(self.region_space(), self.region_state());
                 return;
             }
             // C.4: the side tables refused. Under `always` the copy where it fits; under `auto`
@@ -2472,6 +2528,22 @@ impl SharedHeap {
         // snapshot before anything is copied.
         #[cfg(feature = "barrier-verify")]
         self.barrier_verify_check(from);
+        // ADR-033 stage C (test build `frozen-verify`, G.6, G.8): the region's garbage counted
+        // before a requested collection when the report asks; the seeded store into the region.
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        {
+            // `MANYTALK_FROZEN_MARK=every`: at every collection (a workload without requests).
+            let every = std::env::var_os("MANYTALK_FROZEN_MARK").is_some_and(|v| v == "every");
+            if (cause == Cause::Requested || every) && crate::frozen::region::report_wanted() {
+                self.count_region_garbage(roots, lent);
+            }
+            if crate::frozen::region::defect() == Some(crate::frozen::region::Defect::Store)
+                && let Some(&k) = self.region_state().starts.get().and_then(|s| s.first())
+            {
+                let o = self.region_space().address(k as usize);
+                self.set_slot(o, 0, self.nil());
+            }
+        }
         let collected = self.copy(
             from,
             to,
@@ -2489,6 +2561,10 @@ impl SharedHeap {
         // read before from-space is reset.
         #[cfg(feature = "gc-census")]
         crate::gc_census::zones::copied(from);
+        // ADR-033 stage C (measuring build `frozen-census`; slice WS-Z5): the selected objects
+        // followed by their forwarding headers, read before from-space is reset.
+        #[cfg(all(feature = "frozen-census", not(windows)))]
+        crate::frozen::census::copied(from, &format!("{cause:?}"));
         // ADR-033 A.8, D.2 (measuring builds; slice WS-Z1): U, the words of labelled objects the
         // copy placed, its label chunks holding them back to back, and those chunks' ranges.
         #[cfg(any(feature = "gc-log", feature = "gc-census"))]
@@ -2501,6 +2577,23 @@ impl SharedHeap {
         #[cfg(any(feature = "gc-log", feature = "gc-census"))]
         let labelled_words: usize = labelled_ranges.iter().map(|&(s, t)| t - s).sum();
         // The chunk lists per label are rebuilt from the new table (ADR-020 A.5).
+        // ADR-033 stage C (G.3): the frozen region's objects keep their IDs where they lie.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let collected = {
+            let mut collected = collected;
+            // The test build's seeded defect: the region's entries dropped (G.8).
+            #[cfg(all(feature = "frozen-verify", not(windows)))]
+            let keep = crate::frozen::region::defect() != Some(crate::frozen::region::Defect::Ids);
+            #[cfg(not(all(feature = "frozen-verify", not(windows))))]
+            let keep = true;
+            for (o, id) in old_ids.iter() {
+                if keep && self.in_region(o) {
+                    collected.ids.insert(o, id);
+                }
+            }
+            crate::frozen::region::note(self.region_space(), self.region_state());
+            collected
+        };
         lock(&self.chunks).replace(collected.chunks);
         *lock(&self.ids) = collected.ids;
         *lock(&self.spare_ids) = old_ids;

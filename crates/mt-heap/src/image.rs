@@ -209,6 +209,13 @@ impl Heap {
         if let Some(a) = self.open_attempt() {
             return Err(ImageError::AttemptOpen(a));
         }
+        // ADR-033 stage C (G.5): only the builder's heap saves, which no load gave a region; a
+        // running image's save would thaw the region first (not built).
+        #[cfg(all(feature = "frozen", not(windows)))]
+        assert!(
+            self.shared.region_space().top() == 0,
+            "ADR-033 stage C: a heap with a frozen region does not save (G.5)"
+        );
         let mut out = None;
         let mut target = Some(&mut out);
         while !self.lead(roots, RoundKind::Collect, Cause::Save, 0, |heap, roots| {
@@ -543,10 +550,51 @@ impl Heap {
                 None => ImageError::Corrupt("heap larger than the reservation"),
             });
         }
+        // ADR-033 stage C (the prototype's feature `frozen`; G.1): the rule's selection over the
+        // saved words laid out in a region of its own, each selected object's from-space header a
+        // forwarding one to it, handed to the heap made next on this thread.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let from = Space::loaded(saved_base, loaded, used);
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let formed = config.frozen.then(|| {
+            let started = std::time::Instant::now();
+            let crate::frozen::region::Formed {
+                space,
+                slots,
+                starts,
+                ..
+            } = crate::frozen::region::form(
+                &from,
+                used,
+                &chunks,
+                nil,
+                image_root,
+                &classes,
+                crate::frozen::region::base_of(config.base),
+            );
+            crate::frozen::region::set_pending(space);
+            (slots, starts, started)
+        });
+        // G.2: a ceiling and a fixed heap count the region's words once.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let config = HeapConfig {
+            region_words: if formed.is_some() {
+                crate::frozen::region::pending_words()
+            } else {
+                0
+            },
+            ..config
+        };
         let shared =
             SharedHeap::try_new(config).map_err(|refused| ImageError::ReservationRefused {
                 bytes: refused.bytes,
-            })?;
+            });
+        // ADR-033 stage C (G.1): a refused heap leaves no region pending on the thread.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        if shared.is_err() {
+            crate::frozen::region::drop_pending();
+        }
+        let shared = shared?;
         shared.set_nil(nil);
         shared.set_image_root(image_root);
         for (_, record) in classes.iter() {
@@ -571,7 +619,9 @@ impl Heap {
         // a refusal is the process's out-of-memory report (ADR-024 B.6; `Space::commit_for_copy`).
         // The copy runs at one thread, as the save's did (ADR-032 A.2, C.4), so that the restored
         // heap lays its objects out as the saved one did.
+        #[cfg(not(all(feature = "frozen", not(windows))))]
         let from = Space::loaded(saved_base, loaded, used);
+        #[cfg(not(all(feature = "frozen", not(windows))))]
         let collected = shared.copy(
             &from,
             shared.active_space(),
@@ -585,6 +635,69 @@ impl Heap {
             #[cfg(feature = "gc-log")]
             std::time::Instant::now(),
         );
+        // ADR-033 stage C (G.3): every oop slot of the region a root of the load's copy, which
+        // relocates it in place — a selected object answered at its region address by its
+        // forwarding header, any other copied —; then the outward list, the region's slots that
+        // refer out of it, and the `IdTable`'s entries of the region's objects, whose keys the
+        // copy did not see.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let collected = {
+            let empty = crate::frozen::region::LoadSlots { slots: Vec::new() };
+            let slots = formed.as_ref().map_or(&empty, |(slots, _, _)| slots);
+            let mut region_roots = slots.roots(shared.region_space());
+            let mut collected = shared.copy(
+                &from,
+                shared.active_space(),
+                &chunks,
+                &ids,
+                &mut [&mut persisted, &mut region_roots],
+                &[],
+                &mut crate::census::TagCensus::new(),
+                crate::gc::WeakPolicySource::Load,
+                1,
+                #[cfg(feature = "gc-log")]
+                std::time::Instant::now(),
+            );
+            if let Some((slots, starts, started)) = formed {
+                let region = shared.region_space();
+                for (o, id) in ids.iter() {
+                    let h0 = Header0::from_raw(from.load(from.index(o)));
+                    if let Some(addr) = h0.forwarding_address()
+                        && region.covers(addr)
+                    {
+                        collected.ids.insert(Oop::from_address(addr), id);
+                    }
+                }
+                let state = shared.region_state();
+                let outward = slots.outward(region);
+                // ADR-033 stage C (test build `frozen-verify`, G.8): the seeded defect of an
+                // outward slot left out of the list.
+                #[cfg(all(feature = "frozen-verify", not(windows)))]
+                let outward = if crate::frozen::region::defect()
+                    == Some(crate::frozen::region::Defect::Outward)
+                {
+                    outward[1..].into()
+                } else {
+                    outward
+                };
+                let _ = state.outward.set(outward);
+                let _ = state.starts.set(starts.into_boxed_slice());
+                #[cfg(all(feature = "frozen-verify", not(windows)))]
+                {
+                    let _ = state
+                        .snapshot
+                        .set((0..region.top()).map(|k| region.load(k)).collect());
+                    state
+                        .table_symbols
+                        .store(shared.region_table_symbols(), Ordering::Relaxed);
+                }
+                state.form_ns.store(
+                    u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX),
+                    Ordering::Relaxed,
+                );
+            }
+            collected
+        };
         lock(&shared.chunks).replace(collected.chunks);
         *lock(&shared.ids) = collected.ids;
         // ADR-023 D.4: no holder names ephemeron roots among the persisted roots, but the
@@ -595,6 +708,17 @@ impl Heap {
         // young object exists at load); in the test build `barrier-verify` the first interval's
         // snapshot.
         shared.loaded_range(0, top);
+        // ADR-033 stage C (measuring build `frozen-census`; slice WS-Z5): the rule's selection over
+        // the relocated image, followed through the session's collections.
+        #[cfg(all(feature = "frozen-census", not(windows)))]
+        crate::frozen::census::loaded(
+            shared.active_space(),
+            shared.spaces[0].base,
+            &lock(&shared.chunks).chunks,
+            shared.nil(),
+            shared.image_root(),
+            &shared.classes,
+        );
         // ADR-032 C.3: the image's live words, exactly, and the copy's chunk tails above them.
         let live = usize::try_from(collected.live_words).unwrap_or(usize::MAX);
         // ADR-032 E.5, E.8: today's threshold after the load, at most the bound; a fixed heap is
@@ -617,9 +741,37 @@ impl Heap {
         if shared.config.held() && top >= bound {
             return Err(below(&shared.config, top).expect("a held heap"));
         }
-        let capacity = match shared.config.fixed_words {
+
+        // ADR-033 stage C (G.2): a fixed heap less the frozen region's words.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let fixed_words = shared
+            .config
+            .fixed_words
+            .map(|f| f.saturating_sub(shared.config.region_words));
+        #[cfg(not(all(feature = "frozen", not(windows))))]
+        let fixed_words = shared.config.fixed_words;
+        #[cfg(not(all(feature = "frozen", not(windows))))]
+        let capacity = match fixed_words {
             Some(fixed) => fixed,
             None => shared.capacity_words().max(live * 2).min(bound),
+        };
+        // ADR-033 stage C (G.2; the review's M1): E.5's threshold as the base places it over the
+        // live words and the region's together, the region's words then taken off the index of a
+        // semispace that holds the live words alone, so that the first collection falls a budget
+        // of the base's above the load, as every later one does; none taken under
+        // `MANYTALK_FROZEN_FLOOR=own`.
+        #[cfg(all(feature = "frozen", not(windows)))]
+        let capacity = {
+            let extra = crate::frozen::region::floor_extra(shared.config.region_words);
+            match fixed_words {
+                Some(fixed) => fixed,
+                None => shared
+                    .capacity_words()
+                    .max(live.saturating_add(extra).saturating_mul(2))
+                    .saturating_sub(extra)
+                    .max(live)
+                    .min(bound),
+            }
         };
         // ADR-033 D.2 (measuring builds `gc-log` and `gc-census`; slice WS-Z1): with the nursery
         // knob the first collection falls B_Y words above the load's top as every later one does.
@@ -648,6 +800,10 @@ impl Heap {
         if switched {
             lock(&shared.stats).compaction_switches += 1;
         }
+        // ADR-033 stage C: the region's report line, and in the test build its seeded defect of an
+        // outward slot left out of the list (G.8).
+        #[cfg(all(feature = "frozen", not(windows)))]
+        crate::frozen::region::note(shared.region_space(), shared.region_state());
         let mut heap = shared.attach(WorkerId(0));
         heap.state = WorkerState::restore(streams[0]);
         Ok(LoadedImage {

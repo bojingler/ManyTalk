@@ -86,3 +86,20 @@ placement = ["mt-platform/placement"]
 # until slice WS-R1P.8. The default build compiles none of it and keeps
 # `count_up::SALT_PERMILLE` and the copy as built.
 count-up-knobs = []
+# A measuring build (ADR-033 stage C, the administrator's decision D133; slice WS-Z5; never
+# shipped): the frozen code region's rule (`frozen::select`) run at the session's image load under
+# `MANYTALK_FROZEN_CENSUS=<file>`, the selected objects followed through every copying collection,
+# one line a collection with the selected words still live and those found dead (what a frozen
+# region would keep as floating garbage). The default build compiles none of it.
+frozen-census = []
+# The prototype (ADR-033 stage C, the administrator's decision D133; slice WS-Z5; never shipped,
+# never on Windows): the frozen code region — the image's immutable objects laid out at the load
+# in a space of their own that no collection copies or traces, their slots that refer out of it
+# a fixed list of roots (`frozen::region`). A heap forms it where `HeapConfig::frozen` asks.
+frozen = []
+# The prototype's test build (ADR-033 stage C, G.8; never shipped): the region verifier — a write
+# guard in every physical store, the region against its load's snapshot and the outward list
+# checked after every collection, a mark that counts the region's garbage at requested
+# collections under `MANYTALK_FROZEN_REPORT` — with the heap verifier, and the seeded defects of
+# `MANYTALK_FROZEN_DEFECT`.
+frozen-verify = ["frozen", "heap-verify"]

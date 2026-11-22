@@ -874,6 +874,12 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_COUNT_UP_REF_STRIDE=<k>` | `count-up-knobs` | Links the scratch's pages every k-th slot, a divisor of 64; refused beside a salt above 0 |
 | `MANYTALK_COUNT_UP_NIL=1` | `count-up-knobs` | Gives the scratch heap a `nil` of its own |
 | `MANYTALK_GC_PROBE=1` | `count-up-knobs` | The probe of more threads on the session's full collections over 64 MiB live (D108; not shipped, D109) |
+| `MANYTALK_FROZEN_CENSUS=FILE` | `frozen-census` | Appends the frozen code region's census: the rule's selection at the load, then one line a collection with the selected words still live and those found dead (ADR-033 stage C, G.6; branch `ws-z5` only) |
+| `MANYTALK_FROZEN=0` | `frozen` | The session's heap of one space, no frozen region formed (ADR-033 stage C; branch `ws-z5` only) |
+| `MANYTALK_FROZEN_REPORT` | `frozen` | Report: the frozen region's words, objects, outward slots, the load's time, the outward list's traces, and under `frozen-verify` the region's garbage (branch `ws-z5` only) |
+| `MANYTALK_FROZEN_FLOOR=own` | `frozen` | The heap rule's floor on the semispace's own live words; by default it counts the frozen region's words too, so that collections fall where the base's do (G.2; branch `ws-z5` only) |
+| `MANYTALK_FROZEN_MARK=every` | `frozen-verify` | The region's garbage counted at every collection, not only requested ones (branch `ws-z5` only) |
+| `MANYTALK_FROZEN_DEFECT` | `frozen-verify` | A seeded defect, `store`, `outward`, `ids` or `symbols`, which the region verifier or the heap verifier must catch (G.8; branch `ws-z5` only) |
 | `MANYTALK_SLIDE_ORACLE=1` | `heap-verify` | Every full and requested collection compacts by the layout oracle, but under `--gc-compact never`, where it copies (ADR-034 E.4) |
 | `MANYTALK_PLACEMENT_REPORT` | `placement` | Report: one line `placement: key=value … -- <command line>` |
 | `MT_PLACEMENT` | `placement` | `shift=00,offset=none,pad=0000`: moves the image's base, the semispaces and the executors' stacks (ADR-025 H.4, H.5); malformed options fail the run |
@@ -919,6 +925,9 @@ and what it measures). The default build compiles none of them.
 | `copier-oracle` | test | `--gc-threads 0` and `MANYTALK_GC_THREADS=0`: every collection, the save and the load copied by the serial copy, the collector's oracle | ADR-032 A.2, G.4 |
 | `heap-verify` | test | `MANYTALK_SLIDE_ORACLE=1`; the heap verifier after every collection, a fault a panic naming it | ADR-034 E.4, ADR-033 D.4 |
 | `barrier-verify` | test | Nothing to give: each collection checks that no oop slot changed without the store site; one line on standard error as the command returns | ADR-033 B.8 |
+| `frozen-census` | measuring | `MANYTALK_FROZEN_CENSUS` (branch `ws-z5` only, never merged) | ADR-033 stage C, G.6 |
+| `frozen` | prototype | The frozen code region at every session's load; `MANYTALK_FROZEN`, `MANYTALK_FROZEN_REPORT`, `MANYTALK_FROZEN_FLOOR`; never on Windows (branch `ws-z5` only, never merged) | ADR-033 stage C; D133 |
+| `frozen-verify` | test | With `frozen` and `heap-verify`: the region verifier after every collection; `MANYTALK_FROZEN_MARK`, `MANYTALK_FROZEN_DEFECT` (branch `ws-z5` only) | ADR-033 stage C, G.8 |
 
 ## 6. Exit statuses
 

@@ -1231,6 +1231,12 @@ mod imp {
             if !w.is_reference() {
                 return w;
             }
+            // ADR-033 stage C (G.2): a reference into the frozen region, which no collection
+            // copies, is left as it is — the address test.
+            #[cfg(all(feature = "frozen", not(windows)))]
+            if crate::space::in_region_range(self.from.base, w.raw()) {
+                return w;
+            }
             let i = self.from.index(w);
             let cell = &self.from.words[i];
             // Acquire (the review's finding m4): a forwarding header read here is the winner's
@@ -1387,6 +1393,11 @@ mod imp {
             for s in start..end {
                 let w = Oop::from_raw(self.view(lane).load(s));
                 if !w.is_reference() {
+                    continue;
+                }
+                // ADR-033 stage C: the frozen region's references stay (G.2).
+                #[cfg(all(feature = "frozen", not(windows)))]
+                if crate::space::in_region_range(self.from.base, w.raw()) {
                     continue;
                 }
                 let i = self.from.index(w);
@@ -2022,6 +2033,12 @@ mod imp {
                                 if !w.is_reference() {
                                     continue;
                                 }
+                                // ADR-033 stage C: a referent in the frozen region is always
+                                // reached; the weak pass keeps it.
+                                #[cfg(all(feature = "frozen", not(windows)))]
+                                if crate::space::in_region_range(self.job.from.base, w.raw()) {
+                                    continue;
+                                }
                                 // A referent already copied, or in a discarded chunk, is the weak
                                 // pass's; an uncopied value is kept here.
                                 let h0 =
@@ -2264,6 +2281,13 @@ mod imp {
                 self.image_root.store(root.raw(), Ordering::Relaxed);
                 visited = 2;
                 self.classes.trace(&mut |o| {
+                    visited += 1;
+                    *o = leader.fwd(*o);
+                });
+                // ADR-033 stage C (G.3): the frozen region's outward list, the remembered set's
+                // place, forwarded and stored back into the region.
+                #[cfg(all(feature = "frozen", not(windows)))]
+                self.trace_outward(Visit::Copy, &mut |o| {
                     visited += 1;
                     *o = leader.fwd(*o);
                 });
