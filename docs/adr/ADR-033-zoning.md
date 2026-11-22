@@ -3740,7 +3740,7 @@ alike with main's.
 | `manytalk mcp --gc-frozen-code on` and `off` over standard input, its `collect_garbage` tool | the semispace's live words after the collection 99 081 at `on`, 1 826 705 at `off` |
 | The option's parsing (`cli.rs`' unit tests) | `run`, `test`, `serve`, `mcp` and `verify --fixpoint`, before the command and after it; the default; refused words, a missing value, `build`, `verify` without `--fixpoint` and `mcp header` |
 | Lints | clippy `-D warnings` over the workspace, `frozen-knobs`, `frozen-verify`, `frozen-census` and `frozen-verify` with `frozen-census` and `gc-log`, both Windows targets with default and all features; rustdoc `-D warnings` on macOS and Windows; `tools/cli_doc_check.py`, `tools/docs_check.py`, the tool tests |
-| `scripts/check.sh` under the measuring lock | green on 76a0d358, 11:35:08 to 11:50:48 (the image suite 1 828 passed, 0 failed, 130 skipped under both executors, under `barrier-verify` and under `--gc-compact always`); its first run, on 9907d0e6, failed in lane L on the measuring build `placement` (Findings), every other lane passing |
+| `scripts/check.sh` under the measuring lock | green on 76a0d358, 11:35:08 to 11:50:48 (the image suite 1 828 passed, 0 failed, 130 skipped under both executors, under `barrier-verify` and under `--gc-compact always`); its first run, on 9907d0e6, failed in lane L on the measuring build `placement` (Findings), every other lane passing; after the review's fixes green on 67b5ab05, 12:37:00 to 12:53:06, the same counts |
 
 **Findings.**
 
