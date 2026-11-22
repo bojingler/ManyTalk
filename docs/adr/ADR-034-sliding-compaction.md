@@ -3777,3 +3777,40 @@ slice's branch alone (the slide, the pool, WS-RC5's measuring what-ifs); main's 
 
 **What is left**: the integrator's look at the re-check's fixes, and the merge. The Linux
 machine's work directory is removed; the records are in the slice's scratch.
+
+## Implementation notes of slice WS-K35 (ADR-034 A.4, A.9, C.4; 2026-11-22)
+
+On branch `ws-k35` from main 5eb7ee1d (the integrator's message of 2026-11-22, 12:00: the three
+Windows-only defects slice WS-W1 found on the administrator's Windows machine). This section is
+the first of them; the other two are in ADR-035's notes of the slice.
+
+**The defect.** Slice WS-RC6 put the shadow pool beside the side tables as a fourth table (A.4 as
+amended), and on Windows' reservation arm each table is a reservation of its own
+(`mt_platform::ReservedTable`, A.9). A heap below 128 buffers' words — a ceiling, fixed size or
+reservation under 4 MiB — has no pool (`shadow_buffers` answers 0), and the pool's table of no
+elements was a reservation of no bytes, which the system refuses (`VirtualAlloc` of size 0;
+`ReservedTable::new` documents it an error). `SideTables::try_new` answered `None`, the compaction
+was impossible, and every collection that should have compacted copied (C.4's fallback). Twelve
+of `mt-heap`'s tests failed there: ten of `compact_tests`,
+`tests::a_loaded_heap_takes_its_ceiling_or_fixed_heap_and_is_refused_below_its_image` ("the first
+collection compacts") and `tests::under_auto_a_live_set_past_half_the_ceiling_runs_to_c_prime`
+(out of memory at C′, nothing compacting). macOS and Linux were not affected: their empty table is
+an empty allocation (`try_zeroed(0)`).
+
+**The fix.** `Table::Empty`, the arm's table of no elements: nothing reserved, committed or given
+back; its commit is granted, its decommit answers 0 bytes and keeps the tables (B.4).
+`Table::new(0, …)` makes it whatever `plain` says; under `--zeroed-semispaces` the tables'
+give-back still frees them, since the bitmap's allocation answers first. `mt_platform` is
+unchanged: a reservation of no bytes stays an error there.
+
+**The test.** `arm_tests::a_heap_without_a_shadow_pool_makes_its_tables_and_compacts` (2¹⁸ words,
+`always`): the tables made at the first compaction over the semispace's share alone, committed
+ahead of the mark, decommitted and kept by a requested compaction, the next compaction compacting
+again. At its own commit d499b2f1, before the fix, it failed on the administrator's Windows machine
+(the collection copied: one collection, no compaction); after the fix it passes, with the twelve.
+
+**Results** (the administrator's Windows machine, ws-k35 at 15b8b944; data): `arm_tests` 13
+passed; `cargo test -p mt-heap` every test passed (224 in the library); `scripts/check.sh`'s lanes
+and its binaries run alone passed (73 binaries, 1 139 tests; 9 alone, 479), the image suite under
+both executors and under `barrier-verify`; one image test failed once at 15 workers under GC
+stress and passed in two reruns (ADR-035's notes of the slice).
