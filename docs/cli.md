@@ -160,9 +160,9 @@ A's amendment of 2026-11-19; until then they were accepted and changed nothing).
 - **`build`** runs its boot phase with none of them, and `inspect`, `convert` and `lint` run no
   Smalltalk: before the command every one is refused ("`--seed` is not a build option: …"), before
   `build` `--level0` (either form), `--heap-limit`, `--heap-fixed`, `--gc-threads`,
-  `--gc-placement` and `--gc-compact` with reasons of their own (the boot phase never speculates,
-  ADR-022 A.1, I); after the command every one is an unknown option of it (`inspect` takes its
-  path alone).
+  `--gc-placement`, `--gc-compact` and `--gc-frozen-code` with reasons of their own (the boot phase
+  never speculates, ADR-022 A.1, I; the build forms no frozen region, ADR-033 G.1, G.5); after the
+  command every one is an unknown option of it (`inspect` takes its path alone).
 - **`--seeds` and `--timeout`** are `test`'s alone: given to `run`, `serve` or
   `verify --fixpoint`, before the command or after it, either is refused ("`--seeds` is not a run
   option: it applies to `test` alone").
@@ -202,6 +202,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-threads N` | 1 to 4 096 (0 in the build `copier-oracle`) | the count-up | `MANYTALK_GC_THREADS` | all four | use | The threads each collection copies with; skips the count-up; changeable while the session runs ([at run time](#the-copy-threads)) | ADR-032 B, D.4, D.6; D107, D109 |
 | `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
 | `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
+| `--gc-frozen-code on\|off` | `on` or `off` | `off` (until slice WS-FC4) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)); on Windows accepted with no effect until slice WS-FC2 | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
 | `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once, and the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
 
 ### Executors, seeds and the clock
@@ -469,6 +470,39 @@ words, with the threshold past half the ceiling, and with pages a compaction tou
 setting in force. Under the reference executor with a Level 0 form, a session started under `auto`
 copies at one thread, and `always` set at run time compacts at one thread too (the session's
 count); a session started under `always` compacts with the count it found.
+
+### The frozen code region
+
+**`--gc-frozen-code on|off`** ([ADR-033 stage C, G.1 to G.5, H](adr/ADR-033-zoning.md); the
+administrator's decisions D133, D135 and D136; slice WS-FC1) says whether the session's load lays
+the image's code out in a region of its own (`HeapConfig::frozen`). Without it
+`MANYTALK_GC_FROZEN_CODE=on|off`, then `off`; another word is a usage error, exit status 2, and
+`build` refuses it (its heap is the one a save writes). `run`, `test`, `serve`, `verify
+--fixpoint` and `mcp` take it, before the command or after it.
+
+- **`on`**: at the load, G.1's rule selects every compiled method and block, their inner objects
+  and read-only literals (no binding: the globals' and the class variables' are rebound in place),
+  every Symbol, `nil`, `true`, `false` and every completed value of the image — about 13 MiB of the
+  kernel image's 13.9 — and lays them out at `base + 2·SPACE_STRIDE`, filled once. No collection,
+  copy or compaction, requested or not, copies, marks or traces it; its slots that refer out of it
+  (the methods' classes, the bindings: about 19 500, the **outward list**) are roots of every
+  collection. Code compiled after the load lives in the ordinary heap, as before. The heap rule's
+  floor counts the region's words, so that collections fall where they fall at `off`; a ceiling
+  and a fixed heap count them once (G.2). The load takes about 5 ms more (the rule's walk).
+- **`off`**, the default until slice WS-FC4 switches it on (D136; ADR-033 H.4: once Windows' arm
+  is built, so that the gates check both settings first): the heap's two semispaces alone, as
+  before slice WS-FC1.
+
+What it changes for a program: nothing it may observe but the collector's work and
+`RuntimeDiagnostics frozenCode` (`{ setting. words. objects. outwardSlots. loadMillis }`;
+[section 7](#7-diagnostics-from-inside-the-image)). Nothing stores into the region after the load:
+the store paths that could — a method's literal, a Symbol, a read-only literal — refuse already
+(G.4). A method replaced after the load leaves its region copy as floating garbage, at most the
+region's words, and what only dead region code names stays reached until the next load (a
+removed global's value, say; G.6, the review's m3; slice WS-FC3's re-form will reclaim both).
+**A session's heap with the region does not save**: `mt_heap::ImageError::FrozenRegion` names
+G.5 (only `build` saves, from a heap no load gave a region). On Windows the option is accepted and
+changes nothing until slice WS-FC2 builds the region there; `frozenCode` answers `#off`.
 
 ## 3. Each command's own options
 
@@ -835,6 +869,7 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_GC_THREADS` | `--gc-threads` | all four sessions | Reported on standard error and ignored | ADR-032 D.4 |
 | `MANYTALK_GC_PLACEMENT` | `--gc-placement` | all four sessions | Reported and ignored | ADR-032 D.3 |
 | `MANYTALK_GC_COMPACT` | `--gc-compact` | all four sessions | Reported and ignored (`budget` too since slice WS-RC2d) | ADR-034 B.1, B.3 |
+| `MANYTALK_GC_FROZEN_CODE` | `--gc-frozen-code` | all four sessions and `mcp` | Reported and ignored | ADR-033 H.3 |
 | `MANYTALK_GC_STRESS=N` | — | every session, `build`'s boot included | Ignored unless a whole number | [development.md](development.md#debugging-and-fault-injection) |
 | `MANYTALK_GC_EAGER=1` | — | all four sessions | Any other value is off | ADR-032 B.4, G.4 |
 | `MANYTALK_LEDGER_WATCH` | — | `test` | Any value turns it on | development.md |
@@ -874,12 +909,11 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_COUNT_UP_REF_STRIDE=<k>` | `count-up-knobs` | Links the scratch's pages every k-th slot, a divisor of 64; refused beside a salt above 0 |
 | `MANYTALK_COUNT_UP_NIL=1` | `count-up-knobs` | Gives the scratch heap a `nil` of its own |
 | `MANYTALK_GC_PROBE=1` | `count-up-knobs` | The probe of more threads on the session's full collections over 64 MiB live (D108; not shipped, D109) |
-| `MANYTALK_FROZEN_CENSUS=FILE` | `frozen-census` | Appends the frozen code region's census: the rule's selection at the load, then one line a collection with the selected words still live and those found dead (ADR-033 stage C, G.6; branch `ws-z5` only) |
-| `MANYTALK_FROZEN=0` | `frozen` | The session's heap of one space, no frozen region formed (ADR-033 stage C; branch `ws-z5` only) |
-| `MANYTALK_FROZEN_REPORT` | `frozen` | Report: the frozen region's words, objects, outward slots, the load's time, the outward list's traces, and under `frozen-verify` the region's garbage (branch `ws-z5` only) |
-| `MANYTALK_FROZEN_FLOOR=own` | `frozen` | The heap rule's floor on the semispace's own live words; by default it counts the frozen region's words too, so that collections fall where the base's do (G.2; branch `ws-z5` only) |
-| `MANYTALK_FROZEN_MARK=every` | `frozen-verify` | The region's garbage counted at every collection, not only requested ones (branch `ws-z5` only) |
-| `MANYTALK_FROZEN_DEFECT` | `frozen-verify` | A seeded defect, `store`, `outward`, `ids` or `symbols`, which the region verifier or the heap verifier must catch (G.8; branch `ws-z5` only) |
+| `MANYTALK_FROZEN_CENSUS=FILE` | `frozen-census` | Appends the frozen code region's census: the rule's selection at the load, then one line a collection with the selected words still live and those found dead (ADR-033 stage C, G.6); followed through the base's collections, at `--gc-frozen-code off` |
+| `MANYTALK_FROZEN_REPORT` | `frozen-knobs` | Report: the frozen region's words, objects, outward slots, the load's time, the outward list's traces and their time, and under `frozen-verify` the region's garbage; `frozen: no region` at `--gc-frozen-code off` (ADR-033 H.2) |
+| `MANYTALK_FROZEN_FLOOR=own` | `frozen-knobs` | The heap rule's floor on the semispace's own live words; without it the floor counts the frozen region's words too, so that collections fall where they fall at `off` (G.2; kept for slice WS-FC5's look, H.2) |
+| `MANYTALK_FROZEN_MARK=every` | `frozen-verify` | The region's garbage counted at every collection, not only requested ones |
+| `MANYTALK_FROZEN_DEFECT` | `frozen-verify` | A seeded defect, `store`, `outward`, `ids` or `symbols`, which the region verifier or the heap verifier must catch (G.8; with `--gc-frozen-code on`) |
 | `MANYTALK_SLIDE_ORACLE=1` | `heap-verify` | Every full and requested collection compacts by the layout oracle, but under `--gc-compact never`, where it copies (ADR-034 E.4) |
 | `MANYTALK_PLACEMENT_REPORT` | `placement` | Report: one line `placement: key=value … -- <command line>` |
 | `MT_PLACEMENT` | `placement` | `shift=00,offset=none,pad=0000`: moves the image's base, the semispaces and the executors' stacks (ADR-025 H.4, H.5); malformed options fail the run |
@@ -925,9 +959,9 @@ and what it measures). The default build compiles none of them.
 | `copier-oracle` | test | `--gc-threads 0` and `MANYTALK_GC_THREADS=0`: every collection, the save and the load copied by the serial copy, the collector's oracle | ADR-032 A.2, G.4 |
 | `heap-verify` | test | `MANYTALK_SLIDE_ORACLE=1`; the heap verifier after every collection, a fault a panic naming it | ADR-034 E.4, ADR-033 D.4 |
 | `barrier-verify` | test | Nothing to give: each collection checks that no oop slot changed without the store site; one line on standard error as the command returns | ADR-033 B.8 |
-| `frozen-census` | measuring | `MANYTALK_FROZEN_CENSUS` (branch `ws-z5` only, never merged) | ADR-033 stage C, G.6 |
-| `frozen` | prototype | The frozen code region at every session's load; `MANYTALK_FROZEN`, `MANYTALK_FROZEN_REPORT`, `MANYTALK_FROZEN_FLOOR`; never on Windows (branch `ws-z5` only, never merged) | ADR-033 stage C; D133 |
-| `frozen-verify` | test | With `frozen` and `heap-verify`: the region verifier after every collection; `MANYTALK_FROZEN_MARK`, `MANYTALK_FROZEN_DEFECT` (branch `ws-z5` only) | ADR-033 stage C, G.8 |
+| `frozen-census` | measuring | `MANYTALK_FROZEN_CENSUS`; nothing on Windows | ADR-033 stage C, G.6, H.2 |
+| `frozen-knobs` | measuring | `MANYTALK_FROZEN_REPORT`, `MANYTALK_FROZEN_FLOOR`; nothing on Windows. The region itself is the shipped binary's since slice WS-FC1 (`--gc-frozen-code`): the prototype's feature `frozen` and its variable that kept one space are retired | ADR-033 stage C, H.2, H.3 |
+| `frozen-verify` | test | With `frozen-knobs` and `heap-verify`: the region verifier after every collection where `--gc-frozen-code on` formed the region; `MANYTALK_FROZEN_MARK`, `MANYTALK_FROZEN_DEFECT`; nothing on Windows | ADR-033 stage C, G.8 |
 
 ## 6. Exit statuses
 
@@ -974,7 +1008,10 @@ What a session runs with, read from inside it (`corpus/System/RuntimeDiagnostics
 - `RuntimeDiagnostics collections` — the collections' count and pauses;
 - `RuntimeDiagnostics heap` (slice WS-E10.2) — the ceiling (`--heap-limit`) or the fixed heap
   (`--heap-fixed`), the threshold, the carved and touched words, the last pause, the session's wall
-  time, the copy threads and V₀ in force and `auto`'s switch; `RuntimeDiagnostics seed` — `--seed`.
+  time, the copy threads and V₀ in force and `auto`'s switch; `RuntimeDiagnostics seed` — `--seed`;
+- `RuntimeDiagnostics frozenCode` (slice WS-FC1) — `--gc-frozen-code`'s region: `#on` or `#off`,
+  its words, objects and outward slots and the load's time spent forming it (`collections`, `heap`
+  and `compactions` count the semispaces alone).
 
 Two of the options change while the session runs: `RuntimeDiagnostics copyThreads: N`
 (`--gc-threads`) and `compactionSetting: aSymbol` (`--gc-compact`), each answering what it

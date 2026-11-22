@@ -1,9 +1,9 @@
-//! **The frozen code region's rule** (ADR-033 stage C, the administrator's decision D133; slice
-//! WS-Z5; a prototype on a branch that never merges): which of a loaded image's objects are
-//! immutable by the runtime's rules and belong to the region, decided over the words the load
-//! placed, the world not yet running.
+//! **The frozen code region's rule** (ADR-033 stage C, the administrator's decisions D133, D135
+//! and D136; slice WS-Z5's prototype, in the shipped build since slice WS-FC1, macOS and Linux):
+//! which of a loaded image's objects are immutable by the runtime's rules and belong to the region,
+//! decided over the words the load placed, the world not yet running.
 //!
-//! The rule (ADR-033 C.1 of stage C):
+//! The rule (ADR-033 G.1):
 //!
 //! - **Seeds**: every `CompiledMethod` and `CompiledBlock`, every `Symbol`, `nil`, `true` and
 //!   `false`; after the code's closure, every completed value of the image (§1.3: never written
@@ -479,17 +479,21 @@ pub(crate) mod census {
     }
 }
 
-/// **The frozen code region** (ADR-033 stage C, G.2 to G.8; the prototype's feature `frozen`,
-/// never shipped, never on Windows): a space of its own at `base + 2·SPACE_STRIDE`, made at the
-/// session's load from the rule's selection and never copied, traced, carved or given back; its
-/// slots that refer out of it, the **outward list**, are roots of every collection, the copy
-/// forwarding them and the compaction marking and rewriting them; every other reference into it
-/// is left as it is by the address test.
-#[cfg(feature = "frozen")]
+/// **The frozen code region** (ADR-033 stage C, G.2 to G.8; in the shipped build since slice
+/// WS-FC1, macOS and Linux, formed where `HeapConfig::frozen` asks; Windows compiles it off until
+/// slice WS-FC2): a space of its own at `base + 2·SPACE_STRIDE`, made at the session's load from
+/// the rule's selection and never copied, traced, carved or given back; its slots that refer out
+/// of it, the **outward list**, are roots of every collection, the copy forwarding them and the
+/// compaction marking and rewriting them; every other reference into it is left as it is by the
+/// address test. The report, its counters and the floor's alternative read are the measuring
+/// build `frozen-knobs`'s (H.2), the verifier and its seeded defects the test build
+/// `frozen-verify`'s.
 pub(crate) mod region {
     use std::cell::RefCell;
     use std::sync::OnceLock;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::AtomicU64;
+    #[cfg(feature = "frozen-knobs")]
+    use std::sync::atomic::Ordering;
 
     use mt_core::{Header0, Oop};
 
@@ -513,18 +517,27 @@ pub(crate) mod region {
         /// The region's words as the load left them (the region verifier's snapshot, G.8).
         #[cfg(feature = "frozen-verify")]
         pub(crate) snapshot: OnceLock<Box<[u64]>>,
-        /// The nanoseconds the load spent on the rule and the region's layout.
+        /// The nanoseconds the load spent on the rule and the region's layout
+        /// (`RuntimeDiagnostics frozenCode`'s load cost, H.1).
         pub(crate) form_ns: AtomicU64,
-        /// The collections that traced the outward list, and the nanoseconds it took them.
+        /// The collections that traced the outward list, and the nanoseconds it took them (the
+        /// measuring build `frozen-knobs`).
+        #[cfg(feature = "frozen-knobs")]
         pub(crate) traces: AtomicU64,
+        #[cfg(feature = "frozen-knobs")]
         pub(crate) trace_ns: AtomicU64,
         /// The region verifier's marks (G.8) and the region's garbage the last one found.
+        #[cfg(feature = "frozen-knobs")]
         pub(crate) garbage_marks: AtomicU64,
+        #[cfg(feature = "frozen-knobs")]
         pub(crate) garbage_objects: AtomicU64,
+        #[cfg(feature = "frozen-knobs")]
         pub(crate) garbage_words: AtomicU64,
         /// The semispace's objects and words only the dead region objects' outward slots kept
         /// alive at the last mark (the review's m3, G.6).
+        #[cfg(feature = "frozen-knobs")]
         pub(crate) kept_objects: AtomicU64,
+        #[cfg(feature = "frozen-knobs")]
         pub(crate) kept_words: AtomicU64,
         /// The region's Symbols in the symbol table after the load (the region verifier's count).
         #[cfg(feature = "frozen-verify")]
@@ -659,7 +672,9 @@ pub(crate) mod region {
         }
     }
 
-    /// The region's line of the report (`MANYTALK_FROZEN_REPORT`).
+    /// The region's line of the report (`MANYTALK_FROZEN_REPORT`; the measuring build
+    /// `frozen-knobs`).
+    #[cfg(feature = "frozen-knobs")]
     pub(crate) fn report_line(region: &Space, state: &Region) -> String {
         format!(
             "frozen: region_words={} objects={} outward_slots={} form_ns={} traces={} trace_ns={} \
@@ -678,17 +693,23 @@ pub(crate) mod region {
         )
     }
 
-    /// Whether the report is asked for (`MANYTALK_FROZEN_REPORT`, read once).
+    /// Whether the report is asked for (`MANYTALK_FROZEN_REPORT`, read once; `frozen-knobs`).
+    #[cfg(feature = "frozen-knobs")]
     pub(crate) fn report_wanted() -> bool {
         static WANTED: OnceLock<bool> = OnceLock::new();
         *WANTED.get_or_init(|| std::env::var_os("MANYTALK_FROZEN_REPORT").is_some())
     }
 
     /// The last report line of the session's heap, kept for the report at the command's return.
+    #[cfg(feature = "frozen-knobs")]
     static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-    /// Notes the heap's line, when the report is asked for.
+    /// Notes the heap's line, when the report is asked for (the measuring build `frozen-knobs`;
+    /// nothing elsewhere).
+    #[cfg_attr(not(feature = "frozen-knobs"), allow(unused_variables))]
+    #[inline]
     pub(crate) fn note(region: &Space, state: &Region) {
+        #[cfg(feature = "frozen-knobs")]
         if report_wanted() && region.top() > 0 {
             *LAST
                 .lock()
@@ -699,6 +720,7 @@ pub(crate) mod region {
 
     /// Writes the report as the command returns (`MANYTALK_FROZEN_REPORT`: `1` or `stderr` for
     /// standard error, else a file appended to), as the other measuring builds report.
+    #[cfg(feature = "frozen-knobs")]
     pub fn report_from_env(label: &str) {
         let Some(target) = std::env::var_os("MANYTALK_FROZEN_REPORT") else {
             return;
@@ -722,15 +744,24 @@ pub(crate) mod region {
     }
 
     /// The words the heap rule's floor counts beyond the semispace's live ones for a heap whose
-    /// region holds `region_words` (G.2): the region's by default (the integrator's word of
-    /// 2026-11-21: collections fall where the base's do), none under `MANYTALK_FROZEN_FLOOR=own`
-    /// (the semispace's own L, the alternative read, read once for the process), none for a heap
-    /// no load gave a region (`region_words` 0). Each heap keeps its own (`Rule::floor_extra`).
+    /// region holds `region_words` (G.2): the region's (the integrator's word of 2026-11-21:
+    /// collections fall where the base's do), none for a heap no load gave a region
+    /// (`region_words` 0). Each heap keeps its own (`Rule::floor_extra`). The measuring build
+    /// `frozen-knobs` (H.2, kept for slice WS-FC5's look) counts none under
+    /// `MANYTALK_FROZEN_FLOOR=own` (the semispace's own L, the alternative read, read once for the
+    /// process).
     pub(crate) fn floor_extra(region_words: usize) -> usize {
-        static OWN: OnceLock<bool> = OnceLock::new();
-        let own = *OWN
-            .get_or_init(|| std::env::var_os("MANYTALK_FROZEN_FLOOR").is_some_and(|v| v == "own"));
-        if own { 0 } else { region_words }
+        #[cfg(feature = "frozen-knobs")]
+        {
+            static OWN: OnceLock<bool> = OnceLock::new();
+            let own = *OWN.get_or_init(|| {
+                std::env::var_os("MANYTALK_FROZEN_FLOOR").is_some_and(|v| v == "own")
+            });
+            if own {
+                return 0;
+            }
+        }
+        region_words
     }
 
     /// Drops a region the loader left pending when the heap it was for was refused (G.1).

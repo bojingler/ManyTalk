@@ -188,7 +188,15 @@ back: SECURITY.md says so. copyThreads keeps the knee and V0 the start found; co
 force. Like everything here they are implementation observations and controls of the
 implementation, outside the logical lifecycle APIs and the refinement guarantee (§21.6): no
 decision meant to have reference semantics may read them, and setting them changes no reference
-semantics, only where and how fast the collector works."
+semantics, only where and how fast the collector works.
+
+The frozen code region (ADR-033 stage C, H.1; slice WS-FC1): under manytalk --gc-frozen-code on
+the session's load lays the image's code — its methods and blocks, their inner objects and
+read-only literals, the Symbols and the completed values — out in a region of its own that no
+collection copies or traces, its slots that refer out of it visited as roots. frozenCode answers
+the read-only { setting. words. objects. outwardSlots. loadMillis }: #on or #off, the region's
+words, objects and outward slots and the load's time spent forming it. Nothing changes during a
+run; collections, heap and compactions count the semispaces alone."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -627,6 +635,23 @@ RuntimeDiagnostics class >> heap [
 	heap's pages (B.2), and the most copy threads copyThreads: takes, the processors the process may
 	use less one. Counts only, never an address."
 	<primitive: #heapStats>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> frozenCode [
+	"The frozen code region the session's load formed, a read-only record { setting. words.
+	objects. outwardSlots. loadMillis } (ADR-033 stage C, G.1 to G.3, H.1; §29.1, §31; slice
+	WS-FC1): #on where the load laid the image's code out in a region of its own that no
+	collection copies or traces (manytalk --gc-frozen-code on, or MANYTALK_GC_FROZEN_CODE=on, on
+	macOS and Linux), #off otherwise (the option off, the default for now, and on Windows for now);
+	the region's words and objects — the image's methods and blocks, their inner objects and
+	read-only literals, the Symbols and the completed values; the outward slots, the region's slots
+	that refer out of it, which every collection visits as roots; and the milliseconds the load
+	spent forming it (a Float). Every count 0 and loadMillis 0.0 under #off. collections, heap and
+	compactions count the semispaces alone. Nothing here changes while the session runs. Counts
+	only, never an address."
+	<primitive: #frozenCodeStats>
 	self primitiveFailed
 ]
 

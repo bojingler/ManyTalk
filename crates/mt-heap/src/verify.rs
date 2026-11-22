@@ -164,7 +164,7 @@ pub(crate) fn verify_marked(
             references += 1;
             // ADR-033 stage C: a reference into the frozen region, which no compaction marks, is
             // no fault (its base two strides above the heap's, the semispaces' pair aligned).
-            #[cfg(all(feature = "frozen", not(windows)))]
+            #[cfg(not(windows))]
             if crate::space::in_region_range(space.base, target.raw()) {
                 continue;
             }
@@ -260,13 +260,13 @@ impl SharedHeap {
         done.objects = objects.len();
         // ADR-033 stage C (G.8): the frozen region's objects, walked from its base, every header
         // valid, none forwarded or marked; their first words noted apart.
-        #[cfg(all(feature = "frozen", not(windows)))]
+        #[cfg(not(windows))]
         let region = self.region_space();
-        #[cfg(all(feature = "frozen", not(windows)))]
+        #[cfg(not(windows))]
         let mut region_starts = Starts::new(region.top());
-        #[cfg(all(feature = "frozen", not(windows)))]
+        #[cfg(not(windows))]
         let mut region_objects = Vec::new();
-        #[cfg(all(feature = "frozen", not(windows)))]
+        #[cfg(not(windows))]
         {
             let mut at = 0;
             while at < region.top() {
@@ -289,7 +289,7 @@ impl SharedHeap {
             }
         }
         // Every reference slot at an object's first word below the top.
-        #[cfg(not(all(feature = "frozen", not(windows))))]
+        #[cfg(windows)]
         let check = |holder: Option<usize>, slot: usize, target: Oop| {
             let i = index_below(space, top, target).map_err(|what| HeapFault::Reference {
                 holder,
@@ -309,7 +309,7 @@ impl SharedHeap {
             }
         };
         // ADR-033 stage C: a reference may reach an object's first word in the frozen region too.
-        #[cfg(all(feature = "frozen", not(windows)))]
+        #[cfg(not(windows))]
         let check = |holder: Option<usize>, slot: usize, target: Oop| {
             if region.covers(target.raw()) {
                 let i = ((target.raw() - region.base) >> 3) as usize;
@@ -342,7 +342,7 @@ impl SharedHeap {
             }
         };
         // The frozen region's slots: each an immediate, a region object's or an active one's.
-        #[cfg(all(feature = "frozen", not(windows)))]
+        #[cfg(not(windows))]
         for &(at, shape) in &region_objects {
             if !shape.format.holds_oops() {
                 continue;
@@ -390,13 +390,13 @@ impl SharedHeap {
             check(None, usize::MAX, oop).map_err(|f| HeapFault::Ids {
                 what: format!("a key: {f}"),
             })?;
-            #[cfg(all(feature = "frozen", not(windows)))]
+            #[cfg(not(windows))]
             let word = if region.covers(oop.raw()) {
                 region.load(((oop.raw() - region.base) >> 3) as usize)
             } else {
                 space.load(((oop.raw() - space.base) >> 3) as usize)
             };
-            #[cfg(not(all(feature = "frozen", not(windows))))]
+            #[cfg(windows)]
             let word = space.load(((oop.raw() - space.base) >> 3) as usize);
             if !Header0::from_raw(word).has_id() {
                 return Err(HeapFault::Ids {

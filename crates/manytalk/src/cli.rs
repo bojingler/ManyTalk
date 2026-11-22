@@ -168,6 +168,11 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
                             fit under the ceiling, so that a live set up to about 0.98 of
                             --heap-limit runs; never; or always (every full and requested one;
                             an image's save still copies); default MANYTALK_GC_COMPACT, else auto
+  --gc-frozen-code <on|off> lay the image's code out at the load in a region of its own that no
+                            collection copies or traces — its methods and blocks, their literals,
+                            the Symbols and the completed values (ADR-033 G.1; the same commands
+                            and `mcp`; not `build`); default MANYTALK_GC_FROZEN_CODE, else off; on
+                            Windows accepted with no effect for now
 "
 );
 
@@ -282,6 +287,9 @@ Options:
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
   --gc-compact <when>        compact collections in place: auto (the default), never or
                              always (ADR-034 B.1); default MANYTALK_GC_COMPACT
+  --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
+                             copies (ADR-033 G.1): off (the default) or on; default
+                             MANYTALK_GC_FROZEN_CODE; on Windows no effect for now
 ";
 
 /// Help of `manytalk run`.
@@ -318,6 +326,9 @@ Options:
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
   --gc-compact <when>        compact collections in place: auto (the default), never or
                              always (ADR-034 B.1); default MANYTALK_GC_COMPACT
+  --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
+                             copies (ADR-033 G.1): off (the default) or on; default
+                             MANYTALK_GC_FROZEN_CODE; on Windows no effect for now
 ";
 
 /// Help of `manytalk test`.
@@ -373,6 +384,9 @@ Options:
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
   --gc-compact <when>        compact collections in place: auto (the default), never or
                              always (ADR-034 B.1); default MANYTALK_GC_COMPACT
+  --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
+                             copies (ADR-033 G.1): off (the default) or on; default
+                             MANYTALK_GC_FROZEN_CODE; on Windows no effect for now
 ";
 
 /// The text of [`SERVE_USAGE`] with the platform's words (ADR-024 B.15): what standard input is
@@ -468,6 +482,9 @@ Options:
   --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
   --gc-compact <when>        compact collections in place: auto (the default), never or
                              always (ADR-034 B.1); default MANYTALK_GC_COMPACT
+  --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
+                             copies (ADR-033 G.1): off (the default) or on; default
+                             MANYTALK_GC_FROZEN_CODE; on Windows no effect for now
 "
         )
     };
@@ -868,6 +885,16 @@ fn parse_runtime_flag(
                 "--gc-compact",
             )?)?);
         }
+        // ADR-033 stage C, H.3 (slice WS-FC1): whether the load forms the frozen code region,
+        // handed to the image's load (`RuntimeOptions::heap_config`); `MANYTALK_GC_FROZEN_CODE`
+        // when it is absent. Accepted on Windows, where it has no effect until slice WS-FC2.
+        "--gc-frozen-code" => {
+            runtime.gc_frozen_code = Some(crate::session::parse_gc_frozen_code(&value(
+                args,
+                i,
+                "--gc-frozen-code",
+            )?)?);
+        }
         flag if flag.starts_with("--level0=") => {
             return Err(format!(
                 "`{flag}` is not a form of Level 0: `--level0` (`--level0=restricted`) or \
@@ -989,6 +1016,12 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "build" if runtime.gc_compact.is_some() => {
             Err("`--gc-compact` is not a build option (ADR-034 B.1)".to_string())
         }
+        // ADR-033 G.1: the build forms no region — its heap is the one a save writes (G.5).
+        "build" if runtime.gc_frozen_code.is_some() => Err(
+            "`--gc-frozen-code` is not a build option: the build forms no frozen region (ADR-033 \
+             G.1, G.5)"
+                .to_string(),
+        ),
         // Slice WS-K25: every other runtime option before `build` changed nothing; now refused
         // as the ones above are, the build's help excepted.
         "build" => without_session("build", parse_build(&rest), before),
@@ -2919,6 +2952,116 @@ mod tests {
         );
     }
 
+    /// ADR-033 stage C, H.3 (slice WS-FC1): `--gc-frozen-code on|off` for `run`, `test`, `serve`,
+    /// `verify --fixpoint` and `mcp`, before the command and after it, carried into the session's
+    /// heap as `HeapConfig::frozen`, off without it (the default until slice WS-FC4, H.4); another
+    /// word, a missing value and `build`, which forms no region (G.1, G.5), are usage errors. On
+    /// Windows the option is accepted alike and has no effect (the heap compiles no region).
+    #[test]
+    fn the_gc_frozen_code_setting_is_parsed_for_run_test_serve_verify_and_mcp() {
+        let runtime_of = |words: &[&str]| match parse(&args(words)).unwrap() {
+            Command::Run(r) => r.runtime,
+            Command::Test(t) => t.runtime,
+            Command::Serve(s) => s.runtime,
+            Command::Mcp(m) => m.runtime,
+            Command::Verify {
+                fixpoint: Some(f), ..
+            } => f.runtime,
+            other => panic!("{other:?}"),
+        };
+        let on = &["--gc-frozen-code", "on"][..];
+        for command in [
+            &["run", "--eval", "3"][..],
+            &["test"],
+            &["serve"],
+            &["mcp"],
+            &["verify", "corpus", "k.mtimage", "--fixpoint"],
+        ] {
+            for words in [[command, on].concat(), [on, command].concat()] {
+                let runtime = runtime_of(&words);
+                assert_eq!(runtime.gc_frozen_code, Some(true), "{words:?}");
+                assert!(runtime.gc_frozen_code(), "{words:?}");
+                assert!(runtime.heap_config().frozen, "{words:?}");
+            }
+            let off = runtime_of(&[command, &["--gc-frozen-code", "off"]].concat());
+            assert_eq!(off.gc_frozen_code, Some(false));
+            assert!(!off.heap_config().frozen, "{command:?}");
+            assert_eq!(runtime_of(command).gc_frozen_code, None, "{command:?}");
+            if std::env::var_os("MANYTALK_GC_FROZEN_CODE").is_none() {
+                assert_eq!(
+                    runtime_of(command).heap_config().frozen,
+                    crate::session::DEFAULT_GC_FROZEN_CODE,
+                    "the default"
+                );
+            }
+        }
+        // Off until slice WS-FC4 switches the default (ADR-033 H.4, D136), which changes this line.
+        const {
+            assert!(
+                !crate::session::DEFAULT_GC_FROZEN_CODE,
+                "off until slice WS-FC4 switches the default (ADR-033 H.4, D136)"
+            );
+        }
+        for word in ["yes", "ON", "1", ""] {
+            let error =
+                parse(&args(&["run", "--eval", "3", "--gc-frozen-code", word])).unwrap_err();
+            assert!(error.contains("on or off"), "{word:?}: {error}");
+        }
+        assert_eq!(
+            parse(&args(&["run", "--eval", "3", "--gc-frozen-code"])).unwrap_err(),
+            "--gc-frozen-code needs a value"
+        );
+        assert_eq!(
+            parse(&args(&[
+                "--gc-frozen-code",
+                "off",
+                "build",
+                "corpus",
+                "-o",
+                "k.mtimage"
+            ]))
+            .unwrap_err(),
+            "`--gc-frozen-code` is not a build option: the build forms no frozen region (ADR-033 \
+             G.1, G.5)"
+        );
+        assert!(
+            parse(&args(&[
+                "build",
+                "corpus",
+                "-o",
+                "k.mtimage",
+                "--gc-frozen-code",
+                "on"
+            ]))
+            .is_err(),
+            "after `build` an unknown option of it"
+        );
+        assert!(
+            parse(&args(&[
+                "verify",
+                "corpus",
+                "k.mtimage",
+                "--gc-frozen-code",
+                "on"
+            ]))
+            .unwrap_err()
+            .starts_with("`--gc-frozen-code` needs `--fixpoint`"),
+            "verify opens no session without --fixpoint"
+        );
+        assert!(
+            parse(&args(&[
+                "mcp",
+                "header",
+                "--port",
+                "1",
+                "--gc-frozen-code",
+                "on"
+            ]))
+            .is_err(),
+            "`mcp header` opens no session"
+        );
+    }
+
     /// ADR-034 B.1 (slices WS-RC1, WS-RC2): `--gc-compact never|auto|always` for `run`, `test`,
     /// `serve` and `verify --fixpoint`, before the command and after it, carried into the
     /// session's heap as `HeapConfig::compaction`, `auto` without it; another word (`budget`
@@ -3246,6 +3389,7 @@ mod tests {
         &["--gc-threads", "2"],
         &["--gc-placement", "spread"],
         &["--gc-compact", "never"],
+        &["--gc-frozen-code", "on"],
     ];
 
     /// Slice WS-K25 (ADR-011 A's amendment of 2026-11-19): a runtime option before a command that

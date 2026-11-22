@@ -490,7 +490,7 @@ pub(crate) fn key_state(from: View<'_>, key: Oop) -> KeyState {
         return KeyState::Reached;
     }
     // ADR-033 stage C (G.3): a key in the frozen region is always reached.
-    #[cfg(all(feature = "frozen", not(windows)))]
+    #[cfg(not(windows))]
     if crate::space::in_region_range(from.base, key.raw()) {
         return KeyState::Reached;
     }
@@ -530,7 +530,7 @@ pub(crate) fn settle_symbols(
         let w = Oop::from_raw(to.load(body + i));
         // ADR-033 stage C (G.3): a Symbol in the frozen region is always kept, where it lies (the
         // test build's seeded defect drops it, G.8).
-        #[cfg(all(feature = "frozen", not(windows)))]
+        #[cfg(not(windows))]
         let frozen = w.is_reference() && crate::space::in_region_range(from.base, w.raw());
         #[cfg(all(feature = "frozen-verify", not(windows)))]
         if frozen && crate::frozen::region::defect() == Some(crate::frozen::region::Defect::Symbols)
@@ -538,7 +538,7 @@ pub(crate) fn settle_symbols(
             dropped += 1;
             continue;
         }
-        #[cfg(not(all(feature = "frozen", not(windows))))]
+        #[cfg(windows)]
         let frozen = false;
         let survivor = if frozen {
             Some(w.raw())
@@ -591,7 +591,7 @@ pub(crate) fn process_weak(from: View<'_>, to: View<'_>, nil: Oop, weak_pass: &[
                 continue;
             }
             // ADR-033 stage C (G.3): a referent in the frozen region is always reached.
-            #[cfg(all(feature = "frozen", not(windows)))]
+            #[cfg(not(windows))]
             if crate::space::in_region_range(from.base, w.raw()) {
                 continue;
             }
@@ -814,7 +814,7 @@ impl RuleCell {
         state.switched = switched;
         state.rule = Rule::new(config.clock, config.initial_words, capacity, live);
         // ADR-033 stage C (G.2): the region's words in this heap's floor.
-        #[cfg(all(feature = "frozen", not(windows)))]
+        #[cfg(not(windows))]
         {
             state.rule.floor_extra = crate::frozen::region::floor_extra(config.region_words);
         }
@@ -1078,11 +1078,13 @@ impl SharedHeap {
     ) -> Collected {
         #[cfg(any(test, feature = "copier-oracle"))]
         if self.config.copy_threads == 0 {
-            // ADR-033 stage C: the serial oracle does not know the frozen region.
-            #[cfg(all(feature = "frozen", not(windows)))]
+            // ADR-033 stage C (WS-Z5's departure 1): the serial oracle does not know the frozen
+            // region yet; slice WS-FC4 teaches it (H.3).
+            #[cfg(not(windows))]
             assert!(
                 self.region_space().top() == 0,
-                "ADR-033 stage C: the serial copy (`--gc-threads 0`) has no frozen region"
+                "ADR-033 stage C: the serial copy (`--gc-threads 0`) has no frozen region \
+                 (`--gc-frozen-code off`; slice WS-FC4 teaches it)"
             );
             return self.copy_serial(
                 from,
@@ -1276,7 +1278,7 @@ impl SharedHeap {
             .saturating_add(labels.saturating_mul(serial));
         let side = side_table_words(&self.config, state.side_touched);
         // ADR-033 stage C (G.2): the frozen region's words count once against the ceiling.
-        #[cfg(all(feature = "frozen", not(windows)))]
+        #[cfg(not(windows))]
         let ceiling = ceiling.saturating_sub(self.config.region_words);
         active.saturating_add(idle.max(worst)).saturating_add(side) <= ceiling
     }
@@ -1650,7 +1652,7 @@ impl SharedHeap {
             }
             if let (None, Some(ceiling)) = (self.config.fixed_words, self.config.ceiling_words) {
                 // ADR-033 stage C (G.2): the frozen region's words count once against it.
-                #[cfg(all(feature = "frozen", not(windows)))]
+                #[cfg(not(windows))]
                 let ceiling = ceiling.saturating_sub(self.config.region_words);
                 if live.saturating_mul(2) > ceiling {
                     return Err(SettingRefused::CeilingBelowTwiceLive {
@@ -1913,12 +1915,12 @@ impl SharedHeap {
             Method::Copy
         };
         // ADR-033 stage C (G.2): a fixed heap less the frozen region's words.
-        #[cfg(all(feature = "frozen", not(windows)))]
+        #[cfg(not(windows))]
         let fixed_words = self
             .config
             .fixed_words
             .map(|f| f.saturating_sub(self.config.region_words));
-        #[cfg(not(all(feature = "frozen", not(windows))))]
+        #[cfg(windows)]
         let fixed_words = self.config.fixed_words;
         let decision = match fixed_words {
             Some(fixed) => Decision {
@@ -2461,7 +2463,7 @@ impl SharedHeap {
                 #[cfg(feature = "level0-bound")]
                 LEVEL0_BOUND_IN_GC.store(false, Ordering::Relaxed);
                 // ADR-033 stage C: the region's report line after the compaction.
-                #[cfg(all(feature = "frozen", not(windows)))]
+                #[cfg(not(windows))]
                 crate::frozen::region::note(self.region_space(), self.region_state());
                 return;
             }
@@ -2578,7 +2580,7 @@ impl SharedHeap {
         let labelled_words: usize = labelled_ranges.iter().map(|&(s, t)| t - s).sum();
         // The chunk lists per label are rebuilt from the new table (ADR-020 A.5).
         // ADR-033 stage C (G.3): the frozen region's objects keep their IDs where they lie.
-        #[cfg(all(feature = "frozen", not(windows)))]
+        #[cfg(not(windows))]
         let collected = {
             let mut collected = collected;
             // The test build's seeded defect: the region's entries dropped (G.8).
@@ -2586,9 +2588,12 @@ impl SharedHeap {
             let keep = crate::frozen::region::defect() != Some(crate::frozen::region::Defect::Ids);
             #[cfg(not(all(feature = "frozen-verify", not(windows))))]
             let keep = true;
-            for (o, id) in old_ids.iter() {
-                if keep && self.in_region(o) {
-                    collected.ids.insert(o, id);
+            // Where the load formed no region (`--gc-frozen-code off`) there is nothing to carry.
+            if keep && self.region_space().top() > 0 {
+                for (o, id) in old_ids.iter() {
+                    if self.in_region(o) {
+                        collected.ids.insert(o, id);
+                    }
                 }
             }
             crate::frozen::region::note(self.region_space(), self.region_state());

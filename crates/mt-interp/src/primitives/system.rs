@@ -2989,6 +2989,42 @@ pub fn heap_stats(
     Ok(PrimResult::Return(record))
 }
 
+/// `RuntimeDiagnostics class >> frozenCode` (ADR-033 stage C, H.1; §29.1, §31; slice WS-FC1): the
+/// frozen code region the session's load formed, a read-only record `{ setting. words. objects.
+/// outwardSlots. loadMillis }` — `#on` where the load formed it (`manytalk --gc-frozen-code on`,
+/// or `MANYTALK_GC_FROZEN_CODE=on`, on macOS and Linux) and `#off` otherwise (the option off, the
+/// default until slice WS-FC4, and every Windows build until slice WS-FC2); the region's words
+/// and objects (G.1's selection: the image's code, its literals, the Symbols and the completed
+/// values); the outward list's slots, the region's slots that refer out of it, which every
+/// collection visits as roots (G.3); and the milliseconds the load spent on the rule's walk and
+/// the layout (a Float). Every count 0 and `loadMillis` 0.0 under `#off`. Nothing of it changes
+/// while the session runs (the re-form is slice WS-FC3's). Counts only, never an address.
+/// Diagnostics: runs inside a transaction unrolled back.
+pub fn frozen_code_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let region = heap.frozen_code();
+    let count = |n: usize| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let load = super::numbers::alloc_float(interp, heap, process, region.load_nanos as f64 / 1e6)?;
+    let mark = interp.scratch.len();
+    interp.scratch.push(load);
+    let setting = interp.intern(heap, process, if region.formed { b"on" } else { b"off" })?;
+    let load = interp.scratch[mark];
+    interp.scratch.truncate(mark);
+    let values = [
+        setting,
+        count(region.words),
+        count(region.objects),
+        count(region.outward_slots),
+        load,
+    ];
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
 /// `RuntimeDiagnostics class >> seed` (ADR-011 A.1; §31; slice WS-E10.2): the seed of the
 /// scheduler — `manytalk --seed N`, 1 by default, the seed of the test's current repetition under
 /// `--seeds` —, from which the reference executor draws every scheduling decision; under the

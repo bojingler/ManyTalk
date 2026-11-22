@@ -827,7 +827,7 @@ impl Heap {
     pub fn attempt_of(&self, oop: Oop) -> Option<AttemptId> {
         // ADR-033 stage C: an object of the frozen region is the image's committed state, in no
         // chunk.
-        #[cfg(all(feature = "frozen", not(windows)))]
+        #[cfg(not(windows))]
         if self.shared.in_region(oop) {
             return None;
         }

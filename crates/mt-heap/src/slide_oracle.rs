@@ -706,6 +706,14 @@ impl SharedHeap {
         cause: Cause,
         request: usize,
     ) {
+        // ADR-033 stage C (WS-Z5's departure 1): the layout oracle does not know the frozen region
+        // yet — slice WS-FC4 teaches it (H.3) —, so a session with one does not run it.
+        #[cfg(not(windows))]
+        assert!(
+            self.region_space().top() == 0,
+            "ADR-033 stage C: the layout oracle (`MANYTALK_SLIDE_ORACLE`) has no frozen region \
+             (`--gc-frozen-code off`; slice WS-FC4 teaches it)"
+        );
         let started = Instant::now();
         let active = &self.spaces[self.active.load(Ordering::Acquire)];
         let space = view(active);
