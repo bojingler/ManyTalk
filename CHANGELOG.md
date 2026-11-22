@@ -75,6 +75,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   outcome by D.5's table, both stages in its row "None: the trade stated per sample", with the
   integrator's recommendation; the administrator's decision whether zoning is built waits for a
   frozen code region's prototype and readings (D133).
+- The frozen code region's prototype, the measuring build `frozen` and its verifiers (ADR-033's
+  stage C; slices WS-Z5 and WS-Z5r; D133): the image's immutable objects in a region formed at every
+  load that no collection copies or traces, its outward slots listed at the load, no store barrier;
+  read in holds on the release machine beside stages I and T (RESULTS.md). Small programs copy 5 to
+  22 % of the base's MiB and the `serve` soak 5.7 %, with no D92 number failing where the base
+  passes. The default build is unchanged; the administrator decided to build stage C (D135).
 
 ### Changed
 

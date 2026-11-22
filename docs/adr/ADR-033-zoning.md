@@ -8,7 +8,8 @@ integrator's recommendation awaiting the administrator's decision whether zoning
 waits for a frozen code region's readings, D133; that region designed as a third stage, C, on
 2026-11-21, "Stage C, the frozen code region" at the end, prototyped by slice WS-Z5 on a branch
 that never merges and read in timed holds by slice WS-Z5r on 2026-11-21 and 22, D.5's inputs for
-stage C in its notes at the end). Written
+stage C in its notes at the end; the administrator's decision D135, 2026-11-22: stage C is built,
+stages I and T are not, for now). Written
 by the administrator's decisions D99, D100 and D101, taken on a review of
 two papers (VisualWorks' memory management and arXiv 2512.23768). Documents only; no code changed.
 Date: 2026-11-13. Spec: §3.2, §4.10, §27.6.8, §28.4, §28.5, §29, §29.1, §34.4. ADR-001, -005, -011,
