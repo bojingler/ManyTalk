@@ -1939,7 +1939,9 @@ built.
   words for `image_info` (release, formats, transport, project, sources root, and a `note` when
   `--project` named a directory without `project.st`) are a literal of the setup.
 - **The lock** (C.3): `File::try_lock` on `<dir>/build/mcp.lock` — `flock` on POSIX, `LockFileEx`
-  on Windows —, held for the process's life, the file holding the pid. A second start is refused,
+  on Windows —, held for the process's life, the file holding the pid. (Since slice WS-K35 the
+  Windows lock is held on `mcp.held` beside it, so that the pid stays readable: see that slice's
+  notes.) A second start is refused,
   exit 1, naming the holder; a lock whose holder is gone is free, since the system released it with
   the process, and taken over, the gone pid named. A clean stop clears the pid and unlocks; the file
   stays, since removing it while another start opens it could leave two holders of two files.
@@ -2037,7 +2039,9 @@ ran Claude Code (H.5).
 **Findings.**
 
 - On Windows `LockFileEx` keeps another process from reading the locked file, so a refusal there
-  names "another process" rather than the pid (WS-MC4).
+  names "another process" rather than the pid (WS-MC4). Settled by slice WS-K35 (2026-11-22): the
+  Windows lock is held on `mcp.held` beside `mcp.lock`, which holds the pid unlocked; a refusal
+  names the pid there as on POSIX.
 - MCP's stdio binding gives standard error to logging, and a client may keep it in its logs: the
   Transcript, and so whatever an evaluation prints, may reach them (SECURITY.md says so).
 

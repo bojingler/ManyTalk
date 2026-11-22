@@ -249,6 +249,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   refuses: no tables were made, and every collection that should have compacted copied (C.4's
   fallback), twelve of `mt-heap`'s tests failing there. A table of no elements now reserves
   nothing; macOS and Linux, whose empty table was an empty allocation, are unchanged.
+- On Windows the project's lock names its holder again (ADR-035 C.3; slice WS-K35, found by
+  slice WS-W1; WS-MC4's finding settled). `File::try_lock` is `LockFileEx` there, a mandatory lock
+  that kept every other process from reading `build/mcp.lock`, so a second `manytalk mcp
+  --project` or `serve --project --mcp` named "another process" and nobody could read the pid. The
+  system's lock is now held on `build/mcp.held` beside it, and `mcp.lock` holds the pid unlocked,
+  written by the holder alone; macOS and Linux keep the lock and the pid in `mcp.lock`.
 
 ## [0.5.0] - 2026-11-21
 
