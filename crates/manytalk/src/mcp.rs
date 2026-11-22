@@ -564,12 +564,13 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
 /// `manytalk mcp` for the project is refused naming the holder, and a lock whose holder is gone —
 /// exited, crashed or killed: the system releases its lock — is taken over. On Windows, whose
 /// `LockFileEx` keeps every other open of a locked file from reading it, the system's lock is held
-/// on [`HELD_FILE`] beside it and `mcp.lock` holds the pid unlocked, readable while the lock holds
-/// (slice WS-K35); only the holder writes it. `manytalk serve --project --mcp` takes the same lock
-/// (slice WS-MC3b): one MCP endpoint, over stdio or over HTTP, writes a project's sources.
+/// on `mcp.held` beside it (`HELD_FILE`) and `mcp.lock` holds the pid unlocked, readable while the
+/// lock holds (slice WS-K35); only the holder writes it. `manytalk serve --project --mcp` takes the
+/// same lock (slice WS-MC3b): one MCP endpoint, over stdio or over HTTP, writes a project's
+/// sources.
 #[derive(Debug)]
 pub struct ProjectLock {
-    /// The file the system's lock is held on: `mcp.lock` on POSIX, [`HELD_FILE`] on Windows.
+    /// The file the system's lock is held on: `mcp.lock` on POSIX, `mcp.held` on Windows.
     file: File,
     /// `mcp.lock`, which holds the pid, on Windows (on POSIX `file` is it).
     #[cfg(windows)]
