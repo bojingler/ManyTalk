@@ -3720,7 +3720,12 @@ H.3's row, the region moved from the prototype's measuring feature into the ship
 
 **The checks** (untimed: outcomes and counts). Binaries from this branch's tree and from a `git
 archive` of main dd52e20f, each in a target directory of its own; main's image `83d40f57…` (the
-image WS-Z5r read), this branch's `bfdd56a9…` (one method more, `frozenCode`).
+image WS-Z5r read), this branch's `bfdd56a9…` (one method more, `frozenCode`). The suites, the
+fixpoints and the determinism runs below ran on binaries built before the tree's last changes —
+the serial oracles' assertions, a test's constant assertion and the `placement` build, none of the
+default build's paths —; the final tree's binaries (76a0d358) ran the reference suite on main's
+image and the determinism runs there again, with the same outcome: main's counts, and 1 200 runs
+alike with main's.
 
 | Check | Result |
 |---|---|
@@ -3733,7 +3738,7 @@ image WS-Z5r read), this branch's `bfdd56a9…` (one method more, `frozenCode`).
 | `manytalk mcp --gc-frozen-code on` and `off` over standard input, its `collect_garbage` tool | the semispace's live words after the collection 99 081 at `on`, 1 826 705 at `off` |
 | The option's parsing (`cli.rs`' unit tests) | `run`, `test`, `serve`, `mcp` and `verify --fixpoint`, before the command and after it; the default; refused words, a missing value, `build`, `verify` without `--fixpoint` and `mcp header` |
 | Lints | clippy `-D warnings` over the workspace, `frozen-knobs`, `frozen-verify`, `frozen-census` and `frozen-verify` with `frozen-census` and `gc-log`, both Windows targets with default and all features; rustdoc `-D warnings` on macOS and Windows; `tools/cli_doc_check.py`, `tools/docs_check.py`, the tool tests |
-| `scripts/check.sh` | CHECKSH |
+| `scripts/check.sh` under the measuring lock | green on 76a0d358, 11:35:08 to 11:50:48 (the image suite 1 828 passed, 0 failed, 130 skipped under both executors, under `barrier-verify` and under `--gc-compact always`); its first run, on 9907d0e6, failed in lane L on the measuring build `placement` (Findings), every other lane passing |
 
 **Findings.**
 
