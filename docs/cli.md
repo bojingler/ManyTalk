@@ -718,7 +718,9 @@ is in <file>`.
   before it builds, as `manytalk mcp --project` does, so that one MCP endpoint writes the project's
   sources: a second Claude Code session in the project attaches to this server, and a `manytalk mcp
   --project` or a second `serve --project --mcp` for it is refused at once, exit 1, naming the
-  holder's pid. The clean stop releases it. `serve --project` without `--mcp` takes none.
+  holder's pid. The clean stop releases it. On Windows the system's lock is held on
+  `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock
+  holds (slice WS-K35). `serve --project` without `--mcp` takes none.
 
 ### `mcp`
 

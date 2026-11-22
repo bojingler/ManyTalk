@@ -565,16 +565,15 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
 /// exited, crashed or killed: the system releases its lock — is taken over. On Windows, whose
 /// `LockFileEx` keeps every other open of a locked file from reading it, the system's lock is held
 /// on `mcp.held` beside it (`HELD_FILE`) and `mcp.lock` holds the pid unlocked, readable while the
-/// lock holds (slice WS-K35); only the holder writes it. `manytalk serve --project --mcp` takes the
-/// same lock (slice WS-MC3b): one MCP endpoint, over stdio or over HTTP, writes a project's
-/// sources.
+/// lock holds (slice WS-K35); only the holder writes it, through a handle it closes at once, so
+/// that a reader that lets no writer share the file (.NET's `File.ReadAllText`) reads it too (the
+/// slice review's m1). `manytalk serve --project --mcp` takes the same lock (slice WS-MC3b): one
+/// MCP endpoint, over stdio or over HTTP, writes a project's sources.
 #[derive(Debug)]
 pub struct ProjectLock {
     /// The file the system's lock is held on: `mcp.lock` on POSIX, `mcp.held` on Windows.
     file: File,
-    /// `mcp.lock`, which holds the pid, on Windows (on POSIX `file` is it).
-    #[cfg(windows)]
-    pid_file: File,
+    /// `mcp.lock`, which holds the pid.
     path: PathBuf,
     /// The command that holds it, `mcp` or `serve`, which its notes name.
     command: &'static str,
@@ -627,10 +626,11 @@ impl ProjectLock {
             }
         }
         // The pid's file: the locked file on POSIX; on Windows `mcp.lock`, opened once the lock on
-        // `mcp.held` is this process's, so that no other start writes it.
-        #[cfg(windows)]
-        let mut pid_file = open(&path)?;
+        // `mcp.held` is this process's, so that no other start writes it, and closed at the end of
+        // this block (the review's m1).
         {
+            #[cfg(windows)]
+            let mut pid_file = open(&path)?;
             #[cfg(windows)]
             let pid_file = &mut pid_file;
             #[cfg(not(windows))]
@@ -659,8 +659,6 @@ impl ProjectLock {
         }
         Ok(ProjectLock {
             file,
-            #[cfg(windows)]
-            pid_file,
             path,
             command,
         })
@@ -676,11 +674,16 @@ impl ProjectLock {
     /// and the system's lock given up. The files stay: removing one while another start opens it
     /// could leave two holders of two files.
     pub fn release(self) {
+        // On Windows `mcp.lock` is opened again to be cleared (the review's m1), before the lock
+        // on `mcp.held` is given up; on POSIX it is the locked file.
         #[cfg(windows)]
-        let pid_file = &self.pid_file;
+        let cleared = File::options()
+            .write(true)
+            .open(&self.path)
+            .and_then(|file| file.set_len(0));
         #[cfg(not(windows))]
-        let pid_file = &self.file;
-        if let Err(error) = pid_file.set_len(0) {
+        let cleared = self.file.set_len(0);
+        if let Err(error) = cleared {
             errln!(
                 "manytalk {}: cannot clear the project's lock {}: {error}",
                 self.command,
@@ -1422,6 +1425,53 @@ mod tests {
         assert_eq!(std::fs::read_to_string(build.join(LOCK_FILE)).unwrap(), "");
         let again = ProjectLock::take(&build, "mcp").unwrap();
         again.release();
+        let _ = std::fs::remove_dir_all(build.parent().unwrap());
+    }
+
+    /// Slice WS-K35 on Windows (the review's n4 and m1): the system's lock is on `mcp.held` — a
+    /// second open of it cannot lock it —, and `mcp.lock`, which holds the pid, is neither locked
+    /// nor held open: a reader that shares reading alone, as .NET's `File.ReadAllText` opens a file
+    /// (`FILE_SHARE_READ`, which fails while another handle may write), reads the pid, and
+    /// another handle locks and unlocks it.
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_the_lock_is_on_mcp_held_and_the_pid_file_is_closed() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 0x1;
+        let build = scratch("held").join("build");
+        let lock = ProjectLock::take(&build, "mcp").unwrap();
+        let held = File::options()
+            .read(true)
+            .write(true)
+            .open(build.join(HELD_FILE))
+            .unwrap();
+        assert!(
+            matches!(held.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
+            "the lock is held on mcp.held"
+        );
+        let mut pid = String::new();
+        File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(build.join(LOCK_FILE))
+            .expect("no other handle may write mcp.lock")
+            .read_to_string(&mut pid)
+            .unwrap();
+        assert_eq!(pid.trim(), std::process::id().to_string());
+        let other = File::open(build.join(LOCK_FILE)).unwrap();
+        other.try_lock().expect("mcp.lock is not the locked file");
+        other.unlock().unwrap();
+        drop((held, other));
+        lock.release();
+        let mut cleared = String::new();
+        File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(build.join(LOCK_FILE))
+            .unwrap()
+            .read_to_string(&mut cleared)
+            .unwrap();
+        assert_eq!(cleared, "", "the clean stop clears the pid");
         let _ = std::fs::remove_dir_all(build.parent().unwrap());
     }
 
