@@ -1485,7 +1485,8 @@ stream's life, the run of the image it belongs to (`seq` goes on from the saved 
 run); with `since` the notifier first replays, in the same turn, the changes after it that its ring
 of 1 024 still holds, and a `since` sent with another `life` replays the whole ring after a gap.
 Each change is pushed as `changes.changed { kind, class, side, selector, epoch, seq, package,
-origin, workspace, time }` — `seq` its number, `package` the package it concerns (an extension method's own),
+origin, workspace, time }` — `seq` its number, `package` the package it concerns (an extension
+method's own),
 `origin` who made it in the change journal's words (`workspace w…`, `browser session 3`,
 `evaluation in browser session 3`, `recovery`, `null` when nobody said), `workspace` the MCP
 workspace's handle it was made for, `time` when it was made (wall-clock milliseconds) —, and every

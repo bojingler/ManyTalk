@@ -3915,7 +3915,8 @@ WS-MV3's. Begun 2026-11-24 11:10 on WS-RJ1's branch (merged again at 057abc2b); 
    and `Kernel-Objects` and `Kernel-Values`, which declare them, load before `System`'s notifier.
    K.2's "the code-modification primitives gain the announcement" is read as the selectors J.9
    names; the pragma methods are `private…`, which since the review's M1 (below) change code
-   unannounced only in the load step or for the code-modifying classes' methods. J.9's boundary therefore moves from the `prim…`
+   unannounced only in the load step or for the code-modifying classes' methods. J.9's boundary
+   therefore moves from the `prim…`
    selectors to the `private…` ones, which only the announcing methods, `PackageManager`'s
    sequences, the load step and the tests send (`testTheSeamHasNoSecondPath`).
 2. *The backstop counts advances, judged one flush late* (superseded by the review's M1, below:
