@@ -4917,3 +4917,11 @@ m3, the seam with WS-RJ2. What changed (these lines 20:2x):
   and `Floor` for the supervisor's parent, the read-only word on the child's start line into
   `Body.read_only` and `serve_with`'s `read_only`, the child's own image named by its pid and removed
   at its stop, a dead child's removed by the parent at the restart (`project::readonly_image_of`).
+
+Checks after the review (the release machine, 2026-11-24 20:39; no timed runs): `cargo test -p
+manytalk`, every binary (the unit tests 111, `tests/mcp.rs` 18, `tests/serve.rs` 37,
+`tests/journal.rs` 5 among them); `Web-Tools`, `Mcp-Server`, `Web-Server` and the notifier's,
+registry's and manager's tests under both executors (379 each); the image suite once on a fresh
+image (2 038 tests, 1 908 passed, 130 skipped, none failed); `manytalk lint corpus`; the browser
+legs `--disk` and `--edit`; clippy (`-D warnings`, all targets) of `manytalk` for macOS and
+`x86_64-pc-windows-msvc`, rustdoc for both, rustfmt; `tools/docs_check.py`, `tools/cli_doc_check.py`.
