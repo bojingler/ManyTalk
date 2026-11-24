@@ -38,7 +38,7 @@ Errors. Unknown operations get the error tag unknownOperation, unreadable reques
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed' ],
 	#category : 'Web-Tools'
 }
 
@@ -354,6 +354,7 @@ ToolSession >> setConnection: aWebSocketConnection [
 	connection := aWebSocketConnection.
 	subscribed := false.
 	changesSubscribed := false.
+	streamSubscribed := false.
 	regions := OrderedCollection new.
 	actors := OrderedCollection new
 ]
@@ -460,6 +461,10 @@ ToolSession >> pump [
 		[ changeQueue isEmpty or: [ connection isNil ] ] whileFalse: [ | change |
 			change := changeQueue next.
 			(changesSubscribed and: [ (self changeOutput: change) not ]) ifTrue: [ ^ false ] ] ].
+	stream isNil ifFalse: [
+		[ stream isEmpty or: [ connection isNil ] ] whileFalse: [ | item |
+			item := stream next.
+			(streamSubscribed and: [ (self streamOutput: item) not ]) ifTrue: [ ^ false ] ] ].
 	^ true
 ]
 
@@ -480,6 +485,8 @@ ToolSession >> finish [
 	"The connection is done: withdraw the transcript and the change subscriptions. A durable session ends with it (slice WS-E9.0): it closes its evaluator actor — an evaluation it runs is cancelled with it (ADR-017 E.2) —, closes its connection and refuses what the listener handed over meanwhile; safe in the ensure: of run while the task unwinds."
 	self unsubscribeTranscript.
 	self unsubscribeChanges.
+	self unsubscribeStream.
+	self releaseRegistrations.
 	requests isNil ifTrue: [ ^ self ].
 	retired := true.
 	evaluator isNil ifFalse: [
@@ -905,6 +912,10 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'code.unsubscribe' ifTrue: [
 		self unsubscribeChanges.
 		^ self reply: id result: true ].
+	op = 'changes.subscribe' ifTrue: [ ^ self subscribeStream: args id: id ].
+	op = 'changes.unsubscribe' ifTrue: [
+		self unsubscribeStream.
+		^ self reply: id result: true ].
 	op = 'transcript.subscribe' ifTrue: [
 		self subscribeTranscript.
 		^ self reply: id result: true ].
@@ -963,7 +974,7 @@ ToolSession >> evaluate: args id: id [
 	since := RuntimeDiagnostics codeModificationEpoch.
 	result := nil.
 	journaled := false.
-	[ ChangeJournal origin: self origin during: [
+	[ self asEvaluationDo: [
 		result := [ self describe: (self keepIfActor: (self keepIfRegion: (self valueOf: source with: objects))) printLimit: printLimit ]
 			on: Error
 			do: [ :ex |
@@ -1039,10 +1050,34 @@ ToolSession >> applyCodeChange: aCodeChange [
 
 { #category : #'change journal' }
 ToolSession >> writer [
-	"Who I am to the change journal (slice WS-RJ1; the administrator's decision D139, several writers sharing one image): 'workspace w…' when I work for an MCP workspace (origin), 'browser session 3' for a browser tab's session, 'mcp' for the MCP endpoint's own session answering a call that names no workspace."
+	"Who I am to the change journal (slice WS-RJ1; the administrator's decision D139, several writers sharing one image): 'workspace w…' when I work for an MCP workspace (origin), 'browser session 3' for a browser tab's session — its evaluator's too, since slice WS-MV1 (sessionNumber) —, 'mcp' for the MCP endpoint's own session answering a call that names no workspace. The owner word of my dependent in the dependency registry (CodeDependent >> owner; ADR-035 K.2)."
+	| session |
 	self origin isNil ifFalse: [ ^ 'workspace ', self origin ].
-	number isNil ifFalse: [ ^ 'browser session ', number printString ].
+	session := self sessionNumber.
+	session isNil ifFalse: [ ^ 'browser session ', session printString ].
 	^ 'mcp'
+]
+
+{ #category : #'change journal' }
+ToolSession >> sessionNumber [
+	"My session number, or — for a durable session's evaluator, which carries none, its actor named after it ('session 3 evaluations', evaluatorNameFor:) — my session's; nil otherwise (slice WS-MV1)."
+	| actor |
+	number isNil ifFalse: [ ^ number ].
+	actor := Actor current.
+	actor isNil ifTrue: [ ^ nil ].
+	^ self class sessionNumberOfEvaluator: ([ actor name ] on: Error do: [ :error | error return: nil ])
+]
+
+{ #category : #'change journal' }
+ToolSession >> evaluationWriter [
+	"Who an evaluation or a test run of mine changes code for, in the journal's words: 'evaluation in ' and my writer (slice WS-MV1; ADR-035 K.3: the stream's records name their origin)."
+	^ 'evaluation in ', self writer
+]
+
+{ #category : #'change journal' }
+ToolSession >> asEvaluationDo: aBlock [
+	"Evaluate aBlock — an evaluation, a test run — with ChangeJournal origin bound to my origin and ChangeJournal writer to my evaluationWriter, so that the change records it makes carry both (ADR-035 J.3; slice WS-MV1); answers its value."
+	^ ChangeJournal origin: self origin during: [ ChangeJournal writer: self evaluationWriter during: aBlock ]
 ]
 
 { #category : #'change journal' }
@@ -2984,7 +3019,7 @@ ToolSession >> runTests: args id: id [
 	started := SystemClock monotonicMillis.
 	failure := nil.
 	finished := false.
-	[ [ ChangeJournal origin: self origin during: [ runner runCases: cases ] ]
+	[ [ self asEvaluationDo: [ runner runCases: cases ] ]
 		on: Error
 		do: [ :error |
 			failure := self failureText: error.
@@ -3811,6 +3846,71 @@ ToolSession >> describeChange: aSystemChange [
 		at: 'selector' put: (aSystemChange selector ifNil: [ nil ] ifNotNil: [ :each | each asString ]);
 		at: 'epoch' put: aSystemChange epoch;
 		yourself
+]
+
+{ #category : #'operations - changes' }
+ToolSession >> subscribeStream: args id: id [
+	"changes.subscribe { since? } (ADR-035 K.3; slice WS-MV1): create this session's stream queue (changeQueueCapacity items) once and subscribe it with SystemChangeNotifier, counting what it misses (subscribeCountingGaps:since:) — with since, an Integer, the notifier first replays the records after it from its ring onto the queue, in the same turn, a gap mark first for those older than the ring —; answers { seq }, the seq published last. run pushes each record as a changes.changed event and each gap mark as a changes.gap event (streamOutput:). Until the tab's views register what they show (WS-MV2), a subscribed tab is a dependent of every aspect, as code.subscribe is; a second changes.subscribe subscribes again from its since. badRequest for a since that is not a non-negative Integer."
+	| since latest |
+	since := args at: 'since' ifAbsent: [ nil ].
+	(since isNil or: [ since isInteger and: [ since >= 0 ] ]) ifFalse: [
+		^ self replyError: id tag: 'badRequest' text: 'since must be a non-negative Integer: the seq of the last change the page saw' ].
+	stream isNil ifTrue: [ stream := SharedQueue new: self class changeQueueCapacity ].
+	streamSubscribed ifTrue: [ SystemChangeNotifier unsubscribe: stream reference ].
+	streamSubscribed := true.
+	latest := SystemChangeNotifier subscribeCountingGaps: stream reference since: since.
+	^ self reply: id result: (Dictionary new at: 'seq' put: latest; yourself)
+]
+
+{ #category : #'operations - changes' }
+ToolSession >> unsubscribeStream [
+	"changes.unsubscribe, and the end of the session: withdraw the stream's subscription; what is still queued is dropped at the next pump."
+	streamSubscribed == true ifFalse: [ ^ self ].
+	streamSubscribed := false.
+	stream isNil ifFalse: [ SystemChangeNotifier unsubscribe: stream reference ]
+]
+
+{ #category : #accessing }
+ToolSession >> isSubscribedToStream [
+	"Whether changes.changed events are on."
+	^ streamSubscribed == true
+]
+
+{ #category : #accessing }
+ToolSession >> stream [
+	"The consumer side of this session's stream queue, or nil before the first changes.subscribe."
+	^ stream
+]
+
+{ #category : #'operations - changes' }
+ToolSession >> streamOutput: anItem [
+	"Push one item of the stream: a gap mark (an Integer) as changes.gap { lost }, a record as changes.changed (describeStreamChange:); answers whether it went out. When the connection is gone, the subscription is withdrawn."
+	[ anItem isInteger
+		ifTrue: [ self pushEvent: 'changes.gap' data: (Dictionary new at: 'lost' put: anItem; yourself) ]
+		ifFalse: [ self pushEvent: 'changes.changed' data: (self describeStreamChange: anItem) ] ]
+		on: NetError
+		do: [ :ex | self unsubscribeStream. ^ false ].
+	^ true
+]
+
+{ #category : #'operations - changes' }
+ToolSession >> describeStreamChange: aSystemChange [
+	"A record as the changes.changed event's data (ADR-035 K.3; slice WS-MV1): code.changed's { kind, class, side, selector, epoch } with seq, its number in the notifier's stream, package, the package it concerns, origin, who made it in the change journal's words ('workspace w…', 'browser session 3', 'evaluation in browser session 3', 'recovery', null when nobody said), and workspace, the MCP workspace's handle it was made for, or null."
+	^ (self describeChange: aSystemChange)
+		at: 'seq' put: aSystemChange seq;
+		at: 'package' put: (aSystemChange package ifNotNil: [ :each | each asString ]);
+		at: 'origin' put: aSystemChange writer;
+		at: 'workspace' put: aSystemChange origin;
+		yourself
+]
+
+{ #category : #'operations - changes' }
+ToolSession >> releaseRegistrations [
+	"The end of the session: the dependency registry drops every registration of mine — a tab's with its retirement, a workspace's session's with its close (ADR-035 K.2) —; nothing for the MCP endpoint's own session, which registers nothing of its own."
+	| owner |
+	owner := self writer.
+	owner = 'mcp' ifTrue: [ ^ self ].
+	SystemChangeNotifier releaseDependent: owner
 ]
 
 { #category : #'operations - export' }

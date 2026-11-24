@@ -928,9 +928,10 @@ McpEndpoint >> takeBrowserCancel: aPid [
 
 { #category : #workspaces }
 McpEndpoint >> close: aWorkspace [
-	"Close aWorkspace (C.4): its handle answers closed from now on, its queued calls and its call in its session are answered closed — nothing for one the client cancelled —, its running request is cancelled through its session's own request and its channel ended, so that the session retires once nothing runs, closing its evaluator. I do not wait for that (serveClosing does): a front process that has not ended within closeGraceMillis is cancelled."
+	"Close aWorkspace (C.4): its handle answers closed from now on, its queued calls and its call in its session are answered closed — nothing for one the client cancelled —, its running request is cancelled through its session's own request and its channel ended, so that the session retires once nothing runs, closing its evaluator. I do not wait for that (serveClosing does): a front process that has not ended within closeGraceMillis is cancelled. Its registrations in the dependency registry end with it (ADR-035 K.2; slice WS-MV1: SystemChangeNotifier releaseDependent:, the owner 'workspace' and its handle) — the idle close and my stop close it here too."
 	(workspaces includes: aWorkspace) ifFalse: [ ^ self ].
 	workspaces remove: aWorkspace.
+	SystemChangeNotifier releaseDependent: 'workspace ', aWorkspace handle.
 	self withdraw: aWorkspace.
 	closedHandles addLast: aWorkspace handle.
 	closedHandles size > self class closedHandlesLimit ifTrue: [ closedHandles removeFirst ].
@@ -1805,7 +1806,7 @@ McpEndpoint >> describeChange: aSystemChange [
 		at: 'selector' put: (aSystemChange selector ifNil: [ nil ] ifNotNil: [ :each | each asString ]);
 		at: 'epoch' put: aSystemChange epoch;
 		at: 'workspace' put: aSystemChange origin;
-		at: 'package' put: (self packageOfChange: aSystemChange);
+		at: 'package' put: (aSystemChange package ifNil: [ self packageOfChange: aSystemChange ] ifNotNil: [ :each | each asString ]);
 		at: 'byEvaluation' put: aSystemChange isThroughTools not;
 		yourself
 ]

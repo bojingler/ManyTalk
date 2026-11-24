@@ -2,11 +2,17 @@
 
 subscribeCountingGaps: (since slice WS-MC1a; ADR-035 J.9) subscribes a SharedQueue that counts what it misses: a change it has no room for is not lost silently, since an Integer gap mark — how many it missed — is put on it in their place as soon as it has room, at the next change or at the next flush (ServiceSubscribers >> addCounting:). subscribe: and unsubscribe: (an ActorReference or the SharedReference of a SharedQueue) are one-way messages, ordered with the subscriber's own modifications; flush is a request that answers — the number of changes published so far — once every message accepted before it has been handled, so a test notifies, flushes, and reads its queue. My class-side initialize spawns the service in the boot phase with a bounded mailbox that admits by waiting (Companion §3.2); nothing is notified before it exists (the early boot phase, a pre-boot image) or from its own turns. The image carries it idle (ADR-017 H). The web class browser of M7 is the first planned subscriber (ADR-014 §5).
 
+Since slice WS-MV1 (ADR-035 K.2, K.3; the administrator's decision D140) I am the image's one ordered stream of code changes and the dependency registry:
+- seq: I number what I publish — my published count, in acceptance order (§15.3) — and hand subscribers and dependents a copy of each record carrying its seq and its package (SystemChange >> published:package:; an extension method's package from its category, CodeRegistry >> packageOfChange:). The record's origin, writer and package say who made it and what it concerns.
+- The ring: I keep the latest ringCapacity records (1 024) for replay. changesSince: aSeq answers { latest seq. the records after aSeq } — or { latest. nil. how many were missed } when aSeq is older than the ring —, and subscribeCountingGaps:since: subscribes a counting queue and replays onto it in one turn, the missed ones told by a gap mark, so that nothing published meanwhile is lost or repeated (the browser's changes.subscribe { since }). latestSeq answers the seq published last.
+- The backstop: every change announces itself — the code-modification primitives' own selectors announce since WS-MV1 —, and I count the code-modification epoch's advances the records cover (SystemChange >> advances) against the epoch itself, from the moment something listens (base: a subscriber or a registration after none, or a new life of the image, whose epoch starts again at 0). A shortfall that a flush finds and that no record arriving before the next flush makes up — a record whose since is older than the first flush's epoch counts for it, since a record may arrive after its change by the time its process takes —, is a change through a private primitive method that announced nothing: the next flush publishes it as a gap, a gap mark to every counting queue and every dependent (ServiceSubscribers >> addGap:, CodeRegistry >> addGap:), so that they read again. A late record after a gap so declared is counted, never subtracted: more notices, never fewer.
+- The registry (CodeRegistry; ADR-035 K.2, K5 (a)): register:for:base:implicit:, unregister:for:, releaseDependent: and registrationsOf: reach my turns, which keep the table of CodeAspect dependents (CodeAspect >> addDependent:), match every record I publish against it and deliver it as update:with:from: — after my subscribers, who stay dependents of every aspect.
+
 Since slice WS-C8.1 I also remember, for every method change I publish, the epoch of the method's last change under { className. side. selector }: lastChangeEpochOf:side:selector: is a request that answers it (or nil) once every change notified before it has been handled — so it reflects every change announced before the request, whoever made it, through PackageManager or the direct path. PackageManager's staleness check of a save is that question (ADR-021 C.2: the method changed since the epoch the requester read it at)."
 Class {
 	#name : #SystemChangeNotifier,
 	#superclass : #IdentityObject,
-	#instVars : [ 'subscribers', 'published', 'methodChanges' ],
+	#instVars : [ 'subscribers', 'published', 'methodChanges', 'ring', 'ringCapacity', 'registry', 'base', 'covered', 'pending', 'checkEpoch', 'lastEpoch' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -25,6 +31,12 @@ SystemChangeNotifier class >> initialize [
 { #category : #constants }
 SystemChangeNotifier class >> mailboxCapacity [
 	"How many accepted notifications may wait for their turn before a modifying process waits for room."
+	^ 1024
+]
+
+{ #category : #constants }
+SystemChangeNotifier class >> ringCapacity [
+	"How many of the latest records the stream keeps for replay (ADR-035 K.3)."
 	^ 1024
 ]
 
@@ -86,6 +98,68 @@ SystemChangeNotifier class >> flush [
 	^ (Service request: #flush) value
 ]
 
+{ #category : #stream }
+SystemChangeNotifier class >> latestSeq [
+	"A request: the seq of the record published last (0 when none), once every message accepted before it has been handled — what a reader takes as its base before it reads (CodeAspect >> addDependent:base:); 0 while the service is not active (slice WS-MV1)."
+	self isActive ifFalse: [ ^ 0 ].
+	^ (Service request: #latestSeq) value
+]
+
+{ #category : #stream }
+SystemChangeNotifier class >> changesSince: aSeq [
+	"A request: { latest seq. the records published after aSeq, a read-only Array in seq order } — or { latest seq. nil. how many were missed } when aSeq is older than the ring (ringCapacity) — once every message accepted before it has been handled (slice WS-MV1; ADR-035 K.3)."
+	self isActive ifFalse: [ ^ { 0. #() } asReadOnlyCopy ].
+	^ (Service request: #changesSince: with: aSeq) value
+]
+
+{ #category : #stream }
+SystemChangeNotifier class >> subscribeCountingGaps: aQueueReference since: aSeqOrNil [
+	"A request: subscribe the SharedQueue aQueueReference names, counting what it misses (subscribeCountingGaps:), and, when aSeqOrNil is an Integer, first put on it the ring's records after aSeqOrNil — a gap mark first for those older than the ring —, in one turn; answers the latest seq (slice WS-MV1: the browser's changes.subscribe { since })."
+	(ServiceSubscribers isSubscriber: aQueueReference) ifFalse: [ ^ InvalidArgument signal: 'a change subscriber is an ActorReference or the SharedReference of a SharedQueue' ].
+	self isActive ifFalse: [ ^ 0 ].
+	^ (Service request: #subscribeCountingGaps:since: with: aQueueReference with: aSeqOrNil) value
+]
+
+{ #category : #registry }
+SystemChangeNotifier class >> register: aCodeAspect for: aDependent base: aSeqOrNil implicit: aBoolean [
+	"Register aDependent with aCodeAspect from the base aSeqOrNil (CodeRegistry >> register:for:base:implicit:ring:latest:); a one-way message, ordered with the caller's own changes. Answers aDependent (slice WS-MV1)."
+	(aCodeAspect isKindOf: CodeAspect) ifFalse: [ ^ InvalidArgument signal: 'register:for:base:implicit: takes a CodeAspect' ].
+	CodeDependent on: aDependent.
+	self isActive ifFalse: [ ^ aDependent ].
+	Service send: #register:for:base:implicit: withArguments: (Array with: aCodeAspect with: aDependent with: aSeqOrNil with: aBoolean == true).
+	^ aDependent
+]
+
+{ #category : #registry }
+SystemChangeNotifier class >> unregister: aCodeAspect for: aDependentOrOwner [
+	"Drop a registration (a one-way message). Answers aDependentOrOwner."
+	self isActive ifFalse: [ ^ aDependentOrOwner ].
+	Service send: #unregister:for: with: aCodeAspect with: aDependentOrOwner.
+	^ aDependentOrOwner
+]
+
+{ #category : #registry }
+SystemChangeNotifier class >> releaseDependent: aDependentOrOwner [
+	"Drop every registration of the owner a CodeDependent or an owner word ('workspace w…', 'browser session 3') names — its workspace closed, its tab retired (ADR-035 K.2) —; a one-way message. Answers aDependentOrOwner."
+	self isActive ifFalse: [ ^ aDependentOrOwner ].
+	Service send: #releaseDependent: with: aDependentOrOwner.
+	^ aDependentOrOwner
+]
+
+{ #category : #registry }
+SystemChangeNotifier class >> registrationsOf: aDependentOrOwner [
+	"A request: the owner's registrations counted by kind, a read-only Array of { kind. count } (watch without items, WS-MV3)."
+	self isActive ifFalse: [ ^ #() ].
+	^ (Service request: #registrationsOf: with: aDependentOrOwner) value
+]
+
+{ #category : #registry }
+SystemChangeNotifier class >> registrationOf: aCodeAspect for: aDependentOrOwner [
+	"A request: { base. implicit } of the registration, or nil."
+	self isActive ifFalse: [ ^ nil ].
+	^ (Service request: #registrationOf:for: with: aCodeAspect with: aDependentOrOwner) value
+]
+
 { #category : #querying }
 SystemChangeNotifier class >> lastChangeEpochOf: aClassName side: aSide selector: aSelector [
 	"The code-modification epoch of the last change the service published for the method
@@ -101,19 +175,169 @@ SystemChangeNotifier class >> lastChangeEpochOf: aClassName side: aSide selector
 SystemChangeNotifier >> initialize [
 	subscribers := ServiceSubscribers sending: #systemChanged:.
 	published := 0.
-	methodChanges := Dictionary new
+	methodChanges := Dictionary new.
+	ring := OrderedCollection new.
+	ringCapacity := self class ringCapacity.
+	registry := CodeRegistry new.
+	self rebase
+]
+
+{ #category : #initialization }
+SystemChangeNotifier >> ringCapacity: anInteger [
+	"Keep anInteger records for replay (the tests make a notifier of their own, used as a plain object, with a small ring)."
+	ringCapacity := anInteger.
+	[ ring size > ringCapacity ] whileTrue: [ ring removeFirst ]
 ]
 
 { #category : #notifying }
 SystemChangeNotifier >> changed: aSystemChange [
-	"A turn of the service: remember a method change's epoch under its method, then offer
-	aSystemChange to every subscriber."
+	"A turn of the service: count the epochs the record covers (the backstop), number it and name
+	its package (published:package:), keep it in the ring, remember a method change's epoch under
+	its method, then offer it to every subscriber and deliver it to the dependents of the aspects
+	it touches."
+	| change |
+	self account: aSystemChange.
 	published := published + 1.
-	aSystemChange isMethodChange ifTrue: [
+	change := aSystemChange published: published package: (registry packageOfChange: aSystemChange).
+	ring addLast: change.
+	ring size > ringCapacity ifTrue: [ ring removeFirst ].
+	change isMethodChange ifTrue: [
 		methodChanges
-			at: { aSystemChange className. aSystemChange side. aSystemChange selector }
-			put: aSystemChange epoch ].
-	subscribers publish: aSystemChange
+			at: { change className. change side. change selector }
+			put: change epoch ].
+	registry notePackagesOf: change.
+	subscribers publish: change.
+	registry deliver: change
+]
+
+{ #category : #backstop }
+SystemChangeNotifier >> epochNow [
+	"The code-modification epoch now; a fall below the last one read is a new life of the image, whose epoch starts again at 0: the count starts again with it."
+	| now |
+	now := RuntimeDiagnostics codeModificationEpoch.
+	(lastEpoch notNil and: [ now < lastEpoch ]) ifTrue: [
+		base := 0.
+		covered := 0.
+		pending := 0.
+		checkEpoch := 0 ].
+	lastEpoch := now.
+	^ now
+]
+
+{ #category : #backstop }
+SystemChangeNotifier >> rebase [
+	"Count the epoch's advances from now on (something listens again after nothing did)."
+	base := RuntimeDiagnostics codeModificationEpoch.
+	lastEpoch := base.
+	covered := 0.
+	pending := 0.
+	checkEpoch := base
+]
+
+{ #category : #backstop }
+SystemChangeNotifier >> isListened [
+	"Whether a subscriber or a registration listens."
+	^ subscribers isEmpty not or: [ registry isEmpty not ]
+]
+
+{ #category : #backstop }
+SystemChangeNotifier >> account: aSystemChange [
+	"Count the advances aSystemChange covers; one whose epoch before is older than the last check's makes up that check's shortfall first."
+	| since |
+	self epochNow.
+	covered := covered + aSystemChange advances.
+	since := aSystemChange since ifNil: [ aSystemChange epoch - aSystemChange advances ].
+	since < checkEpoch ifTrue: [ pending := (pending - aSystemChange advances) max: 0 ]
+]
+
+{ #category : #backstop }
+SystemChangeNotifier >> checkUnannounced [
+	"At a flush: a shortfall the last check found and no record made up since was a change that announced nothing — published as a gap —; then the shortfall now is kept for the next check. Answers the gap published, 0 when none."
+	| now gap shortfall |
+	now := self epochNow.
+	gap := pending.
+	gap > 0 ifTrue: [
+		covered := covered + gap.
+		subscribers addGap: gap.
+		registry addGap: gap ].
+	shortfall := now - base - covered.
+	shortfall < 0 ifTrue: [ covered := now - base ].
+	pending := shortfall max: 0.
+	checkEpoch := now.
+	^ gap
+]
+
+{ #category : #stream }
+SystemChangeNotifier >> latestSeq [
+	"A request: the seq published last."
+	^ published
+]
+
+{ #category : #stream }
+SystemChangeNotifier >> changesSince: aSeq [
+	"A request (the class side's): { latest. records } or { latest. nil. missed }."
+	| since oldest |
+	since := aSeq isInteger ifTrue: [ aSeq max: 0 ] ifFalse: [ 0 ].
+	since >= published ifTrue: [ ^ { published. #() } asReadOnlyCopy ].
+	oldest := ring isEmpty ifTrue: [ published + 1 ] ifFalse: [ ring first seq ].
+	since < (oldest - 1) ifTrue: [ ^ { published. nil. oldest - 1 - since } asReadOnlyCopy ].
+	^ { published. (ring select: [ :each | each seq > since ]) asArray asReadOnlyCopy } asReadOnlyCopy
+]
+
+{ #category : #stream }
+SystemChangeNotifier >> subscribeCountingGaps: aQueueReference since: aSeqOrNil [
+	"A request (the class side's): subscribe and replay in one turn; answers the latest seq."
+	| answer |
+	self isListened ifFalse: [ self rebase ].
+	aSeqOrNil isInteger ifFalse: [
+		subscribers addCounting: aQueueReference.
+		^ published ].
+	answer := self changesSince: aSeqOrNil.
+	(answer at: 2) isNil
+		ifTrue: [ subscribers addCounting: aQueueReference replaying: (ring asArray) missed: (answer at: 3) ]
+		ifFalse: [ subscribers addCounting: aQueueReference replaying: (answer at: 2) missed: 0 ].
+	^ published
+]
+
+{ #category : #registry }
+SystemChangeNotifier >> register: aCodeAspect for: aDependent base: aSeqOrNil implicit: aBoolean [
+	"A turn: the registration (CodeRegistry), from now on counted by the backstop if nothing listened before."
+	self isListened ifFalse: [ self rebase ].
+	registry register: aCodeAspect for: aDependent base: aSeqOrNil implicit: aBoolean ring: ring latest: published
+]
+
+{ #category : #registry }
+SystemChangeNotifier >> unregister: aCodeAspect for: aDependentOrOwner [
+	registry unregister: aCodeAspect for: aDependentOrOwner
+]
+
+{ #category : #registry }
+SystemChangeNotifier >> releaseDependent: aDependentOrOwner [
+	registry release: aDependentOrOwner
+]
+
+{ #category : #registry }
+SystemChangeNotifier >> registrationsOf: aDependentOrOwner [
+	"A request: the owner's registrations counted by kind."
+	^ registry registrationsOf: aDependentOrOwner
+]
+
+{ #category : #registry }
+SystemChangeNotifier >> registrationOf: aCodeAspect for: aDependentOrOwner [
+	"A request: { base. implicit } of a registration, or nil."
+	^ registry registrationOf: aCodeAspect for: aDependentOrOwner
+]
+
+{ #category : #accessing }
+SystemChangeNotifier >> registry [
+	"My dependency registry (the tests' plain notifiers read it)."
+	^ registry
+]
+
+{ #category : #accessing }
+SystemChangeNotifier >> ring [
+	"The records kept for replay, in seq order (the tests' plain notifiers read it)."
+	^ ring
 ]
 
 { #category : #querying }
@@ -124,18 +348,22 @@ SystemChangeNotifier >> lastChangeOf: aClassName side: aSide selector: aSelector
 
 { #category : #notifying }
 SystemChangeNotifier >> flush [
-	"A request: how many changes have been published so far; the counting subscribers' pending gap marks are put first."
+	"A request: how many changes have been published so far — the seq published last —; the backstop's check first (checkUnannounced), then the counting subscribers' and the dependents' pending gap marks are put."
+	self checkUnannounced.
 	subscribers flushGaps.
+	registry flushGaps.
 	^ published
 ]
 
 { #category : #subscribing }
 SystemChangeNotifier >> subscribe: aSubscriber [
+	self isListened ifFalse: [ self rebase ].
 	subscribers add: aSubscriber
 ]
 
 { #category : #subscribing }
 SystemChangeNotifier >> subscribeCountingGaps: aQueueReference [
+	self isListened ifFalse: [ self rebase ].
 	subscribers addCounting: aQueueReference
 ]
 

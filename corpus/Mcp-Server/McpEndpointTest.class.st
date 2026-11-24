@@ -755,9 +755,9 @@ McpEndpointTest >> testACodeChangeWithoutItsFilesEntryLeavesItsFilesUnattributed
 
 { #category : #'tests - journal' }
 McpEndpointTest >> testTheSeamHasNoSecondPath [
-	"One seam (J.9), structurally: the method primitives are sent, outside the test packages, only by the methods that announce their change or that PackageManager's turn runs — Behavior >> addSelector:withMethod: and removeSelector: (System's), and PackageManager's own —, a CodeChange is applied (applyIn:) only by PackageManager >> apply:origin:writer:filesFollow:throughTools:expecting: (since slice WS-RJ1 the seam's turn, with the writer and a replay's expected prior state; apply:origin:filesFollow:throughTools: delegates to it), and outside PackageManager and the tests the only sender of any of the manager's apply requests is ToolSession >> applyCodeChange:, so that no tool's code change bypasses it (a definePackage: sending apply:ifRefused: itself fails here)."
+	"One seam (J.9), structurally: the method primitives' methods are sent, outside the test packages, only by the methods that announce their change or that PackageManager's turn runs — since slice WS-MV1 (ADR-035 K.2) the private primitive methods privateAddSelector:withMethod: and privateRemoveSelector:, sent by Behavior's announcing primAddSelector:withMethod: and primRemoveSelector: (System's), and by PackageManager's own class definitions —, a CodeChange is applied (applyIn:) only by PackageManager >> apply:origin:writer:filesFollow:throughTools:expecting: (since slice WS-RJ1 the seam's turn, with the writer and a replay's expected prior state; apply:origin:filesFollow:throughTools: delegates to it), and outside PackageManager and the tests the only sender of any of the manager's apply requests is ToolSession >> applyCodeChange:, so that no tool's code change bypasses it (a definePackage: sending apply:ifRefused: itself fails here)."
 	| var senders |
-	#(#primAddSelector:withMethod: #primRemoveSelector:) do: [ :selector |
+	#(#privateAddSelector:withMethod: #privateRemoveSelector:) do: [ :selector |
 		senders := (PackageManager sendersOf: selector) reject: [ :each | ((Smalltalk at: (each at: 1)) package ifNil: [ '' ]) asString endsWith: 'Tests' ].
 		self assert: (senders allSatisfy: [ :each | (each at: 1) == #Behavior or: [ (each at: 1) == #PackageManager ] ]) description: selector printString, ' sent by ', senders printString ].
 	senders := PackageManager sendersOf: (#(#applyIn:) at: 1).
@@ -810,6 +810,28 @@ McpEndpointTest >> testNoChangeRecordIsLostSilently [
 		self assert: (((self structured: reply) at: 'notWritten') anySatisfy: [ :each | (each at: 'kind') = 'lost' ]).
 		self assert: ((self text: reply) includesSubstring: 're-read').
 		self assert: lost equals: (info at: 'changesLost') ]
+]
+
+{ #category : #'tests - journal' }
+McpEndpointTest >> testAPrimitivesChangeIsAnInstalledEntry [
+	"WS-RJ1's seam under K.9 (ADR-035 J.9; slice WS-MV1): what an evaluation changes through a code-modification primitive's own selector — primAddSelector:withMethod:, primRemoveSelector: —, which today's evaluation found by the epoch's advances alone, is announced, so that it becomes an #installed entry naming the method and its writer, the evaluation in the workspace; the evaluation's own entry spans its epochs."
+	| journal handle entries installed evaluation |
+	journal := SharedQueue new: 256 producers: #many consumers: #one.
+	self removeFixtureSelector: #mcpPrimProbe.
+	handle := self open: 'prim'.
+	ChangeJournal install: journal reference.
+	[ self evaluate: 'McpEndpointFixture primAddSelector: #mcpPrimProbe withMethod: (Compiler compile: ''mcpPrimProbe ^ 1'' in: McpEndpointFixture classified: nil). McpEndpointFixture primRemoveSelector: #mcpPrimProbe. 0' in: handle ]
+		ensure: [
+			ChangeJournal install: recorder.
+			self removeFixtureSelector: #mcpPrimProbe ].
+	entries := OrderedCollection new.
+	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
+	installed := entries select: [ :each | each kind == #installed and: [ each change selector == #mcpPrimProbe ] ].
+	self assert: #(#methodAdded #methodRemoved) equals: (installed collect: [ :each | each change kind ]) asArray.
+	self assert: (installed allSatisfy: [ :each | each writer = ('evaluation in workspace ', handle) and: [ each workspace = handle ] ]).
+	self assert: 'mcpPrimProbe ^ 1' equals: installed first change method sourceCode.
+	evaluation := entries detect: [ :each | each kind == #evaluation ].
+	self assert: (installed allSatisfy: [ :each | each epoch > evaluation since and: [ each epoch <= evaluation epoch ] ])
 ]
 
 { #category : #'tests - journal' }
