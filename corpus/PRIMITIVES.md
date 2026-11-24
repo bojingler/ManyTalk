@@ -160,6 +160,16 @@ Conventions:
 
 ## Objects and reflection
 
+The code-modification primitives (`behaviorInstallMethod`, `behaviorRemoveSelector`,
+`valueClassDeclare`, `globalAtPut`, `globalRemove`, `classDefine`, `classBind`, `classUpdate`)
+since the review of slice WS-MV1 (ADR-035 K.2, M1): for a method whose selector begins with
+`private` — the corpus's `<primitive:>` methods, which announce nothing — they change code only
+inside the build's load step (`Interpreter::set_load_step`, the host's) or when the sending method
+(a block's home method) is one of `Behavior`'s, `Class`'s, `ValueClass`'s, `SystemDictionary`'s or
+`PackageManager`'s, either side (`mt_interp::primitives::code_change_permitted`); anywhere else
+they fail before effect, and the method's body announces the change as the primitive's own
+selector (`primAddSelector:withMethod:` and kin, System's) does.
+
 | Name | Receiver / arguments | Semantics | Failure | Effect |
 |---|---|---|---|---|
 | `identityEqual` | `Object >> == anObject` | true iff same identity object; for a value receiver, representation identity (§1.1–1.2): the same class with identical completed representations, so `1 == 1.0` and `0.0 == -0.0` are false and two separately built `(1/2)` are true; false across branches. | never | pure |

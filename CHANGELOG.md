@@ -19,12 +19,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `primRemoveSelector:`, `Behavior primDefine:`, `primBind`, `primUpdate:`, `ValueClass
   primNamed:…`, `Smalltalk primAt:put:`, `primRemoveKey:`) now announce as the public selectors
   do, over private primitive methods (`privateAddSelector:withMethod:` and kin) which the build's
-  load step and `PackageManager`'s sequences use; what an evaluation changes through them becomes
-  an `#installed` journal entry, and a change through a private method shows as a gap (the
-  notifier counts the epoch's advances against its records). The registry, classic dependents
+  load step and `PackageManager`'s sequences use — sent from anywhere else, a private method
+  announces as its `prim…` selector does —; what an evaluation changes through them becomes an
+  `#installed` journal entry, and a change through a primitive method a program compiled under its
+  own name shows as a gap at the next flush (the notifier counts the epoch's advances against its
+  records). Records carry their time, the stream a life that a page's `since` comes with, and a
+  recovery's text lists the class and global changes it does not make again. The registry, classic dependents
   (D6): `CodeAspect` values (a method, a class's definition, comment or protocols, a package's
   classes or record, the packages, the implementors, senders and references lists, a whole class
-  or package) with `addDependent:` and `removeDependent:`, and `CodeDependent`s told
+  or package) with `addDependent:` and `removeDependent:`, and `CodeDependent`s — a workspace, or a
+  tab's view — told
   `update:with:from:` (an actor) or the triple on a queue — once per change, never their own
   change, at once for a change between a read and the registration — within 2 000 registrations a
   workspace and 500 a tab (coarsened to the class, then the oldest implicit dropped and told), at

@@ -174,13 +174,13 @@ pub fn code_change_permitted(
         return true;
     }
     let own = call.method(interp);
-    if !own.is_reference() || !heap.format(own).holds_oops() || heap.len(own) <= method::SELECTOR
-    {
+    if !own.is_reference() || !heap.format(own).holds_oops() || heap.len(own) <= method::SELECTOR {
         return true;
     }
     let selector = heap.slot(own, method::SELECTOR);
     let private = selector.is_reference()
-        && crate::runtime::rt_bytes(heap, selector).is_ok_and(|bytes| bytes.starts_with(b"private"));
+        && crate::runtime::rt_bytes(heap, selector)
+            .is_ok_and(|bytes| bytes.starts_with(b"private"));
     if !private {
         return true;
     }

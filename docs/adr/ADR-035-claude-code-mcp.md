@@ -1364,7 +1364,9 @@ workspaces, and one registry serves both.
   registry: a method change notifies its method, its class's protocols when a category or a
   selector came or went, the implementors of its selector when it came or went, the senders or
   references lists that listed it or whose selector or class the new method's literals name, and
-  the coarse class and package; a class change its definition or comment and its package's classes;
+  the coarse class and package; a class change its definition or comment and its package's classes
+  — and, a definition, a new version or a removal, the implementors, senders and references lists
+  of the methods it adds, replaces or removes (amended 2026-11-24 by WS-MV1's review, m2) —;
   a package change its record and the packages. Each dependent so found receives the change; a
   workspace's own change notifies it not and re-bases its registration. A registration whose base
   is older than the registry's last change of its aspect — a change that fell between a read and its
@@ -3912,10 +3914,12 @@ WS-MV3's. Begun 2026-11-24 11:10 on WS-RJ1's branch (merged again at 057abc2b); 
    primitive method's body runs only when the primitive fails, so it cannot announce a success,
    and `Kernel-Objects` and `Kernel-Values`, which declare them, load before `System`'s notifier.
    K.2's "the code-modification primitives gain the announcement" is read as the selectors J.9
-   names; the pragma methods are `private…`. J.9's boundary therefore moves from the `prim…`
+   names; the pragma methods are `private…`, which since the review's M1 (below) change code
+   unannounced only in the load step or for the code-modifying classes' methods. J.9's boundary therefore moves from the `prim…`
    selectors to the `private…` ones, which only the announcing methods, `PackageManager`'s
    sequences, the load step and the tests send (`testTheSeamHasNoSecondPath`).
-2. *The backstop counts advances, judged one flush late.* A record reaches the notifier as late as
+2. *The backstop counts advances, judged one flush late* (superseded by the review's M1, below:
+   a gap at the first flush that sees it). A record reaches the notifier as late as
    its process takes between its primitive and its `notify:`, so a shortfall is a gap only when the
    next flush finds it still not made up, a record whose epoch before is older than the first
    flush's counting for it. A process held across two flushes between its primitive and its record
@@ -3935,8 +3939,8 @@ WS-MV3's. Begun 2026-11-24 11:10 on WS-RJ1's branch (merged again at 057abc2b); 
    tab's number is in its word. A durable session's evaluator now names its session
    (`ToolSession >> sessionNumber`), so that a tab's evaluation is `evaluation in browser session
    3`, where WS-RJ1's journal wrote `mcp`.
-7. *A record carries no time*: the notifier is in `System`, the clock in `Web-Server`; the
-   browser and the endpoint stamp a record when they take it (`corpus/Web-Server/PRIMITIVES.md`).
+7. *A record carries no time* (superseded by the review's m3, below: the record reads the
+   existing clock primitive as it is built).
 8. *The record's package is the notifier's* (`CodeRegistry >> packageOfChange:`), from the
    package names it knows — the image's, and those its records define and remove —, since
    `PackageManager`'s turns ask the notifier and must not be asked back.
@@ -3961,3 +3965,60 @@ before it drains. The registrations end at `close:` and `finish` already. A Chan
 `Kernel-Tests`, `Web-Tools`, `Mcp-Server` and `Web-Server` under `--parallel` (1 311, 0 failed);
 `manytalk lint corpus`; `cargo test -p manytalk` for `forged_receivers`, `run`, `journal` and `project`; the
 primitives' count test; clippy and rustdoc for `manytalk`; `tools/docs_check.py`.
+
+**The review's fixes** (the integrator's rulings, 2026-11-24 13:16).
+
+- *M1, the private methods.* Any program could send `privateAddSelector:withMethod:` and kin, and
+  the backstop caught it a flush late, after the gate's one flush. The primitives now change code
+  for a `private…` method only inside the build's load step — a flag only the host sets
+  (`Interpreter::set_load_step`, around `build.rs`' load step) — or for a sender whose method is one
+  of `Behavior`'s, `Class`'s, `ValueClass`'s, `SystemDictionary`'s or `PackageManager`'s (either
+  side; a block's home method; `mt_interp::primitives::code_change_permitted`,
+  `CODE_MODIFYING_CLASSES`). Sent from anywhere else the primitive fails before effect and the
+  method's body announces the change as the primitive's own selector does (`Behavior
+  isCodeModifyingCaller:` tells the body which case it is in), so a program's direct `private…` send
+  is announced (`SystemChangeNotifierTest >> testAProgramsPrivateSendIsAnnounced`). What remains —
+  a primitive method a program compiles under a name of its own, or a method it installs into one
+  of those classes, whose installation is itself announced — is the backstop's, which now publishes
+  a shortfall as a gap at the first flush that sees it; a record that arrives after its change by
+  the time its process takes, past a flush, shows as a gap first and is counted when it comes.
+- *m1, gaps for tabs.* A counting queue keeps its last place for a gap mark, so the change it has
+  no room for is marked at once (five records into a queue of three: two records and a mark, no
+  flush), the registry's queues the same; and a tab's pump flushes the notifier at most every
+  second while its stream is subscribed (`ToolSession >> flushStreamIfDue`), so a tab without an
+  MCP endpoint beside it gets the backstop's gaps and its pending marks.
+- *m2, class records and the query lists.* A class's definition, declaration, new version or
+  removal names the classes whose methods it added, replaced or removed (`SystemChange >>
+  classes`: the class, a new version's replaced one after it, a removal's removed one), and touches
+  the implementors, senders and references lists of their methods (`CodeAspect class >>
+  listsOfMethodsOf:do:`); K.2's text above is amended to match.
+- *m3, the time.* A record carries when it was made, the wall clock's milliseconds read as it is
+  built (`SystemChange class >> clockMillis`, the existing `clockWallMillis` primitive that
+  `SystemClock` wraps; no new primitive), nil where the host serves none; it is no part of the
+  record's equality (`#equalityKey`) and enters no output the reference executor's runs compare;
+  `changes.changed` carries it as `time`. K.4's "when" holds.
+- *m4, the view.* The dependent is the view: `CodeDependent tab:view:notifying:` beside the
+  tab-level `tab:notifying:`; the registry keys dependents by owner and view, so one view's
+  `removeDependent:` never drops another's, a view's queue items name it (`{ kind. change. aspect.
+  view }`), the tab's limit counts all its views, and releasing the tab (its owner word, or a
+  dependent without a view) ends every view's.
+- *m5, the recovery's text.* The changes of classes and globals recovery does not make again —
+  now also an evaluation's `primDefine:`, `primBind` and kin, which leave `#installed` entries —
+  are listed in the recovery's text the model reads (`McpEndpoint >> textOfRecovery:`, at most 20),
+  not only in the structured `notRecovered`.
+- *n3, the stream's life: added.* `seq` goes on from the saved image's in every run, so a page's
+  `since` could name a seq of an earlier run. The stream has a life — the run's start, the wall
+  clock less the run's own elapsed time (`RuntimeDiagnostics heap`), kept through the run —;
+  `changes.subscribe` answers `{ seq, life }` and takes `{ since, life }`, and a since of another
+  life replays the whole ring after a gap mark (`SystemChangeNotifier subscribeCountingGaps:since:
+  life:`, `life`).
+- *n1, a limit.* The seam trusts what the image's own code tells it: a program may call
+  `SystemChangeNotifier notify:` with a record of its own making, give a record `advances:` it did
+  not make, or run under `ChangeJournal writer:during:` naming another writer — masking a change
+  from the backstop or mislabelling its origin. These are the parties' words, as the journal's
+  writer is (WS-RJ1's departure 9), not an authority; the epoch count and the journal's reader stay
+  the checks.
+
+Checks of the fixes: the image suite once under the reference executor, the changed packages under
+`--parallel`, `cargo test -p mt-interp`, `manytalk`'s affected tests, clippy and rustdoc for
+`mt-interp` and `manytalk`, `tools/docs_check.py`.

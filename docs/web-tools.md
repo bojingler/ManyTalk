@@ -1316,10 +1316,10 @@ The browser's method editing (`code.*`, since M7; slice WS-E8.1, ADR-021 D.1, C.
 { "id": 15, "result": true }
 { "event": "code.changed", "data": { "kind": "methodRemoved", "class": "Integer", "side": "instance", "selector": "double", "epoch": 1242 } }
 
-{ "id": 17, "op": "changes.subscribe", "args": { "since": 310 } }
-{ "id": 17, "result": { "seq": 312 } }
-{ "event": "changes.changed", "data": { "kind": "methodAdded", "class": "Integer", "side": "instance", "selector": "double", "epoch": 1241, "seq": 311, "package": "Kernel-Numbers", "origin": "browser session 3", "workspace": null } }
-{ "event": "changes.changed", "data": { "kind": "methodRemoved", "class": "Integer", "side": "instance", "selector": "double", "epoch": 1242, "seq": 312, "package": "Kernel-Numbers", "origin": "evaluation in workspace w3f1c09a2b4d5e6f7", "workspace": "w3f1c09a2b4d5e6f7" } }
+{ "id": 17, "op": "changes.subscribe", "args": { "since": 310, "life": 1795521000000 } }
+{ "id": 17, "result": { "seq": 312, "life": 1795521000000 } }
+{ "event": "changes.changed", "data": { "kind": "methodAdded", "class": "Integer", "side": "instance", "selector": "double", "epoch": 1241, "seq": 311, "package": "Kernel-Numbers", "origin": "browser session 3", "workspace": null, "time": 1795522432895 } }
+{ "event": "changes.changed", "data": { "kind": "methodRemoved", "class": "Integer", "side": "instance", "selector": "double", "epoch": 1242, "seq": 312, "package": "Kernel-Numbers", "origin": "evaluation in workspace w3f1c09a2b4d5e6f7", "workspace": "w3f1c09a2b4d5e6f7", "time": 1795522433012 } }
 { "event": "changes.gap", "data": { "lost": 1 } }
 
 { "id": 16, "op": "code.export", "args": { "name": "Fraction" } }
@@ -1479,17 +1479,21 @@ method kinds, `#classDeclared` and `#globalBound`, and since slice WS-E8.2 the c
 kinds `classDefined`, `classChanged`, `classVersioned`, `classRemoved`, `packageDefined` and
 `packageRemoved` (`class` the class's or the package's name, `side` and `selector` `null`) —, so
 every tab that subscribed sees another tab's change. Since slice WS-MV1 (ADR-035 K.3)
-`changes.subscribe { since? }` subscribes the tab to the image's ordered stream instead and answers
-`{ seq }`, the number `SystemChangeNotifier` gave the change it published last; with `since` the
-notifier first replays, in the same turn, the changes after it that its ring of 1 024 still holds.
+`changes.subscribe { since?, life? }` subscribes the tab to the image's ordered stream instead and
+answers `{ seq, life }`, the number `SystemChangeNotifier` gave the change it published last and the
+stream's life, the run of the image it belongs to (`seq` goes on from the saved image's in every
+run); with `since` the notifier first replays, in the same turn, the changes after it that its ring
+of 1 024 still holds, and a `since` sent with another `life` replays the whole ring after a gap.
 Each change is pushed as `changes.changed { kind, class, side, selector, epoch, seq, package,
-origin, workspace }` — `seq` its number, `package` the package it concerns (an extension method's own),
+origin, workspace, time }` — `seq` its number, `package` the package it concerns (an extension method's own),
 `origin` who made it in the change journal's words (`workspace w…`, `browser session 3`,
 `evaluation in browser session 3`, `recovery`, `null` when nobody said), `workspace` the MCP
-workspace's handle it was made for —, and every gap as `changes.gap { lost }`: changes the tab's
-queue had no room for, a `since` older than the ring, or a change no record announced (the
-notifier's backstop); after a gap the page reads its views again. `changes.unsubscribe` answers
-`true`; a mistyped `since` is a `badRequest`. Until the browser's views register what they show
+workspace's handle it was made for, `time` when it was made (wall-clock milliseconds) —, and every
+gap as `changes.gap { lost }`: changes the tab's queue had no room for (marked at once, its last
+place kept for the mark), a `since` older than the ring or of another life, or a change no record
+announced (the notifier's backstop, which the tab's pump asks for every second); after a gap the
+page reads its views again. `changes.unsubscribe` answers `true`; a mistyped `since` or `life` is a
+`badRequest`. Until the browser's views register what they show
 (WS-MV2) a subscribed tab receives every change, as with `code.subscribe`, which stays.
 `code.export { name }` or `{ package }` answers
 `{ tonel, files: [{ path, tonel }] }`: the Tonel text of one class in the corpus's file form (the
