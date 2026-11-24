@@ -17,8 +17,9 @@
 //!    `TransferReceiver`, `SharedReference`, `SafeCallable`, compiled code, descriptors,
 //!    manifests, metaclasses) passes and **stops the walk** — a protocol object is a boundary
 //!    of its own (§7.2) and the engine never looks behind it, so it never needs another
-//!    process's authority; an owner-bound object (`Task`, `SharedStorageControl`,
-//!    `RegionControl`, `OwnedRegion`) fails with [`Violation::OwnerBound`]; an ordinary
+//!    process's authority; an owner-bound object (`Task`, `TaskScope`, `ScopedResult`,
+//!    `ChildAuthority`, `ActorControl`, `SharedStorageControl`, `RegionControl`, `OwnedRegion`,
+//!    `BorrowLease`, `AllocationLease`) fails with [`Violation::OwnerBound`]; an ordinary
 //!    `BlockClosure` fails with [`Violation::OrdinaryClosure`] (F-34.3-143), a `Context` with
 //!    [`Violation::Context`]; a `TransferResult` fails with
 //!    [`Violation::TransferDescriptorOutsidePublication`] unless the mode is [`Mode::Transfer`]
@@ -226,8 +227,9 @@ pub enum Violation {
     },
     /// A reference into an actor-owned region (M3; F-34.3-146).
     ActorOwned,
-    /// An owner-bound capability: `Task`, `SharedStorageControl`, `RegionControl`,
-    /// `OwnedRegion` (ADR-011 C.5).
+    /// An owner-bound capability: an instance of a class of `OWNER_BOUND_WELL_KNOWN` — `Task`,
+    /// `TaskScope`, `ScopedResult`, `ChildAuthority`, `ActorControl`, `SharedStorageControl`,
+    /// `OwnedRegion`, `BorrowLease`, `AllocationLease` — or of `RegionControl` (ADR-011 C.5).
     OwnerBound(ClassIndex),
     /// A runtime-protected object of a class the table does not list as a protocol object.
     Runtime(ClassIndex),
@@ -268,8 +270,11 @@ impl Violation {
                 "a process-owned object cannot cross the boundary: only values, shared objects and protocol objects may"
             }
             Violation::ActorOwned => "an actor-owned object cannot cross the boundary",
+            // Every class of `OWNER_BOUND_WELL_KNOWN` and `RegionControl`, which the interpreter
+            // adds by name (slice WS-K39: the text named four, not `ActorControl` refused in a
+            // capture; `owner_bound_text_names_every_owner_bound_class` keeps it whole).
             Violation::OwnerBound(_) => {
-                "an owner-bound capability (Task, SharedStorageControl, RegionControl, OwnedRegion) cannot cross the boundary"
+                "an owner-bound capability (Task, TaskScope, ScopedResult, ChildAuthority, ActorControl, SharedStorageControl, RegionControl, OwnedRegion, BorrowLease, AllocationLease) cannot cross the boundary"
             }
             Violation::Runtime(_) => "a runtime-protected object cannot cross the boundary",
             Violation::OrdinaryClosure => {
@@ -292,6 +297,24 @@ impl Violation {
         }
     }
 }
+
+/// The well-known positions of the owner-bound classes (ADR-011 C.5), which fail with
+/// [`Violation::OwnerBound`]; `RegionControl` is not well known and is added by name
+/// ([`BoundaryKinds::add_owner_bound`]). [`Violation::describe`] names every one.
+const OWNER_BOUND_WELL_KNOWN: [usize; 9] = [
+    w::TASK,
+    w::SHARED_STORAGE_CONTROL,
+    w::OWNED_REGION,
+    w::ACTOR_CONTROL,
+    // ADR-018 A.2: a task-scope handle is owner-bound (§8.11.2), and so are its results and the
+    // authority handles of structured children; a lease is usable only by its designated
+    // execution (§7.5).
+    w::TASK_SCOPE,
+    w::SCOPED_RESULT,
+    w::CHILD_AUTHORITY,
+    w::BORROW_LEASE,
+    w::ALLOCATION_LEASE,
+];
 
 /// The class table of the engine (ADR-011 C.5), built from the well-known classes at start-up
 /// with [`BoundaryKinds::from_well_known`]; classes that are not well known (`RegionControl`) are
@@ -350,20 +373,7 @@ impl BoundaryKinds {
                 // holds is owner-bound and answered to the manager only.
                 w::SHARED_REGION,
             ]),
-            owner_bound: collect(&[
-                w::TASK,
-                w::SHARED_STORAGE_CONTROL,
-                w::OWNED_REGION,
-                w::ACTOR_CONTROL,
-                // ADR-018 A.2: a task-scope handle is owner-bound (§8.11.2), and so are its
-                // results and the authority handles of structured children; a lease is usable
-                // only by its designated execution (§7.5).
-                w::TASK_SCOPE,
-                w::SCOPED_RESULT,
-                w::CHILD_AUTHORITY,
-                w::BORROW_LEASE,
-                w::ALLOCATION_LEASE,
-            ]),
+            owner_bound: collect(&OWNER_BOUND_WELL_KNOWN),
             // An accepted message never leaves the runtime (ADR-017 A.1).
             reject: collect(&[w::SHARED_STORAGE, w::ACTOR_MESSAGE]),
             closure: lookup(w::BLOCK_CLOSURE),
@@ -1092,6 +1102,30 @@ mod tests {
             w.shared(stray),
             Err(Violation::ProcessOwned { tag: Tag(99) })
         );
+    }
+
+    #[test]
+    fn owner_bound_text_names_every_owner_bound_class() {
+        // Slice WS-K39: the refusal named four classes, not the `ActorControl` it refused in a
+        // capture. Every well-known owner-bound class, and `RegionControl`, added by name.
+        let text = Violation::OwnerBound(class(TASK)).describe();
+        assert!(text.starts_with("an owner-bound capability ("));
+        let listed = text["an owner-bound capability (".len()..]
+            .split(')')
+            .next()
+            .unwrap_or_default();
+        let mut names: Vec<&str> = OWNER_BOUND_WELL_KNOWN
+            .iter()
+            .map(|&p| w::NAMES[p])
+            .collect();
+        names.push("RegionControl");
+        for name in &names {
+            assert!(
+                listed.split(", ").any(|n| n == *name),
+                "{name} missing from {text:?}"
+            );
+        }
+        assert_eq!(listed.split(", ").count(), names.len(), "{text:?}");
     }
 
     #[test]
