@@ -2460,11 +2460,28 @@ seam, `ChangeJournal record:`: `PackageManager`'s turn records each change in
 apply order under a sequence number of its own, the session the files its writer wrote for it under
 that number (the writer's turns ask the manager, so the manager's turn cannot wait on it) and every
 evaluation with its source and outcome, the endpoint each change record the tools did not make and
-a gap entry for any its feed missed, and every reply waits for its entries. What an evaluation
-changes through a code-modification primitive (`primAt:put:`, `primRemoveKey:`,
-`primAddSelector:withMethod:`, `primRemoveSelector:`, `primDefine:`, `primBind`, `primUpdate:`,
-`ValueClass primNamed:…`) announces nothing and is not itemized; recovery lists such an evaluation
-by the code-modification epoch.
+a gap entry for any its feed missed, and every reply waits for its entries. Since slice WS-MV1
+(ADR-035 K.2) what an evaluation changes through a code-modification primitive's own selector
+(`primAt:put:`, `primRemoveKey:`, `primAddSelector:withMethod:`, `primRemoveSelector:`,
+`primDefine:`, `primBind`, `primUpdate:`, `ValueClass primNamed:…`) announces itself and is an
+`#installed` entry; only the private primitive methods those selectors wrap announce nothing — the
+notifier reports their change as a gap, and recovery still lists an evaluation whose epochs no
+entry covers.
+
+*The stream and the dependency registry (ADR-035 K.2, K.3; the administrator's decision D140;
+slice WS-MV1).* `SystemChangeNotifier` numbers what it publishes (`seq`, in acceptance order),
+names each record's package and writer, keeps the latest 1 024 for replay, and counts the epoch's
+advances its records cover so that a change no record announced shows as a gap. A browser tab
+subscribes with `changes.subscribe { since? }` and receives `changes.changed` and `changes.gap`.
+The notifier's service also holds the dependency registry: `CodeAspect` values name code by
+place (a method, a class's definition, comment or protocols, a package's classes or record, the
+packages, the implementors, senders and references lists, a whole class or package), `anAspect
+addDependent: aCodeDependent` registers a workspace or a tab (its owner word, the actor or queue
+told), and every record is matched against the table and delivered as `update:with:from:` — once
+per dependent, never to the change's own maker, at once for a change between a read and its
+registration —, within the bounds of 2 000 registrations a workspace and 500 a tab, coarsened to
+the class and then dropping the oldest implicit ones. The browser's views (WS-MV2) and the MCP
+workspaces' reads, `watch` and the notices in replies (WS-MV3) build on it.
 
 *Recovery: snapshots and the change journal (ADR-035 J; the administrator's decision D122; slice
 WS-RJ1).* Under a project the endpoint installs a recorder actor, `McpJournal`, which appends each

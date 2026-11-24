@@ -91,3 +91,12 @@ Nothing else in `Web-Server`, `Web-Assets`, `Web-Tools` or `Mcp-Server` touches 
 everything above the seven wrapper classes is ordinary Smalltalk (`Sha1`, `Base64`, `Json`, HTTP
 and WebSocket framing, the MCP endpoint), tested with RFC vectors against `MemorySocket` so that
 the suite runs without a network.
+
+The stream of code changes and the dependency registry (ADR-035 K.2, K.3; slice WS-MV1) add no
+primitive here: `changes.subscribe`, `changes.changed` and `changes.gap` are `ToolSession`'s
+ordinary Smalltalk over `SystemChangeNotifier`'s numbered records, and the changes they report are
+announced by the kernel's code-modification primitives' own selectors (`corpus/PRIMITIVES.md`:
+`primAddSelector:withMethod:` and kin announce since that slice, the `<primitive:>` methods
+renamed `private…`). A record's time is the reader's: `SystemClock` is this package's, and the
+notifier in `System` reads no clock, so the browser and the MCP endpoint stamp a record when they
+take it.

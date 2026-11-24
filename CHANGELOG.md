@@ -9,6 +9,28 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- The image's stream of code changes and its dependency registry (ADR-035 K.2, K.3; the
+  administrator's decision D140; slice WS-MV1). `SystemChangeNotifier` numbers every change it
+  publishes (`seq`, in acceptance order), names its package and who made it (the change journal's
+  writer: `workspace w…`, `browser session 3`, `evaluation in …`), and keeps the latest 1 024 for
+  replay. A browser tab's `changes.subscribe { since? }` answers the latest `seq`, replays from
+  `since` and pushes `changes.changed` and `changes.gap`; `code.subscribe` stays. Every code change
+  announces itself: the code-modification primitives' own selectors (`primAddSelector:withMethod:`,
+  `primRemoveSelector:`, `Behavior primDefine:`, `primBind`, `primUpdate:`, `ValueClass
+  primNamed:…`, `Smalltalk primAt:put:`, `primRemoveKey:`) now announce as the public selectors
+  do, over private primitive methods (`privateAddSelector:withMethod:` and kin) which the build's
+  load step and `PackageManager`'s sequences use; what an evaluation changes through them becomes
+  an `#installed` journal entry, and a change through a private method shows as a gap (the
+  notifier counts the epoch's advances against its records). The registry, classic dependents
+  (D6): `CodeAspect` values (a method, a class's definition, comment or protocols, a package's
+  classes or record, the packages, the implementors, senders and references lists, a whole class
+  or package) with `addDependent:` and `removeDependent:`, and `CodeDependent`s told
+  `update:with:from:` (an actor) or the triple on a queue — once per change, never their own
+  change, at once for a change between a read and the registration — within 2 000 registrations a
+  workspace and 500 a tab (coarsened to the class, then the oldest implicit dropped and told), at
+  most a queue's notices before one gap mark, ending with their target, workspace or tab. The
+  browser's views and Claude Code's registrations, watch and notices build on it (WS-MV2, WS-MV3).
+
 - Recovery: snapshots and the change journal (ADR-035 J; the administrator's decision D122; slice
   WS-RJ1). Under `manytalk mcp --project` and `serve --project --mcp` the project's
   `build/journal/` keeps every code change, evaluation, test run and method an evaluation

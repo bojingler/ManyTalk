@@ -1378,3 +1378,19 @@ port: J.6's held listener (the parent binding once, handing it to each child) is
 crash left), until WS-RJ2 holds the listener and the tokens across a restart. The change journal
 keeps no token: a line holds a workspace's handle (a name, C.4) and the session's id, never the
 page's or the MCP token, and its directory is owner-only (SECURITY.md).
+
+## Amendment (ADR-035 K.3; D140; slice WS-MV1, 2026-11-24): `changes.subscribe`
+
+A tab subscribes to the image's ordered stream of code changes: `changes.subscribe { since? }` →
+`{ seq }`, the seq `SystemChangeNotifier` published last; with `since` the notifier first replays
+from its ring of 1 024 records what came after it, a gap first for what the ring no longer holds,
+in the same turn as the subscription. The session pushes each record as `changes.changed { kind,
+class, side, selector, epoch, seq, package, origin, workspace }` (`origin` the writer in the
+change journal's words) and each gap — a full queue, a `since` older than the ring, a change no
+record announced — as `changes.gap { lost }`, after which the page reloads its views and checks
+its open editors (WS-MV2). `changes.unsubscribe` → `true`; the end of the session withdraws the
+subscription and, since the tab's dependent registrations end with it, releases them in the
+dependency registry. `code.subscribe` stays for an older page. The security model is unchanged:
+the stream carries what `code.changed` carried, plus who made a change (a session's number, a
+workspace's handle) and its package, to a holder of the page token, who already has full control
+of the image. The shapes are in `docs/web-tools.md`.

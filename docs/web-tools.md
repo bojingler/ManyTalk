@@ -158,7 +158,7 @@ below): on the page or `/ws` it is a wrong token.
 
 | Tool | Element | File | WebSocket operations | Classification |
 |---|---|---|---|---|
-| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event; classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage`; since M8 the method menu (WS-E9.1): `code.implementors`, `code.senders`; the pane menus (WS-E10.1): `code.findClass`, `code.references`, `code.removeProtocol` | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
+| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event (since WS-MV1 also `changes.subscribe`/`changes.unsubscribe`, the numbered stream, with `changes.changed` and `changes.gap`); classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage`; since M8 the method menu (WS-E9.1): `code.implementors`, `code.senders`; the pane menus (WS-E10.1): `code.findClass`, `code.references`, `code.removeProtocol` | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J); under `serve`, also the report of a callback's unhandled error (ADR-021 D.5; since WS-E8.4) |
 | Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in a turn of the session's evaluator actor (since slice WS-E9.0; before it, in the connection's own task, §9), with the turn's authority and the actor's allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line; since M7 **Inspect it** (Ctrl/Cmd-I) opens the result's handle (`object`) in the Inspector, and a failed evaluation's logical stack — class, selector, block or not, of the evaluating process — is listed under the status line (ADR-021 D.5; since WS-E8.4); while the evaluation runs the workspace does not react and shows the busy cursor, and its text is kept across a reload (since WS-E9.0) |
 | Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.elements` (since WS-E9.2), `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the session reads of an object it holds, in a turn of its evaluator actor under that turn's authority (since WS-E9.0), through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`, and since WS-E9.2 `basicSize` and `basicAt:` a page at a time; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
@@ -1316,6 +1316,12 @@ The browser's method editing (`code.*`, since M7; slice WS-E8.1, ADR-021 D.1, C.
 { "id": 15, "result": true }
 { "event": "code.changed", "data": { "kind": "methodRemoved", "class": "Integer", "side": "instance", "selector": "double", "epoch": 1242 } }
 
+{ "id": 17, "op": "changes.subscribe", "args": { "since": 310 } }
+{ "id": 17, "result": { "seq": 312 } }
+{ "event": "changes.changed", "data": { "kind": "methodAdded", "class": "Integer", "side": "instance", "selector": "double", "epoch": 1241, "seq": 311, "package": "Kernel-Numbers", "origin": "browser session 3", "workspace": null } }
+{ "event": "changes.changed", "data": { "kind": "methodRemoved", "class": "Integer", "side": "instance", "selector": "double", "epoch": 1242, "seq": 312, "package": "Kernel-Numbers", "origin": "evaluation in workspace w3f1c09a2b4d5e6f7", "workspace": "w3f1c09a2b4d5e6f7" } }
+{ "event": "changes.gap", "data": { "lost": 1 } }
+
 { "id": 16, "op": "code.export", "args": { "name": "Fraction" } }
 { "id": 16, "result": { "tonel": "\"I am …\"\nClass {\n\t#name : #Fraction, …", "files": [ { "path": "Kernel-Numbers/Fraction.class.st", "tonel": "…" } ] } }
 ```
@@ -1472,7 +1478,20 @@ offers, between two polls, as `code.changed { kind, class, side, selector, epoch
 method kinds, `#classDeclared` and `#globalBound`, and since slice WS-E8.2 the class and package
 kinds `classDefined`, `classChanged`, `classVersioned`, `classRemoved`, `packageDefined` and
 `packageRemoved` (`class` the class's or the package's name, `side` and `selector` `null`) —, so
-every tab that subscribed sees another tab's change. `code.export { name }` or `{ package }` answers
+every tab that subscribed sees another tab's change. Since slice WS-MV1 (ADR-035 K.3)
+`changes.subscribe { since? }` subscribes the tab to the image's ordered stream instead and answers
+`{ seq }`, the number `SystemChangeNotifier` gave the change it published last; with `since` the
+notifier first replays, in the same turn, the changes after it that its ring of 1 024 still holds.
+Each change is pushed as `changes.changed { kind, class, side, selector, epoch, seq, package,
+origin, workspace }` — `seq` its number, `package` the package it concerns (an extension method's own),
+`origin` who made it in the change journal's words (`workspace w…`, `browser session 3`,
+`evaluation in browser session 3`, `recovery`, `null` when nobody said), `workspace` the MCP
+workspace's handle it was made for —, and every gap as `changes.gap { lost }`: changes the tab's
+queue had no room for, a `since` older than the ring, or a change no record announced (the
+notifier's backstop); after a gap the page reads its views again. `changes.unsubscribe` answers
+`true`; a mistyped `since` is a `badRequest`. Until the browser's views register what they show
+(WS-MV2) a subscribed tab receives every change, as with `code.subscribe`, which stays.
+`code.export { name }` or `{ package }` answers
 `{ tonel, files: [{ path, tonel }] }`: the Tonel text of one class in the corpus's file form (the
 comment, the header, every own method under its category, the class side first) or of every class of
 a package — the classes bound to their names, since slice WS-E8.2: a retired version has no file of

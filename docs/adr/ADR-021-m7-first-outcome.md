@@ -673,6 +673,36 @@ into `code.changed` events `{ kind, className, side, selector, epoch }`; `<mt-br
 exactly what changed (the list, the source pane when the shown method changed under it, with a
 "changed elsewhere" mark). Every subscriber keeps receiving the five existing kinds unchanged.
 
+*Amended by ADR-035 K.2 and K.3* (the administrator's decision D140; slice WS-MV1, 2026-11-24):
+
+- **The stream's numbers and origins.** `SystemChangeNotifier` numbers what it publishes — `seq`,
+  its published count, in acceptance order (§15.3) — and hands subscribers a copy of each record
+  carrying it (`SystemChange >> published:package:`). A record names its **package** (an
+  extension method's from its category, else its class's; a package change's own) and its
+  **writer** in the change journal's words (`ChangeJournal writer`, a dynamic binding as `origin`
+  is: `workspace w…`, `browser session 3`, `evaluation in …`, `recovery`), and carries the method
+  a replacement or removal replaced (`previous`), the epoch before (`since`) and how many epoch
+  advances it covers (`advances`). The notifier keeps the latest 1 024 records for replay
+  (`changesSince:`, `subscribeCountingGaps:since:`), and the browser's `changes.subscribe
+  { since? }` answers the latest `seq` and pushes `changes.changed` (C.7's fields with `seq`,
+  `package`, `origin`, `workspace`) and `changes.gap { lost }`; `code.subscribe` stays.
+- **The primitives announce.** Every code change announces itself: the code-modification
+  primitives' own selectors — `primAddSelector:withMethod:`, `primRemoveSelector:`, `Behavior
+  primDefine:` (`#classDeclared`), `primBind` (`#classDefined`, `#classVersioned`), `primUpdate:`
+  (`#classChanged`), `ValueClass primNamed:…`, `Smalltalk primAt:put:`, `primRemoveKey:` — are
+  System's announcing methods, and the `<primitive:>` methods are renamed `private…`, sent by
+  them, by `PackageManager`'s compound sequences (one record each, covering their advances) and
+  by the build's load step (ADR-035 B.7), which announces nothing before anything subscribes.
+- **The backstop.** The notifier counts the epoch's advances against what its records cover;
+  a shortfall a flush finds and no record makes up by the next flush — a private method's
+  change — is published as a gap to every counting subscriber and dependent.
+- **The registry.** `CodeAspect` (a method, a class's definition, comment or protocols, a
+  package's classes or record, the packages, the implementors, senders and references lists, a
+  whole class or package) with `addDependent:` and `removeDependent:`; the notifier's service
+  holds the table (`CodeRegistry`), matches every record against it and delivers
+  `update:with:from:` — the aspect's kind, the record, the aspect — to an actor dependent or the
+  triple on a queue, within ADR-035 K.2's bounds. `subscribe:` stays, a dependent of every aspect.
+
 **C.8 Where M7 installs a changed class, and with what privilege** (ADR-014's implementation
 note: "that code-modification path receives the boot process's privilege for the class — unseal
 its bindings for the duration of `initialize`, re-seal them"; the administrator's question 16). Two

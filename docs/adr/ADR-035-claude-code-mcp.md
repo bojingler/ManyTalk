@@ -3838,3 +3838,126 @@ No Rust changed.
 - **n3**: the wait-chain example of the diagnostics skill looks until both processes wait,
   yielding between looks, instead of sleeping 150 ms against 2 s.
 - **n4**: ADR-021 G.1's amended paragraph within 100 columns.
+
+## Implementation notes of slice WS-MV1 (2026-11-24)
+
+K.9's WS-MV1 row (the administrator's decision D140: K1 (b), K3 (a), K5 (a)): the stream in the
+image (K.3), the code-modification primitives announcing outside the build's load step, the
+unannounced epoch as a gap, WS-RJ1's seam, and the registry (K.2) with its registration API. The
+browser's views are WS-MV2's, Claude Code's registrations, `watch`, the notices and the gate
+WS-MV3's. Begun 2026-11-24 11:10 on WS-RJ1's branch (merged again at 057abc2b); these notes 12:22.
+
+**What was built.**
+
+- **The stream** (`SystemChangeNotifier`, `SystemChange`, `ServiceSubscribers`). Every record the
+  notifier publishes is a copy carrying `seq`, its published count in acceptance order, and its
+  `package` (`SystemChange >> published:package:`); records carry their `writer` (a new dynamic
+  binding, `ChangeJournal writer`, which `PackageManager`'s turn binds to the request's writer and
+  a session's evaluation and test run to `evaluation in` and the session's, `ToolSession >>
+  asEvaluationDo:`), the method a replacement or removal replaced (`previous`), the epoch before
+  (`since`) and the advances they cover (`advances`). The latest 1 024 stay in a ring:
+  `changesSince:` answers the records after a seq or how many the ring lost, `latestSeq` the last
+  seq, and `subscribeCountingGaps:since:` replays and subscribes a counting queue in one turn (a gap
+  mark first for what the ring lost). `ToolSession`'s `changes.subscribe { since? }` and
+  `changes.unsubscribe` push `changes.changed` and `changes.gap` (`docs/web-tools.md`, ADR-008's
+  amendment).
+- **The primitives announce.** The `<primitive:>` methods are renamed `private…` in the four
+  classes the lint allows (`privateAddSelector:withMethod:`, `privateRemoveSelector:`, `Behavior
+  privateDefine:`, `Class >> privateBind`, `privateUpdate:`, `ValueClass privateNamed:…`,
+  `SystemDictionary >> privateAt:put:`, `privateRemoveKey:`); the `prim…` selectors are System's
+  methods that call them and announce — `#methodAdded`/`#methodChanged`, `#methodRemoved`,
+  `#classDeclared` for `primDefine:` and `primNamed:…`, `#classDefined` or `#classVersioned` for
+  `primBind`, `#classChanged`, `#globalBound`, `#classRemoved` —, and `addSelector:withMethod:`,
+  `removeSelector:`, `at:put:`, `removeKey:` and `named:…` delegate to them. `PackageManager`'s
+  class definitions and header changes call the private methods and announce one record covering
+  their advances (an abandoned definition announces `#classDeclared`), and the build's load step
+  (`build.rs`) installs through `privateAddSelector:withMethod:`: a built image's stream starts at
+  `seq` 0 (`tests/project.rs`).
+- **The backstop.** The notifier counts the epoch's advances against what its records cover and
+  publishes a shortfall as a gap (`checkUnannounced`, at each flush), a gap mark to every counting
+  queue and every dependent (`ServiceSubscribers >> addGap:`, `CodeRegistry >> addGap:`).
+- **The registry** (`CodeAspect`, `CodeDependent`, `CodeRegistry`, `CodeRegistryEntry`, in
+  `System`). Aspects of twelve kinds; `anAspect addDependent: aDependent` (`…base:`,
+  `…base:implicit:`) and `removeDependent:`, one-way messages to the notifier, whose turns keep the
+  table, match each published record (`CodeAspect class >> aspectsTouchedBy:packageOf:`, K.2's
+  matching, and for a class's removal or new version and a package's removal every registered
+  aspect naming it) and deliver it once to each dependent so found — `update:with:from:` to an
+  actor, `{ kind. change. aspect }` on a queue —, never to its own maker, whose registrations it
+  re-bases; a registration whose base is older than a ring record touching its aspect gets it at
+  once, one older than the ring a gap mark. The bounds: an owner's limit (2 000 a workspace, 500 a
+  tab) coarsens the class with most registrations of its parts to the whole class, then drops the
+  oldest implicit registration and tells `{ #dropped. n. nil }`; a queue's capacity
+  (`CodeDependent noticeLimit`, 100, for a workspace) bounds the undelivered notices, beyond which
+  one gap mark; a removed method's, class's or package's registrations end with the removal, an
+  owner's with `SystemChangeNotifier releaseDependent:` — `McpEndpoint >> close:` (the idle close
+  and the stop included) and `ToolSession >> finish` (a tab's retirement) call it.
+  `registrationsOf:` counts by kind (`watch` without items).
+- **WS-RJ1's seam** (`McpEndpoint >> takeChange:`): what an evaluation changes through a
+  primitive's own selector arrives as a record and is an `#installed` entry naming its writer
+  (`ChangeJournalEntry installed:`); a private method's change reaches the journal as the
+  notifier's gap, a `#gap` entry; the reader's comparison of an evaluation's epochs (`untracked`)
+  stays the backstop, unchanged.
+- **Tests.** `SystemChangeNotifierTest` (5 new: `seq`, the ring on a notifier of its own, packages
+  and writers, the primitives' selectors announcing, the backstop's gap), `CodeRegistryTest` (12:
+  aspects, matching, a queue's and an actor's delivery, the owner's own change, the base, the
+  ring's gap, the bounds, a full queue, the registrations' end, the backstop for dependents),
+  `ToolSessionTest >> testStreamsChangesWithTheirSeqOriginAndPackage`, `McpEndpointTest >>
+  testAPrimitivesChangeIsAnInstalledEntry` and `testTheSeamHasNoSecondPath` over the private
+  methods, and `tests/project.rs`'
+  `the_load_step_announces_nothing_and_the_primitives_own_selectors_do`.
+
+**Departures and decisions of the slice, each with its reason.**
+
+1. *The primitives announce through their own selectors, not their `<primitive:>` methods.* A
+   primitive method's body runs only when the primitive fails, so it cannot announce a success,
+   and `Kernel-Objects` and `Kernel-Values`, which declare them, load before `System`'s notifier.
+   K.2's "the code-modification primitives gain the announcement" is read as the selectors J.9
+   names; the pragma methods are `private…`. J.9's boundary therefore moves from the `prim…`
+   selectors to the `private…` ones, which only the announcing methods, `PackageManager`'s
+   sequences, the load step and the tests send (`testTheSeamHasNoSecondPath`).
+2. *The backstop counts advances, judged one flush late.* A record reaches the notifier as late as
+   its process takes between its primitive and its `notify:`, so a shortfall is a gap only when the
+   next flush finds it still not made up, a record whose epoch before is older than the first
+   flush's counting for it. A process held across two flushes between its primitive and its record
+   shows as a false gap and then as its record — more notices, never fewer. The count starts when
+   something listens (a subscription or registration after none, or a new life of the image, whose
+   epoch starts at 0), in the notifier's turn: a change no record announces between a listener's
+   send and that turn is not counted.
+3. *A registration's base is the stream's `seq`* (`SystemChangeNotifier latestSeq` before the
+   read), which orders it exactly against the records; K.4 item 3's `base` token of the epoch and
+   the hash is the tools' (WS-MV3), the registry's base its `seq` part.
+4. *The kinds' names*: K.2's coarse class and package are `#class` and `#package`, so the package
+   record is `#packageRecord`.
+5. *One delivery per dependent per change*, from the most specific aspect it registered, not one
+   per aspect: a notice per change is what K.4 item 1 counts.
+6. *The origin is the change journal's writer word and the workspace handle.* K.3's "a workspace
+   and its number" — the workspace's number is the endpoint's (WS-MV3 adds it to a notice); a
+   tab's number is in its word. A durable session's evaluator now names its session
+   (`ToolSession >> sessionNumber`), so that a tab's evaluation is `evaluation in browser session
+   3`, where WS-RJ1's journal wrote `mcp`.
+7. *A record carries no time*: the notifier is in `System`, the clock in `Web-Server`; the
+   browser and the endpoint stamp a record when they take it (`corpus/Web-Server/PRIMITIVES.md`).
+8. *The record's package is the notifier's* (`CodeRegistry >> packageOfChange:`), from the
+   package names it knows — the image's, and those its records define and remove —, since
+   `PackageManager`'s turns ask the notifier and must not be asked back.
+9. *`changes.subscribe` delivers every change* until the browser's views register (WS-MV2), as
+   `code.subscribe` does; it is the stream's seam, not yet K.3's narrowed one.
+10. *The bounds' last resort*: with no implicit registration left the oldest explicit one goes,
+    told the same way; a registration a coarsened class covers is not added again.
+11. *K.11's costs are not read*: no timed runs this round. Per record the matching scans the
+    literal frames of two methods and looks the aspects up in one dictionary; a registration scans
+    the ring back to its base.
+
+**Seams for WS-MV2 and WS-MV3.** A tab's dependent is `CodeDependent tab: number notifying: aQueue`
+and a workspace's `CodeDependent workspace: handle notifying: (SharedQueue new: CodeDependent
+noticeLimit)`; a read takes `SystemChangeNotifier latestSeq` before it and registers `anAspect
+addDependent: aDependent base: thatSeq implicit: true`, `watch` the same with `implicit: false`,
+`unwatch` is `removeDependent:`, `watch` without items `registrationsOf:`; the notices are what the
+queue holds — triples, gap marks, drops —, and the gate settles them by `SystemChangeNotifier flush`
+before it drains. The registrations end at `close:` and `finish` already. A Changes view reads
+`changesSince:`.
+
+**Checks.** The image suite once under the reference executor (1 985 tests, 0 failed);
+`Kernel-Tests`, `Web-Tools`, `Mcp-Server` and `Web-Server` under `--parallel` (1 311, 0 failed);
+`manytalk lint corpus`; `cargo test -p manytalk` for `forged_receivers`, `run`, `journal` and `project`; the
+primitives' count test; clippy and rustdoc for `manytalk`; `tools/docs_check.py`.
