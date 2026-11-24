@@ -2,11 +2,13 @@
 
 The dialog (elicitationParamsFor:): form mode — the target, who changed it and when, the two versions' difference cut to diffLineLimit lines (sources: no credential, as form mode allows) — and one choice, decision, of two words (replace or keep for a write, accept or keep for the files; keep by default). decisionIn: reads an ElicitResult: accept with the first word is the yes, anything else — keep, decline, cancel, a malformed answer — the no.
 
-diffFrom:to: is a line difference by the longest common subsequence (at most diffLinesCompared lines a side; longer texts are shown cut instead), the changed lines with one line of context, - for theirs and + for yours."
+diffFrom:to: is a line difference by the longest common subsequence (at most diffLinesCompared lines a side; longer texts are shown cut instead), the changed lines with one line of context, - for theirs and + for yours.
+
+The browser page (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b). The endpoint numbers me when it keeps me (number:, its count: a name, never my nonce) and, where a listener serves browser tabs on the image (beServedByPage), publishes my board record (boardRecord: the number, kind, workspace, its session number, the tool, the dialog's text, the page's choices, when I was asked and expire, wall clock) for the page's Approvals view; the dialog's text then names me there. The page's answer reaches me as the dialog's does — decide:by:, the endpoint settling a held call at once and keeping the decision for a retry otherwise; the first answer decides (decidedBy says whose). Under --approve-in browser (beBrowserOnly) the dialog's choices are continue and keep (dialogChoices): its continue is #continue (decisionIn:), which holds a retry for the page's answer up to the endpoint's browserHoldMillis (holdUntil:), and anything else is the no — a hook that answers the dialog can decline, never approve."
 Class {
 	#name : #McpApproval,
 	#superclass : #IdentityObject,
-	#instVars : [ 'nonce', 'kind', 'tool', 'argumentsText', 'workspaceHandle', 'targets', 'message', 'choices', 'expires', 'serverRequestId', 'call', 'theirs', 'decision' ],
+	#instVars : [ 'nonce', 'kind', 'tool', 'argumentsText', 'workspaceHandle', 'targets', 'message', 'choices', 'expires', 'serverRequestId', 'call', 'theirs', 'decision', 'number', 'workspaceNumber', 'browserOnly', 'served', 'decidedBy', 'holdUntil', 'askedWall' ],
 	#category : 'Mcp-Server'
 }
 
@@ -137,7 +139,10 @@ McpApproval >> setKind: aKind tool: aToolName arguments: someArguments workspace
 	message := aString.
 	choices := aPair.
 	theirs := aTextOrNil.
-	expires := SystemClock monotonicMillis + self class lifetimeMillis
+	expires := SystemClock monotonicMillis + self class lifetimeMillis.
+	askedWall := SystemClock wallMillis.
+	browserOnly := false.
+	served := false
 ]
 
 { #category : #accessing }
@@ -209,9 +214,103 @@ McpApproval >> decide: aDecision [
 	decision := aDecision
 ]
 
+{ #category : #reading }
+McpApproval >> decide: aDecision by: aWhoOrNil [
+	"decide:, and whose answer it was — 'the dialog', 'browser session 3' — once (slice WS-MV3b): the first answer decides."
+	self decide: aDecision.
+	decidedBy := aWhoOrNil
+]
+
+{ #category : #reading }
+McpApproval >> decidedBy [
+	"Whose answer decided me — 'the dialog', 'browser session 3' — or nil."
+	^ decidedBy
+]
+
+{ #category : #accessing }
+McpApproval >> number [
+	"My number on the page, the endpoint's count, or nil before it kept me (slice WS-MV3b)."
+	^ number
+]
+
+{ #category : #accessing }
+McpApproval >> number: anInteger workspaceNumber: aSessionNumberOrNil [
+	"Numbered by the endpoint that keeps me, with the asking workspace's session number for the page."
+	number := anInteger.
+	workspaceNumber := aSessionNumberOrNil
+]
+
+{ #category : #accessing }
+McpApproval >> isServedByPage [
+	"Whether a browser page lists me (beServedByPage)."
+	^ served == true
+]
+
+{ #category : #accessing }
+McpApproval >> beServedByPage [
+	served := true
+]
+
+{ #category : #accessing }
+McpApproval >> isBrowserOnly [
+	"Whether only the page's answer says yes (--approve-in browser)."
+	^ browserOnly == true
+]
+
+{ #category : #accessing }
+McpApproval >> beBrowserOnly [
+	browserOnly := true
+]
+
+{ #category : #accessing }
+McpApproval >> holdUntil [
+	"Until when, on the monotonic clock, a 2026-07-28 retry is held for the page's answer, or nil."
+	^ holdUntil
+]
+
+{ #category : #accessing }
+McpApproval >> holdUntil: aMillisOrNil [
+	holdUntil := aMillisOrNil
+]
+
+{ #category : #accessing }
+McpApproval >> choices [
+	"The page's choices { yes word. no word. what yes does. what no does }: replace and keep, accept and keep."
+	^ choices
+]
+
+{ #category : #accessing }
+McpApproval >> dialogChoices [
+	"The dialog's choices: the page's, or under --approve-in browser continue and keep — continue waits for the page's answer."
+	browserOnly == true ifFalse: [ ^ choices ].
+	^ { 'continue'. choices at: 2. 'wait here for the answer you give in the browser page (approval ', number printString, ')'. choices at: 4 }
+]
+
+{ #category : #accessing }
+McpApproval >> dialogMessage [
+	"The dialog's text: mine, and where a page lists me where to answer there."
+	served == true ifFalse: [ ^ message ].
+	browserOnly == true ifTrue: [ ^ message, '
+This image takes the answer in its browser page alone: under Approvals, approval ', number printString, ', choose ', (choices at: 1), ' or ', (choices at: 2), ' there. continue: wait here for that answer.' ].
+	^ message, '
+You can answer here or in the image''s browser page, under Approvals (approval ', number printString, ').'
+]
+
+{ #category : #rendering }
+McpApproval >> boardRecord [
+	"My record for the browser page's board (Web-Server's ApprovalBoard): a read-only Array of values — number, kind, workspace handle, its session number, tool, the dialog's text without the page's own line, the page's choices, when asked and when I expire (wall-clock milliseconds), #pending, nil."
+	^ { number. kind. workspaceHandle. workspaceNumber. tool. message. choices asArray asReadOnlyCopy. askedWall. askedWall + self class lifetimeMillis. #pending. nil } asReadOnlyCopy
+]
+
 { #category : #testing }
 McpApproval >> isExpired [
 	^ SystemClock monotonicMillis >= expires
+]
+
+{ #category : #testing }
+McpApproval >> expireNow [
+	"Expire at once (for the tests: ten minutes are not waited for)."
+	expires := SystemClock monotonicMillis
 ]
 
 { #category : #testing }
@@ -224,19 +323,20 @@ McpApproval >> matches: anMcpCall [
 
 { #category : #rendering }
 McpApproval >> elicitationParamsFor: aVersionOrNil [
-	"The params of my elicitation/create in form mode: the message and a flat schema of one choice. The 2025-06-18 revision has no mode field (it came with URL mode in 2025-11-25): left out there."
-	| params |
+	"The params of my elicitation/create in form mode: the message and a flat schema of one choice (since slice WS-MV3b the dialog's message and choices, dialogMessage, dialogChoices). The 2025-06-18 revision has no mode field (it came with URL mode in 2025-11-25): left out there."
+	| params shown |
+	shown := self dialogChoices.
 	params := Dictionary new
-		at: 'message' put: message;
+		at: 'message' put: self dialogMessage;
 		at: 'requestedSchema' put: (Dictionary new
 			at: 'type' put: 'object';
 			at: 'properties' put: (Dictionary new
 				at: 'decision' put: (Dictionary new
 					at: 'type' put: 'string';
 					at: 'title' put: 'Your choice';
-					at: 'description' put: (choices at: 1), ': ', (choices at: 3), '; ', (choices at: 2), ': ', (choices at: 4);
-					at: 'enum' put: { choices at: 1. choices at: 2 };
-					at: 'default' put: (choices at: 2);
+					at: 'description' put: (shown at: 1), ': ', (shown at: 3), '; ', (shown at: 2), ': ', (shown at: 4);
+					at: 'enum' put: { shown at: 1. shown at: 2 };
+					at: 'default' put: (shown at: 2);
 					yourself);
 				yourself);
 			at: 'required' put: #('decision');
@@ -259,18 +359,20 @@ McpApproval >> inputRequestsFor: aVersionOrNil [
 
 { #category : #reading }
 McpApproval >> decisionIn: anElicitResultOrNil [
-	"#yes for an accept whose decision is my first choice, #no for anything else — keep, decline, cancel, a missing or malformed answer (the user's word alone says yes)."
+	"#yes for an accept whose decision is my first choice, #no for anything else — keep, decline, cancel, a missing or malformed answer (the user's word alone says yes). Under --approve-in browser (slice WS-MV3b) the dialog's first choice, continue, is #continue — wait for the page's answer — and nothing the dialog says is #yes."
 	| content |
 	(anElicitResultOrNil isKindOf: Dictionary) ifFalse: [ ^ #no ].
 	(anElicitResultOrNil at: 'action' ifAbsent: [ nil ]) = 'accept' ifFalse: [ ^ #no ].
 	content := anElicitResultOrNil at: 'content' ifAbsent: [ nil ].
 	(content isKindOf: Dictionary) ifFalse: [ ^ #no ].
-	^ (content at: 'decision' ifAbsent: [ nil ]) = (choices at: 1) ifTrue: [ #yes ] ifFalse: [ #no ]
+	(content at: 'decision' ifAbsent: [ nil ]) = (self dialogChoices at: 1) ifFalse: [ ^ #no ].
+	^ browserOnly == true ifTrue: [ #continue ] ifFalse: [ #yes ]
 ]
 
 { #category : #reading }
 McpApproval >> actionIn: anElicitResultOrNil [
-	"The answer's action as the reply names it: accept, decline or cancel, or none."
+	"The answer's action as the reply names it: accept, decline or cancel, or none — since slice WS-MV3b, an answer the page gave, 'in the browser page, browser session 3'."
+	((decidedBy isKindOf: String) and: [ decidedBy beginsWith: 'browser' ]) ifTrue: [ ^ 'in the browser page, ', decidedBy ].
 	(anElicitResultOrNil isKindOf: Dictionary) ifFalse: [ ^ 'none' ].
 	^ ((anElicitResultOrNil at: 'action' ifAbsent: [ nil ]) ifNil: [ 'none' ]) asString
 ]

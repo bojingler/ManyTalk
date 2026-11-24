@@ -202,6 +202,18 @@ impl BigIntegerOps for StubBigIntegers {
     }
 }
 
+/// Who runs a host primitive, as the host is told before the primitive reaches it
+/// ([`Host::caller`]; slice WS-MV3b, its review's M1): an actor's turn by its actor — every turn
+/// of one actor is one caller, whatever its process —, any other process by its pid. A host that
+/// binds a resource to its holder (`manytalk`'s socket handles) refuses every other caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HostCaller {
+    /// A turn of the actor: its slot and generation (`ActorId`), as one number.
+    Actor(u64),
+    /// A process that is no actor's turn: its pid.
+    Process(u64),
+}
+
 /// Why the host declined a request; the primitive fails.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostError {
@@ -570,6 +582,13 @@ pub trait Host {
     fn admits(&self, op: &str, pid: u64) -> bool {
         let _ = (op, pid);
         true
+    }
+    /// Who runs the host primitive about to reach the host (slice WS-MV3b, its review's M1): the
+    /// synchronous and the suspending host primitives tell the host before every call, so that a
+    /// host that binds a resource to its holder can refuse every other caller. The default
+    /// ignores it.
+    fn caller(&mut self, caller: HostCaller) {
+        let _ = caller;
     }
     /// The synchronous `Web-*` host primitives (`netListen`, `clockWallMillis`, ...; ADR-011
     /// B.3 "stay synchronous external effects"): `op` is the primitive name, `args` the receiver

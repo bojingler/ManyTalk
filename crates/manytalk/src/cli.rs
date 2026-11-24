@@ -67,7 +67,7 @@ Commands:
                                   run the image's SUnit tests, one process per test and seed
   serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>] [--open]
         [--token-file <file>] [--mcp [--mcp-token-file <file>] [--mcp-tools all|read]
-        [--watch on|off] [--approval call|task]]
+        [--watch on|off] [--approval call|task] [--approve-in any|browser]]
                                   serve the browser tools on 127.0.0.1 and print their URL;
                                   with --mcp also the MCP endpoint at /mcp (ADR-035 C.5)
   run, test, serve and lint --project <dir> [--kernel <dir>]
@@ -77,7 +77,7 @@ Commands:
                                   (ADR-035 B)
   mcp [--project <dir> [--kernel <dir>] | --image <image>] [--web-port <n> --token-file <file>]
       [--trace-file <file>] [--mcp-tools all|read] [--watch on|off] [--approval call|task]
-      [--list-tools]
+      [--approve-in any|browser] [--list-tools]
                                   serve the image's MCP endpoint over standard input and output,
                                   for Claude Code or another MCP client (ADR-035 C.3)
   mcp header (--token-file <file> | --port <n>)
@@ -401,7 +401,7 @@ macro_rules! serve_usage {
 Usage: manytalk serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>]
                       [--open] [--token-file <file>]
                       [--mcp [--mcp-token-file <file>] [--mcp-tools all|read]
-                      [--watch on|off] [--approval call|task]]
+                      [--watch on|off] [--approval call|task] [--approve-in any|browser]]
 
 Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
 directory, else kernel.mtimage next to the executable (the release archive's layout; built
@@ -463,8 +463,9 @@ Options:
                              when empty or written by manytalk
   --mcp                      also serve the MCP endpoint at /mcp (ADR-035 C.5), with a token of
                              its own; under --project its code tools write the project's sources
-                             root, as the browser does, and the command takes the project's lock
-                             (<dir>/build/mcp.lock), as manytalk mcp --project does
+                             root, as the browser does (every --project takes the project's lock,
+                             <dir>/build/mcp.lock, as manytalk mcp --project does: a second
+                             process for the project serves it read-only)
   --mcp-token-file <file>    with --mcp: the file the MCP token is written to, alone (default
                              ~/.manytalk/tokens/<port>.mcp.token, outside every project): created
                              afresh, readable by its user alone, removed at a clean stop and at
@@ -481,6 +482,9 @@ Options:
                              asks the user — call (the default): on the tools/call itself, by
                              elicitation; task: as an MCP task awaiting the user, where the
                              request carries the tasks extension (ADR-035 K.4 item 6)
+  --approve-in any|browser   with --mcp: where the user approves such a write — any (the
+                             default): Claude Code's dialog or the page's Approvals; browser: the
+                             page alone, the dialog's answer never a yes (D142)
   --level0                   run restricted Level 0 in every connection's doit (ADR-022 A.1;
                              also --level0=restricted), off by default; --level0=broad runs
                              broader Level 0 (ADR-028 A.2)
@@ -529,11 +533,13 @@ command's own notes — goes to standard error. Both eras of MCP are served: the
 or printed unless --web-port asks.
 
 With --project <dir> and a project.st there, the command takes the project's lock
-(<dir>/build/mcp.lock: a second manytalk mcp for the project, or one while manytalk serve
---project --mcp serves it, is refused, naming the holder; a lock whose holder is gone is taken
-over), removes the temporary files an interrupted write left in the sources root, builds the
-project's image afresh from the kernel's corpus and the project's sources root, and lets the
-endpoint's code tools write the project's sources root alone (ADR-035 B.5).
+(<dir>/build/mcp.lock; a lock whose holder is gone is taken over), removes the temporary files an
+interrupted write left in the sources root, builds the project's image afresh from the kernel's
+corpus and the project's sources root, and lets the endpoint's code tools write the project's
+sources root alone (ADR-035 B.5). The lock refuses no start (ADR-035 K.7): while another manytalk
+mcp or a manytalk serve --project holds it, this one serves the project read-only, naming that
+process, and keeps no change journal. A file changed on disk is never overwritten: the image
+notices it and adopt_changes takes it in on the user's approval (K.8).
 Without a project.st it serves the kernel image with no write grant and takes no lock.
 
 The end of standard input, SIGHUP (the terminal closed), SIGINT and SIGTERM stop it cleanly:
@@ -566,6 +572,9 @@ Options:
                              user: call (the default), on the tools/call itself by elicitation;
                              task, as an MCP task awaiting the user where the request carries
                              the tasks extension (ADR-035 K.4 item 6)
+  --approve-in any|browser   where the user approves such a write: any (the default), the dialog
+                             or the browser page's Approvals; browser, the page alone, the
+                             dialog's answer never a yes — needs --web-port (D142)
   --list-tools               print the tool table of a fresh image — the tools/list definitions,
                              one JSON object a line, in the table's order — and exit
 
@@ -1347,6 +1356,17 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
                     .get_or_insert_with(Default::default)
                     .approval_task = task;
             }
+            "--approve-in" => {
+                let browser = crate::mcp::NoticeOptions::parse_approve_in(&value(
+                    args,
+                    &mut i,
+                    "--approve-in",
+                )?)?;
+                serve
+                    .mcp_notices
+                    .get_or_insert_with(Default::default)
+                    .approve_in_browser = browser;
+            }
             flag if is_help(flag) => return Ok(Command::Help(Some("serve".into()))),
             flag => {
                 if !parse_runtime_flag(args, &mut i, &mut serve.runtime)? {
@@ -1370,7 +1390,7 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
             || serve.mcp_notices.is_some())
     {
         return Err(
-            "`--mcp-token-file`, `--mcp-tools`, `--watch` and `--approval` are options of the MCP endpoint: add `--mcp` (ADR-035 C.5)"
+            "`--mcp-token-file`, `--mcp-tools`, `--watch`, `--approval` and `--approve-in` are options of the MCP endpoint: add `--mcp` (ADR-035 C.5)"
                 .to_string(),
         );
     }
@@ -1460,6 +1480,11 @@ fn parse_mcp(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
                 mcp.notices.approval_task =
                     crate::mcp::NoticeOptions::parse_approval(&value(args, &mut i, "--approval")?)?;
             }
+            "--approve-in" => {
+                mcp.notices.approve_in_browser = crate::mcp::NoticeOptions::parse_approve_in(
+                    &value(args, &mut i, "--approve-in")?,
+                )?;
+            }
             flag if is_help(flag) => return Ok(Command::Help(Some("mcp".into()))),
             flag => {
                 if !parse_runtime_flag(args, &mut i, &mut mcp.runtime)? {
@@ -1479,6 +1504,12 @@ fn parse_mcp(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
     }
     if mcp.list_tools && (mcp.web_port.is_some() || mcp.trace_file.is_some()) {
         return Err("`--list-tools` prints the tool table and serves nothing".to_string());
+    }
+    if mcp.notices.approve_in_browser && mcp.web_port.is_none() {
+        return Err(
+            "`--approve-in browser` takes the user's approval in the browser page alone: add `--web-port` and `--token-file`, which serve the page on the same image (D142)"
+                .to_string(),
+        );
     }
     Ok(Command::Mcp(mcp))
 }
@@ -2287,7 +2318,8 @@ mod tests {
             mcp.notices,
             crate::mcp::NoticeOptions {
                 watch: true,
-                approval_task: true
+                approval_task: true,
+                approve_in_browser: false
             }
         );
         let Command::Mcp(mcp) = parse(&args(&["mcp", "--watch", "${user_config.watch}"])).unwrap()
@@ -2299,13 +2331,35 @@ mod tests {
             mcp.notices.host_pairs(),
             [
                 ("watch", "off".to_string()),
-                ("approval", "call".to_string())
+                ("approval", "call".to_string()),
+                ("approveIn", "any".to_string())
             ]
+        );
+        // D142 (slice WS-MV3b): the browser page alone approves, which needs a page.
+        let Command::Mcp(mcp) = parse(&args(&[
+            "mcp",
+            "--web-port",
+            "0",
+            "--token-file",
+            "t",
+            "--approve-in",
+            "browser",
+        ]))
+        .unwrap() else {
+            panic!("not mcp");
+        };
+        assert!(mcp.notices.approve_in_browser);
+        assert_eq!(
+            mcp.notices.host_pairs()[2],
+            ("approveIn", "browser".to_string())
         );
         for (refused, says) in [
             (&["mcp", "--watch", "maybe"][..], "on or off"),
             (&["mcp", "--approval", "later"], "on the call or as a task"),
             (&["serve", "--watch", "on"], "add `--mcp`"),
+            (&["mcp", "--approve-in", "browser"], "add `--web-port`"),
+            (&["mcp", "--approve-in", "dialog"], "the browser page alone"),
+            (&["serve", "--approve-in", "browser"], "add `--mcp`"),
         ] {
             let error = parse(&args(refused)).unwrap_err();
             assert!(error.contains(says), "{refused:?}: {error}");
@@ -2319,9 +2373,16 @@ mod tests {
             serve.mcp_notices,
             Some(crate::mcp::NoticeOptions {
                 watch: false,
-                approval_task: true
+                approval_task: true,
+                approve_in_browser: false
             })
         );
+        let Command::Serve(serve) =
+            parse(&args(&["serve", "--mcp", "--approve-in", "browser"])).unwrap()
+        else {
+            panic!("not serve");
+        };
+        assert!(serve.mcp_notices.unwrap().approve_in_browser);
         assert_eq!(
             parse(&args(&["mcp", "--help"])).unwrap(),
             Command::Help(Some("mcp".into()))

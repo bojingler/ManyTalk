@@ -28,6 +28,9 @@ pub(crate) const CONTROL_REFERENCE: PrimFn = actors::prim_control_reference;
 pub(crate) const CURRENT: PrimFn = actors::prim_current;
 /// `Actor class >> currentControl`.
 pub(crate) const CURRENT_CONTROL: PrimFn = actors::prim_current_control;
+/// `Actor class >> privateDeclareEnvironment:` (§13.3; slice WS-MV3b): the declared
+/// initialization environment, from the init turn.
+pub(crate) const DECLARE_ENVIRONMENT: PrimFn = actors::prim_declare_environment;
 /// `ActorMessage >> privateRunOn:` (the entry send of a turn, ADR-017 C.5).
 pub(crate) const MESSAGE_RUN: PrimFn = actors::prim_message_run;
 /// `RuntimeDiagnostics class >> actors` (ADR-017 F.1).

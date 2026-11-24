@@ -31,6 +31,8 @@
 //! | `sourcesWritten` | path relative to the sources root (String) | [`crate::journal::Journal::written`] | `ByteArray` of the hash, or `nil` |
 //! | `journalRecovery` | — | [`crate::journal::Journal::recovery`] | `ByteArray` of JSON, or `nil` without a journal |
 //! | `journalEntry` | seq (SmallInteger) | [`crate::journal::Journal::entry`] | `ByteArray` of JSON, or `nil` |
+//! | `sourcesDiverged` | `nil`, or an Array of paths relative to the sources root; texts (0 or 1) | [`crate::sources::Sources::diverged`] (every sources root; ADR-035 K.8) | `ByteArray` of JSON |
+//! | `sourcesRebase` | path relative to the sources root (String), hash (String, or `absent`), journal (0 or 1) | [`crate::sources::Sources::rebase`], and with journal 1 — a file taken in, not one the poll found the image's — the journal's expectation ([`crate::journal::Journal::rebase`]) | SmallInteger 1 when taken in, 0 when the file changed again |
 //! | `stdioReadLine` | — | the line channel's input ([`crate::channel::Inbox::take`]; `manytalk mcp` alone) | `ByteArray` of the next line, `nil` when none waits, a SmallInteger for a line too long that was dropped (its length), an empty `ByteArray` at the end of the input |
 //! | `stdioWriteLine` | message (String or ByteArray, no line end) | the line channel's output ([`crate::channel::Outbox::write_line`]; `manytalk mcp` alone) | `nil` |
 //!
@@ -97,7 +99,7 @@
 //! serve` keeps nothing). The commands drain the service before they read the device
 //! (`Session::drain_transcript`).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -114,7 +116,7 @@ use mt_core::{Branch, ClassIndex, Format, Oop, ServiceId};
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_interp::{
     ClassDefinitionSpec, ClassSideBinding, CompileRequest, DeclaredBindingsUpdate, DefinedKind,
-    DefinedShape, Host, HostError, SchemaDefault,
+    DefinedShape, Host, HostCaller, HostError, SchemaDefault,
 };
 use mt_net::{Handle, Operation, OperationId, Outcome, SyncNet};
 use mt_sched::Scheduler;
@@ -271,12 +273,88 @@ pub struct HostSettings {
     /// and the journal's reads. While one is granted, every `fileWrite` into the sources root is
     /// followed, so that the rewind's detection knows what the root should hold (J.7).
     pub journal: Shared<Option<Arc<crate::journal::Journal>>>,
+    /// The sources root's bases (ADR-035 K.7, K.8; slice WS-MV5; [`crate::sources`]): set with
+    /// [`sources_root`](Self::sources_root) by `serve` and `mcp`, so that every `fileWrite` into
+    /// the root is compared with what the image last read or wrote there — refused with a
+    /// conflict when the file changed since —, and refused in a process that reads the project
+    /// only; `None` (the default) compares nothing.
+    pub sources: Shared<Option<Arc<crate::sources::Sources>>>,
     /// The one process the channel is granted to: `manytalk mcp`'s serving process, whose
     /// endpoint reads and writes the lines (the slice review's m1). Every other process — an
     /// evaluation, a browser tab's session, a test — is refused both primitives before effect
     /// ([`mt_interp::Host::admits`]), so that none forges a message to the client or takes one of
     /// its requests.
     pub channel_owner: Shared<Option<u64>>,
+    /// Who holds each socket handle the image opened or accepted (slice WS-MV3b, its review's M1;
+    /// [`NetOwners`]): every net primitive on a handle is refused to any other caller.
+    pub net_owners: Shared<NetOwners>,
+}
+
+/// The holders of the image's socket handles (slice WS-MV3b, its review's M1). `mt-net` numbers
+/// its handles 1, 2, 3, … in one namespace, and before this table every process could use any of
+/// them — an evaluation took the web server's page requests from its listener and wrote frames
+/// into a tab's socket. Now a handle is held by the caller ([`mt_interp::HostCaller`]) that opened
+/// (`netListen`) or accepted (`netAccept`) it — an actor's turns as the actor, so that the
+/// listener actor's every turn holds its listener — and every primitive on it from another caller
+/// is refused before effect, as `admits` refuses the stdio channel. A holder passes a handle on as
+/// a capability: `netHandOver` answers a fresh key of 16 bytes of operating-system entropy, and the
+/// caller that presents it with `netClaim` holds the handle from then on, the key spent — the
+/// listener actor's init turn claims the listener its spawner bound, a connection task the
+/// connection the listener accepted, a durable session the socket another connection task hands
+/// it. A handle the table never saw — one the host itself bound and handed to the image — is held
+/// by its first caller.
+#[derive(Debug, Default)]
+pub struct NetOwners {
+    holders: HashMap<u32, HostCaller>,
+    keys: HashMap<u32, Vec<u8>>,
+}
+
+impl NetOwners {
+    /// Whether `caller` may use `handle`: its holder, or the first caller of a handle never seen.
+    fn admits(&mut self, handle: Handle, caller: Option<HostCaller>) -> bool {
+        let Some(caller) = caller else {
+            // A call that no primitive made (the host's own, its tests): nobody to refuse.
+            return true;
+        };
+        *self.holders.entry(handle.0).or_insert(caller) == caller
+    }
+
+    /// `caller` holds `handle` from now on (it opened, accepted or claimed it).
+    fn hold(&mut self, handle: Handle, caller: Option<HostCaller>) {
+        if let Some(caller) = caller {
+            self.holders.insert(handle.0, caller);
+        }
+    }
+
+    /// The handle is gone (`netClose`).
+    fn forget(&mut self, handle: Handle) {
+        self.holders.remove(&handle.0);
+        self.keys.remove(&handle.0);
+    }
+
+    /// `key` offered for `handle`, the one its holder handed out last; spent by a claim.
+    fn offer(&mut self, handle: Handle, key: Vec<u8>) {
+        self.keys.insert(handle.0, key);
+    }
+
+    /// Whether `key` is the one offered for `handle`, compared in constant time; a match spends it
+    /// and makes `caller` the holder.
+    fn claim(&mut self, handle: Handle, key: &[u8], caller: Option<HostCaller>) -> bool {
+        let Some(offered) = self.keys.get(&handle.0) else {
+            return false;
+        };
+        let same = offered.len() == key.len()
+            && offered
+                .iter()
+                .zip(key)
+                .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+                == 0;
+        if same {
+            self.keys.remove(&handle.0);
+            self.hold(handle, caller);
+        }
+        same
+    }
 }
 
 impl HostSettings {
@@ -349,6 +427,18 @@ fn image_path(path: &str) -> PathBuf {
 pub struct NetPool(OnceLock<SyncNet>);
 
 impl NetPool {
+    /// Adopts a listener the host bound (ADR-035 J.6, slice WS-RJ2; [`SyncNet::adopt_listener`]):
+    /// its handle and port.
+    pub fn adopt_listener(
+        &self,
+        sched: &Arc<Scheduler>,
+        listener: std::net::TcpListener,
+        handshake: Option<mt_net::Handshake>,
+    ) -> Result<(u32, u16), mt_net::NetError> {
+        let (handle, port) = self.get(sched).adopt_listener(listener, handshake)?;
+        Ok((handle.0, port))
+    }
+
     fn get(&self, sched: &Arc<Scheduler>) -> &SyncNet {
         self.0.get_or_init(|| {
             let sched = Arc::clone(sched);
@@ -373,6 +463,8 @@ pub struct CliHost {
     settings: Arc<HostSettings>,
     sched: Arc<Scheduler>,
     net: Arc<NetPool>,
+    /// Who runs the host primitive being served ([`Host::caller`]; slice WS-MV3b).
+    caller: Option<HostCaller>,
 }
 
 impl CliHost {
@@ -397,6 +489,7 @@ impl CliHost {
             settings,
             sched,
             net,
+            caller: None,
         }
     }
 
@@ -427,6 +520,16 @@ impl CliHost {
         })
     }
 
+    /// The sources root's bases (ADR-035 K.8), or the refusal of a command that granted none.
+    fn sources(&self) -> Result<Arc<crate::sources::Sources>, HostError> {
+        self.settings.sources.borrow().clone().ok_or_else(|| {
+            HostError::Io(
+                "no sources root is granted to this image (--project and --sources-dir grant one)"
+                    .to_string(),
+            )
+        })
+    }
+
     /// The text of a byte-object argument.
     fn text_of(heap: &Heap, oop: Oop) -> Result<String, HostError> {
         String::from_utf8(bytes_of(heap, oop)?).map_err(|_| HostError::Unsupported)
@@ -437,16 +540,16 @@ impl CliHost {
         let arg = |i: usize| args.get(i).copied().ok_or(HostError::Unsupported);
         Ok(match op {
             "netAccept" => Operation::Accept {
-                listener: handle(arg(1)?)?,
+                listener: self.held(arg(1)?)?,
                 timeout: timeout(heap, arg(2)?)?,
             },
             "netRead" => Operation::Read {
-                connection: handle(arg(1)?)?,
+                connection: self.held(arg(1)?)?,
                 max: usize::try_from(integer(arg(2)?)?).map_err(|_| HostError::Unsupported)?,
                 timeout: timeout(heap, arg(3)?)?,
             },
             "netWrite" => Operation::Write {
-                connection: handle(arg(1)?)?,
+                connection: self.held(arg(1)?)?,
                 bytes: bytes_of(heap, arg(2)?)?,
                 timeout: timeout(heap, arg(3)?)?,
             },
@@ -469,6 +572,24 @@ impl CliHost {
         })
     }
 
+    /// The handle `oop` names, when the caller holds it ([`NetOwners`]; slice WS-MV3b, its
+    /// review's M1); refused before effect otherwise, as every other caller's use is.
+    fn held(&self, oop: Oop) -> Result<Handle, HostError> {
+        let handle = handle(oop)?;
+        if self
+            .settings
+            .net_owners
+            .borrow()
+            .admits(handle, self.caller)
+        {
+            Ok(handle)
+        } else {
+            Err(HostError::Io(
+                "the socket handle is not this process's: it is held by the process that opened, accepted or claimed it".to_string(),
+            ))
+        }
+    }
+
     /// A completion's outcome as the primitive's answer.
     fn answer(
         &self,
@@ -478,7 +599,14 @@ impl CliHost {
     ) -> Result<Oop, HostError> {
         let nil = heap.nil();
         match outcome {
-            Outcome::Accepted { connection, .. } => small(u64::from(connection.0)),
+            Outcome::Accepted { connection, .. } => {
+                // The caller that accepted holds the connection (slice WS-MV3b).
+                self.settings
+                    .net_owners
+                    .borrow()
+                    .hold(connection, self.caller);
+                small(u64::from(connection.0))
+            }
             Outcome::AcceptTimedOut | Outcome::ReadTimedOut => Ok(nil),
             Outcome::Data(bytes) | Outcome::FileContents(bytes) | Outcome::Entropy(bytes) => {
                 self.byte_array(heap, roots, &bytes)
@@ -586,6 +714,28 @@ fn bytes_of(heap: &Heap, oop: Oop) -> Result<Vec<u8>, HostError> {
     }
 }
 
+/// Lowercase hexadecimal digits of `bytes`.
+fn hex_of(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `nil`, or an Array of Strings: the paths `sourcesDiverged` is asked about.
+fn optional_paths(heap: &Heap, oop: Oop) -> Result<Option<Vec<String>>, HostError> {
+    if oop == heap.nil() {
+        return Ok(None);
+    }
+    if !oop.is_reference() || heap.format(oop) != Format::Pointers {
+        return Err(HostError::Unsupported);
+    }
+    (0..heap.len(oop))
+        .map(|i| {
+            String::from_utf8(bytes_of(heap, heap.slot(oop, i))?)
+                .map_err(|_| HostError::Unsupported)
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
 fn small(value: u64) -> Result<Oop, HostError> {
     i64::try_from(value)
         .ok()
@@ -627,6 +777,10 @@ fn runtime_declarations(list: &[ClassSideBinding]) -> Result<Vec<RuntimeDeclarat
 }
 
 impl Host for CliHost {
+    fn caller(&mut self, caller: HostCaller) {
+        self.caller = Some(caller);
+    }
+
     fn admits(&self, op: &str, pid: u64) -> bool {
         match op {
             "stdioReadLine" | "stdioWriteLine" => {
@@ -978,16 +1132,31 @@ impl Host for CliHost {
             "netListen" => {
                 let port = u16::try_from(integer(arg(1)?)?).map_err(|_| HostError::Unsupported)?;
                 let (listener, _) = self.net().listen_loopback(port).map_err(io)?;
+                // The caller that bound the listener holds it (slice WS-MV3b).
+                self.settings
+                    .net_owners
+                    .borrow()
+                    .hold(listener, self.caller);
                 small(u64::from(listener.0))
             }
             "netLocalPort" => {
-                let port = self.net().local_port(handle(arg(1)?)?).map_err(io)?;
+                let port = self.net().local_port(self.held(arg(1)?)?).map_err(io)?;
                 small(u64::from(port))
             }
             "netAccept" => {
                 let timeout = timeout(heap, arg(2)?)?;
-                match self.net().accept(handle(arg(1)?)?, timeout).map_err(io)? {
-                    Some((connection, _peer)) => small(u64::from(connection.0)),
+                match self
+                    .net()
+                    .accept(self.held(arg(1)?)?, timeout)
+                    .map_err(io)?
+                {
+                    Some((connection, _peer)) => {
+                        self.settings
+                            .net_owners
+                            .borrow()
+                            .hold(connection, self.caller);
+                        small(u64::from(connection.0))
+                    }
                     None => Ok(nil),
                 }
             }
@@ -996,7 +1165,7 @@ impl Host for CliHost {
                 let timeout = timeout(heap, arg(3)?)?;
                 match self
                     .net()
-                    .read(handle(arg(1)?)?, max, timeout)
+                    .read(self.held(arg(1)?)?, max, timeout)
                     .map_err(io)?
                 {
                     Some(bytes) => self.byte_array(heap, roots, &bytes),
@@ -1008,17 +1177,46 @@ impl Host for CliHost {
                 let timeout = timeout(heap, arg(3)?)?;
                 let sent = self
                     .net()
-                    .write(handle(arg(1)?)?, &bytes, timeout)
+                    .write(self.held(arg(1)?)?, &bytes, timeout)
                     .map_err(io)?;
                 small(sent as u64)
             }
             "netShutdown" => {
-                self.net().shutdown(handle(arg(1)?)?).map_err(io)?;
+                self.net().shutdown(self.held(arg(1)?)?).map_err(io)?;
                 Ok(nil)
             }
             "netClose" => {
-                self.net().close(handle(arg(1)?)?).map_err(io)?;
+                let handle = self.held(arg(1)?)?;
+                self.net().close(handle).map_err(io)?;
+                self.settings.net_owners.borrow().forget(handle);
                 Ok(nil)
+            }
+            // Slice WS-MV3b (its review's M1): a handle passed on as a capability. The holder
+            // asks for a fresh key; the caller that presents it holds the handle from then on.
+            "netHandOver" => {
+                let handle = self.held(arg(1)?)?;
+                let key = hex_of(&self.net().entropy(16).map_err(io)?);
+                self.settings
+                    .net_owners
+                    .borrow()
+                    .offer(handle, key.clone().into_bytes());
+                self.byte_array(heap, roots, key.as_bytes())
+            }
+            "netClaim" => {
+                let handle = handle(arg(1)?)?;
+                let key = bytes_of(heap, arg(2)?)?;
+                if self
+                    .settings
+                    .net_owners
+                    .borrow()
+                    .claim(handle, &key, self.caller)
+                {
+                    Ok(nil)
+                } else {
+                    Err(HostError::Io(
+                        "the key does not hand this socket handle over".to_string(),
+                    ))
+                }
             }
             "clockMonotonicMillis" => small(self.net().monotonic_millis().map_err(io)?),
             "clockWallMillis" => small(self.net().wall_millis().map_err(io)?),
@@ -1045,6 +1243,10 @@ impl Host for CliHost {
                     .map_err(|_| HostError::Unsupported)?;
                 let file = self.settings.writable_file(&path)?;
                 let bytes = bytes_of(heap, arg(2)?)?;
+                // ADR-035 K.7 (slice WS-MV5): under a sources root's bases the host writes the file
+                // itself, compared with its base before the write and again right before the
+                // rename (`crate::sources::Sources::write_checked`); a submitted write comes here.
+                let sources = self.settings.sources.borrow().clone();
                 // ADR-035 J.7 (slice WS-RJ1): a write into the sources root is followed.
                 let journal = self.settings.journal.borrow().clone();
                 let token = journal.as_ref().map(|journal| {
@@ -1052,11 +1254,14 @@ impl Host for CliHost {
                     journal.write_starting(token, &file, &bytes);
                     token
                 });
-                let written = self.net().write_file(&file, &bytes);
+                let written = match &sources {
+                    Some(sources) => sources.write_checked(&file, &bytes).map_err(HostError::Io),
+                    None => self.net().write_file(&file, &bytes).map_err(io),
+                };
                 if let (Some(journal), Some(token)) = (&journal, token) {
                     journal.write_ended(token, written.is_ok());
                 }
-                small(written.map_err(io)? as u64)
+                small(written? as u64)
             }
             // ADR-035 J.3, J.4, J.7 (slice WS-RJ1): the change journal's primitives, served by
             // `crate::journal` under `manytalk mcp --project` and `serve --project --mcp`.
@@ -1070,13 +1275,19 @@ impl Host for CliHost {
                     .map_err(HostError::Io)?;
                 small(size)
             }
+            // A unit's snapshot and the rewind's comparison are the host's work, which a
+            // supervised child's watchdog does not take for a stuck slice (slice WS-RJ2).
             "sourcesSnapshot" => {
                 let unit = u64::try_from(integer(arg(1)?)?).map_err(|_| HostError::Unsupported)?;
-                let answer = self.journal()?.snapshot(unit).map_err(HostError::Io)?;
+                let journal = self.journal()?;
+                let answer = crate::supervisor::host_work(|| journal.snapshot(unit))
+                    .map_err(HostError::Io)?;
                 self.byte_array(heap, roots, answer.as_bytes())
             }
             "sourcesCompare" => {
-                let answer = self.journal()?.compare().map_err(HostError::Io)?;
+                let journal = self.journal()?;
+                let answer =
+                    crate::supervisor::host_work(|| journal.compare()).map_err(HostError::Io)?;
                 self.byte_array(heap, roots, answer.as_bytes())
             }
             "sourcesWritten" => {
@@ -1096,6 +1307,39 @@ impl Host for CliHost {
                     Some(text) => self.byte_array(heap, roots, text.as_bytes()),
                     None => Ok(nil),
                 }
+            }
+            // ADR-035 K.8 (slice WS-MV5): the poll's host half and the image's taking a file in,
+            // under every sources root.
+            "sourcesDiverged" => {
+                let paths = optional_paths(heap, arg(1)?)?;
+                let texts = integer(arg(2)?)? != 0;
+                // The poll of the sources root is the host's work, which a supervised child's
+                // watchdog does not take for a stuck slice (the batch's seam with WS-RJ2, m7).
+                let sources = self.sources()?;
+                let answer =
+                    crate::supervisor::host_work(|| sources.diverged(paths.as_deref(), texts))
+                        .map_err(HostError::Io)?;
+                self.byte_array(heap, roots, answer.as_bytes())
+            }
+            "sourcesRebase" => {
+                let path = Self::text_of(heap, arg(1)?)?;
+                let hash = Self::text_of(heap, arg(2)?)?;
+                let adopted = integer(arg(3)?)? != 0;
+                let taken = self
+                    .sources()?
+                    .rebase(&path, &hash)
+                    .map_err(HostError::Io)?;
+                // A file the image took in is what the rewind's detection expects too (J.7); one
+                // the poll found to hold the image's code in other bytes (blank lines, comments
+                // outside methods) stays the journal's difference, which `checkpoint`'s accept
+                // takes on the user's word.
+                if taken
+                    && adopted
+                    && let Some(journal) = self.settings.journal.borrow().as_ref()
+                {
+                    journal.rebase(&path, &hash);
+                }
+                small(u64::from(taken))
             }
             // ADR-035 C.3 (slice WS-MC1b): `manytalk mcp`'s line channel, refused elsewhere.
             "stdioReadLine" => match self.channel()?.input.take() {
@@ -1125,6 +1369,14 @@ impl Host for CliHost {
         args: &[Oop],
     ) -> Result<ServiceId, HostError> {
         let operation = self.operation(heap, op, args)?;
+        // ADR-035 K.7 (slice WS-MV5; the review's m1): under a sources root's bases a write is the
+        // host's own, compared again right before its rename, which the pool's write cannot be:
+        // the primitive falls back to the synchronous path (`net_operation`'s `fileWrite`).
+        if matches!(operation, Operation::WriteFile { .. })
+            && self.settings.sources.borrow().is_some()
+        {
+            return Err(HostError::Unsupported);
+        }
         // ADR-035 J.7 (slice WS-RJ1): a write into the sources root is noted before it starts,
         // so that a comparison meanwhile takes its new contents for the image's.
         let journal = self.settings.journal.borrow().clone();
@@ -1167,6 +1419,47 @@ impl Host for CliHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_socket_handle_is_its_holders_and_passes_on_by_its_key() {
+        // Slice WS-MV3b, its review's M1: the caller that opened or accepted a handle holds it;
+        // another caller is refused, a handle never seen is its first caller's, a claim with the
+        // key its holder handed out moves it and spends the key, a wrong key moves nothing.
+        let mut owners = NetOwners::default();
+        let listener = HostCaller::Actor(7);
+        let task = HostCaller::Process(41);
+        let evaluation = HostCaller::Process(99);
+        owners.hold(Handle(1), Some(listener));
+        assert!(owners.admits(Handle(1), Some(listener)));
+        assert!(!owners.admits(Handle(1), Some(evaluation)));
+        assert!(owners.admits(Handle(5), Some(task)), "a handle never seen");
+        assert!(!owners.admits(Handle(5), Some(evaluation)));
+        assert!(owners.admits(Handle(1), None), "the host's own call");
+        owners.offer(Handle(1), b"00112233445566778899aabbccddeeff".to_vec());
+        assert!(!owners.claim(
+            Handle(1),
+            b"00112233445566778899aabbccddeefe",
+            Some(evaluation)
+        ));
+        assert!(!owners.claim(Handle(1), b"short", Some(evaluation)));
+        assert!(owners.admits(Handle(1), Some(listener)));
+        assert!(owners.claim(Handle(1), b"00112233445566778899aabbccddeeff", Some(task)));
+        assert!(owners.admits(Handle(1), Some(task)));
+        assert!(!owners.admits(Handle(1), Some(listener)));
+        assert!(
+            !owners.claim(
+                Handle(1),
+                b"00112233445566778899aabbccddeeff",
+                Some(evaluation)
+            ),
+            "spent"
+        );
+        owners.forget(Handle(1));
+        assert!(
+            owners.admits(Handle(1), Some(evaluation)),
+            "closed: the pool refuses it then"
+        );
+    }
 
     #[test]
     fn argument_conversions() {

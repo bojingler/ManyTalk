@@ -103,6 +103,19 @@ pub fn object_class(
     ret(interp.class_of(heap, call.receiver(process))?)
 }
 
+/// `SystemChange class >> classOf: anObject` (slice WS-MV3b, its second review): the class of the
+/// argument — what `Object >> class` answers for its receiver — read without a message to it, so
+/// that a process can tell an object of an evaluation's own class from the kernel's without
+/// running that class's code (a subclass's `class` could answer anything, in the asking process).
+pub fn object_class_of(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    ret(interp.class_of(heap, call.arg(process, 0))?)
+}
+
 /// `Object >> isReadOnly`: completed values, literal arrays and other `Tag::VALUE` objects.
 pub fn object_is_read_only(
     interp: &mut Interpreter,

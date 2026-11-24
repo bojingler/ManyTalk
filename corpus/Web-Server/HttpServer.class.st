@@ -8,11 +8,13 @@ Durable tool sessions (the administrator's decision D42, slice WS-E9.0; ADR-008 
 
 Under manytalk serve --mcp (ADR-035 C.5, D.3; slice WS-MC3) I carry the route of /mcp (mcpRoute:, an HttpMcpRoute: the MCP token's text, the endpoint inbox's reference, the exchange class) into the listener actor and every connection task, whose handler serves /mcp beside the page and /ws, and every handler knows the bound port, which its Host and Origin rules name. stop also puts the end of serving on the endpoint's inbox, without waiting, so that the endpoint closes every workspace with the server.
 
-The server's activity (ADR-035 K.3; slice WS-MV2). A session's Processes view subscribes a counting SharedQueue (subscribeActivity:, unsubscribeActivity:, one-way messages of ToolSession's activity.subscribe), and I put on it what happens to my sessions, as read-only records { kind. session number. role. name. wall-clock milliseconds }: a new session (#sessionOpened, attach:handle:queue:token:) and a retired one (#sessionClosed, retireSession:), an MCP workspace opened and closed (#workspaceOpened, #workspaceClosed: addMcpWorkspace:control:, removeMcpWorkspace:), and what the sessions note of their evaluations and test runs (noteActivity:: #evaluationStarted, #evaluationEnded, #evaluationCancelled); a queue with no room counts what it misses and is told by a gap mark (ServiceSubscribers' counting queues). Nothing of an evaluation is read: a kind, a number and a name."
+The server's activity (ADR-035 K.3; slice WS-MV2). A session's Processes view subscribes a counting SharedQueue (subscribeActivity:, unsubscribeActivity:, one-way messages of ToolSession's activity.subscribe), and I put on it what happens to my sessions, as read-only records { kind. session number. role. name. wall-clock milliseconds }: a new session (#sessionOpened, attach:handle:queue:token:) and a retired one (#sessionClosed, retireSession:), an MCP workspace opened and closed (#workspaceOpened, #workspaceClosed: addMcpWorkspace:control:, removeMcpWorkspace:), and what the sessions note of their evaluations and test runs (noteActivity:: #evaluationStarted, #evaluationEnded, #evaluationCancelled); a queue with no room counts what it misses and is told by a gap mark (ServiceSubscribers' counting queues). Nothing of an evaluation is read: a kind, a number and a name.
+
+The approvals in the page (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b). The MCP endpoint serving this image gives me, at its start, the queue its approvals' answers go on (adoptMcpApprovals:) and tells me of every approval it asks and settles (approvalAsked:, approvalSettled:how:, one-way messages), which my ApprovalBoard keeps; a tab's session reads them (pendingApprovals), subscribes a counting queue for their changes (subscribeApprovals:) and answers one (answerApproval:decision:presenting:), which I take only from a live tab: the session id it presents must be a live session's of my table (sessionPresenting:, constant time), so that no evaluation, MCP workspace or other process answers for the user — the endpoint's own session and its workspaces are no records of mine. The answer goes on the endpoint's queue with the tab's session number, and the endpoint settles the approval."
 Class {
 	#name : #HttpServer,
 	#superclass : #IdentityObject,
-	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections', 'sourcesWriter', 'lastSession', 'mcpWorkspaces', 'mcpCancels', 'mcpRoute', 'activity' ],
+	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections', 'sourcesWriter', 'lastSession', 'mcpWorkspaces', 'mcpCancels', 'mcpRoute', 'activity', 'approvalBoard' ],
 	#category : 'Web-Server'
 }
 
@@ -30,6 +32,8 @@ HttpServer class >> on: aPort token: aSessionToken [
 { #category : #'instance creation' }
 HttpServer class >> newActorBehaviour: anHttpListenerSpec [
 	"The init turn of the listener actor (ADR-017 E.1, J): the server over the listener the spawning process bound, configured like the spawning server; its first serving slice is queued as a message to the actor itself."
+	"Since slice WS-MV3b the init turn first claims the listener the spawning process handed over (the spec's key): every later turn holds it as this actor."
+	NetSocket claim: anHttpListenerSpec handle key: anHttpListenerSpec key.
 	^ (self on: anHttpListenerSpec port token: (SessionToken withText: anHttpListenerSpec token))
 		adoptListenerHandle: anHttpListenerSpec handle;
 		assetsDir: anHttpListenerSpec assetsDir;
@@ -183,7 +187,7 @@ HttpServer >> spawnListener [
 	"Bind if not yet started, then hand the bound listener to a new listener actor (ADR-017 J) named listenerName, and answer the actor's reference: what #stop is sent to. Its spec carries values only (HttpListenerSpec); I keep nothing of the listener, which the actor closes when it stops."
 	| spec reference |
 	self start.
-	spec := HttpListenerSpec handle: listener handle port: port token: handler token text assetsDir: handler assetsDir sourcesWriter: sourcesWriter sessionClass: handler sessionClass mcpRoute: mcpRoute.
+	spec := HttpListenerSpec handle: listener handle port: port token: handler token text assetsDir: handler assetsDir sourcesWriter: sourcesWriter sessionClass: handler sessionClass mcpRoute: mcpRoute key: (NetSocket handOver: listener handle).
 	reference := (Actor spawn: self class with: (ActorSpec build: [ :actorSpec |
 		actorSpec name: self class listenerName; arguments: spec ])) reference.
 	listener := nil.
@@ -255,6 +259,18 @@ HttpServer >> attach: aPresentedIdOrNil handle: aHandle queue: aQueueReference t
 	requester beSession: aSessionToken number: lastSession queue: aQueueReference.
 	self publishActivity: { #sessionOpened. lastSession. #tab. nil }.
 	^ lastSession
+]
+
+{ #category : #sessions }
+HttpServer >> attach: aPresentedIdOrNil handle: aHandle key: aKeyOrNil queue: aQueueReference token: aSessionToken [
+	"attach:handle:queue:token: whose socket the asking task handed over (slice WS-MV3b): a live session presenting the id is handed the socket with aKeyOrNil, which it claims."
+	| record |
+	record := self sessionPresenting: aPresentedIdOrNil.
+	(record notNil and: [ record isFinished not ]) ifTrue: [
+		^ (record hand: (SessionRequest attach: aHandle key: aKeyOrNil))
+			ifTrue: [ #attached ]
+			ifFalse: [ #busy ] ].
+	^ self attach: nil handle: aHandle queue: aQueueReference token: aSessionToken
 ]
 
 { #category : #sessions }
@@ -346,6 +362,58 @@ HttpServer >> publishActivity: aRecord [
 	activity publish: (aRecord, { SystemClock wallMillis }) asReadOnlyCopy
 ]
 
+{ #category : #approvals }
+HttpServer >> approvals [
+	"The approvals the MCP endpoint asks on this image (slice WS-MV3b)."
+	^ approvalBoard ifNil: [ approvalBoard := ApprovalBoard new ]
+]
+
+{ #category : #approvals }
+HttpServer >> adoptMcpApprovals: aQueueReferenceOrNil [
+	"A request of the MCP endpoint (slice WS-MV3b; D142): the SharedReference of the queue the page's answers to its approvals go on — my turns its one producer, the endpoint its one consumer —, or nil at its stop, which clears the board. Answers true."
+	self approvals adoptAnswers: aQueueReferenceOrNil.
+	^ true
+]
+
+{ #category : #approvals }
+HttpServer >> approvalAsked: aRecord [
+	"A one-way message of the MCP endpoint: an approval it asks, a read-only record (McpApproval >> boardRecord), for the page."
+	self approvals asked: aRecord
+]
+
+{ #category : #approvals }
+HttpServer >> approvalSettled: aNumber how: aSymbol [
+	"A one-way message of the MCP endpoint: approval aNumber is no longer answerable."
+	self approvals settled: aNumber how: aSymbol
+]
+
+{ #category : #approvals }
+HttpServer >> pendingApprovals [
+	"A request of a tab's session (approvals.list): the approvals the endpoint asked and has not settled, read-only records."
+	^ self approvals pending
+]
+
+{ #category : #approvals }
+HttpServer >> subscribeApprovals: aQueueReference [
+	"A tab's session's one-way message (approvals.subscribe): put every change of the approvals on its counting queue."
+	self approvals subscribe: aQueueReference
+]
+
+{ #category : #approvals }
+HttpServer >> unsubscribeApprovals: aQueueReference [
+	"A tab's session's one-way message: drop its approvals queue."
+	self approvals unsubscribe: aQueueReference
+]
+
+{ #category : #approvals }
+HttpServer >> answerApproval: aNumber decision: aDecision presenting: aSessionIdOrNil [
+	"A request of a tab's session (approvals.answer; slice WS-MV3b, D142): the user's answer, #yes or #no, to approval aNumber, taken only when aSessionIdOrNil is the id of a live tab session of mine (sessionPresenting:, compared in constant time over every record) — #refused otherwise, nothing taken —, then the board's answer: #taken, #notFound, #answered, #unavailable or #busy (ApprovalBoard >> answer:decision:by:)."
+	| record |
+	record := self sessionPresenting: aSessionIdOrNil.
+	(record isNil or: [ record isSession not ]) ifTrue: [ ^ #refused ].
+	^ self approvals answer: aNumber decision: aDecision by: record number
+]
+
 { #category : #'mcp workspaces' }
 HttpServer >> cancelMcpEvaluation: aPid [
 	"A tab's cancel of an MCP workspace's evaluation: when a workspace the endpoint announced runs it, aPid goes on the endpoint's queue, and the endpoint hands it to the workspace's session, which cancels its own evaluation (ADR-011 C.5: the capability stays with the session). Answers #cancelled, #busy when the queue is full, #notFound when no workspace runs aPid."
@@ -424,6 +492,7 @@ HttpServer >> accepted: aHandle [
 	record := ServerConnection onHandle: aHandle control: control.
 	record task: (self
 		spawnTaskOn: aHandle
+		key: (NetSocket handOver: aHandle)
 		token: handler token text
 		assetsDir: handler assetsDir
 		control: control
@@ -444,8 +513,14 @@ HttpServer >> spawnTaskOn: aHandle token: aTokenText assetsDir: aPathStringOrNil
 
 { #category : #accepting }
 HttpServer >> spawnTaskOn: aHandle token: aTokenText assetsDir: aPathStringOrNil control: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil sourcesWriter: aWriterOrNil port: aPort mcpRoute: aRouteOrNil [
-	"The connection's Task (ADR-011 H.5). The spawned block imports my arguments only — immutable bindings holding a SmallInteger, a String, a String or nil, a SharedReference, a class or nil, two ActorReferences or nil, the bound port and the route of /mcp (a value) or nil, all admissible at the boundary (ADR-011 C.5, ADR-017 A.1) — and never self; the task builds its own ConnectionTask over them."
-	^ Task execute: [ ((ConnectionTask onHandle: aHandle token: aTokenText assetsDir: aPathStringOrNil controlReference: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil sourcesWriter: aWriterOrNil) port: aPort; mcpRoute: aRouteOrNil; yourself) run ]
+	"As spawnTaskOn:key:… without a key: the task claims nothing (the tests' handles)."
+	^ self spawnTaskOn: aHandle key: nil token: aTokenText assetsDir: aPathStringOrNil control: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil sourcesWriter: aWriterOrNil port: aPort mcpRoute: aRouteOrNil
+]
+
+{ #category : #accepting }
+HttpServer >> spawnTaskOn: aHandle key: aKeyOrNil token: aTokenText assetsDir: aPathStringOrNil control: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil sourcesWriter: aWriterOrNil port: aPort mcpRoute: aRouteOrNil [
+	"The connection's Task (ADR-011 H.5). The spawned block imports my arguments only — immutable bindings holding a SmallInteger, the key that hands the socket over to the task (slice WS-MV3b: a String or nil), a String, a String or nil, a SharedReference, a class or nil, two ActorReferences or nil, the bound port and the route of /mcp (a value) or nil, all admissible at the boundary (ADR-011 C.5, ADR-017 A.1) — and never self; the task builds its own ConnectionTask over them, which claims the socket first."
+	^ Task execute: [ ((ConnectionTask onHandle: aHandle token: aTokenText assetsDir: aPathStringOrNil controlReference: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil sourcesWriter: aWriterOrNil) port: aPort; mcpRoute: aRouteOrNil; key: aKeyOrNil; yourself) run ]
 ]
 
 { #category : #serving }

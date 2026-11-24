@@ -30,8 +30,12 @@ ValueClass class >> primNamed: aSymbol fields: fieldSymbols equalityKey: keySymb
 	"Declare the value class (ValueClass class >> privateNamed:fields:equalityKey:constraints:, the
 	primitive method, says what it validates) and announce it to SystemChangeNotifier as
 	#classDeclared — since slice WS-MV1 the primitive's own selector announces (ADR-035 K.2, J.9).
-	Answers the class, not bound."
+	Answers the class, not bound. Since slice WS-MV3b (ADR-035 K.4 item 6) a workspace's
+	evaluation is refused with CodeChangeConflict, before anything exists, when aSymbol names a
+	class or a global another writer changed last (SystemChangeNotifier
+	conflictOfEvaluationForName:methods:)."
 	| before class |
+	(SystemChangeNotifier conflictOfEvaluationForName: aSymbol methods: true) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	before := RuntimeDiagnostics codeModificationEpoch.
 	class := self privateNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil.
 	SystemChangeNotifier notify: (SystemChange kind: #classDeclared ofClass: class since: before advances: 1).
@@ -44,6 +48,7 @@ ValueClass class >> primNamed: aSymbol fields: fieldSymbols equalityKey: keySymb
 	class >> privateNamed:fields:equalityKey:constraints:exportProjection:); announced as
 	#classDeclared (slice WS-MV1)."
 	| before class |
+	(SystemChangeNotifier conflictOfEvaluationForName: aSymbol methods: true) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	before := RuntimeDiagnostics codeModificationEpoch.
 	class := self privateNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil exportProjection: aProjectionOrNil.
 	SystemChangeNotifier notify: (SystemChange kind: #classDeclared ofClass: class since: before advances: 1).

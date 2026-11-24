@@ -20,6 +20,9 @@
       <button type="button" class="mt-menu-item" role="tab" id="menu-changes" data-view="changes"
               aria-controls="view-changes" aria-selected="false" tabindex="-1"
               title="Changes: the image's code changes as they happen, newest first, by who made them — Claude's workspaces, the other tabs, this one —, each with its difference to the version before; Follow a workspace opens what it saves in the Browser">Changes</button>
+      <button type="button" class="mt-menu-item" role="tab" id="menu-approvals" data-view="approvals"
+              aria-controls="view-approvals" aria-selected="false" tabindex="-1"
+              title="Approvals: what Claude asks your approval for — a change over code another writer changed last, or closing a unit over files that differ — with the difference; your answer here reaches the image, never the model (D142)">Approvals</button>
       <button type="button" class="mt-menu-item" role="tab" id="menu-workspace" data-view="workspace"
               aria-controls="view-workspace" aria-selected="false" tabindex="-1"
               title="Workspace next to the transcript">Workspace</button>
@@ -47,6 +50,14 @@
       <button type="button" id="session-new" class="mt-button"
               title="Forget this tab's session id and connect anew: a new session of its own for this tab">New session</button>
     </div>
+    <div id="approvals-banner" class="mt-approvals-banner" role="alert" hidden>
+      <span id="approvals-banner-text" class="mt-approvals-banner-text"></span>
+      <button type="button" id="approvals-review" class="mt-button"
+              title="Open the Approvals view: each approval with its difference, Replace or Keep">Review</button>
+    </div>
+    <div id="floor-notice" class="mt-floor-notice" role="status" hidden>
+      <span class="mt-floor-notice-text"></span>
+    </div>
     <form id="token-form" class="mt-token" hidden autocomplete="off">
       <label for="token">Session token</label>
       <input id="token" name="token" type="password" autocomplete="off" spellcheck="false"
@@ -65,6 +76,12 @@
       <section class="mt-pane mt-pane-full" aria-labelledby="changes-heading">
         <h2 id="changes-heading" class="mt-pane-title">Changes</h2>
         <mt-changes></mt-changes>
+      </section>
+    </section>
+    <section id="view-approvals" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-approvals" data-view="approvals" hidden>
+      <section class="mt-pane mt-pane-full" aria-labelledby="approvals-heading">
+        <h2 id="approvals-heading" class="mt-pane-title">Approvals</h2>
+        <mt-approvals></mt-approvals>
       </section>
     </section>
     <section id="view-workspace" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-workspace" data-view="workspace" hidden>
@@ -116,5 +133,6 @@
   <script type="module" src="/web/mt-regions.js"></script>
   <script type="module" src="/web/mt-inspector.js"></script>
   <script type="module" src="/web/mt-system.js"></script>
+  <script type="module" src="/web/mt-approvals.js"></script>
 </body>
 </html>

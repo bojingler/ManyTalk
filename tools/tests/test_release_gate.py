@@ -45,11 +45,11 @@ import matrixlib
 SCRIPT = REPO / "scripts" / "release-gate.sh"
 STATEMENT_ROWS = tuple(f"R-21.1-{n:02d}" for n in range(1, 9))
 # D37's legs, WS-E9.0's four (D42), WS-E9.2's two — D37's --cancel, cut for 0.1, and D43's
-# --workers —, WS-E10.1's --menus and WS-E10.2's --system, by their names in
+# --workers —, WS-E10.1's --menus, WS-E10.2's --system and WS-MV5's --disk, by their names in
 # tools/browser_check.py.
 FLAGS = ["", "--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect",
          "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers",
-         "--menus", "--system"]
+         "--menus", "--system", "--disk"]
 # The steps in their order: J.1's ten with K.4's 1b, N.4's 1c and ADR-032 G.4's 1d.
 STEPS = ["0", "1", "1b", "1c", "1d", "2", "3", "4", "5", "6", "7", "8", "9"]
 # The order the phases first run a step of each number in (slice WS-K22): A the short steps (0, 8,
@@ -656,7 +656,7 @@ CHECK = textwrap.dedent('''\
         summary = {"connection_state": "connected", "connection_state_after": "connected",
                    "initial_view": "browser", "doIt": {"result": "7", "kind": "result", "transcript": "hi from the browser"},
                    "click": {"result": "42", "kind": "result"}, "error_case": {"result": "ZeroDivide", "kind": "error"},
-                   "actors": {"ok": True}, "browser": {"definition_ok": True, "heading_ok": True, "source_ok": True},
+                   "actors": {"ok": True}, "browser": {"definition_ok": True, "heading_ok": True, "source_ok": True}, "approvals": {"ok": True},
                    "page": url, "browser_problems": []}
         if "--two-tabs" in sys.argv:
             summary["two_tabs"] = {"ok": True}
@@ -714,7 +714,7 @@ class BrowserStepTests(unittest.TestCase):
         good = {"connection_state": "connected", "connection_state_after": "connected", "initial_view": "browser",
                 "doIt": {"result": "7", "kind": "result", "transcript": "hi from the browser\n"},
                 "click": {"result": "42", "kind": "result"}, "error_case": {"result": "ZeroDivide", "kind": "error"},
-                "actors": {"ok": True}, "browser": {"definition_ok": True, "heading_ok": True, "source_ok": True},
+                "actors": {"ok": True}, "browser": {"definition_ok": True, "heading_ok": True, "source_ok": True}, "approvals": {"ok": True},
                 "browser_problems": []}
         self.assertEqual(browser_legs.verdict("", good), [])
         broken = dict(good, click={"result": "", "kind": "busy"}, browser_problems=["log.error: 404"])

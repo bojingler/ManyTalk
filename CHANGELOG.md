@@ -7,7 +7,100 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Security
+
+- An evaluation can no longer use the web server's sockets (slice WS-MV3b, its review's M1).
+  Socket handles were small numbers any process could use: an MCP workspace's evaluation took
+  page requests from the listener, served its own script on the page's origin and wrote frames
+  into a tab, and so could answer the user's approval in the page. The host now binds every handle
+  to the process that opened or accepted it — an actor's turns as the actor — and refuses every
+  other process's use before effect; a handle passes on only by a key its holder hands out (the
+  new primitives `netHandOver` and `netClaim`), which the listener, its connection tasks and the
+  durable sessions use.
+- The change notifier takes only records of its own (slice WS-MV3b, its second review). An
+  evaluation published a record of its own subclass of `SystemChange`, whose methods then ran in a
+  browser tab's process when the tab read it, and from there answered the user's approval.
+  `SystemChangeNotifier notify:` now copies a record into a `SystemChange` of plain data — told by
+  its class, read without a message to it (the new primitive `objectClassOf`) — named after the
+  notifying process's writer, and refuses anything else with `InvalidArgument`; a record a
+  workspace's evaluation sends never makes it the latest writer of another writer's version. An
+  actor's init turn declares only bindings its spawner had, with their values, so that an actor an
+  evaluation starts by any spawn names no other writer.
+- The image's own code is another writer's to an evaluation (the administrator's decision D143).
+  An evaluation replaced a method of the MCP endpoint itself, and the model's next save went
+  through unasked. What the build loaded and nobody changed since — every package that is not the
+  application's — now counts as the writer `image`: a workspace's evaluation is refused replacing
+  or removing its methods, classes and globals (`CodeChangeConflict`), and `save_method`,
+  `define_class` and `remove_class` ask the user. SECURITY.md, the guide and the workflow skill now
+  say what the notices, the gate and the approvals guard against: the model acting on stale
+  knowledge or overwriting the user's work by mistake — no sandbox against a model that sets out to
+  circumvent them, where Claude Code's permissions and the user's settings are the limit. The
+  remaining paths by which a privileged process meets an evaluation's objects are slice WS-MV6.
+
 ### Added
+
+- The user's approval in the browser page, beside Claude Code's dialog (ADR-035 K.4 item 6 as
+  amended; the administrator's decision D142; slice WS-MV3b). Where the browser tools serve the
+  same image (`manytalk serve --mcp`, `manytalk mcp --web-port`), every approval the MCP endpoint
+  asks is listed in every tab: a banner over the tools while one waits and the new **Approvals**
+  view (`web/mt-approvals.js`) with the dialog's text, the difference, the time left and Replace or
+  Keep (Accept the files or Keep). The page's answer (`approvals.subscribe`, `approvals.list`,
+  `approvals.answer`, the `approval` events) goes from the tab's session to the listener, which
+  takes it only from a live tab presenting its session id (`ApprovalBoard`, `HttpServer >>
+  answerApproval:decision:presenting:`), and on to the endpoint, which settles it by the dialog's
+  one path; the first answer decides. A 2026-07-28 retry finds the page's answer by its
+  `requestState`, and the model's repeated call by its tool, arguments and workspace; a client that
+  shows no dialog is refused `approvalPending`, the approval waiting in the page, where no page
+  meant `approvalUnavailable`. `--approve-in any|browser` (both `mcp`, which then needs
+  `--web-port`, and `serve --mcp`; `image_info`'s `approveIn`) makes the page's answer the only
+  yes: the dialog offers `continue`, which holds the call up to a minute for the page, and `keep`,
+  so that a hook answering the dialog can decline, never approve. An approval's number carries a
+  prefix of its endpoint's own. Keeping the page's token from Claude is the user's settings' part
+  (a plugin has no permissions): SECURITY.md, the guide's section 12, the workflow skill,
+  `docs/web-tools.md` and `docs/cli.md` describe it, with the deny rules to add.
+- Files changed on disk under a running image, and a second process on a project read-only
+  (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5). Under
+  every sources root (`--project`, `--sources-dir`) the host keeps each Tonel file as the image last
+  read, wrote or took it in, and **refuses a write over a file changed since** — a hand edit, a
+  checkout, Claude Code's own `Edit`, another process —, never overwriting it: the host writes such
+  a file itself, compared before the write and again right before the rename. The image **polls**
+  the files (std alone, no file watcher: a listing and a stamp per file — size, time and on POSIX
+  inode and change time —, a file that differs read and hashed; the texts of a few files a poll,
+  each file compared once at its hashes, in time linear in its methods; two host primitives,
+  `sourcesDiverged` and `sourcesRebase`) before every MCP call and every two seconds while a browser tab is connected, and
+  publishes what differs, method by method and header by header, as changes of the writer `disk`
+  (`methodOnDisk`, `classOnDisk`, `packageOnDisk`), which the dependency registry turns into
+  notices and views' events; `image_info` lists `diverged`. A code change of a class whose file
+  changed on disk is refused before any effect (`conflict`; under the change journal J.7's
+  `filesChanged`, whose text now names the new tool). **`adopt_changes`** takes the files' changes
+  into the image after the user's approval by elicitation — the dialog showing each change's
+  difference —, a target changed in both kept as the image's where `keep` names it; the browser's
+  bar names the files and **Load from disk…** does the same on a click (`code.diskChanges`,
+  `code.loadFromDisk`). The writer of what is taken in is `disk`, so a later write over it asks the
+  user. A package's record and a file past a poll's limit are not taken in (restart from the
+  files). The browser check gains the leg `--disk`.
+- `manytalk mcp` as a supervisor, and `manytalk serve --project --mcp` supervised with its port and
+  both tokens held (ADR-035 J.6; the administrator's decision D122, J4 (a), J5 (b); slice WS-RJ2).
+  The command runs its image in a child process of the same binary and watches it: a health line
+  five times a second from the child's host loop, a deadline for every request (30 s for a
+  browsing call, `evaluate`'s `timeoutSeconds` and 30 s, `run_tests`' cap and 30 s, held while the
+  image builds or an approval waits). A child that crashes or hangs is killed and a new one
+  started, which recovers the session from the change journal (WS-RJ1); the calls in flight are
+  answered with a tool error, tag `restarted`, naming what happened and the unit recovered to — a
+  cancelled one not at all —, a legacy client's session goes on, and the old workspaces' handles answer `closed`; `image_info`
+  names the restart (`restarted`). Three restarts within ten minutes stop the restarting (exit 1).
+  Under `serve --project --mcp` the parent binds the port once and forwards every connection to
+  the child's private listener after a handshake of two secrets per child — the parent's sent
+  first, which the child's listener (`mt-net`'s `ServicePool::adopt_listener` with a `Handshake`)
+  reads before it answers with the child's greeting —, so that no process that connects to the
+  private port learns the greeting and none that takes a dead child's port receives a request or a
+  token; the tabs and Claude Code reconnect on the same URL with the same tokens; a `POST /mcp` a
+  dead child left is answered by the parent, as a JSON response or the last event of its stream. A
+  deadline passed asks the endpoint (a ping) before anything is killed, so that a call waiting for
+  its workspace or for an approval — Claude Code's dialog or the browser page — is no hang; the
+  limits are `MANYTALK_SUPERVISOR_LIMITS`'. No foreign function is added;
+  the Windows half (the child's process group, `TerminateProcess`, the forwarding) compiles and is
+  tested in slice WS-MC4's visit.
 
 - Claude Code told of other writers' changes, and the user asked before their work is replaced
   (ADR-035 K.4; the administrator's decision D140; slice WS-MV3). A read that names a workspace
@@ -46,11 +139,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   writer, the record of latest writers survives a restart, tasks answer only their client, and
   every write's base is compared again in the package manager's turn — in one form with the
   browser's class pane's base, an expectation list. An evaluation cannot rebind the change
-  journal's writer or origin to pose as another writer; only methods are guarded so far, an
-  evaluation's class-level changes not yet. The approval dialog holds only where no Claude Code
-  `Elicitation` hook or SDK callback answers it, and auto mode's classifier may approve a write
-  that installs one (SECURITY.md); an approval in the browser page is to follow (the
-  administrator's decision D142).
+  journal's writer or origin to pose as another writer. The approval dialog holds only where no
+  Claude Code `Elicitation` hook or SDK callback answers it, and auto mode's classifier may approve
+  a write that installs one (SECURITY.md); the approval in the browser page (D142) is slice
+  WS-MV3b's, above. Since slice WS-MV3b (WS-MV3's follow-ups) an evaluation's class-level and
+  global changes over another writer's version — `primDefine:`, `primBind`, `primUpdate:`,
+  `Smalltalk at:put:` and `removeKey:`, `ValueClass named:…`, its own `PackageManager apply:` of a
+  class change or a package's removal —, and a class one of whose methods another writer changed
+  last, are refused with `CodeChangeConflict` too, and so are the tools' forms of `PackageManager
+  apply:`; an actor an evaluation spawns carries its writer and workspace into every turn and its
+  turns' children (`ChangeJournalCarrier` declares them as the actor's initialization environment,
+  spec §13.3, the new primitive `actorDeclareEnvironment`, an init turn's alone, once), a future or
+  a task inheriting them; the binding's `privateBind:` and `privateUnbind` refuse a workspace's
+  evaluation; and an MCP task's id is 128 bits of entropy, its bearer handle. The browser's marks name a coarse registration's
+  own owners (WS-MV2's review).
 
 - The image's stream of code changes and its dependency registry (ADR-035 K.2, K.3; the
   administrator's decision D140; slice WS-MV1). `SystemChangeNotifier` numbers every change it
@@ -322,6 +424,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- The project's lock is a marker that refuses no start (ADR-035 C.3, C.5 and K.7 as amended; the
+  administrator's decisions D139 and D140, K6 (b); slice WS-MV5). Every `--project` of `manytalk
+  mcp` and `manytalk serve` takes it, a browser-only server's included; a second process for the
+  project — a second Claude Code session, the plugin's own server beside an attached one — is no
+  longer refused but serves the project read-only: it names the writer and how to attach to it
+  (`build/mcp.writer`) on standard error, in `image_info`'s `readOnly`, in a banner of the page and
+  in the refusal of every write (`readOnly`), keeps no change journal, and builds and loads an image
+  of its own (`build/<name>.readonly-<pid>.mtimage`). When the writer ends, the next start writes.
+
 - **The MCP endpoint's toolset 2** (ADR-035 E.10, K.4 item 3; slice WS-MV3): every write —
   `save_method`, `remove_method`, `remove_protocol`, `define_class`, `remove_class`,
   `define_package`, `remove_package` — requires `workspace` and `base`, the token `method_source`,
@@ -421,6 +532,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   key) and the probe's `MANYTALK_FC5_TOUCH` and `MANYTALK_FC5_BSTAR` (`gc-log`) are retired.
 
 ### Fixed
+
+- A start by hand after a crash (`manytalk mcp --project . < /dev/null`) no longer ends the
+  recovered session before a reply carried its offer (slice WS-RJ2; WS-CC2's finding): such a stop
+  keeps the session, and the next start recovers to the same unit and offers the same entries.
 
 - A `manytalk serve` whose standard output's or standard error's reader went away still exits 141
   quietly (slice WS-K7), but only after the token files it had written are removed and, under

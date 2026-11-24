@@ -11,12 +11,13 @@ A tool that fails answers an error whose text begins with its tag:
 
 | Tag | Meaning |
 |---|---|
-| `evaluationFailed` | The evaluation signalled an error, or did not compile (`CompilationError: …`); the text, then the logical stack, innermost frame first. `CodeChangeConflict: …` names a method another writer changed last, which an evaluation does not replace |
+| `evaluationFailed` | The evaluation signalled an error, or did not compile (`CompilationError: …`); the text, then the logical stack, innermost frame first. `CodeChangeConflict: …` names a method, a class or a global another writer changed last — or the image's own code, as the build loaded it (D143) —, which an evaluation — or an actor or a future it started — does not replace |
 | `compileFailed` | A method or a header did not compile or parse; the position and the expected token |
 | `stale` | The target changed since the `base` given: read it again |
 | `dependenciesChanged` | The gate: notices came first and head this reply; the call was not carried out (more may wait: `noticesWaiting`) |
 | `declined` | The user kept the other writer's version, under `theirs`; nothing written |
-| `approvalUnavailable` | The client shows no approval dialog; nothing written |
+| `approvalUnavailable` | The client shows no approval dialog and no browser page serves the image; nothing written |
+| `approvalPending` | The approval waits in the image's browser page under its number (`approval`); nothing written: the user answers it there, then call again with the same arguments |
 | `approvalExpired`, `approvalTimedOut` | The user's answer is gone, used or never came; nothing written |
 | `awaitingApproval` | A write of this workspace waits for the user's answer |
 | `refused` | Refused before effect, the fix in the text: a kernel change under a project, among others |
@@ -33,7 +34,7 @@ Claude Code shows as the call's failure.
  "executor": "reference", "workers": 1, "levelZero": "disabled", "toolset": 2,
  "project": "Shapes", "applicationPackages": ["Shapes", "Shapes-Tests"],
  "writeGrant": "/path/to/shapes/src", "writeGrantHolder": "this endpoint and the browser tabs",
- "watch": false, "approval": "call", "note": null,
+ "watch": false, "approval": "call", "approveIn": "any", "note": null,
  "changesNotWritten": [], "changesLost": 0,
  "workspaces": [{"workspace": "we5b21c3c26f23876", "name": "try", "session": 1,
                  "evaluating": false, "idleSeconds": 1, "client": "…", "notices": 0,

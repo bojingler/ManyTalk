@@ -262,9 +262,10 @@ PackageManager class >> apply: aCodeChange ifRefused: aBlock [
 
 { #category : #private }
 PackageManager class >> conflictOfEvaluation: aCodeChange [
-	"Why a workspace's evaluation may not make aCodeChange — a method's save or removal whose method another writer changed last (SystemChangeNotifier conflictOfEvaluationIn:selector:) —, or nil."
+	"Why a workspace's evaluation may not make aCodeChange — a method's save or removal whose method another writer changed last (SystemChangeNotifier conflictOfEvaluationIn:selector:), since slice WS-MV3b (WS-MV3's follow-up 1) a class's definition, new version, header change or removal over a class another writer changed last, or one of whose methods another writer changed last — the methods a definition brings are installed by my private sequence, past the install point's check —, and a package's removal over such a class of it (conflictOfEvaluationForName:methods:) —, or nil."
 	| kind class behavior selector |
 	kind := aCodeChange kind.
+	(#(#classSave #classUpdate #classRemoval #packageRemoval) includes: kind) ifTrue: [ ^ self classConflictOfEvaluation: aCodeChange ].
 	(kind == #methodSave or: [ kind == #methodRemoval ]) ifFalse: [ ^ nil ].
 	class := Smalltalk at: aCodeChange className asSymbol ifAbsent: [ nil ].
 	(class notNil and: [ class isClass ]) ifFalse: [ ^ nil ].
@@ -274,6 +275,33 @@ PackageManager class >> conflictOfEvaluation: aCodeChange [
 		ifFalse: [ [ (Parser parseMethod: aCodeChange source) selector ] on: Error do: [ :error | error return: nil ] ].
 	selector isNil ifTrue: [ ^ nil ].
 	^ SystemChangeNotifier conflictOfEvaluationIn: behavior selector: selector asSymbol
+]
+
+{ #category : #private }
+PackageManager class >> refuseToolsFormInEvaluation [
+	"The tools' forms of apply: (apply:origin:filesFollow:ifRefused:, apply:origin:writer:filesFollow:expecting:ifRefused:) name a writer and the files that follow, the tools' words: a workspace's evaluation or test run is refused them with CodeChangeConflict before its request (slice WS-MV3b, its review's m1: through them an evaluation named another writer and replaced its method unasked). Its own changes go through apply:, which checks them as its installs are."
+	ChangeJournal isWorkspaceEvaluation ifTrue: [
+		^ CodeChangeConflict signal: 'an evaluation or a test run in an MCP workspace applies its changes with PackageManager apply:, never through the tools'' forms (apply:origin:filesFollow:ifRefused:, apply:origin:writer:filesFollow:expecting:ifRefused:), which name a writer: change another writer''s code with the tools — save_method, define_class — on its base, which ask the user' ]
+]
+
+{ #category : #private }
+PackageManager class >> classConflictOfEvaluation: aCodeChange [
+	"conflictOfEvaluation: for a class change or a package's removal (slice WS-MV3b): its class's name — a ClassSave's from its header —, the methods counting for a definition, a new version and a removal of a bound class, the header alone for a ClassUpdate; for a PackageRemoval each class bound in the package."
+	| kind name bound |
+	ChangeJournal isWorkspaceEvaluation ifFalse: [ ^ nil ].
+	kind := aCodeChange kind.
+	kind == #packageRemoval ifTrue: [
+		(Smalltalk allClasses select: [ :each | each package = aCodeChange name asSymbol ]) do: [ :each |
+			(SystemChangeNotifier conflictOfEvaluationForName: each name methods: true) ifNotNil: [ :text | ^ text ] ].
+		^ nil ].
+	name := kind == #classSave
+		ifTrue: [ [ (ClassDefinitionReader read: aCodeChange definition) name ] on: Error do: [ :error | error return: nil ] ]
+		ifFalse: [ aCodeChange className ].
+	name isNil ifTrue: [ ^ nil ].
+	bound := Smalltalk at: name asSymbol ifAbsent: [ nil ].
+	^ SystemChangeNotifier
+		conflictOfEvaluationForName: name asSymbol
+		methods: (kind ~~ #classUpdate and: [ bound notNil and: [ bound isClass ] ])
 ]
 
 { #category : #private }
@@ -293,6 +321,7 @@ PackageManager class >> apply: aCodeChange origin: anOriginOrNil filesFollow: aB
 	CodeChange, an origin that is not a String or nil, or a flag that is not a Boolean."
 	| reply |
 	(aCodeChange isKindOf: CodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval' ].
+	self refuseToolsFormInEvaluation.
 	(anOriginOrNil isNil or: [ anOriginOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the origin of a change is a workspace handle, a String, or nil' ].
 	(aBoolean == true or: [ aBoolean == false ]) ifFalse: [ ^ InvalidArgument signal: 'filesFollow: takes true or false' ].
 	reply := self request: #apply:origin:filesFollow:throughTools: withArguments: { aCodeChange. anOriginOrNil. aBoolean. true }.
@@ -303,6 +332,7 @@ PackageManager class >> apply: aCodeChange origin: anOriginOrNil filesFollow: aB
 PackageManager class >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil filesFollow: aBoolean expecting: aPriorStateTextOrNil ifRefused: aBlock [
 	"As apply:origin:filesFollow:ifRefused:, a tool's request, naming its writer and, for a replay, the prior state it expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). aWriterOrNil names who asks, as the change journal's entry keeps it — 'workspace w…' for an MCP workspace's call, 'browser session 3' for a browser tab's, 'mcp' for an MCP call naming no workspace (ToolSession >> writer) —, so that recovery tells whose change is whose. aPriorStateTextOrNil, the state an offered entry found as ChangeJournal textOfState: wrote it: in the manager's turn, before anything is applied, a target in another state refuses the change as stale, naming both; since slice WS-MV2 also a class pane's base and since WS-MV3's review every MCP write's, in one form, an expectation list (isExpectationList:) whose entry for the change's target — { key. state }, for a class { key. state. comment } (classStateOf: or expectationOf: and the comment loaded) — the turn compares with the target's state and the class's comment; nil expects nothing."
 	(aCodeChange isKindOf: CodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval' ].
+	self refuseToolsFormInEvaluation.
 	(anOriginOrNil isNil or: [ anOriginOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the origin of a change is a workspace handle, a String, or nil' ].
 	(aWriterOrNil isNil or: [ aWriterOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the writer of a change is a String or nil' ].
 	(aBoolean == true or: [ aBoolean == false ]) ifFalse: [ ^ InvalidArgument signal: 'filesFollow: takes true or false' ].

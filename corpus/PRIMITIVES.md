@@ -118,7 +118,7 @@ Conventions:
   `taskCancel`, `taskSetPriority`, `cancellationCancel`, the lifecycle observations
   `futureState`, `transferState`, `actorState`, `scopeState`, `scopedResultState`, `leaseState`,
   `regionGrants`, `taskPriority`, `cancellationIsActive`, `cancellationIsRequested`, and
-  `actorMessageRun`; transactional `allocationDomainSelect`, `actorCurrentControl`,
+  `actorMessageRun`, `actorDeclareEnvironment`; transactional `allocationDomainSelect`, `actorCurrentControl`,
   `processYield`, `sharedAwaitAt`, `sharedAwaitAtPut` and, since WS-F4.1 (ADR-020 H.1, O),
   `collectionRun`, `reductionRun` and `callbackLeaseGranted`, since WS-A10.2 (H.5, H.7, O)
   `leaseTemporaryFootprints` and `leaseReturn`, each with an attempt function that refuses an
@@ -185,6 +185,7 @@ selector (`primAddSelector:withMethod:` and kin, System's) does.
 | `semanticHash` | `Object >> hash` | Identity receiver: the identity hash. Value receiver: the definitive semantic hash cached at completion (§1.7.5). | never | pure |
 | `identityHash` | `Object >> identityHash` | The definitive identity hash (§2.2); equal to `hash` for values. | never | pure |
 | `objectClass` | `Object >> class` | The receiver's class (metaclass for a class); a stand-in's is the remote object's own class, from its header (`RemoteStandIn >> class`, ADR-T01 D.3). | never | immutable read |
+| `objectClassOf` | `SystemChange class >> classOf: anObject` (slice WS-MV3b, its second review; the receiver plays no part) | The argument's class, read without a message to it — what `objectClass` answers for its receiver —, so that the change notifier tells a record of its own, of plain data, from an object of an evaluation's own class, whose methods would run in the asking process (ADR-035 K.3). Last in the table, so that no other primitive's index moves. | never | immutable read |
 | `objectIsReadOnly` | `Object >> isReadOnly` | true for completed values, literal arrays and other immutable-content identity objects. | never | immutable read |
 | `performWithArguments` | `Object >> perform: aSymbol withArguments: anArray` | Sends `aSymbol` to the receiver with the elements of `anArray`, read through the barrier with the caller's authority (`OwnershipError` before the send); ordinary lookup (including `doesNotUnderstand:`). | `anArray` size differs from the selector's arity, or not an Array / Symbol | (that of the method) |
 | `instVarAt` | `Object >> instVarAt: index` | The `index`-th named slot through the barrier, in the attempt's mode inside a transaction (a region-0 object's slot in the attempt's view; ADR-019 C.5, C.11). | index out of 1..instSize; `OwnershipError` for protected receivers | managed read |
@@ -523,6 +524,7 @@ the host's transcript device.
 | `actorControlReference` | `ActorControl >> reference` | The actor's `ActorReference`; the control's principal only (the spawning process, or a turn of the actor holding `Actor currentControl`). | not the principal → body signals `OwnershipError` | process state |
 | `actorCurrent` | `Actor class >> current` | The reference of the actor whose turn the current process runs, or `nil` outside a turn. | never | process state |
 | `actorCurrentControl` | `Actor class >> currentControl` | A fresh `ActorControl` of the running turn's actor whose principal is the turn (ADR-017 E.2). | outside a turn → body signals `OwnershipError` | authority |
+| `actorDeclareEnvironment` | `Actor class >> privateDeclareEnvironment: anArray` | §13.3's declared initialization environment (ADR-017 C.3, open question 5; slice WS-MV3b): the running init turn's actor declares, once, a flat Array of `DynamicBinding`, value pairs, which every later turn receives as its dynamic bindings — and so every child such a turn creates —; answers the Array. | outside an init turn, a second declaration, no Array of pairs → body signals `InvalidArgument` | authority |
 | `actorMessageRun` | `ActorMessage >> privateRunOn: aTarget` | The entry send of a turn (ADR-017 C.5): a flat re-dispatch of the message's selector with its runtime-protected arguments to `aTarget` (the behaviour, or the behaviour class for the init message), like `performWithArguments`. | not an `ActorMessage` | (that of the method) |
 | `actorsSnapshot` | `RuntimeDiagnostics class >> actors` | One read-only record per actor whose record exists — accepting, closing, or terminated and not yet reclaimed — in spawn order, `{ name. state. activeTurn. queued. capacity. pendingSenders. turns. failures. referenceHash }` (§31.1; ADR-017 F.1): counts and pids, never contents. Reclaimed actors are not listed (`actorCounts` counts them). | never | diagnostics |
 | `actorCounts` | `RuntimeDiagnostics class >> actorCounts` | A read-only `{ existing. reclaimed. capacity }` (ADR-017 F.1 as amended in M4 slice 0): the actor records that exist, those reclaimed in this session — since slice WS-W2.3 the idle actors a collection reclaimed included (ADR-023 D.4) —, and the actor table's capacity (`--ledger-actors`, the actors that may exist at once). | never | diagnostics |
@@ -781,7 +783,8 @@ other), and the send re-executes inline. Every row's third column is one of thre
   `behaviorMethodDictionary`, `blockCompiledBlock`, `blockNumArgs`, `contextTempAt`,
   `contextTempAtPut`, `escapeSchemaFor`, `exportProjectionFor`, `footprintIsValid`,
   `footprintUnion`, `globalBinding`, `handlerMarker`,
-  `methodDisassemble`, `methodPragmas`, `objectId` (an explicit deny, §2.5), `processName`,
+  `methodDisassemble`, `methodPragmas`, `objectClassOf` (slice WS-MV3b's, guarded for now),
+  `objectId` (an explicit deny, §2.5), `processName`,
   `regionControlDescriptor`, `regionIsSealed`, `regionRegisteredFootprints`,
   `safeCallableCaptureNames`, `safeCallableCreate`, `safeCallableNumArgs`, `shallowCopy`,
   `standInNew`, `standInOid`, `standInTimeline` (branch TESSERA: a speculative attempt that

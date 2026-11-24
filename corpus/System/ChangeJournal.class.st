@@ -88,7 +88,7 @@ ChangeJournal class >> uninstall [
 
 { #category : #origin }
 ChangeJournal class >> origin [
-	"The handle of the MCP workspace the current process works for — the innermost origin:during: of this process, inherited by the children it creates —, or nil (also before the boot phase made the binding)."
+	"The handle of the MCP workspace the current process works for — the innermost origin:during: of this process, inherited by the children it creates, and since slice WS-MV3b by the turns of an actor an evaluation spawned (environmentOf:origin:) —, or nil (also before the boot phase made the binding)."
 	Origin isNil ifTrue: [ ^ nil ].
 	^ Origin value
 ]
@@ -116,7 +116,7 @@ ChangeJournal class >> origin: aHandleOrNil writer: aWriterOrNil throughTools: a
 
 { #category : #origin }
 ChangeJournal class >> writer [
-	"Who the current process changes code for, in the journal's words — 'workspace w…', 'browser session 3', 'mcp', 'evaluation in …', 'recovery' — or nil: the innermost writer:during: of this process, inherited by the children it creates (slice WS-MV1; ADR-035 K.3: each change of the stream carries its origin). What SystemChange records as its writer."
+	"Who the current process changes code for, in the journal's words — 'workspace w…', 'browser session 3', 'mcp', 'evaluation in …', 'recovery' — or nil: the innermost writer:during: of this process, inherited by the children it creates (slice WS-MV1; ADR-035 K.3: each change of the stream carries its origin) and, since slice WS-MV3b, by every turn of an actor an evaluation spawned, its initialization environment (environmentOf:origin:). What SystemChange records as its writer."
 	Writer isNil ifTrue: [ ^ nil ].
 	^ Writer value
 ]
@@ -134,6 +134,20 @@ ChangeJournal class >> isWorkspaceEvaluation [
 	| writer |
 	writer := self writer.
 	^ (writer isKindOf: String) and: [ writer beginsWith: 'evaluation in workspace ' ]
+]
+
+{ #category : #origin }
+ChangeJournal class >> isEvaluation [
+	"Whether the current process runs an evaluation or a test run — a browser tab's or an MCP workspace's: its writer 'evaluation…' —, whose actors carry its writer and workspace into their turns (slice WS-MV3b; Actor class >> spawn:with:, ChangeJournalCarrier)."
+	| writer |
+	writer := self writer.
+	^ (writer isKindOf: String) and: [ writer beginsWith: 'evaluation' ]
+]
+
+{ #category : #origin }
+ChangeJournal class >> environmentOf: aWriter origin: anOriginOrNil [
+	"The initialization environment of an actor an evaluation spawned (slice WS-MV3b; spec §13.3; ChangeJournalCarrier): my writer and origin bindings with the evaluation's values, which every later turn of the actor starts with bound — and every child such a turn creates inherits —, so that the actor changes code for the evaluation. A nil value is left out, unbound reading as nil: the runtime takes only the bindings the spawner had, with its values (Actor class >> declareEnvironment:; the second review of slice WS-MV3b)."
+	^ ({ { Writer. aWriter }. { Origin. anOriginOrNil } } reject: [ :each | (each at: 2) isNil ]) asArray
 ]
 
 { #category : #origin }

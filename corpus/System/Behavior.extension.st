@@ -65,10 +65,28 @@ Behavior class >> primDefine: aClassDefinition [
 	primitive method, says what it takes and refuses; ADR-021 C.3, C.8) and announce it to
 	SystemChangeNotifier as #classDeclared — a class that exists, unbound and unsealed (slice
 	WS-MV1; ADR-035 K.2). Answers the class. PackageManager's sequences call privateDefine: and
-	announce their own record once the class is bound."
+	announce their own record once the class is bound. Since slice WS-MV3b (ADR-035 K.4 item 6)
+	a workspace's evaluation or test run is refused with CodeChangeConflict, before any effect,
+	when the definition's name is bound to a class another writer changed last, or one of whose
+	methods another writer changed last — the first step of a new version over theirs
+	(SystemChangeNotifier conflictOfEvaluationForName:methods:)."
 	| before class |
+	(self nameInDefinition: aClassDefinition) ifNotNil: [ :name |
+		(SystemChangeNotifier conflictOfEvaluationForName: name methods: true) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ] ].
 	before := RuntimeDiagnostics codeModificationEpoch.
 	class := self privateDefine: aClassDefinition.
 	SystemChangeNotifier notify: (SystemChange kind: #classDeclared ofClass: class since: before advances: 1).
 	^ class
+]
+
+{ #category : #'*System' }
+Behavior class >> nameInDefinition: aClassDefinition [
+	"The #name a ClassDefinition — key -> value Associations or { key. value } pairs — gives, as a Symbol, or nil (slice WS-MV3b: the name an evaluation's declaration would take)."
+	(aClassDefinition isKindOf: Array) ifFalse: [ ^ nil ].
+	aClassDefinition do: [ :each |
+		(each isKindOf: Association)
+			ifTrue: [ each key == #name ifTrue: [ ^ (each value isKindOf: String) ifTrue: [ each value asSymbol ] ifFalse: [ nil ] ] ]
+			ifFalse: [ ((each isKindOf: Array) and: [ each size = 2 and: [ (each at: 1) == #name ] ]) ifTrue: [
+				^ ((each at: 2) isKindOf: String) ifTrue: [ (each at: 2) asSymbol ] ifFalse: [ nil ] ] ] ].
+	^ nil
 ]

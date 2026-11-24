@@ -4,11 +4,13 @@ Nothing of the server reaches me: the handler is mine, built from the token text
 
 Durable tool sessions (the administrator's decision D42, slice WS-E9.0; ADR-008 as amended). With a listener, an upgraded connection whose session can be durable (a ToolSession: it answers serveAs:token:queue:control:) is not simply run: I ask the listener to attach it (HttpServer >> attach:handle:queue:token:, a request), presenting the session id the page sent (HttpRequestHandler >> presentedSession), my handle, the reference of a fresh request queue (sessionQueueCapacity requests) and a fresh SessionToken. When a live session presents that id, the listener hands it my socket and answers #attached: I leave the socket open — the session's front process serves it now — and end. Otherwise the answer is the number of the new session my record became: I name my process 'session <number>', record #session and my pid, and run the session as its front process (ToolSession >> serveAs:token:queue:control:, then run), handing it the queue and the control cell. A refusal (#busy, #unknown, no listener answering) closes the socket; the page then reconnects.
 
-Since slice WS-MC3 (ADR-035 C.5, D.3) my handler knows the bound port (port:), which its Host and Origin rules name, and under manytalk serve --mcp the route of /mcp (mcpRoute:): an exchange of /mcp runs in my process, its message handed to the endpoint's inbox and its reply awaited while I poll the socket, so an MCP request, like every request, is one connection task."
+Since slice WS-MC3 (ADR-035 C.5, D.3) my handler knows the bound port (port:), which its Host and Origin rules name, and under manytalk serve --mcp the route of /mcp (mcpRoute:): an exchange of /mcp runs in my process, its message handed to the endpoint's inbox and its reply awaited while I poll the socket, so an MCP request, like every request, is one connection task.
+
+The socket's holder (slice WS-MV3b, its review's M1): the host refuses every net primitive on a handle to any process but its holder, so the listener hands each accepted socket over with a key (key:, NetSocket class >> handOver:), which I claim first (run); to attach my socket to a live session I hand it over again and the session claims it, and when no session takes it I claim it back."
 Class {
 	#name : #ConnectionTask,
 	#superclass : #IdentityObject,
-	#instVars : [ 'handle', 'socket', 'handler', 'controlReference', 'listener', 'sourcesWriter', 'headTimeoutMillis', 'handedOver' ],
+	#instVars : [ 'handle', 'socket', 'handler', 'controlReference', 'listener', 'sourcesWriter', 'headTimeoutMillis', 'handedOver', 'key' ],
 	#category : 'Web-Server'
 }
 
@@ -120,10 +122,17 @@ ConnectionTask >> headTimeoutMillis: milliseconds [
 	headTimeoutMillis := milliseconds
 ]
 
+{ #category : #accessing }
+ConnectionTask >> key: aKeyOrNil [
+	"The key that hands my socket over to my process (slice WS-MV3b), which run claims first; nil claims nothing (a test's socket)."
+	key := aKeyOrNil
+]
+
 { #category : #running }
 ConnectionTask >> run [
 	"Serve the connection to completion and answer nil; whatever ends the serving — the end of the connection, a failure, a cancellation requested by the server (ADR-011 B.4) —, the socket is closed. The process is named first, so that every connection shows up in the processes tool under its handle."
 	handle isNil ifFalse: [ Processor activeProcess name: 'connection ', handle printString ].
+	key isNil ifFalse: [ NetSocket claim: handle key: key ].
 	[ self serve ] ensure: [ handedOver == true ifFalse: [ socket close ] ].
 	^ nil
 ]
@@ -154,17 +163,20 @@ ConnectionTask >> recordSession [
 { #category : #running }
 ConnectionTask >> serveDurable: aSession [
 	"An upgraded connection of a durable tool session (slice WS-E9.0): ask the listener to attach it to the live session whose id the page presented, or else to make this connection a new session. #attached: the session's front process serves the socket from now on, which this task leaves open as it ends. A number: this task runs the new session under it. Anything else closes the socket, and the page reconnects."
-	| queue token answer |
+	| queue token passed answer |
 	queue := SharedQueue new: self class sessionQueueCapacity.
 	token := SessionToken generate.
+	"Slice WS-MV3b: the socket handed over, so that a live session that takes it can claim it."
+	passed := NetSocket handOver: handle.
 	answer := [ (listener
-			request: #attach:handle:queue:token:
-			withArguments: { handler presentedSession. handle. queue reference. token }) value ]
+			request: #attach:handle:key:queue:token:
+			withArguments: { handler presentedSession. handle. passed. queue reference. token }) value ]
 		on: Error
 		do: [ :error | error return: #unavailable ].
 	answer == #attached ifTrue: [
 		handedOver := true.
 		^ self ].
+	NetSocket claim: handle key: passed.
 	answer isInteger ifFalse: [ ^ self ].
 	Processor activeProcess name: 'session ', answer printString.
 	self recordSession.

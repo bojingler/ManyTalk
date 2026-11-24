@@ -2543,10 +2543,28 @@ record of the endpoint's (`McpApproval`, single-use, ten minutes), the legacy er
 `elicitation/create` request on the call's stream, or an approval task (`McpTask`, the tasks
 extension's `tasks/get`, `tasks/update`, `tasks/cancel`) —, every answer settled by one path, and
 the same dialog guards a unit closed over files that differ, bound to their digest. The dialog
-holds only where no Claude Code hook answers it; an approval in the browser page is to follow
-(D142). The watch task, an `McpTask` too, completes when the workspace has
+holds only where no Claude Code hook answers it; since slice WS-MV3b (D142) every approval is also
+published to the listener serving the tabs (`ApprovalBoard`), answered from a live tab's session
+(`approvals.answer`) and settled by the same path, a 2026-07-28 retry and the model's repeated call
+finding the page's answer, and `--approve-in browser` makes it the only yes. The class-level and
+global changes of a workspace's evaluation are checked as its method installs are (the notifier
+keeps each name's last writer), and an actor it spawns carries its writer into every turn
+(`ChangeJournalCarrier`). The watch task, an `McpTask` too, completes when the workspace has
 a notice, its result delivering nothing; `notices` counts a client's workspaces' notices for the
 plugin's prompt hook.
+
+*Files on disk and a second process (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b),
+K7 (a); slice WS-MV5).* The host keeps the base of every Tonel file of a granted sources root —
+what the image last read, wrote or took in (`crates/manytalk/src/sources.rs`) — and compares the
+file with it before every `fileWrite`, refusing a write over a file changed since. The sources
+writer polls the files against the bases (`sourcesDiverged`; before each MCP call, every two
+seconds while a tab is connected), cuts a differing file and its base into chunks, compares them
+with the image and publishes each change on disk as a record of the writer `disk`, which the
+registry delivers to the views and workspaces that registered the target; a session refuses a
+change of such a target before effect, and `code.loadFromDisk` (the page's Load from disk…, the
+endpoint's `adopt_changes` after the user's approval) takes the disk's versions in through the
+manager. The project's lock (C.3) is a marker: the process that takes it writes; another serves
+the project read-only (`Floor`: no journal, an image of its own, every write refused).
 
 *Recovery: snapshots and the change journal (ADR-035 J; the administrator's decision D122; slice
 WS-RJ1).* Under a project the endpoint installs a recorder actor, `McpJournal`, which appends each
@@ -2563,17 +2581,36 @@ that a comparison before each call finds files that no longer match — Claude C
 `rewind_image` rebuilds the image from a unit's files in the same process, the channel kept.
 
 *The stdio host (ADR-035 C.3, J.9; the administrator's decision D127; slice WS-MC1b).* `manytalk
-mcp` is a front — the project's lock, the leftover temporaries, `SIGINT` and `SIGTERM` (since
+mcp` is a front — the project's lock (since slice WS-MV5 a marker: a second process serves
+read-only), the leftover temporaries, `SIGINT` and `SIGTERM` (since
 slice WS-K38 `SIGHUP` too) caught by `mt-platform`'s `on_termination`, the line channel — and a
 body, which builds and loads the image
 and serves until the channel's input ends, knowing nothing of the process that started it, so that
-a supervisor can run it as a child (WS-RJ2). The channel's reader and writer threads move lines and
-nothing else; the image takes and puts them through two host primitives, `stdioReadLine` and
+a supervisor can run it as a child (WS-RJ2, below). The channel's reader and writer threads move
+lines and nothing else; the image takes and puts them through two host primitives, `stdioReadLine` and
 `stdioWriteLine`, which the host grants to the process that serves the endpoint alone
 (`Host::admits`). That process first runs the setup — the sources writer and, with `--web-port`,
 the listener — and is then re-armed with the carrier's `serve`, so that the process-owned endpoint
 and its workspaces are its own. Standard error passes a bounded writer thread, so that a client that
 does not read it never holds the interpreter up.
+
+*Supervision (ADR-035 J.6; the administrator's decision D122, J4 (a), J5 (b); slice WS-RJ2,
+2026-11-24).* `manytalk mcp` and `manytalk serve --project --mcp` are a parent and a child of one
+binary (`crate::supervisor`; the child marked by `MANYTALK_SUPERVISED`): the parent keeps the
+client's channel, the lock, the signals and, under `serve`, the port and both tokens; the child runs
+the body over a framed pipe pair — `m ` messages, `c ` control lines (the start, `ready`,
+`stopped`, `stop`), `h ` health lines its reporter thread writes from `HostProgress` and the shared
+heap's open safepoint round. The parent's watchdog takes a child for hung on silence, on a host
+loop whose slices stopped ending, or on a request past its own deadline (a `Tracker` of the
+requests in flight, per workspace); a crash or a hang is a kill and a new child, whose journal
+recovers the session (WS-RJ1), the requests in flight answered by the parent, three restarts within
+ten minutes the limit. Under `serve` the parent forwards each connection on the held port to the
+child's private listener, which the host binds and `mt-net` adopts (`ServicePool::adopt_listener`)
+with a `Handshake` — the parent's secret read first, the child's greeting sent then, which the
+parent checks before it forwards a byte —; a passed deadline makes the parent ping the endpoint,
+and only one that does not answer is hung; the image
+serves the adopted handle (`McpHttp serveOn:listenerHandle:…`). A child whose parent vanished ends
+at once.
 
 *Tests in the running image (ADR-035 E.3, E.4; slice WS-MC2, 2026-11-20).* `ToolSession`'s
 `test.run`, the MCP tool `run_tests`, runs SUnit tests in a turn of the session's evaluator, so

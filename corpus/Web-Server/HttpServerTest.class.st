@@ -116,7 +116,8 @@ HttpServerTest >> testServesScriptsAndStylesWithoutAToken [
 	self assert: (self server routeRequest: (self request: 'GET /web/mt-inspector.js HTTP/1.1')) body equals: WebAssets mtInspectorJs.
 	self assert: (self server routeRequest: (self request: 'GET /web/mt-system.js HTTP/1.1')) body equals: WebAssets mtSystemJs.
 	self assert: (self server routeRequest: (self request: 'GET /web/mt-changes.js HTTP/1.1')) body equals: WebAssets mtChangesJs.
-	self assert: WebAssets paths size equals: 12
+	self assert: (self server routeRequest: (self request: 'GET /web/mt-approvals.js HTTP/1.1')) body equals: WebAssets mtApprovalsJs.
+	self assert: WebAssets paths size equals: 13
 ]
 
 { #category : #tests }
@@ -584,4 +585,37 @@ HttpServerTest >> testPublishesTheSessionsActivityToItsSubscribers [
 	self assert: #(1 7 1 7 1) equals: (records collect: [ :each | each at: 2 ]) asArray.
 	self assert: #(#tab #mcp #tab #mcp #tab) equals: (records collect: [ :each | each at: 3 ]) asArray.
 	self assert: (records allSatisfy: [ :each | (each at: 5) isInteger ])
+]
+
+{ #category : #tests }
+HttpServerTest >> testAnApprovalIsAnsweredOnlyByALiveTab [
+	"The browser page's approvals (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b): the endpoint's approval is kept on the listener's board and told to a subscribed queue; an answer presenting no live tab's session id — another id, none — is refused and nothing is taken; a live tab's answer goes on the endpoint's queue with the tab's session number and marks the approval answered, so that a second answer is refused; an unknown approval is not found; the endpoint's settling and its stop withdraw them."
+	| server answers events record number taken items |
+	server := self server.
+	self sessionRecordOn: server handle: 401.
+	number := server attach: nil handle: 401 queue: (SharedQueue new: 2) reference token: (SessionToken withText: 'approvalTabId0000000000000000000').
+	answers := SharedQueue new: 4.
+	events := SharedQueue new: 8.
+	server adoptMcpApprovals: answers reference.
+	server subscribeApprovals: events reference.
+	record := { 1. #write. 'w00000000000000ab'. 2. 'save_method'. 'Claude would replace code another writer changed last'. { 'replace'. 'keep'. 'replaces theirs'. 'theirs stays' } asReadOnlyCopy. 0. 600000. #pending. nil } asReadOnlyCopy.
+	server approvalAsked: record.
+	self assert: 1 equals: server pendingApprovals size.
+	self assert: #refused equals: (server answerApproval: 1 decision: #yes presenting: 'notALiveTab').
+	self assert: #refused equals: (server answerApproval: 1 decision: #yes presenting: nil).
+	self assert: answers isEmpty.
+	self assert: #notFound equals: (server answerApproval: 9 decision: #yes presenting: 'approvalTabId0000000000000000000').
+	taken := server answerApproval: 1 decision: #yes presenting: 'approvalTabId0000000000000000000'.
+	self assert: #taken equals: taken.
+	self assert: { 1. #yes. number } equals: answers next asArray.
+	self assert: #answered equals: (server pendingApprovals first at: 10).
+	self assert: #answered equals: (server answerApproval: 1 decision: #no presenting: 'approvalTabId0000000000000000000').
+	server approvalSettled: 1 how: #applied.
+	self assert: server pendingApprovals isEmpty.
+	server approvalAsked: ({ 2 }, (record copyFrom: 2 to: record size)) asReadOnlyCopy.
+	server adoptMcpApprovals: nil.
+	self assert: server pendingApprovals isEmpty.
+	items := OrderedCollection new.
+	[ events isEmpty ] whileFalse: [ items add: events next ].
+	self assert: #(#asked #answered #settled #asked #settled) equals: (items collect: [ :each | each at: 1 ]) asArray
 ]

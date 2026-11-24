@@ -426,3 +426,114 @@ fn polled_reads_lose_no_byte_of_a_stream() {
     assert!(timeouts > 0, "the polls met timeouts between the frames");
     drop(client);
 }
+
+/// ADR-035 J.6 (slice WS-RJ2, its review's M1): a listener the host bound and the pool adopted
+/// is served as one `netListen` bound; a connection is sent the greeting only after it sent the
+/// supervisor's secret, and one that sends anything else, or nothing, is closed unanswered and
+/// never reaches the image; a listener on another address than loopback is refused.
+#[test]
+fn an_adopted_listener_greets_only_a_connection_that_proves_itself_first() {
+    use std::io::{Read, Write};
+    let pool = ServicePool::new(2);
+    let bound = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let handshake = mt_net::Handshake::new(b"parent!".to_vec(), b"child!\n".to_vec());
+    let (listener, port) = pool.adopt_listener(bound, Some(handshake)).unwrap();
+    assert_ne!(port, 0);
+    // Strangers first: a wrong secret, then silence. Neither is greeted.
+    let mut wrong = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    wrong.write_all(b"guess!!").unwrap();
+    let mut silent = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    for round in 0..2u8 {
+        let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        client.write_all(b"parent!").unwrap();
+        client.set_read_timeout(PATIENT).unwrap();
+        let connection = accept(&pool, listener);
+        let mut greeting = [0u8; 7];
+        client.read_exact(&mut greeting).unwrap();
+        assert_eq!(&greeting, b"child!\n", "connection {round}");
+        client.write_all(&[round]).unwrap();
+        let id = pool
+            .submit(Operation::Read {
+                connection,
+                max: 16,
+                timeout: PATIENT,
+            })
+            .unwrap();
+        match wait(&pool, id) {
+            Ok(Outcome::Data(data)) => assert_eq!(data, vec![round]),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    for stranger in [&mut wrong, &mut silent] {
+        stranger.set_read_timeout(PATIENT).unwrap();
+        let mut rest = Vec::new();
+        let _ = stranger.read_to_end(&mut rest);
+        assert!(rest.is_empty(), "a stranger was sent {rest:?}");
+    }
+    // A listener `netListen` bound greets nobody.
+    let (plain, plain_port) = listen(&pool);
+    let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, plain_port)).unwrap();
+    let _connection = accept(&pool, plain);
+    client
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let mut byte = [0u8; 1];
+    assert!(client.read(&mut byte).is_err(), "nothing was sent");
+    // Only loopback is adopted (ADR-008).
+    if let Ok(any) = std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, 0)) {
+        assert_eq!(
+            pool.adopt_listener(any, None).unwrap_err().kind,
+            NetErrorKind::RemoteBindingRefused
+        );
+    }
+}
+
+/// ADR-035 J.6 (slice WS-RJ2, its re-check's M): the handshake is off the serial accept — silent
+/// connections waiting for their secret delay no connection whose secret is there, and are dropped
+/// after `HANDSHAKE_READ` without reaching the image.
+#[test]
+fn silent_connections_delay_no_genuine_one() {
+    use std::io::{Read, Write};
+    let pool = ServicePool::new(2);
+    let bound = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let (listener, port) = pool
+        .adopt_listener(
+            bound,
+            Some(mt_net::Handshake::new(
+                b"parent!".to_vec(),
+                b"child!\n".to_vec(),
+            )),
+        )
+        .unwrap();
+    let silent: Vec<TcpStream> = (0..8)
+        .map(|_| TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap())
+        .collect();
+    let started = Instant::now();
+    let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    client.write_all(b"parent!").unwrap();
+    let _connection = accept(&pool, listener);
+    let waited = started.elapsed();
+    assert!(
+        waited < mt_net::HANDSHAKE_READ / 2,
+        "a genuine connection waited {waited:?} behind silent ones"
+    );
+    let mut greeting = [0u8; 7];
+    client.set_read_timeout(PATIENT).unwrap();
+    client.read_exact(&mut greeting).unwrap();
+    assert_eq!(&greeting, b"child!\n");
+    // Past their limit the silent ones are dropped at the accept's next turn, unanswered.
+    thread::sleep(mt_net::HANDSHAKE_READ + Duration::from_millis(100));
+    let id = pool
+        .submit(Operation::Accept {
+            listener,
+            timeout: Some(Duration::from_millis(50)),
+        })
+        .unwrap();
+    assert!(matches!(wait(&pool, id), Ok(Outcome::AcceptTimedOut)));
+    for mut stranger in silent {
+        stranger.set_read_timeout(PATIENT).unwrap();
+        let mut rest = Vec::new();
+        let _ = stranger.read_to_end(&mut rest);
+        assert!(rest.is_empty(), "a silent connection was sent {rest:?}");
+    }
+}

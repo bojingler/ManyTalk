@@ -58,6 +58,14 @@
 // empty one at once and one with methods after a confirmation naming their count, the methods
 // removed with it (code.removeProtocol, every check before the first removal).
 //
+// Files changed on disk (ADR-035 K.8; slice WS-MV5): a bar above the status line names the files of
+// the sources root that changed since the image read or wrote them — read again whenever the stream
+// brings a record of the writer disk (methodOnDisk, classOnDisk, packageOnDisk), which the server's
+// poll publishes every two seconds while a tab is connected — with Load from disk…, a dialog that
+// shows each target's difference from the image's version to the disk's and takes the disk's
+// versions in (code.diskChanges, code.loadFromDisk), a target changed in both kept as the image's
+// when ticked. A save of such a class is refused conflict until then.
+//
 // The lists refresh on code.changed events — another tab's change; this tab's own class and package
 // changes refresh what they changed themselves —, refreshPlan deciding what; an editor with unsaved
 // text is never overwritten, only marked "changed elsewhere". Operations (docs/web-tools.md):
@@ -115,6 +123,10 @@ const UNPACKAGED = '(unpackaged)';
 const METHOD_KINDS = ['methodAdded', 'methodChanged', 'methodRemoved'];
 const CLASS_KINDS = ['classDeclared', 'classDefined', 'classChanged', 'classRemoved', 'classVersioned', 'packageDefined', 'packageRemoved'];
 const PACKAGE_KINDS = ['packageDefined', 'packageRemoved'];
+// A file on disk that differs from the image (ADR-035 K.8; slice WS-MV5): the stream's records of
+// the writer disk, which change nothing in the image.
+const DISK_KINDS = ['methodOnDisk', 'classOnDisk', 'packageOnDisk'];
+const DISK_DELAY_MS = 300;
 const NEW_METHOD_TEMPLATE = 'selector\n\t"comment"\n\t^ self';
 const NEW_CLASS_NAME = 'MyClass';
 const NEW_CLASS_COMMENT = 'I am MyClass: say what I am for, what I hold and who uses me.';
@@ -302,33 +314,36 @@ export function compareView(subject, mode, who, baseAbsent = false, theirsAbsent
 
 /**
  * Who among the MCP workspaces depends on a list's item (changes.marks' answer `marks`; ADR-035
- * K.3): the owners' words, sorted — a package's from the registrations naming it or a class of it,
- * a class's from those naming the class or covering its whole package, a selector's from the
- * method's registration or a coarse one of its class or package; a protocol and a retired class
- * none. `context` is { package, klass, side, value, name, retired } of the list and the item. Pure:
- * mirrored by tools/browser_check.py.
+ * K.3): the owners' words, sorted and each once — a package's from the registrations naming it or
+ * a class of it, a class's from those naming the class and the whole-package registrations of its
+ * package, a selector's from the method's registration and the whole-class and whole-package
+ * registrations that cover it (since slice WS-MV3b, WS-MV2's review: a coarse registration names
+ * its own owners, wholeClasses and wholePackages from a name to them, never every owner of the
+ * class or package); a protocol and a retired class none. `context` is { package, klass, side,
+ * value, name, retired } of the list and the item. Pure: mirrored by tools/browser_check.py.
  */
 export function markOf(marks, list, context) {
   if (marks === null || typeof marks !== 'object') {
     return [];
   }
-  const table = (key) => (marks[key] && typeof marks[key] === 'object' ? marks[key] : {});
-  const whole = (key) => (Array.isArray(marks[key]) ? marks[key] : []);
+  const table = (key) => (marks[key] && typeof marks[key] === 'object' && !Array.isArray(marks[key]) ? marks[key] : {});
+  const of = (key, name) => (Array.isArray(table(key)[name]) ? table(key)[name] : []);
   let owners = [];
   if (list === 'packages') {
-    owners = table('packages')[context.value] ?? [];
+    owners = of('packages', context.value);
   } else if (list === 'classes') {
     if (context.retired === 'true') {
       return [];
     }
-    const name = context.name ?? context.value;
-    owners = table('classes')[name] ?? (whole('wholePackages').includes(context.package) ? table('packages')[context.package] ?? [] : []);
+    owners = [...of('classes', context.name ?? context.value), ...of('wholePackages', context.package)];
   } else if (list === 'selectors') {
-    owners = table('methods')[`${context.klass} ${context.side} ${context.value}`]
-      ?? (whole('wholeClasses').includes(context.klass) ? table('classes')[context.klass] ?? []
-        : whole('wholePackages').includes(context.package) ? table('packages')[context.package] ?? [] : []);
+    owners = [
+      ...of('methods', `${context.klass} ${context.side} ${context.value}`),
+      ...of('wholeClasses', context.klass),
+      ...of('wholePackages', context.package),
+    ];
   }
-  return [...owners].sort();
+  return [...new Set(owners)].sort();
 }
 
 function storedObject(key) {
@@ -804,6 +819,16 @@ class MtBrowser extends HTMLElement {
   #followRunning = false;
   #referencesWanted = null;
   #notices = [];
+  #diskBar = null;
+  #diskText = null;
+  #diskFiles = [];
+  #diskTimer = null;
+  #diskGeneration = 0;
+  #loadDialog = null;
+  #loadList = null;
+  #loadStatus = null;
+  #loadApply = null;
+  #loadFiles = [];
   #noticesRunning = false;
   #gapsHeard = 0;
 
@@ -830,6 +855,12 @@ class MtBrowser extends HTMLElement {
         }
       }),
       changeLog.events.on('change', (data) => this.#onStreamChange(data)),
+      // A file changed on disk (ADR-035 K.8; slice WS-MV5): the bar of Load from disk… is read again.
+      changeLog.events.on('change', (data) => {
+        if (data && DISK_KINDS.includes(String(data.kind ?? ''))) {
+          this.#scheduleDisk();
+        }
+      }),
       // The stream missed changes, or the image is another run (the review of slice WS-MV2, m2, m3):
       // this tab's own evaluations reach no view, so the lists and the open editor are read again.
       changeLog.events.on('reset', (info) => {
@@ -906,6 +937,188 @@ class MtBrowser extends HTMLElement {
     const items = [...this.#menus[this.#openMenuName].menu.querySelectorAll('[role="menuitem"]')];
     return { pane: this.#openMenuName, entries: items.map((item) => ({
       label: item.textContent, action: item.dataset.action, enabled: item.getAttribute('aria-disabled') !== 'true' })) };
+  }
+
+  /**
+   * What differs on disk as the bar shows it, and the Load from disk… dialog (ADR-035 K.8; slice
+   * WS-MV5): { shown, text, files: [{ path, hash, targets: [{ key, state }] }], dialog: { open,
+   * files: [{ path, targets: [{ key, state, keep }] }], status } }. For the browser check.
+   */
+  get disk() {
+    const files = this.#diskFiles.map((file) => ({ path: file.path, hash: file.hash,
+      targets: (file.targets ?? []).map((target) => ({ key: target.key, state: target.state })) }));
+    const open = this.#loadDialog !== null && this.#loadDialog.open;
+    const keeps = open ? [...this.#loadList.querySelectorAll('input[type="checkbox"]')] : [];
+    return {
+      shown: this.#diskBar !== null && !this.#diskBar.hidden,
+      text: this.#diskText === null ? '' : this.#diskText.textContent,
+      files,
+      dialog: { open, status: this.#loadStatus === null ? '' : this.#loadStatus.textContent,
+        files: this.#loadFiles.map((file) => ({ path: file.path, targets: (file.targets ?? []).map((target) => ({
+          key: target.key, state: target.state,
+          keep: keeps.some((box) => box.dataset.path === file.path && box.dataset.key === target.key && box.checked) })) })) },
+    };
+  }
+
+  /** The bar of Load from disk… read again soon (several records of one poll come together). */
+  #scheduleDisk() {
+    clearTimeout(this.#diskTimer);
+    this.#diskTimer = setTimeout(() => this.#refreshDisk(), DISK_DELAY_MS);
+  }
+
+  /**
+   * The bar of Load from disk… (ADR-035 K.8): code.diskChanges — the files of the sources root that
+   * changed on disk since the image read or wrote them, a hand edit, a checkout, Claude Code's own
+   * Edit, another process — named with their targets, or the bar hidden when none differs or the
+   * server grants no sources root.
+   */
+  async #refreshDisk() {
+    const generation = ++this.#diskGeneration;
+    let files = [];
+    try {
+      const answer = await client.request('code.diskChanges', {});
+      files = Array.isArray(answer?.files) ? answer.files : [];
+    } catch {
+      files = [];
+    }
+    if (generation !== this.#diskGeneration) {
+      return;
+    }
+    this.#diskFiles = files;
+    if (files.length === 0) {
+      this.#diskBar.hidden = true;
+      this.#diskText.textContent = '';
+      return;
+    }
+    const named = files.map((file) => `${file.path} (${(file.targets ?? []).map((target) => target.key).join(', ')})`);
+    this.#diskText.textContent = `Changed on disk since the image read or wrote ${files.length === 1 ? 'it' : 'them'}: ${named.join('; ')}. Saves of these classes are refused until the files are taken in.`;
+    this.#diskBar.hidden = false;
+  }
+
+  /**
+   * Load from disk… (ADR-035 K.8; slice WS-MV5): the dialog that shows what changed on disk — each
+   * file's targets with the difference from the image's version to the disk's, a target changed in
+   * both with Keep the image's version, which is then written over the file — and takes the disk's
+   * versions into the image (code.loadFromDisk), writing nothing; a file that changed again since
+   * the dialog read it is taken in by none, and says so.
+   */
+  async loadFromDisk() {
+    this.#closeMenu(false);
+    this.#loadStatus.textContent = 'Reading the files…';
+    this.#loadList.replaceChildren();
+    this.#loadFiles = [];
+    this.#loadApply.disabled = true;
+    if (!this.#loadDialog.open) {
+      this.#loadDialog.showModal();
+    }
+    let files = [];
+    try {
+      const answer = await client.request('code.diskChanges', {});
+      files = Array.isArray(answer?.files) ? answer.files : [];
+    } catch (error) {
+      this.#loadStatus.textContent = `${error.tag ?? 'error'}: ${error.text ?? error}`;
+      return;
+    }
+    this.#loadFiles = files;
+    if (files.length === 0) {
+      this.#loadStatus.textContent = 'Nothing differs on disk: the files are what the image read or wrote.';
+      return;
+    }
+    for (const file of files) {
+      const item = document.createElement('li');
+      item.className = 'mt-browser-load-file';
+      const path = document.createElement('h4');
+      path.className = 'mt-browser-load-path';
+      path.textContent = file.path;
+      item.append(path);
+      for (const target of file.targets ?? []) {
+        const row = document.createElement('div');
+        row.className = 'mt-browser-load-target';
+        const label = document.createElement('p');
+        label.className = 'mt-browser-load-key';
+        const what = target.state === 'both' ? 'changed on disk and in the image' : 'changed on disk';
+        label.textContent = `${target.key}: ${what}${target.disk === null ? ' — removed on disk' : ''}`;
+        row.append(label);
+        if (target.state === 'both') {
+          const keep = document.createElement('label');
+          keep.className = 'mt-browser-load-keep';
+          const box = document.createElement('input');
+          box.type = 'checkbox';
+          box.dataset.path = file.path;
+          box.dataset.key = target.key;
+          keep.append(box, document.createTextNode(' Keep the image\'s version (written over the file)'));
+          row.append(keep);
+        }
+        if (target.kind !== 'file') {
+          row.append(diffElement(lineDiff(target.image, target.disk), 'mt-diff mt-browser-load-diff'));
+        }
+        item.append(row);
+      }
+      this.#loadList.append(item);
+    }
+    this.#loadStatus.textContent = 'The image takes the files\' versions above; nothing is written but what you keep.';
+    this.#loadApply.disabled = false;
+  }
+
+  /** Load from disk's Load: code.loadFromDisk of the files as the dialog read them, then the lists and the bar read again. */
+  async #applyLoad() {
+    const keeps = [...this.#loadList.querySelectorAll('input[type="checkbox"]')];
+    const files = this.#loadFiles.map((file) => ({ path: file.path, hash: file.hash ?? null,
+      keep: keeps.filter((box) => box.dataset.path === file.path && box.checked).map((box) => box.dataset.key) }));
+    if (files.length === 0) {
+      return;
+    }
+    this.#loadApply.disabled = true;
+    this.#loadStatus.textContent = 'Taking the files in…';
+    let result = null;
+    try {
+      result = await client.request('code.loadFromDisk', { files });
+    } catch (error) {
+      this.#loadStatus.textContent = `${error.tag ?? 'error'}: ${error.text ?? error}`;
+      this.#loadApply.disabled = false;
+      return;
+    }
+    const states = (result?.files ?? []).map((file) => `${file.path}: ${file.state === 'adopted' ? 'taken in' : file.state === 'changedAgain' ? 'changed again — read it again' : file.state}`);
+    const refused = (result?.refused ?? []).map((each) => `${each.target}: ${each.text}`);
+    this.#loadStatus.textContent = [...states, ...refused].join('; ');
+    if (refused.length === 0 && (result?.files ?? []).every((file) => file.state === 'adopted' || file.state === 'inSync')) {
+      this.#loadDialog.close();
+    }
+    this.#refreshDisk();
+    await this.refresh();
+    this.#setStatus(`Loaded from disk: ${[...states, ...refused].join('; ')}${writtenNote(result)}`, refused.length === 0 ? 'idle' : 'error');
+  }
+
+  /** The bar of Load from disk… and its dialog (ADR-035 K.8), built once. */
+  #buildDisk() {
+    this.#diskBar = document.createElement('div');
+    this.#diskBar.className = 'mt-toolbar mt-browser-disk';
+    this.#diskBar.setAttribute('role', 'status');
+    this.#diskBar.hidden = true;
+    this.#diskText = document.createElement('span');
+    this.#diskText.className = 'mt-browser-disk-text';
+    this.#diskBar.append(this.#diskText, this.#button('Load from disk…', 'Show what changed on disk and take it into the image', () => this.loadFromDisk()));
+    const dialog = document.createElement('dialog');
+    dialog.className = 'mt-browser-dialog mt-browser-load';
+    dialog.setAttribute('aria-labelledby', 'browser-load-title');
+    const title = document.createElement('h3');
+    title.className = 'mt-browser-dialog-title';
+    title.id = 'browser-load-title';
+    title.textContent = 'Load from disk';
+    const hint = document.createElement('p');
+    hint.className = 'mt-browser-dialog-hint';
+    hint.textContent = 'What changed in the files since the image read or wrote them, each with its difference from the image\'s version to the disk\'s. Load takes the disk\'s versions into the image; a target changed in both keeps the image\'s version when you tick it.';
+    this.#loadList = document.createElement('ul');
+    this.#loadList.className = 'mt-browser-load-list';
+    this.#loadStatus = document.createElement('p');
+    this.#loadStatus.className = 'mt-browser-dialog-status';
+    this.#loadStatus.setAttribute('role', 'status');
+    const bar = document.createElement('div');
+    bar.className = 'mt-toolbar mt-browser-dialog-bar';
+    this.#loadApply = this.#button('Load', 'Take the files\' versions into the image', () => this.#applyLoad());
+    bar.append(this.#loadApply, this.#button('Cancel', 'Close without a change (Escape)', () => this.#loadDialog.close()));
+    dialog.append(title, hint, this.#loadList, this.#loadStatus, bar);
+    this.#loadDialog = dialog;
   }
 
   /** The dialog of Find class… or New protocol…: { mode, open, value, rows, active, status }, or null when it is closed. */
@@ -1727,6 +1940,7 @@ class MtBrowser extends HTMLElement {
    */
   #onConnected() {
     this.#watched = null;
+    this.#scheduleDisk();
     if (this.#editing !== null || this.#classEditing !== null) {
       this.#resync('the connection to the image opened again');
     } else {
@@ -3896,7 +4110,8 @@ class MtBrowser extends HTMLElement {
     this.#status.dataset.kind = 'idle';
 
     this.#dialog = this.#buildDialog();
-    this.append(lists, source, this.#status, this.#dialog);
+    this.#buildDisk();
+    this.append(lists, source, this.#diskBar, this.#status, this.#dialog, this.#loadDialog);
     this.#updateTools();
   }
 
