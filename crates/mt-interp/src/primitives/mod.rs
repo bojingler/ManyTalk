@@ -1123,6 +1123,10 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("sourcesWritten", E::External, system::host_operation),
     entry("journalRecovery", E::External, system::host_operation),
     entry("journalEntry", E::External, system::host_operation),
+    // ADR-035 K.7, K.8 (slice WS-MV5): the poll of the sources root against what the image last
+    // read or wrote there, and the image's taking a file in, under every sources root.
+    entry("sourcesDiverged", E::External, system::host_operation),
+    entry("sourcesRebase", E::External, system::host_operation),
     // Concurrency and scheduling (ADR-011 A.1, B, C.4, G; M2 slice 1). The harness's checkpoints
     // run inside an attempt and are never rolled back (ADR-019 B.8, H.2).
     entry_tx(
@@ -1684,10 +1688,12 @@ mod tests {
         // slice WS-FC1's `frozenCodeStats`, the frozen code region's record (ADR-033 H.1); slice
         // WS-FC3's `collectCodeGarbage`, the region's re-form on request (ADR-033 G.7, H.9); slice
         // WS-RJ1's six of the change journal (ADR-035 J.3, J.4, J.7): `fileAppend`,
-        // `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`.
+        // `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`;
+        // slice WS-MV5's two of the sources root's poll (ADR-035 K.8): `sourcesDiverged`,
+        // `sourcesRebase`.
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

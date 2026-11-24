@@ -1172,6 +1172,11 @@ fn serve_body(
         ),
         None => None,
     };
+    // ADR-035 K.7, K.8 (slice WS-MV5): the files' bases, read right before the build reads them.
+    let sources = sources_root
+        .as_deref()
+        .map(|root| crate::sources::Sources::take(root, None).map(Arc::new))
+        .transpose()?;
     let image = match &config.project {
         Some(project) => crate::project::build_for(project, "mcp")?,
         None => ensure_image(config.image.as_deref(), "mcp")?,
@@ -1194,6 +1199,7 @@ fn serve_body(
     session.settings.discard_transcript.set(true);
     session.settings.transcript_to_stderr.set(true);
     *session.settings.sources_root.borrow_mut() = sources_root.clone();
+    *session.settings.sources.borrow_mut() = sources;
     *session.settings.channel.borrow_mut() = Some(Arc::clone(channel));
     // ADR-035 J.3 (slice WS-RJ1): the project's journal, which the endpoint reads at its start.
     *session.settings.journal.borrow_mut() = journal.cloned();

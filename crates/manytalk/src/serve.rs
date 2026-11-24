@@ -822,6 +822,13 @@ fn serve_with(
         (Some(project), true) => crate::journal::open_for(project, "serve"),
         _ => None,
     };
+    // ADR-035 K.7, K.8 (slice WS-MV5): the files' bases, read right before the build reads them
+    // (under `--sources-dir`, before the image is loaded): every write of the image's is compared
+    // with them, and the poll lists the files that differ.
+    let sources = sources_root
+        .as_deref()
+        .map(|root| crate::sources::Sources::take(root, None).map(Arc::new))
+        .transpose()?;
     let image = match project {
         Some(project) => crate::project::build_for(project, "serve")?,
         None => ensure_image(args.image.as_deref(), "serve")?,
@@ -843,6 +850,7 @@ fn serve_with(
     session.settings.discard_transcript.set(true);
     *session.settings.file_root.borrow_mut() = assets_root.clone();
     *session.settings.sources_root.borrow_mut() = sources_root.clone();
+    *session.settings.sources.borrow_mut() = sources;
     *session.settings.journal.borrow_mut() = journal;
 
     let application = project.map(|p| p.application.as_slice());
