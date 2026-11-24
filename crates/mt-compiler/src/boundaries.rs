@@ -790,7 +790,10 @@ mod tests {
         // owned; the stand-ins' protocol runs on stand-ins, which cross every boundary.
         let remote = ["Stock", "RemoteObject", "Object"];
         assert_eq!(ReceiverKind::of_chain(false, remote), ReceiverKind::Owned);
-        assert_eq!(ReceiverKind::of_chain(true, remote), ReceiverKind::Shareable);
+        assert_eq!(
+            ReceiverKind::of_chain(true, remote),
+            ReceiverKind::Shareable
+        );
         let protocol = ["RemoteStandIn", "RemoteObject", "Object"];
         assert_eq!(
             ReceiverKind::of_chain(false, protocol),
