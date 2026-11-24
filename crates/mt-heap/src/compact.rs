@@ -4349,6 +4349,7 @@ impl SharedHeap {
                 given_back_words: placed.given_back.0 as u64,
                 give_back_ns: placed.given_back.1,
                 charge_words: placed.charge.map(|(p, a)| (p as u64, a as u64)),
+                reform: None,
                 pause,
                 used_words_before: top,
                 copied_words: words,

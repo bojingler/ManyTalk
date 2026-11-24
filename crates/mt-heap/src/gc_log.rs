@@ -103,6 +103,33 @@ pub struct GcRecord {
     /// Windows' reservation arm under a ceiling (ADR-034 C.6; the administrator's decision D124,
     /// slice WS-RC4): `None` elsewhere.
     pub charge_words: Option<(u64, u64)>,
+    /// A re-form of the frozen code region in the copy's stop (ADR-033 G.7, H.9; slice WS-FC3):
+    /// its phases and words; `None` for every other collection.
+    pub reform: Option<ReformLog>,
+}
+
+/// What a re-form of the frozen code region did (ADR-033 H.9's phases; slice WS-FC3), for its
+/// collection's record: the nanoseconds of the mark, the selection, the slide and the fold, and of
+/// the copy after them with the region's bookkeeping (the record's pause holds them all), the
+/// region's words reclaimed and folded, and its words after it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReformLog {
+    /// The full mark's nanoseconds, the region traced (G.7).
+    pub mark_ns: u64,
+    /// The fold-in's selection's nanoseconds (H.9).
+    pub select_ns: u64,
+    /// The region's summary and slide's nanoseconds.
+    pub slide_ns: u64,
+    /// The fold's nanoseconds.
+    pub fold_ns: u64,
+    /// The copy's nanoseconds and the region's bookkeeping after it.
+    pub copy_ns: u64,
+    /// The region's words reclaimed.
+    pub reclaimed_words: u64,
+    /// The words folded into the region.
+    pub folded_words: u64,
+    /// The region's words after the re-form.
+    pub region_words: u64,
 }
 
 /// What a compaction (`crate::compact`; ADR-034) did, for its record (B.4): the threads that did
@@ -330,6 +357,21 @@ pub fn line(n: usize, r: &GcRecord) -> String {
         line.push_str(&format!(
             " given_back_words={} give_back_ns={}",
             r.given_back_words, r.give_back_ns
+        ));
+    }
+    // Slice WS-FC3 (ADR-033 H.9): a re-form's phases and words.
+    if let Some(f) = &r.reform {
+        line.push_str(&format!(
+            " reform=1 reform_mark_ns={} reform_select_ns={} reform_slide_ns={} reform_fold_ns={} \
+             reform_copy_ns={} reclaimed_words={} folded_words={} region_words={}",
+            f.mark_ns,
+            f.select_ns,
+            f.slide_ns,
+            f.fold_ns,
+            f.copy_ns,
+            f.reclaimed_words,
+            f.folded_words,
+            f.region_words
         ));
     }
     // Slice WS-RC4 (ADR-034 C.6): the commit charge on Windows' reservation arm.

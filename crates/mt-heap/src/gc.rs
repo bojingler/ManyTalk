@@ -2681,6 +2681,8 @@ impl SharedHeap {
             let keep = true;
             // Where the load formed no region (`--gc-frozen-code off`) there is nothing to carry;
             // after a re-form's copy its entries at their new keys (G.7, H.9; slice WS-FC3).
+            #[cfg(feature = "gc-log")]
+            let reformed = reform.is_some();
             if let Some(reform) = reform {
                 self.reform_after_copy(reform, &old_ids, &mut collected.ids, copy_started);
             } else if keep && self.region_space().top() > 0 {
@@ -2691,8 +2693,12 @@ impl SharedHeap {
                 }
             }
             crate::frozen::region::note(self.region_space(), self.region_state());
+            #[cfg(feature = "gc-log")]
+            let collected = (collected, reformed);
             collected
         };
+        #[cfg(all(feature = "gc-log", not(windows)))]
+        let (collected, reformed) = collected;
         lock(&self.chunks).replace(collected.chunks);
         *lock(&self.ids) = collected.ids;
         *lock(&self.spare_ids) = old_ids;
@@ -2826,6 +2832,10 @@ impl SharedHeap {
                 given_back_words: placed.given_back.0 as u64,
                 give_back_ns: placed.given_back.1,
                 charge_words: placed.charge.map(|(p, a)| (p as u64, a as u64)),
+                #[cfg(not(windows))]
+                reform: reformed.then(|| self.reform_log()),
+                #[cfg(windows)]
+                reform: None,
                 pause: stop,
                 used_words_before,
                 copied_words: collected.live_words,

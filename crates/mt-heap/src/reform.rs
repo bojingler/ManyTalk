@@ -602,6 +602,23 @@ impl SharedHeap {
         let _ = reform.old_top;
     }
 
+    /// The last re-form's record for its collection's `gc-log` line (the measuring build).
+    #[cfg(feature = "gc-log")]
+    pub(crate) fn reform_log(&self) -> crate::gc_log::ReformLog {
+        let r = *lock(&self.region_state().reforms);
+        let [mark_ns, select_ns, slide_ns, fold_ns, copy_ns] = r.last_phases_ns;
+        crate::gc_log::ReformLog {
+            mark_ns,
+            select_ns,
+            slide_ns,
+            fold_ns,
+            copy_ns,
+            reclaimed_words: r.last_reclaimed_words,
+            folded_words: r.last_folded_words,
+            region_words: self.region_words() as u64,
+        }
+    }
+
     /// **The triggers** (ADR-033 G.7, H.9; slice WS-FC3), at a collection's start for `cause`
     /// copied by `threads` threads, and the re-form's mark where one fires: answers the mark, or
     /// `None` where none fires, the load formed no region, or the re-form is declined.
