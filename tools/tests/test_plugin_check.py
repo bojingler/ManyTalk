@@ -392,6 +392,9 @@ class PluginCheckTest(unittest.TestCase):
         self.assertFails("docs/claude-code.md: the comments of its tools region are missing")
         status, out = self.fixture.check("--write")
         self.assertEqual(status, 1, out)
+        (self.tmp / plugin_check.GUIDE).unlink()
+        out = self.assertFails("docs/claude-code.md: missing: the guide holds the generated table")
+        self.assertNotIn("generated: ok", out)
 
     def test_a_tool_removed_from_the_image_fails_the_skills_that_name_it(self):
         self.fixture.generate()

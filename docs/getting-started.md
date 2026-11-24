@@ -1232,7 +1232,8 @@ Beside the statement, the known limits of 0.5:
 - [web-tools.md](web-tools.md) — the browser tools: starting them, the protocol, the sources
   directory, adding a tool.
 - [claude-code.md](claude-code.md) — developing applications with Claude Code: the plugin
-  `manytalk`, its setup, attaching to a running image, the workflow, security and troubleshooting.
+  `manytalk`, its setup, attaching to a running image, the workflow, security, troubleshooting and
+  recovery.
 - [architecture.md](architecture.md) and [adr/](adr/README.md) — the load-bearing layouts and the
   decisions behind them.
 - [conformance.md](conformance.md) — how the specification's required tests become matrix rows,

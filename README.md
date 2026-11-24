@@ -211,7 +211,7 @@ not trust.
 - [Developing applications with Claude Code](docs/claude-code.md) — the guide (in `main`, not
   released): Claude Code in a live image of an application project through the plugin `manytalk`
   in `claude-code/` — setup on macOS and Windows, attaching to a running image, the workflow, the
-  tools, security and permissions, troubleshooting —, and the plugin's check and evals
+  tools, security and permissions, troubleshooting, recovery —, and the plugin's check and evals
 - [Development guide](docs/development.md) — build, test, repository map, work streams
 - [Architecture](docs/architecture.md) — load-bearing layouts, kept consistent with the ADRs
 - [Architecture decision records](docs/adr/README.md)

@@ -118,11 +118,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   project's `.mcp.json` whose `headersHelper` is `manytalk mcp header --port`; the workflow; the
   tools and resources in a table generated from the image, which `tools/plugin_check.py --write`
   renders and the check holds to the image; security and permissions — the two tokens and their
-  paths, the allow rules, the read-only profile and the deny rules that keep an attached agent
-  read-only —; troubleshooting; testing ManyTalk this way, with a wrapper that traces a session.
-  The project's lock is stated as today's behaviour, to be replaced by ADR-035 K (D139, D140).
-  The README, `getting-started.md`, `docs/cli.md`, `docs/web-tools.md`, `SECURITY.md` and the
-  glossary (MCP endpoint, MCP token, toolset, MCP workspace) point to it.
+  paths, the allow rules by name, the read-only profile and the deny rules for an attached agent
+  the profile should hold (the shells, writes, the token files, the plugin's own server) —;
+  troubleshooting; testing ManyTalk this way, with a wrapper that traces a session; and recovery
+  (WS-RJ1's journal, units and `checkpoint`, a crash's offered entries, `filesChanged` and the
+  rewind, the journal's privacy). The project's lock is stated as today's behaviour, to be
+  replaced by ADR-035 K (D139, D140). The README, `getting-started.md`, `docs/cli.md`,
+  `docs/web-tools.md`, `SECURITY.md` and the glossary (MCP endpoint, MCP token, toolset, MCP
+  workspace) point to it, and the workflow skill names the attached server beside the plugin's.
 - Zoning's readings and outcome, documents only (ADR-033 D.4, D.5; slices WS-Z3r and WS-Z4; nothing
   of zoning ships, the store site stays a no-op): in `crates/mt-conformance/benches/RESULTS.md` the
   release machine's readings of the prototype's two stages, an image zone and then tenuring, each

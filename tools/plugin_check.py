@@ -1038,7 +1038,10 @@ def check_generated(root: Path, listing: list[dict], facts: ServerFacts, toolset
             problems.append(f"{rel}: not the rendering of the image's table: run "
                             "python3 tools/plugin_check.py --write")
     guide = root / GUIDE
-    if guide.is_file():
+    if not guide.is_file():
+        problems.append(f"{GUIDE.as_posix()}: missing: the guide holds the generated table of the "
+                        "tools (ADR-035 G item 6)")
+    else:
         current = guide.read_text(encoding="utf-8")
         try:
             text = render_guide(current, listing, toolset, facts.resources, facts.templates)
