@@ -1883,3 +1883,167 @@ McpEndpointTest >> testAnEvaluationCannotPoseAsAnotherWriter [
 			capabilities := nil.
 			self removeFixtureSelector: #mcpMasked ]
 ]
+
+{ #category : #support }
+McpEndpointTest >> literal: aString [
+	"aString as a Smalltalk string literal, its quotes doubled, for a source an evaluation runs."
+	| out |
+	out := StringBuilder new.
+	out nextPut: $'.
+	aString do: [ :each | out nextPut: each. each = $' ifTrue: [ out nextPut: each ] ].
+	out nextPut: $'.
+	^ out contents
+]
+
+{ #category : #support }
+McpEndpointTest >> count: aPart in: aString [
+	"How many times aPart occurs in aString, the occurrences not overlapping."
+	| var count var rest var found |
+	count := 0.
+	rest := aString.
+	[ found := rest indexOfSubstring: aPart. found > 0 ] whileTrue: [
+		count := count + 1.
+		rest := rest copyFrom: found + aPart size to: rest size ].
+	^ count
+]
+
+{ #category : #support }
+McpEndpointTest >> freshName: aPrefix [
+	"A class or global name no other test or seed uses."
+	^ (aPrefix, (Array new: 1) identityHash printString, 'x') asSymbol
+]
+
+{ #category : #support }
+McpEndpointTest >> removeGlobal: aSymbol [
+	"Unbind a name a test bound, by the direct path, if it is bound."
+	(Smalltalk includesKey: aSymbol) ifTrue: [ Smalltalk removeKey: aSymbol ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testAnEvaluationsPrivateBindCannotPoseAsAnotherWriter [
+	"Slice WS-MV3b (WS-MV3's follow-up 1; ADR-035 K.4 item 6): B's evaluation that rebinds the change journal's writer through the binding's private primitive method — privateBind: another writer, or privateUnbind, which would leave it none — is refused with CodeChangeConflict as value:during: is (ChangeJournalBinding), nothing installed over A's method; the evaluation's own binding stays and comes back as its binding does."
+	| a b |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpPrivatelyBound.
+	[ | install bound unbound writer |
+	self browserChange: 'mcpPrivatelyBound ^ 1'.
+	install := 'McpEndpointFixture addSelector: #mcpPrivatelyBound withMethod: (Compiler compile: ''mcpPrivatelyBound ^ 2'' in: McpEndpointFixture classified: nil)'.
+	bound := self evaluate: '(ChangeJournal classVarNamed: ''Writer'') privateBind: ''tools''. ', install, '. 0' in: b.
+	self assert: true equals: (bound at: 'isError').
+	self assert: ((self text: bound) includesSubstring: 'cannot name another writer').
+	unbound := self evaluate: '(ChangeJournal classVarNamed: ''Writer'') privateUnbind. ', install, '. 0' in: b.
+	self assert: true equals: (unbound at: 'isError').
+	self assert: ((self text: unbound) includesSubstring: 'cannot name another writer').
+	self assert: 1 equals: McpEndpointFixture new mcpPrivatelyBound.
+	writer := self evaluate: 'ChangeJournal writer' in: b.
+	self assert: ((self text: writer) includesSubstring: 'evaluation in workspace ', b) ]
+		ensure: [ self removeFixtureSelector: #mcpPrivatelyBound ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testAnActorOrAProcessAnEvaluationStartsCarriesItsWriter [
+	"Slice WS-MV3b (WS-MV3's follow-up 1; ADR-035 K.4 item 6): an actor B's evaluation spawns carries the evaluation's writer — and its workspace — into every turn, its init turn and the later ones, so that its install over A's method is refused as the evaluation's own would be (CodeChangeConflict naming the method and its writer), nothing installed; a future the evaluation starts inherits them as a child process does."
+	| a b |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpActed.
+	[ | spawned forked |
+	self browserChange: 'mcpActed ^ 1'.
+	spawned := self evaluate: '| actor | actor := (Actor spawn: McpActorFixture) reference. { (actor request: #initWriter) value. (actor request: #writer) value. (actor request: #install: with: ''mcpActed ^ 2'') value }' in: b.
+	self assert: false equals: (spawned at: 'isError').
+	self assert: 2 equals: (self count: 'evaluation in workspace ', b in: (self text: spawned)).
+	self assert: ((self text: spawned) includesSubstring: 'McpEndpointFixture >> mcpActed was changed last by browser session 99').
+	self assert: 1 equals: McpEndpointFixture new mcpActed.
+	forked := self evaluate: '[ [ McpEndpointFixture addSelector: #mcpActed withMethod: (Compiler compile: ''mcpActed ^ 3'' in: McpEndpointFixture classified: nil). nil ] on: CodeChangeConflict do: [ :error | error return: error messageText asString ] ] future value' in: b.
+	self assert: ((self text: forked) includesSubstring: 'McpEndpointFixture >> mcpActed was changed last by browser session 99').
+	self assert: 1 equals: McpEndpointFixture new mcpActed ]
+		ensure: [ self removeFixtureSelector: #mcpActed ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testAnEvaluationDoesNotReplaceAnotherWritersClassOrGlobal [
+	"Slice WS-MV3b (WS-MV3's follow-up 1; ADR-035 K.4 item 6): B's evaluation that would change a class another writer changed last through the code-modification primitives' own selectors — its header in place (primUpdate:), a new version declared under its name (Behavior primDefine:) or bound over it (primBind), its name rebound or unbound (Smalltalk at:put:, removeKey:), a value class declared under it (ValueClass named:…) — or a global another writer bound, or a class one of whose methods another writer changed last, is refused with CodeChangeConflict naming the class or the global and its writer, before any effect; a class B's own evaluation defined, B's evaluation may change."
+	| a b theirs global methodOwner version own |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	theirs := self freshName: 'McpContested'.
+	global := self freshName: 'McpContestedGlobal'.
+	methodOwner := self freshName: 'McpContestedMethods'.
+	version := self freshName: 'McpContestedVersion'.
+	own := self freshName: 'McpOwnClass'.
+	[ | define class declared refusals ownAnswer |
+	define := [ :aName | | made |
+		made := Behavior primDefine: { #name -> aName. #superclass -> #IdentityObject. #category -> #'Mcp-Server'. #package -> #'Mcp-Server' }.
+		made privateSealDefined.
+		made primBind.
+		made ].
+	ChangeJournal writer: 'browser session 99' during: [
+		define value: theirs.
+		Smalltalk at: global put: 1 ].
+	class := define value: methodOwner.
+	ChangeJournal writer: 'browser session 99' during: [
+		class addSelector: #mcpTheirs withMethod: (Compiler compile: 'mcpTheirs ^ 1' in: class classified: nil) ].
+	"A new version of theirs, declared by an unnamed writer, which B's evaluation would bind."
+	declared := Behavior primDefine: { #name -> theirs. #superclass -> #IdentityObject. #category -> #'Mcp-Server'. #package -> #'Mcp-Server' }.
+	declared privateSealDefined.
+	Smalltalk at: version put: declared.
+	SystemChangeNotifier flush.
+	refusals := {
+		'(Smalltalk at: #', theirs, ') primUpdate: { #comment -> ''mine'' }. 0'.
+		'Behavior primDefine: { #name -> #', theirs, '. #superclass -> #IdentityObject. #category -> #''Mcp-Server''. #package -> #''Mcp-Server'' }. 0'.
+		'(Smalltalk at: #', version, ') primBind. 0'.
+		'Smalltalk at: #', theirs, ' put: 3. 0'.
+		'Smalltalk removeKey: #', theirs, '. 0'.
+		'ValueClass named: #', theirs, ' fields: #(#x) equalityKey: #(#x) constraints: nil. 0'.
+		'Smalltalk at: #', global, ' put: 2. 0'.
+		'Smalltalk removeKey: #', global, '. 0' } collect: [ :each | self evaluate: each in: b ].
+	refusals do: [ :each |
+		self assert: true equals: (each at: 'isError').
+		self assert: ((self text: each) includesSubstring: 'CodeChangeConflict').
+		self assert: ((self text: each) includesSubstring: 'was changed last by browser session 99') ].
+	self assert: ((self text: refusals first) includesSubstring: theirs).
+	self assert: ((self text: refusals last) includesSubstring: global).
+	self assert: (Smalltalk at: theirs) comment isNil.
+	self deny: (Smalltalk at: theirs) == (Smalltalk at: version).
+	self assert: 1 equals: (Smalltalk at: global).
+	self assert: ((self text: (self evaluate: 'Smalltalk removeKey: #', methodOwner, '. 0' in: b)) includesSubstring: methodOwner, ' >> mcpTheirs was changed last by browser session 99').
+	self assert: (Smalltalk includesKey: methodOwner).
+	ownAnswer := self evaluate: '| made | made := Behavior primDefine: { #name -> #', own, '. #superclass -> #IdentityObject. #category -> #''Mcp-Server''. #package -> #''Mcp-Server'' }. made privateSealDefined. made primBind. made primUpdate: { #comment -> ''mine'' }. (Smalltalk at: #', own, ') comment' in: b.
+	self assert: false equals: (ownAnswer at: 'isError').
+	self assert: ((self text: ownAnswer) includesSubstring: 'mine') ]
+		ensure: [ { theirs. global. methodOwner. version. own } do: [ :each | self removeGlobal: each ] ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testAnEvaluationsApplyDoesNotReplaceAnotherWritersClass [
+	"Slice WS-MV3b (WS-MV3's follow-up 1; ADR-035 K.4 item 6): B's evaluation's own PackageManager apply: of a class change over a class another writer changed last — a ClassUpdate, a ClassRemoval, a ClassSave of a new version whose methods the manager installs by its private sequence — is refused with CodeChangeConflict before its request, nothing changed; B's own class B's evaluation may change through the manager."
+	| a b package theirs own |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	package := self freshName: 'McpContestedPackage'.
+	theirs := self freshName: 'McpContestedManaged'.
+	own := self freshName: 'McpOwnManaged'.
+	[ | header refusals ownAnswer |
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
+	header := [ :aName :someVariables | 'Class { #name : #', aName, ', #superclass : #IdentityObject, #instVars : [ ', someVariables, ' ], #category : ''', package, ''' }' ].
+	ChangeJournal writer: 'browser session 99' during: [
+		PackageManager apply: (ClassSave package: package definition: (header value: theirs value: '''a''') comment: 'theirs') ].
+	SystemChangeNotifier flush.
+	refusals := {
+		'PackageManager apply: (ClassUpdate className: #', theirs, ' definition: ', (self literal: (header value: theirs value: '''a''')), ' comment: ''mine''). 0'.
+		'PackageManager apply: (ClassRemoval className: #', theirs, '). 0'.
+		'PackageManager apply: (ClassSave package: #', package, ' definition: ', (self literal: (header value: theirs value: '''a'' ''b''')), ' comment: ''mine'' newVersion: true methods: { { #instance. ''mcpVersioned ^ 2''. #accessing } }). 0' } collect: [ :each | self evaluate: each in: b ].
+	refusals do: [ :each |
+		self assert: true equals: (each at: 'isError').
+		self assert: ((self text: each) includesSubstring: 'CodeChangeConflict').
+		self assert: ((self text: each) includesSubstring: theirs, ' was changed last by browser session 99') ].
+	self assert: 'theirs' equals: (Smalltalk at: theirs) comment.
+	self assert: #('a') equals: (Smalltalk at: theirs) instanceVariableNames asArray.
+	ownAnswer := self evaluate: 'PackageManager apply: (ClassSave package: #', package, ' definition: ', (self literal: (header value: own value: '''a''')), ' comment: ''first''). PackageManager apply: (ClassUpdate className: #', own, ' definition: ', (self literal: (header value: own value: '''a''')), ' comment: ''second''). (Smalltalk at: #', own, ') comment' in: b.
+	self assert: false equals: (ownAnswer at: 'isError').
+	self assert: ((self text: ownAnswer) includesSubstring: 'second') ]
+		ensure: [
+			{ theirs. own } do: [ :each | PackageManager apply: (ClassRemoval className: each) ifRefused: [ :refusal | nil ] ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
