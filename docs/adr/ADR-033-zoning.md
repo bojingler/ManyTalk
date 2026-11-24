@@ -3799,3 +3799,91 @@ main's). What was done:
   triggers between the two reads, at an allocation count that the printed pauses' lengths move from
   run to run. The rates are alike within noise; it is **the test's race**, not the branch's (WS-K35
   saw it on a branch without the region, the integrator's message of 12:35), handed to a K-slice.
+
+## Implementation notes of slice WS-FC5 (ADR-033 H.3, H.5; D136, question 3; 2026-11-24)
+
+The bounded look of H.3's row (D75, in D131's form, about two hours) at H.5's first two effects:
+why rung 10 copies more MiB at 15 workers with the region, and its footprint at 1 GiB under the
+reference executor; what would change them; a recommendation. A fix it proposes is decided
+separately (D136). On main 5f8e04a9's code, the release machine alone.
+
+**What ran.**
+
+- *A probe in the measuring build `gc-log`* (ce042e7b, 8480d05d; the default build's code
+  unchanged; `docs/cli.md`): a `gc-rule:` line per collection after the records, the heap rule's
+  inputs and choice as `Rule::after_in` reads them (the clock, L, the interval's A, M and pauses,
+  r̂, ĉ, B*, the floor with the region's words, the budget before and after, the bound); and two
+  options the look reads, neither a decision: `MANYTALK_FC5_BSTAR=region`, B*'s pause term over
+  L + R as the floor's is (`bstar` below), and `MANYTALK_FC5_TOUCH=flat`, a requested
+  collection's touch-ahead expecting no growth (`flat`).
+- *Untimed, beside other slices' builds* (the machine at 25 to 100 %), the probe's binary on one
+  image: rung 10 at 128, 512 and 1 024 MiB and rung 3 at 1 and 8 MiB under the reference executor
+  at `off`, `on`, `bstar` and `flat` (rung 10 also `off` with `flat`), one run each — under counts
+  the collection points are the program's (E.7), not the load's —; rung 11 under the reference
+  executor at `on` and `bstar` (S and F also at `off`, S four times at `on` and `flat`). Rung 10
+  at 15 workers, three runs a cell, is **void**: at that load the count-up chose one or two copy
+  threads and the copy read 3 to 4 ns per live word, ten times a quiet machine's, B* five to seven
+  times the floor.
+- *WS-Z5r's records read again*: its hold C10's `gc-log` and timed rows, and its counts.
+- *One hold*, FC5H [HOLD].
+
+**Why (question 1).**
+
+1. *At 512 MiB and 15 workers there is no effect* (CONFIRMED, from WS-Z5r's records). D.5's MiB
+   copied there is the median of two `gc-log` runs, so their mean: the base's 1 386.4 is 554.6
+   (no loop collection) and 2 218.4 (three), stage C's 2 165.5 three in both runs. The base's
+   first run read its first collection at 22.1 ms, 6.1 ns per live word against 0.5 to 0.6 in
+   every other run; E.5's median of the collections so far then gave B* a threshold of 392 M words
+   before the loop, past the loop's 296 M. The timed rows of the same hold read three loop
+   collections in all five rounds at both builds. Per collection stage C copies 1.73 M words
+   fewer, the region's (2.4 %).
+2. *At 1 GiB and 15 workers: B*'s pause term at the floor's edge* (CONFIRMED as the mechanism).
+   The floor is the same at both settings (L + R = 143.53 M words, the base's L), and so is the
+   budget the setup's request leaves (E.4). The loop's first collection falls after about 143 M of
+   its 296 M words; a second falls where the budget after the first is below the about 153 M left.
+   The base's B* passed that in 2 of its 5 timed rounds and 1 of its 2 `gc-log` runs (152.4 M,
+   1.06 L), stage C's in none: its copy reads 0.35 ns per live word at the loop against the
+   base's 0.40, at the same 8 copy threads (the count-up's choice at both), so its B* stays below
+   the floor. Stage C made two loop collections in every run, the base one or two; the medians of
+   five are two and two, stage C then copying 1.2 % less. [HOLD: one binary.] Why the copy is
+   cheaper per word there is PLAUSIBLE: rung 10's leaves are 16-slot Arrays of `nil`, 84 % of the
+   live words at 1 GiB, and `nil` is a seed of the region (G.1), so the address test passes over
+   each such slot without reading `nil`'s header or writing the slot.
+3. *The 1 GiB footprint under the reference executor: the setup's moved collection points and the
+   touch-ahead after its request* (CONFIRMED: read with `flat`, and a model of each semispace's
+   touched words over the records reads within 40 MiB of every peak). Under counts B* = r̂κL × 39
+   sets the setup's budgets, about 5.1 L on the semispace's own L: after the first collection, at
+   1.92 M live words against the base's 3.65 M, the budget is half the base's (the floor and the
+   first budget after the load are the base's, the review's M1), so stage C's setup collects at
+   1.9, 11.8 and 72.3 M words where the base's does at 3.6, 22.4 and 137.5 M. After the setup's
+   request, at 141.8 M, the touch-ahead (ADR-032 F item 3; `plan_pages`) expects the live words to
+   grow again as they grew since the last collection, from 72.3 M, and touches the idle semispace
+   up to 211 M words: 530 MiB that no copy uses, the loop making no collection. The base's last
+   setup collection, at 137.5 M, leaves it 6 M words. The footprint reads 4 999 MiB against 4 523
+   (WS-Z5r's 5 015 and 4 537). **The setup copies less, not more**: 656 against 1 248 MiB; WS-Z5's
+   "550 MiB more", and H.5's, read touched pages as copied. The overshoot is not the region's: in
+   the untimed runs at 15 workers, whose collection points the load moved, one base run read
+   5 105 MiB and its others 4 479 and 4 571, stage C's 4 633 to 5 323, as each setup's last
+   collection fell.
+4. *At 128 MiB under the reference executor the loop makes 3 collections against 4* by the same
+   moved points, there in stage C's favour: 408 MiB copied against 597.
+5. *Not the floor's inputs, not the count-up's threads* (CONFIRMED): the floor and the first
+   budget are the base's in every run read, and at 512 MiB and 1 GiB both settings copied at 8
+   threads on the quiet machine.
+
+So H.5's first effect is B* on the semispace's own pauses where B* governs — rung 10's setup, rung
+3, the 1 GiB loop at its edge —, as E.6 (2) designs it (a shorter pause gives a smaller heap at the
+same share), and what that costs or saves follows where the moved points fall against a program's
+phases. Rung 11 is the floor's at both settings: under counts B* reads at most 0.11 of the floor
+in S and 0.18 in F at `on`.
+
+**What would change it (question 2).** D102 holds: no threshold fixed before readings.
+
+| Option | Under the reference executor (read) | At 15 workers | Risk; size |
+|---|---|---|---|
+| (A) B*'s pause term over L + R, as the floor's | the base's collection points at every cell: rung 10 at 1 GiB 4 514 MiB footprint (the base 4 523), 1 082 MiB copied (unchanged); at 128 MiB 544 MiB copied (now 408, the base 597); rung 3 at 1 MiB 14 collections (now 105) at 367 MiB (now 79), at 8 MiB 10 (22) at 533 (245); rung 11 as now (S 202 collections and 208 MiB, F 125 and 402.5, T3 7 against 8) | B* rises by R ÷ L, 1.2 % at 1 GiB, 2.4 % at 512 MiB: [HOLD] | gives back the memory stage C saves wherever B* governs on a small live set (rung 3's footprint 4.7 and 2.2 times), and under the wall clock counts a pause no copy pays, the share below s*; ADR-032 E.2 amended; S |
+| (B) no growth expected after a requested collection (`flat`) | rung 10 at 1 GiB 4 468 MiB (now 4 999; the base 4 523, with it 4 489), no collection point moving; rung 10 at 128 and 512 MiB, rung 3 and S unchanged (S 201 to 204 collections and 85 to 102 MiB over four runs at either) | modelled: the nine untimed 1 GiB runs at 4 428 to 4 457 MiB touched, from 4 428 to 5 282 [HOLD] | a live set that grows after a request pays its pages' first touch in the next full collection (about 50 µs per MiB on the release machine, ADR-025 S4), the touch-ahead after it as now; ADR-032 F item 3 amended, both settings; XS |
+| (C) a budget floor (B ≥ k L, or a size) | — | — | no reading supports a k (D102); moves the base's points too |
+| (D) leave it | — | — | H.5 restated as read here |
+
+**Recommendation (question 3).** [after the hold]
