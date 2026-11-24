@@ -1,0 +1,785 @@
+{
+ "profile": "P0-default-22",
+ "part": "A.1",
+ "edition": 16,
+ "vectors": [
+  {
+   "id": "TCE-01",
+   "title": "integer 0",
+   "hex": "00",
+   "sha384": "bec021b4f368e3069134e012c2b4307083d3a9bdd206e24e5f0d86e13d6636655933ec2b413465966817a9c208a11717"
+  },
+  {
+   "id": "TCE-02",
+   "title": "integer 23",
+   "hex": "17",
+   "sha384": "e9d93fbaf0a1b2a426fa5deb8ddfda2a79ea8bc59de5617c12614727fe75973a18ff5bcfa20c4b001af77d64771c31ba"
+  },
+  {
+   "id": "TCE-03",
+   "title": "integer 24",
+   "hex": "1818",
+   "sha384": "36e5d1f4342895f57a3baa9af5369a58bc69f682597f7161b09e09ccb435c448f087e33211c0a206c60f459052ad2399"
+  },
+  {
+   "id": "TCE-04",
+   "title": "integer -1",
+   "hex": "20",
+   "sha384": "588016eb10045dd85834d67d187d6b97858f38c58c690320c4a64e0c2f92eebd9f1bd74de256e8268815905159449566"
+  },
+  {
+   "id": "TCE-05",
+   "title": "largest head integer",
+   "hex": "1bffffffffffffffff",
+   "sha384": "9fc3e9ec47a5e34c1f8b74e0321384d27f2b0ea95893505b447f01d0f4792b9162593208b79c86bb40edf44bd4ff451c"
+  },
+  {
+   "id": "TCE-06",
+   "title": "smallest positive bignum",
+   "hex": "c249010000000000000000",
+   "sha384": "97cda515521f9bde942b97883eb88867bd6fa1812b7954306ab164febfbde238bae334542dace87f2af483b55ac0eeb6"
+  },
+  {
+   "id": "TCE-07",
+   "title": "most negative head integer",
+   "hex": "3bffffffffffffffff",
+   "sha384": "817876637a42f4ef718a946b2abfc566a94baf9fb7cd039ee2d21ee24078f1f290097550828bfc3af6d1fc60b11c062b"
+  },
+  {
+   "id": "TCE-08",
+   "title": "first negative bignum",
+   "hex": "c349010000000000000000",
+   "sha384": "727cd4d6dc675ca6b3a677f0aa6ed6531f71a664e750dcccd41cf881e42bb3b95965a21a78ac4b28609a22a49aa97f2c"
+  },
+  {
+   "id": "TCE-09",
+   "title": "nil",
+   "hex": "f6",
+   "sha384": "30ca31901978f4e90ec93f0dbfd04c087e8ff367ae0ca991df9631290133f9ca633efbf5fbb667bdc9c3888165a7a6b4"
+  },
+  {
+   "id": "TCE-10",
+   "title": "false",
+   "hex": "f4",
+   "sha384": "98e2f9f75893f2238afd48c7a087ba9ec70ea6a6308853066b970fbdd8c665619180bec81ec8484b22bac423e85e8e60"
+  },
+  {
+   "id": "TCE-11",
+   "title": "true",
+   "hex": "f5",
+   "sha384": "d4446f8e23ca22e0a59747452d32a1bee70081405c25b16be1208804233712048227001f37b675e55f76c3680a27ec96"
+  },
+  {
+   "id": "TCE-12",
+   "title": "empty byte string",
+   "hex": "40",
+   "sha384": "0d7bd85ff682db03ea1a3d64ace8a89d5cc253a350ed7ab0de6b3db08d20e8d675c21e9ee402a3e224bfee2f4303cb0d"
+  },
+  {
+   "id": "TCE-13",
+   "title": "nested array",
+   "hex": "8201820203",
+   "sha384": "28e161672ce8ab8e6bde0aef86dcc41c39ea27c131a0e4e05e2a8e2a0ea475cb373047f4c832f694bd42398f6c41677b"
+  },
+  {
+   "id": "TCE-14",
+   "title": "map, keys given out of order",
+   "hex": "a201020304",
+   "sha384": "27d51883651b4f9305a56a4f9b173b510a9eed73de082fd9c562263d87005fe03f410d7fccc4aa5e9752ed749c1fae97"
+  },
+  {
+   "id": "TCE-BAD-01",
+   "title": "integer 23 in a one-byte head",
+   "hex": "1817",
+   "must": "reject"
+  },
+  {
+   "id": "TCE-BAD-02",
+   "title": "map keys out of order",
+   "hex": "a203040102",
+   "must": "reject"
+  },
+  {
+   "id": "TCE-BAD-03",
+   "title": "text string",
+   "hex": "6161",
+   "must": "reject"
+  },
+  {
+   "id": "TCE-BAD-04",
+   "title": "float",
+   "hex": "f93c00",
+   "must": "reject"
+  },
+  {
+   "id": "TCE-BAD-05",
+   "title": "indefinite-length array",
+   "hex": "9f01ff",
+   "must": "reject"
+  },
+  {
+   "id": "TCE-BAD-06",
+   "title": "bignum that fits a head",
+   "hex": "c24101",
+   "must": "reject"
+  },
+  {
+   "id": "TCE-BAD-07",
+   "title": "bignum with a leading zero",
+   "hex": "c2420001",
+   "must": "reject"
+  },
+  {
+   "id": "TCE-BAD-08",
+   "title": "repeated map key",
+   "hex": "a201020103",
+   "must": "reject"
+  },
+  {
+   "id": "TCE-BAD-09",
+   "title": "tag other than 2 or 3",
+   "hex": "c101",
+   "must": "reject"
+  },
+  {
+   "id": "TCE-BAD-10",
+   "title": "trailing bytes",
+   "hex": "0000",
+   "must": "reject"
+  },
+  {
+   "id": "VAL-01",
+   "title": "Character A",
+   "hex": "82011841",
+   "sha384": "cafe84005d0748f52a462c23b5a0a5bad1eba04ee73f32d0ea45dc3b7209394dbc127d67b8010df0401405cf6cadefc3"
+  },
+  {
+   "id": "VAL-02",
+   "title": "String",
+   "hex": "8202426869",
+   "sha384": "531659db088d6866d65067debadea152f87375ad9a4abafeb68061f5d44e000a4591ac4762ce76c18de184ae6728eaed"
+  },
+  {
+   "id": "VAL-03",
+   "title": "Symbol",
+   "hex": "820345636f756e74",
+   "sha384": "24ce8f0d6b6f4338af238595b29788cc6106953a10b58cafd42902da7cbfa73d166a09fd28e550aba165c72874f61bc8"
+  },
+  {
+   "id": "VAL-04",
+   "title": "ByteArray",
+   "hex": "82044200ff",
+   "sha384": "13057c78b24d977526a4e4f4ea5d3fac9e22073817572735857ff65d838c80db582bf99584de0c515f04fc30abab7a3b"
+  },
+  {
+   "id": "VAL-05",
+   "title": "Tuple",
+   "hex": "8205830182034161f6",
+   "sha384": "b493e828b046a36845f2e1c8b97f4f25394b1f001e90cc68c63d48c4f28c82d037fbf731d0e5b51dfbbb6d46b244c319"
+  },
+  {
+   "id": "VAL-06",
+   "title": "stored reference",
+   "hex": "820650000a0000000000000000000000000001",
+   "sha384": "651bcc7a88ff13d0b9d2d86816d8754f3ae175e954b3186d9d03a4790e46c9da97d6d5200e596aa15bec682c6491f366"
+  },
+  {
+   "id": "VAL-07",
+   "title": "qualified reference",
+   "hex": "83070150000a0000000000000000000000000001",
+   "sha384": "37ef8199d1ab870a0cf5ac448cdda0e95b1d1090f97853d1c267206e25ae07f1ecb77f968d5f3635cfb1f27bc9ba3873"
+  },
+  {
+   "id": "VAL-08",
+   "title": "version reference",
+   "hex": "84080150000a0000000000000000000000000001182a",
+   "sha384": "a2638deee185430e864f3555d39369cb7c70da0ab9a67052e80a125128ae778bb9b554248e255471efeaea81273b90d2"
+  },
+  {
+   "id": "OBJ-01",
+   "title": "mutable object, two named fields, one a stored reference",
+   "hex": "880150000a00000000000000000000000000015000000000000000000000000000000c01010000a2010102820650000a0000000000000000000000000002f6",
+   "sha384": "485c0727f20a2e91d216d7492bc2c666d191974ed2e36f8c2d0ba134aaa484d8e37453c7427aadf7efa97a4d719d97ad",
+   "checksum": "485c0727f20a2e91d216d7492bc2c666"
+  },
+  {
+   "id": "OBJ-02",
+   "title": "deeply immutable byte object",
+   "hex": "880150000a00000000000000000000000000025000000000000000000000000000000c02010102a043455552",
+   "sha384": "cbe567c4a79aa027b42f40d0a1cbd16376ccf494f8725497f20853477b6f12ae6c07cc24285ae9f1b5c238f1d86b37fb",
+   "checksum": "cbe567c4a79aa027b42f40d0a1cbd163"
+  },
+  {
+   "id": "OBJ-03",
+   "title": "indexable object with three slots",
+   "hex": "88015000000000000000000000000000000a035000000000000000000000000000000c03010001a08301f682034178",
+   "sha384": "d7520d018da26d68b2c89e80988af5c68cfa0f8243bb0883e399357e9ba4e54f85baf3ab643ca1c89ede372796071c32",
+   "checksum": "d7520d018da26d68b2c89e80988af5c6"
+  },
+  {
+   "id": "CODE-01",
+   "title": "method reserveOneOrFail",
+   "hex": "89020100000000820350726573657276654f6e654f724661696c858203413e8203475465737365726182034a6f75744f6653746f636b8203456661696c3a8203412d58240a000105002000000131000b12000106000220000301280a00010501200004010b000128",
+   "sha384": "9d020ca8293e50975cfba6ff14db48a54f5d9c688bf8ae3625e08f8a8444cb1f070614ffc1bfee9ad392355b1ca12b29",
+   "identity": "9d020ca8293e50975cfba6ff14db48a54f5d9c688bf8ae3625e08f8a8444cb1f070614ffc1bfee9ad392355b1ca12b29",
+   "listing": [
+    "  0 pushField 1",
+    "  3 pushInt8 0",
+    "  5 send 0 1",
+    "  9 jumpIfTrue 11",
+    " 12 pushGlobal 1",
+    " 15 pushLiteral 2",
+    " 18 send 3 1",
+    " 22 returnTop",
+    " 23 pushField 1",
+    " 26 pushInt8 1",
+    " 28 send 4 1",
+    " 32 storeField 1",
+    " 35 returnTop"
+   ]
+  },
+  {
+   "id": "CODE-02",
+   "title": "method sumTo: with a backward jump",
+   "hex": "8902010001030082034673756d546f3a828203423c3d8203412b582d05000901050109020702070020000001320017070107022000010109010702050120000101090230ffde070128",
+   "sha384": "e33171bdfe3caa925b61a3a3f35998a4aee69c6295fd8ead126513e44c419dc1678ad4633d439ac5f314f9b1b9ef716e",
+   "identity": "e33171bdfe3caa925b61a3a3f35998a4aee69c6295fd8ead126513e44c419dc1678ad4633d439ac5f314f9b1b9ef716e"
+  },
+  {
+   "id": "CODE-03",
+   "title": "block [:x | x + n]",
+   "hex": "89020101010100f6818203412b4a07000d01002000000129",
+   "sha384": "c5b07298fde4e50ac2983ce11fde380941926f94e1d393c05a00bfb2d4fb8b46c59292275c3edb5aeb86dbcbe7a2fba6",
+   "identity": "c5b07298fde4e50ac2983ce11fde380941926f94e1d393c05a00bfb2d4fb8b46c59292275c3edb5aeb86dbcbe7a2fba6"
+  },
+  {
+   "id": "CODE-04",
+   "title": "method addWith: that creates and calls the block",
+   "hex": "89020100010100820348616464576974683a8283095830c5b07298fde4e50ac2983ce11fde380941926f94e1d393c05a00bfb2d4fb8b46c59292275c3edb5aeb86dbcbe7a2fba68082034676616c75653a4a14000005052000010128",
+   "sha384": "32f01de4f9d41e9c931e0cafe62ea29bb0ca5b402ab5e6535f4e400d1faaeb6b1ab576ba61058b3dbad439d9f30338c5",
+   "identity": "32f01de4f9d41e9c931e0cafe62ea29bb0ca5b402ab5e6535f4e400d1faaeb6b1ab576ba61058b3dbad439d9f30338c5"
+  },
+  {
+   "id": "CODE-05",
+   "title": "method with a bignum literal",
+   "hex": "8902010000000082034362696782c2490100000000000000008203412a4b0600000600002000010128",
+   "sha384": "e6b8cc16b241f16a94f1f2d551c2c54e48cbca99c542f577b771e52c408c9a4460c70d22f1d123b981bad4dc0884ec77",
+   "identity": "e6b8cc16b241f16a94f1f2d551c2c54e48cbca99c542f577b771e52c408c9a4460c70d22f1d123b981bad4dc0884ec77"
+  },
+  {
+   "id": "CLASS-01",
+   "title": "class Stock: two fields, one method",
+   "hex": "88044553746f636bf60100820102818250726573657276654f6e654f724661696c58309d020ca8293e50975cfba6ff14db48a54f5d9c688bf8ae3625e08f8a8444cb1f070614ffc1bfee9ad392355b1ca12b2980",
+   "sha384": "d2af4ade429d7e8febb96b04644896371433797a75f7b43ae2971e6701f5c53df21dd91528f5c318ee5317e1c6eff989"
+  },
+  {
+   "id": "MAN-01",
+   "title": "manifest of the five code records above",
+   "hex": "820385825000000000000000000000000000000c10509d020ca8293e50975cfba6ff14db48a5825000000000000000000000000000000c1150e33171bdfe3caa925b61a3a3f35998a4825000000000000000000000000000000c1250c5b07298fde4e50ac2983ce11fde3809825000000000000000000000000000000c135032f01de4f9d41e9c931e0cafe62ea29b825000000000000000000000000000000c1450e6b8cc16b241f16a94f1f2d551c2c54e",
+   "sha384": "eb4dbc67be5403cc6e145503eeab6a5229bd65c8408112567865608dda52febc495ea9d3b7abdce6fe996c0e262fa155",
+   "identity": "eb4dbc67be5403cc6e145503eeab6a5229bd65c8408112567865608dda52febc495ea9d3b7abdce6fe996c0e262fa155"
+  },
+  {
+   "id": "EXE-01",
+   "title": "reserveOneOrFail with count = 1",
+   "code": "9d020ca8293e50975cfba6ff14db48a54f5d9c688bf8ae3625e08f8a8444cb1f070614ffc1bfee9ad392355b1ca12b29",
+   "fields_before": {
+    "1": 1
+   },
+   "args": [],
+   "result": 0,
+   "fields_after": {
+    "1": 0
+   },
+   "work": 9
+  },
+  {
+   "id": "EXE-02",
+   "title": "reserveOneOrFail with count = 0",
+   "code": "9d020ca8293e50975cfba6ff14db48a54f5d9c688bf8ae3625e08f8a8444cb1f070614ffc1bfee9ad392355b1ca12b29",
+   "fields_before": {
+    "1": 0
+   },
+   "args": [],
+   "rejected": "ApplicationFailure",
+   "detail": "outOfStock",
+   "fields_after": {
+    "1": 0
+   },
+   "work": 7
+  },
+  {
+   "id": "EXE-03",
+   "title": "sumTo: 10",
+   "code": "e33171bdfe3caa925b61a3a3f35998a4aee69c6295fd8ead126513e44c419dc1678ad4633d439ac5f314f9b1b9ef716e",
+   "fields_before": {},
+   "args": [
+    10
+   ],
+   "result": 55,
+   "fields_after": {},
+   "work": 140
+  },
+  {
+   "id": "EXE-04",
+   "title": "addWith: 37",
+   "code": "32f01de4f9d41e9c931e0cafe62ea29bb0ca5b402ab5e6535f4e400d1faaeb6b1ab576ba61058b3dbad439d9f30338c5",
+   "fields_before": {},
+   "args": [
+    37
+   ],
+   "result": 42,
+   "fields_after": {},
+   "work": 8
+  },
+  {
+   "id": "EXE-05",
+   "title": "2^64 * 2^64",
+   "code": "e6b8cc16b241f16a94f1f2d551c2c54e48cbca99c542f577b771e52c408c9a4460c70d22f1d123b981bad4dc0884ec77",
+   "fields_before": {},
+   "args": [],
+   "result": "340282366920938463463374607431768211456",
+   "fields_after": {},
+   "work": 7
+  },
+  {
+   "id": "KEY-01",
+   "title": "request key",
+   "hex": "860a01074863616c6c65722d411903e9420001",
+   "sha384": "8e09b0921214a517bbec4a303ad211890d0effa254ca22b62a2886ce770d047fb2c08962ab736b8028ee3dcb5bfbba27"
+  },
+  {
+   "id": "BIND-01",
+   "title": "binding: a block with one captured input",
+   "hex": "860b83070150000a000000000000000000000000000182028309583054e9b7b67a7ec8f90e4300abe419cae24baba3936fbf6d92074e39c9230d69fb95d6f3e64fdacd4f569a90fa6e5dade48183070150000a0000000000000000000000000001808080",
+   "sha384": "bb5807eab3d7cc4bec8dece3fea751526a5011dbe619498d576af74743da89995da21ce8bdcbd8cb029d2f26adb652c3"
+  },
+  {
+   "id": "BIND-02",
+   "title": "the same binding built again: equal to BIND-01",
+   "hex": "860b83070150000a000000000000000000000000000182028309583054e9b7b67a7ec8f90e4300abe419cae24baba3936fbf6d92074e39c9230d69fb95d6f3e64fdacd4f569a90fa6e5dade48183070150000a0000000000000000000000000001808080",
+   "sha384": "bb5807eab3d7cc4bec8dece3fea751526a5011dbe619498d576af74743da89995da21ce8bdcbd8cb029d2f26adb652c3",
+   "equals_BIND-01": true
+  },
+  {
+   "id": "BIND-03",
+   "title": "captured input differs",
+   "hex": "860b83070150000a000000000000000000000000000182028309583054e9b7b67a7ec8f90e4300abe419cae24baba3936fbf6d92074e39c9230d69fb95d6f3e64fdacd4f569a90fa6e5dade48183070150000a0000000000000000000000000002808080",
+   "sha384": "a176ef964ae93ece16418e1d6ff16a714a66359701c910c514cb2ad4c42d88246679d012fe0e30f0cb91051c3b2fa5d8",
+   "equals_BIND-01": false
+  },
+  {
+   "id": "BIND-04",
+   "title": "code identity of the block differs",
+   "hex": "860b83070150000a00000000000000000000000000018202830958302bb931842017e16aa587ecd01d6d3d416586bde9151befe91c14930610b2861e20b8cefcaf2647a14d9cc63d0afcc81f8183070150000a0000000000000000000000000001808080",
+   "sha384": "b7e7fcf7a517a900e699b6f11df8b97119d993e056b09f2e04a908273c123daef9bbe69b3a8d9713fd5ae85e64b14c1d",
+   "equals_BIND-01": false
+  },
+  {
+   "id": "BIND-05",
+   "title": "timeline of the receiver differs",
+   "hex": "860b83070250000a000000000000000000000000000182028309583054e9b7b67a7ec8f90e4300abe419cae24baba3936fbf6d92074e39c9230d69fb95d6f3e64fdacd4f569a90fa6e5dade48183070150000a0000000000000000000000000001808080",
+   "sha384": "d78cffe2d6885984ae2ba9d1feb305c14b3f05a533ebc365008412feda1cb006af38c0c48b4cab473622aecc6e001c64",
+   "equals_BIND-01": false
+  },
+  {
+   "id": "BIND-06",
+   "title": "binding: a selector with two arguments",
+   "hex": "860b83070150000a000000000000000000000000000182014c7472616e736665723a746f3a820583070150000a00000000000000000000000000028080",
+   "sha384": "dac11d516bdd17e037616415bb864df4854e6526502abfd24b17a35c62600d1b4a78a1b8aa8a21ff25da6037c6575121"
+  },
+  {
+   "id": "BIND-07",
+   "title": "the same with the arguments in the other order",
+   "hex": "860b83070150000a000000000000000000000000000182014c7472616e736665723a746f3a8283070150000a0000000000000000000000000002058080",
+   "sha384": "962eb04c55578d42629c4d82dc1b74bc900c8d02affa23f7168f252b930be82c422747465f81c2cf023f781d471ce230",
+   "equals_BIND-06": false
+  },
+  {
+   "id": "BIND-08",
+   "title": "BIND-06 with two declared dependencies: a read and a test",
+   "hex": "860b83070150000a000000000000000000000000000182014c7472616e736665723a746f3a820583070150000a00000000000000000000000000028082820183070150000b0000000000000000000000000001820283070150000b0000000000000000000000000002",
+   "sha384": "358154e72699bfef9d5c144ef665545777c431710687565c30ae67ab8b1726bdebdeded00e24331e229cc629ea3f1801",
+   "equals_BIND-06": false
+  },
+  {
+   "id": "BIND-09",
+   "title": "the same with the two kinds exchanged",
+   "hex": "860b83070150000a000000000000000000000000000182014c7472616e736665723a746f3a820583070150000a00000000000000000000000000028082820283070150000b0000000000000000000000000001820183070150000b0000000000000000000000000002",
+   "sha384": "1bf1afd3beba80bf47abfafdb979daf1c632318de400386f30beec67ddfd36cb2a8fae6dd8b599ab90c1e490669548ac",
+   "equals_BIND-08": false
+  },
+  {
+   "id": "BIND-10",
+   "title": "BIND-08 with its declarations out of order",
+   "hex": "860b83070150000a000000000000000000000000000182014c7472616e736665723a746f3a820583070150000a00000000000000000000000000028082820283070150000b0000000000000000000000000002820183070150000b0000000000000000000000000001",
+   "sha384": "5fea6e4935427ff1f484c754dd1886ccde6972dcb59d63fde8a235654f50480f0a74bc345ac9f14724de55ed11286fca",
+   "must": "refuse as malformed: declared dependencies are not in ascending order"
+  },
+  {
+   "id": "QRY-01",
+   "title": "strict query that declares nothing",
+   "hex": "850c83070150000a0000000000000000000000000001820145636f756e748080",
+   "sha384": "ab4f7980e13feb57c396a236bae44f22d50a677da4f5e3abc6435722f1ce2d02b2bb43329b58464fe35042f443aa5823"
+  },
+  {
+   "id": "SKEY-01",
+   "title": "query-key preimage of QRY-01; the query key is its SHA-384",
+   "hex": "850d01074863616c6c65722d415830ab4f7980e13feb57c396a236bae44f22d50a677da4f5e3abc6435722f1ce2d02b2bb43329b58464fe35042f443aa5823",
+   "sha384": "bfbe92ae8f66a05119f7e8c7dd661b37867f2928fdb04d72e5e9073b746cd2e2e7b93899390a9a28bbcbccd5cc0b81f3"
+  },
+  {
+   "id": "QRY-02",
+   "title": "strict query that declares one read",
+   "hex": "850c83070150000a0000000000000000000000000001820145636f756e748081820183070150000b0000000000000000000000000001",
+   "sha384": "a46b105e66c79d61d4b387223cce113457e2b3f06456d1c2b4f78e0fc2df9e9dfd9797930aa544b8387653503eeff25e"
+  },
+  {
+   "id": "RES-01",
+   "title": "result: the integer 0",
+   "hex": "8414010100",
+   "sha384": "5736fb4ab3357c103a30ca2d32d1fd517916ebacfe3ab575735072127176f03672dde9039a202bc840b1e622757d722b"
+  },
+  {
+   "id": "RES-02",
+   "title": "result: a tuple with a live and a version reference",
+   "hex": "841401018205838202426f6b83070150000a000000000000000000000000000284080150000a0000000000000000000000000001182a",
+   "sha384": "5be0fae0b559abe8b988773220102dddbfee2411b51fcde58f27340d094d22a81016093ce32d359d3b135533d6b3ed44"
+  },
+  {
+   "id": "REJ-01",
+   "title": "application failure #outOfStock",
+   "hex": "83150182034a6f75744f6653746f636b",
+   "sha384": "3dcdf35e8feb3f837c25109144cba520631c218e6d77ab7d9c3f546309365eb94531570768b6448de08ca164bc5c2a2f"
+  },
+  {
+   "id": "REJ-02",
+   "title": "failed declared precondition, index 0",
+   "hex": "83150200",
+   "sha384": "d48451171b2eb35061fc9495de56a86f88bf32f1b6eb00ecc7038c47f7570da04dbb10a2ca14c0f7aa0b2db6fbc72e7e"
+  },
+  {
+   "id": "REJ-03",
+   "title": "CrossHomeTransaction naming the mutable object",
+   "hex": "83150383070150000a0000000000000000000000000002",
+   "sha384": "4c6b04c548fc8d951359f4f956d99332a6e2f20e0e8ddd5144dcb77245167db55763f99e6960a483851f1ee9fe22f509"
+  },
+  {
+   "id": "REJ-04",
+   "title": "ImmutabilityViolation",
+   "hex": "83150483070150000a0000000000000000000000000002",
+   "sha384": "213dabaf21c7e6efa416fc88ea4217a2f8a95b29b127a5141ada9cadd9fc281ee6230c44db563b360df2ebda8e7e4944"
+  },
+  {
+   "id": "REJ-05",
+   "title": "UnpublishedForkObject naming the object and its home",
+   "hex": "8315058283070150000a000000000000000000000000000209",
+   "sha384": "a3e75024c9562c5b256dfe1cc553542984ca79e5dee423eba624f7d308adf0195ad4662a96eefec84d24d521010beb8e"
+  },
+  {
+   "id": "REJ-06",
+   "title": "UndeclaredRead naming the object that was not declared",
+   "hex": "83150983070150000a0000000000000000000000000002",
+   "sha384": "5dc6e8400353f7ec759fc9e074ebc9f4c4c1ee18db850a08d4f38ecd30db614bf1fecf6603f5acf3bbbb51c668811372"
+  },
+  {
+   "id": "REJ-07",
+   "title": "NotYetPublished: nothing published under the OID at home revision 314 of home 9",
+   "hex": "83150a8383070150000a00000000000000000000000000020919013a",
+   "sha384": "d7090dd28d6662f24823423ee7ce56cb4a5dd371438658232f16fb7ae2f4560c38386311eec1cc5b783f32fc69237209"
+  },
+  {
+   "id": "REJ-08",
+   "title": "ObjectGone: the OID is spent and nothing is published under it at home revision 314",
+   "hex": "83150b8383070150000a00000000000000000000000000020919013a",
+   "sha384": "d2f9087164584d04a8a6a64ba414887f1e87a361a87d7fa3b56db4131606dd91f43a232b8dd5a546818159e1e9ea9d88"
+  },
+  {
+   "id": "RCPT-01",
+   "title": "receipt of BIND-01 under KEY-01",
+   "hex": "8716860a01074863616c6c65722d411903e94200015830bb5807eab3d7cc4bec8dece3fea751526a5011dbe619498d576af74743da89995da21ce8bdcbd8cb029d2f26adb652c319013a5830eb4dbc67be5403cc6e145503eeab6a5229bd65c8408112567865608dda52febc495ea9d3b7abdce6fe996c0e262fa155841401010080",
+   "sha384": "e43cf9caf9b47dde7326219eda470564f92dbb6baeb99702233997532c568628d86b764b5340d51f9ed75d28f6dc12eb"
+  },
+  {
+   "id": "RCPT-02",
+   "title": "receipt with one effect",
+   "hex": "8716860a01074863616c6c65722d411903e94200015830bb5807eab3d7cc4bec8dece3fea751526a5011dbe619498d576af74743da89995da21ce8bdcbd8cb029d2f26adb652c319013a5830eb4dbc67be5403cc6e145503eeab6a5229bd65c8408112567865608dda52febc495ea9d3b7abdce6fe996c0e262fa15584140101008182015000000000000000000000000000000e01",
+   "sha384": "a265cc70e2130a3fdc57f0d18dbfdda17a079d542fb3827a4943c2e288aed43d15f8bf638503bda4fa0cacfd458d13a3"
+  },
+  {
+   "id": "CMP-01",
+   "title": "completion, compared part",
+   "hex": "87181e860a01074863616c6c65722d411903e9420001860b83070150000a000000000000000000000000000182028309583054e9b7b67a7ec8f90e4300abe419cae24baba3936fbf6d92074e39c9230d69fb95d6f3e64fdacd4f569a90fa6e5dade48183070150000a0000000000000000000000000001808080841401010019013a5830eb4dbc67be5403cc6e145503eeab6a5229bd65c8408112567865608dda52febc495ea9d3b7abdce6fe996c0e262fa1558183015000000000000000000000000000000e015830887e24853fd671e41d385d8e7a39295e29d7a6572c50ccbcc1fec80a245a7f7f1d2ef79e6df938a60cf92a0efd6de890",
+   "sha384": "1624a4e31157e8f81531d5e8bb4f9b492b52c6d2917a16eabfacff401ff45c2fe780b1e8b2cbbe33eb978678bf694055"
+  },
+  {
+   "id": "OBS-01",
+   "title": "observation of a key's status: Committed",
+   "hex": "85181f01860a01074863616c6c65722d411903e942000119013b01",
+   "sha384": "1cbbfe486f703dd6d890b6048980912631101f396da566b0ac94146b089d03a78fb54a5b3666affde0865dc3be5522c3"
+  },
+  {
+   "id": "OBS-02",
+   "title": "observation of a strict read",
+   "hex": "85181f025830ab4f7980e13feb57c396a236bae44f22d50a677da4f5e3abc6435722f1ce2d02b2bb43329b58464fe35042f443aa582319013b8414010100",
+   "sha384": "b93d2567a7461b991f795e1ed3de1ab72d07b9a9f1aed9633163dec98522ce4a85f61ef8be5edec5cc2adeb4c31fb901"
+  },
+  {
+   "id": "OBS-03",
+   "title": "observation of a key's status: SessionRetired, no key of its session admitted at the home",
+   "hex": "85181f01860a01074863616c6c65722d411903e942000119013b06",
+   "sha384": "b84900fda469e4336b5f4a50b613ea679c19d6c7a23e8ed97ae04f87388aeab3e1b614db6fb0921135b0965952a976f9"
+  },
+  {
+   "id": "OBS-04",
+   "title": "observation of a key's status: SessionRetired, a key of its session admitted at the home",
+   "hex": "85181f01860a01074863616c6c65722d411903e942000119013b07",
+   "sha384": "efc1b8d3d0e0939af1c31b455cc8082dbe159edd2b0ecf9e2f0b286863a109494bcc98ec66c9c61c147ed1cbba815c78"
+  },
+  {
+   "id": "OBX-01",
+   "title": "outbox item, self-contained",
+   "hex": "871820860a01074863616c6c65722d411903e9420001860b83070150000a000000000000000000000000000182028309583054e9b7b67a7ec8f90e4300abe419cae24baba3936fbf6d92074e39c9230d69fb95d6f3e64fdacd4f569a90fa6e5dade48183070150000a00000000000000000000000000018080805830a265cc70e2130a3fdc57f0d18dbfdda17a079d542fb3827a4943c2e288aed43d15f8bf638503bda4fa0cacfd458d13a3854767726f75702d33051923290719013a8301015000000000000000000000000000000e01820582820349536869704f726465721903e9",
+   "sha384": "3d80c219fd5d8112945c52d8f12ac00ebe54b351843518d7dd752879494e7030bfd7fc09305843748c48d61a373d8538"
+  },
+  {
+   "id": "JREG-01",
+   "title": "journal registration",
+   "hex": "861821860a01074863616c6c65722d411903e9420001860b83070150000a000000000000000000000000000182028309583054e9b7b67a7ec8f90e4300abe419cae24baba3936fbf6d92074e39c9230d69fb95d6f3e64fdacd4f569a90fa6e5dade48183070150000a0000000000000000000000000001808080854767726f75702d33051923290719013a5830a265cc70e2130a3fdc57f0d18dbfdda17a079d542fb3827a4943c2e288aed43d15f8bf638503bda4fa0cacfd458d13a38183015000000000000000000000000000000e01820582820349536869704f726465721903e9",
+   "sha384": "761ddb3fdc19fe19f21fcfb6b95d4ef31ae3c5ba32cb71e5ce94cf20cfcae84af457740a8994f7e16f52807a077e27e9"
+  },
+  {
+   "id": "CHG-01",
+   "title": "transition charge: BIND-01, one dependency, OBJ-01 stored into, RES-01",
+   "parts": {
+    "binding": 100,
+    "dependencies": 1,
+    "dependency_charge": 32,
+    "objects": [
+     63
+    ],
+    "outcome": 5,
+    "effects": []
+   },
+   "charge": 200
+  },
+  {
+   "id": "CHG-02",
+   "title": "the same transition with the one effect of OBX-01",
+   "parts": {
+    "binding": 100,
+    "dependencies": 1,
+    "dependency_charge": 32,
+    "objects": [
+     63
+    ],
+    "outcome": 5,
+    "effects": [
+     {
+      "key": 19,
+      "binding": 100,
+      "instruction": 18,
+      "effect_charge": 128
+     }
+    ]
+   },
+   "charge": 465
+  },
+  {
+   "id": "CHG-03",
+   "title": "the same binding and dependency, recorded as rejected with the reason of REJ-01",
+   "parts": {
+    "binding": 100,
+    "dependencies": 1,
+    "dependency_charge": 32,
+    "objects": [],
+    "outcome": 16,
+    "effects": []
+   },
+   "charge": 148
+  },
+  {
+   "id": "TS-ISSUER-01",
+   "title": "issuer credential, to be signed by the trust root",
+   "hex": "851829014c6465706c6f796d656e742d31015820a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "sha384": "d1b0440dfc4f5e52be8f3dd2508f3b18e752a1198e7fc21d979b181ac1e5417d2af2a19c0f67e4121d32586ab08a4a6a",
+   "ctx": "TESSERA-TS1:issuer"
+  },
+  {
+   "id": "TS-MCRED-01",
+   "title": "machine credential, replica of group 3, to be signed by the issuer",
+   "hex": "88182a014c6465706c6f796d656e742d310104466e6f64652d318182010358205a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+   "sha384": "9a372bb81501024fe6fff2bbaf83ac63535203b066a9011652e74a5d00f14928b3d0dfb2881c0cd979ed8f40b7eeedf0",
+   "ctx": "TESSERA-TS1:machine",
+   "credential_id": "9a372bb81501024fe6fff2bbaf83ac63535203b066a9011652e74a5d00f14928b3d0dfb2881c0cd979ed8f40b7eeedf0"
+  },
+  {
+   "id": "TS-MCRED-02",
+   "title": "machine credential of the peer",
+   "hex": "88182a014c6465706c6f796d656e742d310104466e6f64652d328182010358205a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+   "sha384": "87ed43bbcfc48bb0f7f076b350a58a0ac43f5357323d0dd86017f31ea5cb7330222f98ae8566cafc1de50dd1b0a4304a",
+   "ctx": "TESSERA-TS1:machine",
+   "credential_id": "87ed43bbcfc48bb0f7f076b350a58a0ac43f5357323d0dd86017f31ea5cb7330222f98ae8566cafc1de50dd1b0a4304a"
+  },
+  {
+   "id": "TS-MCRED-03",
+   "title": "machine credential of the identity authority",
+   "hex": "88182a014c6465706c6f796d656e742d3101044b617574686f726974792d31818202f658205a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+   "sha384": "dc8fecbe5034dd164f61e2abd89acc96783ed217bbeae4b647f02f323667369bcde993d3ed36576c969f941887b5c150",
+   "ctx": "TESSERA-TS1:machine",
+   "credential_id": "dc8fecbe5034dd164f61e2abd89acc96783ed217bbeae4b647f02f323667369bcde993d3ed36576c969f941887b5c150"
+  },
+  {
+   "id": "TS-MCRED-04",
+   "title": "machine credential of a code publisher",
+   "hex": "88182a014c6465706c6f796d656e742d3101044b7075626c69736865722d31818206f658205a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+   "sha384": "2dbd7c501cd9288a77c13fd19c1c2a349edb0551aa4f1a2c42a0305c147392bd4a01482fe65671f6a13d2d38e932c8b6",
+   "ctx": "TESSERA-TS1:machine",
+   "credential_id": "2dbd7c501cd9288a77c13fd19c1c2a349edb0551aa4f1a2c42a0305c147392bd4a01482fe65671f6a13d2d38e932c8b6"
+  },
+  {
+   "id": "TS-FLOOR-01",
+   "title": "floor: epoch 3, one credential revoked, no suite retired",
+   "hex": "88182b014c6465706c6f796d656e742d31010c0381583087ed43bbcfc48bb0f7f076b350a58a0ac43f5357323d0dd86017f31ea5cb7330222f98ae8566cafc1de50dd1b0a4304a80",
+   "sha384": "baefef35417667d6f0a36010b052c3b83c0b95e0058365a955bdef1ea9a935d5dd5ebbd6a3518aea415be3289d18920a",
+   "ctx": "TESSERA-TS1:floor"
+  },
+  {
+   "id": "TS-STMT-01",
+   "title": "signed statement: range certification [1001, 2000]",
+   "hex": "89182c014c6465706c6f796d656e742d3101035830dc8fecbe5034dd164f61e2abd89acc96783ed217bbeae4b647f02f323667369bcde993d3ed36576c969f941887b5c15083f6f6f682021907d0821903e91907d0",
+   "sha384": "93110febae4cce90eb850a64e048517331e10fa1200d03d433ae2f38d3d215dc3b6a25de36ea78e30eca970eee90da92",
+   "ctx": "TESSERA-TS1:statement"
+  },
+  {
+   "id": "TS-STMT-02",
+   "title": "signed statement: code manifest publication",
+   "hex": "89182c014c6465706c6f796d656e742d31010a58302dbd7c501cd9288a77c13fd19c1c2a349edb0551aa4f1a2c42a0305c147392bd4a01482fe65671f6a13d2d38e932c8b6830107f6820519013a5830eb4dbc67be5403cc6e145503eeab6a5229bd65c8408112567865608dda52febc495ea9d3b7abdce6fe996c0e262fa155",
+   "sha384": "e58de2761d0d101de026f55fa9f97a9752caa0f5b8c29e85a0919baf018668e35a772f1c177e48fd2240149a6ba52bcf",
+   "ctx": "TESSERA-TS1:statement"
+  },
+  {
+   "id": "TS-STMT-03",
+   "title": "signed statement: staged objects and facts, one mutable fact and one object",
+   "hex": "89182c014c6465706c6f796d656e742d31010e58309a372bb81501024fe6fff2bbaf83ac63535203b066a9011652e74a5d00f14928b3d0dfb2881c0cd979ed8f40b7eeedf0830107038205190140820258302f321e5f04c009a53d2d5546da79204ead6498929feaceb123d0a7d956d2fc5192347715eb13726ff15e702fdac08044",
+   "sha384": "d7d2fbb388f36d70d90cff50b392249f162d55b5e097d9c87d802d7fc721d061e9a43753f5b29f892be6998119dc5996",
+   "ctx": "TESSERA-TS1:statement",
+   "items": "82830250000a000000000000000000000000000118fa840150000a000000000000000000000000000219012c5830cbe567c4a79aa027b42f40d0a1cbd16376ccf494f8725497f20853477b6f12ae6c07cc24285ae9f1b5c238f1d86b37fb"
+  },
+  {
+   "id": "TS-STMT-04",
+   "title": "signed statement: lease of mechanism 3 for node-1 in group 3, 3,600,000 ms",
+   "hex": "89182c014c6465706c6f796d656e742d31010d5830dc8fecbe5034dd164f61e2abd89acc96783ed217bbeae4b647f02f323667369bcde993d3ed36576c969f941887b5c15083f6f60382070183466e6f64652d3150101112131415161718191a1b1c1d1e1f1a0036ee80",
+   "sha384": "4be568a6ab1d84156bcca78bcb5be6abe11ead51afa1930b16271d5a60839058268d956f9f88a9ec03579e061c844465",
+   "ctx": "TESSERA-TS1:statement"
+  },
+  {
+   "id": "TS-CHCTX-01",
+   "title": "channel context; its SHA-384 is the exporter context",
+   "hex": "87182d014d50302d64656661756c742d32324c6465706c6f796d656e742d310182466e6f64652d3182010382466e6f64652d32820103",
+   "sha384": "6d12bac94497f9273e3555966363d808bc440e2f66c70669463be40615d58703e4e14cb69a9a0417fa72fa99fae9e861",
+   "exporter_label": "EXPORTER-TESSERA-TS1-channel",
+   "exporter_length": 48
+  },
+  {
+   "id": "TS-CHPROOF-01",
+   "title": "channel proof of the initiator, for an example exporter value 00..2f",
+   "hex": "85182e005830000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f58309a372bb81501024fe6fff2bbaf83ac63535203b066a9011652e74a5d00f14928b3d0dfb2881c0cd979ed8f40b7eeedf0583087ed43bbcfc48bb0f7f076b350a58a0ac43f5357323d0dd86017f31ea5cb7330222f98ae8566cafc1de50dd1b0a4304a",
+   "sha384": "66f12ce9507c57d0db83ff6bc535eae2d923bcaf0c24ed7ab96f7a8b5213ec7e5f2956473cfd85b7feca569afc358a49",
+   "ctx": "TESSERA-TS1:channel"
+  },
+  {
+   "id": "TS-CHPROOF-02",
+   "title": "channel proof of the responder",
+   "hex": "85182e015830000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f583087ed43bbcfc48bb0f7f076b350a58a0ac43f5357323d0dd86017f31ea5cb7330222f98ae8566cafc1de50dd1b0a4304a58309a372bb81501024fe6fff2bbaf83ac63535203b066a9011652e74a5d00f14928b3d0dfb2881c0cd979ed8f40b7eeedf0",
+   "sha384": "e7c5c83c1cb826051d3ef3a6c8f2004e5dc932931064e30bd415c6efc1870de02cde4ddd6ca78d7d5b9ecedcaa4c49b8",
+   "ctx": "TESSERA-TS1:channel"
+  },
+  {
+   "id": "TS-CHCTX-02",
+   "title": "context of an enrollment connection: the initiator is an enrollee, role 8",
+   "hex": "87182d014d50302d64656661756c742d32324c6465706c6f796d656e742d310182466e6f64652d338208f6824b617574686f726974792d318202f6",
+   "sha384": "d804eb25a25834852b479e12657c10c6da9ce2051be547fa52160fda9c5e47f7c5149996f603f76b6b1601d7ca4fc999",
+   "exporter_label": "EXPORTER-TESSERA-TS1-channel",
+   "exporter_length": 48
+  },
+  {
+   "id": "TS-ESEC-01",
+   "title": "the HKDF info of an enrollment secret: node-3, provisioning number 1",
+   "hex": "861830014c6465706c6f796d656e742d3101466e6f64652d3301",
+   "sha384": "c82322e77c19f0af009d35dc7881011a9468da273ce35b51435c6c35e229e81d258f35ab74f1efa150ab7ee51e6bdbbc",
+   "salt": "TESSERA-TS1:enroll-secret",
+   "master": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+   "secret": "2d9ffdffbb8a03c006b8e280cf1cee271b2c7e3e3878f1f6fbf5521fdec050f57b6475c7109521ea03c60f816b769b48"
+  },
+  {
+   "id": "TS-ESEC-02",
+   "title": "the HKDF info of an enrollment secret: node-3, provisioning number 2",
+   "hex": "861830014c6465706c6f796d656e742d3101466e6f64652d3302",
+   "sha384": "e0b025ab6b6c82c9d47a8cea3ae30cca3779bb8ee51105b4b24b04cf05472ed2c8e72d8c05436296917a2b85f0c64894",
+   "salt": "TESSERA-TS1:enroll-secret",
+   "master": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+   "secret": "26ddff42302e7440d53e6f0e70df757a712b559fb1718350ad655c938fa96bb1bffc8de935573dcf5121d6acdbdf24fe"
+  },
+  {
+   "id": "TS-ENROLL-01",
+   "title": "enrollment request of node-3, for an example exporter value 30..5f",
+   "hex": "88182f014c6465706c6f796d656e742d3101466e6f64652d330158203c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c5830303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+   "sha384": "16ed4978e40724338b8314c85e6fb6e9dae4eadbd71848dcbcf10deded6b21ff413ec3691803c9b45fa204fcf7242fc3",
+   "ctx": "TESSERA-TS1:enroll",
+   "mac": "8b41b40c52354b7ea8b3a85c512772efafa1477db6e5cdac13ac68cd0e09b1c52d8a430b53e8260a2d9f7058b031a69f"
+  },
+  {
+   "id": "TS-CHPROOF-03",
+   "title": "proof of the issuer's machine to an enrollee, which presents no credential",
+   "hex": "85182e015830303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f5830dc8fecbe5034dd164f61e2abd89acc96783ed217bbeae4b647f02f323667369bcde993d3ed36576c969f941887b5c150f6",
+   "sha384": "8cc06eddb174385b59d254e99ce9155257bcc776ed92f52c04e1e1ca7a97da263f183989c2d7d4821389b0f021af39ec",
+   "ctx": "TESSERA-TS1:channel"
+  },
+  {
+   "id": "TS-MCRED-05",
+   "title": "machine credential issued on TS-ENROLL-01, over the key that the request names",
+   "hex": "88182a014c6465706c6f796d656e742d310104466e6f64652d338182010358203c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+   "sha384": "42df9724176a0cebcb2e4dda2389ea8f4b2a2197851e273087523ce32970cf1bb3ff347dfe7511520656209f1fa2cf1e",
+   "ctx": "TESSERA-TS1:machine",
+   "credential_id": "42df9724176a0cebcb2e4dda2389ea8f4b2a2197851e273087523ce32970cf1bb3ff347dfe7511520656209f1fa2cf1e"
+  },
+  {
+   "id": "TS-ROTATE-01",
+   "title": "rotation request of node-3 from the key of TS-MCRED-05 to a new key, for an example exporter value 60..8f",
+   "hex": "8a1831014c6465706c6f796d656e742d3101466e6f64652d330158203c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c5820c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c350202122232425262728292a2b2c2d2e2f5830606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+   "sha384": "3761d02abf24498d3b76ae62f9c85a2b1667ecec48f2fe8c41a2c5d9f081f7ee58e3b677caba5cba1d622776e23bc76e",
+   "ctx": "TESSERA-TS1:rotate",
+   "mac": "1038eeb8b03759b62c31b06263a728752327809d32db154039fdbff15abe70057bee1e0da7299bd594deab8bb1513600"
+  },
+  {
+   "id": "TS-MCRED-06",
+   "title": "machine credential issued on TS-ROTATE-01, over the new key that the request names",
+   "hex": "88182a014c6465706c6f796d656e742d310104466e6f64652d33818201035820c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+   "sha384": "85254692abc9076c0a99414838ae75d6029896bb0b5ffd9d269a4e15d97689ef54db2c5c85eec97f25547dc35441fc66",
+   "ctx": "TESSERA-TS1:machine",
+   "credential_id": "85254692abc9076c0a99414838ae75d6029896bb0b5ffd9d269a4e15d97689ef54db2c5c85eec97f25547dc35441fc66"
+  },
+  {
+   "id": "TS-FLOOR-02",
+   "title": "floor of the rotation: sequence 13, epoch 3, TS-MCRED-05 added to the revocations of TS-FLOOR-01",
+   "hex": "88182b014c6465706c6f796d656e742d31010d0382583042df9724176a0cebcb2e4dda2389ea8f4b2a2197851e273087523ce32970cf1bb3ff347dfe7511520656209f1fa2cf1e583087ed43bbcfc48bb0f7f076b350a58a0ac43f5357323d0dd86017f31ea5cb7330222f98ae8566cafc1de50dd1b0a4304a80",
+   "sha384": "515801323e8b8093549cd6ca49b960a7fecb19c05596aca45f2d46c1712bd5f8079a1275cea4a68bce4d5ab0cc9dcfbe",
+   "ctx": "TESSERA-TS1:floor"
+  },
+  {
+   "id": "TS-OPENLEN-01",
+   "title": "opening length at the opening bound",
+   "prefix": "00020000",
+   "length": 131072,
+   "must": "read"
+  },
+  {
+   "id": "TS-OPENLEN-02",
+   "title": "opening length one byte over the opening bound",
+   "prefix": "00020001",
+   "length": 131073,
+   "must": "close"
+  }
+ ]
+}
