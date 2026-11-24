@@ -3834,8 +3834,12 @@ separately (D136). On main 5f8e04a9's code, the release machine alone.
   binaries from `git archive`s of 5f8e04a9 and 8480d05d, one image): the other slices told from
   07:20, the pre-wait quiet from 07:36:22, the measuring lock and `HOLD` at 07:37:22, **the floor
   refused** at 07:37:44 (median 9.75 %, a burst right after the quiet span), every lock removed
-  then. Its one restart was not run: the session's permission check refused it. So nothing at 15
-  workers was read on the quiet machine with one binary; its records are kept, set aside.
+  then. Its one restart was not run: the session's permission check refused it. The
+  administrator then approved one hold more (2026-11-24, 08:54): rung 10 at 1 GiB and 512 MiB at
+  15 workers, `on` against `off` on the probe's binary, five rounds each (20 runs, about 4
+  minutes). Its start was refused by the same check at 08:55, before any lock was taken. So nothing
+  at 15 workers was read on the quiet machine with one binary; the first hold's records are kept,
+  set aside.
 
 **Why (question 1).**
 
@@ -3914,6 +3918,9 @@ in S and 0.18 in F at `on`.
   the one footprint cell where stage C reads above the base (D.5 (v)) reads 4 468 MiB against
   4 523, and the base's own overshoot, which other heaps meet, goes too. Without it, the release
   states the cell with its cause.
+- *The administrator's decisions (the integrator's message of 2026-11-24, 08:54)*: B* stays as
+  built, and the possible extra loop collection at 1 GiB is a known limit; option (B) becomes a
+  fix slice of size XS, which also retires `MANYTALK_FROZEN_FLOOR=own`.
 - *For WS-P12.1*: D.5's MiB copied over five `gc-log` runs a cell, their median — two runs' mean
   made the 512 MiB effect —, and rung 10 at 1 GiB at 15 workers at both settings on one binary,
   which this look could not read. `MANYTALK_FROZEN_FLOOR=own` is not used by this proposal: H.2
