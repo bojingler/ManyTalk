@@ -1,0 +1,38 @@
+"I am a caller's session (TESSERA §1.4, §1.5): issued by the identity authority to a caller identity, with its signed statement of issuance, which the session's first request at each home carries. requestId: makes the request ID of a token; the caller chooses tokens and keeps each for one logical request."
+Class {
+	#name : #TesseraSession,
+	#superclass : #IdentityObject,
+	#instVars : [ 'caller', 'session', 'statement' ],
+	#category : 'Tessera-Requests'
+}
+
+{ #category : #'instance creation' }
+TesseraSession class >> issuedBy: anAuthority to: aCallerIdentity [
+	"A new session of aCallerIdentity, issued by the identity authority's actor."
+	| statement |
+	statement := (anAuthority request: #issueSessionTo: with: aCallerIdentity) observation value.
+	^ self new setCaller: aCallerIdentity session: (TesseraStatement fromSigned: statement) body first statement: statement
+]
+
+{ #category : #accessing }
+TesseraSession >> caller [
+	^ caller
+]
+
+{ #category : #requests }
+TesseraSession >> requestId: aToken [
+	"The request ID of aToken, a String or a ByteArray, under this session."
+	^ TesseraRequestId caller: caller session: session token: (aToken isString ifTrue: [ aToken utf8Encoded ] ifFalse: [ aToken ]) statement: statement
+]
+
+{ #category : #accessing }
+TesseraSession >> session [
+	^ session
+]
+
+{ #category : #initialization }
+TesseraSession >> setCaller: aCallerIdentity session: aSession statement: someBytes [
+	caller := aCallerIdentity.
+	session := aSession.
+	statement := someBytes
+]

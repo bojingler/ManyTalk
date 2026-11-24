@@ -91,3 +91,15 @@ TesseraShopFixture >> storeBlock [
 	sold := [ 1 ].
 	^ 0
 ]
+
+{ #category : #queries }
+TesseraShopFixture >> countOfItem: anItem [
+	"anItem arrives as a stand-in of an item of this home and is the resident here (ADR-T01 D.4)."
+	^ anItem count
+]
+
+{ #category : #refused }
+TesseraShopFixture >> countAt: aShop of: aLabel [
+	"aShop of another home, undeclared: inside a turn, Rejected(UndeclaredRead) (TESSERA §1.1.4)."
+	^ aShop countOf: aLabel
+]

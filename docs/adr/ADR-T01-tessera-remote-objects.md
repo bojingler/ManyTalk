@@ -104,8 +104,9 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    identity (`oid`, `home`). Its residents are physically identity objects: the class has no
    `#kind`, so its subclasses are of kind identity, and the header's branch bit says identity.
    What the third root changes is what the hierarchy says: a remote object is neither a value nor
-   an ordinary identity object. The Foundation's §1 needs the administrator's revision for it
-   (section "Decided"); the hood change is item H1 of F, which also brings the stand-in of D.
+   an ordinary identity object. The Foundation's §1 says so since the administrator's revision of
+   2026-11-25 (section "Decided"); the hood change is item H1 of F, which also brings the stand-in
+   of D.
 2. **A remote object is resident in exactly one home**, the home of the turn that published it,
    for ever (TESSERA §1.1.2). In its home it is an ordinary object of the home actor's region:
    its methods run on its fields, which may hold any object of the corpus — numbers, strings,
@@ -235,6 +236,22 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    forwarding through `doesNotUnderstand:`) stands in for the stand-in; code that sends to remote
    objects does not change when the stand-in replaces it, while `class` and the selectors `Object`
    defines answer truthfully only from then on.
+
+9. **As built in TM1** (`Tessera-Requests`; decision T19 of the TESSERA session within D,
+   2026-11-25). `TesseraObject` is a subclass of the kernel's `RemoteObject`; its class side's
+   `remoteForward:arguments:to:` (an extension of `Tessera-Requests`) sends a stand-in's
+   forwarded messages to `TesseraRouter`. The router's registry is D.6's, keyed by the route
+   timeline × 2^64 + home ID, so that deployments sharing an image keep their routes apart. D.5's
+   "inside a turn" is `Transaction isActive`: a turn's evaluation runs inside `Transaction
+   atomic:`, and inside any transaction no query can be sent (C.1), so a forward there signals
+   `TesseraUndeclaredRead`, which the turn records as REJ reason 9 (a DynamicBinding of the turn
+   was weighed: a class defined at run time may hold only shareable data in its class-side
+   bindings). A response names the class of every live reference of its result and an attempt
+   that of every stand-in among its arguments (`references`, `{ oid. className }`), since R2's
+   live reference carries none; the home trusts a named class only to make a stand-in of another
+   home's object, which that home answers by OID. A stand-in held in a field is a stored
+   reference `[6, oid]` (D.1). The façade's requests name a selector (edition 16's send form): the
+   block form needs code identities and captured inputs that the kernel cannot give yet (T18).
 
 ### E. The encoding
 
@@ -397,7 +414,9 @@ D-numbers at the merge):
   object belongs to exactly one of the three. An instance of a subclass of `RemoteObject` has
   identity, as an identity object has (§1.1, §2), whose object ID is its home's (TESSERA §1.1.1)
   rather than the image's; outside its home it is represented by a stand-in." §1.1's rules
-  unchanged, a remote object counting as an identity object for them.
+  unchanged, a remote object counting as an identity object for them. The administrator revised
+  §1 so on 2026-11-25, keeping "Ordinary subclass creation and reflective modification must
+  preserve this division."; since then code and §1 agree.
 - **T11, the write set:** `Transaction class >> writtenObjects` in TM1 (H2).
 - **T12, the float type:** CBOR's binary64 item (E.2).
 

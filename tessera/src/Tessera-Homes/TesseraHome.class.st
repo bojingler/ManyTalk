@@ -58,20 +58,6 @@ TesseraHome >> applyTransition: anEntry [
 ]
 
 { #category : #admission }
-TesseraHome >> argumentOf: aStructure [
-	| value |
-	value := TesseraValues valueOf: aStructure.
-	(value class == TesseraQualifiedReference and: [ self isOwnReference: aStructure ]) ifTrue: [ ^ (table objectAt: value oid) ifNil: [ value ] ].
-	^ value
-]
-
-{ #category : #admission }
-TesseraHome >> argumentsOf: aRecord [
-	"The arguments of a BIND or a QUERY as objects: values as they are, a live reference to a published object of this home as that object; nil when one is no value."
-	^ [ ((aRecord at: 4) collect: [ :each | self argumentOf: each ]) asArray ] on: TesseraEncodingError do: [ :e | e return: nil ]
-]
-
-{ #category : #admission }
 TesseraHome >> bindingFrom: someBytes [
 	someBytes class == ByteArray ifFalse: [ ^ nil ].
 	^ [ TesseraRecords bindingFromBytes: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ]
@@ -116,7 +102,8 @@ TesseraHome >> evaluateLeaving: aBlock [
 
 { #category : #evaluating }
 TesseraHome >> failureOf: anError [
-	"The REJ of an application-signalled failure (R5.3; the port's details, T17)."
+	"The REJ of a failure the turn met: Rejected(UndeclaredRead) for a send to another home's object (§1.1.4; R7 reason 9), otherwise an application-signalled failure (R5.3; the port's details, T17)."
+	(anError isKindOf: TesseraUndeclaredRead) ifTrue: [ ^ TesseraRecords undeclaredRead: anError reference ].
 	(anError isKindOf: MessageNotUnderstood) ifTrue: [ ^ TesseraRecords applicationFailure: { #doesNotUnderstand. anError message selector } ].
 	^ TesseraRecords applicationFailure: { #signal. anError class name asSymbol. (anError messageText ifNil: [ '' ]) asString }
 ]
@@ -242,7 +229,7 @@ TesseraHome >> lookUp: anAttempt [
 	observation := TesseraRecords statusObservationKey: key revision: revision + 1 answer: (completion ifNil: [ #unrecorded ] ifNotNil: [ :found | found status ]).
 	self commit: (TesseraTce encode: (TesseraHomeEntries observation: observation)) type: #strictObservation.
 	completion ifNil: [ ^ TesseraResponse unrecorded: revision ].
-	^ completion responseFor: (TesseraRecords digestOf: binding)
+	^ self withReferences: (completion responseFor: (TesseraRecords digestOf: binding))
 ]
 
 { #category : #serving }
@@ -272,20 +259,7 @@ TesseraHome >> perform: aSelector on: aReceiver with: someArguments [
 
 { #category : #serving }
 TesseraHome >> query: someBytes [
-	"A strict query (§1.1.4: a send from outside any turn; §2.3): evaluated in a transaction that is always abandoned, refused when it stored into a published object (R5.6, MutationRequiresRequest), and logged as a strict read whose observation embeds its result (OBS of kind 2)."
-	| query arguments answer outcome |
-	query := self queryFrom: someBytes.
-	query ifNil: [ ^ TesseraResponse malformed: 'a query that is malformed or not of this home' ].
-	arguments := self argumentsOf: query.
-	arguments ifNil: [ ^ TesseraResponse malformed: 'arguments that are not values' ].
-	answer := self evaluateLeaving: [ self leaveFromQuery: query arguments: arguments ].
-	(answer isKindOf: TesseraResponse) ifTrue: [
-		answer text = #MutationRequiresRequest ifTrue: [ ^ TesseraResponse mutationRequiresRequest ].
-		^ TesseraResponse unavailable: answer text ].
-	outcome := TesseraTce decode: answer.
-	outcome first = 21 ifTrue: [ ^ TesseraResponse queryFailed: answer ].
-	self commit: (TesseraTce encode: (TesseraHomeEntries observation: (TesseraRecords readObservationQuery: query revision: revision + 1 result: outcome))) type: #strictObservation.
-	^ TesseraResponse read: answer revision: revision
+	^ self query: someBytes references: #()
 ]
 
 { #category : #admission }
@@ -404,16 +378,16 @@ TesseraHome >> submit: anAttempt [
 	binding := self bindingFrom: anAttempt binding.
 	binding ifNil: [ ^ TesseraResponse malformed: 'a binding that is malformed or past the binding bound' ].
 	(self isOwnReference: (binding at: 2)) ifFalse: [ ^ TesseraResponse malformed: 'a receiver that is not an object of this home' ].
-	arguments := self argumentsOf: binding.
+	arguments := self argumentsOf: binding references: anAttempt references.
 	arguments ifNil: [ ^ TesseraResponse malformed: 'arguments that are not values' ].
 	completion := completions at: (TesseraRecords digestOf: key) ifAbsent: [ nil ].
-	completion ifNotNil: [ ^ completion responseFor: (TesseraRecords digestOf: binding) ].
+	completion ifNotNil: [ ^ self withReferences: (completion responseFor: (TesseraRecords digestOf: binding)) ].
 	refusal := (self refusalOfSession: key statement: anAttempt statement) ifNil: [ self refusalOfBinding: binding ].
 	refusal ifNotNil: [ ^ refusal ].
 	entry := self evaluateLeaving: [ self leaveFromRequest: binding arguments: arguments key: key ].
 	(entry isKindOf: TesseraResponse) ifTrue: [ ^ entry ].
 	self commit: entry type: #mutationCompletion.
-	^ (completions at: (TesseraRecords digestOf: key)) responseFor: (TesseraRecords digestOf: binding)
+	^ self withReferences: ((completions at: (TesseraRecords digestOf: key)) responseFor: (TesseraRecords digestOf: binding))
 ]
 
 { #category : #evaluating }
@@ -434,4 +408,62 @@ TesseraHome >> verifiedIssuance: someBytes [
 	statement := [ TesseraStatement fromSigned: someBytes ] on: TesseraTrustRefused, TesseraEncodingError do: [ :e | e return: nil ].
 	(statement notNil and: [ statement statementType = 1 ]) ifFalse: [ ^ nil ].
 	^ [ statement verifiedWith: suite signer: signer floor: floor roleKind: 2. statement ] on: TesseraTrustRefused, TesseraEncodingError do: [ :e | e return: nil ]
+]
+
+{ #category : #answering }
+TesseraHome >> withReferences: aResponse [
+	"aResponse naming the class of every live reference of its result, from the home's table (a class never changes, P0-default-22), so that the caller makes stand-ins of the right class (ADR-T01 D.4)."
+	| record |
+	record := aResponse outcomeRecord.
+	(record notNil and: [ record first = 20 ]) ifFalse: [ ^ aResponse ].
+	^ aResponse withReferences: (self referencesIn: (record at: 4) into: OrderedCollection new) asArray
+]
+
+{ #category : #answering }
+TesseraHome >> referencesIn: aStructure into: aCollection [
+	(aStructure isArray and: [ aStructure notEmpty ]) ifFalse: [ ^ aCollection ].
+	aStructure first = 5 ifTrue: [
+		(aStructure at: 2) do: [ :each | self referencesIn: each into: aCollection ].
+		^ aCollection ].
+	(aStructure first = 7 and: [ self isOwnReference: aStructure ]) ifFalse: [ ^ aCollection ].
+	(table objectAt: (aStructure at: 3)) ifNotNil: [ :object | aCollection add: { aStructure at: 3. object class name asSymbol } ].
+	^ aCollection
+]
+
+{ #category : #admission }
+TesseraHome >> argumentsOf: aRecord references: somePairs [
+	"The arguments of a BIND or a QUERY as objects: values as they are, a live reference to a published object of this home as that object (ADR-T01 D.4), one to another home's object as a stand-in of the class somePairs names; nil when one is no value."
+	^ [ ((aRecord at: 4) collect: [ :each | self argumentOf: each references: somePairs ]) asArray ] on: TesseraEncodingError do: [ :e | e return: nil ]
+]
+
+{ #category : #admission }
+TesseraHome >> argumentOf: aStructure references: somePairs [
+	"A value as it is; a live reference to a published object of this home as that object; one to another home's object as a stand-in of the class somePairs names, if it names a remote class (no route trusts it, ADR-T01 D.4); otherwise the qualified reference."
+	| value entry class |
+	value := TesseraValues valueOf: aStructure.
+	value class == TesseraQualifiedReference ifFalse: [ ^ value ].
+	(self isOwnReference: aStructure) ifTrue: [ ^ (table objectAt: value oid) ifNil: [ value ] ].
+	entry := somePairs detect: [ :each | each first = value oid ] ifNone: [ nil ].
+	entry ifNil: [ ^ value ].
+	class := Smalltalk at: entry last ifAbsent: [ nil ].
+	((class isKindOf: Behavior) and: [ class inheritsFrom: TesseraObject ]) ifFalse: [ ^ value ].
+	^ RemoteStandIn for: class oid: value oid timeline: value timeline
+]
+
+{ #category : #serving }
+TesseraHome >> query: someBytes references: somePairs [
+	"A strict query (§1.1.4: a send from outside any turn; §2.3): evaluated in a transaction that is always abandoned, refused when it stored into a published object (R5.6, MutationRequiresRequest), and logged as a strict read whose observation embeds its result (OBS of kind 2). somePairs name the classes of the stand-ins among its arguments, as an attempt's references do."
+	| query arguments answer outcome |
+	query := self queryFrom: someBytes.
+	query ifNil: [ ^ TesseraResponse malformed: 'a query that is malformed or not of this home' ].
+	arguments := self argumentsOf: query references: somePairs.
+	arguments ifNil: [ ^ TesseraResponse malformed: 'arguments that are not values' ].
+	answer := self evaluateLeaving: [ self leaveFromQuery: query arguments: arguments ].
+	(answer isKindOf: TesseraResponse) ifTrue: [
+		answer text = #MutationRequiresRequest ifTrue: [ ^ TesseraResponse mutationRequiresRequest ].
+		^ TesseraResponse unavailable: answer text ].
+	outcome := TesseraTce decode: answer.
+	outcome first = 21 ifTrue: [ ^ TesseraResponse queryFailed: answer ].
+	self commit: (TesseraTce encode: (TesseraHomeEntries observation: (TesseraRecords readObservationQuery: query revision: revision + 1 result: outcome))) type: #strictObservation.
+	^ self withReferences: (TesseraResponse read: answer revision: revision)
 ]

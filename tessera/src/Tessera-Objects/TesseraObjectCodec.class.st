@@ -59,6 +59,8 @@ TesseraObjectCodec >> collectionVersionOf: aCollection oid: anOid [
 
 { #category : #encoding }
 TesseraObjectCodec >> fieldStructureOf: aValue [
+	"A field's structure: a persistent object of the home or a stand-in held in a field is a stored reference [6, oid] (TESSERA §1.1.1; ADR-T01 D.1), a value its R2 form."
+	(self isStandIn: aValue) ifTrue: [ ^ { 6. aValue oid } ].
 	(self isPersistent: aValue) ifTrue: [ ^ { 6. self oidOfRegistered: aValue } ].
 	aValue class == TesseraStoredReference ifTrue: [ ^ aValue tesseraStructure ].
 	aValue isValue ifFalse: [ ^ TesseraEncodingError new signal: 'a home cannot persist a ' , aValue class name ].
@@ -127,7 +129,9 @@ TesseraObjectCodec >> indexedOfDictionary: aDictionary [
 
 { #category : #testing }
 TesseraObjectCodec >> isPersistent: anObject [
+	"Whether anObject is one of the home's own persistent objects: a resident or a kernel collection — never a stand-in, which names an object of its home by its OID (ADR-T01 D.1)."
 	anObject isValue ifTrue: [ ^ false ].
+	(self isStandIn: anObject) ifTrue: [ ^ false ].
 	^ (anObject isKindOf: TesseraObject) or: [ self class kernelCollectionClasses includes: anObject class ]
 ]
 
@@ -220,4 +224,10 @@ TesseraObjectCodec >> versionOf: anObject [
 	oid := self oidOfRegistered: anObject.
 	(anObject isKindOf: TesseraObject) ifTrue: [ ^ self namedVersionOf: anObject oid: oid ].
 	^ self collectionVersionOf: anObject oid: oid
+]
+
+{ #category : #testing }
+TesseraObjectCodec >> isStandIn: anObject [
+	"A stand-in answers isKindOf: and isRemote itself (ADR-T01 D.3); a resident answers isRemote false."
+	^ (anObject isKindOf: RemoteObject) and: [ anObject isRemote ]
 ]

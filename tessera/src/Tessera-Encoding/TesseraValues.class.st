@@ -52,8 +52,11 @@ TesseraValues class >> stringOf: aStructure [
 
 { #category : #encoding }
 TesseraValues class >> structureOf: aValue [
-	"The R2 structure of aValue."
+	"The R2 structure of aValue. A stand-in is its live reference [7, timeline, oid] (ADR-T01 D.1); it is tested first, with the selectors it answers itself (D.3), since any other would go to its home. A resident has no R2 form: it never leaves its home (B.3)."
 	aValue isNil ifTrue: [ ^ nil ].
+	(aValue isKindOf: RemoteObject) ifTrue: [
+		aValue isRemote ifFalse: [ ^ self refuse: 'a resident of a home, which never leaves it' ].
+		^ { 7. aValue timeline. aValue oid } ].
 	(aValue == true or: [ aValue == false ]) ifTrue: [ ^ aValue ].
 	aValue isInteger ifTrue: [
 		aValue abs < (1 bitShift: 4096) ifFalse: [ ^ self refuse: 'an Integer of magnitude 2^4096 or more' ].

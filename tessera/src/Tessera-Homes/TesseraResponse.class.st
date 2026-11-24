@@ -1,10 +1,10 @@
-"I am a home's answer (TESSERA §1.4, ""One meaning per response""; §2.3). The authoritative kinds: #committed and #rejected (outcome the canonical bytes of the RES or REJ record, receipt those of the RCPT, revision the home revision of the completion), #requestIdConflict, #unrecorded (to a status lookup, at the revision of its observation). The non-authoritative #notAdmitted (text the reason: SessionUnverified, AllocationExhausted, LimitExceeded(transitionBytes), …), which says that this delivery proposed nothing. Refusals before acceptance: #malformed, #unauthorized. To a strict query: #read (outcome a RES, revision that of its observation), #mutationRequiresRequest, #unavailable, #queryFailed (outcome the REJ it would have recorded). result, reason and detail decode the outcome for the caller."
+"I am a home's answer (TESSERA §1.4, ""One meaning per response""; §2.3). The authoritative kinds: #committed and #rejected (outcome the canonical bytes of the RES or REJ record, receipt those of the RCPT, revision the home revision of the completion), #requestIdConflict, #unrecorded (to a status lookup, at the revision of its observation). The non-authoritative #notAdmitted (text the reason: SessionUnverified, AllocationExhausted, LimitExceeded(transitionBytes), …), which says that this delivery proposed nothing. Refusals before acceptance: #malformed, #unauthorized. To a strict query: #read (outcome a RES, revision that of its observation), #mutationRequiresRequest, #unavailable, #queryFailed (outcome the REJ it would have recorded). references names the class of every live reference of the outcome, { oid. className } (edition 16's RES carries [7, timeline, oid] alone), which the home adds from its table. result, reason and detail decode the outcome; value decodes the result as a caller uses it, each live reference as a stand-in of its object's class (ADR-T01 D.4)."
 Class {
 	#name : #TesseraResponse,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #kind, #outcome, #receipt, #revision, #text ],
-	#equalityKey : [ #kind, #outcome, #receipt, #revision, #text ],
+	#fields : [ #kind, #outcome, #receipt, #revision, #text, #references ],
+	#equalityKey : [ #kind, #outcome, #receipt, #revision, #text, #references ],
 	#category : 'Tessera-Homes'
 }
 
@@ -20,7 +20,7 @@ TesseraResponse class >> conflict [
 
 { #category : #'instance creation' }
 TesseraResponse class >> kind: aSymbol outcome: outcomeBytes receipt: receiptBytes revision: aRevision text: aString [
-	^ self basicNew setKind: aSymbol outcome: outcomeBytes receipt: receiptBytes revision: aRevision text: aString; complete
+	^ self kind: aSymbol outcome: outcomeBytes receipt: receiptBytes revision: aRevision text: aString references: #()
 ]
 
 { #category : #'instance creation' }
@@ -132,16 +132,58 @@ TesseraResponse >> revision [
 	^ revision
 ]
 
+{ #category : #accessing }
+TesseraResponse >> text [
+	^ text
+]
+
+{ #category : #'instance creation' }
+TesseraResponse class >> kind: aSymbol outcome: outcomeBytes receipt: receiptBytes revision: aRevision text: aString references: somePairs [
+	"somePairs: { oid. className } for each live reference of the outcome."
+	^ self basicNew
+		setKind: aSymbol outcome: outcomeBytes receipt: receiptBytes revision: aRevision text: aString
+		references: (somePairs collect: [ :each | each asArray asReadOnlyCopy ]) asArray asReadOnlyCopy;
+		complete
+]
+
 { #category : #initialization }
-TesseraResponse >> setKind: aSymbol outcome: outcomeBytes receipt: receiptBytes revision: aRevision text: aString [
+TesseraResponse >> setKind: aSymbol outcome: outcomeBytes receipt: receiptBytes revision: aRevision text: aString references: somePairs [
 	kind := aSymbol.
 	outcome := outcomeBytes.
 	receipt := receiptBytes.
 	revision := aRevision.
-	text := aString
+	text := aString.
+	references := somePairs
 ]
 
 { #category : #accessing }
-TesseraResponse >> text [
-	^ text
+TesseraResponse >> references [
+	^ references
+]
+
+{ #category : #copying }
+TesseraResponse >> withReferences: somePairs [
+	"The same response naming the classes of its live references."
+	^ self class kind: kind outcome: outcome receipt: receipt revision: revision text: text references: somePairs
+]
+
+{ #category : #decoding }
+TesseraResponse >> value [
+	"The result as a caller uses it: a value as itself, a tuple as an Array, each live reference as a stand-in of its object's class (ADR-T01 D.4), or a TesseraQualifiedReference where the class is not named."
+	^ self objectOf: (self outcomeRecord at: 4)
+]
+
+{ #category : #decoding }
+TesseraResponse >> objectOf: aStructure [
+	(aStructure isArray and: [ aStructure notEmpty and: [ aStructure first = 7 ] ]) ifTrue: [ ^ self standInOf: aStructure ].
+	(aStructure isArray and: [ aStructure notEmpty and: [ aStructure first = 5 ] ]) ifTrue: [ ^ ((aStructure at: 2) collect: [ :each | self objectOf: each ]) asArray ].
+	^ TesseraValues valueOf: aStructure
+]
+
+{ #category : #decoding }
+TesseraResponse >> standInOf: aStructure [
+	| entry |
+	entry := references detect: [ :each | each first = (aStructure at: 3) ] ifNone: [ nil ].
+	entry ifNil: [ ^ TesseraValues valueOf: aStructure ].
+	^ RemoteStandIn for: (Smalltalk at: entry last) oid: (aStructure at: 3) timeline: (aStructure at: 2)
 ]
