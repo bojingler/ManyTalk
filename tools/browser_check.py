@@ -3588,7 +3588,8 @@ def writers_steps(first, second, package, klass, selector, suffix, shot_path):
     first.evaluate("""(() => { const p = document.querySelector('mt-browser .mt-browser-protocol input'); p.value = 'checked-elsewhere';
                               p.dispatchEvent(new Event('input', { bubbles: true })); return 'set'; })()""")
     protocol_dirty = first.evaluate("document.querySelector('mt-browser').isDirty")
-    first.evaluate("document.querySelector('mt-browser .mt-browser-protocol input').value = %s; 'reset'" % json.dumps(EDIT_PROTOCOL))
+    first.evaluate("""(() => { const p = document.querySelector('mt-browser .mt-browser-protocol input'); p.value = %s;
+                              p.dispatchEvent(new Event('input', { bubbles: true })); return 'reset'; })()""" % json.dumps(EDIT_PROTOCOL))
     out["protocol"] = {"dirty": protocol_dirty, "clean_again": not first.evaluate("document.querySelector('mt-browser').isDirty"),
                        "ok": protocol_dirty is True and not first.evaluate("document.querySelector('mt-browser').isDirty")}
 

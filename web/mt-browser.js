@@ -799,6 +799,7 @@ class MtBrowser extends HTMLElement {
   #unsavedTimer = 0;
   #resyncing = false;
   #resyncAgain = null;
+  #referencesWanted = null;
   #notices = [];
   #noticesRunning = false;
   #gapsHeard = 0;
@@ -1518,6 +1519,9 @@ class MtBrowser extends HTMLElement {
     const what = { 'code.senders': `the senders of #${subject}`, 'code.references': `the references to ${subject}` }[operation]
       ?? `the implementors of #${subject}`;
     this.#setStatus(`Looking for ${what}`, 'busy');
+    // The list is registered before it is read (ADR-035 K.2), so that a change between the two reaches it.
+    this.#referencesWanted = { operation, name: classReferences ? subject : null, selector: classReferences ? null : subject };
+    this.#syncWatch();
     const generation = ++this.#referencesGeneration;
     try {
       const answer = await client.request(operation, args);
@@ -1559,7 +1563,9 @@ class MtBrowser extends HTMLElement {
   closeReferences() {
     this.#referencesGeneration += 1;
     this.#references = null;
+    this.#referencesWanted = null;
     this.#referencesPane.hidden = true;
+    this.#syncWatch();
   }
 
   /** Browses the list's method at `index`: its package, class, side, protocol and selector selected in the four lists, its source shown. */
@@ -1737,7 +1743,7 @@ class MtBrowser extends HTMLElement {
     if (editing !== null && editing.selector !== null && (editing.klass !== klass || editing.side !== side || editing.selector !== selector)) {
       items.push({ kind: 'method', class: editing.klass, side: editing.side, selector: editing.selector });
     }
-    const references = this.#references;
+    const references = this.#referencesWanted ?? this.#references;
     if (references !== null) {
       if (references.operation === 'code.references') {
         items.push({ kind: 'references', class: references.name });
