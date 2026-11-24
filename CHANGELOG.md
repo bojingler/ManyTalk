@@ -144,16 +144,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   at more than one thread whose slide was cut into shadows at `--gc-frozen-code on`: the buffer's
   rewrite has the region's address test now, with a test. The region verifier of the test build
   reads bitmaps where it built two hash sets after every collection.
-- Several writers of one image and one project designed, documents only (ADR-035 section K, slice
-  WS-MV0; the administrator's decision D139): no project lock — the browser's views follow the
-  image's changes, numbered and with their origins, and an editor's unsaved text over a changed
-  method becomes a conflict shown beside the other version; an MCP workspace is told of other
-  writers' changes to what it read or wrote, a write carries the base it was read at, and an
-  overwrite of another writer's change asks the user through MCP elicitation; across processes
-  write-back compares each file with what the image last read or wrote and refuses a changed target
-  before effect, files changed under a running image are noticed by polling and taken in on
-  approval, and the change journal becomes one per session. Eight questions for the administrator;
-  slices WS-MV1 to WS-MV4, about XL. Nothing changes yet: `manytalk mcp --project` and
+- Claude Code and the browser on one image designed, documents only (ADR-035 section K, slice
+  WS-MV0; the administrator's decision D139 and their direction of 2026-11-24): a dependency
+  registry — the methods, classes and packages an MCP workspace read or named with `watch`, and what
+  each browser view shows, registered as dependents in the classic form (`addDependent:`,
+  `update:with:from:`) —, so that the user sees Claude's changes as they happen and edits in the
+  browser while Claude works, and Claude's next write waits until it has been told of every change
+  to what it took into account; MCP's notifications reach no model in Claude Code, so the notices
+  travel in the replies, with a hook between turns; an overwrite of another writer's change asks
+  the user through MCP elicitation; a read-only lock for the browser offered as the user's mode;
+  two processes on one project as the secondary case. Eight questions for the administrator;
+  slices WS-MV1 to WS-MV5. Nothing changes yet: `manytalk mcp --project` and
   `serve --project --mcp` keep the project's lock until the slices are built.
 
 ### Changed
