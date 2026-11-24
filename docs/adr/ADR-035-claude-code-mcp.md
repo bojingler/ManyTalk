@@ -2895,7 +2895,11 @@ skills' recovery units — waits for WS-CC1's merge. Begun 2026-11-24 09:40; the
    rules. Paths keep `mt_net::sources`' rules.
 9. *Each entry names its writer and its session* (the coordinator, for D139 and ADR-035 K,
    proposed): `writer` is `workspace w…`, `browser session n`, `mcp`, `evaluation …` or `recovery`.
-10. *J.11's snapshot and detection costs are not read here*: this round's rules allow no timed runs
+10. *A unit never closes over files the image does not hold*: a quiet point after an end intent
+    whose comparison finds a difference leaves the unit open and says so, since its snapshot
+    would make a hand edit or Claude Code's rewind the unit's state behind the image's back — the
+    plugin's `Stop` hook would otherwise bless every rewind. `rewind_image` is the way on.
+11. *J.11's snapshot and detection costs are not read here*: this round's rules allow no timed runs
     on the shared machine. Per call the detection is one directory walk and a `stat` per file, a
     hash only where a size or a time differs; per unit the snapshot reads and hashes every file and
     writes only contents the store lacks. A quiet machine's reading over a large root is left open.

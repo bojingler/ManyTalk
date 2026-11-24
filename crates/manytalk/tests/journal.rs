@@ -376,6 +376,23 @@ fn a_rewind_of_the_files_is_detected_refused_and_undone_in_the_legacy_era() {
     let refused = mcp.save("isTiny ^ self < 5", None);
     assert!(refused.contains(r#""isError":true"#), "{refused}");
     assert!(refused.contains("unit 1"), "{refused}");
+    // A unit never closes over files the image does not hold: an evaluation, a checkpoint, and
+    // the files still differ.
+    let workspace = mcp.call("open_workspace", "{}");
+    let handle = workspace
+        .split("\"workspace\":\"")
+        .nth(1)
+        .and_then(|rest| rest.get(..17))
+        .unwrap()
+        .to_string();
+    mcp.call(
+        "evaluate",
+        &format!(r#"{{"workspace":"{handle}","source":"3 + 4"}}"#),
+    );
+    mcp.call("checkpoint", "{}");
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains("was not closed"), "{info}");
+    assert!(info.contains("filesChanged"), "{info}");
     // rewind_image rebuilds the image in place, its answer in the legacy era from the new image.
     let rewound = mcp.call("rewind_image", "{}");
     assert!(

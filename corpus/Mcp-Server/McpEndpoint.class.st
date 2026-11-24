@@ -1969,12 +1969,17 @@ McpEndpoint >> closeUnitWith: someIntents label: aLabelOrNil [
 
 { #category : #journal }
 McpEndpoint >> closeUnitIfDue [
-	"At a quiet point (J.5): an end intent armed since the last close closes the unit — when anything was journaled since, else the intents are spent with nothing to close. Never while the image stops for a restart."
+	"At a quiet point (J.5): an end intent armed since the last close closes the unit — when anything was journaled since, else the intents are spent with nothing to close. Never while the image stops for a restart, and never over files that no longer match the image (J.7): a snapshot then would make a hand edit or a rewind the unit's state while the image does not hold it; the next reply says so, and rewind_image is the way on."
 	| status labels |
 	(journal isNil or: [ intents isEmpty or: [ restartRequest notNil ] ]) ifTrue: [ ^ self ].
 	status := self journalStatus.
 	(status notNil and: [ (status at: 3) == true and: [ (status at: 4) == false ] ]) ifFalse: [
 		intents := OrderedCollection new.
+		^ self ].
+	self compareFiles ifNotNil: [ :state |
+		filesState := state.
+		intents := OrderedCollection new.
+		journalNote := 'unit ', unit printString, ' was not closed: the project''s files no longer match the image (rewind_image rebuilds it from them)'.
 		^ self ].
 	labels := (intents collect: [ :each | each at: 2 ]) reject: [ :each | each isNil ].
 	self closeUnitWith: (intents collect: [ :each | each at: 1 ]) asSet asArray label: (labels isEmpty ifTrue: [ nil ] ifFalse: [ labels last ]).
