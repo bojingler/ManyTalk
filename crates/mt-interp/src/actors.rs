@@ -722,11 +722,20 @@ impl Interpreter {
             .ledger
             .with_actor(aid, |r| r.environment)
             .unwrap_or(Oop::NULL);
+        // An Array of an odd length is what the spawner offered the init turn to declare, not
+        // a declaration (`prim_spawn`): nothing of it is bound, and a later turn drops it, so
+        // that the record holds none of the spawner's values longer than its init turn.
         if environment.is_reference() && environment != self.nil {
-            for i in 0..heap.len(environment) / 2 {
-                let key = rt_slot(heap, environment, 2 * i)?;
-                let value = rt_slot(heap, environment, 2 * i + 1)?;
-                process.bind(key, value);
+            let len = heap.len(environment);
+            if len.is_multiple_of(2) {
+                for i in 0..len / 2 {
+                    let key = rt_slot(heap, environment, 2 * i)?;
+                    let value = rt_slot(heap, environment, 2 * i + 1)?;
+                    process.bind(key, value);
+                }
+            } else if queued.kind != MessageKind::Init {
+                let nil = self.nil;
+                self.ledger.with_actor(aid, |r| r.environment = nil);
             }
         }
         // The entry activation `message runOn: target` (C.5): read afresh from the record —
@@ -1422,6 +1431,33 @@ pub fn prim_spawn(
     };
     interp.ensure_outcome_symbols(heap, process)?;
     interp.ensure_actor_symbols(heap, process)?;
+    // Slice WS-MV3b (its second review): what the spawner offers its actor's init turn to
+    // declare as the actor's initialization environment (§13.3) — its own dynamic bindings, as
+    // `binding, value` pairs, and a last nil that marks the Array, by its odd length, as offered
+    // rather than declared (`prim_declare_environment`, `Interpreter::materialise_turn`) —, so
+    // that an init turn declares only bindings its spawner had, with the spawner's values: an
+    // actor an evaluation starts, through `Actor class >> privateSpawn:spec:` too, names no other
+    // writer than the evaluation's. Before the objects below, at the scratch mark.
+    let pairs = process.snapshot_bindings().len();
+    let offered = if pairs == 0 {
+        interp.nil
+    } else {
+        let array_class = interp.require_class(well_known_classes::ARRAY)?;
+        let mut request = AllocRequest::pointers(array_class, 2 * pairs + 1).with_tag(Tag::RUNTIME);
+        request.alloc_class = AllocationClass::Admission;
+        let array = {
+            let mut roots: [&mut dyn Roots; 1] = [process];
+            interp.alloc_rooted(heap, &mut roots, request)?
+        };
+        // Read afresh: the allocation is a GC point.
+        for (i, (key, value)) in process.snapshot_bindings().into_iter().enumerate() {
+            rt_set_slot(heap, array, 2 * i, key)?;
+            rt_set_slot(heap, array, 2 * i + 1, value)?;
+        }
+        rt_set_slot(heap, array, 2 * pairs, interp.nil)?;
+        array
+    };
+    interp.scratch.push(offered);
     // The objects, before acceptance (a failure here leaves nothing behind).
     let reference = {
         let mut roots: [&mut dyn Roots; 1] = [process];
@@ -1454,14 +1490,18 @@ pub fn prim_spawn(
         interp.new_actor_message(
             heap,
             &mut roots,
-            mark + 2,
             mark + 3,
+            mark + 4,
             1,
             MessageKind::Init,
             spawner,
         )?
     };
-    let (reference, control) = (interp.scratch[mark], interp.scratch[mark + 1]);
+    let (offered, reference, control) = (
+        interp.scratch[mark],
+        interp.scratch[mark + 1],
+        interp.scratch[mark + 2],
+    );
     interp.scratch.truncate(mark);
     // Read afresh: the allocations above are GC points.
     let class = call.arg(process, 0);
@@ -1480,7 +1520,7 @@ pub fn prim_spawn(
             pool: fields.pool,
             band: fields.band,
             reporter,
-            environment: interp.nil,
+            environment: offered,
             spawner,
         },
     );
@@ -2308,7 +2348,10 @@ pub fn prim_current(
 /// declared once, by its own init turn — the spawn path's last step —, a flat Array of
 /// `DynamicBinding`, value pairs that every later turn receives as its dynamic bindings
 /// (`Interpreter::materialise_turn`), and so the children those turns create. Fails outside an
-/// init turn, when the actor declared one already, and for anything but an Array of pairs.
+/// init turn, when the actor declared one already, for anything but an Array of pairs, and —
+/// since the slice's second review — for a pair that is not one of the spawner's own bindings
+/// with its value at the spawn (`prim_spawn`'s offer), so that the init turn of an actor an
+/// evaluation started names no other writer than the evaluation's.
 pub fn prim_declare_environment(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2328,11 +2371,40 @@ pub fn prim_declare_environment(
     {
         return Ok(PrimResult::Fail);
     }
+    // Only what the spawner offered (`prim_spawn`; slice WS-MV3b, its second review): every
+    // pair a binding the spawner had, with the spawner's value, compared by identity; nothing
+    // when it had none. An even Array is a declaration made already.
     let nil = interp.nil;
+    let offered = interp
+        .ledger
+        .with_actor(turn.actor, |r| r.environment)
+        .unwrap_or(Oop::NULL);
+    let offered_len = if offered.is_null() || offered == nil {
+        0
+    } else if heap.len(offered).is_multiple_of(2) {
+        return Ok(PrimResult::Fail);
+    } else {
+        heap.len(offered) - 1
+    };
+    for i in 0..heap.len(environment) / 2 {
+        let key = rt_slot(heap, environment, 2 * i)?;
+        let value = rt_slot(heap, environment, 2 * i + 1)?;
+        let mut had = false;
+        for j in 0..offered_len / 2 {
+            if rt_slot(heap, offered, 2 * j)? == key && rt_slot(heap, offered, 2 * j + 1)? == value
+            {
+                had = true;
+                break;
+            }
+        }
+        if !had {
+            return Ok(PrimResult::Fail);
+        }
+    }
     let declared = interp
         .ledger
         .with_actor(turn.actor, |r| {
-            if r.environment.is_null() || r.environment == nil {
+            if r.environment == offered {
                 r.environment = environment;
                 true
             } else {

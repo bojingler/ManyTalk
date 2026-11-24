@@ -198,14 +198,23 @@ The baseline protections, as implemented in milestones M1 to M9:
   changed last, is refused with `CodeChangeConflict` before effect, and so are the tools' forms of
   `PackageManager apply:`, which name a writer; and an actor an evaluation spawns carries its
   writer and workspace into every turn and its turns' children — its initialization environment,
-  which only its init turn declares, once (spec §13.3) —, as a future or a task inherits them, so
-  that what it installs is checked as the evaluation's is. What stays outside: a method an
-  evaluation installs into the kernel classes the exemption names (`Behavior`, `Class`,
-  `ValueClass`, `SystemDictionary`, `PackageManager`, and `DynamicBinding` for the binding), a
-  primitive method a program compiles under a name of its own, an actor spawned through the spawn
-  primitive's own method, and an actor or service the evaluation did not start that installs code
-  on its request — each announced, or a gap at the next flush, and none of it an authority: these
-  guard against an agent's mistakes, as everything here does. A write that would
+  which only its init turn declares, once, and only of bindings its spawner had, with their
+  values (spec §13.3) —, as a future or a task inherits them, so that what it installs is checked
+  as the evaluation's is. The change notifier takes only records of its own, of plain data, named
+  after the notifying process's writer (since WS-MV3b's second review), so that no object an
+  evaluation made reaches a tab's or the notifier's process through it. What stays outside: a
+  method an evaluation installs into the image's own classes — the kernel classes the exemption
+  names (`Behavior`, `Class`, `ValueClass`, `SystemDictionary`, `PackageManager`, and
+  `DynamicBinding` for the binding), and any other, the endpoint's and the tools' that decide
+  whether to ask among them, whose methods have no writer —, a primitive method a program
+  compiles under a name of its own, an actor spawned through the spawn primitive's own method,
+  which carries no writer, an actor or service the evaluation did not start that installs code on
+  its request, and an object an evaluation made that a privileged process sends a message to — a
+  result's print string over MCP, a Transcript text, a request's argument (ADR-035's WS-MV3b
+  notes list them) —, whose code then runs with that process's authority — each announced, or a
+  gap at the next flush, and none of it an authority: these guard against an agent's mistakes,
+  as everything here does. Whether the approval is to hold against a model that acts deliberately
+  — the image's own code then counted as another writer's — is open, for the administrator. A write that would
   replace a version another writer made — or re-create what another writer removed —, and
   `checkpoint`'s acceptance of files that differ from the image, **ask the user** by MCP
   elicitation in form mode: the dialog shows each target, who changed it and the two versions'

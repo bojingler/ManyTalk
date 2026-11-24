@@ -62,10 +62,24 @@ SystemChangeNotifier class >> isActive [
 
 { #category : #notifying }
 SystemChangeNotifier class >> notify: aSystemChange [
-	"Hand aSystemChange to the service (a one-way #changed:) after a code modification
-	succeeded; answers aSystemChange. Nothing happens while the service is not active."
+	"Hand a copy of aSystemChange to the service (a one-way #changed:) after a code modification
+	succeeded; answers aSystemChange. Nothing happens while the service is not active.
+	The copy is a record of the notifier's own, made here in the notifying process (the second
+	review of slice WS-MV3b): a SystemChange itself, never an instance of a subclass, its fields
+	plain data — Symbols, fresh Strings, Integers, the vocabulary's kinds — and its writer, origin
+	and tools the notifying process's own (SystemChange class >> plainRecordOf:writer:origin:tools:),
+	which the kernel's records carry already; anything else is refused with InvalidArgument, so
+	that no object a program made reaches the service or a subscriber, where its methods would
+	run with that process's authority."
+	| record |
 	self isActive ifFalse: [ ^ aSystemChange ].
-	Service send: #changed: with: aSystemChange.
+	record := SystemChange
+		plainRecordOf: aSystemChange
+		writer: ChangeJournal writer
+		origin: ChangeJournal origin
+		tools: ChangeJournal isThroughTools.
+	record isNil ifTrue: [ ^ InvalidArgument signal: 'a change record is a SystemChange of plain data: Symbols, Strings, Integers, the kinds of SystemChange kinds' ].
+	Service send: #changed: with: record.
 	^ aSystemChange
 ]
 
@@ -297,10 +311,14 @@ SystemChangeNotifier >> changed: aSystemChange [
 	stage C's re-form reclaims what it replaced (SystemChange >> lightened:) —, remember a method
 	change's epoch under its method, then offer it to every subscriber and deliver it, light, to
 	the dependents of the aspects it touches."
-	| change light |
-	self account: aSystemChange.
+	| record change light |
+	"Only a record of the notifier's own, of plain data, is taken (notify:'s copy; a record sent to
+	the service by another way is copied, or dropped, here, by its class, with no message to it)."
+	record := SystemChange plainRecordOf: aSystemChange.
+	record isNil ifTrue: [ ^ self ].
+	self account: record.
 	published := published + 1.
-	change := aSystemChange published: published package: (registry packageOfChange: aSystemChange).
+	change := record published: published package: (registry packageOfChange: record).
 	light := change lightened: (CodeAspect aspectsTouchedBy: change packageOf: [ :category | registry packageOfCategory: category ]).
 	ring addLast: light.
 	ring size > ringCapacity ifTrue: [ ring removeFirst ].
@@ -308,20 +326,25 @@ SystemChangeNotifier >> changed: aSystemChange [
 		methodChanges
 			at: { change className. change side. change selector }
 			put: change epoch.
-		methodWriters
-			at: { change className. change side. change selector }
-			put: change writer ].
+		self remember: change writer at: { change className. change side. change selector } ].
 	(self class replacesMethods: change) ifTrue: [
 		methodChanges
 			at: { change className. nil. nil }
 			put: change epoch ].
 	(self class nameChangeKinds includes: change kind) ifTrue: [
-		methodWriters
-			at: { change className. nil. nil }
-			put: change writer ].
+		self remember: change writer at: { change className. nil. nil } ].
 	registry notePackagesOf: change.
 	subscribers publish: change.
 	registry deliver: change light: light
+]
+
+{ #category : #stream }
+SystemChangeNotifier >> remember: aWriterOrNil at: aKey [
+	"Remember aWriterOrNil as the latest writer of the method or the name aKey names — unless it is a workspace's evaluation's and the latest is another writer's: the install point refuses such a change before it is made (conflictOfEvaluationIn:selector:, conflictOfEvaluationForName:methods:), so a record that claims one was not made by the kernel, and a workspace may not become another writer's version's latest writer by notifying one (the second review of slice WS-MV3b)."
+	| session |
+	session := SystemChange workspaceEvaluationSessionOf: aWriterOrNil.
+	(session notNil and: [ self class isAnotherWriter: (methodWriters at: aKey ifAbsent: [ nil ]) than: session ]) ifTrue: [ ^ self ].
+	methodWriters at: aKey put: aWriterOrNil
 ]
 
 { #category : #backstop }

@@ -17,6 +17,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   other process's use before effect; a handle passes on only by a key its holder hands out (the
   new primitives `netHandOver` and `netClaim`), which the listener, its connection tasks and the
   durable sessions use.
+- The change notifier takes only records of its own (slice WS-MV3b, its second review). An
+  evaluation published a record of its own subclass of `SystemChange`, whose methods then ran in a
+  browser tab's process when the tab read it, and from there answered the user's approval.
+  `SystemChangeNotifier notify:` now copies a record into a `SystemChange` of plain data — told by
+  its class, read without a message to it (the new primitive `objectClassOf`) — named after the
+  notifying process's writer, and refuses anything else with `InvalidArgument`; a record a
+  workspace's evaluation sends never makes it the latest writer of another writer's version. An
+  actor's init turn declares only bindings its spawner had, with their values, so that an actor an
+  evaluation starts by any spawn names no other writer. Open, for the administrator's decision:
+  an evaluation can still replace the image's own methods — the endpoint's included, which decide
+  whether to ask — and a privileged process still sends messages to objects an evaluation made in
+  about a dozen places (ADR-035's WS-MV3b notes, the second review).
 
 ### Added
 

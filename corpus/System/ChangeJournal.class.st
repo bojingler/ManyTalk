@@ -146,8 +146,8 @@ ChangeJournal class >> isEvaluation [
 
 { #category : #origin }
 ChangeJournal class >> environmentOf: aWriter origin: anOriginOrNil [
-	"The initialization environment of an actor an evaluation spawned (slice WS-MV3b; spec §13.3; ChangeJournalCarrier): my writer and origin bindings with the evaluation's values, which every later turn of the actor starts with bound — and every child such a turn creates inherits —, so that the actor changes code for the evaluation."
-	^ { { Writer. aWriter }. { Origin. anOriginOrNil } }
+	"The initialization environment of an actor an evaluation spawned (slice WS-MV3b; spec §13.3; ChangeJournalCarrier): my writer and origin bindings with the evaluation's values, which every later turn of the actor starts with bound — and every child such a turn creates inherits —, so that the actor changes code for the evaluation. A nil value is left out, unbound reading as nil: the runtime takes only the bindings the spawner had, with its values (Actor class >> declareEnvironment:; the second review of slice WS-MV3b)."
+	^ ({ { Writer. aWriter }. { Origin. anOriginOrNil } } reject: [ :each | (each at: 2) isNil ]) asArray
 ]
 
 { #category : #origin }

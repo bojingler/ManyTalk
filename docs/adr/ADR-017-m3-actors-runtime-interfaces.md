@@ -1931,6 +1931,15 @@ as the evaluation's are (ADR-035 K.4 item 6; WS-MV3b's review, m2 and m3). Built
 - The one declarer so far is `System`'s `ChangeJournalCarrier`, which `Actor class >> spawn:with:`
   spawns for an evaluation's actor (ADR-035's WS-MV3b notes). No layout changed: `ActorSpec` keeps
   its fields, and an actor that declares nothing runs as before.
+- *Since the slice's second review* an init turn declares only **bindings its spawner had, with the
+  spawner's values** at the spawn, compared by identity: `prim_spawn` keeps the spawner's dynamic
+  bindings in the same field as an *offer* — an Array of `binding, value` pairs and a last nil, its
+  odd length telling it from a declaration —, `prim_declare_environment` fails on a pair the offer
+  does not hold, and `materialise_turn` binds only an even Array and drops an offer at the first
+  later turn. So an actor an evaluation starts — through `Actor class >> privateSpawn:spec:` too,
+  or a `ChangeJournalCarrier` given another writer — cannot name another writer than the
+  evaluation's (ADR-035's WS-MV3b notes, the second review). The cost: one Array per spawn whose
+  spawner has bindings. `ChangeJournal class >> environmentOf:origin:` leaves a nil value out.
 
 ## Open questions (answered at the acceptance review, 2026-10-18)
 

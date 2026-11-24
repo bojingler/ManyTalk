@@ -105,7 +105,7 @@ Actor class >> currentControl [
 
 { #category : #environment }
 Actor class >> declareEnvironment: somePairs [
-	"Declare the running actor's initialization environment (spec §13.3; slice WS-MV3b): somePairs, an Array of { aDynamicBinding. aValue } pairs, become the dynamic bindings every later turn of the actor starts with — and every child such a turn creates inherits them. Only the actor's init turn declares, once (privateDeclareEnvironment:); InvalidArgument otherwise. Answers somePairs."
+	"Declare the running actor's initialization environment (spec §13.3; slice WS-MV3b): somePairs, an Array of { aDynamicBinding. aValue } pairs, become the dynamic bindings every later turn of the actor starts with — and every child such a turn creates inherits them. Only the actor's init turn declares, once, and only bindings its spawner had when it spawned the actor, each with the spawner's value, compared by identity (privateDeclareEnvironment:; the second review of slice WS-MV3b: so that an actor an evaluation starts names no other writer, through privateSpawn:spec: too); InvalidArgument otherwise. Answers somePairs."
 	| flat |
 	(somePairs isKindOf: Array) ifFalse: [ ^ InvalidArgument signal: 'an initialization environment is an Array of { binding. value } pairs' ].
 	flat := OrderedCollection new.
@@ -121,7 +121,7 @@ Actor class >> declareEnvironment: somePairs [
 Actor class >> privateDeclareEnvironment: anArray [
 	"The actorDeclareEnvironment primitive (slice WS-MV3b): the init turn's one declaration of its actor's environment, a flat Array of binding, value pairs."
 	<primitive: #actorDeclareEnvironment>
-	^ InvalidArgument signal: 'only an actor''s init turn declares its initialization environment, once'
+	^ InvalidArgument signal: 'only an actor''s init turn declares its initialization environment, once, of bindings its spawner had, with their values'
 ]
 
 { #category : #private }

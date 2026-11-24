@@ -256,6 +256,37 @@ SystemChangeNotifierTest >> testAWorkspacesEvaluationDoesNotReplaceAnotherWriter
 		ensure: [ (SystemChangeFixture includesSelector: #contested) ifTrue: [ SystemChangeFixture removeSelector: #contested ] ]
 ]
 
+{ #category : #tests }
+SystemChangeNotifierTest >> testOnlyARecordOfTheNotifiersOwnIsTaken [
+	"The second review of slice WS-MV3b (ADR-035 K.3): notify: takes only a SystemChange itself, of plain data, copied in the notifying process — an instance of a subclass, whose methods would run in the service's or a subscriber's process, and a record holding anything else or a kind not of the vocabulary are refused with InvalidArgument, before anything reaches the service, and are told by their class, never asked —; what the notifier publishes is a SystemChange, never a subclass's (published:package:), named after the notifying process's writer, not the one the record carries; and a record a workspace's evaluation notifies does not make it the latest writer of another writer's method."
+	| subclass odd changes forged |
+	subclass := Behavior primDefine: { #name -> (self freshName: 'MV3bRecord'). #superclass -> #SystemChange. #kind -> #value }.
+	subclass privateSealDefined.
+	subclass addSelector: #kind withMethod: (Compiler compile: 'kind ^ self error: ''a subclass''''s kind ran''' in: subclass classified: nil).
+	odd := subclass kind: #methodAdded className: #SystemChangeFixture side: #instance selector: #original epoch: 0.
+	self assert: (SystemChange classOf: odd) == subclass.
+	self assert: nil equals: (SystemChange plainRecordOf: odd).
+	self assert: (SystemChange classOf: (odd published: 1 package: nil)) == SystemChange.
+	self assert: (SystemChange classOf: (odd lightened: #())) == SystemChange.
+	self should: [ SystemChangeNotifier notify: odd ] raise: InvalidArgument.
+	self should: [ SystemChangeNotifier notify: (SystemChange kind: #methodAdded className: 1.5 side: #instance selector: #original epoch: 0) ] raise: InvalidArgument.
+	self should: [ SystemChangeNotifier notify: (SystemChange kind: #notAKind className: #SystemChangeFixture side: #instance selector: #original epoch: 0) ] raise: InvalidArgument.
+	forged := ChangeJournal writer: 'browser session 9' during: [ SystemChange kind: #packageDefined package: (self freshName: 'MV3bForged') ].
+	self assert: 'browser session 9' equals: forged writer.
+	changes := self changesDuring: [ SystemChangeNotifier notify: forged ].
+	self assert: 1 equals: changes size.
+	self assert: (SystemChange classOf: changes first) == SystemChange.
+	self assert: forged className equals: changes first className.
+	self assert: ChangeJournal writer equals: changes first writer.
+	[ ChangeJournal writer: 'browser session 7' during: [
+		SystemChangeFixture addSelector: #claimed withMethod: (Compiler compile: 'claimed ^ 1' in: SystemChangeFixture classified: #probes) ].
+	  ChangeJournal writer: 'evaluation in workspace w00000000000000ac' during: [
+		SystemChangeNotifier notify: (SystemChange installed: SystemChangeFixture >> #claimed in: SystemChangeFixture selector: #claimed replacing: SystemChangeFixture >> #claimed since: RuntimeDiagnostics codeModificationEpoch) ].
+	  SystemChangeNotifier flush.
+	  self assert: 'browser session 7' equals: (SystemChangeNotifier lastWriterOf: #SystemChangeFixture side: #instance selector: #claimed) ]
+		ensure: [ (SystemChangeFixture includesSelector: #claimed) ifTrue: [ SystemChangeFixture removeSelector: #claimed ] ]
+]
+
 { #category : #'tests - primitives' }
 SystemChangeNotifierTest >> testThePrimitivesOwnSelectorsAnnounce [
 	"Every code change announces itself (ADR-035 K.2, J.9's boundary moved; slice WS-MV1): primAddSelector:withMethod: (#methodAdded, then #methodChanged naming what the method it replaced was — its source, never the method), primRemoveSelector: (#methodRemoved naming what the removed method was), Smalltalk primAt:put: (#globalBound), Behavior primDefine: (#classDeclared, the class unbound), primUpdate: (#classChanged), primBind (#classDefined), ValueClass primNamed:... (#classDeclared) and Smalltalk primRemoveKey: (#classRemoved for a class) — each with the epoch before it and one advance."

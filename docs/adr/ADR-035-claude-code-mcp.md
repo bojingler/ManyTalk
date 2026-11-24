@@ -5018,3 +5018,105 @@ unit tests; `mt-interp`'s and `mt-facilities`' primitive tables; the browser leg
 sessions' reattach and takeover); clippy for macOS, `x86_64-pc-windows-msvc` and
 `aarch64-pc-windows-msvc`; rustdoc, rustfmt, `manytalk lint corpus`, `tools/docs_check.py`; the
 review's probes A, B, C, D and F against the fixed build, each refused.
+
+### The second review (2026-11-24 21:16)
+
+The re-check confirmed M1's fix and found a new way for the model to approve its own write (its
+probe, phase H): an evaluation defined a value subclass of `SystemChange` overriding `kind` and
+published one through `SystemChangeNotifier notify:`, which took any object, and
+`published:package:` kept its class (`self class basicNew`); a browser tab's session called its
+`kind` in the tab's own process, where the code walked `thisContext` to the `ToolSession`, read its
+`sessionToken` and `listener` and answered every pending approval. Under `--approve-in browser` the
+model's repeated `save_method` was applied with no user action.
+
+- **Closed: the notifier takes only records of its own.** `notify:` copies the record in the
+  notifying process (`SystemChange class >> plainRecordOf:writer:origin:tools:`): a `SystemChange`
+  itself, told by its class read without a message to it — the new primitive `objectClassOf`
+  (`SystemChange class >> classOf:`), appended to the kernel's table —, each field plain data told
+  the same way (`plain:ifNot:`: nil, the Booleans, Integers, Characters, Symbols, fresh Strings, a
+  `CompiledMethod` whose source and category are plain, read-only Arrays and `CodeAspect`s of such,
+  three levels deep), its kind and side the vocabulary's by identity, and its writer, origin and
+  tools the notifying process's own, which the kernel's records carry already; anything else is
+  refused with `InvalidArgument`, before the service sees it. The service copies again in its turn
+  (`plainRecordOf:`, dropping anything else), so that a record sent to it another way runs nothing
+  there either, and `published:package:`, `lightened:` and `withLists:` build `SystemChange
+  basicNew`. *Found on the way and closed with it*: a record built with `SystemChange installed:…`
+  for the tab's method and notified made the model that method's latest writer, and its save after
+  it asked nothing; a record whose writer is a workspace's evaluation now never takes another
+  writer's entry in the writers' table (`SystemChangeNotifier >> remember:at:`), since the install
+  point would have refused that change. Test: `SystemChangeNotifierTest >>
+  testOnlyARecordOfTheNotifiersOwnIsTaken`. Phase H against the fixed build: `notify:` refused
+  (`InvalidArgument`), the repeated save waits in the page; its control unchanged.
+- **Closed: an actor names no writer its spawner did not have** (the residue of `Actor class >>
+  privateSpawn:spec:`, which could declare `'tools'`). The rule is the runtime's (ADR-017's
+  amendment): the spawn keeps the spawner's dynamic bindings as an offer, and the init turn's
+  declaration may hold only those pairs, compared by identity — so a carrier given another writer
+  fails too. Test: `McpEndpointTest`'s actor test (`McpActorFixture`'s `#claimTools` refused, a
+  forged carrier's init failed). What stays: an actor started through `privateSpawn:spec:` carries
+  no writer, and an unnamed writer's install passes the install point (SECURITY.md).
+
+**The audit: the class is wide, stopped after the list.** Wherever a privileged process sends a
+message to an object an evaluation made, the evaluation's code runs with that process's authority
+and can walk `thisContext` to its objects. Found by reading; only the first two were probed.
+
+1. *The notifier's turn* (`changed:`: `account:`, `packageOfChange:`, `published:package:`) — done.
+2. *The notifier's subscribers and dependents* — the tabs' `describeChange:`, the endpoint's feed,
+   the journal's recorder, the sources writer, the registry's dependents — done by 1.
+3. *The notifier's other requests* — `lastWriterOf:side:selector:`, `lastWritersOfName:methods:`,
+   `lastChangeEpochOf:side:selector:`, `changesSince:`, the registry's requests — use their
+   arguments as Dictionary keys (`hash`, `=`) in the service's turn; the class side converts them
+   (`asSymbol`) in the caller, but the service's reference is a class variable
+   (`classVarNamed: 'Service'`), so a direct send passes any object, and a forged record sent so
+   names any writer (WS-MV1's n1, now with the gate's table behind it). Open.
+4. *Results printed over MCP.* A result's print string is computed in the evaluating process, but
+   what `printString` answers need not be a String; it crosses in the reply to the endpoint's
+   process, which sends it `size`, `copyFrom:to:` and the JSON writer's messages; so too an
+   exception's `messageText` and `description` (`failureText:`). The endpoint holds the pending
+   approvals. Open: a change to how results are printed over MCP.
+5. *A browser tab's own process*: its evaluations print there (`asEvaluationDo:` runs in the front
+   process), its `code.*` operations send `name`, `comment`, `category`, `package`,
+   `instanceVariableNames`, `selectors` to classes — which a class an evaluation defined answers
+   with methods of its own —, and its inspector prints and reads objects an evaluation left in
+   globals. Open.
+6. *The Transcript*: `nextPutAll:`'s `asString` may answer any object, which goes to the Transcript
+   service and every tab's transcript queue, where `size` and `do:` run it. Open.
+7. *The listener's requests* (`answerApproval:decision:presenting:`, `approvalAsked:`,
+   `approvalSettled:how:`, `attach:…`, the MCP route's), from any holder of its reference: the
+   number and the token are looked up as given, in the listener's turn, which holds the
+   `ApprovalBoard` and every tab's token. Open.
+8. *The sources writer's requests* (a class's files written from what the tools send): names and
+   sources as given, in a process with file authority. Open.
+9. *The journal's recorder* (`ChangeJournal record:` of a `ChangeJournalEntry` an evaluation can
+   build): its fields as given, file authority. Open.
+10. *`PackageManager apply:`* of a change object (`MethodSave`, `ClassSave`, …) of an evaluation's
+    own subclass: the manager's turn sends it the change's protocol. Open.
+11. *The endpoint's workspaces' bookkeeping*: the evaluator turns' replies (as 4) and the actors an
+    evaluation answers (`keepIfActor:`), described in the endpoint's process. Open.
+
+**A wider root, found while auditing** (probe phase X, with a control; outside the repository): an
+evaluation replaced a method of the endpoint itself — `McpEndpoint addSelector: #othersOf:for:
+withMethod: (Compiler compile: 'othersOf: someTargets for: aCall ^ #()' in: McpEndpoint
+classified: nil)` —, which the endpoint's process runs to decide whether to ask. The change was
+announced (`methodChanged McpEndpoint >> othersOf:for:`), and the model's repeated `save_method`
+over the tab's version was applied with no approval; the control asked. The image's own methods
+have no writer, so the install point lets an evaluation change any of them, and every guard of K
+written in the corpus — the notifier, `ChangeJournalBinding`, the carrier, the endpoint's gate, the
+listener's board — is code an evaluation can replace. Phase X needs no reflection at all.
+
+**For the administrator** (the question the review named, widened): is K's approval to hold
+against a model that acts deliberately, and by what?
+
+- (a) *The image's own code as another writer's*: the boot's methods and classes counted as the
+  image's, so that an evaluation's change of them is refused at the install point and
+  `save_method`, `define_class` and `remove_class` ask. Closes phase X and makes the corpus's
+  guards hold against evaluations, with the gate as built; the cost, a first approval for every
+  image method or class the model changes. The open sites above then go to a follow-up slice:
+  plain data, told by `classOf:`, at every boundary of a privileged process.
+- (b) *A language-level rule* (§28.2, §31): code an evaluation installed runs with its installer's
+  authority, or reads no frame above its own through `thisContext` and no instance variable of
+  another domain's object. Closes phase H's walk and most of the list, not phase X.
+- (c) *Mistakes only*, as SECURITY.md says of the rest: phases H and X stated as known limits.
+
+The author's recommendation: (a) first, the smallest change that makes the rest mean something,
+then the follow-up slice for the list; (b) as a question for the specification, since without it
+the list's sites stay to be closed one by one.
