@@ -314,6 +314,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - `serve`'s test of the MCP token's default file gives the server a scratch home on Windows too
   (`USERPROFILE` beside `HOME`, which `std::env::home_dir` reads there; slice WS-K35): it wrote the
   token into the real profile and left it.
+- `SharedHeap` keeps its declared order in every build (ADR-032 A.1; slice WS-K37). Windows'
+  measuring build `zeroed-semispaces` was the one build the compiler laid out, and with `placement`
+  it put the allocation path's `active` and `threshold` at 264 and 272 bytes (280 and 288 under
+  `--all-features`), past an acquire load's immediate offset on ARM64, in builds whose tests no
+  gate runs; now at 96 and 104, the shipped builds unchanged. A.1's check is a constant assertion,
+  so `cargo clippy --all-targets` for Windows' targets on the Mac evaluates it. The two failures
+  recorded for the macOS build `placement` — that check, and a type error in
+  `SharedHeap::placement_addresses` under `--all-features` — had gone with slice WS-FC1.
 
 ## [0.5.0] - 2026-11-21
 

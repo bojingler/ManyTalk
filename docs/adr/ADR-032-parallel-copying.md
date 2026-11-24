@@ -3864,3 +3864,61 @@ gate's step 1d at both settings (`tools/gc_checks.py --gc-frozen-code on|off`). 
 `MT_COPY_COUNTS`) on a heap whose load formed the region: the same counts, roots visited and graph
 through the region, the region's words as the load formed them. At `--gc-frozen-code off` nothing
 changes.
+
+## Implementation notes of slice WS-K37 (ADR-032 A.1, D.8; 2026-11-24)
+
+On branch `ws-k37` from main 33c61197, on the release machine (builds, tests and untimed readings,
+the machine shared with other slices); 09:39 to 10:03.
+
+**A.1's layout in every build.** Two failures of the measuring build `placement` (ADR-025 H.4)
+were recorded on main as follow-ups: A.1's test of the allocation path's fields
+(`the_allocation_paths_fields_stay_within_a_loads_offset`) and `cargo clippy --all-features` on
+macOS. Neither was WS-K30's (D130), and both had gone on main before the slice, with WS-FC1, as
+read on macOS at 88b20485 (before D130), c06c4845 (WS-K30's merge), d5120ee6 (WS-Z5's) and
+9198abd4 (WS-FC1's):
+
+- under `placement` a `Space` is 48 bytes, the lent words beside the mapping that holds them
+  (`space/words.rs`), against 32; the compiler's layout put `active` at 264 and `threshold` at 272,
+  past A.1's 248, at each of the first three commits, before D130 as after it. WS-FC1's `repr(C)`
+  off Windows put them at 192 and 200;
+- under `--all-features`, WS-Z5's measuring feature `frozen` beside `placement`,
+  `SharedHeap::placement_addresses` mapped four spaces into a pair (E0308), from WS-Z5's merge until
+  WS-FC1's 76a0d358.
+
+One build was still the compiler's to lay out: Windows' measuring build `zeroed-semispaces`, which
+neither `cfg_attr` reached. Read for both Windows targets by a compile-time probe (an array whose
+length is the offset, so that the compiler's error names it; never committed), `active` and
+`threshold` lay at 232 and 240 there, at 264 and 272 with `placement` and at 280 and 288 under
+`--all-features`: past the reach, in builds whose tests no gate runs. `SharedHeap` is `repr(C)` in
+every build now — there 64 and 72, 96 and 104 with `placement` —, the shipped builds' layouts
+unchanged (128 on macOS and Linux, 112 on Windows' reservation arm; 192 and 128 under
+`placement`). ADR-025 H.4's purpose is kept: the measuring build changes where the words lie and a
+`Space`'s size, and in the declared order nothing else, where the compiler's layout could reorder
+every field around a larger `Space`.
+
+A.1's test is a constant assertion in `mt-heap`'s tests now (`const _: () = assert!(…)`),
+evaluated wherever the tests compile: `scripts/check.sh`'s `cargo clippy --all-targets` for
+Windows' two targets on the Mac checks the bound in every feature set it lints there,
+`--all-features` among them, which the old attributes fail.
+
+**The `calloc` item read again** (the roadmap's smaller item, from the review of WS-R1P.4 and the
+notes of WS-K21): two default heaps made one after the other in one process, the first touching
+4 MiB of its semispace, each dropped before the next — a probe outside the repository, the release
+profile, the resident set (`ps -o rss=`) after each step, the peak under `/usr/bin/time -l`, the
+wall time of each step; untimed, twice each, the machine near idle (4 % busy):
+
+| | main before D130 (88b20485) | main (33c61197) |
+|---|---|---|
+| the first heap made | 0.02 to 0.06 ms, 2.6 MiB resident | 0.01 to 0.07 ms, 2.6 MiB resident |
+| the second heap made | 154 to 155 ms, 4 139 MiB resident | 1.6 to 1.8 ms, 42.7 MiB resident |
+| the process's peak (maximum resident set) | 4 139 MiB | 46.9 MiB |
+
+The 4.1 GiB went with D130. What remains are two of the allocator's zeroed allocations, which
+macOS's `calloc` clears whole where a later heap's request reuses the freed block: the class
+table's 40 MiB as the heap is made (WS-K30's departure), and, where heaps compact, the side tables
+over the semispace's reservation (ADR-034 A.2, A.3: the bitmap, the block offsets, the region
+records, the shadow pool) at the later heap's first compaction. With `Compaction::Always` and one
+collection each (the machine then 94 % busy), the first heap's compaction added 2.2 MiB resident in
+0.4 to 1.0 ms, the second's 45.7 MiB in 3.8 to 3.9 ms, the peak 93 MiB. The roadmap's item is
+reworded to that remainder; mappings for these tables would widen D130, the administrator's to
+decide.

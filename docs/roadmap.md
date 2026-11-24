@@ -116,9 +116,11 @@ Recorded in the documents, each for the stream that next works there:
 - an index of the method cache independent of addresses, where today's is direct-mapped by the
   selector's address (ADR-032's notes of WS-R1P.1; ADR-026 B.5's simulations compared address- and
   hash-indexed caches);
-- on macOS `calloc` zeroes a freed block it reuses in full, so a second default heap made after one
-  is dropped costs 4.1 GiB (ADR-032's notes of WS-R1P.4; WS-K21 found it behind the heap
-  tests' 73 GB, now 19 GB with the property suite's smaller heaps).
+- on macOS `calloc` clears a freed block it reuses in full, so a heap made after another was
+  dropped clears two of the allocator's zeroed blocks whole: the class table's 40 MiB as it is made
+  (a second default heap 42.7 MiB resident, made in 1.7 ms) and, where heaps compact, the side
+  tables' about 46 MiB at its first compaction; the semispaces' 4.1 GiB went with D130, and
+  mappings for these tables would widen it (ADR-032's notes of WS-K30 and WS-K37).
 
 ## Open questions for the administrator
 
