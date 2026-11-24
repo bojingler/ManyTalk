@@ -904,6 +904,7 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_LEVEL0_BOUND_TIMING=FILE` | `level0-bound` | Samples the time inside primitives and collections (ADR-029 A.3's `π`) |
 | `MANYTALK_GC_LOG` | `gc-log` | Report: one record per collection, then one `gc-rule:` line per collection with the heap rule's inputs and choice (r̂, ĉ, B*, the floor, the budget; ADR-032 E.2; slice WS-FC5's probe) |
 | `MANYTALK_FC5_BSTAR=region` | `gc-log` | B*'s pause term counts the frozen region's words with the live ones, as the floor does (ADR-033 G.2, H.5; slice WS-FC5's look, not a decision of the administrator's); any other value is off |
+| `MANYTALK_FC5_TOUCH=flat` | `gc-log` | A requested collection's touch-ahead of the idle semispace expects no growth of the live words (ADR-032 F item 3; ADR-033 H.5; slice WS-FC5's look, not a decision of the administrator's); any other value is off |
 | `MANYTALK_GC_WHATIF=1` | `gc-log` | Adds to each compaction's record the plan's chain without shadows (`chain_uncut=`) and WS-RC5's dense-prefix what-ifs, work the measured pause otherwise does not carry; any other value is off (ADR-034 A.4, B.6; slice WS-RC6) |
 | `MANYTALK_GC_CENSUS` | `gc-census` | Report: the census's counts |
 | `MANYTALK_GC_NURSERY=SIZE` | `gc-log`, `gc-census` | Places the collections every B_Y = max(N_Y, U) words carved above the last copy's top: bytes, or with `K`, `M`, `G`; at least 64K; a malformed value stops the start (ADR-033 D.2) |
@@ -951,7 +952,7 @@ and what it measures). The default build compiles none of them.
 | `level0-stats` | measuring | `MANYTALK_LEVEL0_STATS` | ADR-022's notes of slice L1.5 |
 | `level0-trace` | measuring | `MANYTALK_LEVEL0_TRACE`; under the parallel executor nothing is recorded | ADR-028 K.2 |
 | `level0-bound` | measuring | `MANYTALK_LEVEL0_BOUND`, `MANYTALK_LEVEL0_BOUND_TIMING` | ADR-029 A.2 to A.4, A.7 |
-| `gc-log` | measuring | `MANYTALK_GC_LOG`, `MANYTALK_GC_NURSERY`, `MANYTALK_FC5_BSTAR` | ADR-031 I.1, J.1; ADR-033 D.2 |
+| `gc-log` | measuring | `MANYTALK_GC_LOG`, `MANYTALK_GC_NURSERY`, `MANYTALK_FC5_BSTAR`, `MANYTALK_FC5_TOUCH` | ADR-031 I.1, J.1; ADR-033 D.2 |
 | `gc-census` | measuring | `MANYTALK_GC_CENSUS`, `MANYTALK_GC_NURSERY` | ADR-031 I.2, J.3 |
 | `compact-regions` | measuring | The region size from `MANYTALK_COMPACT_REGION_WORDS` at compile time | ADR-034 E.2 |
 | `count-up-knobs` | measuring | `MANYTALK_COUNT_UP_SALT`, `MANYTALK_COUNT_UP_KNEE_TIMES`, `MANYTALK_COUNT_UP_REF_STRIDE`, `MANYTALK_COUNT_UP_NIL`, `MANYTALK_GC_PROBE`; `RuntimeDiagnostics copyThreads` gains a twelfth field | ADR-032 D.4, D.5; D105, D108 |

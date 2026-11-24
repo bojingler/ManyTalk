@@ -197,6 +197,14 @@ pub(crate) enum Cause {
     Compacting,
 }
 
+/// Slice WS-FC5's probe (measuring build `gc-log`): whether `MANYTALK_FC5_TOUCH=flat` asks a
+/// requested collection's touch-ahead to expect no growth (read once for the process).
+#[cfg(feature = "gc-log")]
+fn fc5_touch_flat() -> bool {
+    static FLAT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAT.get_or_init(|| std::env::var_os("MANYTALK_FC5_TOUCH").is_some_and(|v| v == "flat"))
+}
+
 impl Cause {
     /// Whether the rule reads it as requested (ADR-032 E.4): every cause but a full space.
     pub(crate) fn kind(self) -> Kind {
@@ -2021,6 +2029,14 @@ impl SharedHeap {
                 within,
             );
         } else if self.config.pages {
+            // Slice WS-FC5's probe (measuring build `gc-log`; ADR-033 H.5's second effect): under
+            // `MANYTALK_FC5_TOUCH=flat` a requested collection expects no growth of the live
+            // words, so that its touch-ahead reaches the live words and the tails alone — the
+            // option the look reads, not a decision.
+            #[cfg(feature = "gc-log")]
+            if r.cause.kind() == Kind::Requested && fc5_touch_flat() {
+                state.last_live = r.live;
+            }
             self.plan_pages(
                 &mut state,
                 active,
