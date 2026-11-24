@@ -5028,3 +5028,8 @@ The re-check passed M1 to M4 and the rest, with one new major and one note, both
   line or not, so its death after that is a crash, restarted. `serve` says the same before it
   ends. `a_first_start_that_fails_answers_the_call_in_flight` (a project that does not build: the
   client's `initialize` answered, exit 1, the reason on standard error).
+
+Checks after the re-check (the release machine): `tests/supervisor.rs` 13 legs (one ignored until
+the batch) three times, and twice more beside `tests/serve.rs` (36) and `tests/mcp.rs` (16) run at
+once; `mt-net`'s tests; clippy of `manytalk` and `mt-net` for macOS and `x86_64-pc-windows-msvc`,
+rustdoc, rustfmt, `tools/docs_check.py`, `tools/cli_doc_check.py`.
