@@ -893,7 +893,8 @@ asked about again.
   tools says how many wait, and **Approvals** shows each one with the dialog's text, the
   difference, how long it stays answerable and **Replace** and **Keep** (**Accept the files** and
   **Keep** for `checkpoint`'s accept). Answer in either place; the first answer decides, and the
-  other is passed over. The page's answer needs the page's token, which the plugin's deny rules
+  other is passed over — Claude Code's dialog stays open until you answer it too, and its answer
+  then only lets the call go on with the page's. The page's answer needs the page's token, which the plugin's deny rules
   keep from Claude, and comes from your tab's own session, which the image checks: no Claude Code
   hook and no tool call of Claude's can give it. With **`--approve-in browser`** (on `manytalk mcp`,
   with `--web-port`, and on `serve --mcp`) the page's answer is the only yes: the dialog then

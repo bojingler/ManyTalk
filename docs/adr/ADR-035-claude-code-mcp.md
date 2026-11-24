@@ -4917,8 +4917,10 @@ subscription taking effect in the listener's next turn.
 4. *The actor's carried writer is looked up per call of `ChangeJournal writer` in a turn that
    binds none* (a request to the notifier), not bound into the turn: the runtime's turns have no
    prologue the corpus could run, and §13.3's declared environment would be a runtime change of
-   stream A's (`ActorRecord.environment`); the lookup costs one request where code changes, and
-   the notifier's own turns never ask themselves (`isActive`).
+   stream A's (`ActorRecord.environment`); the lookup costs a request to the notifier where an
+   unbound actor turn reads the writer or the origin — a code change, and a binding of them, as
+   each of `PackageManager`'s turns makes — and the notifier's own turns never ask themselves
+   (`isActive`). K.11's costs stay unread (no timed runs this round).
 5. *An actor spawned through `Actor privateSpawn:spec:` directly carries nothing*, as a primitive
    method a program compiles under a name of its own announces nothing (WS-MV1's residue): stated
    in SECURITY.md with the others.
