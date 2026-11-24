@@ -50,6 +50,14 @@ pub const QUIET_INTERVALS: u32 = 4;
 /// at one thread (0.33 ms per MB) and about 23 ns a plain step (WS-P7.4's samples).
 pub const KAPPA: f64 = 0.11;
 
+/// Slice WS-FC5's probe (measuring build `gc-log`): whether `MANYTALK_FC5_BSTAR=region` asks B*'s
+/// pause term to count the frozen region's words (read once for the process).
+#[cfg(all(feature = "gc-log", not(windows)))]
+fn fc5_bstar_region() -> bool {
+    static REGION: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *REGION.get_or_init(|| std::env::var_os("MANYTALK_FC5_BSTAR").is_some_and(|v| v == "region"))
+}
+
 /// How the rule reads time (ADR-032 E.2, E.7; `HeapConfig::clock`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RuleClock {
@@ -251,6 +259,15 @@ impl Rule {
     /// B* for `live` words (E.2) in a heap in `method`: r̂ × ĉL × (1 − s*) ÷ s*, 0 without a rate
     /// or a cost.
     fn wanted(&self, live: usize, method: Method) -> usize {
+        // Slice WS-FC5's probe (measuring build `gc-log`; ADR-033 H.5's first effect): under
+        // `MANYTALK_FC5_BSTAR=region` B*'s pause term counts the frozen region's words with the
+        // live ones, as the floor does (G.2) — the option the look reads, not a decision.
+        #[cfg(all(feature = "gc-log", not(windows)))]
+        let live = if fc5_bstar_region() {
+            live.saturating_add(self.floor_extra)
+        } else {
+            live
+        };
         match (self.rates.mean(), self.cost(method)) {
             (Some(rate), Some(cost)) => {
                 // Saturating: a float past `usize::MAX` (or NaN, never produced) converts to
@@ -285,6 +302,9 @@ impl Rule {
         self.carved += reading.carved as f64;
         self.mutator += reading.mutator;
         self.pauses += pause;
+        // Slice WS-FC5's probe (measuring build `gc-log`): the interval as it stands here.
+        #[cfg(feature = "gc-log")]
+        let (traced, before) = ((self.carved, self.mutator, self.pauses), self.budget);
         let (budget, grew, shrank) = match reading.kind {
             // E.4: B only through L — raised to the floor, capped by the bound below.
             Kind::Requested => (self.budget.max(floor), false, false),
@@ -320,6 +340,33 @@ impl Rule {
         };
         let budget = budget.min(bound.saturating_sub(live));
         self.budget = budget;
+        // Slice WS-FC5's probe (ADR-033 H.5's first effect): the rule's inputs and choice, read
+        // after the decision, so that the rates include a full collection's closed interval.
+        #[cfg(feature = "gc-log")]
+        crate::gc_log::rule(crate::gc_log::RuleTrace {
+            clock: match self.clock {
+                RuleClock::Off => "off",
+                RuleClock::Wall => "wall",
+                RuleClock::Steps => "steps",
+            },
+            kind: match reading.kind {
+                Kind::Full => "full",
+                Kind::Requested => "requested",
+            },
+            method: method.name(),
+            live,
+            carved: traced.0,
+            mutator: traced.1,
+            pauses: traced.2,
+            pause,
+            rate: self.rates.mean().unwrap_or(-1.0),
+            cost: self.cost(method).unwrap_or(-1.0),
+            wanted: self.wanted(live, method),
+            floor,
+            before,
+            budget,
+            bound,
+        });
         Decision {
             budget,
             grew,

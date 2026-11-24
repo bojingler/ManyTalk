@@ -236,6 +236,40 @@ pub struct ParLog {
 /// The records of this process, in order.
 static RECORDS: Mutex<Vec<GcRecord>> = Mutex::new(Vec::new());
 
+/// Slice WS-FC5's probe (ADR-033 H.3, H.5's first effect; the administrator's decision D136,
+/// question 3): the heap rule's inputs and choice at one collection (ADR-032 E.2), as
+/// `Rule::after_in` read them — the clock, the cause, L, the interval that closed (A, M and the
+/// pauses, a full collection's), r̂ (the mean of the last three rates), ĉ (the median the rule
+/// takes), B* (r̂ × ĉL × 39, also for a requested collection, which does not use it), the floor
+/// (with the region's words, G.2), the budget before and after and the threshold's bound. Written
+/// after the records as `gc-rule: k=<k> …` lines; no rule decision reads it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RuleTrace {
+    pub(crate) clock: &'static str,
+    pub(crate) kind: &'static str,
+    pub(crate) method: &'static str,
+    pub(crate) live: usize,
+    pub(crate) carved: f64,
+    pub(crate) mutator: f64,
+    pub(crate) pauses: f64,
+    pub(crate) pause: f64,
+    pub(crate) rate: f64,
+    pub(crate) cost: f64,
+    pub(crate) wanted: usize,
+    pub(crate) floor: usize,
+    pub(crate) before: usize,
+    pub(crate) budget: usize,
+    pub(crate) bound: usize,
+}
+
+/// The rule's traces of this process, in order (slice WS-FC5's probe).
+static RULES: Mutex<Vec<RuleTrace>> = Mutex::new(Vec::new());
+
+/// Appends one rule trace (slice WS-FC5's probe).
+pub(crate) fn rule(trace: RuleTrace) {
+    RULES.lock().unwrap_or_else(|e| e.into_inner()).push(trace);
+}
+
 thread_local! {
     /// The cause a requested collection this thread leads is recorded under, while a [`Label`]
     /// lives (slice WS-P8.0d).
@@ -437,6 +471,30 @@ pub fn report_from_env(label: &str) {
     for (n, r) in records.iter().enumerate() {
         text.push_str(&line(n, r));
         text.push('\n');
+    }
+    // Slice WS-FC5's probe: the rule's traces after the records.
+    let rules = RULES.lock().unwrap_or_else(|e| e.into_inner()).split_off(0);
+    for (k, t) in rules.iter().enumerate() {
+        text.push_str(&format!(
+            "gc-rule: k={k} clock={} kind={} method={} live={} carved={:.0} mutator={:e} \
+             pauses={:e} pause={:e} rate={:e} cost={:e} wanted={} floor={} before={} budget={} \
+             bound={}\n",
+            t.clock,
+            t.kind,
+            t.method,
+            t.live,
+            t.carved,
+            t.mutator,
+            t.pauses,
+            t.pause,
+            t.rate,
+            t.cost,
+            t.wanted,
+            t.floor,
+            t.before,
+            t.budget,
+            t.bound
+        ));
     }
     let target = target.to_string_lossy();
     if target == "1" || target == "stderr" {
