@@ -559,3 +559,28 @@ HttpServerTest >> testASessionRequestIsAValue [
 	self assert: { #attach. 12. true. false } equals: { attach action. attach argument. attach isAttach. attach isCancelEvaluation }.
 	self assert: { #cancelEvaluation. 34. false. true } equals: { cancel action. cancel argument. cancel isAttach. cancel isCancelEvaluation }
 ]
+
+{ #category : #tests }
+HttpServerTest >> testPublishesTheSessionsActivityToItsSubscribers [
+	"The listener's activity (ADR-035 K.3; slice WS-MV2): a subscribed queue gets { kind. session. role. name. wall-clock milliseconds } for a new session, an MCP workspace opened and closed, a session's note of an evaluation and a session retired, in order; a note that is no record is ignored; an unsubscribed queue gets nothing more."
+	| server record queue records |
+	server := self server.
+	queue := SharedQueue new: 16.
+	server subscribeActivity: queue reference.
+	record := self sessionRecordOn: server handle: 301.
+	server attach: nil handle: 301 queue: (SharedQueue new: 2) reference token: (SessionToken withText: 'activitySessionId').
+	server addMcpWorkspace: 7 control: #().
+	server noteActivity: { #evaluationStarted. 1. #tab. nil }.
+	server noteActivity: 'not a record'.
+	server removeMcpWorkspace: 7.
+	record control at: 2 put: 4811.
+	server retireSession: 4811.
+	server unsubscribeActivity: queue reference.
+	server noteActivity: { #evaluationEnded. 1. #tab. nil }.
+	records := OrderedCollection new.
+	[ queue isEmpty ] whileFalse: [ records add: queue next ].
+	self assert: #(#sessionOpened #workspaceOpened #evaluationStarted #workspaceClosed #sessionClosed) equals: (records collect: [ :each | each at: 1 ]) asArray.
+	self assert: #(1 7 1 7 1) equals: (records collect: [ :each | each at: 2 ]) asArray.
+	self assert: #(#tab #mcp #tab #mcp #tab) equals: (records collect: [ :each | each at: 3 ]) asArray.
+	self assert: (records allSatisfy: [ :each | (each at: 5) isInteger ])
+]
