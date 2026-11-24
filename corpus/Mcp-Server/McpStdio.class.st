@@ -82,7 +82,8 @@ McpStdio >> serve [
 	"Marked served before the endpoint serves, so that a served image's tests skip the schedule scripts (ADR-035 E.3; slice WS-MC2): with --web-port the listener is set up through WebTools serverOn:, not through the serving entries that mark serve's image."
 	TestCase beServed.
 	[ endpoint serveInbox: self ] ensure: [ listener isNil ifFalse: [ listener send: #stop ] ].
-	^ nil
+	"A rewind_image's restart request, which the host reads as this process's answer (slice WS-RJ1; ADR-035 J.7): it recovers the files and serves a new image over the same channel. nil at an ordinary stop."
+	^ endpoint restartRequest
 ]
 
 { #category : #inbox }

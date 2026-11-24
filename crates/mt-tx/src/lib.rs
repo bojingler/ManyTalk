@@ -265,12 +265,14 @@ mod tests {
         // the image, diagnostics. Slice WS-FC1 (ADR-033 H.1): `frozenCodeStats`, the frozen code
         // region's record behind `RuntimeDiagnostics frozenCode`, a diagnostic. Slice WS-FC3
         // (ADR-033 G.7, H.9): `collectCodeGarbage`, the region's re-form on request, a diagnostic
-        // as `collectGarbage` is.
+        // as `collectGarbage` is. Slice WS-RJ1 (ADR-035 J.3, J.4, J.7): the change journal's six,
+        // `fileAppend`, `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`
+        // and `journalEntry`, external effects (forbidden).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 268);
+        assert_eq!(entries.len(), 274);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -279,7 +281,7 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 42),
-                ("forbidden", 76),
+                ("forbidden", 82),
                 ("transactional", 150),
             ])
         );

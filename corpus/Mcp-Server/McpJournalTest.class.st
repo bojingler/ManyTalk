@@ -1,0 +1,212 @@
+"Tests of the change journal's recorder and of what recovery's replays compare (ADR-035 J.3, J.4, J.5; slice WS-RJ1): McpJournal over a host of my own — I answer append:line:sync: and writtenHashOf: as SystemJournal does, keeping the lines and their sync flags — renders each entry of the seam as the journal's line, numbers them, pairs a code change with its files entry, closes a unit, stops, and closes the journal at its cap; ChangeJournal textOfState: and state:matches: write and compare a target's prior state; PackageManager refuses a replay whose target is no longer in the state it expects (McpEndpointFixture's mcpReplayProbe, removed again); ToolSession names its writer; and the endpoint without a journal answers the four tools of recovery as it should. The journal end to end, over the host's primitives and real files, is crates/manytalk/tests/journal.rs."
+Class {
+	#name : #McpJournalTest,
+	#superclass : #TestCase,
+	#instVars : [ 'lines', 'syncs', 'size' ],
+	#category : 'Mcp-Server'
+}
+
+{ #category : #running }
+McpJournalTest >> setUp [
+	lines := OrderedCollection new.
+	syncs := OrderedCollection new.
+	size := 0
+]
+
+{ #category : #host }
+McpJournalTest >> append: aPath line: aString sync: aBoolean [
+	"The host's fileAppend, kept: the journal's size after the line."
+	(aString last = Character lf) ifFalse: [ ^ self error: 'one line, ending in a line feed' ].
+	lines add: (aString copyFrom: 1 to: aString size - 1).
+	syncs add: aBoolean.
+	size := size + aString utf8Encoded size.
+	^ size
+]
+
+{ #category : #host }
+McpJournalTest >> writtenHashOf: aPath [
+	"The host's sourcesWritten: a hash for every path."
+	^ 'ab' , aPath size printString
+]
+
+{ #category : #support }
+McpJournalTest >> journalFrom: aSeq unit: aUnit cap: aCap [
+	^ McpJournal on: '/project/build/journal/journal.jsonl' host: self session: '0123456789abcdef' seq: aSeq unit: aUnit size: 0 cap: aCap
+]
+
+{ #category : #support }
+McpJournalTest >> line: anIndex [
+	^ Json parse: (lines at: anIndex)
+]
+
+{ #category : #tests }
+McpJournalTest >> testEveryEntryIsALineOfTheJournalsForm [
+	"Each kind of entry as the host's reader takes it (crates/manytalk/src/journal/read.rs): seq numbered from the record's, a files entry repeating its code change's, the unit going on after a unit's close, the writer named, the prior state as text; a unit's close and a stop synced, nothing else."
+	| journal save change files evaluation installed closed stop |
+	journal := self journalFrom: 41 unit: 3 cap: 1000000.
+	save := MethodSave className: #Integer side: #instance source: 'isTiny ^ self < 3' category: #'*Shapes' epoch: nil.
+	self assert: (journal record: (ChangeJournalEntry change: save prior: #absent sequence: 7 epoch: 12 workspace: 'w0123456789abcdef' writer: 'workspace w0123456789abcdef' filesFollow: true)).
+	self assert: (journal record: (ChangeJournalEntry filesWritten: #('Shapes/Integer.extension.st') sequence: 7 epoch: 12 workspace: 'w0123456789abcdef' writer: 'workspace w0123456789abcdef')).
+	self assert: (journal record: (ChangeJournalEntry evaluation: '3 + 4' handles: 0 outcome: #succeeded printString: '7' since: 12 epoch: 12 workspace: 'w0123456789abcdef' writer: 'workspace w0123456789abcdef')).
+	self assert: (journal record: (ChangeJournalEntry installed: (SystemChange kind: #methodAdded className: #Integer side: #instance selector: #isHuge epoch: 13 method: (Compiler compile: 'isHuge ^ self > 1000' in: Integer classified: #'*Shapes')))).
+	self assert: (journal record: (ChangeJournalEntry unitClosed: '{"manifest":"aa","files":8,"intents":["checkpoint"],"label":null}')).
+	self assert: (journal record: ChangeJournalEntry stop).
+	change := self line: 1.
+	files := self line: 2.
+	evaluation := self line: 3.
+	installed := self line: 4.
+	closed := self line: 5.
+	stop := self line: 6.
+	self assert: #(41 41 42 43 44 45) equals: ((1 to: 6) collect: [ :each | (self line: each) at: 'seq' ]) asArray.
+	self assert: #(3 3 3 3 3 4) equals: ((1 to: 6) collect: [ :each | (self line: each) at: 'unit' ]) asArray.
+	self assert: ((1 to: 6) allSatisfy: [ :each | ((self line: each) at: 'session') = '0123456789abcdef' ]).
+	self assert: { false. false. false. false. true. true } equals: syncs asArray.
+	self assert: 'codeChange' equals: (change at: 'kind').
+	self assert: 'methodSave' equals: ((change at: 'change') at: 'kind').
+	self assert: 'isTiny ^ self < 3' equals: ((change at: 'change') at: 'source').
+	self assert: 'absent' equals: (change at: 'prior').
+	self assert: 'follow' equals: (change at: 'files').
+	self assert: 7 equals: (change at: 'sequence').
+	self assert: 'workspace w0123456789abcdef' equals: (change at: 'writer').
+	self assert: 'w0123456789abcdef' equals: (change at: 'workspace').
+	self assert: 'Shapes/Integer.extension.st' equals: (((files at: 'files') at: 1) at: 'path').
+	self assert: 'ab27' equals: (((files at: 'files') at: 1) at: 'sha256').
+	self assert: 12 equals: (evaluation at: 'since').
+	self assert: 'succeeded' equals: (evaluation at: 'outcome').
+	self assert: 'isHuge ^ self > 1000' equals: ((installed at: 'change') at: 'source').
+	self assert: 'evaluation' equals: (installed at: 'writer').
+	self assert: #('checkpoint') equals: (closed at: 'intents').
+	self assert: 'stop' equals: (stop at: 'kind').
+	self assert: #(46 4 false false) equals: ((journal status) copyFrom: 1 to: 4)
+]
+
+{ #category : #tests }
+McpJournalTest >> testAFilesEntryWithoutItsCodeChangeIsNotWritten [
+	"A files entry whose code change this recorder never saw (it was installed after the change) has no line to pair with: none is written, so that the reader's pairing holds."
+	| journal |
+	journal := self journalFrom: 1 unit: 0 cap: 1000000.
+	self deny: (journal record: (ChangeJournalEntry filesWritten: #('Shapes/Square.class.st') sequence: 9 epoch: 1 workspace: nil writer: 'mcp')).
+	self assert: lines isEmpty
+]
+
+{ #category : #tests }
+McpJournalTest >> testAnEntryTooLargeForALineIsAGapItsFilesEntryPairsWith [
+	"The review's m4: a code change whose line would pass the limit is a gap of one in its place, with its seq, still announcing its files entry, which follows with the same seq: the host's reader steps over it and the image's writes stay attributed."
+	| journal save gap files |
+	journal := self journalFrom: 5 unit: 1 cap: 1000000.
+	journal lineLimit: 300.
+	save := MethodSave className: #Integer side: #instance source: 'isTiny ^ self < 3 "', ((1 to: 40) inject: '' into: [ :text :each | text, 'padding ' ]), '"' category: #'*Shapes' epoch: nil.
+	self assert: (journal record: (ChangeJournalEntry change: save prior: #absent sequence: 3 epoch: 9 workspace: nil writer: 'mcp' filesFollow: true)).
+	self assert: (journal record: (ChangeJournalEntry filesWritten: #('Shapes/Integer.extension.st') sequence: 3 epoch: 9 workspace: nil writer: 'mcp')).
+	gap := self line: 1.
+	files := self line: 2.
+	self assert: 'gap' equals: (gap at: 'kind').
+	self assert: 1 equals: (gap at: 'lost').
+	self assert: 'follow' equals: (gap at: 'files').
+	self assert: 3 equals: (gap at: 'sequence').
+	self assert: ((gap at: 'reason') includesSubstring: 'codeChange').
+	self assert: 'filesWritten' equals: (files at: 'kind').
+	self assert: (gap at: 'seq') equals: (files at: 'seq').
+	self assert: 5 equals: (gap at: 'seq')
+]
+
+{ #category : #tests }
+McpJournalTest >> testTheJournalClosesBeforeItsCap [
+	"J.3: once a line would leave less than the reserve below the cap, the journal closes with a last line saying why, synced, and drops what follows; status says so."
+	| journal entry var count status |
+	journal := self journalFrom: 1 unit: 0 cap: McpJournal reserve + 2000.
+	entry := ChangeJournalEntry evaluation: ((1 to: 30) inject: '' into: [ :text :each | text, '1234567890' ]) handles: 0 outcome: #succeeded printString: nil since: 1 epoch: 1 workspace: nil writer: 'mcp'.
+	count := 0.
+	[ journal record: entry ] whileTrue: [ count := count + 1 ].
+	self assert: count > 0.
+	self assert: 'journalClosed' equals: ((Json parse: lines last) at: 'kind').
+	self assert: syncs last.
+	status := journal status.
+	self assert: (status at: 4).
+	self assert: ((status at: 6) includesSubstring: 'recovery is down to the snapshots').
+	self deny: (journal record: entry).
+	self assert: count + 1 equals: lines size
+]
+
+{ #category : #tests }
+McpJournalTest >> testAPriorStateHasOneText [
+	"ChangeJournal textOfState: writes each state one way only, and state:matches: takes a method's source by its words."
+	self assert: 'absent' equals: (ChangeJournal textOfState: #absent).
+	self assert: 'unknown' equals: (ChangeJournal textOfState: nil).
+	self assert: 'source:foo ^ 1' equals: (ChangeJournal textOfState: 'foo ^ 1').
+	self assert: 'state:(#class #Foo 2 ''it''''s'' nil)' equals: (ChangeJournal textOfState: { #class. #Foo. 2. 'it''s'. nil }).
+	self assert: (ChangeJournal state: 'source:isTiny ^ self < 3' matches: 'source:isTiny
+	^ self < 3').
+	self deny: (ChangeJournal state: 'source:isTiny ^ self < 3' matches: 'source:isTiny ^ self < 4').
+	self deny: (ChangeJournal state: 'absent' matches: 'source:absent').
+	self assert: (ChangeJournal state: 'state:(1 2)' matches: 'state:(1 2)')
+]
+
+{ #category : #tests }
+McpJournalTest >> testAReplayExpectsItsTargetInThePriorState [
+	"J.4 item 4: PackageManager applies a change that expects a prior state only while its target is in it, refusing it as stale — naming then and now — before any effect otherwise."
+	| save var refusal var applied |
+	save := MethodSave className: #McpEndpointFixture side: #instance source: 'mcpReplayProbe ^ 2' category: #probing epoch: nil.
+	[ McpEndpointFixture addSelector: #mcpReplayProbe withMethod: (Compiler compile: 'mcpReplayProbe ^ 1' in: McpEndpointFixture classified: #probing).
+	  refusal := PackageManager apply: save origin: nil writer: 'test' filesFollow: false expecting: 'source:mcpReplayProbe ^ 7' ifRefused: [ :each | each ].
+	  self assert: refusal isRefusal.
+	  self assert: #stale equals: refusal tag.
+	  self assert: (refusal text includesSubstring: 'mcpReplayProbe ^ 7').
+	  self assert: 1 equals: McpEndpointFixture new mcpReplayProbe.
+	  applied := PackageManager apply: save origin: nil writer: 'test' filesFollow: false expecting: 'source:mcpReplayProbe
+	^ 1' ifRefused: [ :each | each ].
+	  self deny: applied isRefusal.
+	  self assert: 2 equals: McpEndpointFixture new mcpReplayProbe ]
+		ensure: [ (McpEndpointFixture includesSelector: #mcpReplayProbe) ifTrue: [ McpEndpointFixture removeSelector: #mcpReplayProbe ] ]
+]
+
+{ #category : #tests }
+McpJournalTest >> testASessionNamesItsWriter [
+	"D139: who made a change — an MCP workspace, a browser tab's session, the endpoint's own session for a call naming no workspace."
+	| session |
+	session := ToolSession on: nil.
+	self assert: 'mcp' equals: session writer.
+	session origin: 'w0123456789abcdef'.
+	self assert: 'workspace w0123456789abcdef' equals: session writer.
+	self assert: 'evaluation in workspace w0123456789abcdef' equals: (ChangeJournal writerFor: 'w0123456789abcdef' throughTools: false).
+	self assert: 'tools' equals: (ChangeJournal writerFor: nil throughTools: true)
+]
+
+{ #category : #tests }
+McpJournalTest >> testWithoutAJournalRecoverysToolsSaySo [
+	"Without a project's journal (no sources writer, no host's grant): checkpoint answers no content and recording false, rewind_image and replay_entry are unavailable; the four tools are listed with their hints."
+	| transport endpoint var answer var result var names |
+	transport := McpRecordingTransport new.
+	endpoint := McpEndpoint on: transport.
+	endpoint start.
+	[ endpoint receive: (Json render: (Dictionary new
+		at: 'jsonrpc' put: '2.0'; at: 'id' put: 1; at: 'method' put: 'tools/call';
+		at: 'params' put: (Dictionary new at: 'name' put: 'checkpoint'; at: 'arguments' put: (Dictionary new at: 'backgroundTasks' put: #(); yourself); at: '_meta' put: self meta; yourself);
+		yourself)).
+	  answer := (transport responseTo: 1) at: 'result'.
+	  self assert: #() equals: (answer at: 'content').
+	  self assert: false equals: ((answer at: 'structuredContent') at: 'recording').
+	  #('rewind_image' 'replay_entry') doWithIndex: [ :tool :index |
+		endpoint receive: (Json render: (Dictionary new
+			at: 'jsonrpc' put: '2.0'; at: 'id' put: index + 1; at: 'method' put: 'tools/call';
+			at: 'params' put: (Dictionary new at: 'name' put: tool; at: 'arguments' put: (tool = 'replay_entry' ifTrue: [ Dictionary new at: 'seq' put: 3; yourself ] ifFalse: [ Dictionary new ]); at: '_meta' put: self meta; yourself);
+			yourself)).
+		result := (transport responseTo: index + 1) at: 'result'.
+		self assert: true equals: (result at: 'isError').
+		self assert: 'unavailable' equals: (((result at: 'structuredContent') at: 'error') at: 'tag') ].
+	  names := (McpTools rows collect: [ :each | each at: 1 ]) asArray.
+	  #('checkpoint' 'replay_entry' 'replay_unit' 'rewind_image') do: [ :each | self assert: (names includes: each) ].
+	  self assert: ((McpTools rowNamed: 'checkpoint') at: 4) equals: #(#idempotent).
+	  self assert: ((McpTools rowNamed: 'rewind_image') at: 4) equals: #(#destructive).
+	  self deny: ((McpTools rowsFor: #read) anySatisfy: [ :each | (each at: 1) = 'rewind_image' ]) ]
+		ensure: [ endpoint stop ]
+]
+
+{ #category : #support }
+McpJournalTest >> meta [
+	"The per-request _meta of a modern request (2026-07-28)."
+	^ Dictionary new
+		at: 'io.modelcontextprotocol/protocolVersion' put: '2026-07-28';
+		at: 'io.modelcontextprotocol/clientCapabilities' put: Dictionary new;
+		yourself
+]

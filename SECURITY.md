@@ -138,8 +138,9 @@ The baseline protections, as implemented in milestones M1 to M9:
   output (slice WS-MC1b) and `manytalk serve --mcp` over HTTP at `/mcp` with a token of its own
   (slice WS-MC3, below), and whoever reaches it controls the image as a browser tab does:
   evaluation is remote code execution by design. Its **read-only profile** (`--mcp-tools read`)
-  lists and answers browsing, the transcript, `image_info` and the diagnostics alone — no
-  workspace, no evaluation, no code change, no collection, no cancel —; over standard input it is a
+  lists and answers browsing, the transcript, `image_info`, the diagnostics and `checkpoint` (an
+  end intent, which writes the change journal and no code) alone — no workspace, no evaluation, no
+  code change, no collection, no cancel —; over standard input it is a
   profile, not a boundary, and over HTTP, with the MCP token of its own, a boundary for an agent
   that never sees the page's token (D.5).
   Its **workspaces** are durable tool sessions opened by handle (`w` and 16 hex digits of
@@ -150,17 +151,31 @@ The baseline protections, as implemented in milestones M1 to M9:
   carry text an application took from outside, and the endpoint marks nothing as an instruction.
   A method an evaluation installs, or a global it binds, reaches no file and is listed as not
   written (F.3). Every change made through the tools and the package manager, every evaluation —
-  with its source and outcome — and every change record passes one seam, `ChangeJournal record:`,
-  which records nothing until slice WS-RJ1 builds the journal — whose file will keep the sources of
-  evaluations and their print strings, whatever an agent typed or an evaluation printed (J.8). What
-  an evaluation changes through a code-modification primitive announces nothing and is not itemized
-  — `SystemDictionary >> primAt:put:` and `primRemoveKey:`, `Behavior >>
+  with its source and outcome — and every change record passes one seam, `ChangeJournal record:`.
+  What an evaluation changes through a code-modification primitive announces nothing and is not
+  itemized — `SystemDictionary >> primAt:put:` and `primRemoveKey:`, `Behavior >>
   primAddSelector:withMethod:` and `primRemoveSelector:`, `Behavior class >> primDefine:`,
   `Class >> primBind` and `primUpdate:`, `ValueClass class >> primNamed:fields:…` —: the
-  evaluation is recorded, its effects through those primitives are not, and WS-RJ1 detects them
-  by the code-modification epoch. An evaluation can also uninstall the recorder or bind another
+  evaluation is recorded, its effects through those primitives are not, and recovery lists it by
+  the code-modification epoch. An evaluation can also uninstall the recorder or bind another
   workspace's origin: the journal is a record for recovery, not a boundary against the endpoint's
   client.
+- **The change journal and its snapshots** (ADR-035 J.3, J.8; the administrator's decision D122;
+  slice WS-RJ1). Under `manytalk mcp --project` and `serve --project --mcp` the project's
+  `build/journal/` keeps, for the last five sessions, **the sources of evaluations and their print
+  strings — whatever an agent typed or an evaluation printed, secrets included** —, every code
+  change with the source it replaced, the test runs' selections, and copies of the sources root's
+  Tonel files at each unit's close (`store/`). The directory is created owner-only (0700, its files
+  0600, on POSIX; on Windows a project outside the user's profile does not inherit its owner-only
+  ACL, which WS-MC4 verifies), a symbolic link where it or the journal is expected is refused, and
+  the journal is appended through one handle opened at the start, capped at 256 MiB. No prompt
+  text reaches it unless the administrator opts in through the plugin's configuration, and then a
+  unit's label is the first line, cut at 80 characters. `build/` is git-ignored; remove
+  `build/journal/` to forget the sessions. Recovery reads the journal, the manifests and the store
+  as untrusted data — every line parsed and validated, a line that fails stopping the reading and
+  set aside, a stored file checked against its hash, a restored path confined to the sources root's
+  Tonel files as `fileWrite`'s are — and compiles a source found there under the session's rules,
+  never evaluating it for being there: an evaluation is offered with its source, never run again.
 - **`manytalk mcp`, the stdio host** (ADR-035 C.3, D.2; the administrator's decision D127; slice
   WS-MC1b). Its channel is the pipes of the process that started it: it needs no credential, binds
   no port and makes no token unless `--web-port` asks, and its standard output carries the

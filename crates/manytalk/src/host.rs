@@ -25,6 +25,12 @@
 //! | `entropyBytes` | count | `entropy(count)` | `ByteArray` |
 //! | `fileRead` (submitted) | path (String) | `Operation::ReadFile` | `ByteArray` |
 //! | `fileWrite` (submitted) | path (String), contents (String or ByteArray) | `Operation::WriteFile` | SmallInteger count written |
+//! | `fileAppend` | the journal's path (String), one line (String or ByteArray), sync (0 or 1) | [`crate::journal::Journal::append`] (`manytalk mcp --project`, `serve --project --mcp`) | SmallInteger, the journal's size |
+//! | `sourcesSnapshot` | unit (SmallInteger) | [`crate::journal::Journal::snapshot`] | `ByteArray` of JSON |
+//! | `sourcesCompare` | — | [`crate::journal::Journal::compare`] | `ByteArray` of JSON |
+//! | `sourcesWritten` | path relative to the sources root (String) | [`crate::journal::Journal::written`] | `ByteArray` of the hash, or `nil` |
+//! | `journalRecovery` | — | [`crate::journal::Journal::recovery`] | `ByteArray` of JSON, or `nil` without a journal |
+//! | `journalEntry` | seq (SmallInteger) | [`crate::journal::Journal::entry`] | `ByteArray` of JSON, or `nil` |
 //! | `stdioReadLine` | — | the line channel's input ([`crate::channel::Inbox::take`]; `manytalk mcp` alone) | `ByteArray` of the next line, `nil` when none waits, a SmallInteger for a line too long that was dropped (its length), an empty `ByteArray` at the end of the input |
 //! | `stdioWriteLine` | message (String or ByteArray, no line end) | the line channel's output ([`crate::channel::Outbox::write_line`]; `manytalk mcp` alone) | `nil` |
 //!
@@ -260,6 +266,11 @@ pub struct HostSettings {
     /// The line channel `stdioReadLine` and `stdioWriteLine` reach: granted by `manytalk mcp`
     /// alone (ADR-035 C.3; [`crate::channel`]); `None` (the default) refuses both.
     pub channel: Shared<Option<Arc<crate::channel::Channel>>>,
+    /// The project's change journal (ADR-035 J.3; slice WS-RJ1; [`crate::journal`]): granted by
+    /// `manytalk mcp --project` and `serve --project --mcp`; `None` (the default) refuses `fileAppend`, the snapshots
+    /// and the journal's reads. While one is granted, every `fileWrite` into the sources root is
+    /// followed, so that the rewind's detection knows what the root should hold (J.7).
+    pub journal: Shared<Option<Arc<crate::journal::Journal>>>,
     /// The one process the channel is granted to: `manytalk mcp`'s serving process, whose
     /// endpoint reads and writes the lines (the slice review's m1). Every other process — an
     /// evaluation, a browser tab's session, a test — is refused both primitives before effect
@@ -403,6 +414,22 @@ impl CliHost {
                     .to_string(),
             )
         })
+    }
+
+    /// The change journal `manytalk mcp --project` granted (ADR-035 J.3), or the refusal every
+    /// other command answers.
+    fn journal(&self) -> Result<Arc<crate::journal::Journal>, HostError> {
+        self.settings.journal.borrow().clone().ok_or_else(|| {
+            HostError::Io(
+                "the change journal is not granted to this image (manytalk mcp --project and serve --project --mcp grant it)"
+                    .to_string(),
+            )
+        })
+    }
+
+    /// The text of a byte-object argument.
+    fn text_of(heap: &Heap, oop: Oop) -> Result<String, HostError> {
+        String::from_utf8(bytes_of(heap, oop)?).map_err(|_| HostError::Unsupported)
     }
 
     /// The operation a suspending primitive submits (`args[0]` is the receiver).
@@ -1018,8 +1045,57 @@ impl Host for CliHost {
                     .map_err(|_| HostError::Unsupported)?;
                 let file = self.settings.writable_file(&path)?;
                 let bytes = bytes_of(heap, arg(2)?)?;
-                let written = self.net().write_file(&file, &bytes).map_err(io)?;
-                small(written as u64)
+                // ADR-035 J.7 (slice WS-RJ1): a write into the sources root is followed.
+                let journal = self.settings.journal.borrow().clone();
+                let token = journal.as_ref().map(|journal| {
+                    let token = journal.write_token();
+                    journal.write_starting(token, &file, &bytes);
+                    token
+                });
+                let written = self.net().write_file(&file, &bytes);
+                if let (Some(journal), Some(token)) = (&journal, token) {
+                    journal.write_ended(token, written.is_ok());
+                }
+                small(written.map_err(io)? as u64)
+            }
+            // ADR-035 J.3, J.4, J.7 (slice WS-RJ1): the change journal's primitives, served by
+            // `crate::journal` under `manytalk mcp --project` and `serve --project --mcp`.
+            "fileAppend" => {
+                let path = Self::text_of(heap, arg(1)?)?;
+                let bytes = bytes_of(heap, arg(2)?)?;
+                let sync = integer(arg(3)?)? != 0;
+                let size = self
+                    .journal()?
+                    .append(&path, &bytes, sync)
+                    .map_err(HostError::Io)?;
+                small(size)
+            }
+            "sourcesSnapshot" => {
+                let unit = u64::try_from(integer(arg(1)?)?).map_err(|_| HostError::Unsupported)?;
+                let answer = self.journal()?.snapshot(unit).map_err(HostError::Io)?;
+                self.byte_array(heap, roots, answer.as_bytes())
+            }
+            "sourcesCompare" => {
+                let answer = self.journal()?.compare().map_err(HostError::Io)?;
+                self.byte_array(heap, roots, answer.as_bytes())
+            }
+            "sourcesWritten" => {
+                let path = Self::text_of(heap, arg(1)?)?;
+                match self.journal()?.written(&path) {
+                    Some(hash) => self.byte_array(heap, roots, hash.as_bytes()),
+                    None => Ok(nil),
+                }
+            }
+            "journalRecovery" => match self.settings.journal.borrow().clone() {
+                Some(journal) => self.byte_array(heap, roots, journal.recovery().as_bytes()),
+                None => Ok(nil),
+            },
+            "journalEntry" => {
+                let seq = u64::try_from(integer(arg(1)?)?).map_err(|_| HostError::Unsupported)?;
+                match self.journal()?.entry(seq).map_err(HostError::Io)? {
+                    Some(text) => self.byte_array(heap, roots, text.as_bytes()),
+                    None => Ok(nil),
+                }
             }
             // ADR-035 C.3 (slice WS-MC1b): `manytalk mcp`'s line channel, refused elsewhere.
             "stdioReadLine" => match self.channel()?.input.take() {
@@ -1049,7 +1125,25 @@ impl Host for CliHost {
         args: &[Oop],
     ) -> Result<ServiceId, HostError> {
         let operation = self.operation(heap, op, args)?;
-        let id = self.net().pool().submit(operation).map_err(io)?;
+        // ADR-035 J.7 (slice WS-RJ1): a write into the sources root is noted before it starts,
+        // so that a comparison meanwhile takes its new contents for the image's.
+        let journal = self.settings.journal.borrow().clone();
+        let token = match (&journal, &operation) {
+            (Some(journal), Operation::WriteFile { path, bytes }) => {
+                let token = journal.write_token();
+                journal.write_starting(token, path, bytes);
+                Some(token)
+            }
+            _ => None,
+        };
+        let submitted = self.net().pool().submit(operation);
+        if let (Some(journal), Some(token)) = (&journal, token) {
+            match &submitted {
+                Ok(id) => journal.write_submitted(token, id.0),
+                Err(_) => journal.write_ended(token, false),
+            }
+        }
+        let id = submitted.map_err(io)?;
         Ok(ServiceId(id.0))
     }
 
@@ -1060,6 +1154,9 @@ impl Host for CliHost {
         id: ServiceId,
     ) -> Option<Result<Oop, HostError>> {
         let completion = self.net().pool().completions().take(OperationId(id.0))?;
+        if let Some(journal) = self.settings.journal.borrow().as_ref() {
+            journal.operation_ended(id.0, completion.result.is_ok());
+        }
         Some(match completion.result {
             Ok(outcome) => self.answer(heap, roots, outcome),
             Err(error) => Err(io(error)),

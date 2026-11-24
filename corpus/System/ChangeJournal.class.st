@@ -1,4 +1,4 @@
-"I am the change journal's one seam (ADR-035 J.3, J.9; slice WS-MC1a): every party that changes code or evaluates on a tool's behalf records it through ChangeJournal record:, and nothing else reaches the journal. Until slice WS-RJ1 builds the journal itself — an actor appending JSON Lines through a confined fileAppend, snapshots, recovery — I am a no-op recorder: with no recorder installed, record: answers its entry and records nothing.
+"I am the change journal's one seam (ADR-035 J.3, J.9; slice WS-MC1a): every party that changes code or evaluates on a tool's behalf records it through ChangeJournal record:, and nothing else reaches the journal. With no recorder installed, record: answers its entry and records nothing; since slice WS-RJ1 the MCP endpoint installs, under a project, the journal's recorder — McpJournal (Mcp-Server), an actor appending each entry as a JSON line through the host's confined fileAppend — and records its own entries through me too: a unit's close, a recovery, the stop.
 
 The parties, each through record: (ChangeJournalEntry builds the entries):
 - PackageManager's turn, after each apply that changed something (PackageManager >> apply:origin:filesFollow:): the request, its target's prior state, the epoch after it, the workspace handle and whether a files entry follows — the journal's order is the manager's apply order;
@@ -12,7 +12,9 @@ Every entry carries the workspace handle it was made for: the origin, a dynamic 
 
 The recorder (install:, a var class variable whose writers are my class-side initialize, install: and uninstall): nil — the default — records nothing; an ActorReference records each entry as a request #record: (and #settle) that its turn answers once the entry is appended, WS-RJ1's ChangeJournal actor; the SharedReference of a SharedQueue of many producers puts each entry on the queue, the tests' recorder. A recorder that fails never fails the change: record: reports nothing and goes on, as J.3's capped journal lets a session go on without one. A recorder actor must never ask PackageManager, whose turn waits on it.
 
-Reading (J.4; WS-RJ1 owns the reader, these are its stub's rules): attributionIn: tells, over a sequence of entries, which written files are the image's own work — a code change's files entry found — and which code changes left their files unattributed — an entry saying files #follow whose files entry is missing, the crash between the two —, whose files J.4 keeps and lists rather than restores."
+The texts recovery compares (slice WS-RJ1): textOfState: writes a change's prior state one way only, the text a journal's code change keeps and a replay expects (PackageManager's expecting:), and state:matches: compares two, a method's source by its words; writerFor:throughTools: names a change's writer where its maker named none.
+
+Reading (J.4; the host reads the journal, crates/manytalk/src/journal/read.rs; these are the in-image stub's rules): attributionIn: tells, over a sequence of entries, which written files are the image's own work — a code change's files entry found — and which code changes left their files unattributed — an entry saying files #follow whose files entry is missing, the crash between the two —, whose files J.4 keeps and lists rather than restores."
 Class {
 	#name : #ChangeJournal,
 	#superclass : #IdentityObject,
@@ -107,6 +109,56 @@ ChangeJournal class >> isThroughTools [
 	"Whether the current process applies a tool's change in PackageManager's turn (origin:throughTools:during:): what makes a change record one the tools made (SystemChange >> isThroughTools)."
 	Tools isNil ifTrue: [ ^ false ].
 	^ Tools value == true
+]
+
+{ #category : #recording }
+ChangeJournal class >> writerFor: anOriginOrNil throughTools: aBoolean [
+	"The writer a journal entry names when its maker named none (slice WS-RJ1; ADR-035 J.3): for a tool's request the workspace it came for, else 'tools'; for a change no tool asked for — an evaluation's own PackageManager apply:, a method an evaluation installed — 'evaluation', with the workspace it ran in."
+	aBoolean == true ifTrue: [ ^ anOriginOrNil isNil ifTrue: [ 'tools' ] ifFalse: [ 'workspace ', anOriginOrNil ] ].
+	^ anOriginOrNil isNil ifTrue: [ 'evaluation' ] ifFalse: [ 'evaluation in workspace ', anOriginOrNil ]
+]
+
+{ #category : #reading }
+ChangeJournal class >> textOfState: aPriorState [
+	"A code change's prior state (PackageManager >> priorStateOf:: #absent, #noSource, a method's source, a class's or a package's parts — Symbols, Strings, Integers and Arrays of them —, or nil when it was not read) as the text the journal keeps (slice WS-RJ1; ADR-035 J.3) and a replay compares (J.4 item 4): 'absent', 'unknown', 'noSource', 'source:' and the method's source, or 'state:' and the parts written one way only — a Symbol #name, a String quoted with its quotes doubled, an Integer, nil, an Array in parentheses, separated by spaces —, so that two states have one text exactly when they are equal."
+	aPriorState isNil ifTrue: [ ^ 'unknown' ].
+	aPriorState == #absent ifTrue: [ ^ 'absent' ].
+	aPriorState == #noSource ifTrue: [ ^ 'noSource' ].
+	((aPriorState isKindOf: String) and: [ (aPriorState isKindOf: Symbol) not ]) ifTrue: [ ^ 'source:', aPriorState ].
+	^ 'state:', (self partsText: aPriorState)
+]
+
+{ #category : #reading }
+ChangeJournal class >> state: aStateText matches: anotherStateText [
+	"Whether two prior states' texts (textOfState:) name one state (slice WS-RJ1; J.4 item 4): equal texts, or two methods' sources with the same words — whitespace apart, since a method saved through the tools and the same method read back from its Tonel file after a rebuild differ in the whitespace between its pattern and its body (the file's form). Whitespace inside a string literal is compared as whitespace too: such a difference alone is taken for none."
+	aStateText = anotherStateText ifTrue: [ ^ true ].
+	((aStateText beginsWith: 'source:') and: [ anotherStateText beginsWith: 'source:' ]) ifFalse: [ ^ false ].
+	^ aStateText substrings = anotherStateText substrings
+]
+
+{ #category : #reading }
+ChangeJournal class >> partsText: anObject [
+	"The parts of a prior state written one way only (textOfState:)."
+	| out |
+	anObject isNil ifTrue: [ ^ 'nil' ].
+	(anObject isKindOf: Symbol) ifTrue: [ ^ '#', anObject asString ].
+	(anObject isKindOf: String) ifTrue: [ | quoted |
+		quoted := StringBuilder new.
+		quoted nextPut: $'.
+		anObject do: [ :each |
+			each = $' ifTrue: [ quoted nextPut: $' ].
+			quoted nextPut: each ].
+		quoted nextPut: $'.
+		^ quoted contents ].
+	anObject isInteger ifTrue: [ ^ anObject printString ].
+	(anObject isKindOf: Array) ifFalse: [ ^ anObject printString ].
+	out := StringBuilder new.
+	out nextPutAll: '('.
+	anObject doWithIndex: [ :each :index |
+		index > 1 ifTrue: [ out nextPutAll: ' ' ].
+		out nextPutAll: (self partsText: each) ].
+	out nextPutAll: ')'.
+	^ out contents
 ]
 
 { #category : #reading }

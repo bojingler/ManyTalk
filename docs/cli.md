@@ -689,7 +689,7 @@ not on the terminal.
 | `--token-file <file>` | Also writes the URL with the page's token to the file, for a script (ADR-035 D.3; slice WS-MC3): created afresh, readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the serving line and removed at a clean stop and at `SIGHUP`, `SIGINT` and `SIGTERM` — only while it is still the file this server wrote, so that a second server given the same path keeps its own. It replaces only an empty file or one manytalk wrote; a link, a directory or another file at the path is refused, exit 1, and so is the path of `--mcp-token-file`: each token has a file of its own |
 | `--mcp` | Also serves the image's MCP endpoint at `/mcp` ([below](#the-mcp-endpoint-at-mcp)) |
 | `--mcp-token-file <file>` | With `--mcp`: the file the MCP token is written to, alone — by default `~/.manytalk/tokens/<port>.mcp.token`, in the user's home and outside every project —, under `--token-file`'s rules; standard error names the file, never the token. Without `--mcp` a usage error |
-| `--mcp-tools all\|read` | With `--mcp`: every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md)) — browsing, the transcript, `image_info` and the diagnostics alone —, a boundary here: no request on `/mcp` evaluates, changes code or cancels, and the MCP token opens nothing else. Without `--mcp` a usage error |
+| `--mcp-tools all\|read` | With `--mcp`: every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md)) — browsing, the transcript, `image_info`, the diagnostics and `checkpoint` (which writes the journal, not code) alone —, a boundary here: no request on `/mcp` evaluates, changes code or cancels, and the MCP token opens nothing else. Without `--mcp` a usage error |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 Both directories must exist and be directories (else exit 1). Under `--sources-dir` the image may
@@ -815,7 +815,7 @@ or printed unless `--web-port` asks (D.2).
 | `--web-port <n>` | Also serves the browser tools on 127.0.0.1 at the port (0 picks a free one) on the same image, sharing its sources writer, so that the developer watches the agent's work; a tab's **Cancel…** of a workspace's evaluation reaches the endpoint. Needs `--token-file` |
 | `--token-file <file>` | With `--web-port`: the file the browser tools' URL, with the page's token, is written to — created afresh, readable by its user alone (mode 0600 on POSIX), removed at a clean stop; standard error names the file, never the token ([SECURITY.md](../SECURITY.md)). It replaces only an empty file or one it wrote; a link, a directory or another file at the path is a usage error |
 | `--trace-file <file>` | Copies every line read and every message written, each after the milliseconds since the start and `<` or `>`, to the file, created afresh and readable by its user alone: what the client sent and was answered, sources and print strings among them. It replaces only an empty file or a trace; anything else at the path is a usage error |
-| `--mcp-tools all\|read` | Every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md); slice WS-MC3): browsing, the transcript, `image_info` and the diagnostics alone. Over stdio a profile, not a boundary: the process that starts the image owns it |
+| `--mcp-tools all\|read` | Every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md); slice WS-MC3): browsing, the transcript, `image_info`, the diagnostics and, since slice WS-RJ1, `checkpoint` (it writes the journal, not code) alone. Over stdio a profile, not a boundary: the process that starts the image owns it |
 | `--list-tools` | Prints the tool table of a fresh image — the `tools/list` definitions, one JSON object a line, in the table's order — and exits 0, serving nothing (ADR-035 H.5); with `--project` it builds the project's image under the project's lock, as a start does; not with `--web-port` or `--trace-file` |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
@@ -842,6 +842,24 @@ requests ([SECURITY.md](../SECURITY.md)). **Standard error never holds the image
 written to it passes a writer thread through a queue of at most 1 MiB, and what does not fit — a
 client that does not read standard error — is dropped and counted in a last line; a standard error
 whose reader went away ends nothing, and the clean stop runs.
+
+**Recovery: the change journal and the snapshots** ([ADR-035 J](adr/ADR-035-claude-code-mcp.md);
+the administrator's decision D122; slice WS-RJ1). Under `--project` the command keeps the project's
+change journal in `<dir>/build/journal/` (owner-only, [SECURITY.md](../SECURITY.md)): every code
+change, evaluation, test run and method an evaluation installed, appended before its reply, and at
+each unit's close — a `checkpoint` call followed by a moment with no call in flight — a snapshot of
+the sources root's Tonel files. A start that finds the last session's journal without its clean
+stop (the process crashed or was killed) recovers it before the build, said on standard error: the
+image's own writes since the last closed unit are taken back, hand edits kept, the methods
+evaluations installed are installed again and everything after the unit is offered to the agent
+(`replay_entry`, `replay_unit`); a start after a clean stop begins a new session, five kept. Before
+every call the endpoint compares the sources root with its last snapshot and its writes since; a
+file that no longer matches (Claude Code's rewind, a checkout, a hand edit) refuses the code tools
+that write its class or package — a file a removal's reply asked to delete is expected —, and no
+unit closes until `rewind_image` rebuilds the image from the files in the same process, the channel
+kept (taking the files as they are needs the user's approval, which WS-MV3 brings). `manytalk serve
+--project --mcp` keeps the journal and recovers at its start in the same way; its `rewind_image`
+asks for a restart of the server. Nothing of `build/journal/` is committed.
 
 **`manytalk mcp header --token-file <file>`** (or **`--port <n>`**, the default file of the server
 on that port, `~/.manytalk/tokens/<n>.mcp.token`; [ADR-035 D.3](adr/ADR-035-claude-code-mcp.md);

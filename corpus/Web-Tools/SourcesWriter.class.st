@@ -6,6 +6,8 @@ The requests (my actor protocol; a ToolSession asks them with request:withArgume
 
 Under a project (manytalk serve --project; ADR-035 B.4, B.5, the administrator's decision D119; slice WS-AP1) the directory is the project's sources root and I am confined to the application's packages: the host hands me their names (spawnOn:applicationPackages:, applicationPackages), and I write the files of an application package alone — one of those names, or a package defined at run time, which has no other root —, never a file of a package of the kernel's root: a kernel class's own file is left alone when an extension of the application changes it, and a kernel package's package.st is a warning, not a write. ToolSession asks me for the names (applicationPackages) and refuses before effect every change that would alter what the kernel's root defines; I am the second line, so that one image never has two rules. Without a project I write every package PackageManager knows, as before.
 
+Since slice WS-RJ1 (ADR-035 J.3) a unit's snapshot of the sources root is taken in my turn (snapshotUnit:, the host's sourcesSnapshot), so that it never sees half a change; and the host follows each of my writes, so that a comparison of the root before a call (J.7) knows what it should hold.
+
 What I never do: write outside the directory or any file but those three kinds (the host refuses it whatever I ask: mt_net::sources), write inside a transaction (fileWrite is an external effect, refused before effect), or change the image. The files are the user's working copy: a file edited on disk while the image runs keeps those edits outside the chunk I replace, and the image's version of a method wins inside it. For the tests I am built over another file access than SystemFile (on:files:, RecordingFiles) and used as a plain object, my requests sent directly."
 Class {
 	#name : #SourcesWriter,
@@ -130,6 +132,16 @@ SourcesWriter >> headerExtrasOfClassNamed: aClassName [
 	headerEnd isNil ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
 	extras := self headerExtrasOf: (bytes decodeUtf8From: 1 to: headerEnd).
 	^ { extras at: 'type' ifAbsent: [ nil ]. extras at: 'exportDescriber' ifAbsent: [ nil ] } asReadOnlyCopy
+]
+
+{ #category : #requests }
+SourcesWriter >> snapshotUnit: aUnit [
+	"Unit aUnit's snapshot of the sources root (ADR-035 J.3; slice WS-RJ1), taken in my turn, so that it never sees half a change: my turns are the one writer of the files. Answers the snapshot's JSON text — { unit, manifest, files, bytes, stored } — through the host's sourcesSnapshot (SystemJournal snapshot:, or the tests' file access when it answers snapshot:), or a read-only { #failed. why } when the host refused."
+	^ [ (files respondsTo: #snapshot:)
+			ifTrue: [ files snapshot: aUnit ]
+			ifFalse: [ SystemJournal snapshot: aUnit ] ]
+		on: Error
+		do: [ :error | error return: { #failed. error messageText asString } asReadOnlyCopy ]
 ]
 
 { #category : #requests }

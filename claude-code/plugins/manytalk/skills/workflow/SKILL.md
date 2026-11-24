@@ -166,10 +166,10 @@ Which tool for what:
   (`git rm`). A class moved to another package leaves its old file, named the same way.
 - **A write that failed** leaves the image's change in place, with a warning naming the file:
   saving again closes the gap. Check `git status` after a batch of changes.
-- **Files edited by hand while the server runs** are not seen by the image. Change a loaded
-  package through the tools. After editing files on disk (a merge, a checkout, an edit of
-  `project.st`), reconnect the server in `/mcp`: a fresh image is built from the files, and what
-  only the old image held is gone.
+- **Files edited by hand while the server runs** are not taken into the image. Change a loaded
+  package through the tools. The image notices such an edit — a merge, a checkout, Claude Code's
+  `/rewind` — before the next call (`filesChanged`, section 9); after an edit of `project.st`,
+  reconnect the server in `/mcp`.
 
 ## 5. Limits, cancelling and long work
 
@@ -206,7 +206,9 @@ something unexpected.
 | a change listed as not written in `image_info` | Made by evaluation: save it through the tools, or let it go with the image. |
 | the server marked failed in `/mcp` | Its standard error says why; **Reconnect** builds a fresh image from the files. Everything written is in the files; objects and handles are gone. |
 | a start refused naming another process | Another `manytalk mcp` or `manytalk serve --project --mcp` serves this project (`build/mcp.lock`), and a second server for the same project is currently refused: stop the other one, or attach to it. |
-| the image disagrees with the files | Files were edited on disk: reconnect the server. |
+| the image disagrees with the files | Files were edited on disk or rewound: `filesChanged` names them; section 9. |
+| `filesChanged` refusing a code tool | The files of that call's class or package differ from the image: `rewind_image` (section 9). |
+| `restarted` | The image restarted for `rewind_image` while this call ran: ask again. |
 | `manytalk test --project .` fails where `run_tests` passed | The image held something the files lack: `git status`, `image_info`'s changes not written, a removal whose file stayed. |
 
 ## 8. Resources for the person
@@ -216,3 +218,33 @@ mention: a class's Tonel text (`manytalk://class/{name}`), a package's
 (`manytalk://package/{name}`), the transcript (`manytalk://transcript`) and the image's
 information (`manytalk://image`). Typing `@` in Claude Code lists them under the server. An agent
 uses the tools instead.
+
+## 9. Recovery: units, crashes and rewinds
+
+The server keeps the project's change journal under `build/journal/` (git-ignored, owner-only):
+every code change, evaluation and test run, and at each **unit**'s close a snapshot of the
+project's files. Recovery goes back to a unit, never to a single message.
+
+- **Close a unit when a piece of work is done**: call `checkpoint` with no arguments. Its answer
+  has no content; the unit closes at the next moment no call is in flight. The plugin's hooks call
+  it too at a turn's end and before the next prompt. No unit closes while the files differ from
+  the image.
+- **After a crash** (the server failed; **Reconnect** in `/mcp`): the start recovers to the last
+  closed unit — the image's own writes since are taken back from the journal, edits made by hand
+  are kept, the methods evaluations installed are installed again (not written). `image_info`'s
+  `recovery` and the next reply list the files restored and kept and the **offered** entries:
+  apply the changes you still want with `replay_entry` (`seq`) or `replay_unit` (`unit`); each is
+  applied only if its target is as the entry found it, and refused otherwise. An offered
+  evaluation is never run again by itself: `evaluate` it again if it is still needed.
+- **`filesChanged`**: the project's files no longer match the image — Claude Code's `/rewind`, a
+  checkout, a hand edit. A code tool that writes a changed file's class or package is refused
+  before any effect; others go on and report it. `rewind_image` rebuilds the image from the files
+  — by default the unit they match (the reply names it), else the last closed unit — and offers
+  what came after; `replay_unit` undoes a rewind that went too far. The workspaces close; open a
+  new one. Under `manytalk serve --mcp`, restart the server instead.
+- **When files differ, ask the user**: name the files `filesChanged` lists and ask whether to
+  rebuild the image from them (`rewind_image`; under `manytalk serve --mcp` a restart of the
+  server). Calls of other classes go on meanwhile; never write the image's version over a file the
+  user changed without asking.
+- **A file a removal's reply asked you to delete** is expected: deleting it changes nothing here.
+- The user has `/manytalk:rewind-image [unit]` for the same rewind by hand.

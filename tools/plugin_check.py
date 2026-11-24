@@ -26,7 +26,9 @@ and ``docs/claude-code.md`` in the same change") that a tool can see:
   which ``manytalk mcp --list-tools`` prints from a fresh image — a name is an
   ``mcp__plugin_manytalk_image__<tool>`` anywhere, or an inline code span that is a snake_case word
   (``save_method``) outside fenced blocks, a few words of Claude Code's own aside
-  (``NOT_TOOLS``) —, every mock (``evals/mocks/image/<tool>.md``) mocks a tool of the table;
+  (``NOT_TOOLS``); the commands' files too (``commands/*.md``) —, every hook of type ``mcp_tool``
+  (``hooks/hooks.json``) calls the plugin's server, a tool of the table with that tool's arguments,
+  within J.5's 5 seconds (slice WS-RJ1), every mock (``evals/mocks/image/<tool>.md``) mocks a tool of the table;
   ``workflow/references/tools.md`` is the table's rendering (``render_tools_md``) and
   ``evals/mocks/image/_tools.json`` the listing as ``tools/list`` answers it;
 - **examples**: every Smalltalk example a skill marks to run evaluates under ``manytalk run
@@ -91,6 +93,11 @@ MOCKS_DIR = EVALS_DIR / "mocks" / "image"
 TOOLS_MD = SKILLS_DIR / "workflow" / "references" / "tools.md"
 TOOLS_JSON = MOCKS_DIR / "_tools.json"
 GUIDE = Path("docs") / "claude-code.md"
+# The recovery's plugin parts (ADR-035 J.5, J.7; slice WS-RJ1): the hooks and the command.
+HOOKS = PLUGIN_DIR / "hooks" / "hooks.json"
+COMMANDS_DIR = PLUGIN_DIR / "commands"
+# J.5: a hook's limit, so that it never holds a turn up.
+HOOK_TIMEOUT = 5
 # The evals' scratch project: the example project of the repository, written into a run's empty
 # workspace by every case's scaffold script, and the agent mock's copy of its sources.
 SCRATCH_SOURCE = Path("examples") / "shapes"
@@ -136,7 +143,9 @@ MOCK_KEYS = {"type", "expect", "error", "abort_when", "tools"}
 # are no tool of the image. Keep it short: every other snake_case code span must be a tool.
 NOT_TOOLS = {"user_config", "allowed_tools", "max_turns", "timeout_seconds", "tool_used",
              "tool_order", "file_exists", "input_match", "mock_calls", "last_message",
-             "scaffold_script", "add_dirs", "schema_version", "expected_outcome"}
+             "scaffold_script", "add_dirs", "schema_version", "expected_outcome",
+             # Claude Code's hooks (slice WS-RJ1): a hook's type and the Stop input's field.
+             "mcp_tool", "background_tasks"}
 
 SNAKE_RE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+")
 PREFIXED_RE = re.compile(re.escape(TOOL_PREFIX) + r"([A-Za-z0-9_*]+)")
@@ -827,6 +836,8 @@ def check_tools(root: Path, listing: list[dict]) -> tuple[list[str], str]:
     if (root / EVALS_DIR).is_dir():
         files += sorted(p for p in (root / EVALS_DIR).rglob("*.md")
                         if not _is_results(p.relative_to(root)))
+    if (root / COMMANDS_DIR).is_dir():
+        files += sorted((root / COMMANDS_DIR).glob("*.md"))
     seen = set()
     for path in files:
         rel = path.relative_to(root).as_posix()
@@ -839,9 +850,55 @@ def check_tools(root: Path, listing: list[dict]) -> tuple[list[str], str]:
                 problems.append(f"{rel}:{line}: names the tool {name!r}, which the image's table "
                                 "lacks (manytalk mcp --list-tools)")
     arguments = {d["name"]: set(d.get("inputSchema", {}).get("properties", {})) for d in listing}
+    problems += check_hook_tools(root, table, arguments)
     problems += check_mock_tools(root, table, arguments)
     problems += check_grader_arguments(root, arguments)
     return problems, f"ok ({len(table)} tools in the image, {len(seen & table)} named)"
+
+
+def check_hook_tools(root: Path, table: set[str], arguments: dict[str, set[str]]) -> list[str]:
+    """The plugin's hooks (ADR-035 J.5; slice WS-RJ1): ``hooks/hooks.json`` reads, and every hook
+    of type ``mcp_tool`` calls the plugin's own server ``plugin:manytalk:image``, a tool of the
+    image's table, with arguments of that tool alone, within J.5's 5 seconds."""
+    path = root / HOOKS
+    if not path.is_file():
+        return []
+    rel = path.relative_to(root).as_posix()
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return [f"{rel}: does not read as JSON: {error}"]
+    events = config.get("hooks") if isinstance(config, dict) else None
+    if not isinstance(events, dict):
+        return [f"{rel}: no hooks object"]
+    problems: list[str] = []
+    server = f"plugin:{NAME}:{SERVER}"
+    for event, matchers in events.items():
+        for matcher in matchers if isinstance(matchers, list) else []:
+            hooks = matcher.get("hooks") if isinstance(matcher, dict) else None
+            for hook in hooks if isinstance(hooks, list) else []:
+                if not isinstance(hook, dict) or hook.get("type") != "mcp_tool":
+                    continue
+                where = f"{rel}: {event}"
+                if hook.get("server") != server:
+                    problems.append(f"{where}: calls the server {hook.get('server')!r}, not "
+                                    f"{server!r}")
+                tool = hook.get("tool")
+                if tool not in table:
+                    problems.append(f"{where}: names the tool {tool!r}, which the image's table "
+                                    "lacks (manytalk mcp --list-tools)")
+                    continue
+                given = hook.get("input") or {}
+                unknown = sorted(set(given) - arguments.get(tool, set())) \
+                    if isinstance(given, dict) else ["(not an object)"]
+                if unknown:
+                    problems.append(f"{where}: passes {unknown} to {tool!r}, which takes "
+                                    f"{sorted(arguments.get(tool, set()))}")
+                timeout = hook.get("timeout")
+                if not isinstance(timeout, (int, float)) or not 0 < timeout <= HOOK_TIMEOUT:
+                    problems.append(f"{where}: its timeout {timeout!r} is not within J.5's "
+                                    f"{HOOK_TIMEOUT} seconds")
+    return problems
 
 
 def check_mock_tools(root: Path, table: set[str], arguments: dict[str, set[str]]) -> list[str]:

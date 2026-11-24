@@ -21,6 +21,8 @@ In `main`, not released: the plugin ships with the release after 0.5.
 | `claude-code/plugins/manytalk/.claude-plugin/plugin.json` | the plugin: its name, the release's version, and one option, `manytalk`, the binary |
 | `claude-code/plugins/manytalk/.mcp.json` | the MCP server `image`: `${user_config.manytalk} mcp --project ${CLAUDE_PROJECT_DIR}`, a call's wall clock 1 560 s |
 | `claude-code/plugins/manytalk/skills/<name>/` | the six skills, each a `SKILL.md` with its `references/` |
+| `claude-code/plugins/manytalk/hooks/hooks.json` | the recovery's end intents: `Stop` and `UserPromptSubmit` call the image's `checkpoint` (ADR-035 J.5) |
+| `claude-code/plugins/manytalk/commands/rewind-image.md` | `/manytalk:rewind-image [unit]`, the user's command (ADR-035 J.7) |
 | `claude-code/plugins/manytalk/evals/` | the evals: cases, mocks of the server, the scratch project |
 
 - **The server.** Claude Code starts `manytalk mcp --project <the project>` at the session's start
@@ -45,8 +47,18 @@ In `main`, not released: the plugin ships with the release after 0.5.
 
 - **The option** `manytalk` is the command the server starts: `manytalk` on `PATH` by default,
   else the binary's path in an unpacked release.
-- **No hooks and no commands yet**: the recovery's hooks and `/manytalk:rewind-image` come with
-  slice WS-RJ1 (ADR-035 J.9).
+- **The hooks** ([ADR-035 J.5](adr/ADR-035-claude-code-mcp.md); slice WS-RJ1): at a turn's end
+  (`Stop`) and before the next prompt (`UserPromptSubmit`) a hook of type `mcp_tool` calls
+  `plugin:manytalk:image`'s `checkpoint`, 5 seconds at most: an end intent, after which the image
+  closes the unit — a snapshot of the project's files in its change journal — at its next moment
+  with no call in flight. The answer has no content, so a hook adds nothing to the context; a hook
+  is a hint, never the only source of a unit, and fails without effect when the image hangs. The
+  `Stop` hook passes Claude Code's `background_tasks`, which hold the close while background work
+  runs. No prompt text reaches the image.
+- **The command** `/manytalk:rewind-image [unit]` (J.7; only the user invokes it): the image
+  rebuilt from the files as they were at a unit's close — the unit they now match after `/rewind`,
+  a checkout or a hand edit, by default — with every later change offered for `replay_entry` and
+  `replay_unit`. The workflow skill's section 9 is the agent's side of recovery.
 
 ## 2. Installing it
 
@@ -145,8 +157,10 @@ python3 -B tools/plugin_check.py --static           # the checks that need no bi
 - **tools**: every tool a skill, this page or an eval names is in the image's table, which
   `manytalk mcp --list-tools` prints from a fresh image — a name is an
   `mcp__plugin_manytalk_image__<tool>` anywhere, or an inline code span that is a snake_case word —;
-  every mock mocks a tool of the table; the workflow skill's `references/tools.md` and the evals'
-  `mocks/image/_tools.json` are the table's renderings;
+  every mock mocks a tool of the table; the commands' files are read as the skills are, and every
+  hook of type `mcp_tool` calls `plugin:manytalk:image`, a tool of the table with that tool's
+  arguments, within J.5's 5 seconds (slice WS-RJ1); the workflow skill's `references/tools.md` and
+  the evals' `mocks/image/_tools.json` are the table's renderings;
 - **examples**: every example a skill marks evaluates to what it shows, under
   `manytalk run --eval` over the fresh image — a fenced block ```` ```smalltalk run ```` ends with
   its expected standard output, one `"=> <line>"` comment a line (a `"` inside doubled); a block
