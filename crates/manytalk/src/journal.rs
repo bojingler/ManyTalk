@@ -532,6 +532,7 @@ impl Journal {
     }
 
     /// The journal's directory.
+    #[cfg(test)]
     pub fn layout(&self) -> &Layout {
         &self.layout
     }
@@ -556,6 +557,26 @@ impl Journal {
             return Err(format!("no unit {unit} is closed in this session's journal"));
         }
         self.recover(&reading, unit, Reason::Rewind, force, pending)
+    }
+
+    /// After a rewind that could not recover (`reason`): the record the next image reads says so,
+    /// carrying `pending`, with the next numbers read from the journal, so that the session goes
+    /// on over the files as they are.
+    pub fn rewind_failed(&self, reason: &str, pending: Value) {
+        let reading = fs::read(self.layout.journal())
+            .map(|bytes| read::read(&bytes))
+            .unwrap_or_default();
+        let next_seq = reading.last_seq() + 1;
+        let next_unit = reading.last_unit().map_or(0, |u| u + 1);
+        let mut record = self.record_of(next_seq, next_unit, "continued", None, pending, &[]);
+        // `failed`, read by the next image's endpoint: the rewind's call answered with it.
+        if let Ok(Value::Object(mut members)) = json::parse(record.as_bytes()) {
+            members.push(("failed".to_string(), Value::str(reason)));
+            record = json::render(&Value::Object(members));
+        }
+        let mut state = lock(&self.state);
+        state.record = record;
+        state.expected.clear();
     }
 
     /// J.4 to `unit` over `reading`: the files restored, the record made.
@@ -1164,6 +1185,24 @@ impl Journal {
         }
         state.written.insert(write.rel, write.hash);
     }
+}
+
+/// A restart request of the image's (`McpEndpoint >> rewindRequest`, ADR-035 J.7):
+/// `{ "restart": "rewind", "unit": n or null, "force": bool, "pending": … }`, read as untrusted
+/// as any text of the image's. Answers the unit, whether forced, and the pending call.
+pub fn parse_restart(text: &str) -> Result<(Option<u64>, bool, Value), String> {
+    let value = json::parse(text.as_bytes()).map_err(|error| error.to_string())?;
+    if value.get("restart").and_then(Value::as_str) != Some("rewind") {
+        return Err("not a rewind's request".to_string());
+    }
+    let unit = match value.get("unit") {
+        None | Some(Value::Null) => None,
+        Some(Value::Int(n)) if *n >= 0 => Some(*n as u64),
+        Some(_) => return Err("the unit is no count".to_string()),
+    };
+    let force = matches!(value.get("force"), Some(Value::Bool(true)));
+    let pending = value.get("pending").cloned().unwrap_or(Value::Null);
+    Ok((unit, force, pending))
 }
 
 fn count_of(files: &Value, key: &str) -> usize {

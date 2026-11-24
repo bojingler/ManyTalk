@@ -1024,6 +1024,15 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // under that command alone — the next line of its input, a line to its output.
     entry("stdioReadLine", E::External, system::host_operation),
     entry("stdioWriteLine", E::External, system::host_operation),
+    // ADR-035 J.3, J.4, J.7 (slice WS-RJ1): the change journal of `manytalk mcp --project`, which
+    // the host grants under that command alone — the confined append, the sources root's
+    // snapshot and comparison, the hash of a write, the start's record and an offered entry.
+    entry("fileAppend", E::External, system::host_operation),
+    entry("sourcesSnapshot", E::External, system::host_operation),
+    entry("sourcesCompare", E::External, system::host_operation),
+    entry("sourcesWritten", E::External, system::host_operation),
+    entry("journalRecovery", E::External, system::host_operation),
+    entry("journalEntry", E::External, system::host_operation),
     // Concurrency and scheduling (ADR-011 A.1, B, C.4, G; M2 slice 1). The harness's checkpoints
     // run inside an attempt and are never rolled back (ADR-019 B.8, H.2).
     entry_tx(
@@ -1583,10 +1592,12 @@ mod tests {
         // channel, `stdioReadLine` and `stdioWriteLine` (ADR-035 C.3); slice WS-MC2's two of the
         // test runner's hygiene in the image, `scheduleInstalled` and `faultClear` (ADR-035 E.3);
         // slice WS-FC1's `frozenCodeStats`, the frozen code region's record (ADR-033 H.1); slice
-        // WS-FC3's `collectCodeGarbage`, the region's re-form on request (ADR-033 G.7, H.9).
+        // WS-FC3's `collectCodeGarbage`, the region's re-form on request (ADR-033 G.7, H.9); slice
+        // WS-RJ1's six of the change journal (ADR-035 J.3, J.4, J.7): `fileAppend`,
+        // `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`.
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
