@@ -2936,6 +2936,14 @@ WS-K35's test waits. `tests/mcp.rs`: `sighup_stops_cleanly_while_an_evaluation_r
 Transcript drained, the lock released, the next start taking it). None was run on Windows: the
 Windows machine is back on 2026-11-26.
 
+**Checks** (the release machine, 2026-11-24 10:02, debug builds, the machine shared with other
+slices): `tests/serve.rs` 35 legs, `tests/mcp.rs` 14, `tests/cli.rs` 4, the binary's 89 unit tests
+and `mt-platform`'s 35 pass; clippy (`-D warnings`, all targets) of `manytalk` and `mt-platform`
+for macOS and for `x86_64-pc-windows-msvc`, rustdoc (`-D warnings`) of both for both, rustfmt,
+`tools/docs_check.py` and `tools/cli_doc_check.py` with its tests are clean. Indicative, not
+measurements: a `SIGHUP` ended the first `serve` of its leg in 21 ms, and `manytalk mcp`'s clean
+stop after one took 120 ms with an evaluation running; the lock's chain of nine starts takes 30 s.
+
 **Departures and decisions of the slice, each with its reason.**
 
 1. *The lock under every `--project`* (item 1 above): B.5 makes the browser a writer.
