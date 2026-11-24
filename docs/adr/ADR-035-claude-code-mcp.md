@@ -1462,8 +1462,9 @@ disk" — pull, the note with the next result. The image gives the same through 
    naming it, before the call's own result. C.4's `changesElsewhere` becomes these notices. A notice
    is *delivered* when a reply carrying it was sent and not cancelled, within the size Claude Code
    passes inline (a reply that would exceed its 50 000 characters, saved to a file the model may not
-   read, delivers none, and the next reply repeats them), or when a watch task's completed result
-   was fetched (item 5); the hook's note (item 7) delivers none.
+   read, delivers none, and the next reply repeats them). Nothing else delivers: neither a watch
+   task's result (item 5), which may reach the model after Claude's next step, nor the hook's note
+   (item 7).
 2. **The notice gate.** Before a workspace's call that changes code or runs code — `save_method`,
    `remove_method`, `remove_protocol`, `define_class`, `remove_class`, `define_package`,
    `remove_package`, `adopt_changes`, `evaluate`, `run_tests` — the endpoint settles the notifier
@@ -1485,28 +1486,41 @@ disk" — pull, the note with the next result. The image gives the same through 
    workspaces.
 5. **A watch task** (push, question K1): `watch_changes { workspace }`, for a client whose request
    carries the tasks extension, is answered as a task (`pollIntervalMs` 2 000) that completes with
-   the workspace's notices once there are any; the skill opens one per workspace and opens it again
-   after each result. A workspace holds one; it is no call in flight for J.5's quiet points; it ends
-   with the workspace. Without the extension the tool answers at once with what is pending.
+   the workspace's notices once there are any, or empty after ten minutes; the skill opens one per
+   workspace and opens it again after each result. A workspace holds one; it is no call in flight
+   for J.5's quiet points; it ends with the workspace. Without the extension the tool answers at
+   once with what is pending. Its result tells Claude sooner but delivers nothing: the notices stay
+   undelivered until a reply heads them, so the gate holds Claude's next write either way. It is
+   opt-in — a `userConfig` option of the plugin, `watch`, off by default, passed to `manytalk mcp`
+   and named in `image_info` —, because Claude Code's settings that make Claude wait for its calls
+   (`CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` at `0`, `CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND` at `1`)
+   would turn a watch task into a call the session waits on, up to its ten minutes; the guide says
+   not to switch it on with them. A result that wakes an idle Claude carries no request of the
+   user's: the skill has Claude report the change and ask the user what to do, never act on it
+   unasked.
 6. **The approval** (question K4). A write that would replace a version another writer made — the
    target's latest change not this workspace's, whatever base the write names, a merge included —
    asks the user, not the model: the image answers with an `elicitation/create` in form mode — the
    target, who changed it and when, the two versions' difference cut to 40 lines (sources, no
-   credential, as form mode allows), one choice, `replace` or `keep` — inside a task's
-   `input_required` status where the call is a task (the path Claude Code documents), else as an
-   `InputRequiredResult` of the call (inferred, not documented by Claude Code: WS-MV3's session
-   confirms it). The answer is read from the retried request's `inputResponses` and `requestState`
-   alone, never from tool arguments, and the `requestState` carries an HMAC under a key of 16 bytes
-   of operating-system entropy made at the endpoint's start, the tool, a digest of its arguments,
-   the workspace, the other change's `seq`, the target's state and an expiry of ten minutes,
-   consumed once (the multi round-trip page's rules). `replace`, with the target still as the user
-   saw it, applies the write, journaled with both states (J.3); `keep`, `decline` or `cancel` change
-   nothing, and the tool answers `declined` with the other version. Since the rule asks whenever the
-   other writer's version would be replaced, reading again and saving again asks again: no memory of
-   declines is needed, and no base passes round the user. A client that cannot show the dialog
-   (Claude Code with `-p`, which declares elicitation all the same) never answers it, and nothing is
-   written; the skill then has Claude tell the user. Once Claude's version stands, its next write to
-   the target asks nothing.
+   credential, as form mode allows), one choice, `replace` or `keep` — as an `InputRequiredResult`
+   of the call. No write is answered as a task, so that Claude never goes on working before a write
+   has settled; the approval therefore rests on the plain call's multi round-trip path, which the
+   specification gives every `tools/call` but Claude Code documents only inside a task's
+   `input_required` status: WS-MV3's session confirms it. Should it not show the dialog, the
+   fallback is to answer such a write as a task whose status is `input_required` (the documented
+   path), and while it waits the workspace's other calls of item 2 are refused `awaitingApproval`,
+   so that Claude cannot build on a write that has not settled. The answer is read from the retried
+   request's `inputResponses` and `requestState` alone, never from tool arguments, and the
+   `requestState` carries an HMAC under a key of 16 bytes of operating-system entropy made at the
+   endpoint's start, the tool, a digest of its arguments, the workspace, the other change's `seq`,
+   the target's state and an expiry of ten minutes, consumed once (the multi round-trip page's
+   rules). `replace`, with the target still as the user saw it, applies the write, journaled with
+   both states (J.3); `keep`, `decline` or `cancel` change nothing, and the tool answers `declined`
+   with the other version. Since the rule asks whenever the other writer's version would be
+   replaced, reading again and saving again asks again: no memory of declines is needed, and no base
+   passes round the user. A client that cannot show the dialog (Claude Code with `-p`, which
+   declares elicitation all the same) never answers it, and nothing is written; the skill then has
+   Claude tell the user. Once Claude's version stands, its next write to the target asks nothing.
 7. **Between turns**: the plugin's `UserPromptSubmit` hook, of type `mcp_tool`, calls a new tool,
    `notices`, with Claude Code's `${session_id}` as its `client`, and its answer becomes
    `additionalContext`: counts and the workspaces' numbers alone, no free text ("2 changes by other
@@ -1514,9 +1528,10 @@ disk" — pull, the note with the next result. The image gives the same through 
    context reaches Claude as a system reminder. It stays within J.5's 5 seconds and says nothing
    when nothing changed; J.5's rule that a hook adds no context is amended for it alone.
 8. **The skills** (WS-CC1): the workspace on every call; `watch` what was taken into account outside
-   the tools and `unwatch` what no longer matters; keep a watch task open; on notices, read again
-   before building on what changed; on `dependenciesChanged`, `stale` or `declined`, read, merge and
-   tell the user.
+   the tools and `unwatch` what no longer matters; keep a watch task open where `image_info` says
+   the watch is on; on a watch task's result that wakes it, report the change and ask the user,
+   never act on it unasked; on notices, read again before building on what changed; on
+   `dependenciesChanged`, `stale` or `declined`, read, merge and tell the user.
 
 *The test: does Claude learn of a change to something it took into account before it acts on it?*
 
@@ -1616,12 +1631,12 @@ earlier unit's snapshot keeps J.7's `rewind_image`.
 
 | Slice | What | Size | After | Machines |
 |---|---|---|---|---|
-| WS-MV1 | The stream in the image (K.3): the notifier's `seq`, origins and packages, the ring, `changes.subscribe`, the counting gaps, the code-modification primitives announcing and the unannounced epoch as a gap; and, unless question K1 chooses (c), the registry (K.2): `CodeAspect`, `addDependent:`, `update:with:from:`, the matching, the bounds; corpus tests under both executors | M | question K1 | Release machine |
+| WS-MV1 | The stream in the image (K.3): the notifier's `seq`, origins and packages, the ring, `changes.subscribe`, the counting gaps, the code-modification primitives announcing — outside the build's load step (B.7), which installs the application's methods by the primitive before anything subscribes — and the unannounced epoch as a gap, which changes WS-RJ1's seam (J.9: such a change, today found by the epoch's advances alone, becomes an announced `#installed` entry, the epoch comparison kept as the backstop); and, unless question K1 chooses (c), the registry (K.2): `CodeAspect`, `addDependent:`, `update:with:from:`, the matching, the bounds; corpus tests under both executors | M | question K1 | Release machine |
 | WS-MV2 | The browser (K.3): views that register, the resync, the compare view and the retired second save, the New panes' "absent" base and the protocol field as unsaved text, origins named, **Changes**, **Follow**, the marks, the `activity` events; `docs/web-tools.md`; the browser check's `--edit` leg with a conflict and a gap | M to L | WS-MV1 | Release machine |
-| WS-MV3 | Claude Code (K.4): the registrations, `watch`, `unwatch`, the notices and their delivery, the gate over code-changing and code-running calls, `base` and `workspace` required (toolset 2), `client` from `${CLAUDE_SESSION_ID}`, the watch task and the tasks extension's `tasks/get` and `tasks/cancel`, the elicitation in a task and on a plain call, `notices` and the hook, the skills' rules (with WS-CC1, or after it); the administrator's Claude Code session confirms `input_required` on a plain call, when a task's result reaches the model mid-turn and `${session_id}` in a hook's input | L | WS-MV1 | Release machine; the administrator's Claude Code for one session |
+| WS-MV3 | Claude Code (K.4): the registrations, `watch`, `unwatch`, the notices and their delivery, the gate over code-changing and code-running calls, `base` and `workspace` required (toolset 2), `client` from `${CLAUDE_SESSION_ID}`, the watch task and the tasks extension's `tasks/get` and `tasks/cancel`, the elicitation in a task and on a plain call, `notices` and the hook, the skills' rules (with WS-CC1, or after it); the opt-in `watch` option; the administrator's Claude Code session confirms `input_required` on a plain call — the approval rests on it, else the task fallback with `awaitingApproval` —, when a task's result reaches the model mid-turn and `${session_id}` in a hook's input | L | WS-MV1 | Release machine; the administrator's Claude Code for one session |
 | WS-MV4 | The read-only lock (K.5), if question K1 takes it | S to M | WS-MV2, WS-MV3 | Release machine |
 | WS-MV5 | Two processes and files on disk (K.7, K.8): the base and the compare before every write, the poll feeding the registry, `adopt_changes` and **Load from disk…**; under K6 (b) the lock as a marker under every `--project` and the read-only second process, under (a) the chunk merge, the mutex and a journal per session | M under (b), L under (a) | WS-MV3; WS-RJ1 | Release machine |
-| WS-RJ1 | grows by J.7's refusal per target (K.6) | — | — | Release machine |
+| WS-RJ1 | grows by J.7's refusal per target (K.6), and its seam takes the primitives' announced installs from WS-MV1 (J.9) | — | — | Release machine |
 | WS-MC4 | About half an hour more: two `manytalk mcp` on one project, the lock under `LockFileEx`, the poll's times on NTFS, Claude Code's elicitation dialog on Windows | — | — | The administrator's Windows machine, told a day ahead |
 
 About L to XL in all, by questions K1 and K6. The lock stays as it is until WS-MV5 has merged
@@ -1637,12 +1652,15 @@ extension taken), `corpus/Web-Server/PRIMITIVES.md`, `docs/web-tools.md`, `docs/
 K1. **Claude Code and the browser on one image** (K.2 to K.5): (a) the dependency registry, its
 notices pulled in replies with the gate; (b) (a), and pushed as well by a watch task where Claude
 Code serves MCP tasks; (c) the read-only lock alone; (d) (b) with the read-only lock as a mode the
-user chooses per image (**Claude edits alone**). *Recommended: (b)*. MCP delivers the registry: by
-pull to every client, with the gate before any call that changes or runs code, and by push through
-the tasks extension in Claude Code's interactive sessions — a public beta, v2.1.304 or later, the
-main conversation alone —, which also wakes an idle Claude. The gap left is Claude's action outside
-the image before its next call, narrowed by the task. (d) adds a watch-only mode for S to M; (c)
-gives up contributing; (a) is the fallback should the tasks extension not be wanted.
+user chooses per image (**Claude edits alone**). *Recommended: (b)*. The administrator's condition
+— "If this is not possible via MCP" — is met: MCP delivers the registry. The guarantee is pull, for
+every client: the notices head the replies, and the gate holds any call that changes or runs code
+until they are delivered. Push is an extra: the tasks extension, a public beta in Claude Code's
+interactive sessions (v2.1.304 or later, the main conversation alone), opt-in, which tells Claude
+sooner and wakes an idle Claude — which then reports the change and asks the user, never acting on
+it unasked. The gap left is Claude's action outside the image before its next call, narrowed by the
+task. (d) adds a watch-only mode for S to M; (c) gives up contributing; (a) is (b) without the
+extra.
 
 K2. **What holds Claude back** (K.4): (a) the gate over every call that changes or runs code —
 evaluations and test runs included —, until the pending notices are delivered; (b) the gate over
@@ -1658,12 +1676,14 @@ diligence; (c) misses what Claude saw in an evaluation's or a test's output.
 
 K4. **The user's approval** (K.4 item 6): (a) MCP elicitation from the image whenever a write would
 replace another writer's version, merges included — the answer reaching the image, never the model,
-single-use and bound to the target as the user saw it —, inside a task where Claude Code documents
-it and on a plain call where WS-MV3's session confirms it; nothing written where no dialog can be
-shown; (b) the plugin's `PreToolUse` hook answering `ask`; (c) the skill alone. *Recommended: (a)*:
-it takes elicitation, which A.4 set aside, so that the image enforces the approval for every client
-that can ask; (b) proves nothing to the image and lets the write through with hooks off; (c) rests
-on the model.
+single-use and bound to the target as the user saw it —, on the plain call, since no write is
+answered as a task; that path is the specification's but documented by Claude Code only within
+tasks, so WS-MV3's session confirms it, the fallback a write answered as a task that waits in
+`input_required` while the workspace's other writes are refused; nothing written where no dialog can
+be shown; (b) the plugin's `PreToolUse` hook answering `ask`; (c) the skill alone. *Recommended:
+(a)*: it takes elicitation, which A.4 set aside, so that the image enforces the approval for every
+client that can ask; (b) proves nothing to the image and lets the write through with hooks off; (c)
+rests on the model.
 
 K5. **The classic protocol** (K.2): (a) `CodeAspect` with `addDependent:` and `removeDependent:`,
 dependents receiving `update:with:from:` (the aspect's kind, the change, the aspect), `subscribe:`
