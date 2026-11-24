@@ -115,19 +115,16 @@
 //! standard error names the MCP token's file, never the token. `Host` is checked on every route
 //! and `Origin` on `/ws` and `/mcp` (`HttpRequestHandler`).
 //!
-//! **The project's lock** (C.3; slice WS-MC3b, n6 of WS-MC3's review; slice WS-K38): under
-//! `--project` the command takes `<dir>/build/mcp.lock` before it builds, as `manytalk mcp
-//! --project` does ([`crate::mcp::ProjectLock`]), with `--mcp` or without it — the browser alone
-//! writes the project's sources too (ADR-035 B.5) —, so that one process writes a project's
-//! sources: a second Claude Code session attaches to this server over HTTP, and a `manytalk mcp
-//! --project` or a second `serve --project` for the project is refused at once, naming the holder,
-//! before it builds. Under the lock the command removes the temporary files an interrupted write
-//! left in the sources root, as `manytalk mcp`'s front does
-//! ([`crate::mcp::remove_leftover_temporaries`]). Every exit through the command's own code — a
-//! clean stop, a failed start, a standard output whose reader went away at the serving line —
-//! releases it; a process that ends otherwise — a signal, `SIGKILL`, a crash — leaves its pid, and
-//! the system's lock goes with the process, so the next start takes it over, naming the gone
-//! holder.
+//! **The project's lock** (C.3; slice WS-MC3b, n6 of WS-MC3's review): under `--project --mcp` the
+//! command takes `<dir>/build/mcp.lock` before it builds, as `manytalk mcp --project` does
+//! ([`crate::mcp::ProjectLock`]), so that one MCP endpoint writes a project's sources: a second
+//! Claude Code session attaches to this server over HTTP, and a `manytalk mcp --project` or a
+//! second `serve --project --mcp` for the project is refused at once, naming the holder. The clean
+//! stop releases it, and so do a start that fails and a standard output whose reader went away at
+//! the serving line (slice WS-K38); a process that ends otherwise leaves its pid, and the system's
+//! lock goes with it. `serve --project` without `--mcp`, the browser alone, takes none, as before:
+//! the administrator's decision D139 withdrew slice WS-K38's lock for it ("There should be no
+//! project lock"; the lock's replacement is slice WS-MV0's design).
 //!
 //! # Signals (D134; slice WS-MC3b)
 //!
@@ -147,10 +144,11 @@
 //! ignored, and `serve … &` went on serving through it; `nohup manytalk serve …` has `SIGHUP`
 //! ignored and goes on serving after its terminal closed). Without a token file — no `--mcp`, no
 //! `--token-file` — nothing is caught. `SIGKILL`, a crash and, on Windows, a console's Ctrl-C or
-//! its window closed (exit status `0xC000013A`; catching it would need `SetConsoleCtrlHandler`, a
-//! foreign function no decision covers — ADR-035's notes of slice WS-K38 hold the proposal) still
+//! its window closed (exit status `0xC000013A`; catching it needs `SetConsoleCtrlHandler`, not yet
+//! built — ADR-035's notes of slice WS-K38 hold the design) still
 //! end the process at once and leave the files: the next start on the port replaces a default MCP
-//! token file.
+//! token file. (D139 approved `SetConsoleCtrlHandler` for them, to be built and tested in slice
+//! WS-MC4's Windows visit.)
 //!
 //! # Output policy (SECURITY.md)
 //!
@@ -749,35 +747,25 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     }
     // The front (ADR-035 J.9): what a supervisor would hold across the image's restarts — both
     // tokens (D.3), made here, apart from the image's body, the files they are written to and,
-    // under `--project`, the project's lock.
+    // under `--project --mcp`, the project's lock.
     let tokens = Tokens::make(args.mcp)?;
     let project = crate::project::resolve(&args.project)?;
-    // C.3's lock (slice WS-MC3b, n6 of WS-MC3's review; slice WS-K38): one process writes a
-    // project's sources — `manytalk mcp` over stdio, or this command over HTTP, whose browser
-    // writes them with `--mcp` or without it (B.5). A second Claude Code session attaches to this
-    // server, or is refused by the lock as `manytalk mcp` refuses it, and so is a second server.
-    let lock = match &project {
-        Some(project) => Some(crate::mcp::ProjectLock::take(
+    // C.3's lock (slice WS-MC3b; n6 of WS-MC3's review): one MCP endpoint writes a project's
+    // sources, whether `manytalk mcp` serves it over stdio or this command over HTTP — a second
+    // Claude Code session attaches to this server, or is refused by the lock as `manytalk mcp`
+    // refuses it. A browser-only server takes none (the administrator's decision D139).
+    let lock = match (&project, args.mcp) {
+        (Some(project), true) => Some(crate::mcp::ProjectLock::take(
             &project.project.dir.join("build"),
             "serve",
         )?),
-        None => None,
+        _ => None,
     };
-    // Under the lock no other manytalk writes the sources root: the temporaries a write that was
-    // interrupted left there are removed, as `manytalk mcp`'s front removes them (C.3; slice
-    // WS-K38, WS-MC3b's departure 6).
-    if let Some(project) = &project {
-        for removed in crate::mcp::remove_leftover_temporaries(&project.project.sources_root()) {
-            errln!(
-                "manytalk serve: removed {}, a temporary file an interrupted write left",
-                removed.display()
-            );
-        }
-    }
     let mut files = TokenFiles::catching_signals();
     let result = serve_with(args, project.as_ref(), &tokens, &mut files);
     // A start that failed leaves no token file behind; a clean stop removes them too, and so does
-    // a serving line whose reader went away; each releases the lock (slice WS-K38).
+    // a serving line whose reader went away (slice WS-K38); each releases the lock when there is
+    // one.
     files.remove();
     if let Some(lock) = lock {
         lock.release();
@@ -941,8 +929,8 @@ fn serve_with(
     {
         // A reader of standard output that went away ends the server quietly with the status of
         // slice WS-K7 (`crate::output`), here through the command's own return, so that the token
-        // files are removed and the project's lock released (slice WS-K38); any other failure is
-        // the start's error, as before.
+        // files are removed and, under `--project --mcp`, the project's lock released (slice
+        // WS-K38); any other failure is the start's error, as before.
         let mut out = std::io::stdout().lock();
         let written = writeln!(out, "serving {url}")
             .and_then(|()| writeln!(out, "{}", stdin.hint()))

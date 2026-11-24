@@ -3884,8 +3884,8 @@ fn start_with_token_files(image: &Path, page_file: &Path, mcp_file: &Path) -> Se
     )
 }
 
-/// Sends `signal` (`-INT`, `-TERM`, `-HUP`, `-KILL`) to the process `pid` with `/bin/kill`, run as
-/// a process.
+/// Sends `signal` (`-INT`, `-TERM`, `-HUP`) to the process `pid` with `/bin/kill`, run as a
+/// process.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn send_signal(signal: &str, pid: u32) {
     let sent = Command::new("/bin/kill")
@@ -4044,7 +4044,6 @@ fn signal_number(signal: &str) -> i32 {
     match signal {
         "-HUP" => 1,
         "-INT" => 2,
-        "-KILL" => 9,
         "-TERM" => 15,
         other => panic!("no number for {other}"),
     }
@@ -4351,239 +4350,90 @@ fn serve_project_mcp_takes_the_projects_lock() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The pid of a process that has exited: `manytalk version`, run to its end (a pid reused since
-/// would only keep what the test expects removed), as `mcp.rs`'s tests take one.
-fn gone_pid() -> u32 {
-    let mut gone = manytalk()
-        .arg("version")
-        .stdout(Stdio::null())
+/// Starts `manytalk serve --port 0` with `args` and its standard output's reader gone before the
+/// serving line, and answers its status and standard error once it has ended.
+fn serve_without_a_reader(args: &[&str]) -> (ExitStatus, String) {
+    let mut child = manytalk()
+        .args(["serve", "--port", "0"])
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
-        .unwrap();
-    let pid = gone.id();
-    gone.wait().unwrap();
-    pid
-}
-
-/// Waits until the test can take the project's system lock itself, then lets it go: the system may
-/// release a killed holder's lock a little after its end (`LockFileEx`'s documentation; slice
-/// WS-K35's `a_killed_holders_lock_is_taken_over_naming_it` in `mcp.rs`). On Windows the lock is
-/// held on `mcp.held`, on POSIX on `mcp.lock`.
-fn wait_until_the_lock_is_free(project: &Path) {
-    let held = project.join(if cfg!(windows) {
-        "build/mcp.held"
-    } else {
-        "build/mcp.lock"
-    });
+        .expect("the manytalk binary runs");
+    drop(child.stdout.take());
     let deadline = Instant::now() + PATIENCE;
-    let probe = std::fs::File::open(&held).unwrap();
-    while probe.try_lock().is_err() {
-        assert!(
-            Instant::now() < deadline,
-            "the system never released the lock"
-        );
-        std::thread::sleep(Duration::from_millis(10));
+    while child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the server did not end");
+        std::thread::sleep(Duration::from_millis(20));
     }
-    probe.unlock().unwrap();
+    let output = child.wait_with_output().unwrap();
+    (
+        output.status,
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
 }
 
-/// Whether a start's standard error `err` took the project's lock over from `left`, the pid a
-/// holder that did not stop cleanly left — or, without one, took nothing over.
-fn took_over(err: &str, left: Option<u32>) {
-    match left {
-        Some(pid) => assert!(
-            err.contains("took over the project's lock")
-                && err.contains(&format!("which process {pid} left")),
-            "the next start names the gone holder {pid}: {err}"
-        ),
-        None => assert!(!err.contains("took over"), "{err}"),
-    }
-}
-
-/// Slice WS-K38 (ADR-035 B.5, C.3): `serve --project` without `--mcp` takes the project's lock
-/// too, since the browser alone writes the project's sources. While a browser-only server serves
-/// the project, a second `serve --project`, a `serve --project --mcp` and a `manytalk mcp
-/// --project` are refused at once, naming it, before they build; a temporary file a gone writer
-/// left in the sources root is removed under the lock and named. Each kind of stop frees the lock
-/// for the next start: a `stop` line, the end of standard input, the page's `server.stop` and a
-/// standard output whose reader went away at the serving line (exit 141, its token file removed)
-/// clear the pid; `SIGINT`, `SIGTERM` and `SIGHUP` on macOS and Linux (each with a token file,
-/// which it removes) and a kill leave it, and the next start takes the lock over, naming the gone
-/// holder.
+/// Slice WS-K38: a standard output whose reader went away before the serving line still ends
+/// `serve` quietly with 141 (slice WS-K7), now through the command's own return, so that the token
+/// files it wrote are removed — before, the process ended where it stood and left them — and,
+/// under `--project --mcp`, the project's lock is released (its pid cleared). A browser-only
+/// `serve --project` takes no lock (the administrator's decision D139): no lock file appears.
 #[test]
-fn serve_project_takes_the_projects_lock_and_every_stop_frees_it() {
+fn a_serving_line_without_a_reader_removes_the_token_files_and_releases_the_lock() {
     let corpus = repo_root().join("corpus");
     if !corpus.is_dir() {
         println!("skipped: no corpus directory");
         return;
     }
     let corpus = corpus.canonicalize().unwrap();
-    let dir = std::env::temp_dir().join(format!(
-        "manytalk-serve-browser-lock-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("manytalk-serve-no-reader-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let project = dir.join("shapes");
     copy_tree(&repo_root().join("examples/shapes"), &project);
     let _ = std::fs::remove_dir_all(project.join("build"));
     let project = project.canonicalize().unwrap();
     let (p, k) = (project.to_str().unwrap(), corpus.to_str().unwrap());
-    let browser = ["--project", p, "--kernel", k];
     let lock = project.join("build/mcp.lock");
-    let pid_in_lock = || std::fs::read_to_string(&lock).unwrap().trim().to_string();
 
-    // A browser-only holder; the temporary file of a write whose writer is gone.
-    let gone = gone_pid();
-    let leftover = project.join(format!("src/Shapes/.Rect.class.st.writing-{gone}-0"));
-    std::fs::write(&leftover, b"half").unwrap();
-    let mut holder = Server::start_args(&browser, true);
-    let pid = holder.child.id();
-    assert_eq!(pid_in_lock(), pid.to_string());
-    assert!(!leftover.exists(), "the leftover is removed under the lock");
-    let image = project.join("build/Shapes.mtimage");
-    let built = std::fs::metadata(&image).unwrap().modified().unwrap();
-    let refused_file = dir.join("refused.mcp.token");
-    let mut second = manytalk();
-    second.args(["serve", "--port", "0"]).args(browser);
-    let mut with_mcp = manytalk();
-    with_mcp
-        .args(["serve", "--port", "0", "--mcp", "--mcp-token-file"])
-        .arg(&refused_file)
-        .args(browser);
-    let mut stdio = manytalk();
-    stdio.arg("mcp").args(browser);
-    for command in [second, with_mcp, stdio] {
-        let output = output_within(command, PATIENCE);
-        let err = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{err}");
-        assert!(
-            err.contains(&format!("is held by process {pid}")) && err.contains("refused"),
-            "{err}"
-        );
-    }
-    assert_eq!(
-        std::fs::metadata(&image).unwrap().modified().unwrap(),
-        built,
-        "a refused start builds nothing"
-    );
+    let page_file = dir.join("browser.page.token");
+    let (status, err) = serve_without_a_reader(&[
+        "--project",
+        p,
+        "--kernel",
+        k,
+        "--token-file",
+        page_file.to_str().unwrap(),
+    ]);
+    assert_eq!(status.code(), Some(141), "{err}");
+    assert!(!page_file.exists(), "the page's token file is removed");
     assert!(
-        !refused_file.exists(),
-        "a refused start writes no token file"
+        project.join("build/Shapes.mtimage").is_file() && !lock.exists(),
+        "a browser-only serve --project takes no lock (D139)"
     );
 
-    // A stop line.
-    let mut stdin = holder.stdin.take().unwrap();
-    writeln!(stdin, "stop").unwrap();
-    stdin.flush().unwrap();
-    let (status, _, err) = holder.wait_for_exit();
-    drop(stdin);
-    assert_eq!(status.code(), Some(0), "{err}");
+    let (page_file, mcp_file) = (dir.join("mcp.page.token"), dir.join("mcp.mcp.token"));
+    let (status, err) = serve_without_a_reader(&[
+        "--project",
+        p,
+        "--kernel",
+        k,
+        "--token-file",
+        page_file.to_str().unwrap(),
+        "--mcp",
+        "--mcp-token-file",
+        mcp_file.to_str().unwrap(),
+    ]);
+    assert_eq!(status.code(), Some(141), "{err}");
     assert!(
-        err.contains(&format!(
-            "writing-{gone}-0, a temporary file an interrupted write left"
-        )),
-        "the removal is named: {err}"
+        !page_file.exists() && !mcp_file.exists(),
+        "both token files are removed"
     );
-    took_over(&err, None);
-    assert_eq!(pid_in_lock(), "", "a stop line releases the lock");
-
-    // The end of standard input.
-    let mut holder = Server::start_args(&browser, true);
-    drop(holder.stdin.take());
-    let (status, _, err) = holder.wait_for_exit();
-    assert_eq!(status.code(), Some(0), "{err}");
-    took_over(&err, None);
-    assert_eq!(pid_in_lock(), "", "the end of the input releases the lock");
-
-    // The page's server.stop.
-    let holder = Server::start_args(&browser, false);
-    let mut socket = upgrade(holder.port, &holder.token);
-    send_text(&mut socket, r#"{"id": 1, "op": "server.stop", "args": {}}"#);
-    let reply = reply_to(&mut socket, 1);
-    assert!(reply.contains("\"result\":true"), "{reply}");
-    let (status, _, err) = holder.wait_for_exit();
-    assert_eq!(status.code(), Some(0), "{err}");
-    took_over(&err, None);
-    assert_eq!(pid_in_lock(), "", "server.stop releases the lock");
-
-    // A standard output whose reader went away before the serving line: the command's own return,
-    // the status of slice WS-K7, the token file removed and the lock released.
-    let page_file = dir.join("broken.page.token");
-    let mut broken = manytalk()
-        .args(["serve", "--port", "0", "--token-file"])
-        .arg(&page_file)
-        .args(browser)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the manytalk binary runs");
-    drop(broken.stdout.take());
-    let deadline = Instant::now() + PATIENCE;
-    while broken.try_wait().unwrap().is_none() {
-        assert!(Instant::now() < deadline, "the server did not end");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let output = broken.wait_with_output().unwrap();
-    let err = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(141), "{err}");
-    took_over(&err, None);
-    assert!(!page_file.exists(), "the token file is removed");
     assert_eq!(
-        pid_in_lock(),
+        std::fs::read_to_string(&lock).unwrap(),
         "",
-        "a broken standard output releases the lock"
+        "the project's lock is released"
     );
-
-    // The signals (macOS and Linux) and a kill: the pid stays, the system's lock goes with the
-    // process, and the next start takes it over, naming the gone holder.
-    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(unused_mut))]
-    let mut left: Option<u32> = None;
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    for signal in ["-INT", "-TERM", "-HUP"] {
-        use std::os::unix::process::ExitStatusExt;
-        let file = dir.join(format!("{}.page.token", signal.trim_start_matches('-')));
-        let mut args = browser.to_vec();
-        args.extend(["--token-file", file.to_str().unwrap()]);
-        let holder = Server::start_args(&args, false);
-        let pid = holder.child.id();
-        assert_eq!(pid_in_lock(), pid.to_string());
-        // Where the test's environment ignores the signal, the server ignores it too (D134): a
-        // kill then stands in for it.
-        let caught = status_of_an_uncaught(signal).is_some();
-        send_signal(if caught { signal } else { "-KILL" }, pid);
-        let (status, _, err) = holder.wait_for_exit();
-        if caught {
-            assert_eq!(
-                status.signal(),
-                Some(signal_number(signal)),
-                "{signal}: {status:?}: {err}"
-            );
-            assert!(!file.exists(), "{signal} removes the token file");
-        } else {
-            println!("{signal} is ignored here: a kill stands in for it");
-        }
-        took_over(&err, left);
-        assert_eq!(pid_in_lock(), pid.to_string(), "{signal} leaves the pid");
-        wait_until_the_lock_is_free(&project);
-        left = Some(pid);
-    }
-    let mut holder = Server::start_args(&browser, false);
-    let pid = holder.child.id();
-    assert_eq!(pid_in_lock(), pid.to_string());
-    holder.child.kill().unwrap();
-    let (_, _, err) = holder.wait_for_exit();
-    took_over(&err, left);
-    assert_eq!(pid_in_lock(), pid.to_string(), "a kill leaves the pid");
-    wait_until_the_lock_is_free(&project);
-
-    // The next start takes the lock over, naming the killed holder, and its clean stop clears it.
-    let mut holder = Server::start_args(&browser, true);
-    assert_eq!(pid_in_lock(), holder.child.id().to_string());
-    drop(holder.stdin.take());
-    let (status, _, err) = holder.wait_for_exit();
-    assert_eq!(status.code(), Some(0), "{err}");
-    took_over(&err, Some(pid));
-    assert_eq!(pid_in_lock(), "");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -4,9 +4,10 @@
 //! `SIGTERM` set a flag instead of ending the process, and the stdio host stops cleanly within
 //! Claude Code's window (`SIGINT`, then `SIGTERM` 100 ms later, then `SIGKILL` 400 ms after that).
 //! Since the administrator's decision D134 (slice WS-MC3b) `manytalk serve` catches them too, to
-//! remove the token files it wrote before it ends as the signal would have ended it. Since slice
-//! WS-K38 the same handler takes a third signal, `SIGHUP` — the terminal closed under the process
-//! —, through the same `signal` (no foreign function is added; ADR-007's note of 2026-11-24).
+//! remove the token files it wrote before it ends as the signal would have ended it. Since the
+//! administrator's decision D139 (slice WS-K38) the same handler takes a third signal, `SIGHUP` —
+//! the terminal closed under the process —, through the same `signal` (no foreign function is
+//! added; ADR-007's note of 2026-11-24).
 //!
 //! [`on_termination`] installs one handler for the three signals. The handler does two things: it
 //! stores the signal's number, which [`last_termination_signal`] answers, and `true` into the flag
@@ -21,8 +22,9 @@
 //! `/bin/kill`, a process and no foreign call, so that the process ends as an uncaught signal ends
 //! it and its parent reads the same status. Windows has no such signal from Claude Code — it
 //! closes standard input, then ends the process tree 300 ms later — and nothing is added there:
-//! [`on_termination`] answers `false` (a console's Ctrl-C would need `SetConsoleCtrlHandler`, a
-//! foreign function no decision approves: ADR-035's notes of slice WS-K38 hold the proposal).
+//! [`on_termination`] answers `false` (a console's Ctrl-C needs `SetConsoleCtrlHandler`, which D139
+//! approved, to be built and tested in slice WS-MC4's Windows visit: ADR-035's notes of slice
+//! WS-K38 hold its design).
 
 use std::sync::atomic::AtomicBool;
 

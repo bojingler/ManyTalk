@@ -24,9 +24,8 @@
 //!
 //! With `--project <dir>` and a `project.st` there, the front takes the project's lock — a second
 //! `manytalk mcp` for the project (a second Claude Code session in it) is refused at once, naming
-//! the holder on standard error, and so is one while `manytalk serve --project`, which takes the
-//! same lock (slice WS-MC3b under `--mcp`, slice WS-K38 for the browser alone), serves the
-//! project; a lock whose holder is gone is taken over,
+//! the holder on standard error, and so is one while `manytalk serve --project --mcp`, which takes
+//! the same lock (slice WS-MC3b), serves the project; a lock whose holder is gone is taken over,
 //! since the operating system releases a lock with its process, killed or not —, removes the
 //! leftover temporaries of processes that are gone, each named on standard error, and the body
 //! builds the image into `<dir>/build/` (B.3), its messages on standard error. Without a
@@ -571,10 +570,10 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
 /// on `mcp.held` beside it (`HELD_FILE`) and `mcp.lock` holds the pid unlocked, readable while the
 /// lock holds (slice WS-K35); only the holder writes it, through a handle it closes at once, so
 /// that a reader that lets no writer share the file (.NET's `File.ReadAllText`) reads it too (the
-/// slice review's m1). `manytalk serve --project --mcp` takes the same lock (slice WS-MC3b), and so
-/// does `manytalk serve --project` without `--mcp` (slice WS-K38), whose browser writes the
-/// project's sources too (ADR-035 B.5): one process — one MCP endpoint over stdio or over HTTP, or
-/// one browser-only server — writes a project's sources.
+/// slice review's m1). `manytalk serve --project --mcp` takes the same lock (slice WS-MC3b): one
+/// MCP endpoint, over stdio or over HTTP, writes a project's sources. A browser-only `manytalk
+/// serve --project` takes none (the administrator's decision D139, which withdrew slice WS-K38's
+/// lock for it; the lock's replacement is slice WS-MV0's design).
 #[derive(Debug)]
 pub struct ProjectLock {
     /// The file the system's lock is held on: `mcp.lock` on POSIX, `mcp.held` on Windows.
@@ -620,7 +619,7 @@ impl ProjectLock {
                         |pid| format!("process {pid}"),
                     );
                 return Err(format!(
-                    "the project's lock {} is held by {holder}, another manytalk writing this project's sources (manytalk mcp --project, or manytalk serve --project with or without --mcp: a second Claude Code session or a second server in it?); refused",
+                    "the project's lock {} is held by {holder}, another manytalk serving this project's MCP endpoint (manytalk mcp, or manytalk serve --mcp: a second Claude Code session in it?); refused",
                     path.display()
                 ));
             }

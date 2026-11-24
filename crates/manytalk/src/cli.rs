@@ -447,10 +447,8 @@ Options:
   --project <dir>            build the application project at <dir> afresh, over the kernel's
                              corpus (--kernel <dir>, else the one this command finds), and serve
                              it: the browser may write the project's sources root alone, and every
-                             change of the kernel's code is refused (ADR-035 B.5); the command
-                             takes the project's lock (<dir>/build/mcp.lock), refused while
-                             another manytalk serve --project or manytalk mcp --project holds it;
-                             not with --image or --sources-dir
+                             change of the kernel's code is refused (ADR-035 B.5); not with
+                             --image or --sources-dir
   --open                     launch the default browser on the printed URL (",
             $open,
             "),
@@ -462,7 +460,8 @@ Options:
                              when empty or written by manytalk
   --mcp                      also serve the MCP endpoint at /mcp (ADR-035 C.5), with a token of
                              its own; under --project its code tools write the project's sources
-                             root, as the browser does, under the same project's lock
+                             root, as the browser does, and the command takes the project's lock
+                             (<dir>/build/mcp.lock), as manytalk mcp --project does
   --mcp-token-file <file>    with --mcp: the file the MCP token is written to, alone (default
                              ~/.manytalk/tokens/<port>.mcp.token, outside every project): created
                              afresh, readable by its user alone, removed at a clean stop and at
@@ -521,7 +520,8 @@ or printed unless --web-port asks.
 
 With --project <dir> and a project.st there, the command takes the project's lock
 (<dir>/build/mcp.lock: a second manytalk mcp for the project, or one while manytalk serve
---project serves it, is refused, naming the holder; a lock whose holder is gone is taken over), removes the temporary files an interrupted write left in the sources root, builds the
+--project --mcp serves it, is refused, naming the holder; a lock whose holder is gone is taken
+over), removes the temporary files an interrupted write left in the sources root, builds the
 project's image afresh from the kernel's corpus and the project's sources root, and lets the
 endpoint's code tools write the project's sources root alone (ADR-035 B.5).
 Without a project.st it serves the kernel image with no write grant and takes no lock.
