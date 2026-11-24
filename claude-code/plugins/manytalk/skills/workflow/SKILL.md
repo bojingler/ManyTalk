@@ -27,21 +27,32 @@ allowed-tools:
 
 # Developing a ManyTalk application with its live image
 
-The plugin's MCP server `image` (`plugin:manytalk:image` in `/mcp`) is a running ManyTalk image.
-Claude Code started it with `manytalk mcp --project <this project>`: it built a fresh image from
-the kernel of the installed ManyTalk release and this project's files, loaded it, and serves it
-until the session ends. Its tools browse, change, evaluate, inspect and test that image, and every
-code change made through a code tool is written back to the project's Tonel files.
+The image's MCP server is a running ManyTalk image of this project, reached one of two ways;
+`image_info`'s `transport` says which:
+
+- **The plugin's server `image`** (`plugin:manytalk:image` in `/mcp`; `transport` `stdio`).
+  Claude Code started it with `manytalk mcp --project <this project>`: it built a fresh image from
+  the kernel of the installed ManyTalk release and this project's files, loaded it, and serves it
+  until the session ends.
+- **A server the user started**, `manytalk serve --project . --mcp`, attached through the
+  project's `.mcp.json` (by convention `manytalk` in `/mcp`; `transport` `http`). The user starts
+  and stops it, a browser may share its image and edit beside you, and its limits are shorter
+  (section 5). While it runs, the plugin's own server is refused by the project's lock and shows
+  failed in `/mcp`: that is expected; work through the attached server.
+
+Either way its tools browse, change, evaluate, inspect and test that image, and every code change
+made through a code tool is written back to the project's Tonel files.
 
 The image itself is never saved. What only the image holds — objects, workspaces, handles, a
 method an evaluation installed — is gone when the server stops; what the files hold is the
 project. Keep the files right and the image follows them.
 
-Claude Code names the tools `mcp__plugin_manytalk_image__<tool>`; this skill names them by
-`<tool>` alone. Every tool's arguments and hints: [references/tools.md](references/tools.md)
-(generated from the image). What the replies look like:
-[references/replies.md](references/replies.md). The language itself is `manytalk:language`;
-tests `manytalk:testing`; processes, actors and other observations `manytalk:diagnostics`.
+Claude Code names the tools `mcp__plugin_manytalk_image__<tool>` on the plugin's server and
+`mcp__manytalk__<tool>` on an attached one; this skill names them by `<tool>` alone. Every tool's
+arguments and hints: [references/tools.md](references/tools.md) (generated from the image). What
+the replies look like: [references/replies.md](references/replies.md). The language itself is
+`manytalk:language`; tests `manytalk:testing`; processes, actors and other observations
+`manytalk:diagnostics`.
 
 ## 1. The project
 
@@ -169,15 +180,16 @@ Which tool for what:
 - **Files edited by hand while the server runs** are not taken into the image. Change a loaded
   package through the tools. The image notices such an edit — a merge, a checkout, Claude Code's
   `/rewind` — before the next call (`filesChanged`, section 9); after an edit of `project.st`,
-  reconnect the server in `/mcp`.
+  reconnect the server in `/mcp` (an attached server: ask the user to restart it).
 
 ## 5. Limits, cancelling and long work
 
-- `evaluate` stops at its `timeoutSeconds`, 60 by default and at most 1 500: the evaluation is
-  cancelled and the reply is an error naming the limit. Give a longer limit for known long work;
-  never leave a loop that may not end without one.
-- `run_tests` limits each test (`timeoutSeconds`, 10 by default) and the whole run to 1 500 s;
-  a run so ended answers its partial counts. A test that waits forever ends at its limit.
+- `evaluate` stops at its `timeoutSeconds`, 60 by default and at most 1 500 on the plugin's
+  server, 240 on an attached one: the evaluation is cancelled and the reply is an error naming the
+  limit. Give a longer limit for known long work; never leave a loop that may not end without one.
+- `run_tests` limits each test (`timeoutSeconds`, 10 by default) and the whole run to 1 500 s
+  (240 s attached); a run so ended answers its partial counts. A test that waits forever ends at
+  its limit.
 - When Claude Code cancels a request (the person interrupts it), the image cancels that
   evaluation or test run and answers nothing more for it. `cancel_evaluation` takes a pid from the
   `evaluations` view of `diagnostics`, for an evaluation started elsewhere; `close_workspace`
@@ -204,7 +216,7 @@ something unexpected.
 | `evaluationFailed` with a stack | The evaluation signalled an error; the stack lists the frames, innermost first. |
 | a warning that a file was not written or not deleted | Save again, or delete the named file by hand. |
 | a change listed as not written in `image_info` | Made by evaluation: save it through the tools, or let it go with the image. |
-| the server marked failed in `/mcp` | Its standard error says why; **Reconnect** builds a fresh image from the files. Everything written is in the files; objects and handles are gone. |
+| the server marked failed in `/mcp` | Its standard error says why; **Reconnect** builds a fresh image from the files (an attached server: the user restarts it). Everything written is in the files; objects and handles are gone. The plugin's server failed while an attached server runs is expected: use the attached server. |
 | a start refused naming another process | Another `manytalk mcp` or `manytalk serve --project --mcp` serves this project (`build/mcp.lock`), and a second server for the same project is currently refused: stop the other one, or attach to it. |
 | the image disagrees with the files | Files were edited on disk or rewound: `filesChanged` names them; section 9. |
 | `filesChanged` refusing a code tool | The files of that call's class or package differ from the image: `rewind_image` (section 9). |

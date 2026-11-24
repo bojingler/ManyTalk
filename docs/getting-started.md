@@ -588,6 +588,13 @@ effect, and a new method on a kernel class — a selector it does not understand
 the application's extension category (`*Shapes`) into `src/Shapes/<Class>.extension.st`.
 [cli.md](cli.md#application-projects) has the details.
 
+**With Claude Code.** The Claude Code plugin `manytalk` lets Claude develop such a project in a
+live image of it — browse, evaluate and inspect, change the code with every change written to
+`src/`, run the tests in the image and prove the files with `manytalk test --project .` —, the
+image started by Claude Code for the session or a `manytalk serve --project . --mcp` that the
+browser shares ([Developing applications with Claude Code](claude-code.md); in `main`, not
+released).
+
 ## 8. Futures
 
 A block becomes an independent child with `future` (milestone M2, ADR-011): the child runs in
@@ -1234,6 +1241,9 @@ Beside the statement, the known limits of 0.5:
 - [development.md](development.md) — commands, repository map, work streams.
 - [web-tools.md](web-tools.md) — the browser tools: starting them, the protocol, the sources
   directory, adding a tool.
+- [claude-code.md](claude-code.md) — developing applications with Claude Code: the plugin
+  `manytalk`, its setup, attaching to a running image, the workflow, security, troubleshooting and
+  recovery.
 - [architecture.md](architecture.md) and [adr/](adr/README.md) — the load-bearing layouts and the
   decisions behind them.
 - [conformance.md](conformance.md) — how the specification's required tests become matrix rows,

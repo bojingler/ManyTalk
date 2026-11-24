@@ -758,7 +758,8 @@ Streamable HTTP, beside the page and `/ws` on the same image: Claude Code, or an
 attaches to the running image, which a browser tab may share — under `--project` the endpoint's
 code tools write the project's sources root, as the browser does. Standard error names the MCP
 token's file once, `manytalk serve: the MCP endpoint serves http://127.0.0.1:<port>/mcp; its token
-is in <file>`.
+is in <file>`. A project's `.mcp.json` entry for Claude Code, with `manytalk mcp header` as its
+`headersHelper`: [attaching to a running image](claude-code.md#5-attaching-to-a-running-image).
 
 - **The MCP token**, a token of its own, made afresh at every start as the page's is, is presented
   only as `Authorization: Bearer <token>` on `/mcp`: a missing or wrong one — the page's among them
@@ -816,7 +817,8 @@ client — starts the command and owns the image. Each message is one line of JS
 revision 2026-07-28 served statelessly and the legacy ones through `initialize`; **standard output
 carries the endpoint's messages alone**, and everything else — the build's messages, the
 Transcript, the command's own notes — goes to standard error. No port is bound and no token is made
-or printed unless `--web-port` asks (D.2).
+or printed unless `--web-port` asks (D.2). The Claude Code plugin `manytalk` starts it for the
+session's project ([Developing applications with Claude Code](claude-code.md)).
 
 | Option | What it does |
 |---|---|
