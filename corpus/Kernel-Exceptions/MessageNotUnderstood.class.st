@@ -1,24 +1,28 @@
-"I am signalled by Object>>doesNotUnderstand: when message lookup fails. I carry the Message and the receiver; both are working objects and are omitted from my escape schema. I am resumable: the value a handler resumes with becomes the value of the failed send."
+"I am signalled by Object>>doesNotUnderstand: when message lookup fails. I carry the Message and the receiver; both are working objects and are omitted from my escape schema, with the reconstruction default nil (§19.11.6). The selector, a Symbol, is a field of my own that message: sets and the schema declares, so a reconstruction beyond an abort boundary or from a future's failure description (§19.11.8), which has no message, still names it: my description reads the selector, never the message (slice WS-K39). I am resumable: the value a handler resumes with becomes the value of the failed send."
 Class {
 	#name : #MessageNotUnderstood,
 	#superclass : #Error,
-	#instVars : [ 'message', 'receiver' ],
-	#escapeSchema : { #tag : #MessageNotUnderstood, #delivery : #typed, #fields : { #messageText : #immutableText }, #omitting : { #signalContext : nil, #message : nil, #receiver : nil } },
+	#instVars : [ 'message', 'receiver', 'selector' ],
+	#escapeSchema : { #tag : #MessageNotUnderstood, #delivery : #typed, #fields : { #messageText : #immutableText, #selector : #immutableText }, #omitting : { #signalContext : nil, #message : nil, #receiver : nil } },
 	#category : 'Kernel-Exceptions'
 }
 
 { #category : #accessing }
 MessageNotUnderstood >> message [
+	"The Message that was not understood; nil in a reconstruction, which omits it."
 	^ message
 ]
 
 { #category : #accessing }
 MessageNotUnderstood >> message: aMessage [
-	message := aMessage
+	"Keep aMessage and its selector, the part of it that crosses a boundary."
+	message := aMessage.
+	selector := aMessage ifNotNil: [ :m | m selector ]
 ]
 
 { #category : #accessing }
 MessageNotUnderstood >> receiver [
+	"The object that did not understand the message; nil in a reconstruction, which omits it."
 	^ receiver
 ]
 
@@ -28,8 +32,19 @@ MessageNotUnderstood >> receiver: anObject [
 ]
 
 { #category : #accessing }
+MessageNotUnderstood >> selector [
+	"The selector of the message that was not understood, also in a reconstruction; nil for an
+	instance never given a message."
+	^ selector
+]
+
+{ #category : #accessing }
 MessageNotUnderstood >> description [
-	^ 'Message not understood: ', message selector
+	"Computed from the selector, which a reconstruction keeps: computed from the message, which
+	it omits, messageText failed there with a MessageNotUnderstood of its own (slice WS-K39)."
+	^ selector isNil
+		ifTrue: [ 'Message not understood' ]
+		ifFalse: [ 'Message not understood: ' , selector ]
 ]
 
 { #category : #testing }

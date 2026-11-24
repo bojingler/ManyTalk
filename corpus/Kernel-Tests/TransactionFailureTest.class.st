@@ -97,6 +97,30 @@ TransactionFailureTest >> testResumingAReconstructionReportsWhereItWasReconstruc
 ]
 
 { #category : #tests }
+TransactionFailureTest >> testAReconstructedMessageNotUnderstoodNamesItsSelector [
+	"§19.11.6, §19.11.8 (slice WS-K39): MessageNotUnderstood's schema omits the message and the
+	receiver, working objects, and declares the selector. Reconstructed at an abort boundary and
+	from a future's failure, it has neither, and its messageText — computed from the description,
+	which read the message's selector and so answered a MessageNotUnderstood of its own there —
+	names the selector as the original's does; an instance never given a message names none."
+	| crossed future |
+	crossed := [ Transaction atomic: [ nil k39NotUnderstood: 3 ] ]
+		on: MessageNotUnderstood do: [ :e | e return: e ].
+	self assert: MessageNotUnderstood equals: crossed class.
+	self assert: crossed message isNil.
+	self assert: crossed receiver isNil.
+	self assert: #k39NotUnderstood: equals: crossed selector.
+	self assert: 'Message not understood: k39NotUnderstood:' equals: crossed messageText.
+	future := [ [ nil k39NotUnderstood ] future value ] on: MessageNotUnderstood do: [ :e | e return: e ].
+	self assert: MessageNotUnderstood equals: future class.
+	self assert: future message isNil.
+	self assert: 'Message not understood: k39NotUnderstood' equals: future messageText.
+	self assert: 'Message not understood: k39NotUnderstood'
+		equals: ([ nil k39NotUnderstood ] on: MessageNotUnderstood do: [ :e | e return: e messageText ]).
+	self assert: 'Message not understood' equals: MessageNotUnderstood new messageText
+]
+
+{ #category : #tests }
 TransactionFailureTest >> testADescriptiveFailureCarriesTheTagTheReasonAndTheOrigin [
 	"L.6 (§19.8, §19.11.7, §33.3): an Error of a class without a schema of its own crosses as a
 	TransactionFailure — no handler of its class receives it — tagged with the class name, which is
