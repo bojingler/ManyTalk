@@ -101,7 +101,8 @@ McpJournal >> append: aLine entry: anEntry [
 		do: [ :error |
 			closed := 'an append failed: ', error messageText asString.
 			^ false ].
-	seq := seq + 1.
+	"A files entry repeats its code change's seq."
+	kind == #filesWritten ifFalse: [ seq := seq + 1 ].
 	kind == #unitClosed
 		ifTrue: [
 			unit := unit + 1.
