@@ -4690,3 +4690,12 @@ The review's n3 (a merge commit's subject) is the coordinator's. Tests now: `Mcp
    then consumes) or the design must hold the call, a design step of its own.
 3. *n1*: a task is tied to its client by the transport and the `clientInfo` name alone — a name,
    no credential; over HTTP every holder of the token is one client (D.3).
+
+**Merged with WS-MV1's batch fix (d1c1d3bc).** A dependent's notice is now a light record, holding
+no method: a notice's source came from the record's method (`addMethodVersionOf:to:`), so the
+notices lost it — the pipes leg found the notice without `mcpPipe ^ 2`. It reads the record's text
+now (`SystemChange >> sourceText`), and the package of a change its `categoryName`; the gate and
+its delivery are unchanged (the notice is the same, with its source). WS-MV2's `changes.versions`,
+in this branch since the merge, read the ring's light records' `method` and `previous`: it answers
+their texts now (`sourceText`, `previousSourceText`). `testTheGateHoldsACodeCall…` asserts the
+source.

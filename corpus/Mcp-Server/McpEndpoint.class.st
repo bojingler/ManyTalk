@@ -2023,7 +2023,7 @@ McpEndpoint >> packageOfChange: aSystemChange [
 	| class category extension |
 	class := Smalltalk at: aSystemChange className ifAbsent: [ nil ].
 	(class notNil and: [ class isClass ]) ifFalse: [ ^ nil ].
-	category := aSystemChange method isNil ifTrue: [ nil ] ifFalse: [ aSystemChange method category ].
+	category := aSystemChange categoryName.
 	extension := [ session extensionPackageOf: category ] on: Error do: [ :error | error return: nil ].
 	extension isNil ifFalse: [ ^ extension asString ].
 	^ class package isNil ifTrue: [ nil ] ifFalse: [ class package asString ]
@@ -2901,8 +2901,9 @@ McpEndpoint >> addNewVersionOf: aChange to: aNotice [
 
 { #category : #notices }
 McpEndpoint >> addMethodVersionOf: aChange to: aNotice [
+	"The source from the record's text (SystemChange >> sourceText): a dependent's notice is a light record holding no method (WS-MV1's batch fix, which lets stage C's re-form reclaim replaced code)."
 	| source |
-	source := aChange method isNil ifTrue: [ nil ] ifFalse: [ aChange method sourceCode ].
+	source := aChange sourceText.
 	(source notNil and: [ source size <= self class noticeSourceLimit ]) ifTrue: [ aNotice at: 'source' put: source ].
 	aNotice at: 'base' put: (self tokenOf: (self methodTarget: aChange className asString side: aChange side asString selector: aChange selector asString))
 ]

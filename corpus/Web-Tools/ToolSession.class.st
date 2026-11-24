@@ -4742,16 +4742,10 @@ ToolSession >> changeVersions: args id: id [
 	record isNil ifTrue: [
 		^ self replyError: id tag: 'notFound' text: 'no change ', seq printString, ' in the stream''s ring: it keeps the latest ', SystemChangeNotifier ringCapacity printString, ' changes' ].
 	result := self describeStreamChange: record.
-	result at: 'source' put: (self sourceOfMethod: record method).
-	result at: 'previous' put: (self sourceOfMethod: record previous).
+	"The ring's records are light (WS-MV1's batch fix): their texts, never a method."
+	result at: 'source' put: record sourceText.
+	result at: 'previous' put: record previousSourceText.
 	self reply: id result: result
-]
-
-{ #category : #'operations - views' }
-ToolSession >> sourceOfMethod: aCompiledMethodOrNil [
-	"A method's source, or nil for none."
-	aCompiledMethodOrNil isNil ifTrue: [ ^ nil ].
-	^ [ aCompiledMethodOrNil sourceCode ] on: Error do: [ :error | error return: nil ]
 ]
 
 { #category : #'operations - views' }
