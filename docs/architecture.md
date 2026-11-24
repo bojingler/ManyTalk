@@ -532,9 +532,9 @@ engine plan's rows RZ and RC).*
   lastReform }`: the region's own cost at the load, the whole load's time, the re-forms);
   `collections`, `heap` and `compactions` count the semispaces alone. Windows compiles the region
   off until slice WS-FC2 (Windows' reservation arm): the option is accepted there with no effect.
-  The measuring build `frozen-knobs` reports the region (`MANYTALK_FROZEN_REPORT`) and keeps the
-  floor's alternative read (`MANYTALK_FROZEN_FLOOR=own`), and re-forms every n-th collection for the
-  checks (`MANYTALK_FROZEN_REFORM`), the test build `frozen-verify` its verifier (a write guard in
+  The measuring build `frozen-knobs` reports the region (`MANYTALK_FROZEN_REPORT`; the floor's
+  alternative read on the semispace's own L retired by D138) and re-forms every n-th collection for
+  the checks (`MANYTALK_FROZEN_REFORM`), the test build `frozen-verify` its verifier (a write guard in
   every physical store, the region against its load's or its last re-form's snapshot, the outward
   list's exactness, the symbol table's count) and seeded defects of the region and of the re-form
   (G.8, H.9), since slice WS-FC4 a gate: `scripts/check.sh`'s verifying binary runs the image suite
@@ -561,7 +561,9 @@ engine plan's rows RZ and RC).*
   the bound a request that still does not fit after a collection is out of memory, counted from
   the copy's top. `--heap-fixed` holds the heap at a size instead, the rule inert, for runs whose
   collection points must not depend on it. Between rounds copy thread 0 touches the idle
-  semispace ahead of the copy that will fill it, and gives its pages back after a shrink
+  semispace ahead of the copy that will fill it — up to the live words, their growth since the
+  last collection and the copy's tails, no growth expected after a requested collection (F item 3
+  as amended by D138; slice WS-FC6) —, and gives its pages back after a shrink
   (`madvise`, Windows' decommit); a collection's leader cancels and joins that work before it
   opens the round. While the heap compacts nothing is touched ahead of the idle semispace, the
   side tables are touched ahead instead, and a shrink's give-back runs inside the pause, as it does
@@ -2479,8 +2481,9 @@ that a comparison before each call finds files that no longer match — Claude C
 `rewind_image` rebuilds the image from a unit's files in the same process, the channel kept.
 
 *The stdio host (ADR-035 C.3, J.9; the administrator's decision D127; slice WS-MC1b).* `manytalk
-mcp` is a front — the project's lock, the leftover temporaries, `SIGINT` and `SIGTERM` caught by
-`mt-platform`'s `on_termination`, the line channel — and a body, which builds and loads the image
+mcp` is a front — the project's lock, the leftover temporaries, `SIGINT` and `SIGTERM` (since
+slice WS-K38 `SIGHUP` too) caught by `mt-platform`'s `on_termination`, the line channel — and a
+body, which builds and loads the image
 and serves until the channel's input ends, knowing nothing of the process that started it, so that
 a supervisor can run it as a child (WS-RJ2). The channel's reader and writer threads move lines and
 nothing else; the image takes and puts them through two host primitives, `stdioReadLine` and
@@ -2520,8 +2523,16 @@ after its setup doit, as `manytalk mcp`'s does; the endpoint stays transport-fre
 message ends an exchange and which call its client gave up. Both tokens are made by the command,
 apart from the image's body, and handed in (J.9); the handler checks `Host` on every route and
 `Origin` on `/ws` and `/mcp` before any token. Since slice WS-MC3b the front also holds C.3's
-project lock under `--project --mcp`, and a watcher thread that, once `SIGINT` or `SIGTERM` has set
-the flag of D127's handler, removes the token files and ends the process as the signal would have
-(the administrator's decision D134); `NetSocket` reads in time proportional to a read's length —
-its buffer slides or doubles, and a long count is read in chunks kept as they arrive, so that its
-memory follows what arrived —, and only `/mcp` reads a body.
+project lock under `--project --mcp`, and a watcher thread that, once `SIGINT` or `SIGTERM` (since
+WS-K38 `SIGHUP` too) has set the flag of D127's handler, removes the token files and ends the
+process as the signal would have (the administrator's decision D134); `NetSocket` reads in time
+proportional to a read's length — its buffer slides or doubles, and a long count is read in chunks
+kept as they arrive, so that its memory follows what arrived —, and only `/mcp` reads a body.
+
+*The Claude Code plugin (ADR-035 H; slice WS-CC1, 2026-11-24).* Nothing of the runtime:
+`claude-code/` is a marketplace of one plugin, `manytalk`, whose server `image` is
+`manytalk mcp --project` for the session's project, with six skills and the evals, shipped in the
+release archive. It is held to the release by `tools/plugin_check.py` in `scripts/check.sh`: the
+manifests at the workspace's version, the tools the skills name in the image's table
+(`manytalk mcp --list-tools`), the skills' examples evaluated, the server's instructions within
+their bound ([Claude Code](claude-code.md)).

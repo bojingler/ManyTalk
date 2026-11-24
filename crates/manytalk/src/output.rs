@@ -10,8 +10,10 @@
 //! of `manytalk run`, the URL lines of `manytalk serve`). A reader that went away is the end of
 //! the command's output: the process ends at once and quietly, with exit status
 //! [`BROKEN_PIPE_STATUS`], printing nothing (standard error may be the same closed pipe, as under
-//! `2>&1 | head`), with no panic and no backtrace. Any other write error is answered as `println!`
-//! answers it, with a panic naming the stream.
+//! `2>&1 | head`), with no panic and no backtrace — after the one hook a command may set
+//! ([`before_broken_pipe_exit`]: `manytalk serve` removes its token files and releases the
+//! project's lock there, slice WS-K38). Any other write error is answered as `println!` answers
+//! it, with a panic naming the stream.
 //!
 //! The status is 141, what a shell reports for a process that `SIGPIPE` stopped (128 + 13), not 0:
 //! the status of `test`, `verify`, `lint` and `build` is their verdict, which a run its reader cut
@@ -78,11 +80,35 @@ macro_rules! errln {
     };
 }
 
+/// What runs once before a broken stream ends the process (slice WS-K38): `manytalk serve` removes
+/// its token files and releases the project's lock there, so that a reader of standard output or
+/// standard error that went away — at whichever write, on whichever thread — leaves neither
+/// behind. It is taken out before it runs, so that a write of its own to a broken stream ends the
+/// process at once.
+type BeforeExit = Box<dyn FnOnce() + Send>;
+
+/// The hook [`before_broken_pipe_exit`] set, `None` when no command set one or it ran.
+static BEFORE_EXIT: Mutex<Option<BeforeExit>> = Mutex::new(None);
+
+/// Runs `hook` before a broken stream ends the process with [`BROKEN_PIPE_STATUS`], replacing the
+/// hook set before; `None` clears it.
+pub fn before_broken_pipe_exit(hook: Option<BeforeExit>) {
+    *BEFORE_EXIT.lock().unwrap_or_else(PoisonError::into_inner) = hook;
+}
+
 /// Answers `written` unless it failed because the stream's reader is gone, in which case the
-/// process ends here with [`BROKEN_PIPE_STATUS`] and prints nothing.
+/// process ends here with [`BROKEN_PIPE_STATUS`] and prints nothing, after the hook of
+/// [`before_broken_pipe_exit`].
 pub fn ending_on_broken_pipe(written: io::Result<()>) -> io::Result<()> {
     match written {
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+            let hook = BEFORE_EXIT
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some(hook) = hook {
+                hook();
+            }
             std::process::exit(BROKEN_PIPE_STATUS)
         }
         other => other,

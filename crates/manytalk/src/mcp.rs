@@ -49,7 +49,9 @@
 //!
 //! # Stop (C.3)
 //!
-//! The end of standard input, `SIGINT` and `SIGTERM` are a clean stop: the channel's input ends,
+//! The end of standard input, `SIGINT`, `SIGTERM` and, since slice WS-K38, `SIGHUP` (the terminal
+//! closed; one the process started ignoring, under `nohup`, stays ignored: D139) are a clean
+//! stop: the channel's input ends,
 //! the endpoint closes every workspace — its evaluation cancelled — and withdraws its
 //! subscriptions, the carrier stops the listener, the `Transcript` service is drained, the
 //! messages handed to the output are written, the lock is released and the command exits 0. After
@@ -367,7 +369,7 @@ pub struct Body {
     pub runtime: RuntimeOptions,
 }
 
-/// The termination flag `SIGINT` and `SIGTERM` set (D127).
+/// The termination flag `SIGINT` and `SIGTERM` set (D127), and `SIGHUP` (slice WS-K38).
 static TERMINATION: AtomicBool = AtomicBool::new(false);
 
 /// How much text standard error holds for its writer thread before it drops what comes (the
@@ -504,11 +506,14 @@ fn resolve_project(
 }
 
 fn front(args: &McpArgs) -> Result<ExitCode, String> {
-    // D127: SIGINT and SIGTERM end the channel's input instead of the process (nothing on
-    // Windows, where Claude Code closes standard input) — caught first, so that a signal during
-    // the start is a stop too (the review's m4).
+    // D127: SIGINT and SIGTERM, and since slice WS-K38 SIGHUP unless it is ignored (D139: `nohup`
+    // keeps it ignored), end the channel's input instead of the process (nothing on Windows, where
+    // Claude Code closes standard input) — caught first, so that a signal during the start is a
+    // stop too (the review's m4).
     if cfg!(unix) && !mt_platform::on_termination(&TERMINATION) {
-        errln!("manytalk mcp: cannot catch SIGINT and SIGTERM; they end the process at once");
+        errln!(
+            "manytalk mcp: cannot catch SIGHUP, SIGINT and SIGTERM; they end the process at once"
+        );
     }
     let (project, note) = resolve_project(&args.project)?;
     if let Some(note) = &note {
@@ -568,7 +573,9 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
 /// lock holds (slice WS-K35); only the holder writes it, through a handle it closes at once, so
 /// that a reader that lets no writer share the file (.NET's `File.ReadAllText`) reads it too (the
 /// slice review's m1). `manytalk serve --project --mcp` takes the same lock (slice WS-MC3b): one
-/// MCP endpoint, over stdio or over HTTP, writes a project's sources.
+/// MCP endpoint, over stdio or over HTTP, writes a project's sources. A browser-only `manytalk
+/// serve --project` takes none (the administrator's decision D139, which withdrew slice WS-K38's
+/// lock for it; the lock's replacement is slice WS-MV0's design).
 #[derive(Debug)]
 pub struct ProjectLock {
     /// The file the system's lock is held on: `mcp.lock` on POSIX, `mcp.held` on Windows.

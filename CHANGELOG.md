@@ -89,6 +89,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   writes the page's URL with its token to a private file. An evaluation's limit and a test run's
   cap are at most 240 s over HTTP. Both tokens are now made by the command, apart from the image's
   body, so that a supervisor can hold them (J.9).
+- The Claude Code plugin `manytalk` (ADR-035 H; the administrator's decision D119; slice WS-CC1),
+  in `claude-code/`, a marketplace of one plugin: its MCP server `image` starts
+  `manytalk mcp --project` for the session's project (a call's wall clock 1 560 s, above the
+  image's own bound), its one option `manytalk` names the binary, and six skills —
+  `manytalk:workflow`, `language`, `concurrency`, `testing`, `diagnostics` and `converting` —
+  teach the loop of orienting, changing code through the code tools, trying, testing and proving
+  the files with `manytalk test --project`, and the language beside standard Smalltalk; the
+  workflow skill grants the read-only tools for its turn. Installed from a release's
+  `claude-code/` with `claude plugin marketplace add` and `claude plugin install manytalk@manytalk
+  --scope project` ([docs/claude-code.md](docs/claude-code.md)). `tools/plugin_check.py`, in
+  `scripts/check.sh`, holds it to the release: the manifests at the workspace's version, every tool
+  a skill or the page names in the image's table (`manytalk mcp --list-tools`), the generated
+  table of the tools, every example a skill marks evaluated to what it shows, the server's
+  instructions within their bound; `claude plugin validate --strict` only under
+  `MT_PLUGIN_VALIDATE=1`. The evals — a case per skill and per rule, mocks of the server, three
+  cases against a real server on a scratch project — are the administrator's to run on their own
+  account, their scores advisory. `scripts/package.sh` carries `claude-code/` in the archive.
 - Zoning's readings and outcome, documents only (ADR-033 D.4, D.5; slices WS-Z3r and WS-Z4; nothing
   of zoning ships, the store site stays a no-op): in `crates/mt-conformance/benches/RESULTS.md` the
   release machine's readings of the prototype's two stages, an image zone and then tenuring, each
@@ -167,6 +184,31 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   at more than one thread whose slide was cut into shadows at `--gc-frozen-code on`: the buffer's
   rewrite has the region's address test now, with a test. The region verifier of the test build
   reads bitmaps where it built two hash sets after every collection.
+- The heap rule's budgets with the frozen code region looked into, documents and a measuring probe
+  only (ADR-033 H.3, H.5; the administrator's decision D136, question 3; slice WS-FC5): at 512 MiB
+  and at 1 GiB at 15 workers stage C can make one loop collection more than at `off` where its
+  cheaper copy keeps B* under the floor — on one binary 4 against 3 at 512 MiB in 4 of 5 runs, 22 %
+  more MiB copied, each pause shorter but the share higher at equal copy threads (2.32 to 2.44 %
+  against 2.15 % at 15 threads; at 1 GiB and 8 threads 3.10 to 3.13 % against 1.94 to 1.96 %;
+  WS-Z5r's 512 MiB figure was two runs' mean) —, a known limit of stage C by the administrator's
+  decision D138; the 1 GiB footprint under the reference executor is the touch-ahead after the
+  setup's request, not copying, fixed under Changed. The measuring build `gc-log` writes the heap rule's inputs per collection
+  (`gc-rule:` lines); the look's two options are retired with D138 (slice WS-FC6).
+- Claude Code and the browser on one image designed, documents only (ADR-035 section K, slice
+  WS-MV0; the administrator's decision D139 and their direction of 2026-11-24; revised after an
+  independent review): a dependency registry — the methods, classes and packages an MCP workspace
+  read or named with `watch`, and what each browser view shows, registered as dependents in the
+  classic form (`addDependent:`, `update:with:from:`) —, so that the user sees Claude's changes as
+  they happen and edits in the browser while Claude works; every code change announces itself, the
+  code-modification primitives included; Claude's next call that changes or runs code waits until
+  it has been told of every change to what it took into account, the notices travelling in the
+  replies and, where Claude Code serves MCP tasks (a public beta), pushed by a watch task; a write
+  that would replace another writer's version asks the user through MCP elicitation; a read-only
+  lock for the browser offered as an alternative; two processes on one project as the secondary
+  case. Its eight questions decided as recommended (the administrator's decision D140): slices
+  WS-MV1, WS-MV2, WS-MV3 and WS-MV5 to build, no read-only mode. Nothing changes yet:
+  `manytalk mcp --project` and `serve --project --mcp` keep the project's lock until the slices are
+  built.
 
 ### Changed
 
@@ -190,6 +232,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   --project` does (ADR-035 C.3, C.5; slice WS-MC3b): one MCP endpoint writes a project's sources,
   a second Claude Code session attaches to the server, and a `manytalk mcp --project` or a second
   `serve --project --mcp` for the project is refused naming the holder.
+- `SIGHUP`, what a closed terminal sends, is caught as `SIGINT` and `SIGTERM` are (the
+  administrator's decision D139; slice WS-K38; ADR-035 C.3, D.3; ADR-007's note of 2026-11-24, no
+  foreign function added): `manytalk serve` removes its token files and ends as `SIGHUP` ended it
+  before, and `manytalk mcp` stops cleanly, its lock released. `mt-platform`'s `TerminationSignal`
+  gains `Hangup`, and both wrappers install D127's handler for it; both commands leave an ignored
+  `SIGHUP` ignored, so `nohup manytalk serve …` keeps serving after its terminal closed. A Windows
+  console's Ctrl-C still leaves the files: catching it needs `SetConsoleCtrlHandler`, which D139
+  approved, to be built and tested in slice WS-MC4's Windows visit (ADR-035's notes of slice WS-K38
+  hold its design).
 - Every route of `manytalk serve` but `/mcp` refuses a request that declares a body before reading
   it — a `GET` 400, any other method 405 — and on `/mcp` a malformed `Content-Length` is 400 (it
   was 413), the 413's message the error's own text, `Parse error: request body larger than
@@ -228,9 +279,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   ignored under it: three of `mt-heap`'s, which assert a give-back its zeroed allocations do not
   make, and one of `lookup`'s, whose empty standard error the default ceiling's refused commit
   breaks with its notice (ADR-032 E.9).
+- **A requested collection's touch-ahead expects no growth** (ADR-032 F item 3 as amended; the
+  administrator's decision D138; ADR-033 H.5; slice WS-FC6): after `RuntimeDiagnostics
+  collectGarbage`, `collectCodeGarbage` or a save's collection the idle semispace is touched ahead up to the live words
+  and the copy's tails, no longer up to their growth since the last collection, which a request
+  does not predict; after a full-space collection nothing changes. Rung 10 at 1 GiB under the
+  reference executor peaks at 4 484 MiB with the frozen code region where it peaked at 5 006,
+  below the 4 534 without it (now 4 481); no collection point moves, and the other cells read the
+  same. The measuring builds' `MANYTALK_FROZEN_FLOOR=own` (`frozen-knobs`, with the bench's `:own`
+  key) and the probe's `MANYTALK_FC5_TOUCH` and `MANYTALK_FC5_BSTAR` (`gc-log`) are retired.
 
 ### Fixed
 
+- A `manytalk serve` whose standard output's or standard error's reader went away still exits 141
+  quietly (slice WS-K7), but only after the token files it had written are removed and, under
+  `--project --mcp`, the project's lock released (slice WS-K38): at the serving line through the
+  command's own return, and at any write to standard error — the MCP token's note, the `stopped`
+  line — through a hook `output` runs once before such an exit. Before, it ended the process where
+  it stood and left both.
 - The MCP endpoint's `image_info` counts, in `changesLost`, a gap of the change records' feed that
   the same reply's `notWritten` reports — it built its information before the reply's settle and
   read 0 —, and a transcript text longer than the transcript tool's page of 10 000 characters is
@@ -337,6 +403,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - `serve`'s test of the MCP token's default file gives the server a scratch home on Windows too
   (`USERPROFILE` beside `HOME`, which `std::env::home_dir` reads there; slice WS-K35): it wrote the
   token into the real profile and left it.
+- `SharedHeap` keeps its declared order in every build (ADR-032 A.1; slice WS-K37). Windows'
+  measuring build `zeroed-semispaces` was the one build the compiler laid out, and with `placement`
+  it put the allocation path's `active` and `threshold` at 264 and 272 bytes (280 and 288 under
+  `--all-features`), past an acquire load's immediate offset on ARM64, in builds whose tests no
+  gate runs; now at 96 and 104, the shipped builds unchanged. A.1's check is a constant assertion,
+  so `cargo clippy --all-targets` for Windows' targets on the Mac evaluates it. The two failures
+  recorded for the macOS build `placement` — that check, and a type error in
+  `SharedHeap::placement_addresses` under `--all-features` — had gone with slice WS-FC1.
 
 ## [0.5.0] - 2026-11-21
 

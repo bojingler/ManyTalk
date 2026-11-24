@@ -289,6 +289,16 @@ commit past that room, the process's out-of-memory report comes inside the copy,
 (ADR-024 B.6 as amended). Nothing changes on macOS and Linux, which charge touched pages, nor
 under `--heap-fixed`, which has no ceiling.
 
+**The pages touched ahead** ([ADR-032 F item 3](adr/ADR-032-parallel-copying.md) as amended; the
+administrator's decision D138; slice WS-FC6): between collections a copying heap touches its idle
+semispace ahead of the next copy, up to the live words, their growth since the last collection and
+the copy's tails, so that the copy does not pay the first touch of its pages. After a requested
+collection (`RuntimeDiagnostics collectGarbage` or `collectCodeGarbage`, a save's) no growth is expected: a program that
+asks for a collection after its setup is not given pages its next copy may never use (rung 10 at
+1 GiB under the reference executor with the frozen code region: a footprint of about 4 480 MiB
+where it was 5 000; ADR-033 H.5). A live set that grows after the request pays its new pages'
+first touch in its next full collection, about 50 µs per MiB on the release machine.
+
 **`--heap-fixed SIZE`** (E.8; ADR-031 J.2's hold of slice WS-K15, spelt `--heap-limit` until
 slice WS-R1P.3) holds the heap at SIZE instead, below `2048G` (`HeapConfig::fixed_words`): the rule
 inert, the logical threshold SIZE from the start, counted from the last copy's top, out of memory
@@ -676,7 +686,7 @@ not on the terminal.
 | `--sources-dir <dir>` | Lets the browser's edits rewrite the Tonel files of the directory, a working copy of `corpus/` ([ADR-021 D.6](adr/ADR-021-m7-first-outcome.md); [web-tools.md](web-tools.md)) |
 | `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and serves it, the browser's write-back granted the project's sources root and confined to the application's packages ([below](#serving-a-project)); with `--mcp` it first takes the project's lock, as `manytalk mcp --project` does ([below](#the-mcp-endpoint-at-mcp)); not with `--image` or `--sources-dir` |
 | `--open` | After the serving line, launches the default browser on the URL: `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows (ADR-021 G.4, slice WS-E8.1; ADR-024 B.3). Off by default: the URL carries the session token ([SECURITY.md](../SECURITY.md)), so opening it is opt-in |
-| `--token-file <file>` | Also writes the URL with the page's token to the file, for a script (ADR-035 D.3; slice WS-MC3): created afresh, readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the serving line and removed at a clean stop and at `SIGINT` and `SIGTERM` — only while it is still the file this server wrote, so that a second server given the same path keeps its own. It replaces only an empty file or one manytalk wrote; a link, a directory or another file at the path is refused, exit 1, and so is the path of `--mcp-token-file`: each token has a file of its own |
+| `--token-file <file>` | Also writes the URL with the page's token to the file, for a script (ADR-035 D.3; slice WS-MC3): created afresh, readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the serving line and removed at a clean stop and at `SIGHUP`, `SIGINT` and `SIGTERM` — only while it is still the file this server wrote, so that a second server given the same path keeps its own. It replaces only an empty file or one manytalk wrote; a link, a directory or another file at the path is refused, exit 1, and so is the path of `--mcp-token-file`: each token has a file of its own |
 | `--mcp` | Also serves the image's MCP endpoint at `/mcp` ([below](#the-mcp-endpoint-at-mcp)) |
 | `--mcp-token-file <file>` | With `--mcp`: the file the MCP token is written to, alone — by default `~/.manytalk/tokens/<port>.mcp.token`, in the user's home and outside every project —, under `--token-file`'s rules; standard error names the file, never the token. Without `--mcp` a usage error |
 | `--mcp-tools all\|read` | With `--mcp`: every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md)) — browsing, the transcript, `image_info` and the diagnostics alone —, a boundary here: no request on `/mcp` evaluates, changes code or cancels, and the MCP token opens nothing else. Without `--mcp` a usage error |
@@ -695,16 +705,20 @@ the page's Stop server button (`server.stop`), stops it cleanly, exit 0. Standar
 `/dev/null` (`NUL` on Windows) or a file — a script's background job — stops nothing, so `nohup
 manytalk serve … &` keeps serving; start a background job of an interactive shell with
 `< /dev/null`. Ctrl-C ends the process at once. **Signals** (the administrator's decision D134;
-slice WS-MC3b): with a token file — `--token-file`, or the MCP token's under `--mcp` — `SIGINT`
-(Ctrl-C) and `SIGTERM` remove the files this server wrote and still holds, and the process then
-ends as the signal ended it before, its status the signal's (a shell reports 130 and 143) — the
-signal sent again by `/bin/kill`; where that cannot run (a minimal container without it), the
-process exits at once with 130 or 143 as an exit code, which a parent's `waitpid` tells from a
-signal —; a
-signal the process started ignoring — `SIGINT` in a script's background job — stays ignored, so
-such a job keeps serving through it, as before. `SIGKILL`, a crash and the terminal's closing
-(`SIGHUP`) leave the files; so does Ctrl-C in a Windows console, which ends the process with status
-`0xC000013A` and is not caught there.
+slices WS-MC3b and WS-K38): with a token file — `--token-file`, or the MCP token's under `--mcp` —
+`SIGINT` (Ctrl-C), `SIGTERM` and `SIGHUP` (the terminal closed) remove the files this server wrote
+and still holds, and the process then ends as the signal ended it before, its status the signal's
+(a shell reports 130, 143 and 129) — the signal sent again by `/bin/kill`; where that cannot run (a
+minimal container without it), the process exits at once with 130, 143 or 129 as an exit code,
+which a parent's `waitpid` tells from a signal —; a signal the process started ignoring — `SIGINT`
+in a script's background job, `SIGHUP` under `nohup` — stays ignored, so such a job keeps serving
+through it, as before. `SIGKILL` and a crash leave the files; so do Ctrl-C in a Windows console and
+the console's window closed, which end the process with status `0xC000013A` and are not caught
+there (catching them needs `SetConsoleCtrlHandler`, approved by the administrator's decision D139
+and to be built in slice WS-MC4's Windows visit; ADR-035's notes of slice WS-K38). A standard
+output or standard error whose reader went away ends the server quietly with status 141 (slice
+WS-K7) at whichever write meets it — the serving line, the MCP token's note, the `stopped` line —,
+since slice WS-K38 only after it has removed its token files and released the project's lock.
 
 #### Serving a project
 
@@ -722,7 +736,9 @@ superclass already defines, an override in effect (only a selector the class doe
 from the kernel may be added); removing a kernel method or a protocol holding one; defining a
 class into a kernel package, moving one into it, changing a kernel class's header or making a new
 version of it, removing a kernel class or a kernel package; a class named like a global the image
-binds (`Transcript`). Without `--project` nothing changes.
+binds (`Transcript`). Without `--project` nothing changes. A browser-only `serve --project` takes no
+project lock (the administrator's decision D139): several may serve one project, each writing its
+sources.
 
 #### The MCP endpoint at `/mcp`
 
@@ -764,17 +780,20 @@ is in <file>`.
   the endpoint failed on 500, both with JSON-RPC's internal error (-32603).
 - **Stopping** the server — a `stop` line, the end of a watched standard input, the page's Stop
   server button — closes every workspace with it and removes both token files (each only while it
-  is still this server's). `SIGINT` (Ctrl-C) and `SIGTERM` end the process at once, as before, and
-  remove both files first (D134; [above](#serve)); what ends it otherwise — `SIGKILL`, a crash,
-  `SIGHUP`, a Windows console's Ctrl-C — leaves them, and until the next start on that port
+  is still this server's). `SIGINT` (Ctrl-C), `SIGTERM` and `SIGHUP` end the process at once, as
+  before, and remove both files first (D134; [above](#serve)); what ends it otherwise — `SIGKILL`,
+  a crash, a Windows console's Ctrl-C — leaves them, and until the next start on that port
   `manytalk mcp header --port` prints a token no server accepts.
 - **The project's lock** (slice WS-MC3b): under `--project` the command takes `<dir>/build/mcp.lock`
   before it builds, as `manytalk mcp --project` does, so that one MCP endpoint writes the project's
   sources: a second Claude Code session in the project attaches to this server, and a `manytalk mcp
   --project` or a second `serve --project --mcp` for it is refused at once, exit 1, naming the
-  holder's pid. The clean stop releases it. On Windows the system's lock is held on
-  `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock
-  holds (slice WS-K35). `serve --project` without `--mcp` takes none.
+  holder's pid. The clean stop releases it, and so do a start that fails and a standard output
+  whose reader went away at the serving line (exit 141, the token files removed; slice WS-K38). On
+  Windows the system's lock is held on `<dir>/build/mcp.held` beside it, so that the pid in
+  `mcp.lock` stays readable while the lock holds (slice WS-K35). `serve --project` without `--mcp`
+  takes none (the administrator's decision D139, which also has the lock replaced by a design of
+  its own, slice WS-MV0).
 
 ### `mcp`
 
@@ -801,13 +820,17 @@ or printed unless `--web-port` asks (D.2).
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 **Stopping** ([ADR-035 C.3](adr/ADR-035-claude-code-mcp.md); the administrator's decision D127):
-the end of standard input, `SIGINT` and `SIGTERM` are a clean stop — every workspace's evaluation
+the end of standard input, `SIGINT`, `SIGTERM` and, since slice WS-K38, `SIGHUP` (the terminal
+closed; one ignored at the start, under `nohup`, stays ignored: D139) are a clean stop — every
+workspace's evaluation
 cancelled and every workspace closed, the Transcript drained to standard error, the messages
 handed to the output written, the lock released, exit 0. After a signal the image has 350 ms for
 its stop (Claude Code sends `SIGTERM` 100 ms after `SIGINT` and `SIGKILL` 400 ms after that), after
 the end of the input 5 s; a stop the image does not finish in time exits 1, the lock released all
 the same. A standard output whose reader went away is a stop too. On Windows Claude Code closes
-standard input and ends the process tree 300 ms later; nothing catches a signal there. Lines on
+standard input and ends the process tree 300 ms later; nothing catches a signal there, and a
+console's Ctrl-C ends the process at once (catching it needs `SetConsoleCtrlHandler`, approved by
+D139 and to be built in slice WS-MC4's Windows visit; ADR-035's notes of slice WS-K38). Lines on
 standard input longer than 1 MiB are dropped and answered as a parse error; blank lines are
 skipped. A signal during the start is acted on between its steps — the build and the image's load
 run to their end first —, and the command then stops before serving, exit 0.
@@ -940,7 +963,7 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_LEVEL0_TRACE=FILE` | `level0-trace` | Appends the shared cells' accesses in projection order under the reference executor, for `tools/level0_diff.py trace` |
 | `MANYTALK_LEVEL0_BOUND=FILE` | `level0-bound` | Appends the Level 0 levers' census, one JSON report; under a `--level0` form K row 6's no-record candidacies |
 | `MANYTALK_LEVEL0_BOUND_TIMING=FILE` | `level0-bound` | Samples the time inside primitives and collections (ADR-029 A.3's `π`) |
-| `MANYTALK_GC_LOG` | `gc-log` | Report: one record per collection |
+| `MANYTALK_GC_LOG` | `gc-log` | Report: one record per collection, then one `gc-rule:` line per collection with the heap rule's inputs and choice (r̂, ĉ, B*, the floor, the budget; ADR-032 E.2; slice WS-FC5's probe) |
 | `MANYTALK_GC_WHATIF=1` | `gc-log` | Adds to each compaction's record the plan's chain without shadows (`chain_uncut=`) and WS-RC5's dense-prefix what-ifs, work the measured pause otherwise does not carry; any other value is off (ADR-034 A.4, B.6; slice WS-RC6) |
 | `MANYTALK_GC_CENSUS` | `gc-census` | Report: the census's counts |
 | `MANYTALK_GC_NURSERY=SIZE` | `gc-log`, `gc-census` | Places the collections every B_Y = max(N_Y, U) words carved above the last copy's top: bytes, or with `K`, `M`, `G`; at least 64K; a malformed value stops the start (ADR-033 D.2) |
@@ -951,7 +974,6 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_GC_PROBE=1` | `count-up-knobs` | The probe of more threads on the session's full collections over 64 MiB live (D108; not shipped, D109) |
 | `MANYTALK_FROZEN_CENSUS=FILE` | `frozen-census` | Appends the frozen code region's census: the rule's selection at the load, then one line a collection with the selected words still live and those found dead (ADR-033 stage C, G.6); followed through the base's collections, at `--gc-frozen-code off` |
 | `MANYTALK_FROZEN_REPORT` | `frozen-knobs` | Report: the frozen region's words, objects, outward slots, the region's own cost at the load (`form_ns`) and the whole load's time (`load_ns`), the outward list's traces and their time, under `frozen-verify` the region's garbage, and since slice WS-FC3 its reservation and re-forms (the words reclaimed, folded and cut, the last one's phases); `frozen: no region` at `--gc-frozen-code off` (ADR-033 H.2, H.9) |
-| `MANYTALK_FROZEN_FLOOR=own` | `frozen-knobs` | The heap rule's floor on the semispace's own live words; without it the floor counts the frozen region's words too, so that collections fall where they fall at `off` (G.2; kept for slice WS-FC5's look, H.2) |
 | `MANYTALK_FROZEN_REFORM=N` | `frozen-knobs` | A re-form of the frozen region (ADR-033 G.7, H.9) at every N-th collection beside the shipped triggers, for GC stress and C.4's determinism with re-forms (slice WS-FC3); a value that is no whole number stops the start |
 | `MANYTALK_FROZEN_ROOM=WORDS` | `frozen-knobs` | The most words a re-form's fold-in takes, below the reservation's room, so that a test meets H.9's cut — what fits folded, the rest counted (`cut_words`) and left in the semispace; a value that is no whole number stops the start |
 | `MANYTALK_FROZEN_MARK=every` | `frozen-verify` | The region's garbage counted at every collection, not only requested ones |
@@ -1002,7 +1024,7 @@ and what it measures). The default build compiles none of them.
 | `heap-verify` | test | `MANYTALK_SLIDE_ORACLE=1`; the heap verifier after every collection, a fault a panic naming it | ADR-034 E.4, ADR-033 D.4 |
 | `barrier-verify` | test | Nothing to give: each collection checks that no oop slot changed without the store site; one line on standard error as the command returns | ADR-033 B.8 |
 | `frozen-census` | measuring | `MANYTALK_FROZEN_CENSUS`; nothing on Windows | ADR-033 stage C, G.6, H.2 |
-| `frozen-knobs` | measuring | `MANYTALK_FROZEN_REPORT`, `MANYTALK_FROZEN_FLOOR`, `MANYTALK_FROZEN_REFORM`, `MANYTALK_FROZEN_ROOM`; nothing on Windows. The region itself is the shipped binary's since slice WS-FC1 (`--gc-frozen-code`): the prototype's feature `frozen` and its variable that kept one space are retired | ADR-033 stage C, H.2, H.3 |
+| `frozen-knobs` | measuring | `MANYTALK_FROZEN_REPORT`, `MANYTALK_FROZEN_REFORM`, `MANYTALK_FROZEN_ROOM`; nothing on Windows. The region itself is the shipped binary's since slice WS-FC1 (`--gc-frozen-code`): the prototype's feature `frozen` and its variable that kept one space are retired | ADR-033 stage C, H.2, H.3 |
 | `frozen-verify` | test | With `frozen-knobs` and `heap-verify`: the region verifier after every collection where `--gc-frozen-code on` formed the region, its exit line on standard error as the command returns (what it checked, or `nothing checked` at `off`); `MANYTALK_FROZEN_MARK`, `MANYTALK_FROZEN_DEFECT`; nothing on Windows | ADR-033 stage C, G.8 |
 
 ## 6. Exit statuses

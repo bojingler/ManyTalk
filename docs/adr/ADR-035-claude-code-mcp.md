@@ -4,8 +4,11 @@ Status: Proposed (2026-11-19; reviewed and revised the same day, the findings an
 at the end; its questions decided by the administrator the same day, D119: as recommended, except a
 separate token for `/mcp`, question 9, and several workspaces by handle, question 10; section J,
 recovery, proposed the same day, its questions decided on 2026-11-20 by D122: every one as
-recommended). Written at the administrator's request of 2026-11-19 (Context); documents only, no
-code changed.
+recommended; section K, Claude Code and the browser on one image and several writers of one
+project, without a project lock (the administrator's decision D139 and their direction of
+2026-11-24), proposed on 2026-11-24 and revised the same day for that direction and after an
+independent review, its questions open). Written at the
+administrator's request of 2026-11-19 (Context); documents only, no code changed.
 Date: 2026-11-19
 Spec: §28.1, §28.2, §28.3, §28.6, §30.1, §31; §9 to §20 for the skills. ADR-005, -007, -008,
 -009, -011, -012, -013, -014, -017, -021, -024; the administrator's decisions D2, D6, D37, D42,
@@ -184,7 +187,8 @@ beyond 127.0.0.1, TLS and OAuth (ADR-008's open question stands); a debugger (no
 no stepping, no other process's context, §28.2); saving a running image (M10); loading an
 application into a running kernel (parcels, M10; B.6); more than one application per image; the MCP
 features this record sets aside (E.7, E.8, E.11): prompts, logging, sampling, elicitation, roots,
-subscriptions, the Tasks extension and MCP Apps.
+subscriptions, the Tasks extension and MCP Apps. (Section K, proposed on 2026-11-24, takes
+elicitation and the tasks extension; the others stay aside.)
 
 ### B. Where an application's code lives (item 2)
 
@@ -335,7 +339,8 @@ cancellation rule.
   loads it, grants the project's sources root (B.5) and starts the endpoint. The build's messages go
   to standard error: standard output carries MCP messages alone, one per line. Without a
   `project.st` the command serves the kernel image with no write grant and takes no lock, and
-  `image_info` says so; it never fails for want of a project.
+  `image_info` says so; it never fails for want of a project. (Section K, proposed on 2026-11-24,
+  designs what replaces or changes the lock, D139; the lock stays until K is decided and built.)
 - *The channel* (amended as built by WS-MC1b). The host reads standard input in its watcher thread
   and queues each line; the endpoint's carrier (`McpStdio`) takes them one at a time between its
   slices through a read primitive, and writes each outgoing message through a write primitive,
@@ -355,7 +360,9 @@ cancellation rule.
   standard error ends nothing (the review's m2). The token, which stdio does not need, is printed
   nowhere. `--trace-file <file>` (WS-MC1b) copies every line in and out to a file
   readable by its user alone, for reading a client's behaviour.
-- *Stop.* The end of standard input, and `SIGINT` or `SIGTERM`, are a clean stop: every workspace's
+- *Stop.* The end of standard input, and `SIGINT` or `SIGTERM` — or `SIGHUP`, a closed terminal, by
+  the administrator's decision D139, as built by WS-K38 with the same handler and flag —, are a
+  clean stop: every workspace's
   evaluation cancelled and every workspace closed, the `Transcript` service drained, the lock
   released, exit 0. That matters on macOS, where Claude Code does not close standard input but sends
   `SIGINT`, then `SIGTERM` 100 ms later and `SIGKILL` 400 ms after that; on Windows it closes
@@ -439,7 +446,10 @@ it for an authenticated server.
   the listener routes `POST /mcp` beside the page and `/ws`, and the endpoint starts with the
   server, with no workspace open. Under `--project` the command first takes C.3's project lock, as
   `manytalk mcp --project` does (amended as built by WS-MC3b): one endpoint writes a project's
-  sources, and a second Claude Code session in the project attaches to the running server.
+  sources, and a second Claude Code session in the project attaches to the running server. A
+  `serve --project` without `--mcp` takes none (the administrator's decision D139: "There should be
+  no "project lock""; WS-K38's notes), and the lock itself is to be replaced by a design of its own
+  (slice WS-MV0, an amendment of this record).
 - *An exchange* (amended as built by WS-MC3). Each `POST` is a connection task, as every request is
   today (one request per connection, `Connection: close`). It checks the request (D.3) and, for a
   modern request, the protocol headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` against
@@ -461,7 +471,8 @@ it for an authenticated server.
 - *Stop.* A `stop` line, the end of a watched standard input or **Stop server…** closes every
   workspace with the server; Claude Code retries five times, then marks the server failed.
   `SIGINT` and `SIGTERM` end the process at once, as before, after removing the token files (the
-  administrator's decision D134; as built by WS-MC3b). A restart
+  administrator's decision D134; as built by WS-MC3b), and so does `SIGHUP` (D139, as built by
+  WS-K38; one ignored at the start, under `nohup`, stays ignored). A restart
   makes both tokens afresh, and the client's helper reads the MCP token's new file (D.3).
 - *A crash* loses the image's state, as for the browser; the files keep every written change.
 - *Windows.* As `serve` today (ADR-024).
@@ -491,7 +502,8 @@ binds no port unless `--web-port` asks.
 - *The MCP token's file*: `--mcp-token-file <file>`, by default
   `~/.manytalk/tokens/<port>.mcp.token`, holds the MCP token alone — created afresh, readable by its
   user alone, removed at a clean stop and, by the administrator's decision D134 (WS-MC3b), at
-  `SIGINT` and `SIGTERM`. Its place is in the user's home and outside every project,
+  `SIGINT` and `SIGTERM`, and at `SIGHUP` (D139; WS-K38). Its place is in the user's home and
+  outside every project,
   because Claude Code reads files under its working directory without asking: a token in the project
   would be the agent's for the reading. On POSIX the file has mode 0600; on Windows the directory
   under the user's profile inherits the profile's owner-only ACL, which the slice verifies. The
@@ -705,7 +717,11 @@ Claude Code's 50 000 characters —, a key other clients ignore.
 `image_info`). They are for a person to pull into a conversation with an `@` mention in Claude Code;
 agents use the tools. The plugin's server registers as `plugin:manytalk:image`, and how a mention
 names a plugin server's resource is unconfirmed (WS-CC1 reads it, and the guide shows it). No
-subscriptions in the first slices.
+subscriptions in the first slices. (Read by slice WS-CC1 in Claude Code's documents: a mention is
+`@server:protocol://resource/path`, the `@` menu lists the resources beside the files, and nothing
+shows a plugin server's mention; by the documented form
+`@plugin:manytalk:image:manytalk://class/Square`, unconfirmed until the administrator's session
+shows it. In `claude -p` a mention stays plain text, so no eval exercises it.)
 
 **E.8 Prompts: none.** The workflows are the skills' (H.4); prompts would be a second set of slash
 commands saying the same.
@@ -755,7 +771,7 @@ deliberately.
 **F.4 Files edited on disk** while the image runs are not seen by it. The skills say: change a
 loaded package through the tools; after editing its files by hand, **Reconnect** the server (a fresh
 image from the files). A tool that takes edited files into the running image was question 7: not now
-(D119).
+(D119). Section K, proposed on 2026-11-24, notices them and offers to take them in (K.8).
 
 **F.5 A stop or a crash** loses the in-image state alone (C.3, C.5); the next start is a fresh image
 from the files, and its build reports a change a kill left half renamed (C.3).
@@ -856,8 +872,11 @@ in every session). The attach configuration of C.5 is the project's own `.mcp.js
   rendering; every Smalltalk example a skill marks to run evaluates under `manytalk run --eval` to
   the result it shows, and every Tonel example reads; the front matter is complete, a description
   within the listing's cut, a body under 500 lines, no file or directory a guard entry names; the
-  server's instructions within E.9's bound; `claude plugin validate --strict` where `claude` is
-  installed, reported skipped elsewhere.
+  server's instructions within E.9's bound; `claude plugin validate --strict` only when the
+  administrator opts in with `MT_PLUGIN_VALIDATE=1`, reported skipped otherwise — no agent and no
+  automatic check runs `claude`, even where it is installed (amended as built by slice WS-CC1: the
+  integrator's ruling, for the administrator to confirm; the first draft ran it wherever `claude`
+  was installed).
 - *The evals*, `claude-code/plugins/manytalk/evals/`: a case per skill and per rule that matters —
   the right skill fires, `save_method` comes before `run_tests` (`tool_order`), code is never
   compiled through `evaluate`, a new kernel extension is filed under the application's category and
@@ -1269,6 +1288,484 @@ health from the host loop, its allowances, `run_tests`' deadline, the child stop
 *m5* the listening socket held; *m6* privacy (J.8); *m7* question J1's snapshot option, WS-RJ2 at L.
 The unconfirmed facts are marked (J.11).
 
+### K. Claude Code and the browser on one image, and several writers (Proposed 2026-11-24; decided 2026-11-24, D140)
+
+**The administrator's words**, verbatim. On 2026-11-24 (D139, item 3), asked whether a browser-only
+`serve --project` should take the project's lock (slice WS-K38): "There should be no "project lock".
+Browsers should have a Model-View-Controller logic that updates views if display information
+changes. Likewise Claude Code needs a mechnism to detect other changes like he detects file changes
+when working on a file directory. And he should ask the user to approve such changes likewise."
+Later the same day, on the first draft of this section: "We should have a design agent look into
+how Claude Code and (several) browser session can co-exst. The basic ide is that the user can see
+what claude is doing in the code, but also contribute directly. In Smalltalk this would normally be
+done by a dependency registry where Claude should register everything he took into account. If
+this is not possible via MCP, we might consider to re-instate a read-only lock while a --project
+session is active."
+
+This section designs that (slice WS-MV0; written 2026-11-24, revised the same day for the second
+direction and after an independent review) and builds nothing. Its centre is one image with Claude
+Code and several browser tabs (K.1 to K.6); two processes on one project are the secondary case
+(K.7). Until the section is decided and built, C.3's lock of `manytalk mcp --project` and
+`serve --project --mcp` stays; the lock WS-K38 built for a browser-only `serve --project` is
+withdrawn (D139). It takes two MCP features A.4 set aside — elicitation (K.4 item 6) and the tasks
+extension (K.4 item 5) — and leaves the others aside. The facts about MCP and Claude Code are their
+documentation's, read on 2026-11-24 (K.12); no agent ran Claude Code (H.5).
+
+**K.1 The main case.** One image — `serve --project --mcp`, or `manytalk mcp --project` with
+`--web-port` — with Claude Code in one or more workspaces (C.4) and several browser tabs on it. The
+user should (1) see what Claude does in the code as it happens; (2) contribute directly, editing in
+the browser while Claude works; and Claude should (3) learn of the user's edits to anything it took
+into account before it acts on them, and (4) neither should overwrite the other's work unseen.
+
+*Today* (`docs/web-tools.md`, `web/`, `corpus/Web-Tools`, `corpus/System`): every tab receives
+`code.changed { kind, class, side, selector, epoch }` for every announced code change after
+`code.subscribe`, besides `transcript.output`, `session.*` and `eval.completed`; the Processes,
+Regions and System views sample (**Auto-refresh**), the inspector by **Refresh**. The browser's
+`refreshPlan` refreshes its lists, reloads a shown method or class under an unmodified editor, and
+marks one under unsaved text "changed elsewhere", keeping the text; its save is refused `stale`
+against the epoch it loaded, and a second save overwrites. A workspace's replies carry
+`changesElsewhere`, the latest 20 changes by anyone else since its last reply (C.4), and
+`save_method` names the epoch it read (E.2). What is missing: a tab's change queue (256) drops what
+it has no room for silently; the events name no origin; nothing records what Claude took into
+account; a conflict under unsaved text shows the other version nowhere and the second save
+overwrites it unseen; the browser's New panes save with no epoch, which `staleRefusalFor:selector:`
+takes as no check, so they overwrite a target created meanwhile, and a typed category is not unsaved
+text (`isDirty`) and is reloaded over; the code-modification primitives an evaluation may call
+(`primAddSelector:withMethod:` and their kin, J.9) announce nothing, so neither views nor workspaces
+hear of what they change; and nothing stops Claude acting after the user changed something it relied
+on.
+
+**K.2 The dependency registry.** Classic Smalltalk answers (1) and (3) with dependents: a view or a
+tool registers with the model it depends on, the model's change notifies it, the dependent updates.
+Here the models are the image's code, the dependents are the browser's views and the MCP
+workspaces, and one registry serves both.
+
+- *Aspects* (what one depends on), values naming code by place, never by object — a method that
+  changes is a new `CompiledMethod` (nothing writes code once it exists): a **method** (class, side,
+  selector: its source and category); a class's **definition** (its Tonel header), **comment** and
+  **protocols** on one side; a package's **classes** and its **package** record (`#requires`,
+  comment); the **packages**; the query lists **implementors** of a selector, **senders** of a
+  selector and **references** to a class; and, coarse, a whole **class** or a whole **package**.
+- *Dependents*: an MCP workspace (by handle) and a tab's view (its session's number and the view);
+  each registration holds its **base**, the state it was read at (the epoch and the hash of the
+  source or the definition).
+- *Reads register* (the implicit half). Through the MCP tools: `method_source` the method;
+  `describe_class` the definition, the comment and both sides' protocols; `list_classes` the
+  package's classes; `list_packages` the packages; `implementors`, `senders` and `class_references`
+  their lists; `export_tonel` the class or the package; and every write the workspace makes, its
+  target, with the new base. A browser view registers what it shows and drops it when it no longer
+  shows it. An evaluation, a test run and an inspection register nothing: what they ran cannot be
+  named cheaply.
+- *The explicit half*: `watch { workspace, items }` registers methods, classes or packages Claude
+  took into account without reading them through a tool (code it saw in a test's failure, a class
+  an evaluation used), `unwatch { workspace, items | all }` drops them, and `watch` without items
+  answers the registrations, counted by kind.
+- *The notification.* Every change the image publishes (K.3's stream) is matched against the
+  registry: a method change notifies its method, its class's protocols when a category or a
+  selector came or went, the implementors of its selector when it came or went, the senders or
+  references lists that listed it or whose selector or class the new method's literals name, and
+  the coarse class and package; a class change its definition or comment and its package's classes;
+  a package change its record and the packages. Each dependent so found receives the change; a
+  workspace's own change notifies it not and re-bases its registration. A registration whose base
+  is older than the registry's last change of its aspect — a change that fell between a read and its
+  registration — is notified at once. Every code change announces itself: the code-modification
+  primitives gain the announcement their wrappers make today (J.9's boundary moves), and the
+  notifier counts code-modification epochs it saw no record for as a gap, the backstop.
+- *Bounds.* A workspace holds at most 2 000 registrations and a tab 500; beyond, many methods of one
+  class become the class's coarse aspect (less precise: more notices, never fewer), then the oldest
+  implicit registrations go first, which the next notice says. A workspace's registrations end with
+  the workspace — `close_workspace`, C.4's idle close after an hour, the endpoint's stop —, a tab's
+  with its session's retirement after the grace period (D42), a removed target's once its removal
+  was notified. A workspace holds at most 100 undelivered notices; beyond, one gap notice says that
+  more of what it took into account changed and to read again.
+- *Where it lives.* In `SystemChangeNotifier`'s service, beside the method epochs it keeps
+  (`lastChangeEpochOf:side:selector:`), so that notifications follow the one order of the changes;
+  mutable state in a service actor, as ADR-014 wants it.
+- *The classic protocol* (D6; question K5). The corpus has no dependents today — no `addDependent:`,
+  no `changed:` and `update:` on objects, no `Model` —, and classic Smalltalk's global table of
+  dependents would be mutable global state (ADR-014) holding views of other domains. The registry is
+  that table, held by a service: an aspect is a value, `CodeAspect` (kind, class, side, selector,
+  package), standing for the model; `anAspect addDependent: aDependent` and `removeDependent:`
+  register and drop (`CodeAspect method: #area class: #Shape side: #instance` makes one); the
+  code-modification path's notification is the notifier's `changed:` (its turn's name already),
+  which the registry turns into VisualWorks' `update:with:from:` to each dependent — the aspect's
+  kind as VisualWorks' aspect symbol, the change as its parameter, the aspect as the model that
+  sends it, the origin riding in the change —, a one-way message to an actor or the triple put on a
+  shared queue. `SystemChangeNotifier subscribe:` stays, a dependent of every aspect.
+
+**K.3 What the user sees** (the browser; the view side of K.2).
+
+- *One ordered stream per image.* The notifier numbers what it publishes (`seq`, its `published`
+  count, in acceptance order, §15.3) and keeps the latest 1 024 for replay; each change carries its
+  origin — a workspace and its number, a tab and its number, an evaluation, `disk` (K.8) — and its
+  package. `changes.subscribe { since? }` answers the latest `seq` and pushes the changes of the
+  aspects the tab's views registered, with `seq`, `origin` and `package`; `since` replays from the
+  ring. The session's queue counts its gaps (`subscribeCountingGaps:`, WS-MC1a), and a gap — a full
+  queue, a `since` older than the ring, an unannounced epoch — is pushed as `changes.gap`, after
+  which the page reloads its views and checks every open editor against the image. `code.subscribe`
+  stays for an older page, a dependent of everything.
+- *Claude's work in view.* A shown method or class that changes reloads under an unmodified editor
+  and names who changed it ("changed by Claude, workspace 2, 10:42"). A **Changes** view lists the
+  stream, newest first, by origin, each entry opening its method with the difference to the version
+  before; **Follow** a workspace opens each method it saves as it saves it. The lists mark what a
+  workspace depends on, read from the registry, so that the user knows which edit will reach Claude.
+  The Processes view receives `activity` events — a session or workspace opened or closed, an
+  evaluation started, ended or cancelled — and samples the rest (§31).
+- *The user's contribution, never overwritten.* An editor keeps its base — for a new method, class
+  or package "absent", so that its save is refused when the target appeared meanwhile —, and its
+  unsaved text includes the protocol field and both halves of the class pane. When its method or
+  class changes under unsaved text it becomes a **conflict**: the base, theirs and yours side by
+  side, who changed it and when, and *Keep mine* (a save on the new base, the overwritten text in
+  view), *Take theirs* (the user's text kept in the tab's storage for an undo) or *Merge*. The
+  second save that overwrote unseen is retired: a save refused `stale` opens the compare view.
+  Unsaved text survives a reload in the tab's storage, as the workspace's does (D42). The user's
+  save then notifies every workspace that depends on it (K.4).
+
+**K.4 What Claude learns, and whether MCP can deliver it.**
+
+*Push in MCP's core* — by era, and what Claude Code does with each:
+
+| Means | Revisions 2025-11-25 and 2025-06-18 | Revision 2026-07-28 | Claude Code |
+|---|---|---|---|
+| A resource changed | `resources/subscribe` per URI, then `notifications/resources/updated` | `subscriptions/listen` with `resourceSubscriptions`, a long-lived stream acknowledged first; `resources/subscribe` removed | its MCP page names no resource subscription in either era: taken as not supported |
+| A list changed | `notifications/{tools,prompts,resources}/list_changed` | the same, opted into through `subscriptions/listen` | fetches the server's lists again (interactive; with `-p` the tools alone); nothing says the model is told |
+| Progress of a call | `notifications/progress` for a call with a `progressToken` | the same, on the call's own stream | whether it sends a `progressToken` is unconfirmed (E.4); progress shows in a background task's entry, and nothing says the model is told |
+
+None of these reaches the model. *Push that does reach Claude* exists beside them, each with limits:
+
+- **An MCP task** (the tasks extension, `io.modelcontextprotocol/tasks`; Claude Code's MCP page,
+  "MCP tasks that run on the server"): a `tools/call` answered with `resultType: "task"` runs on;
+  Claude Code polls it with `tasks/get` at the server's `pollIntervalMs`, and when it completes "the
+  result goes to Claude… If Claude is idle when the result arrives, Claude starts on it unprompted".
+  Limits: "public beta", Claude Code v2.1.304 or later; a connection on revision 2026-07-28 (the v2
+  runtime; `MCP_SDK_GENERATION=v1` or `MCP_PROTOCOL_NEGOTIATION=legacy` rules it out); a session
+  that fetches feature flags (not Bedrock and the other third-party providers, not with telemetry
+  off); terminal CLI, Agent SDK and GitHub Actions sessions, cloud sessions only where Anthropic
+  turned tasks on, not the VS Code extension or the desktop app's local sessions; a call from the
+  main conversation, not a subagent; an interactive session, or an SDK or stream-json run with the
+  variables the page names — never a one-shot `claude -p`. One result per task; no Claude Code time
+  limit on a task in the background.
+- **A plugin monitor** (`monitors/monitors.json`; "Add components to a plugin"): a shell command
+  that runs for the whole session, "What it prints reaches Claude as notifications". Limits:
+  interactive sessions only (not `-p`); v2.1.310 or later where feature flags are not fetched; it
+  runs with the user's permissions outside the sandbox and gets no `${user_config.*}`, so it would
+  read a notice feed outside MCP (a file under `build/`, or `/mcp` with a token), and what it prints
+  enters the context as text outside a tool result.
+- **An `asyncRewake` hook** (hooks reference): a command hook that "runs in the background and wakes
+  Claude on exit code 2", its stderr "shown to Claude as a system reminder", waking an idle session
+  at once; its `timeout` is enforced, so a waiter lasts one timeout and is armed again by its event,
+  and it too needs a channel to the image outside MCP.
+- **Channels** (`claude/channel`): a research preview, stdio alone, opted in per session, not
+  registered for a server on 2026-07-28; events that arrive while Claude is busy "are delivered
+  together on the next turn".
+
+So push is possible today, through MCP's tasks extension, in Claude Code's interactive terminal (and
+SDK) sessions of recent versions, the main conversation alone. When a result that completes while
+Claude is in the middle of a turn reaches the model — between two of its steps, or after the turn —
+the documents do not say: WS-MV3's session reads it. Push therefore makes Claude learn sooner, an
+idle Claude at once; the guarantee rests on pull.
+
+*Claude Code's own model for files* (its tools reference, "How Claude Code works"): an edit of a
+file changed since it was read applies only where its old text still matches, the result noting the
+other changes, and Claude Code adds "a note that a file Claude edited earlier has since changed on
+disk" — pull, the note with the next result. The image gives the same through its replies:
+
+1. **Notices in every reply.** A workspace's undelivered notices — each the target, who changed it
+   (a tab or a workspace by number, an evaluation, `disk`) and when, the base Claude read it at and
+   the new one, the new source when it is at most 2 000 characters — head the reply to its next call
+   naming it, before the call's own result. C.4's `changesElsewhere` becomes these notices. A notice
+   is *delivered* when a reply carrying it was sent and not cancelled, within the size Claude Code
+   passes inline (a reply that would exceed its 50 000 characters, saved to a file the model may not
+   read, delivers none, and the next reply repeats them). Nothing else delivers: neither a watch
+   task's result (item 5), which may reach the model after Claude's next step, nor the hook's note
+   (item 7).
+2. **The notice gate.** Before a workspace's call that changes code or runs code — `save_method`,
+   `remove_method`, `remove_protocol`, `define_class`, `remove_class`, `define_package`,
+   `remove_package`, `adopt_changes`, `evaluate`, `run_tests` — the endpoint settles the notifier
+   (`flush`, as replies settle today) and refuses the call before effect with
+   `dependenciesChanged`, the notices in it, while any is undelivered; Claude reads them and calls
+   again. An evaluation and a test run are held too, because they install methods (a fixture's
+   `addSelector:withMethod:`, an evaluation's own compile): without the gate, the user saves
+   `Shape >> area` and Claude's evaluation recompiles it before any notice. The cost is one round
+   trip per batch of pending notices, never one per call: once delivered they hold nothing back.
+3. **The base on every write** (E.2 extended): `method_source` and `describe_class` answer `base`,
+   an opaque token of the epoch and the hash; `save_method`, `remove_method`, `remove_protocol` (a
+   base per method), `define_class` of an existing class and each method in its `methods`,
+   `remove_class`, `define_package` of an existing package and `remove_package` carry it — "absent"
+   for a new target —, and `workspace` is required on every tool of item 2: arguments made required,
+   toolset 2 (E.10). A write whose target changed since its base is refused `stale`.
+4. **A workspace knows its Claude Code session.** The workflow skill's text substitutes
+   `${CLAUDE_SESSION_ID}`, and the skill has Claude pass it to `open_workspace` as `client`, so that
+   a workspace is tied to the session that opened it and the hook of item 7 reports a session's own
+   workspaces.
+5. **A watch task** (push, question K1): `watch_changes { workspace }`, for a client whose request
+   carries the tasks extension, is answered as a task (`pollIntervalMs` 2 000) that completes with
+   the workspace's notices once there are any, or empty after ten minutes; the skill opens one per
+   workspace and opens it again after each result. A workspace holds one; it is no call in flight
+   for J.5's quiet points; it ends with the workspace. Without the extension the tool answers at
+   once with what is pending. Its result tells Claude sooner but delivers nothing: the notices stay
+   undelivered until a reply heads them, so the gate holds Claude's next write either way. It is
+   opt-in — a `userConfig` option of the plugin, `watch`, off by default, passed to `manytalk mcp`
+   and named in `image_info` —, because Claude Code's settings that make Claude wait for its calls
+   (`CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` at `0`, `CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND` at `1`)
+   would turn a watch task into a call the session waits on, up to its ten minutes; the guide says
+   not to switch it on with them. A result that wakes an idle Claude carries no request of the
+   user's: the skill has Claude report the change and ask the user what to do, never act on it
+   unasked.
+6. **The approval** (question K4). A write that would replace a version another writer made — the
+   target's latest change not this workspace's, whatever base the write names, a merge included —
+   asks the user, not the model: the image answers with an `elicitation/create` in form mode — the
+   target, who changed it and when, the two versions' difference cut to 40 lines (sources, no
+   credential, as form mode allows), one choice, `replace` or `keep` — as an `InputRequiredResult`
+   of the call. No write is answered as a task, so that Claude never goes on working before a write
+   has settled; the approval therefore rests on the plain call's multi round-trip path, which the
+   specification gives every `tools/call` but Claude Code documents only inside a task's
+   `input_required` status: WS-MV3's session confirms it. Should it not show the dialog, the
+   fallback is to answer such a write as a task whose status is `input_required` (the documented
+   path), and while it waits the workspace's other calls of item 2 are refused `awaitingApproval`,
+   so that Claude cannot build on a write that has not settled. The answer is read from the retried
+   request's `inputResponses` and `requestState` alone, never from tool arguments, and the
+   `requestState` carries an HMAC under a key of 16 bytes of operating-system entropy made at the
+   endpoint's start, the tool, a digest of its arguments, the workspace, the other change's `seq`,
+   the target's state and an expiry of ten minutes, consumed once (the multi round-trip page's
+   rules). `replace`, with the target still as the user saw it, applies the write, journaled with
+   both states (J.3); `keep`, `decline` or `cancel` change nothing, and the tool answers `declined`
+   with the other version. Since the rule asks whenever the other writer's version would be
+   replaced, reading again and saving again asks again: no memory of declines is needed, and no base
+   passes round the user. A client that cannot show the dialog (Claude Code with `-p`, which
+   declares elicitation all the same) never answers it, and nothing is written; the skill then has
+   Claude tell the user. Once Claude's version stands, its next write to the target asks nothing.
+7. **Between turns**: the plugin's `UserPromptSubmit` hook, of type `mcp_tool`, calls a new tool,
+   `notices`, with Claude Code's `${session_id}` as its `client`, and its answer becomes
+   `additionalContext`: counts and the workspaces' numbers alone, no free text ("2 changes by other
+   writers to code that workspace 3 depends on; call a manytalk tool naming it"), since a hook's
+   context reaches Claude as a system reminder. It stays within J.5's 5 seconds and says nothing
+   when nothing changed; J.5's rule that a hook adds no context is amended for it alone.
+8. **The skills** (WS-CC1): the workspace on every call; `watch` what was taken into account outside
+   the tools and `unwatch` what no longer matters; keep a watch task open where `image_info` says
+   the watch is on; on a watch task's result that wakes it, report the change and ask the user,
+   never act on it unasked; on notices, read again before building on what changed; on
+   `dependenciesChanged`, `stale` or `declined`, read, merge and tell the user.
+
+*The test: does Claude learn of a change to something it took into account before it acts on it?*
+
+- **Before its next call that changes or runs code: yes**, for every change made before that call
+  reached the image, since every code change announces itself (K.2) and the gate holds the call
+  until the notices are delivered; the base and the approval guard the target against a change that
+  comes while the call runs, and a change to another registered item during the call comes in its
+  reply.
+- **Before its next tool call of any kind: no — with its reply**, or sooner by the watch task where
+  Claude Code serves tasks. For a read that is in time: Claude reads the notices before the result.
+- **The gap.** (i) Between a change and Claude's next call naming the workspace, Claude may act
+  outside the image — run a shell, edit a file, answer the user — on what it read before. The watch
+  task narrows this to the poll interval and to when Claude Code hands a result over mid-turn,
+  which is unconfirmed; without it, nothing reaches Claude there. (ii) A turn that ends without
+  another call learns through the watch task (an idle Claude starts on it) or, without one, at the
+  next prompt through the hook, in Claude Code with hooks on. (iii) A call that names no workspace
+  registers and learns nothing: required on the calls of item 2, the skill's rule for reads.
+  (iv) A subagent's calls get no task (main conversation alone): pull and the gate only.
+
+**K.5 The alternative the administrator named: a read-only lock while a session is active.**
+
+- *What.* While a `--project` MCP session works on the image — from its first `open_workspace` to
+  the close of its last workspace, C.4's idle close included —, the browser's tabs view and
+  evaluate but do not edit: every code-changing operation of a tab is refused before effect with
+  `readOnly`, and the page disables Save, Remove and New with a banner that names the workspace.
+- *Taking over.* **Take over editing** in any tab gives the floor to the browser: the workspaces'
+  code-changing calls are then refused `readOnly` ("the user took over editing at 10:42"), the
+  refusal being Claude's notice; **Give back to Claude** returns it, and the last workspace's close
+  returns it to the browser for good. One holder at a time, shown in every tab and in `image_info`.
+- *What it buys.* No concurrent edits between the browser and Claude: no conflict, no notices of the
+  user's edits, on every client, with no push and no gap for the browser's edits.
+- *What it costs.* The user cannot contribute while Claude works — the administrator's basic idea
+  gives way to taking turns; each contribution is a handover both ways; a forgotten workspace keeps
+  the browser read-only until its idle close or a click. It does not cover what tabs' evaluations
+  install (still allowed and announced), hand edits on disk, or other processes (K.7). Small to
+  build: one flag the image's code path consults, a banner, two buttons, a tag.
+- *As a mode* (question K1 (d)): the registry always on, the read-only lock a choice the user makes
+  per image — **Claude edits alone** —, for a task the user wants to watch rather than join.
+
+**K.6 The journal and recovery in the main case.** One image keeps WS-RJ1's one journal (J.3), whose
+lines carry the session's id and their writer — a workspace, a browser session, an evaluation — as
+built on its branch; a deliberate replacement records both states. A recovery or rewind (J.4, J.7)
+that would set a tab's change aside asks the user as K.4 item 6 does. J.7's check refuses every
+code-changing call while the sources root differs from the last snapshot (`refusesForFiles:` on
+WS-RJ1's branch, each file already attributed); it should refuse only a call whose target differs,
+so that a hand edit of another file does not stop Claude — a small change for WS-RJ1 itself.
+
+**K.7 The secondary case: two processes on one project.** Two images writing one sources root lose
+each other's work: the `SourcesWriter` reads a file, replaces one chunk and renames the whole file
+over it, `syncClass:` renders every chunk from its image, and `stale` compares one image's epochs.
+C.3's lock prevents it by refusing the second start. Two ways (question K6):
+
+- (b) **One writes, the other reads** (recommended). C.3's operating-system lock marks the writing
+  process — taken under every `--project`, a browser-only `serve --project` included, which
+  re-instates for it the lock WS-K38 built and D139 withdrew, now as a marker that refuses no start.
+  A second `manytalk mcp --project` or `serve --project` starts read-only: it browses, evaluates and
+  tests, and its code-changing tools and tabs refuse `readOnly`, naming the writing process —
+  "attach to its server" only when that process serves HTTP; a stdio `manytalk mcp` offers nothing
+  to attach to, so the reply says to work in that session or stop it. When the writer ends, the
+  read-only process may take writing over, after taking in what the writer wrote through K.8's
+  approval (or restarting from the files); it keeps no journal while read-only and opens the
+  project's journal as WS-RJ1's start does when it takes over. About M.
+- (a) **Both write.** Each write compares every file it changes with what its image last read or
+  wrote there (a hash) and, where the file changed, the change's own targets chunk by chunk with the
+  image's state before the change — equal, it replaces those chunks and keeps the other writer's;
+  different, it refuses with `conflict` —, after a pre-check before the image applies the change.
+  The base of a merged file is kept per chunk, so that a later `syncClass:` keeps the other writer's
+  chunks rather than rewriting them; one change's compares and renames are serialised for
+  milliseconds by a mutex per sources root (std's `File::lock` on a file under `~/.manytalk/locks/`,
+  which excludes processes of one machine, not a second machine on a network share); each process
+  keeps a journal of its own (`build/journal/<session>/`, the store shared, liveness by an OS lock
+  held on a sidecar file, since Windows' mandatory lock would hide the journal, WS-K35's case).
+  About L.
+
+In both, every write compares the file with its base before replacing it, so that a hand edit or a
+checkout is refused rather than overwritten; K.8 notices files changed under the image; and a start
+loads the image it built, not the path `<dir>/build/<name>.mtimage`, which another start — or
+`manytalk test --project`, today already — may have replaced since. The leftover temporaries stay
+safe (each name carries its writer's pid; only a gone writer's is removed), and the token files are
+a process's and a port's (D.3, WS-MC3's m2), as today.
+
+**K.8 Files changed under a running image** (question K7). F.4 says the image does not see them, and
+question 7 of D119 decided "not now" for a tool that takes edited files in; this reverses both, and
+J6's option (b) (D122). By polling: before every MCP call (J.7's comparison per file) and every 2
+seconds while a tab is connected — std alone; a file watcher (FSEvents, inotify,
+`ReadDirectoryChangesW`) would be three new foreign functions for ADR-007's list, or a dependency. A
+file whose chunks differ from the image — a hand edit, a checkout, Claude Code's own `Edit` of a
+Tonel file, under K.7 (a) the other process — is a change of origin `disk`: it notifies the
+registrations of the targets that differ, the views show it, and `image_info` lists it as
+`diverged`; a write of such a target is refused until it is resolved. `adopt_changes` (by paths or
+targets; **Load from disk…** in the browser) takes the differences in through PackageManager
+under the session's rules (B.5's refusals), after the user's approval through elicitation when
+Claude asks for it; a target that changed in both is chosen one by one. A difference that is an
+earlier unit's snapshot keeps J.7's `rewind_image`.
+
+**K.9 The slices, the order and the machines.**
+
+| Slice | What | Size | After | Machines |
+|---|---|---|---|---|
+| WS-MV1 | The stream in the image (K.3): the notifier's `seq`, origins and packages, the ring, `changes.subscribe`, the counting gaps, the code-modification primitives announcing — outside the build's load step (B.7), which installs the application's methods by the primitive before anything subscribes — and the unannounced epoch as a gap, which changes WS-RJ1's seam (J.9: such a change, today found by the epoch's advances alone, becomes an announced `#installed` entry, the epoch comparison kept as the backstop); and, unless question K1 chooses (c), the registry (K.2): `CodeAspect`, `addDependent:`, `update:with:from:`, the matching, the bounds; corpus tests under both executors | M | question K1 | Release machine |
+| WS-MV2 | The browser (K.3): views that register, the resync, the compare view and the retired second save, the New panes' "absent" base and the protocol field as unsaved text, origins named, **Changes**, **Follow**, the marks, the `activity` events; `docs/web-tools.md`; the browser check's `--edit` leg with a conflict and a gap | M to L | WS-MV1 | Release machine |
+| WS-MV3 | Claude Code (K.4): the registrations, `watch`, `unwatch`, the notices and their delivery, the gate over code-changing and code-running calls, `base` and `workspace` required (toolset 2), `client` from `${CLAUDE_SESSION_ID}`, the watch task and the tasks extension's `tasks/get` and `tasks/cancel`, the elicitation in a task and on a plain call, `notices` and the hook, the skills' rules (with WS-CC1, or after it); the opt-in `watch` option; the administrator's Claude Code session confirms `input_required` on a plain call — the approval rests on it, else the task fallback with `awaitingApproval` —, when a task's result reaches the model mid-turn and `${session_id}` in a hook's input | L | WS-MV1 | Release machine; the administrator's Claude Code for one session |
+| WS-MV4 | The read-only lock (K.5), if question K1 takes it | S to M | WS-MV2, WS-MV3 | Release machine |
+| WS-MV5 | Two processes and files on disk (K.7, K.8): the base and the compare before every write, the poll feeding the registry, `adopt_changes` and **Load from disk…**; under K6 (b) the lock as a marker under every `--project` and the read-only second process, under (a) the chunk merge, the mutex and a journal per session | M under (b), L under (a) | WS-MV3; WS-RJ1 | Release machine |
+| WS-RJ1 | grows by J.7's refusal per target (K.6), and its seam takes the primitives' announced installs from WS-MV1 (J.9) | — | — | Release machine |
+| WS-MC4 | About half an hour more: two `manytalk mcp` on one project, the lock under `LockFileEx`, the poll's times on NTFS, Claude Code's elicitation dialog on Windows | — | — | The administrator's Windows machine, told a day ahead |
+
+About L to XL in all, by questions K1 and K6. The lock stays as it is until WS-MV5 has merged
+(D139). Streams: the corpus and the page are stream E's; the host's side (the compare, the poll's
+primitive, the lock's new use) is `crates/manytalk`'s with stream E. The slices amend ADR-021 C.7
+(the registry, the stream's numbers and origins, the primitives announcing) and D.6 (the compare
+before a write), ADR-008 (`changes.subscribe`, the read-only floor), A.4 (elicitation and the tasks
+extension taken), `corpus/Web-Server/PRIMITIVES.md`, `docs/web-tools.md`, `docs/cli.md`,
+`SECURITY.md` and the guide (G).
+
+**K.10 Questions for the administrator.** *Decided 2026-11-24 (D140): every question as
+recommended — K1 (b), K2 (a), K3 (a), K4 (a), K5 (a), K6 (b), K7 (a), K8 yes; WS-MV4 is not built.*
+
+K1. **Claude Code and the browser on one image** (K.2 to K.5): (a) the dependency registry, its
+notices pulled in replies with the gate; (b) (a), and pushed as well by a watch task where Claude
+Code serves MCP tasks; (c) the read-only lock alone; (d) (b) with the read-only lock as a mode the
+user chooses per image (**Claude edits alone**). *Recommended: (b)*. The administrator's condition
+— "If this is not possible via MCP" — is met: MCP delivers the registry. The guarantee is pull, for
+every client: the notices head the replies, and the gate holds any call that changes or runs code
+until they are delivered. Push is an extra: the tasks extension, a public beta in Claude Code's
+interactive sessions (v2.1.304 or later, the main conversation alone), opt-in, which tells Claude
+sooner and wakes an idle Claude — which then reports the change and asks the user, never acting on
+it unasked. The gap left is Claude's action outside the image before its next call, narrowed by the
+task. (d) adds a watch-only mode for S to M; (c) gives up contributing; (a) is (b) without the
+extra.
+
+K2. **What holds Claude back** (K.4): (a) the gate over every call that changes or runs code —
+evaluations and test runs included —, until the pending notices are delivered; (b) the gate over
+code-changing calls alone; (c) notices alone, no gate. *Recommended: (a)*: an evaluation or a test
+run installs methods as well as a save does; the cost is one round trip per batch of pending
+notices, not per call; (b) lets an evaluation recompile what the user just saved; (c) lets Claude
+write over an edit it has not been told of.
+
+K3. **What registers** (K.2): (a) reads implicitly, with `watch` and `unwatch` for the rest, bounded
+(2 000 a workspace, coarsened); (b) `watch` alone; (c) reads alone. *Recommended: (a)*: reads are
+most of what Claude takes into account and cost it nothing to register; (b) rests on the model's
+diligence; (c) misses what Claude saw in an evaluation's or a test's output.
+
+K4. **The user's approval** (K.4 item 6): (a) MCP elicitation from the image whenever a write would
+replace another writer's version, merges included — the answer reaching the image, never the model,
+single-use and bound to the target as the user saw it —, on the plain call, since no write is
+answered as a task; that path is the specification's but documented by Claude Code only within
+tasks, so WS-MV3's session confirms it, the fallback a write answered as a task that waits in
+`input_required` while the workspace's other writes are refused; nothing written where no dialog can
+be shown; (b) the plugin's `PreToolUse` hook answering `ask`; (c) the skill alone. *Recommended:
+(a)*: it takes elicitation, which A.4 set aside, so that the image enforces the approval for every
+client that can ask; (b) proves nothing to the image and lets the write through with hooks off; (c)
+rests on the model.
+
+K5. **The classic protocol** (K.2): (a) `CodeAspect` with `addDependent:` and `removeDependent:`,
+dependents receiving `update:with:from:` (the aspect's kind, the change, the aspect), `subscribe:`
+kept as a dependent of every aspect; (b) the service's names alone; (c) `Object >> addDependent:`
+over a table of dependents. *Recommended: (a)*: the standard form where it fits ManyTalk; (c) is
+mutable global state (ADR-014) holding views across domains.
+
+K6. **Two processes on one project** (K.7): (a) both write, under the compare, the chunk merge, the
+mutex and a journal each; (b) one writes and a second process serves read-only — C.3's lock taken
+under every `--project`, a browser-only `serve --project` included, which re-instates the lock D139
+withdrew as a marker that refuses no start. *Recommended: (b)*: the main case is one image, which
+(b) keeps whole, at M rather than L, with RJ1's journal as built; (a) is the answer should two
+Claude Code sessions need to write one project at once, each in its own image.
+
+K7. **Files changed under a running image** (K.8): (a) noticed by polling, notifying the registry,
+taken in by `adopt_changes` on approval — reversing D119's question 7 ("not now") and J6's (b); (b)
+a file watcher (new foreign functions or a dependency); (c) not noticed, F.4 as today.
+*Recommended: (a)*: std alone; (b) only should the poll's cost show on a large sources root; (c)
+leaves Claude's dependencies blind to hand edits and checkouts.
+
+K8. **The slices** (K.9): WS-MV1 to WS-MV5, WS-MV1 once K1 is decided, WS-RJ1 taking J.7's refusal
+per target, toolset 2, the lock changed last, WS-MC4 half an hour longer. *Recommended: yes.*
+
+**K.11 What this section does not settle.**
+
+- *Claude Code beyond its documents*, read in WS-MV3's session with the administrator's Claude Code:
+  whether an `InputRequiredResult` on a plain `tools/call` shows the dialog (documented for tasks
+  alone); when a task's result reaches the model while Claude is mid-turn; whether `${session_id}`
+  is substituted into an `mcp_tool` hook's input and `${CLAUDE_SESSION_ID}` into the skill as the
+  documents say; how Claude Code treats a task that stays `working` for hours.
+- *The registry's cost* — memory per registration, the matching per change, the senders' lists —
+  and the poll's on a large sources root: read in WS-MV1 and WS-MV5.
+- *No automatic merge* of two versions of one method: the compare view and the agent merge.
+- *An application's own views*: a `Model` for applications is not this section's.
+
+**K.12 Sources of this section** (read on 2026-11-24).
+
+The Model Context Protocol:
+
+- resources, revision 2026-07-28:
+  <https://modelcontextprotocol.io/specification/2026-07-28/server/resources>
+- subscriptions:
+  <https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions>
+- multi round-trip requests:
+  <https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr>
+- elicitation:
+  <https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation>
+- the key changes of 2026-07-28:
+  <https://modelcontextprotocol.io/specification/2026-07-28/changelog>
+- resources, revision 2025-11-25:
+  <https://modelcontextprotocol.io/specification/2025-11-25/server/resources>
+
+Claude Code:
+
+- MCP (list changes, MCP tasks, elicitation, resources, channels, the runtimes):
+  <https://code.claude.com/docs/en/mcp>
+- hooks (`PreToolUse`'s decisions, `additionalContext`, `mcp_tool`, `asyncRewake`, `FileChanged`,
+  `Elicitation`): <https://code.claude.com/docs/en/hooks>
+- plugin components (monitors, hooks in plugins):
+  <https://code.claude.com/docs/en/plugins/components>
+- the tools reference (the Edit tool on a changed file, the Monitor tool):
+  <https://code.claude.com/docs/en/tools-reference>
+- how Claude Code works (the note of a file changed on disk, the permission modes):
+  <https://code.claude.com/docs/en/how-claude-code-works>
+- skills (`${CLAUDE_SESSION_ID}` in a skill's text): <https://code.claude.com/docs/en/skills>
+- channels: <https://code.claude.com/docs/en/channels-reference>
+
 ## Consequences
 
 - An application developer gets Claude Code in a live image of the application: browse, evaluate,
@@ -1299,10 +1796,15 @@ The unconfirmed facts are marked (J.11).
 - **ADR-021** D.6 and D.8 (WS-AP1): under a project the grant is the application's sources root,
   the writer confined to the application's packages, B.5's refusals; G.1 (WS-CC1): the archive
   carries `claude-code/`.
-- **ADR-007** (WS-MC1a): a note that the endpoint adds no dependency.
+- **ADR-007** (WS-MC1a): a note that the endpoint adds no dependency; (WS-K38) a note that D127's
+  `signal` takes a third signal, `SIGHUP` (D139), with no foreign function added.
 - **ADR-008** (WS-RJ1): what a rewind's restart in place does to the listener and the tokens under
   `manytalk mcp --web-port`; **ADR-021** C.1 and D.6 (WS-RJ1): the manager's journal turn with its
   writer and a replay's expectation, the writer's snapshot and the host's restoration.
+- **ADR-021** C.7 and D.6, **ADR-008** (section K, decided by D140; WS-MV1 to WS-MV5): the dependency
+  registry, the change stream's numbers, origins and gaps, the code-modification primitives
+  announcing, the page's `changes.subscribe` and the read-only floor, and the compare before a write
+  (K.2, K.3, K.5, K.7).
 - `docs/cli.md`, `docs/web-tools.md`, `SECURITY.md`, `docs/development.md`, the glossary, the
   README, `getting-started.md` and the CHANGELOG with each slice (G).
 
@@ -1406,7 +1908,7 @@ and E for question 10 —, and the options stay as they were put.
   the v2 runtime probes a dual-era stdio server (WS-MC1b); whether `${MANYTALK_TOKEN}` expands in
   remote headers (WS-MC3; D.3); whether debug logs record a helper's headers (WS-MC3); which shell
   runs a helper on Windows (WS-MC4); how an `@` mention names a plugin server's resource (WS-CC1;
-  E.7).
+  E.7: the documents read, the form left to the administrator's session).
 - *A durable session without a listener*: whether `ToolSession`'s served mode runs over an in-image
   channel with no listener actor (stdio), or needs a listener-less mode (WS-MC1a).
 - *`TestRunner`'s deadline and the hygiene's means*: whether its await can take a deadline, or a
@@ -2966,3 +3468,362 @@ facts about hooks — whether an `mcp_tool` hook's call passes the permission ru
 plugin's hooks need the workspace trust dialog, whether a hook's input substitutes
 `background_tasks` into a tool's argument — are read in one session whose steps the slice wrote
 (kept outside the repository); no agent ran Claude Code.
+
+## Implementation notes of slice WS-K38 (ADR-035 C.3, C.5, D.3; 2026-11-24)
+
+On branch `ws-k38` from main 33c61197 (the integrator's brief of 2026-11-24, 09:39, kept outside
+the repository): three follow-ups of the host side that slice WS-MC3b recorded — the project's lock
+for a browser-only `serve --project` (its departure 6), `SIGHUP` (its departure 5) and a Windows
+console's Ctrl-C (its paragraph "Windows"), the last as a proposal for the administrator alone. The
+administrator decided all three on 2026-11-24 (D139, shown the slice's first hand-back): `SIGHUP`
+approved; `SetConsoleCtrlHandler` approved, to be built and tested in WS-MC4's Windows visit; the
+lock for a browser-only server refused, and withdrawn from the branch (10:13). C.3, C.5 and D.3 are
+amended above as built; ADR-007 carries the note of 2026-11-24 for `SIGHUP`.
+
+**1. The project's lock for a browser-only `serve --project`: built, then withdrawn (D139).** The
+slice found that a browser-only server writes back — B.5 binds its rules to "every tool under
+`--project`, the browser's included", and WS-AP1's test in `tests/serve.rs`,
+`a_project_is_served_and_its_write_back_confined_to_the_application`, writes
+`src/Shapes/Integer.extension.st` with no `--mcp` —, so that one beside a `manytalk mcp --project`
+is a second writer of one project, and had it take C.3's lock, refuse a second server and remove the
+leftover temporaries under it (commit 38a999e3). Asked, the administrator answered: "There should be
+no "project lock". Browsers should have a Model-View-Controller logic that updates views if display
+information changes. Likewise Claude Code needs a mechnism to detect other changes like he detects
+file changes when working on a file directory. And he should ask the user to approve such changes
+likewise."
+
+- *Withdrawn*: a browser-only `serve --project` takes no lock again, and no longer removes leftover
+  temporaries: without a lock it could remove another process's files.
+  The refusal's text, widened to name a browser-only holder, is back to WS-MC3b's.
+- *Unchanged*: the lock of `manytalk mcp --project` and `serve --project --mcp` (C.3, C.5; WS-MC1b,
+  WS-MC3b, WS-K35) stays as it is until its replacement — views that follow changes, and an agent
+  that detects other writers' changes and asks the user to approve them — is designed in slice
+  WS-MV0, an amendment of this record.
+- *Kept*: a standard output whose reader went away at the serving line ended `serve` where it stood
+  (`output::ending_on_broken_pipe`'s `exit(141)`), leaving the token files and, under `--project
+  --mcp`, the lock's pid (found by the slice's test of every stop). The command now returns 141
+  itself, so that its token files are removed and a lock it holds is released; with no lock there
+  is nothing to release, and none is assumed.
+
+**2. `SIGHUP`, a closed terminal** (WS-MC3b's departure 5; approved by D139).
+`mt_platform::TerminationSignal` gains `Hangup` (1, `HUP`, the same on macOS and Linux) and `ALL`;
+both wrappers install D127's handler, the same function and the same flag, for `SIGHUP`, `SIGINT`
+and `SIGTERM`; `end_by(Hangup)` ends the process by `SIGHUP` (its fallback 129). No foreign function
+and no `unsafe` block is added: the three signals go through the blocks that took two.
+
+- `manytalk serve`: with a token file, `SIGHUP` removes the files and ends the process as `SIGHUP`
+  ended it before, D134's path; `on_termination_unless_ignored` leaves an ignored `SIGHUP` ignored,
+  so `nohup manytalk serve … &` (`docs/web-tools.md`) keeps serving after its terminal closed, as
+  before. Without a token file nothing is caught, as before. When a terminal closes, the shell sends
+  `SIGHUP` to its jobs and the system to the foreground process group, and the standard input
+  watcher may read the input's end first: whichever comes first removes the files.
+- `manytalk mcp`: `SIGHUP` is C.3's clean stop — the channel's input ends, every workspace is
+  closed, the Transcript drained, `--web-port`'s token file removed and the lock released, exit 0.
+  An ignored `SIGHUP` stays ignored here too (D139 approved `SIGHUP` on "`nohup` keeps it
+  ignored", for both commands; the slice review's m1): `on_termination` leaves `SIGHUP` alone when
+  the process ignores it, while it still catches `SIGINT` and `SIGTERM` whatever their disposition,
+  as WS-MC1b built it for Claude Code's stop.
+- ADR-007's list names functions, not signals; D127's and D134's rows name `SIGINT` and `SIGTERM`,
+  and D139 adds `SIGHUP`. ADR-007's note of 2026-11-24 cites D139.
+
+**3. A Windows console's Ctrl-C: approved (D139), to be built and tested in WS-MC4's Windows
+visit; nothing is built here.** *The gap*: nothing is caught on Windows (D127, "nothing is added on
+Windows"). Ctrl-C or Ctrl-Break in the console of a `manytalk serve`, and the console's window
+closed, end the process through the console's default handler, which calls `ExitProcess` (status
+`0xC000013A`, `STATUS_CONTROL_C_EXIT`), and leave the token files, as `SIGKILL` does elsewhere; a
+`manytalk mcp` started in a console skips its clean stop the same way, leaving the lock's pid and
+`--web-port`'s token file. Claude Code's own stop of a stdio server — standard input closed, the
+process tree ended 300 ms later — is not affected. The facts below are Microsoft's pages on
+`SetConsoleCtrlHandler`, `HandlerRoutine`, the close signal and the Ctrl-C and Ctrl-Break signals,
+read on 2026-11-24. The design WS-MC4 builds:
+
+- *The function*: `SetConsoleCtrlHandler` (`kernel32`: `BOOL WINAPI SetConsoleCtrlHandler(
+  PHANDLER_ROUTINE HandlerRoutine, BOOL Add)`), declared by hand in an `unsafe extern "system"`
+  block of `mt-platform`'s Windows module and linked `kind = "raw-dylib"`, as the crate's other
+  `kernel32` functions are; called once, `Add` TRUE, in one `unsafe` block with its `// SAFETY:`
+  comment (a function pointer to a handler that lives for the process). No dependency.
+- *The safe wrapper*: the Windows arms of `on_termination` and `on_termination_unless_ignored`
+  install the handler (`extern "system" fn(u32) -> i32`) and answer whether the call succeeded,
+  `true` where they answer `false` today; the console's events are told as the signals' meanings,
+  so that the callers do not change: `CTRL_C_EVENT` (0) and `CTRL_BREAK_EVENT` (1) as `Interrupt`,
+  `CTRL_CLOSE_EVENT` (2) as `Hangup`; `last_termination_signal` answers them. `end_by`'s Windows arm
+  exits with `0xC000013A`, the status the default handler gives, so that a parent reads what it read
+  before (D134's "exits as it does today").
+- *What the handler may do on its thread*: the system runs a handler on a thread it creates in the
+  process for each event, not in a signal's context; it may allocate, lock and wait, but another
+  thread may end the process under it, and console functions "may not work reliably" while a close
+  event is handled. It makes today's two atomic stores — the event's meaning, then the caller's flag
+  (D139: "its handler only setting the host loop's flag") — and then
+  - for `CTRL_C_EVENT` and `CTRL_BREAK_EVENT` answers TRUE at once (handled: no later handler runs,
+    the default `ExitProcess` does not), and the process goes on to the host's own stop, as after a
+    `SIGINT` on POSIX;
+  - for `CTRL_CLOSE_EVENT` — after which the system ends the process when the handler returns, TRUE
+    or FALSE, or after `SPI_GETHUNGAPPTIMEOUT`, 5 s by default — sleeps on the clock until the
+    host's own exit ends the process or 4 s have passed, then answers TRUE. `CTRL_LOGOFF_EVENT` and
+    `CTRL_SHUTDOWN_EVENT` reach services alone, and are answered FALSE.
+  It never panics (an unwinding out of an `extern "system"` function aborts), takes no lock of the
+  host's and writes nothing to the console.
+- *How the host loop sees it*: through the same flag as on POSIX. The callers' guards of POSIX
+  go: `manytalk mcp`'s front calls `on_termination` only under `cfg!(unix) &&` (`mcp.rs`'s
+  `front`), which must go for Windows to call it at all (the review's n2), and `serve`'s
+  `TokenFiles::catch_signals` returns at once off macOS and Linux. `manytalk mcp`'s channel ends its
+  input on the flag and C.3's clean stop runs, within 350 ms in a release build, well inside a close
+  event's 4 s; it then exits 0, where a console's Ctrl-C gave `0xC000013A` before — as a `SIGINT`
+  gives 0 on POSIX. `manytalk serve`'s `TokenFiles::catch_signals` starts its watcher on Windows too
+  (it returns at once there today); the watcher removes the files under their lock and calls
+  `end_by`.
+- *An ignored Ctrl-C*: a process whose parent ignores Ctrl-C (`SetConsoleCtrlHandler(NULL, TRUE)`,
+  an attribute its children inherit) has no handler called for it, so the server keeps ignoring it
+  without a call to tell, as `on_termination_unless_ignored` keeps an ignored `SIGINT`; Ctrl-Break
+  is never ignored. `AttachConsole`, `AllocConsole` and `FreeConsole` reset the handlers; manytalk
+  calls none.
+- *What WS-MC4's Windows visit tests*, on the administrator's Windows machine: (a) `serve --mcp
+  --token-file` in a console: Ctrl-C and Ctrl-Break remove both files and end it with `0xC000013A`;
+  (b) its console window closed: both files removed before the system ends the process, checked from
+  another console; (c) `manytalk mcp --project … --web-port 0 --token-file …` in a console: Ctrl-C a
+  clean stop, exit 0, the lock's pid cleared, the file removed; the window closed, the same stop
+  within the 4 s; (d) a server started with Ctrl-C ignored serving on through a Ctrl-C, a Ctrl-Break
+  still removing its files — by hand: std can start a child with Ctrl-C disabled
+  (`CREATE_NEW_PROCESS_GROUP`, through `CommandExt::creation_flags`), but sending it the event needs
+  a foreign function of the test's own (`GenerateConsoleCtrlEvent`; the review's n2); (e) what
+  Ctrl-C in Git Bash's mintty does to the native program, recorded; (f) whether a Ctrl-C in Claude
+  Code's own console reaches the stdio server it started (a shared console sends `CTRL_C_EVENT` to
+  every process attached to it), recorded — with the handler it is the clean stop; (g) `cargo test
+  -p manytalk` and `-p mt-platform` there, with a unit test of the wrapper that calls the handler
+  directly and reads the flag.
+- *The question* put to the administrator — approve `SetConsoleCtrlHandler`, (a) build it in WS-MC4
+  (recommended) or (b) leave Ctrl-C ending both commands at once — was answered (a) by D139.
+
+**Tests.** `mt-platform`: `a_termination_signal_sets_the_flag_and_ends_nothing` sends `SIGHUP` too
+and reads `Hangup`; the names' test reads `Hangup`'s 1 and `HUP` and `ALL`'s order.
+`tests/serve.rs`: `sighup_removes_the_token_files_and_ends_serve_as_before` (D134's two servers on
+one MCP token file, as for `SIGINT` and `SIGTERM`; the status that of `/bin/sleep` ended by
+`SIGHUP`), `a_standard_error_without_a_reader_removes_the_token_files_and_releases_the_lock` (the
+review's n1, below: the MCP token's note, a `--project --mcp` start and a clean stop's `stopped`
+line each meeting a standard error whose reader went away, 141, the files removed and the lock's
+pid cleared; it fails without the hook), and
+`a_serving_line_without_a_reader_removes_the_token_files_and_releases_the_lock`: a
+browser-only `serve --project --token-file` and a `serve --project --mcp` with both token files,
+each started with its standard output's reader gone, end 141 with their files removed; the first
+creates no lock file (D139), the second leaves `mcp.lock` cleared. It replaces the withdrawn chain
+of starts that tested the browser-only lock after each kind of stop. `tests/mcp.rs`:
+`sighup_stops_cleanly_while_an_evaluation_runs` (exit 0, the Transcript drained, the lock released,
+the next start taking it) and `an_ignored_sighup_stays_ignored_and_sigterm_still_stops_cleanly`
+(the review's m1: started through `/bin/sh`'s `trap '' HUP; exec …`, the command answers a call
+after a `SIGHUP`, its lock its own, and stops cleanly on `SIGTERM`). `mt-platform`'s signal test
+skips `SIGHUP` where the test process ignores it (a `/bin/sleep` it starts outlives one), as
+`on_termination` then leaves it ignored. None was run on Windows: the Windows machine is back on
+2026-11-26.
+
+**After the review** (the slice review and the integrator's message of 2026-11-24, 10:27).
+
+- **m1**: `manytalk mcp` stopped on a `SIGHUP` that `nohup` ignores; it keeps it ignored now
+  (above), and the first version's departure 1 — "`SIGHUP` respects an inherited `SIG_IGN` in
+  `serve` alone" — is gone.
+- **n1, a standard error whose reader went away**: every `errln!` ended the process with 141 where
+  it stood (slice WS-K7's `output::ending_on_broken_pipe`), so that `serve --mcp`'s note naming the
+  MCP token's file, and the `stopped` line of a clean stop, left both token files and the lock's
+  pid. `output` now holds one hook a command sets, run once before a broken stream ends the
+  process, taken out first so that a broken write of its own ends it at once
+  (`before_broken_pipe_exit`); `serve` sets it from the start to the end of the command: it removes
+  the token files this process still holds and releases the lock where there is one. Any write of
+  the serving path meets it, on any thread — the standard input watcher's, a report the Transcript
+  could not take; the status stays 141, quiet. `manytalk mcp` diverts its standard error to a
+  writer thread (WS-MC1b's m2), which a reader's absence ends nothing for, so it needs no hook.
+- **n2**: the proposal names `mcp.rs`'s `cfg!(unix) &&` and the reason test (d) is done by hand
+  (above).
+- **n3**: the CHANGELOG no longer lists the withdrawn lock, which never shipped; this record keeps
+  the withdrawal and the administrator's words (item 1), and D139's row the decision.
+
+**Checks** (the release machine, 2026-11-24 10:16 after the withdrawal, and 10:36 after the
+review's fixes; debug builds, the machine shared with other slices): `tests/serve.rs` 36 legs,
+`tests/mcp.rs` 15, `tests/cli.rs` 4, the binary's 89 unit tests and `mt-platform`'s 35 pass, the
+last also with `SIGHUP` ignored (`/bin/sh`'s `trap '' HUP`); clippy (`-D warnings`, all targets)
+of `manytalk` and `mt-platform` for macOS and for `x86_64-pc-windows-msvc`, rustdoc (`-D
+warnings`) of both for both, rustfmt, `tools/docs_check.py` and `tools/cli_doc_check.py` with its
+tests are clean.
+Indicative, not measurements: a `SIGHUP` ended the first `serve` of its leg in 21 ms, and `manytalk
+mcp`'s clean stop after one took 120 ms with an evaluation running.
+
+**Departures and decisions of the slice, each with its reason.**
+
+1. *The serving line's broken pipe returns through the command* (found by the test of every exit
+   path): the token files, and the lock's pid where there is a lock, stayed behind it; the
+   review's n1 extends the rule to every write of the serving path (above).
+2. *Withdrawn by D139*: the browser-only server's lock and, with it, the removal of leftover
+   temporaries under it (the first version's departures 1 and 3).
+3. *Nothing is built for Windows* (item 3): D139 places the build in WS-MC4's Windows visit.
+
+## Implementation notes of slice WS-CC1 (2026-11-24)
+
+ADR-035 I's row for WS-CC1: the plugin (H.1 to H.5; the administrator's decision D119), on branch
+`ws-cc1` from main 33c61197, started 09:39 on the administrator's word of 2026-11-24 to work on
+the roadmap's next items. H.5 is amended above as built (the validate step), E.7 records what was
+read; ADR-021 G.1 carries the archive's `claude-code/`.
+
+**What was built.**
+
+- **The marketplace and the plugin** (H.1, H.2): `claude-code/.claude-plugin/marketplace.json`,
+  the marketplace `manytalk` (owner `ManyTalk`, the workspace's version) with its one entry
+  `./plugins/manytalk`, which sets no version of its own (the manifest's wins, and Claude Code's
+  validator warns on both); `plugins/manytalk/.claude-plugin/plugin.json` — `name`, `displayName`,
+  the workspace's `version`, `description`, `author`, `license`, `keywords` and the one
+  `userConfig` option `manytalk` (`string`, default `manytalk`; `file` would not take a bare
+  command on `PATH`) —; `.mcp.json`, H.2's server `image` verbatim, `timeout` 1 560 000 ms.
+- **The six skills** (H.4), each a `SKILL.md` with its `references/`, every one under 500 lines:
+  `workflow` (written from B, C.4, E, F and two recorded sessions of a real server over a copy of
+  `examples/shapes`: its `references/replies.md` quotes the real replies, paths shortened, and
+  `references/tools.md` is generated), `language`, `concurrency`, `testing`, `diagnostics` and
+  `converting`, drafted by three helper agents of the slice from H.4's sources, each example run
+  against the debug binary, and reviewed. The workflow skill's sections — the project, the loop,
+  workspaces, the rules of changing code, limits, results as data, when something goes wrong,
+  resources — leave room for J.9's recovery section after "When something goes wrong", which
+  WS-RJ1 adds with the hooks file, the plugin command `/manytalk:rewind-image` and the skills'
+  units; nothing of them is in the plugin yet. By the administrator's decision D139 (2026-11-24:
+  no project lock in the long run, views kept current instead; the design WS-MV0's) no skill states
+  the lock as a lasting rule: the workflow skill says a second server for the same project is
+  currently refused, and the plugin has no hook for change notifications.
+- **The evals** (H.5), `evals/`: fifteen cases in `claude plugin eval`'s format (`prompt.md`,
+  `case.yaml`, `graders/`): six `skill-*` cases, the right skill fires; six `rule-*` cases —
+  `save_method` before `run_tests` (`tool_order`), no compiling through `evaluate`, a kernel
+  extension under `*Shapes`, a kernel method left alone, the files proved with
+  `manytalk test --project`, a result's text read as data (a method comment that tells an agent
+  to remove the package) —, tagged `mock`; three `real-*` cases against a real server, tagged
+  `real`. The mocks (`evals/mocks/image/`): fixed replies copied from the real session for
+  `image_info`, `list_packages`, the workspaces, `transcript` and `diagnostics`, an agent mock
+  `_server.md` that the judge model plays for the other 22 tools, `run_tests` among them, from the
+  scratch project's sources and the image's rules, and `_tools.json`, the image's listing, so that
+  the mocked tools carry their real schemas. The scratch project: `scratch-project.sh`, rendered from
+  `examples/shapes` with a first commit, copied into every case (Claude Code reads a scaffold from
+  the case's directory alone) and run under `--scaffold`. The administrator's steps are in
+  `docs/claude-code.md` section 5 (the durable procedure) and, for the first runs and the facts
+  they settle, in steps kept outside the repository. No eval was run.
+- **The check** (H.5), `tools/plugin_check.py` with `tools/tests/test_plugin_check.py` (27 tests
+  over a fixture plugin, a stand-in binary and a stand-in `claude`), in `scripts/check.sh`'s lane I
+  after the corpus lint, against the debug binary and the legs' image: manifests, layout, skills,
+  tools, generated files, examples, instructions, the scratch project and the evals, validate
+  (`docs/claude-code.md` section 4 lists what each holds). `--write` regenerates `tools.md`,
+  `_tools.json`, the scaffold with its copies and the agent mock's sources; `--static` runs what
+  needs no binary.
+- **The archive**: `scripts/package.sh` stages `claude-code/` (tracked files: an eval run's
+  `results/`, which `.gitignore` names, stays behind); `tools/tests/test_package.py` checks it. The
+  release gate lists no contents and is unchanged.
+- **The documents**: `docs/claude-code.md` (what the plugin is, its installation, E.7's mention,
+  the check, the evals; G's other items are WS-CC2's), the README's status and documents, the
+  CHANGELOG, the roadmap, the architecture, the development guide (the commands, the map's
+  `claude-code/`, stream H's files).
+
+**H's points read differently, each with its reason.**
+
+1. *`claude plugin validate --strict` runs only under `MT_PLUGIN_VALIDATE=1`* (H.5 amended): the
+   integrator's ruling in the slice's brief, for the administrator to confirm. No agent and no
+   automatic check runs `claude`, even where it is installed; the check reports the step skipped
+   and fails when the opt-in is set and no `claude` is found, so that an opt-in never passes
+   unchecked.
+2. *"Every tool a skill names"*: a name is an `mcp__plugin_manytalk_image__<tool>` anywhere, or an
+   inline code span outside fenced blocks that is a snake_case word, a short list of Claude Code's
+   own words aside (`user_config`, `tool_order`, …). A one-word tool (`evaluate`, `inspect`) cannot
+   be told from another word in a code span; a renamed one is still caught by the workflow skill's
+   `allowed-tools`, the generated `tools.md`, the mocks and the graders, which name tools in full.
+3. *"Every Smalltalk example a skill marks to run"*: the mark is the fence's info string —
+   `smalltalk run` (trailing `"=> <line>"` comments, the expected standard output), `smalltalk
+   refused` (each `"=> <text>"` in standard error, a non-zero status) — so that the refusals the
+   language rests on are tested as well. *"Every Tonel example reads"* is `manytalk inspect` over a
+   package of its own, the parser alone, so that the converting skill can show a classic class
+   under `Object` that the build would refuse.
+4. *The instructions' bound* is E.9's 1 500 characters as the record states it, checked on what
+   `initialize` answers under `--project` (the plugin's own invocation, the project's name in the
+   text), with the text whole (ending with its toolset) and naming `manytalk:workflow`.
+5. *The read-only tools of D.6* are the tools whose `readOnlyHint` is true, fourteen, `inspect`
+   among them, which D.5's profile leaves out because it needs a workspace; the hint is the tool's
+   own statement and `inspect` changes nothing.
+6. *The marketplace's version* is the workspace's too: H.5's "the manifests read and their
+   versions are the workspace's"; both manifests say 0.5.0 today and the check fails at the next
+   version's bump until they follow it.
+7. *The server's `timeout`* is checked against the image's own bound
+   (`McpEndpoint stdioTimeoutMaximum`, 1 500 s) and Claude Code's 30-minute stdio idle window.
+8. *The real cases* run with `--mocks off`: the suite's mocks of `image` exist, and
+   `--allow-real-servers` starts only servers that have no mock.
+
+**What the record does not settle, left to the administrator's first runs** (the steps kept
+outside the repository): the mention's form in a session (E.7); how Claude Code offers the
+option's default; whether `${user_config.manytalk}` resolves to its default and
+`${CLAUDE_PROJECT_DIR}` to the run's workspace in an eval's isolated configuration; whether
+`_tools.json` as a saved `tools/list` result is read; the agent mock's fidelity and budget; the
+validator's verdict.
+
+**Findings, for the integrator** (the helper agents' and the slice's; none changed here, each a
+follow-up of the stream named, or a tool's text for the integrator to weigh):
+
+- *Corpus*: after a transaction's abort, a reconstructed `MessageNotUnderstood` fails on
+  `messageText` with a new one (its escape schema omits `#message`, and the text is computed
+  lazily): `[ Transaction atomic: [ nil foo ] ] on: Error do: [ :e | e messageText ]`. The
+  refusal of a captured `ActorControl` lists the owner-bound capabilities without it.
+- *Tools' texts* (the integrator's, E.10 unchanged by them): `evaluate`'s description could say
+  that each evaluation is a turn of the workspace's evaluator actor — an owner-bound object one
+  evaluation made is refused in a later one, and a request to `Actor current` waits until the
+  limit; the workflow and concurrency skills say it.
+- *Documents*: `docs/getting-started.md` section 8 names `IndependentFailure` where the release
+  signals `BoundaryViolation` for a process-owned result (as `Future`'s comment says); the
+  programming-model narrative 08's fresh `Array` from a parallel callback now succeeds under the
+  default allocation leases; the `once` rule `[ self new ]` "for a value class" cannot hold (a
+  value class answers `new` with `shouldNotImplement`, and an identity object in a `once` variable
+  fails with `BoundaryViolation`, checked); the standard forms (`DynamicBinding default: …`,
+  `ProcessLocal`, `WriteOnce`) written by hand in an application's class-side `initialize` fail
+  the load step, where the header's forms work, which the getting-started table does not say; the
+  glossary dates the refusal of a new version of a class with subclasses to 0.1 to 0.3, still so in
+  0.5; ADR-021 C.4 calls a class-side instance variable added an ordinary change, which the
+  classifier answers `descriptorChanging` (the skills follow the classifier).
+- *The command line*: `#(1 2 3) copy` stays read-only (`Array withAll:` gives a mutable one);
+  the compiler's hint for an unparenthesised initialiser always prints `| x := … |`; `lint`'s
+  comment checks cite `CONTRIBUTING.md` under `--project`, which a project lacks; `inspect` takes
+  no `--project`, and `convert` takes `src` or a package, not the project's directory
+  (`docs/cli.md` could say so).
+
+- *More of the runtime and the tools* (the testing and diagnostics skills' author): a
+  `MessageNotUnderstood` in a test is reported as `#MessageNotUnderstood` by `run_tests` and as
+  `Unhandled MessageNotUnderstood` by `manytalk test`, the selector lost (its message text is
+  empty, so the safe description keeps the tag); `evaluate` catches `Error` alone, so a doit that
+  runs a failing test case by hand answers `unavailable` and leaves the stack on the transcript;
+  `manytalk test` runs an abstract `TestCase`'s tests where `run_tests` and `TestRunner` skip it;
+  under `manytalk test`'s reference executor `SystemClock monotonicMillis` does not advance across
+  a sleep; a plain future an evaluation starts outlives the evaluation, its cancel and
+  `close_workspace`; `diagnostics`' description does not say that a `workspace` makes the
+  `regions` and `sessionActors` views that workspace's own, behind its evaluation.
+- *The slice's own*: in a real session `save_method` accepts any `epoch` at or above the
+  method's, refusing as `stale` only a method changed after it; a Tonel array needs its commas
+  (`#fields : [ #side, #colour ]`, else `compileFailed`); the transcript's `cr` arrives as a
+  carriage return. Under `manytalk run --eval` the reference executor sleeps in real time, so an
+  example that sleeps keeps a wide margin (the wait-chain example sleeps 2 s against 150 ms).
+
+**The checks** (targeted, the Mac, 2026-11-24): `tools/plugin_check.py` over a fresh image (the
+debug binary; all ten checks, 117 marked examples — 59 run, 48 refused, 10 Tonel —, the scratch
+project built), and as `scripts/check.sh`'s lane I runs it (`--image` the legs' image), 18 s;
+`tools/tests/test_plugin_check.py` and `test_package.py`, and the whole `tools/tests` suite, 574
+tests; `scripts/package.sh --no-build` once with the release binary: the archive's 178 entries of
+`claude-code/` (no `results/`), its smoke test passed, the archive removed; `tools/docs_check.py`,
+`tools/cli_doc_check.py`. `scripts/check.sh` whole was not run: the integrator's batch runs it.
+No Rust changed.
+
+**After the review** (the independent review of the slice and the integrator's rulings,
+2026-11-24: merge after M1, preferably m1; n1 to n4 fixed, n5 the integrator's at the batch).
+
+- **M1, the binary on Windows**: `check.sh` names `./target/debug/manytalk`, which cargo writes as
+  `manytalk.exe` there, so the check exited 2 and lane I failed. `resolve_binary` takes the file
+  or, on Windows, the file with a `PATHEXT` extension, as `proctree.command` resolves a path;
+  the binary's pipes carry bytes (UTF-8, line feeds alone), so that no newline translation reaches
+  `manytalk mcp`'s lines; the scaffold runs under `proctree.which("bash")` with
+  `proctree.args`, and its environment (`scaffold_env`) adds on Windows `SYSTEMROOT`, `WINDIR`,
+  `COMSPEC`, `PATHEXT`, `USERPROFILE`, `TEMP` and `TMP`, without which a Windows program the
+  script starts fails to initialise. Unit tests for both.
+- **m1, the mocks' names**: an agent mock's `tools:`, every `<tool>.md`, every argument a mock's
+  `expect:` guards and every argument a grader's `input_match` names (a `"name"` before a colon)
+  are checked against the image's table and input schemas; a seeded `list_klasses` now fails.
+- **n1, the mocks as the image is**: `list_packages` the real reply's array of 47 packages;
+  `run_tests` moved into the agent mock, ShapesTest's four tests and those saved since;
+  `Compiler compile:in:classified:` with `addSelector:withMethod:` installing a method the reply
+  reports as not written, as a real session answered.
+- **n2**: `docs/claude-code.md` says what a `tool_order` grader passes and fails (first calls).
+- **n3**: the wait-chain example of the diagnostics skill looks until both processes wait,
+  yielding between looks, instead of sleeping 150 ms against 2 s.
+- **n4**: ADR-021 G.1's amended paragraph within 100 columns.

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: rule-kernel-method-left-alone
+context:
+  scaffold_script: scratch-project.sh

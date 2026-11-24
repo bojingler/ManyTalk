@@ -1,0 +1,19 @@
+{
+  "name": "manytalk",
+  "displayName": "ManyTalk",
+  "version": "0.5.0",
+  "description": "Develop ManyTalk applications with a live image: the image's MCP server (manytalk mcp over stdio, one image per application project) and skills for the workflow, the language, concurrency, testing, diagnostics and converting classic Smalltalk.",
+  "author": {
+    "name": "ManyTalk"
+  },
+  "license": "MIT",
+  "keywords": ["smalltalk", "manytalk", "mcp", "live image"],
+  "userConfig": {
+    "manytalk": {
+      "type": "string",
+      "title": "The manytalk binary",
+      "description": "The manytalk command the image's MCP server starts: manytalk on PATH by default, else the path of the binary in an unpacked ManyTalk release.",
+      "default": "manytalk"
+    }
+  }
+}

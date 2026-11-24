@@ -17,10 +17,11 @@
 #      no web/: the image embeds the assets, corpus/Web-Assets);
 #   4. a fresh image with sources: manytalk build corpus -o kernel.mtimage;
 #   5. the contents staged under one directory of the archive's name — manytalk, kernel.mtimage,
-#      corpus/, README.md, CHANGELOG.md, SECURITY.md, LICENSE, docs/, and since slice WS-K7 spec/
-#      and CONTRIBUTING.md, which the README links; the sources and documents as the tracked files
-#      of the checkout (git ls-files: nothing untracked travels) — and nothing else (no web/, no
-#      target/), checked against that list;
+#      corpus/, README.md, CHANGELOG.md, SECURITY.md, LICENSE, docs/, since slice WS-K7 spec/ and
+#      CONTRIBUTING.md, which the README links, and since slice WS-CC1 claude-code/, the Claude
+#      Code plugin's marketplace (ADR-035 H.1); the sources and documents as the tracked files of
+#      the checkout (git ls-files: nothing untracked travels, an eval run's results/ among it) —
+#      and nothing else (no web/, no target/), checked against that list;
 #   6. the links (slice WS-K7): every relative link of the staged Markdown resolves inside the
 #      staged directory — python3 tools/docs_check.py --root <it> with the repository's allow-list,
 #      tools/docs_check_allow.txt —, so a document the archive lacks fails here, before the archive
@@ -91,10 +92,11 @@ list_archive() {
 unset MANYTALK_IMAGE
 
 # ADR-021 G.1: what the archive holds, and nothing else; spec/ and CONTRIBUTING.md since slice
-# WS-K7, so the README's links resolve in the unpacked archive.
+# WS-K7, so the README's links resolve in the unpacked archive; claude-code/ since slice WS-CC1,
+# the plugin's marketplace, read in place from the unpacked release (ADR-035 H.1, H.3).
 bin=manytalk$exe
-contents=( "$bin" kernel.mtimage corpus README.md CHANGELOG.md SECURITY.md LICENSE docs spec CONTRIBUTING.md )
-sources=( corpus docs README.md CHANGELOG.md SECURITY.md LICENSE spec CONTRIBUTING.md )
+contents=( "$bin" kernel.mtimage corpus README.md CHANGELOG.md SECURITY.md LICENSE docs spec CONTRIBUTING.md claude-code )
+sources=( corpus docs README.md CHANGELOG.md SECURITY.md LICENSE spec CONTRIBUTING.md claude-code )
 
 git rev-parse --show-toplevel >/dev/null 2>&1 || fail "not a git checkout: the archive takes the tracked files of one"
 commit=$(git rev-parse --short HEAD 2>/dev/null || echo "no commit")
