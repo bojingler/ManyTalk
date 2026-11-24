@@ -4044,6 +4044,25 @@ a9b015d2 merged).
   (0.5.0's gate log, its 24 parts); *n2*: ADR-034's amendment of WS-FC4 records the shadow
   buffer's fix (A.4, D132); *n3* (the `cfg(not(windows))` test of `compact.rs`) is WS-FC2's, *n4*
   noted.
+- *Found by the batch's checks*: `InspectorPrimitivesTest`'s
+  `testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange` asserted that a requested
+  collection under `--gc-compact always` compacts, and the knob `MANYTALK_FROZEN_REFORM` may make
+  that collection a re-form, which copies: it failed once in the verifying build's suite at 15
+  workers with a re-form every fifth collection, and every time with one at every collection. The
+  assertion accepts the re-form; no shipped trigger re-forms a requested collection (the ceiling's
+  needs `auto`).
+
+The batch's targeted checks (D137; the release machine, untimed): `mt-heap`'s tests (220 unit
+tests, the seven of the re-form among them), `mt-interp`'s and `mt-tx`'s, `manytalk`'s at the
+default and with `MANYTALK_GC_FROZEN_CODE=on` (where one unit test of the default configuration
+reads the variable by design), `tests/frozen.rs` under `frozen-verify` (15); the image suite under
+the verifying build with GC stress and a re-form every fifth collection — the reference executor,
+15 workers, `--gc-compact always` at 15 workers — and under the default build at `off` and `on`,
+1 828 passed, 0 failed, 130 skipped each; the fixpoint at `on` with re-forms, 0 differences; C.4's
+determinism with re-forms (`--gc-frozen-code on`, 300 seeds, 10 800 re-form records, marks at up
+to nine threads); clippy on macOS over the region's builds and both Windows targets, rustdoc,
+`tools/docs_check.py`, `tools/cli_doc_check.py` and the tools' tests. The integrator's full
+`scripts/check.sh` runs on the batch.
 
 ## Implementation notes of slice WS-FC4 (ADR-033 stage C, G.8, D.4, H.3; D136; 2026-11-22 to 11-24)
 
