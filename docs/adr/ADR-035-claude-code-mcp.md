@@ -5226,3 +5226,23 @@ and took that branch; alone it passes); clippy (`-D warnings`, all targets) of `
 `mt-net` for macOS and `x86_64-pc-windows-msvc`, rustdoc (`-D warnings`) of both for both,
 rustfmt, `tools/docs_check.py`, `tools/cli_doc_check.py`; the image suite once on the release
 binary: 2026 tests, 1896 passed, 130 skipped, none failed.
+
+### The batch's seam with WS-MV5 (2026-11-24, ws-be3)
+
+Merged after WS-MV5 (the integrator's batch; WS-MV5's note to this slice, kept outside the
+repository). The parent of `manytalk mcp` and of `serve --project --mcp` takes WS-MV5's marker
+(`ProjectLock::take_or_mark`) and decides; its start line carries the decision
+(`supervisor::floor_fields`): `"writes": true` for the holder, else `"writes": false` and
+`"readOnly"`, the writer in words. **Fail-safe** (the re-check's point): a child writes only when
+its line says, explicitly, `"writes": true` and names no writer (`supervisor::read_only_word`); a
+line without the field, with another value or with a writer beside it serves read-only, naming
+that writer or saying that the line named none. A read-only child builds, loads and at its stop
+removes its own image, `<name>.readonly-<pid>.mtimage` by the child's pid; a dead child's is
+removed by the parent at the restart. The writer's description for a second process
+(`build/mcp.writer`, the port to attach to) comes from the parent once it has bound the port; the
+child describes nothing. WS-MV5's poll (`sourcesDiverged`) is host work for the watchdog. Tests:
+`tests/supervisor.rs`' `a_second_supervised_mcp_stays_read_only_across_restarts` (a second
+supervised `mcp` read-only across its child's restart, the dead child's image removed; the
+writer's restart keeping the marker, its new child writing, the second still reading only) and
+`a_child_without_the_word_that_it_writes_serves_read_only` (a child started with an empty start
+line); `tests/mcp.rs`' two-process leg reads the read-only image by the child's pid.
