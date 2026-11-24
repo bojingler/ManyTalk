@@ -816,33 +816,65 @@ class an evaluation used — it registers with `watch` and drops with `unwatch`.
 read ones go, and the next notice says so. The registrations end with the workspace. An
 evaluation, a test run and an inspection register nothing.
 
+**Evaluations do not replace others' work.** An evaluation or a test run in a workspace that
+would install or remove a method another writer changed last — you in the browser, another
+workspace — is refused inside the evaluation with `CodeChangeConflict`, naming the method and its
+writer, before anything changes; Claude reads the method and saves it with `save_method` on that
+base, which asks you (below). A method the workspace itself changed last, the image's build and a
+recovery are not affected.
+
 **Notices.** When another writer changes something a workspace registered, the next reply to a
 call naming that workspace begins with `Notices:` — what changed, who changed it (the browser by
 its session, a workspace by its number, an evaluation) and when, and for a method its source now,
 within 2 000 characters, and its new base — before the call's own result. A notice is delivered
-once a reply carrying it was sent within the 50 000 characters Claude Code passes to the model; a
-reply too large leaves them for the next one. A workspace keeps 100 notices not yet delivered;
+once a reply carrying it was sent whole within what Claude Code passes to the model: a successful
+reply within 45 000 characters (Claude Code saves one over 50 000 to a file), an error reply —
+the gate's refusal among them — within 9 500 (Claude Code keeps an error text over about 11 000
+characters only in its first and last 5 000; [its MCP page](https://code.claude.com/docs/en/mcp#mcp-output-limits-and-warnings),
+read 2026-11-24). What does not fit waits for the next reply, which says how many wait; a notice
+too long for any reply goes without its source. A call Claude Code moved to the background (one
+still running after two minutes) delivers none. A workspace keeps 100 notices not yet delivered;
 beyond, one says that more changed and to read again.
 
 **The gate.** While a workspace has notices not yet delivered, each of its calls that changes or
 runs code — the code tools, `evaluate`, `run_tests` — is refused before any effect with
 `dependenciesChanged`, the notices heading the refusal. That delivers them: Claude reads them,
 reads again what it builds on, and calls again. The cost is one round trip per batch of changes,
-not one per call.
+not one per call. A write you approved passes the gate again when your answer resumes it.
 
 **The base.** Every write names its workspace and its **base**, the token `method_source`,
 `describe_class` or `list_packages` answered — `absent` for something new (toolset 2). A target
-changed since is refused `stale`, never replaced unseen.
+changed since is refused `stale`, never replaced unseen; the image compares the target once more
+in the turn that applies the write, so that a change landing in between is refused too.
 
 **Your approval.** When a write would replace a version another writer made — its latest change
-not that workspace's, whatever base the write names —, the image asks you in a dialog: the target,
-who changed it and when, the difference from their version to Claude's (40 lines at most) and one
-choice, **replace** or **keep**. Your answer goes to the image, never to the model: Claude cannot
-answer for you, and the dialog's answer is good for that one write, the target as you saw it.
-**replace** applies Claude's write; **keep** writes nothing, and Claude is told `declined` with
-the other version, to tell you and merge only if you want. Once Claude's version stands, its next
-write to the same target asks nothing. The same dialog asks you before a unit of the change
-journal closes over files that differ from the image (`checkpoint` with `accept`; section 11).
+not that workspace's, whatever base the write names —, or re-create what another writer removed,
+the image asks you in a dialog: each target, who changed it and when, the difference from their
+version to Claude's for every target (40 lines in all) and one choice, **replace** or **keep**.
+Your answer goes to the image through Claude Code, not through Claude's tool calls, and it is good
+for that one write, the targets as you saw them; a call cancelled meanwhile writes nothing on a
+later yes. **replace** applies Claude's write; **keep** writes nothing, and Claude is told
+`declined` with the other version, to tell you and merge only if you want. Once Claude's version
+stands, its next write to the same target asks nothing. The record of who changed what last
+outlives a restart and a `rewind_image` (it is read from the change journal): after one, Claude is
+asked again even about what it wrote itself before. The same dialog asks you before a unit of the
+change journal closes over files that differ from the image (`checkpoint` with `accept`; section
+11), your answer bound to the files' contents as shown: a file edited again after the dialog is
+asked about again.
+
+- **What the dialog cannot guarantee.** Claude Code lets an `Elicitation` or `ElicitationResult`
+  hook answer a dialog, or change your answer, without showing it to you ([its MCP
+  page](https://code.claude.com/docs/en/mcp#respond-to-mcp-elicitation-requests); [its hooks
+  reference](https://code.claude.com/docs/en/hooks); read 2026-11-24), and the Agent SDK's
+  `onElicitation` callback does the same. Such a hook may sit in any settings scope, in another
+  plugin, or in a repository's committed `.claude/settings.json`, and a session in
+  `bypassPermissions` mode lets Claude write one. The image cannot tell its answer from yours, so
+  **your approval holds only where no such hook or callback answers**: look for `Elicitation` and
+  `ElicitationResult` hooks in `/hooks` and in your settings and plugins, and never run Claude Code
+  with `bypassPermissions` (`--dangerously-skip-permissions`) while this plugin is enabled. An
+  approval in the browser page (`serve --mcp`, `manytalk mcp --web-port`), which no Claude Code
+  hook can answer, is coming in a follow-up slice, with a per-image setting that requires it (the
+  administrator's decision D142).
 
 - **How it is asked.** On the call itself: under revision 2026-07-28 Claude Code's v2 runtime is
   answered with `input_required` and retries the call with your answer; in the legacy revisions the
@@ -851,9 +883,10 @@ journal closes over files that differ from the image (`checkpoint` with `accept`
   instead — the documented path of Claude Code's MCP tasks —, during which the workspace's other
   writes and evaluations are refused `awaitingApproval`. Which of the two shows the dialog in your
   Claude Code is for the administrator's session to confirm; the default is the call.
-- **Where no dialog can be shown** — a client that declares no elicitation, or `claude -p`,
-  which never answers one — nothing is written: the write is refused `approvalUnavailable`, or
-  its question expires after ten minutes, and Claude tells you what it would change.
+- **Where no dialog can be shown** — a client that declares no elicitation (under `--approval
+  task` too), or `claude -p`, which never answers one — nothing is written: the write is refused
+  `approvalUnavailable`, or its question expires after ten minutes, and Claude tells you what it
+  would change.
 
 **The watch task** (opt-in: the plugin's `watch` option, `on`; `manytalk mcp --watch on`). Where
 Claude Code runs MCP tasks — its interactive terminal sessions, for the main conversation, on

@@ -2501,16 +2501,23 @@ workspaces' reads, `watch` and the notices in replies (WS-MV3) build on it.
 WS-MV3).* Each MCP workspace is a `CodeDependent` whose queue the endpoint drains into its pending
 notices; a read naming the workspace registers what it read from the stream's `seq` before it, a
 write its target. A reply to a call naming the workspace heads its notices, which delivers them,
-within the size Claude Code passes inline; before a call that changes or runs code the endpoint
-flushes the notifier and refuses the call with `dependenciesChanged` while any is undelivered.
-Every write carries a base — the target's kind, the epoch it was read at and the image's hash of
-its text —, checked against the target now and the endpoint's record of each target's latest
-writer, which the endpoint's change feed keeps; a write whose target's latest writer is another
+in batches within what Claude Code keeps whole (an error reply's 9 500 characters, a success's
+45 000); before a call that changes or runs code the endpoint flushes the notifier and refuses the
+call with `dependenciesChanged` while any is undelivered. A workspace's evaluation cannot launder
+another writer's method: the install point refuses it (`CodeChangeConflict`, from the notifier's
+record of each method's last writer). Every write carries a base — the target's kind, the epoch
+it was read at and the image's hash of its text —, checked against the target now and the
+endpoint's record of each target's latest writer, which the endpoint's change feed keeps and the
+change journal restores at a start, and again in the package manager's turn against the state the
+write read before its check (`PackageManager class >> stateTextOf:`); a write whose target's
+latest writer is another
 asks the user by MCP elicitation — 2026-07-28's `input_required` with a `requestState` naming a
 record of the endpoint's (`McpApproval`, single-use, ten minutes), the legacy era's
 `elicitation/create` request on the call's stream, or an approval task (`McpTask`, the tasks
-extension's `tasks/get`, `tasks/update`, `tasks/cancel`) —, and the same dialog guards a unit
-closed over files that differ. The watch task, an `McpTask` too, completes when the workspace has
+extension's `tasks/get`, `tasks/update`, `tasks/cancel`) —, every answer settled by one path, and
+the same dialog guards a unit closed over files that differ, bound to their digest. The dialog
+holds only where no Claude Code hook answers it; an approval in the browser page is to follow
+(D142). The watch task, an `McpTask` too, completes when the workspace has
 a notice, its result delivering nothing; `notices` counts a client's workspaces' notices for the
 plugin's prompt hook.
 

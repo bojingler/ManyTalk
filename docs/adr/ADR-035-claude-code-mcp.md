@@ -4342,8 +4342,10 @@ last commit); these notes 13:54. A.4 is amended above as built.
 3. *Another writer is the record's session word* (`SystemChange >> sessionWord`): not the
    workspace's own requests or evaluations, not the endpoint's own (`mcp`: replays without a
    workspace), a recovery's or an unnamed writer's (the build's load, the boot); another workspace
-   of the same Claude Code session is another writer. Only an existing target asks: a removal left
-   no version. The record is the endpoint's, from its start.
+   of the same Claude Code session is another writer. Only an existing target asked: a removal left
+   no version; the record was the endpoint's, from its start. *Since the review (m5)* a target
+   another writer removed asks before it is re-created, and the record starts from the change
+   journal's (below).
 4. *The base's hash is the image's `String hash`*, deterministic across images, and a method's
    staleness also the endpoint's record of a change after the base's epoch (A then B then A by
    others is stale); a class's or package's by the same record, the notifier keeping no class
@@ -4374,3 +4376,86 @@ skill's text, and how `${user_config.watch}` is substituted.
 of K.8 (WS-MV2, WS-MV5); `adopt_changes` (WS-MV5); a tab's change heading Claude's notices is
 already delivered by WS-MV1's registry. K.11's costs — memory per registration, a reply's notices,
 the base's states — were not read: no timed runs this round.
+
+### After the review (2026-11-24)
+
+The review asked for M1–M3 before the merge and for m1–m6, n1 and n2; the coordinator added
+WS-MV2's review's m5 for the MCP writes. What changed, and what was read for it:
+
+- **M1: an evaluation does not launder another writer's version.** At the one install point
+  (`Behavior >> primAddSelector:withMethod:` and `primRemoveSelector:`, D141's single path) an
+  install or removal made under the writer `evaluation in workspace w…` — a workspace's evaluation
+  or test run — whose method's latest change was another writer's is refused before any effect
+  with `CodeChangeConflict` (System), naming the method and its writer
+  (`SystemChangeNotifier class >> conflictOfEvaluationIn:selector:`, from the notifier's new record
+  of each method's last writer, a request answered after every change notified before it). An
+  evaluation's own `PackageManager apply:` asks the same before its request. A browser tab's
+  evaluation, the tools' turn (whose writes ask by elicitation), the build's load, a recovery
+  (`recovery`), the endpoint's own (`mcp`, `tools`) and a transaction (refused there anyway) pass.
+  Claude then saves with `save_method` on that base, which asks. `testAnEvaluationDoesNotReplace…`
+  (the probe), `SystemChangeNotifierTest >> testAWorkspacesEvaluationDoesNotReplace…`.
+- **M2: notices in batches that fit the client.** Claude Code passes an error result's text as the
+  tool's error message and keeps one longer than about 11 000 characters only in its first and
+  last 5 000; it saves a successful result over 50 000 characters to a file (its MCP page, "MCP
+  output limits and warnings", read 2026-11-24; the default token limit, 25 000, is larger than
+  either). So a reply's text — its own report measured first — heads notices only within 9 500
+  characters for an error result and 45 000 for a success (190 000 for `export_tonel`, E.6);
+  only the notices a reply shows count as delivered, the rest wait under `noticesWaiting` and the
+  gate holds for the next batch; a notice too long for any reply goes without its source (`cut`),
+  so that every reply delivers at least one. The refusal stays an error result: a success would
+  keep 45 000 characters whole, but the model must read that the call was not carried out, and
+  the batches bound the cost. `testManyNoticesComeInBatches…`: forty notices of 400-character
+  sources, each refusal within the limit, the gate holding until the last batch.
+- **M3: the dialog's limit, documented** (SECURITY.md, the guide's section 12, the workflow
+  skill): Claude Code's `Elicitation` and `ElicitationResult` hooks and the Agent SDK's
+  `onElicitation` callback can answer or change the dialog's answer without showing it (its MCP
+  page: "To auto-respond to elicitation requests without showing a dialog, use the `Elicitation`
+  hook"; its hooks reference: `action` accept, decline or cancel with the form's `content`; both
+  read 2026-11-24), from any settings scope, another plugin or a repository's committed settings,
+  and a model in `bypassPermissions` mode can write one; K4's "the answer reaching the image, never
+  the model" holds only where none answers. The administrator decided the stronger path as D142 —
+  approvals in the browser page beside the dialog, a per-image setting requiring it —, a follow-up
+  slice; its answer will enter through `McpEndpoint >> settle:decision:answer:for:`, the one path
+  every answer now takes (the legacy response, `tasks/update`; a retry records its decision in the
+  approval the same way, `McpApproval >> decide:`), so that the record and its use need no rework.
+  The skill now forbids writing or suggesting such a hook or a mode that skips the user's prompts.
+- **m1**: a write resumed by a legacy response or `tasks/update` runs J.7's files check and the
+  gate again before its handler (`resume:`); a call cancelled while its legacy question waits
+  drops its approval, so a later yes writes nothing. Two tests from the probes.
+- **m2**: `checkpoint`'s accept is bound to the files' contents: the host's comparison answers a
+  `digest` — SHA-256 over every differing path with its hash now, a removed one marked
+  (`journal::digest_of`) — which the approval keeps and the unit's close requires; a file edited
+  after the dialog is asked about again (`tests/journal.rs`).
+- **m3**: the dialog shows every target's difference (`proposedTextOf:for:` per target, up to
+  eight targets, 40 lines in all, at least six each); a declined answer's `theirs` names each.
+- **m4**: the task path asks only a client that declared elicitation; without it the write is
+  refused `approvalUnavailable`, no task made.
+- **m5**: a replay is made under its entry's writer (`ToolSession >> writing:during:`), no longer
+  as `mcp`; a target another writer removed asks before a write re-creates it; the host hands the
+  image, in the journal's start record, the latest writer of each target the session's journal
+  names — the session before's for a new session, as of the unit recovered to after a recovery or
+  a rewind (`journal::read::last_writers`) — and the endpoint restores its record from it
+  (`restoreWriters:`), epoch 0 and "before the restart". A workspace's writes are restored too:
+  its handle does not outlive its image, so after a restart Claude is asked again about what it
+  wrote itself — the safe side, to be weighed against its noise in the administrator's session.
+- **m6**: the administrator's session steps (outside the repository): C3 with the watch off so
+  that the hook's reminder shows, a step to look for `Elicitation` hooks, `--debug`, a check that
+  the model never sees a `requestState`, and the negotiated revision recorded.
+- **n1**: a task answers only the client that made it — the transport and the `clientInfo` name
+  of its requests, a name and no credential (over HTTP every holder of the token is one client,
+  D.3); `awaitingApproval`'s text no longer names the task id (the structured task fields still
+  carry it, which the extension requires).
+- **n2**: a call answered after 110 s — Claude Code moves a call still running after two minutes
+  to a background task whose result arrives as a task notification (its MCP page, "Automatic
+  backgrounding of long tool calls") — delivers no notice.
+- **WS-MV2's m5, for the MCP writes: the base compared in the manager's turn.** Before its bases
+  are checked a write reads what it expects of each target as the manager reads it for a change
+  (`PackageManager class >> stateTextOf:`, a request), and its request carries the list of
+  `{ key. state }` pairs (`ToolSession >> expecting:during:`, `PackageManager >>
+  expectationOf:in:`); the turn refuses a change whose target is no longer in that state as
+  `stale`, "changed after its base was checked". A change landing between the check and the turn
+  is refused; one landing before the check fails the check. `testAWritesBaseIsComparedInThe…`.
+
+The review's n3 (a merge commit's subject) is the coordinator's. Tests now: `Mcp-Server` 81,
+`SystemChangeNotifierTest` 20; `tests/mcp.rs`' leg has A's evaluation refused and A's save asked;
+`tests/journal.rs` the accept's digest and the restored writer.
