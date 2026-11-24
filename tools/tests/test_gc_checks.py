@@ -7,7 +7,9 @@ count equal to the oracle over all its collections, a difference, a count of col
 oracle that does not repeat itself and a failed run each a problem —; the determinism test's
 verdict seed by seed; the suite's selection, every TestCase subclass of the corpus less the
 excluded; ``cargo test``'s result lines summed; and the command line, run end to end against a
-stand-in ``manytalk`` that writes gc-logs and results files."""
+stand-in ``manytalk`` that writes gc-logs and results files — since slice WS-FC4 the frozen code
+region's setting (``--gc-frozen-code``, ADR-033 H.3) stated on every run, the oracle's among them,
+or on none, the environment's variable never inherited."""
 
 from __future__ import annotations
 
@@ -340,6 +342,7 @@ STANDIN = textwrap.dedent('''\
     if log:
         with open(log, "a") as f:
             f.write("gc-log: command " + " ".join(args) + "\\n")
+            f.write("gc-log: frozen " + os.environ.get("MANYTALK_GC_FROZEN_CODE", "unset") + "\\n")
             previous = None
             for n in range(3):
                 copied = 500 + n + seed + (extra if n == 2 else 0)
@@ -437,6 +440,36 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(status, 0, out)
         self.assertIn("--gc-compact always, --level0=broad: 2 ran", out)
         self.assertNotIn("alike to the copy", out)
+
+    def frozen_settings(self, out: str) -> set[str]:
+        """The frozen region's settings the stand-in's runs under ``out`` saw."""
+        return {line.split()[-1] for log in (self.root / out).glob("*.gclog")
+                for line in log.read_text(encoding="utf-8").splitlines() if line.startswith("gc-log: frozen ")}
+
+    def test_the_frozen_regions_setting_is_stated_on_every_run_or_none(self):
+        # ADR-033 H.3 (slice WS-FC4): --gc-frozen-code reaches every run, the oracle's among them;
+        # without it no run inherits the environment's variable (the binary's default decides).
+        status, out = self.run_main("aligned", *self.common("alf"), "--counts", "1,4", "--program", "fixpoint",
+                                    "--corpus", str(self.root / "corpus"), "--gc-frozen-code", "on",
+                                    env={"MANYTALK_GC_FROZEN_CODE": "off"})
+        self.assertEqual(status, 0, out)
+        self.assertEqual(self.frozen_settings("alf"), {"on"})
+        self.assertEqual(len(list((self.root / "alf").glob("*.gclog"))), 4, "the oracle's two runs and the counts'")
+        self.assertIn("(MANYTALK_GC_STRESS=10000, --gc-frozen-code on)", out)
+        status, out = self.run_main("aligned", *self.common("aln"), "--counts", "1", "--program", "fixpoint",
+                                    "--corpus", str(self.root / "corpus"), env={"MANYTALK_GC_FROZEN_CODE": "on"})
+        self.assertEqual(status, 0, out)
+        self.assertEqual(self.frozen_settings("aln"), {"unset"})
+        status, out = self.run_main("determinism", *self.common("detf"), "--threads", "15", "--seeds", "1..2",
+                                    "--stress", "1000", "--gc-compact", "always", "--gc-frozen-code", "off", "--",
+                                    "--filter", "P.C")
+        self.assertEqual(status, 0, out)
+        self.assertEqual(self.frozen_settings("detf"), {"off"})
+        self.assertEqual(len(list((self.root / "detf").glob("*.gclog"))), 10, "five runs of each seed")
+        self.assertIn("--gc-compact always, --gc-frozen-code off: 2 ran", out)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            gc_checks.main(["aligned", *self.common("al"), "--counts", "1", "--program", "suite",
+                            "--gc-frozen-code", "yes"])
 
     def test_determinism_end_to_end(self):
         status, out = self.run_main("determinism", *self.common("det"), "--threads", "15", "--seeds", "1..3",

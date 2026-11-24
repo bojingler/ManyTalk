@@ -17,8 +17,8 @@
 #                     (default build/release-gate)
 #   --dry-run         list the thirteen steps with their commands and limits, in the order the
 #                     phases run them; run nothing
-#   --no-build        use the binaries in target/release, target/fi/release, target/l0t/release
-#                     and target/oracle/release as they are
+#   --no-build        use the binaries in target/release, target/fi/release, target/l0t/release,
+#                     target/oracle/release and target/barrier-verify/release as they are
 #   --no-browser      skip step 4, the browser checks, and report it "skipped"
 #   --with-benches    step 5 reruns the regression rows of the baseline on a quiet machine, under
 #                     the measuring lock ($MT_MEASURING_LOCK), unbracketed (--brackets off)
@@ -33,7 +33,7 @@
 # in the summary, which lists them in this order. Since slice WS-K22 (the review of the checks, R1
 # and R2) they run in five phases, the same commands with the same flags, seeds and files:
 #   A. the short steps first, so that a gate that fails on one says so within minutes: step 0's
-#      four builds side by side (each in a target directory of its own), the image, 8, 3's six
+#      five builds side by side (each in a target directory of its own), the image, 8, 3's six
 #      statement runs, 5 (without --with-benches), 2, 6 and 4;
 #   B. four lanes side by side: the stage-6, stage-7 and stage-8 gates' runs (--part runs: every
 #      step that writes a results file or a log, each stage's in its order) and step 1d; every step
@@ -47,9 +47,12 @@
 #   E. with --with-benches, 5's rerun of the regression rows, alone on a quiet machine.
 #   0. the release binaries — plain, with the cargo feature fault-injection (target/fi), with
 #      the never-shipped recorder level0-trace (target/l0t, ADR-028 K.2), which step 1c's trace
-#      check runs, and with the never-shipped oracle and record copier-oracle,gc-log
-#      (target/oracle, ADR-032 A.2), which step 1d's comparisons run — and a fresh image built
-#      from corpus/ into DIR, never a stale build/kernel.mtimage;
+#      check runs, with the never-shipped oracle and record copier-oracle,gc-log
+#      (target/oracle, ADR-032 A.2), which step 1d's comparisons run, and since slice WS-FC4 with
+#      the never-shipped verifiers barrier-verify,heap-verify,frozen-verify (target/barrier-verify,
+#      the verifying binary scripts/check.sh builds; ADR-033 B.8, G.8, ADR-034 E.4), which step
+#      1d's verifier runs run — and a fresh image built from corpus/ into DIR, never a stale
+#      build/kernel.mtimage;
 #   1. the conformance gate: scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build — every
 #      row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check —;
 #      it records conformance/matrix.toml and docs/coverage.md only in a run over at least 1000
@@ -92,7 +95,16 @@
 #      the same oracle's copy over the suite and the fixpoint; determinism under the heap rule
 #      and under --heap-fixed 16M, each seed also copied at one thread (the same collection
 #      points, A.8), and under both Level 0 forms over Conformance-LevelZero, whose compactions
-#      take the cores less one (question 7); compact_model.rs runs in step 7's cargo test;
+#      take the cores less one (question 7); compact_model.rs runs in step 7's cargo test. Since
+#      slice WS-FC4 (ADR-033 G.8, H.3) the frozen code region's: every aligned comparison and every
+#      determinism test, copying and compacting, runs with the region formed (tools/gc_checks.py
+#      --gc-frozen-code on, the default that ships, D136), the oracle's runs too, and beside it the
+#      same check without the region (--gc-frozen-code off, the opt-out, its step named -off); and
+#      the verifying binary runs the image suite under GC stress (MANYTALK_GC_STRESS=10000) with the
+#      region formed, its write guard and checks after every collection with the heap verifier's
+#      and barrier-verify's — under the reference executor, at the cores less one workers and
+#      under --gc-compact always there —, and once under --gc-compact always without it, check.sh's
+#      runs at the machine's counts, each copy at the cores less one threads;
 #   2. the fixpoint (ADR-021 B.4): manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel,
 #      the whole corpus recompiled in the image, 0 differences;
 #   3. the statement (A.2; ADR-022 A.3, K.4; ADR-028 N.4): manytalk test --filter
@@ -238,6 +250,8 @@ image=$out_abs/kernel.mtimage
 release=./target/release/manytalk
 fi_release=./target/fi/release/manytalk
 oracle_release=./target/oracle/release/manytalk
+# The verifying binary (slice WS-FC4): scripts/check.sh's, in its target directory.
+verify_release=./target/barrier-verify/release/manytalk
 # The release this gate admits: the sliding compaction's release, 0.5.0 (ADR-034 F.3; ADR-026 Found
 # 7; the administrator's word of 2026-11-20); step 8 expects it of Cargo.toml, the binary and the
 # CHANGELOG.
@@ -568,11 +582,18 @@ build_oracle() {
     run_step 0 build-oracle 3600 cargo build --release --features copier-oracle,gc-log -p manytalk \
         --target-dir target/oracle
 }
+# The verifying binary of step 1d's verifier runs (slice WS-FC4), check.sh's features and target
+# directory, so that step 7 finds it built.
+build_verify() {
+    run_step 0 build-verify 3600 cargo build --release --features barrier-verify,heap-verify,frozen-verify \
+        -p manytalk --target-dir target/barrier-verify
+}
 if [[ -n $build ]]; then
     start_lane build_release
     start_lane build_fi
     start_lane build_trace
     start_lane build_oracle
+    start_lane build_verify
     wait_lanes
 fi
 run_step 0 image 600 "$release" build corpus -o "$image"
@@ -650,8 +671,9 @@ lane_stage8() {
 }
 # 1d. The collector's correctness checks (ADR-032 G.4; slice WS-H6.2) at the machine's counts, each
 #     part under a limit of its own: 13 minutes on the release machine and 25 on the owner's Windows
-#     machine in the slice's rehearsals. Should the counts not be read, the step fails with
-#     tools/gc_checks.py's own answer.
+#     machine in the slice's rehearsals, about 49 minutes on the release machine at 0.5.0's gate
+#     with the compaction's parts; since slice WS-FC4 with the frozen region's (H.3). Should the
+#     counts not be read, the step fails with tools/gc_checks.py's own answer.
 lane_gc() {
     local memory_token=$memory_token_dir
     gc_out=$out_abs/gc
@@ -676,18 +698,32 @@ lane_gc() {
         --image "$image" --gc-threads "$gc_cores_less_one"
     run_step 1d gc-stress-parallel 1200 env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 "$release" test \
         --image "$image" --parallel --gc-threads "$gc_cores_less_one"
+    # Since slice WS-FC4 (ADR-033 G.8, H.3) every aligned comparison and determinism test below
+    # runs with the frozen code region formed (`on`, the default that ships, D136) and beside it
+    # without (`off`, its step named -off), the setting stated on every run, the oracle's too.
+    local frozen tail
     # The aligned comparison against the oracle, Copier in the oracle build (A.2).
-    run_step 1d gc-aligned-suite 1800 python3 -B tools/gc_checks.py aligned --manytalk "$oracle_release" \
-        --image "$image" --out "$gc_out/aligned" --counts "$gc_counts" --program suite "${gc_aligned_excluded[@]}"
-    run_step 1d gc-aligned-fixpoint 1800 python3 -B tools/gc_checks.py aligned --manytalk "$oracle_release" \
-        --image "$image" --out "$gc_out/aligned" --counts "$gc_counts" --program fixpoint
+    for frozen in on off; do
+        tail=${frozen/#on/}; tail=${tail:+-$tail}
+        run_step 1d "gc-aligned-suite$tail" 1800 python3 -B tools/gc_checks.py aligned --manytalk "$oracle_release" \
+            --image "$image" --out "$gc_out/aligned$tail" --counts "$gc_counts" --program suite \
+            --gc-frozen-code "$frozen" "${gc_aligned_excluded[@]}"
+        run_step 1d "gc-aligned-fixpoint$tail" 1800 python3 -B tools/gc_checks.py aligned \
+            --manytalk "$oracle_release" --image "$image" --out "$gc_out/aligned$tail" --counts "$gc_counts" \
+            --program fixpoint --gc-frozen-code "$frozen"
+    done
     # C.3's determinism test under the heap rule and under a fixed heap.
-    run_step 1d gc-determinism-rule 1800 python3 -B tools/gc_checks.py determinism --manytalk "$oracle_release" \
-        --image "$image" --out "$gc_out/determinism-rule" --threads "$gc_cores_less_one" --seeds 1..300 \
-        --stress 1000 -- "${gc_interleaving_filters[@]}"
-    run_step 1d gc-determinism-fixed 1800 python3 -B tools/gc_checks.py determinism --manytalk "$oracle_release" \
-        --image "$image" --out "$gc_out/determinism-fixed" --threads "$gc_cores_less_one" --seeds 1..300 \
-        --heap-fixed 16M -- "${gc_interleaving_filters[@]}"
+    for frozen in on off; do
+        tail=${frozen/#on/}; tail=${tail:+-$tail}
+        run_step 1d "gc-determinism-rule$tail" 1800 python3 -B tools/gc_checks.py determinism \
+            --manytalk "$oracle_release" --image "$image" --out "$gc_out/determinism-rule$tail" \
+            --threads "$gc_cores_less_one" --seeds 1..300 --stress 1000 --gc-frozen-code "$frozen" \
+            -- "${gc_interleaving_filters[@]}"
+        run_step 1d "gc-determinism-fixed$tail" 1800 python3 -B tools/gc_checks.py determinism \
+            --manytalk "$oracle_release" --image "$image" --out "$gc_out/determinism-fixed$tail" \
+            --threads "$gc_cores_less_one" --seeds 1..300 --heap-fixed 16M --gc-frozen-code "$frozen" \
+            -- "${gc_interleaving_filters[@]}"
+    done
     # ADR-034 E.4 (slice WS-RC1): the sliding compaction's checks, every collection compacting
     # (--gc-compact always): GC stress under both executors, the aligned comparison against the
     # oracle's copy, and C.3's determinism under the rule and a fixed heap — each seed also copied
@@ -696,25 +732,45 @@ lane_gc() {
         test --image "$image" --gc-threads "$gc_cores_less_one" --gc-compact always
     run_step 1d gc-stress-parallel-compact 1200 env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 "$release" \
         test --image "$image" --parallel --gc-threads "$gc_cores_less_one" --gc-compact always
-    run_step 1d gc-aligned-suite-compact 1800 python3 -B tools/gc_checks.py aligned --manytalk "$oracle_release" \
-        --image "$image" --out "$gc_out/aligned-compact" --counts "$gc_counts" --program suite --gc-compact always \
-        "${gc_aligned_excluded[@]}"
-    run_step 1d gc-aligned-fixpoint-compact 1800 python3 -B tools/gc_checks.py aligned \
-        --manytalk "$oracle_release" --image "$image" --out "$gc_out/aligned-compact" --counts "$gc_counts" \
-        --program fixpoint --gc-compact always
-    run_step 1d gc-determinism-rule-compact 1800 python3 -B tools/gc_checks.py determinism \
-        --manytalk "$oracle_release" --image "$image" --out "$gc_out/determinism-rule-compact" \
-        --threads "$gc_cores_less_one" --seeds 1..300 --stress 1000 --gc-compact always \
-        -- "${gc_interleaving_filters[@]}"
-    run_step 1d gc-determinism-fixed-compact 1800 python3 -B tools/gc_checks.py determinism \
-        --manytalk "$oracle_release" --image "$image" --out "$gc_out/determinism-fixed-compact" \
-        --threads "$gc_cores_less_one" --seeds 1..300 --heap-fixed 16M --gc-compact always \
-        -- "${gc_interleaving_filters[@]}"
-    for form in restricted broad; do
-        run_step 1d "gc-determinism-$form-compact" 1800 python3 -B tools/gc_checks.py determinism \
-            --manytalk "$oracle_release" --image "$image" --out "$gc_out/determinism-$form-compact" \
-            --threads "$gc_cores_less_one" --seeds 1..300 --stress 1000 --gc-compact always --level0 "$form" \
-            -- --filter Conformance-LevelZero
+    for frozen in on off; do
+        tail=${frozen/#on/}; tail=${tail:+-$tail}
+        run_step 1d "gc-aligned-suite-compact$tail" 1800 python3 -B tools/gc_checks.py aligned \
+            --manytalk "$oracle_release" --image "$image" --out "$gc_out/aligned-compact$tail" --counts "$gc_counts" \
+            --program suite --gc-compact always --gc-frozen-code "$frozen" "${gc_aligned_excluded[@]}"
+        run_step 1d "gc-aligned-fixpoint-compact$tail" 1800 python3 -B tools/gc_checks.py aligned \
+            --manytalk "$oracle_release" --image "$image" --out "$gc_out/aligned-compact$tail" --counts "$gc_counts" \
+            --program fixpoint --gc-compact always --gc-frozen-code "$frozen"
+    done
+    for frozen in on off; do
+        tail=${frozen/#on/}; tail=${tail:+-$tail}
+        run_step 1d "gc-determinism-rule-compact$tail" 1800 python3 -B tools/gc_checks.py determinism \
+            --manytalk "$oracle_release" --image "$image" --out "$gc_out/determinism-rule-compact$tail" \
+            --threads "$gc_cores_less_one" --seeds 1..300 --stress 1000 --gc-compact always \
+            --gc-frozen-code "$frozen" -- "${gc_interleaving_filters[@]}"
+        run_step 1d "gc-determinism-fixed-compact$tail" 1800 python3 -B tools/gc_checks.py determinism \
+            --manytalk "$oracle_release" --image "$image" --out "$gc_out/determinism-fixed-compact$tail" \
+            --threads "$gc_cores_less_one" --seeds 1..300 --heap-fixed 16M --gc-compact always \
+            --gc-frozen-code "$frozen" -- "${gc_interleaving_filters[@]}"
+        for form in restricted broad; do
+            run_step 1d "gc-determinism-$form-compact$tail" 1800 python3 -B tools/gc_checks.py determinism \
+                --manytalk "$oracle_release" --image "$image" --out "$gc_out/determinism-$form-compact$tail" \
+                --threads "$gc_cores_less_one" --seeds 1..300 --stress 1000 --gc-compact always --level0 "$form" \
+                --gc-frozen-code "$frozen" -- --filter Conformance-LevelZero
+        done
+    done
+    # ADR-033 G.8, H.3 (slice WS-FC4): check.sh's verifier runs at the machine's counts — the
+    # verifying binary (barrier-verify, heap-verify, frozen-verify) over the image suite under GC
+    # stress with the frozen region formed, under the reference executor, at the cores less one
+    # workers and under --gc-compact always there, and the last once without the region.
+    run_step 1d gc-verify-reference 1200 env MANYTALK_GC_STRESS=10000 MANYTALK_GC_EAGER=1 "$verify_release" test \
+        --image "$image" --gc-threads "$gc_cores_less_one" --gc-frozen-code on
+    run_step 1d gc-verify-workers 1200 env MANYTALK_GC_STRESS=10000 MANYTALK_GC_EAGER=1 "$verify_release" test \
+        --image "$image" --workers "$gc_cores_less_one" --gc-threads "$gc_cores_less_one" --gc-frozen-code on
+    for frozen in on off; do
+        tail=${frozen/#on/}; tail=${tail:+-$tail}
+        run_step 1d "gc-verify-compact$tail" 1200 env MANYTALK_GC_STRESS=10000 MANYTALK_GC_EAGER=1 \
+            "$verify_release" test --image "$image" --workers "$gc_cores_less_one" --gc-threads "$gc_cores_less_one" \
+            --gc-compact always --gc-frozen-code "$frozen"
     done
     # The oversubscription soak: more copy threads than the machine has logical processors.
     run_step 1d gc-oversubscribed $((1800 + 12 * gc_soak_seeds)) env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 \

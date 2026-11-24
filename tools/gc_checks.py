@@ -20,7 +20,7 @@ Commands::
         at_every_count — the restore test among them — at every count, every other test once
     tools/gc_checks.py aligned --manytalk ORACLE --image IMAGE --out DIR --counts LIST
         --program suite|fixpoint [--corpus DIR] [--stress N] [--gc-compact never|always]
-        [--jobs N] [--limit S]
+        [--gc-frozen-code on|off] [--jobs N] [--limit S]
         the aligned comparison against the oracle (A.2): the oracle build (copier-oracle and
         gc-log) running Copier twice (MANYTALK_GC_THREADS=0) and the parallel copy at each count,
         its copy threads with the heap (MANYTALK_GC_EAGER=1), the reference executor, under
@@ -32,7 +32,7 @@ Commands::
         Symbol counts (A.8), and every collection of a count's run a compaction
     tools/gc_checks.py determinism --manytalk BIN --image IMAGE --out DIR --threads N
         [--seeds A..B] [--stress N | --heap-fixed SIZE] [--gc-compact never|always]
-        [--level0 restricted|broad] [--jobs N] [--limit S] -- FILTER...
+        [--level0 restricted|broad] [--gc-frozen-code on|off] [--jobs N] [--limit S] -- FILTER...
         C.3's determinism test: the selection (the stage gates' interleaving rows) under the
         reference executor, each seed in a process of its own with a gc-log and a results file,
         at one copy thread twice, at N threads and under the count-up, the copy threads with the
@@ -43,6 +43,12 @@ Commands::
         the same collection points with the copy and with ``always``); with ``--level0`` every run
         under that Level 0 form (``--level0``, ``--level0=broad``), whose copies keep one thread
         while a compaction takes the collection's (ADR-034 question 7)
+
+**The frozen code region** (ADR-033 stage C, G.8, H.3; slice WS-FC4): ``--gc-frozen-code on`` or
+``off`` states ``MANYTALK_GC_FROZEN_CODE`` on every run of a check — the oracle's, which knows the
+region since slice WS-FC4, as the counts' —, so that the release gate runs each check with the
+region formed, the default that ships (D136), and beside it without; left out, every run takes the
+binary's default, the variable never inherited from the environment.
 
 **A compaction** (ADR-034; ``--gc-compact always``): since slice WS-RC2 its gc-log record says
 ``method=compact`` (a copy's ``method=copy``), which ``Log.compacted`` reads; a record without the
@@ -101,6 +107,9 @@ GC_THREADS = "MANYTALK_GC_THREADS"
 GC_STRESS = "MANYTALK_GC_STRESS"
 # The session's setting of the compaction (ADR-034 B.1; slice WS-RC1).
 GC_COMPACT = "MANYTALK_GC_COMPACT"
+# The session's setting of the frozen code region (ADR-033 H.1; slice WS-FC1), stated by a check or
+# never inherited (slice WS-FC4).
+GC_FROZEN_CODE = "MANYTALK_GC_FROZEN_CODE"
 # The aligned comparison's stress (WS-R1P.1 and WS-R1P.2) and the determinism test's (C.3's runs
 # of WS-R1P.1, WS-R1P.3 and WS-R1P.4).
 ALIGNED_STRESS = 10000
@@ -305,12 +314,20 @@ class Run:
     count_line: str = ""
 
 
+def frozen_code(setting: str | None) -> dict[str, str]:
+    """The frozen region's setting a check states on every run, nothing where it states none."""
+    return {GC_FROZEN_CODE: setting} if setting else {}
+
+
 def execute(run: Run, limit: float) -> Run:
-    """Runs one process under a wall-clock limit, its output into its file, its gc-log fresh."""
+    """Runs one process under a wall-clock limit, its output into its file, its gc-log fresh; the
+    frozen region's setting is the run's own or the binary's default, never the environment's."""
     run.log.unlink(missing_ok=True)
     if run.results is not None:
         run.results.unlink(missing_ok=True)
-    env = dict(os.environ, **run.env, **{GC_LOG: str(run.log)})
+    env = {k: v for k, v in os.environ.items() if k != GC_FROZEN_CODE}
+    env.update(run.env)
+    env[GC_LOG] = str(run.log)
     try:
         done = subprocess.run(proctree.args(run.argv), capture_output=True, text=True, errors="replace",
                               timeout=limit, env=env)
@@ -438,9 +455,12 @@ def aligned_runs(args: argparse.Namespace) -> list[Run]:
     # oracle copies.
     compact = {GC_COMPACT: args.gc_compact}
     copying = {GC_COMPACT: "never"}
+    # The frozen region's setting, the same for the oracle's runs and the counts' (slice WS-FC4).
+    frozen = frozen_code(args.gc_frozen_code)
     for name, threads, extra in ([("oracle-a", 0, copying), ("oracle-b", 0, copying)]
                                  + [(f"threads-{n}", n, {**EAGER, **compact}) for n in args.counts]):
-        runs.append(Run(f"{args.program}-{name}", argv, {**stress, **extra, GC_THREADS: str(threads)},
+        runs.append(Run(f"{args.program}-{name}", argv,
+                        {**stress, **extra, **frozen, GC_THREADS: str(threads)},
                         out / f"{args.program}-{name}.gclog", out / f"{args.program}-{name}.out"))
     return runs
 
@@ -503,6 +523,8 @@ def cmd_aligned(args: argparse.Namespace) -> int:
     compact = args.gc_compact == "always"
     problems = compare_aligned(args.program, runs, compact)
     setting = ", --gc-compact always" if compact else ""
+    if args.gc_frozen_code:
+        setting += f", --gc-frozen-code {args.gc_frozen_code}"
     return verdict(f"the aligned comparison of the {args.program} against the oracle at "
                    f"{','.join(str(n) for n in args.counts)} copy threads (MANYTALK_GC_STRESS={args.stress}"
                    f"{setting})", problems)
@@ -550,8 +572,10 @@ def determinism_runs(args: argparse.Namespace) -> list[Run]:
     runs = []
     for seed in range(args.seeds[0], args.seeds[1] + 1):
         for name, threads in determinism_kinds(args.gc_compact == "always", args.level0):
-            # The setting stated on every run, so that none inherits another from the environment.
-            env = {**stress, **EAGER, GC_COMPACT: "never" if name == "copy" else args.gc_compact}
+            # The setting stated on every run, so that none inherits another from the environment;
+            # the frozen region's the same for every run of a seed (slice WS-FC4).
+            env = {**stress, **EAGER, **frozen_code(args.gc_frozen_code),
+                   GC_COMPACT: "never" if name == "copy" else args.gc_compact}
             if name == "threads":
                 env[GC_THREADS] = str(args.threads)
             elif threads is not None:
@@ -640,6 +664,8 @@ def cmd_determinism(args: argparse.Namespace) -> int:
         setting += ", --gc-compact always"
     if args.level0:
         setting += f", --level0={args.level0}"
+    if args.gc_frozen_code:
+        setting += f", --gc-frozen-code {args.gc_frozen_code}"
     copy = f", {tally['copy']} alike to the copy" if any(r.name.endswith(" copy") for r in runs) else ""
     say(f"seeds {first}..{last} under {setting}: {tally['seeds']} ran, {tally['one-b']} repeated at one copy "
         f"thread, {tally['threads']} alike at {args.threads} threads, {tally['count-up']} alike under the count-up"
@@ -687,6 +713,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     aligned.add_argument("--gc-compact", choices=("never", "always"), default="never",
                          help="always: every count's run compacts every collection (ADR-034 E.4), the oracle "
                               "copying")
+    aligned.add_argument("--gc-frozen-code", choices=("on", "off"),
+                         help="the frozen code region's setting on every run, the oracle's too (ADR-033 H.3); "
+                              "left out, the binary's default")
     aligned.add_argument("--exclude", action="append", default=[], metavar="PACKAGE.CLASS[>>SELECTOR]",
                          help="a test class or test the suite leaves out (repeatable): one whose allocation "
                               "depends on time or on the run's own settings")
@@ -702,6 +731,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                           "one thread is compared with them")
     det.add_argument("--level0", choices=("restricted", "broad"),
                      help="every run under this Level 0 form (--level0, --level0=broad)")
+    det.add_argument("--gc-frozen-code", choices=("on", "off"),
+                     help="the frozen code region's setting on every run (ADR-033 H.3); left out, the "
+                          "binary's default")
     det.add_argument("--jobs", type=positive, help="processes at once (default: half the logical processors, "
                                                    "from 2 to 16)")
     det.add_argument("filters", nargs="*", help="the selection, each a --filter text (after --)")

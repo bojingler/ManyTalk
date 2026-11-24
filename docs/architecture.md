@@ -220,8 +220,8 @@ exists for anyone else. The frozen code region (`--gc-frozen-code on`; "The shar
 rests on it: it has no store barrier, and a store into it would leave a slot outside its outward
 list. Every new writer keeps the rule — a primitive, the in-image compiler's install (which
 writes the method dictionary, never the method), M10's `become:` and save, the JIT's compiled
-stores —, and the region verifier's write guard (`frozen-verify`; a gate from slice WS-FC4) fails
-one that breaks it.
+stores —, and the region verifier's write guard (`frozen-verify`; since slice WS-FC4 a gate of
+`scripts/check.sh` and the release gate) fails one that breaks it.
 
 **The caches measured, slice WS-P1.2 (ADR-021 E.4 a, c; 2026-10-27).** The sets stay
 direct-mapped, a tag's way `tag & 15`: the measuring build (`--features barrier-stats`, never
@@ -517,7 +517,11 @@ engine plan's rows RZ and RC).*
   (`MANYTALK_FROZEN_REPORT`) and keeps the floor's alternative read (`MANYTALK_FROZEN_FLOOR=own`),
   the test build `frozen-verify` its verifier (a write guard in every physical store, the region
   against its load's snapshot, the outward list's exactness, the symbol table's count) and seeded
-  defects (H.2).
+  defects (H.2), since slice WS-FC4 a gate: `scripts/check.sh`'s verifying binary runs the image
+  suite under GC stress with the region formed, and the release gate's step 1d at the machine's
+  counts. The serial oracles know the region since WS-FC4 — `Copier` (`copier-oracle`) and the
+  layout oracle (`MANYTALK_SLIDE_ORACLE`) leave it in place and take its outward list among the
+  roots —, so the release gate's aligned comparisons and determinism tests run at both settings.
 - *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the administrator's
   decisions D92 and D94; `mt_heap::rule`). Each collection places the next as a budget B above the
   copy's top, read from its own readings, nothing counted on the allocation path: the full
