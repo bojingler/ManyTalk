@@ -154,6 +154,44 @@ impl RegionMap {
         })
     }
 
+    /// The summary over a region of `old_top` words at `base` (ADR-034 A.3 over the region's
+    /// range): `objects` its objects' first words and words in address order, `starts` the mark's
+    /// bits, which say the live ones.
+    fn summary(
+        base: u64,
+        old_top: usize,
+        starts: Bits,
+        objects: impl Iterator<Item = (usize, usize)>,
+    ) -> RegionMap {
+        let mut live = Bits::new(old_top);
+        let mut dense = old_top;
+        for (k, words) in objects {
+            if starts.get(k) {
+                for w in k..k + words {
+                    live.set(w);
+                }
+            } else if dense == old_top {
+                dense = k;
+            }
+        }
+        let mut prefix = Vec::with_capacity(live.0.len() + 1);
+        let mut sum = 0u32;
+        for &w in &live.0 {
+            prefix.push(sum);
+            sum += w.count_ones();
+        }
+        prefix.push(sum);
+        RegionMap {
+            base,
+            dense,
+            old_top,
+            starts,
+            live,
+            prefix,
+            unmapped_from: usize::MAX,
+        }
+    }
+
     /// The words the slide keeps: the slid region's top.
     pub(crate) fn live_words(&self) -> usize {
         self.prefix.last().map_or(0, |&p| p as usize)
@@ -538,35 +576,15 @@ impl SharedHeap {
         let select_ns = ns_since(t);
         // Phase 3, the summary and the slide (ADR-034 A.3, A.4 over the region's range).
         let t = Instant::now();
-        let mut live = Bits::new(old_top);
-        let mut dense = old_top;
-        for &k in old_starts.iter() {
-            let k = k as usize;
-            if marked.region.get(k) {
-                let words = region.shape_at(k).expect("a valid header").total_words();
-                for w in k..k + words {
-                    live.set(w);
-                }
-            } else if dense == old_top {
-                dense = k;
-            }
-        }
-        let mut prefix = Vec::with_capacity(live.0.len() + 1);
-        let mut sum = 0u32;
-        for &w in &live.0 {
-            prefix.push(sum);
-            sum += w.count_ones();
-        }
-        prefix.push(sum);
-        let mut map = RegionMap {
-            base: region.base,
-            dense,
+        let mut map = RegionMap::summary(
+            region.base,
             old_top,
-            starts: Bits(marked.region.0.clone()),
-            live,
-            prefix,
-            unmapped_from: usize::MAX,
-        };
+            Bits(marked.region.0.clone()),
+            old_starts.iter().map(|&k| {
+                let k = k as usize;
+                (k, region.shape_at(k).expect("a valid header").total_words())
+            }),
+        );
         let slid_top = map.live_words();
         debug_assert_eq!(slid_top, marked.live_words);
         let mut starts: Vec<u32> = Vec::with_capacity(marked.live_objects + fold.starts.len());
@@ -865,5 +883,83 @@ impl SharedHeap {
             return None;
         }
         Some(marked)
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::*;
+
+    /// ADR-034 A.3's formula over a region (slice WS-FC3): objects of 3, 70, 2, 64, 5 and 1 words,
+    /// the first, the third and the fifth dead — every live object's new address is the live words
+    /// before it, across 64-word blocks; the words before the first dead object, none here, map to
+    /// themselves; a dead object maps to none; the slid top is the live words.
+    #[test]
+    fn the_region_map_sends_each_live_object_to_the_live_words_before_it() {
+        let base = 0x0000_3000_0000_0000;
+        let sizes = [3usize, 70, 2, 64, 5, 1];
+        let live = [false, true, false, true, false, true];
+        let mut objects = Vec::new();
+        let mut at = 0;
+        for &n in &sizes {
+            objects.push((at, n));
+            at += n;
+        }
+        let mut starts = Bits::new(at);
+        for (&(k, _), &l) in objects.iter().zip(&live) {
+            if l {
+                starts.set(k);
+            }
+        }
+        let map = RegionMap::summary(base, at, starts, objects.iter().copied());
+        assert_eq!(map.dense, 0, "the first object is dead");
+        let mut kept = 0;
+        for (&(k, n), &l) in objects.iter().zip(&live) {
+            let oop = Oop::from_address(base + 8 * k as u64);
+            if l {
+                assert_eq!(
+                    map.get(oop),
+                    Some(Oop::from_address(base + 8 * kept as u64))
+                );
+                assert_eq!(map.map(oop), Oop::from_address(base + 8 * kept as u64));
+                kept += n;
+            } else {
+                assert_eq!(map.get(oop), None);
+            }
+        }
+        assert_eq!(map.live_words(), kept);
+        assert_eq!(kept, 70 + 64 + 1);
+    }
+
+    /// The dense prefix — the words before the first dead object — maps to itself, and an
+    /// all-live region keeps every address.
+    #[test]
+    fn the_dense_prefix_and_an_all_live_region_keep_their_addresses() {
+        let base = 0x0000_3000_0000_0000;
+        let objects = [(0usize, 10usize), (10, 100), (110, 7), (117, 9)];
+        let mut starts = Bits::new(126);
+        for &(k, _) in &objects[..3] {
+            starts.set(k);
+        }
+        let map = RegionMap::summary(base, 126, starts, objects.iter().copied());
+        assert_eq!(map.dense, 117);
+        for &(k, _) in &objects[..3] {
+            let oop = Oop::from_address(base + 8 * k as u64);
+            assert_eq!(map.map(oop), oop);
+        }
+        assert_eq!(map.get(Oop::from_address(base + 8 * 117)), None);
+        assert_eq!(map.live_words(), 117);
+    }
+
+    /// A.3's guard: a reference the copy reaches into a dead object of the region stops the stop.
+    #[test]
+    #[should_panic(expected = "a region object its mark left dead")]
+    fn a_reference_to_a_dead_region_object_is_refused() {
+        let base = 0x0000_3000_0000_0000;
+        let objects = [(0usize, 4usize), (4, 4)];
+        let mut starts = Bits::new(8);
+        starts.set(4);
+        let map = RegionMap::summary(base, 8, starts, objects.iter().copied());
+        let _ = map.map(Oop::from_address(base));
     }
 }
