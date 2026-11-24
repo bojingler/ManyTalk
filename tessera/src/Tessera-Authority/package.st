@@ -1,0 +1,5 @@
+"TESSERA's identity authority in its Phase 0 form (§1.1.1, §6.3, §6.4.1; ADR-T01 A): a single instance whose assumptions the deployment states, run as an actor. It issues home IDs that are never reused; reserves OID and effect-ID ranges to a home and an allocation incarnation, monotonically — a reservation is recorded before its home allocates from it and is never withdrawn, shrunk, moved or given out again; answers which home an OID belongs to; issues sessions with their lifetime and closes them, each by a statement it signs through the trust seam (types 1 and 2 of edition 16, R9.3); and holds the issuer that certifies machine credentials out of band at initialization (Phase 0a). Its records are in memory until the storage seam exists (TM3); before Phase 1 they move to an authority home (§6.4.1)."
+Package {
+	#name : #'Tessera-Authority',
+	#requires : [ #'Kernel-Objects', #'Kernel-Values', #'Kernel-Exceptions', #'Kernel-Collections', #'Kernel-Text', #'Kernel-Actors', #'Kernel-Concurrency', #'Tessera-Encoding', #'Tessera-Trust' ]
+}

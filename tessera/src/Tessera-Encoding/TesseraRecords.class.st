@@ -1,0 +1,289 @@
+"I build the records of TESSERA edition 16, R6 to R8, as the structures TesseraTce encodes, class side only and pure: the request key (KEY, 10), the binding (BIND, 11) with its operation — a send [1, selector] or a block [2, block] — and its declared dependencies in ascending order of their references' canonical bytes, the strict query (QUERY, 12) and the preimage of its query key (SKEY, 13); the result (RES, 20), the recorded rejection (REJ, 21) with a constructor for each reason of R7, the receipt (RCPT, 22); the compared part of a completion (CMP, 30), the observation (OBS, 31) of a key's status or of a strict read, the self-contained outbox item (OBX, 32) and the journal registration (JREG, 33), with the transition identity they carry; and the transition charge of R5.5. Arguments and results are ManyTalk values, mapped by TesseraValues. A binding that R6 calls malformed — declarations out of order or repeated, a declaration of another kind, a binding past the profile's binding bound — is refused with TesseraEncodingError, whether it is built or decoded (bindingFromBytes:). A retry matches its key's binding when the bytes are the same (R6), so records are compared by their bytes; the value classes of the requests' side are built over me."
+Class {
+	#name : #TesseraRecords,
+	#superclass : #ValueObject,
+	#kind : #abstract,
+	#category : 'Tessera-Encoding'
+}
+
+{ #category : #rejections }
+TesseraRecords class >> applicationFailure: aValue [
+	^ self rejection: 1 detail: (TesseraValues structureOf: aValue)
+]
+
+{ #category : #bindings }
+TesseraRecords class >> bindingFromBytes: aByteArray [
+	"The binding whose bytes these are, or TesseraEncodingError for a malformed one (R6)."
+	aByteArray size > TesseraProfile bindingBound ifTrue: [ ^ self refuse: 'a binding past the binding bound' ].
+	^ self checkBinding: (TesseraTce decode: aByteArray)
+]
+
+{ #category : #bindings }
+TesseraRecords class >> bindingReceiver: aReference operation: anOperation arguments: someArguments preconditions: someBlocks declared: someDeclared [
+	"BIND (R6): [11, receiver, operation, arguments, preconditions, declared]; someDeclared as declared: answers it."
+	^ self checkBinding: { 11.
+		TesseraValues structureOf: aReference.
+		anOperation.
+		(someArguments collect: [ :each | TesseraValues structureOf: each ]) asArray.
+		(someBlocks collect: [ :each | TesseraValues structureOf: each ]) asArray.
+		someDeclared asArray }
+]
+
+{ #category : #bindings }
+TesseraRecords class >> blockOperation: aBlockValue [
+	"An evaluation of the block with the arguments (R6)."
+	^ { 2. aBlockValue tesseraStructure }
+]
+
+{ #category : #charges }
+TesseraRecords class >> chargeOfBinding: aBinding dependencies: aCount objects: someObjects outcome: anOutcome effects: someEffects [
+	"The transition charge of R5.5: the binding, the dependency charge for each dependency, each object written or published, the outcome, and for each effect its key, the binding, its instruction and the effect charge; someEffects are [key, instruction]."
+	| binding var total |
+	binding := (self encode: aBinding) size.
+	total := binding + (aCount * TesseraProfile dependencyCharge) + (self encode: anOutcome) size.
+	1 to: someObjects size do: [ :i | total := total + (self encode: (someObjects at: i)) size ].
+	1 to: someEffects size do: [ :i | | effect |
+		effect := someEffects at: i.
+		total := total + (self encode: effect first) size + binding + (self encode: (effect at: 2)) size + TesseraProfile effectCharge ].
+	^ total
+]
+
+{ #category : #bindings }
+TesseraRecords class >> checkBinding: aBinding [
+	| operation |
+	(aBinding isArray and: [ aBinding size = 6 and: [ aBinding first = 11 ] ]) ifFalse: [ ^ self refuse: 'not a binding' ].
+	((aBinding at: 2) isArray and: [ (aBinding at: 2) first = 7 ]) ifFalse: [ ^ self refuse: 'a receiver that is not a qualified reference' ].
+	operation := aBinding at: 3.
+	((operation isArray and: [ operation size = 2 ]) and: [
+		(operation first = 1 and: [ (operation at: 2) class == ByteArray ])
+			or: [ operation first = 2 and: [ (operation at: 2) isArray and: [ (operation at: 2) first = 9 ] ] ] ])
+				ifFalse: [ ^ self refuse: 'an operation that is neither [1, selector] nor [2, block]' ].
+	(aBinding at: 4) isArray ifFalse: [ ^ self refuse: 'arguments that are not an array' ].
+	((aBinding at: 5) isArray and: [ (aBinding at: 5) allSatisfy: [ :each | each isArray and: [ each first = 9 ] ] ])
+		ifFalse: [ ^ self refuse: 'preconditions that are not blocks' ].
+	self checkDeclared: (aBinding at: 6).
+	(self encode: aBinding) size > TesseraProfile bindingBound ifTrue: [ ^ self refuse: 'a binding past the binding bound' ].
+	^ aBinding
+]
+
+{ #category : #checking }
+TesseraRecords class >> checkBytes: aByteArray named: aName [
+	aByteArray class == ByteArray ifFalse: [ ^ self refuse: aName , ' is a byte string' ].
+	^ aByteArray
+]
+
+{ #category : #bindings }
+TesseraRecords class >> checkDeclared: someDeclared [
+	"Each [kind, reference], kind 1 or 2, the reference qualified (kind 7) or, read, a version reference (8); strictly ascending by the references' bytes, so none twice (R6)."
+	| var previous |
+	someDeclared isArray ifFalse: [ ^ self refuse: 'declared dependencies that are not an array' ].
+	previous := nil.
+	1 to: someDeclared size do: [ :i | | entry kind reference bytes |
+		entry := someDeclared at: i.
+		(entry isArray and: [ entry size = 2 ]) ifFalse: [ ^ self refuse: 'a declared dependency is [kind, reference]' ].
+		kind := entry first.
+		reference := entry at: 2.
+		(kind = 1 or: [ kind = 2 ]) ifFalse: [ ^ self refuse: 'a declared dependency of kind ' , kind printString ].
+		(reference isArray and: [ reference notEmpty and: [ reference first = 7 or: [ kind = 1 and: [ reference first = 8 ] ] ] ])
+			ifFalse: [ ^ self refuse: 'a declared dependency that names no qualified reference' ].
+		bytes := TesseraTce encode: reference.
+		(previous notNil and: [ (self isBytes: previous before: bytes) not ])
+			ifTrue: [ ^ self refuse: 'declared dependencies are not in ascending order, or repeat' ].
+		previous := bytes ].
+	^ someDeclared
+]
+
+{ #category : #checking }
+TesseraRecords class >> checkUnsigned: anInteger named: aName [
+	(anInteger isInteger and: [ anInteger >= 0 and: [ anInteger < (1 bitShift: 64) ] ])
+		ifFalse: [ ^ self refuse: aName , ' is an unsigned Integer below 2^64' ].
+	^ anInteger
+]
+
+{ #category : #records }
+TesseraRecords class >> completionKey: aKey binding: aBinding outcome: anOutcome revision: aRevision manifest: aManifest effects: someEffects [
+	"CMP (R8): someEffects are [ordinal, effectId, instruction]; the record carries each instruction's digest."
+	^ { 30. aKey. aBinding. anOutcome. aRevision. aManifest.
+		(someEffects collect: [ :each | { each first. each at: 2. self digestOf: (each at: 3) } ]) asArray }
+]
+
+{ #category : #rejections }
+TesseraRecords class >> crossHomeTransaction: aReference [
+	^ self rejection: 3 detail: (TesseraValues structureOf: aReference)
+]
+
+{ #category : #bindings }
+TesseraRecords class >> declared: someEntries [
+	"The declared dependencies of a binding: each read: or test: entry, its reference as a structure, in ascending order of the references' canonical bytes (R6)."
+	| entries |
+	entries := (someEntries collect: [ :entry | { entry first. TesseraValues structureOf: (entry at: 2) } ]) asArray.
+	^ (entries sorted: [ :x :y | (self isBytes: (TesseraTce encode: (y at: 2)) before: (TesseraTce encode: (x at: 2))) not ]) asArray
+]
+
+{ #category : #encoding }
+TesseraRecords class >> digestOf: aStructure [
+	"H of the record's canonical bytes (R0)."
+	^ TesseraSha384 digestOf: (TesseraTce encode: aStructure)
+]
+
+{ #category : #encoding }
+TesseraRecords class >> encode: aStructure [
+	^ TesseraTce encode: aStructure
+]
+
+{ #category : #rejections }
+TesseraRecords class >> failedPrecondition: anIndex [
+	^ self rejection: 2 detail: anIndex
+]
+
+{ #category : #rejections }
+TesseraRecords class >> immutabilityViolation: aReferenceOrNil [
+	"nil for a temporary (R7)."
+	^ self rejection: 4 detail: (TesseraValues structureOf: aReferenceOrNil)
+]
+
+{ #category : #checking }
+TesseraRecords class >> isBytes: aByteArray before: anotherByteArray [
+	"Strictly before, in the order of bytes: lexicographic, a prefix first."
+	1 to: (aByteArray size min: anotherByteArray size) do: [ :i |
+		(aByteArray at: i) = (anotherByteArray at: i) ifFalse: [ ^ (aByteArray at: i) < (anotherByteArray at: i) ] ].
+	^ aByteArray size < anotherByteArray size
+]
+
+{ #category : #results }
+TesseraRecords class >> isResultValue: aStructure [
+	aStructure isArray ifFalse: [ ^ true ].
+	(aStructure first = 6 or: [ aStructure first = 9 ]) ifTrue: [ ^ false ].
+	aStructure first = 5 ifTrue: [ ^ (aStructure at: 2) allSatisfy: [ :each | self isResultValue: each ] ].
+	^ true
+]
+
+{ #category : #records }
+TesseraRecords class >> journalRegistrationKey: aKey binding: aBinding transition: aTransition receipt: aReceipt effects: someEffects [
+	"JREG (R8): someEffects are [ordinal, effectId, instruction]."
+	^ { 33. aKey. aBinding. aTransition. self digestOf: aReceipt. someEffects asArray }
+]
+
+{ #category : #keys }
+TesseraRecords class >> keyTimeline: aTimeline home: aHome caller: aCaller session: aSession token: aToken [
+	"KEY (R6): [10, timelineId, homeId, callerIdentity, sessionId, token]."
+	^ { 10.
+		self checkUnsigned: aTimeline named: 'timelineId'.
+		self checkUnsigned: aHome named: 'homeId'.
+		self checkBytes: aCaller named: 'callerIdentity'.
+		self checkUnsigned: aSession named: 'sessionId'.
+		self checkBytes: aToken named: 'token' }
+]
+
+{ #category : #rejections }
+TesseraRecords class >> notYetPublished: aReference home: aHome position: aRevision [
+	^ self rejection: 10 detail: { TesseraValues structureOf: aReference. aHome. aRevision }
+]
+
+{ #category : #rejections }
+TesseraRecords class >> objectGone: aReference home: aHome position: aRevision [
+	^ self rejection: 11 detail: { TesseraValues structureOf: aReference. aHome. aRevision }
+]
+
+{ #category : #records }
+TesseraRecords class >> outboxItemKey: aKey binding: aBinding receipt: aReceipt transition: aTransition ordinal: anOrdinal count: aCount effectId: anEffectId instruction: anInstruction [
+	"OBX (R8): one self-contained item per effect."
+	^ { 32. aKey. aBinding. self digestOf: aReceipt. aTransition. { anOrdinal. aCount. anEffectId }. anInstruction }
+]
+
+{ #category : #queries }
+TesseraRecords class >> queryKeyPreimageTimeline: aTimeline home: aHome caller: aCaller query: aQuery [
+	"SKEY (R6): [13, timelineId, homeId, callerIdentity, H(TCE(QUERY))]; the query key is its digest."
+	^ { 13. aTimeline. aHome. aCaller. self digestOf: aQuery }
+]
+
+{ #category : #queries }
+TesseraRecords class >> queryReceiver: aReference operation: anOperation arguments: someArguments declared: someDeclared [
+	"QUERY (R6): [12, receiver, operation, arguments, declared]."
+	^ { 12.
+		TesseraValues structureOf: aReference.
+		anOperation.
+		(someArguments collect: [ :each | TesseraValues structureOf: each ]) asArray.
+		self checkDeclared: someDeclared asArray }
+]
+
+{ #category : #bindings }
+TesseraRecords class >> read: aReference [
+	"A declared dependency for reading (§1.2, rule 2)."
+	^ { 1. aReference }
+]
+
+{ #category : #records }
+TesseraRecords class >> readObservationQuery: aQuery revision: aRevision result: aResult [
+	"OBS of kind 2 (R8): a strict read, its subject the query's digest."
+	^ { 31. 2. self digestOf: aQuery. aRevision. aResult }
+]
+
+{ #category : #receipts }
+TesseraRecords class >> receiptKey: aKey binding: aBinding revision: aRevision manifest: aManifest outcome: anOutcome effects: someEffects [
+	"RCPT (R7): [22, KEY, H(TCE(BIND)), homeRevision, manifestIdentity, outcome, effects]; each effect [ordinal, effectId]."
+	^ { 22. aKey. self digestOf: aBinding. aRevision. aManifest. anOutcome. someEffects asArray }
+]
+
+{ #category : #checking }
+TesseraRecords class >> refuse: aString [
+	^ TesseraEncodingError new signal: 'malformed: ' , aString
+]
+
+{ #category : #rejections }
+TesseraRecords class >> rejection: aReason detail: aDetail [
+	"REJ (R7): [21, reason, detail]."
+	^ { 21. aReason. aDetail }
+]
+
+{ #category : #results }
+TesseraRecords class >> result: aValue [
+	"RES (R7): schema 1, version 1, a value of kinds nil to 5, 7 and 8 (and the port's floats)."
+	| structure |
+	structure := TesseraValues structureOf: aValue.
+	(self isResultValue: structure) ifFalse: [ ^ self refuse: 'a result holding a stored reference or a block' ].
+	^ { 20. 1. 1. structure }
+]
+
+{ #category : #bindings }
+TesseraRecords class >> sendOperation: aSymbol [
+	"A send of the selector to the receiver with the arguments (R6)."
+	^ { 1. aSymbol utf8Encoded }
+]
+
+{ #category : #records }
+TesseraRecords class >> statusAnswer: aSymbol [
+	"The answer code of a status observation (R8)."
+	^ (#(#unrecorded #committed #rejected #closedSession #retiredRequest #sessionRetired #sessionRetiredNoAdmissions #sessionRetiredHadAdmissions) indexOf: aSymbol) - 1
+]
+
+{ #category : #records }
+TesseraRecords class >> statusObservationKey: aKey revision: aRevision answer: anAnswerSymbol [
+	"OBS of kind 1 (R8): a key's durable status."
+	| code |
+	code := self statusAnswer: anAnswerSymbol.
+	code < 0 ifTrue: [ ^ self refuse: 'no status answer ' , anAnswerSymbol printString ].
+	^ { 31. 1. aKey. aRevision. code }
+]
+
+{ #category : #bindings }
+TesseraRecords class >> test: aReference [
+	"A declared dependency for its flag alone (§1.2, rule 2)."
+	^ { 2. aReference }
+]
+
+{ #category : #records }
+TesseraRecords class >> transitionGroup: aGroupLogIdentity term: aTerm index: anIndex home: aHome revision: aRevision [
+	"A transition's identity (R8): [groupLogIdentity, term, index, homeId, homeRevision]."
+	^ { self checkBytes: aGroupLogIdentity named: 'groupLogIdentity'. aTerm. anIndex. aHome. aRevision }
+]
+
+{ #category : #rejections }
+TesseraRecords class >> undeclaredRead: aReference [
+	^ self rejection: 9 detail: (TesseraValues structureOf: aReference)
+]
+
+{ #category : #rejections }
+TesseraRecords class >> unpublishedForkObject: aReference home: aHome [
+	^ self rejection: 5 detail: { TesseraValues structureOf: aReference. aHome }
+]

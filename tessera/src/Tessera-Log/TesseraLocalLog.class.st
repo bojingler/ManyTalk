@@ -1,0 +1,70 @@
+"I am the behaviour of the actor that is a group's log in its first form: one replica, in memory, whose single vote is the majority, so a proposal commits when it is appended (TESSERA §2.1, §2.2; the log behind its seam, ADR-T01 A). propose:home:payload: appends an entry of a type and answers its [index, term] once committed, which is what a home's turn waits for before it applies the entry; committedIndex answers the committed prefix's end; entriesFrom: answers the committed entries from an index, each checked as it is read: an entry whose checksum fails stops me — I serve and accept nothing more, a lost failure domain (§2.1) — and signals TesseraLogFault, never skipping or guessing. A Raft group of replicas takes my place in TM2; I keep the protocol it must offer."
+Class {
+	#name : #TesseraLocalLog,
+	#superclass : #IdentityObject,
+	#instVars : [ 'group', 'term', 'entries', 'stopped' ],
+	#category : 'Tessera-Log'
+}
+
+{ #category : #'instance creation' }
+TesseraLocalLog class >> newActorBehaviour: aGroupIdentity [
+	^ self new setGroup: aGroupIdentity
+]
+
+{ #category : #faults }
+TesseraLocalLog >> checkServing [
+	stopped ifTrue: [ TesseraLogFault new signal: 'the replica has stopped after a checksum failure' ]
+]
+
+{ #category : #reading }
+TesseraLocalLog >> committedIndex [
+	self checkServing.
+	^ entries size
+]
+
+{ #category : #faults }
+TesseraLocalLog >> damageEntry: anIndex payload: someBytes [
+	"Fault injection for tests: storage hands back other bytes for an entry, with its old checksum."
+	| entry |
+	entry := entries at: anIndex.
+	entries at: anIndex put: (TesseraLogEntry group: entry group term: entry term index: entry index home: entry home typeCode: (TesseraLogEntry typeCode: entry type) payload: someBytes checksum: entry checksum).
+	^ anIndex
+]
+
+{ #category : #reading }
+TesseraLocalLog >> entriesFrom: anIndex [
+	"The committed entries from anIndex, each verified as it is read (§2.1)."
+	| answer |
+	self checkServing.
+	answer := OrderedCollection new.
+	anIndex to: entries size do: [ :i | | entry |
+		entry := entries at: i.
+		entry isIntact ifFalse: [
+			stopped := true.
+			^ TesseraLogFault new signal: 'entry ' , i printString , ' fails its checksum: the replica stops' ].
+		answer add: entry ].
+	^ answer asArray asReadOnlyCopy
+]
+
+{ #category : #testing }
+TesseraLocalLog >> isStopped [
+	^ stopped
+]
+
+{ #category : #proposing }
+TesseraLocalLog >> propose: aTypeSymbol home: aHome payload: someBytes [
+	"Append and commit an entry; answer its [index, term]."
+	| entry |
+	self checkServing.
+	entry := TesseraLogEntry group: group term: term index: entries size + 1 home: aHome type: aTypeSymbol payload: someBytes.
+	entries add: entry.
+	^ { entry index. entry term } asReadOnlyCopy
+]
+
+{ #category : #initialization }
+TesseraLocalLog >> setGroup: aGroupIdentity [
+	group := aGroupIdentity.
+	term := 1.
+	entries := OrderedCollection new.
+	stopped := false
+]

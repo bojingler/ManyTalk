@@ -1,0 +1,116 @@
+"I map ManyTalk's values onto TESSERA's values of edition 16, R2, and back, class side only and pure: nil, false, true and an Integer (of magnitude below 2^4096) are themselves; a Float is itself, the port's float type (T12); a Character is [1, codePoint]; a String [2, its UTF-8 bytes] and a Symbol [3, its UTF-8 bytes]; a ByteArray [4, bytes]; an Array a tuple [5, [value, ...]], answered back read-only, as R2 materializes a tuple frozen; the reference values TesseraStoredReference, TesseraQualifiedReference and TesseraVersionReference and a TesseraBlockValue their structures [6, oid], [7, timeline, oid], [8, timeline, oid, revision] and [9, codeIdentity, inputs]. Anything else has no form in R2 yet: the port's edition adds data types as they are needed (T6). A structure that names no kind, or a kind with the wrong fields, is refused with TesseraEncodingError. Edition 16's String is a byte string; mine are UTF-8, so bytes that are not UTF-8 are refused as a String."
+Class {
+	#name : #TesseraValues,
+	#superclass : #ValueObject,
+	#kind : #abstract,
+	#category : 'Tessera-Encoding'
+}
+
+{ #category : #decoding }
+TesseraValues class >> bytesOf: aStructure [
+	| bytes |
+	bytes := self field: 2 of: aStructure size: 2.
+	bytes class == ByteArray ifFalse: [ ^ self refuse: 'kind ' , aStructure first printString , ' without a byte string' ].
+	^ bytes
+]
+
+{ #category : #decoding }
+TesseraValues class >> characterOf: aStructure [
+	| code |
+	code := self field: 2 of: aStructure size: 2.
+	(code isInteger and: [ code >= 0 and: [ code <= 1114111 ] ]) ifFalse: [ ^ self refuse: 'a code point outside 0 to 0x10FFFF' ].
+	^ Character value: code
+]
+
+{ #category : #decoding }
+TesseraValues class >> decode: aByteArray [
+	^ self valueOf: (TesseraTce decode: aByteArray)
+]
+
+{ #category : #encoding }
+TesseraValues class >> encode: aValue [
+	^ TesseraTce encode: (self structureOf: aValue)
+]
+
+{ #category : #decoding }
+TesseraValues class >> field: anIndex of: aStructure size: aSize [
+	aStructure size = aSize ifFalse: [ ^ self refuse: 'kind ' , aStructure first printString , ' with ' , aStructure size printString , ' elements' ].
+	^ aStructure at: anIndex
+]
+
+{ #category : #errors }
+TesseraValues class >> refuse: aString [
+	^ TesseraEncodingError new signal: 'R2 refuses: ' , aString
+]
+
+{ #category : #decoding }
+TesseraValues class >> stringOf: aStructure [
+	| bytes |
+	bytes := self bytesOf: aStructure.
+	^ [ bytes utf8Decoded ] on: Error do: [ :e | e return: (self refuse: 'a String whose bytes are not UTF-8') ]
+]
+
+{ #category : #encoding }
+TesseraValues class >> structureOf: aValue [
+	"The R2 structure of aValue."
+	aValue isNil ifTrue: [ ^ nil ].
+	(aValue == true or: [ aValue == false ]) ifTrue: [ ^ aValue ].
+	aValue isInteger ifTrue: [
+		aValue abs < (1 bitShift: 4096) ifFalse: [ ^ self refuse: 'an Integer of magnitude 2^4096 or more' ].
+		^ aValue ].
+	(aValue isKindOf: Float) ifTrue: [ ^ aValue ].
+	aValue isCharacter ifTrue: [ ^ { 1. aValue asInteger } ].
+	aValue isSymbol ifTrue: [ ^ { 3. aValue utf8Encoded } ].
+	aValue isString ifTrue: [ ^ { 2. aValue utf8Encoded } ].
+	aValue class == ByteArray ifTrue: [ ^ { 4. aValue } ].
+	aValue isArray ifTrue: [ ^ { 5. (aValue collect: [ :each | self structureOf: each ]) asArray } ].
+	(aValue respondsTo: #tesseraStructure) ifTrue: [ ^ aValue tesseraStructure ].
+	^ self refuse: 'no form in R2 for a ' , aValue class name
+]
+
+{ #category : #decoding }
+TesseraValues class >> tupleOf: aStructure [
+	| elements |
+	elements := self field: 2 of: aStructure size: 2.
+	elements isArray ifFalse: [ ^ self refuse: 'a tuple without an array' ].
+	^ (elements collect: [ :each | self valueOf: each ]) asArray asReadOnlyCopy
+]
+
+{ #category : #decoding }
+TesseraValues class >> valueOf: aStructure [
+	"The ManyTalk value of an R2 structure."
+	| kind |
+	aStructure isNil ifTrue: [ ^ nil ].
+	(aStructure == true or: [ aStructure == false ]) ifTrue: [ ^ aStructure ].
+	aStructure isInteger ifTrue: [
+		aStructure abs < (1 bitShift: 4096) ifFalse: [ ^ self refuse: 'an Integer of magnitude 2^4096 or more' ].
+		^ aStructure ].
+	(aStructure isKindOf: Float) ifTrue: [ ^ aStructure ].
+	(aStructure isArray and: [ aStructure notEmpty and: [ aStructure first isInteger ] ])
+		ifFalse: [ ^ self refuse: 'not a value of R2' ].
+	kind := aStructure first.
+	kind = 1 ifTrue: [ ^ self characterOf: aStructure ].
+	kind = 2 ifTrue: [ ^ self stringOf: aStructure ].
+	kind = 3 ifTrue: [ ^ (self stringOf: aStructure) asSymbol ].
+	kind = 4 ifTrue: [ ^ self bytesOf: aStructure ].
+	kind = 5 ifTrue: [ ^ self tupleOf: aStructure ].
+	kind = 6 ifTrue: [ ^ TesseraStoredReference oid: (self field: 2 of: aStructure size: 2) ].
+	kind = 7 ifTrue: [ ^ TesseraQualifiedReference timeline: (self field: 2 of: aStructure size: 3) oid: (aStructure at: 3) ].
+	kind = 8 ifTrue: [
+		^ TesseraVersionReference
+			timeline: (self field: 2 of: aStructure size: 4)
+			oid: (aStructure at: 3)
+			revision: (aStructure at: 4) ].
+	^ self valueOfKind: kind structure: aStructure
+]
+
+{ #category : #decoding }
+TesseraValues class >> valueOfKind: aKind structure: aStructure [
+	"Kind 9, a block by its code identity with its captured inputs; any other kind is refused."
+	| inputs |
+	aKind = 9 ifFalse: [ ^ self refuse: 'no value kind ' , aKind printString ].
+	inputs := self field: 3 of: aStructure size: 3.
+	inputs isArray ifFalse: [ ^ self refuse: 'a block without an array of inputs' ].
+	inputs do: [ :each | self valueOf: each ].
+	^ TesseraBlockValue codeIdentity: (aStructure at: 2) inputStructures: inputs
+]

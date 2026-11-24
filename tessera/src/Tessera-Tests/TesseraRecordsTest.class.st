@@ -1,0 +1,264 @@
+"TesseraValues and TesseraRecords against TESSERA's reproducibility part, edition 16: the values VAL-01 to VAL-08 and their round trips; the request key KEY-01; the bindings BIND-01 to BIND-09 with the equalities the vector file states, and BIND-10 refused as malformed; the queries QRY-01 and QRY-02 and the query key's preimage SKEY-01; the results RES-01 and RES-02; the rejections REJ-01 to REJ-08; the receipts RCPT-01 and RCPT-02, the completion CMP-01, the observations OBS-01 to OBS-04, the outbox item OBX-01 and the journal registration JREG-01, whose digests SHA-384 computes; and the transition charges CHG-01 to CHG-03. The two block code identities and the manifest identity are taken from the vectors' bytes, since TIS-1's code records are not reproduced (decision T1)."
+Class {
+	#name : #TesseraRecordsTest,
+	#superclass : #TestCase,
+	#category : 'Tessera-Tests'
+}
+
+{ #category : #helpers }
+TesseraRecordsTest >> assert: aStructure is: aHexString named: anId [
+	self
+		assert: (TesseraTce hexOf: (TesseraTce encode: aStructure)) = aHexString
+		description: anId , ' is not reproduced'
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> bind01 [
+	^ self blockBinding: self blockA receiver: self q1 input: self q1
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> blockA [
+	"The code identity of the block of BIND-01, from the vector's bytes."
+	^ self bytes: '54e9b7b67a7ec8f90e4300abe419cae24baba3936fbf6d92074e39c9230d69fb95d6f3e64fdacd4f569a90fa6e5dade4'
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> blockB [
+	"The code identity of the block of BIND-04, from the vector's bytes."
+	^ self bytes: '2bb931842017e16aa587ecd01d6d3d416586bde9151befe91c14930610b2861e20b8cefcaf2647a14d9cc63d0afcc81f'
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> blockBinding: aCodeIdentity receiver: aReceiver input: anInput [
+	^ TesseraRecords
+		bindingReceiver: aReceiver
+		operation: (TesseraRecords blockOperation: (TesseraBlockValue codeIdentity: aCodeIdentity inputs: { anInput }))
+		arguments: #()
+		preconditions: #()
+		declared: #()
+]
+
+{ #category : #helpers }
+TesseraRecordsTest >> bytes: aHexString [
+	^ TesseraTce bytesFromHex: aHexString
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> d1 [
+	^ TesseraQualifiedReference timeline: 1 oid: (self bytes: '000b0000000000000000000000000001')
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> d2 [
+	^ TesseraQualifiedReference timeline: 1 oid: (self bytes: '000b0000000000000000000000000002')
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> eid [
+	^ self bytes: '00000000000000000000000000000e01'
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> instruction [
+	^ TesseraValues structureOf: #(#ShipOrder 1001)
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> key [
+	^ TesseraRecords keyTimeline: 1 home: 7 caller: 'caller-A' utf8Encoded session: 1001 token: #[0 1]
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> manifest [
+	"The manifest identity of MAN-01, from the vector file."
+	^ self bytes: 'eb4dbc67be5403cc6e145503eeab6a5229bd65c8408112567865608dda52febc495ea9d3b7abdce6fe996c0e262fa155'
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> o1 [
+	^ self bytes: '000a0000000000000000000000000001'
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> o2 [
+	^ self bytes: '000a0000000000000000000000000002'
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> q1 [
+	^ TesseraQualifiedReference timeline: 1 oid: self o1
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> q2 [
+	^ TesseraQualifiedReference timeline: 1 oid: self o2
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> query01 [
+	^ TesseraRecords queryReceiver: self q1 operation: (TesseraRecords sendOperation: #count) arguments: #() declared: #()
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> receiptWithEffect [
+	^ TesseraRecords receiptKey: self key binding: self bind01 revision: 314 manifest: self manifest outcome: (TesseraRecords result: 0) effects: { { 1. self eid } }
+]
+
+{ #category : #tests }
+TesseraRecordsTest >> testAMalformedBindingIsRefused [
+	"BIND-10: its declarations out of order; a repeated declaration too."
+	self
+		should: [ TesseraRecords bindingFromBytes: (self bytes: '860b83070150000a000000000000000000000000000182014c7472616e736665723a746f3a820583070150000a00000000000000000000000000028082820283070150000b0000000000000000000000000002820183070150000b0000000000000000000000000001') ]
+		raise: TesseraEncodingError.
+	self
+		should: [ self transfer: { 5 } declared: { TesseraRecords read: self d1. TesseraRecords test: self d1 } ]
+		raise: TesseraEncodingError.
+	self assert: (TesseraTce encode: (TesseraRecords bindingFromBytes: (TesseraTce encode: self bind01))) = (TesseraTce encode: self bind01)
+]
+
+{ #category : #tests }
+TesseraRecordsTest >> testTheBlockBindings [
+	| bind01 |
+	bind01 := TesseraTce encode: self bind01.
+	self assert: self bind01 is: '860b83070150000a000000000000000000000000000182028309583054e9b7b67a7ec8f90e4300abe419cae24baba3936fbf6d92074e39c9230d69fb95d6f3e64fdacd4f569a90fa6e5dade48183070150000a0000000000000000000000000001808080' named: 'BIND-01'.
+	self assert: (TesseraTce encode: self bind01) = bind01 description: 'BIND-02 equals BIND-01'.
+	self deny: (TesseraTce encode: (self blockBinding: self blockA receiver: self q1 input: self q2)) = bind01 description: 'BIND-03, another captured input'.
+	self deny: (TesseraTce encode: (self blockBinding: self blockB receiver: self q1 input: self q1)) = bind01 description: 'BIND-04, another code identity'.
+	self
+		deny: (TesseraTce encode: (self blockBinding: self blockA receiver: (TesseraQualifiedReference timeline: 2 oid: self o1) input: self q1)) = bind01
+		description: 'BIND-05, another timeline of the receiver'.
+	self assert: (self blockBinding: self blockB receiver: self q1 input: self q1) is: '860b83070150000a00000000000000000000000000018202830958302bb931842017e16aa587ecd01d6d3d416586bde9151befe91c14930610b2861e20b8cefcaf2647a14d9cc63d0afcc81f8183070150000a0000000000000000000000000001808080' named: 'BIND-04'
+]
+
+{ #category : #tests }
+TesseraRecordsTest >> testTheCompletionAndTheObservations [
+	self
+		assert: (TesseraRecords completionKey: self key binding: self bind01 outcome: (TesseraRecords result: 0) revision: 314 manifest: self manifest effects: { { 1. self eid. self instruction } })
+		is: '87181e860a01074863616c6c65722d411903e9420001860b83070150000a000000000000000000000000000182028309583054e9b7b67a7ec8f90e4300abe419cae24baba3936fbf6d92074e39c9230d69fb95d6f3e64fdacd4f569a90fa6e5dade48183070150000a0000000000000000000000000001808080841401010019013a5830eb4dbc67be5403cc6e145503eeab6a5229bd65c8408112567865608dda52febc495ea9d3b7abdce6fe996c0e262fa1558183015000000000000000000000000000000e015830887e24853fd671e41d385d8e7a39295e29d7a6572c50ccbcc1fec80a245a7f7f1d2ef79e6df938a60cf92a0efd6de890'
+		named: 'CMP-01'.
+	self assert: (TesseraRecords statusObservationKey: self key revision: 315 answer: #committed) is: '85181f01860a01074863616c6c65722d411903e942000119013b01' named: 'OBS-01'.
+	self
+		assert: (TesseraRecords readObservationQuery: self query01 revision: 315 result: (TesseraRecords result: 0))
+		is: '85181f025830ab4f7980e13feb57c396a236bae44f22d50a677da4f5e3abc6435722f1ce2d02b2bb43329b58464fe35042f443aa582319013b8414010100'
+		named: 'OBS-02'.
+	self assert: (TesseraRecords statusObservationKey: self key revision: 315 answer: #sessionRetiredNoAdmissions) is: '85181f01860a01074863616c6c65722d411903e942000119013b06' named: 'OBS-03'.
+	self assert: (TesseraRecords statusObservationKey: self key revision: 315 answer: #sessionRetiredHadAdmissions) is: '85181f01860a01074863616c6c65722d411903e942000119013b07' named: 'OBS-04'
+]
+
+{ #category : #tests }
+TesseraRecordsTest >> testTheKey [
+	self assert: self key is: '860a01074863616c6c65722d411903e9420001' named: 'KEY-01'
+]
+
+{ #category : #tests }
+TesseraRecordsTest >> testTheOutboxItemAndTheRegistration [
+	self
+		assert: (TesseraRecords outboxItemKey: self key binding: self bind01 receipt: self receiptWithEffect transition: self transition ordinal: 1 count: 1 effectId: self eid instruction: self instruction)
+		is: '871820860a01074863616c6c65722d411903e9420001860b83070150000a000000000000000000000000000182028309583054e9b7b67a7ec8f90e4300abe419cae24baba3936fbf6d92074e39c9230d69fb95d6f3e64fdacd4f569a90fa6e5dade48183070150000a00000000000000000000000000018080805830a265cc70e2130a3fdc57f0d18dbfdda17a079d542fb3827a4943c2e288aed43d15f8bf638503bda4fa0cacfd458d13a3854767726f75702d33051923290719013a8301015000000000000000000000000000000e01820582820349536869704f726465721903e9'
+		named: 'OBX-01'.
+	self
+		assert: (TesseraRecords journalRegistrationKey: self key binding: self bind01 transition: self transition receipt: self receiptWithEffect effects: { { 1. self eid. self instruction } })
+		is: '861821860a01074863616c6c65722d411903e9420001860b83070150000a000000000000000000000000000182028309583054e9b7b67a7ec8f90e4300abe419cae24baba3936fbf6d92074e39c9230d69fb95d6f3e64fdacd4f569a90fa6e5dade48183070150000a0000000000000000000000000001808080854767726f75702d33051923290719013a5830a265cc70e2130a3fdc57f0d18dbfdda17a079d542fb3827a4943c2e288aed43d15f8bf638503bda4fa0cacfd458d13a38183015000000000000000000000000000000e01820582820349536869704f726465721903e9'
+		named: 'JREG-01'
+]
+
+{ #category : #tests }
+TesseraRecordsTest >> testTheQueries [
+	self assert: self query01 is: '850c83070150000a0000000000000000000000000001820145636f756e748080' named: 'QRY-01'.
+	self
+		assert: (TesseraRecords queryKeyPreimageTimeline: 1 home: 7 caller: 'caller-A' utf8Encoded query: self query01)
+		is: '850d01074863616c6c65722d415830ab4f7980e13feb57c396a236bae44f22d50a677da4f5e3abc6435722f1ce2d02b2bb43329b58464fe35042f443aa5823'
+		named: 'SKEY-01'.
+	self
+		assert: (TesseraRecords queryReceiver: self q1 operation: (TesseraRecords sendOperation: #count) arguments: #() declared: (TesseraRecords declared: { TesseraRecords read: self d1 }))
+		is: '850c83070150000a0000000000000000000000000001820145636f756e748081820183070150000b0000000000000000000000000001'
+		named: 'QRY-02'
+]
+
+{ #category : #tests }
+TesseraRecordsTest >> testTheReceipts [
+	self
+		assert: (TesseraRecords receiptKey: self key binding: self bind01 revision: 314 manifest: self manifest outcome: (TesseraRecords result: 0) effects: #())
+		is: '8716860a01074863616c6c65722d411903e94200015830bb5807eab3d7cc4bec8dece3fea751526a5011dbe619498d576af74743da89995da21ce8bdcbd8cb029d2f26adb652c319013a5830eb4dbc67be5403cc6e145503eeab6a5229bd65c8408112567865608dda52febc495ea9d3b7abdce6fe996c0e262fa155841401010080'
+		named: 'RCPT-01'.
+	self
+		assert: self receiptWithEffect
+		is: '8716860a01074863616c6c65722d411903e94200015830bb5807eab3d7cc4bec8dece3fea751526a5011dbe619498d576af74743da89995da21ce8bdcbd8cb029d2f26adb652c319013a5830eb4dbc67be5403cc6e145503eeab6a5229bd65c8408112567865608dda52febc495ea9d3b7abdce6fe996c0e262fa15584140101008182015000000000000000000000000000000e01'
+		named: 'RCPT-02'
+]
+
+{ #category : #tests }
+TesseraRecordsTest >> testTheRejections [
+	self assert: (TesseraRecords applicationFailure: #outOfStock) is: '83150182034a6f75744f6653746f636b' named: 'REJ-01'.
+	self assert: (TesseraRecords failedPrecondition: 0) is: '83150200' named: 'REJ-02'.
+	self assert: (TesseraRecords crossHomeTransaction: self q2) is: '83150383070150000a0000000000000000000000000002' named: 'REJ-03'.
+	self assert: (TesseraRecords immutabilityViolation: self q2) is: '83150483070150000a0000000000000000000000000002' named: 'REJ-04'.
+	self assert: (TesseraRecords unpublishedForkObject: self q2 home: 9) is: '8315058283070150000a000000000000000000000000000209' named: 'REJ-05'.
+	self assert: (TesseraRecords undeclaredRead: self q2) is: '83150983070150000a0000000000000000000000000002' named: 'REJ-06'.
+	self assert: (TesseraRecords notYetPublished: self q2 home: 9 position: 314) is: '83150a8383070150000a00000000000000000000000000020919013a' named: 'REJ-07'.
+	self assert: (TesseraRecords objectGone: self q2 home: 9 position: 314) is: '83150b8383070150000a00000000000000000000000000020919013a' named: 'REJ-08'
+]
+
+{ #category : #tests }
+TesseraRecordsTest >> testTheResults [
+	self assert: (TesseraRecords result: 0) is: '8414010100' named: 'RES-01'.
+	self
+		assert: (TesseraRecords result: { 'ok'. self q2. TesseraVersionReference timeline: 1 oid: self o1 revision: 42 })
+		is: '841401018205838202426f6b83070150000a000000000000000000000000000284080150000a0000000000000000000000000001182a'
+		named: 'RES-02'.
+	self should: [ TesseraRecords result: (TesseraStoredReference oid: self o1) ] raise: TesseraEncodingError
+]
+
+{ #category : #tests }
+TesseraRecordsTest >> testTheSendBindings [
+	self assert: (self transfer: { 5. self q2 } declared: #()) is: '860b83070150000a000000000000000000000000000182014c7472616e736665723a746f3a820583070150000a00000000000000000000000000028080' named: 'BIND-06'.
+	self assert: (self transfer: { self q2. 5 } declared: #()) is: '860b83070150000a000000000000000000000000000182014c7472616e736665723a746f3a8283070150000a0000000000000000000000000002058080' named: 'BIND-07'.
+	self
+		assert: (self transfer: { 5. self q2 } declared: { TesseraRecords test: self d2. TesseraRecords read: self d1 })
+		is: '860b83070150000a000000000000000000000000000182014c7472616e736665723a746f3a820583070150000a00000000000000000000000000028082820183070150000b0000000000000000000000000001820283070150000b0000000000000000000000000002'
+		named: 'BIND-08, its declarations given out of order'.
+	self
+		assert: (self transfer: { 5. self q2 } declared: { TesseraRecords read: self d2. TesseraRecords test: self d1 })
+		is: '860b83070150000a000000000000000000000000000182014c7472616e736665723a746f3a820583070150000a00000000000000000000000000028082820283070150000b0000000000000000000000000001820183070150000b0000000000000000000000000002'
+		named: 'BIND-09'
+]
+
+{ #category : #tests }
+TesseraRecordsTest >> testTheTransitionCharges [
+	"CHG-01 to CHG-03 (R5.5): OBJ-01 decoded from its vector's bytes, RES-01, the instruction of OBX-01, the reason of REJ-01."
+	| object |
+	object := TesseraTce decode: (self bytes: '880150000a00000000000000000000000000015000000000000000000000000000000c01010000a2010102820650000a0000000000000000000000000002f6').
+	self assert: (TesseraRecords chargeOfBinding: self bind01 dependencies: 1 objects: { object } outcome: (TesseraRecords result: 0) effects: #()) equals: 200.
+	self assert: (TesseraRecords chargeOfBinding: self bind01 dependencies: 1 objects: { object } outcome: (TesseraRecords result: 0) effects: { { self key. self instruction } }) equals: 465.
+	self assert: (TesseraRecords chargeOfBinding: self bind01 dependencies: 1 objects: #() outcome: (TesseraRecords applicationFailure: #outOfStock) effects: #()) equals: 148
+]
+
+{ #category : #tests }
+TesseraRecordsTest >> testTheValueVectors [
+	{ { 'VAL-01'. $A. '82011841' }. { 'VAL-02'. 'hi'. '8202426869' }. { 'VAL-03'. #count. '820345636f756e74' }.
+	  { 'VAL-04'. #[0 255]. '82044200ff' }. { 'VAL-05'. #(1 #a nil). '8205830182034161f6' }.
+	  { 'VAL-06'. TesseraStoredReference oid: self o1. '820650000a0000000000000000000000000001' }.
+	  { 'VAL-07'. self q1. '83070150000a0000000000000000000000000001' }.
+	  { 'VAL-08'. TesseraVersionReference timeline: 1 oid: self o1 revision: 42. '84080150000a0000000000000000000000000001182a' } }
+		do: [ :vector |
+			self assert: (TesseraValues structureOf: (vector at: 2)) is: (vector at: 3) named: (vector at: 1).
+			self
+				assert: (TesseraValues decode: (self bytes: (vector at: 3))) = (vector at: 2)
+				description: (vector at: 1) , ' does not decode to its value' ]
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> transfer: someArguments declared: someEntries [
+	^ TesseraRecords
+		bindingReceiver: self q1
+		operation: (TesseraRecords sendOperation: #transfer:to:)
+		arguments: someArguments
+		preconditions: #()
+		declared: (TesseraRecords declared: someEntries)
+]
+
+{ #category : #fixtures }
+TesseraRecordsTest >> transition [
+	^ TesseraRecords transitionGroup: 'group-3' utf8Encoded term: 5 index: 9001 home: 7 revision: 314
+]
