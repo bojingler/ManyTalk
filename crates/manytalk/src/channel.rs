@@ -250,10 +250,11 @@ impl Trace {
             return;
         };
         let millis = self.origin.elapsed().as_millis();
-        let written = write!(out, "{millis} {direction} ")
-            .and_then(|()| out.write_all(line))
-            .and_then(|()| out.write_all(b"\n"))
-            .and_then(|()| out.flush());
+        // One write a line: a reader of the file never meets half of one.
+        let mut whole = format!("{millis} {direction} ").into_bytes();
+        whole.extend_from_slice(line);
+        whole.push(b'\n');
+        let written = out.write_all(&whole).and_then(|()| out.flush());
         if written.is_err() {
             *file = None;
         }
