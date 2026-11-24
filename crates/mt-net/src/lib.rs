@@ -41,6 +41,7 @@ pub mod clock;
 pub mod effect;
 pub mod entropy;
 pub mod error;
+pub mod handshake;
 pub mod pool;
 pub mod sources;
 pub mod sync;
@@ -49,9 +50,10 @@ pub use effect::{
     PRIMITIVES, PrimitiveEffect, SUSPENDING, primitive_effect, primitive_may_suspend,
 };
 pub use error::{NetError, NetErrorKind};
+pub use handshake::{HANDSHAKE_READ, Handshake, PENDING_HANDSHAKES};
 pub use pool::{
-    ACCEPT_POLL, Completion, CompletionQueue, HANDSHAKE_READ, Handle, Handshake, MAX_FILE_BYTES,
-    MAX_READ_BYTES, Operation, OperationId, Outcome, ServicePool, WAIT_SLICE, Waker,
+    ACCEPT_POLL, Completion, CompletionQueue, Handle, MAX_FILE_BYTES, MAX_READ_BYTES, Operation,
+    OperationId, Outcome, ServicePool, WAIT_SLICE, Waker,
 };
 pub use sources::{SourceFile, SourceFileKind, source_file};
 pub use sync::SyncNet;

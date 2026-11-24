@@ -74,7 +74,7 @@ impl SyncNet {
     pub fn adopt_listener(
         &self,
         listener: std::net::TcpListener,
-        handshake: Option<crate::pool::Handshake>,
+        handshake: Option<crate::handshake::Handshake>,
     ) -> Result<(Handle, u16), NetError> {
         self.pool.adopt_listener(listener, handshake)
     }

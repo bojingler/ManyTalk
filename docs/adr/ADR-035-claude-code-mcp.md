@@ -5000,3 +5000,31 @@ and took that branch; alone it passes); clippy (`-D warnings`, all targets) of `
 `mt-net` for macOS and `x86_64-pc-windows-msvc`, rustdoc (`-D warnings`) of both for both,
 rustfmt, `tools/docs_check.py`, `tools/cli_doc_check.py`; the image suite once on the release
 binary: 2026 tests, 1896 passed, 130 skipped, none failed.
+
+### After the re-check (2026-11-24)
+
+The re-check passed M1 to M4 and the rest, with one new major and one note, both fixed:
+
+- **M, a stall by silent connections** (confirmed by the re-check: two silent connections a
+  second to the private port took a genuine request from 0.1 s to 22–32 s, and at 81 s the parent
+  killed the healthy image, "accepted no connection for 30 s"): `mt-net` checked the parent's
+  secret inside the serial accept, a second a connection. The handshake is its own module now
+  (`mt_net::handshake`, `pool.rs`' accept calling it at two points): a connection whose secret is
+  there when it is accepted — the parent writes it as soon as it connects — passes at once; any
+  other waits among at most `PENDING_HANDSHAKES` (64), looked at without blocking at every turn
+  of the accept (every `ACCEPT_POLL`, 5 ms), dropped when its secret is wrong, when it closes,
+  after `HANDSHAKE_READ` (a second), or as the oldest when the set is full; none reaches the image.
+  The parent's "accepted no connection" counts its own connections alone, which are
+  authenticated, so a stranger's never counts. `mt-net`'s `silent_connections_delay_no_genuine_one`
+  (eight silent connections, a genuine one accepted within half a second, the silent ones dropped
+  unanswered) and `tests/supervisor.rs`' `silent_connections_to_the_private_port_neither_slow_nor_restart_the_server`
+  (four silent connections a second for twelve seconds under `accept=5`: every genuine request
+  under two seconds — the bound in turns: a genuine connection waits for no silent one, and a
+  silent one holds a pending slot a second at most —, no hang, no restart).
+- **n, a first start that fails**: a child that crashed or hung before it served is no restart,
+  as before, but the calls the client made meanwhile are answered (a tool error or JSON-RPC's
+  internal error, "the image did not start: …") and standard error says why (`… before it served;
+  a first start is not restarted`); an image that answered any message of its client serves, ready
+  line or not, so its death after that is a crash, restarted. `serve` says the same before it
+  ends. `a_first_start_that_fails_answers_the_call_in_flight` (a project that does not build: the
+  client's `initialize` answered, exit 1, the reason on standard error).
