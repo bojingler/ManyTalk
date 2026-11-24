@@ -1472,11 +1472,12 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 
 { #category : #classifying }
 PackageManager >> classifySuperclass: aNameOrNil refused: refused changing: changing reasons: reasons [
-	"A changed superclass: Object itself is refused (§1's two roots, F.7), a name bound to no
-	class refused, any other class descriptor-changing."
+	"A changed superclass: Object itself is refused (§1's roots, F.7: ValueObject, IdentityObject
+	and, on the branch TESSERA, RemoteObject, ADR-T01's decision T10), a name bound to no class
+	refused, any other class descriptor-changing."
 	aNameOrNil == #Object ifTrue: [
 		refused add: #superclass.
-		^ reasons add: 'Object has only ValueObject and IdentityObject as direct subclasses (§1): a class is a subclass of IdentityObject or ValueObject' ].
+		^ reasons add: 'Object has only ValueObject, IdentityObject and RemoteObject as direct subclasses (§1; ADR-T01 B.1): a class is a subclass of IdentityObject, ValueObject or RemoteObject' ].
 	(self boundClassNamed: aNameOrNil) isNil ifTrue: [
 		refused add: #superclass.
 		^ reasons add: 'no class named ', aNameOrNil printString, ' to be the superclass' ].

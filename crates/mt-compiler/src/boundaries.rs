@@ -168,7 +168,8 @@ impl BoundaryTable {
 pub enum ReceiverKind {
     /// A value, `nil`, a class: crosses a boundary as data.
     Shareable,
-    /// An identity object: owned by a process or an actor unless it lives in a shared region.
+    /// An identity object: owned by a process or an actor unless it lives in a shared region —
+    /// a remote object's resident too, in its home's region (ADR-T01 B.1–B.2).
     Owned,
     /// Not known (a method of an abstract root that both branches inherit).
     Unknown,
@@ -177,15 +178,18 @@ pub enum ReceiverKind {
 impl ReceiverKind {
     /// The kind of `self` in a method of the class whose superclass chain is `chain` (the class
     /// itself first): a class-side method's receiver is a class; below `ValueObject` a value;
-    /// below `Behavior` a class; below `IdentityObject` an identity object.
+    /// below `Behavior` a class; below `IdentityObject` an identity object; since slice
+    /// tessera-hood-standin (ADR-T01 B.1, D.1; the decision T10) below `RemoteStandIn` a
+    /// stand-in, which crosses every boundary as an `ActorReference` does, and below the third
+    /// root `RemoteObject` a resident, an identity object of its home's region.
     pub fn of_chain<'c>(is_meta: bool, chain: impl IntoIterator<Item = &'c str>) -> Self {
         if is_meta {
             return Self::Shareable;
         }
         for name in chain {
             match name {
-                "ValueObject" | "Behavior" => return Self::Shareable,
-                "IdentityObject" => return Self::Owned,
+                "ValueObject" | "Behavior" | "RemoteStandIn" => return Self::Shareable,
+                "IdentityObject" | "RemoteObject" => return Self::Owned,
                 _ => {}
             }
         }
@@ -781,6 +785,16 @@ mod tests {
         assert_eq!(
             ReceiverKind::of_chain(false, ["Object"]),
             ReceiverKind::Unknown
+        );
+        // ADR-T01 B.1, D.1 (slice tessera-hood-standin): below the third root a resident is
+        // owned; the stand-ins' protocol runs on stand-ins, which cross every boundary.
+        let remote = ["Stock", "RemoteObject", "Object"];
+        assert_eq!(ReceiverKind::of_chain(false, remote), ReceiverKind::Owned);
+        assert_eq!(ReceiverKind::of_chain(true, remote), ReceiverKind::Shareable);
+        let protocol = ["RemoteStandIn", "RemoteObject", "Object"];
+        assert_eq!(
+            ReceiverKind::of_chain(false, protocol),
+            ReceiverKind::Shareable
         );
     }
 }

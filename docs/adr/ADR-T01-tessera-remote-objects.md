@@ -196,6 +196,11 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    is the OID's, as their resident's is (B.4). A stand-in of the home's own resident that arrives
    in a request's binding is resolved to the resident at admission; the reply path converts
    residents to stand-ins; so a resident and a stand-in of it never meet inside one evaluation.
+   Two stand-ins of equal bodies, OID and timeline, are `==` whatever the class their headers
+   name: TESSERA's identity is the pair (timeline, OID), and a remote object's class never changes
+   under `P0-default-22`, so a stand-in whose class differs from its object's is malformed — its
+   home answers by the OID, and no route trusts a stand-in's class (the TESSERA session's answer
+   to question 2 of slice tessera-hood-standin, 2026-11-24).
 5. **Where a forwarded message goes.** Outside any turn: to the router, which turns it into a
    strict query of the receiver's home (C.5) and answers what the home answered. Inside a turn of
    another home: to what the request staged — a read of a declared deeply immutable object, or the

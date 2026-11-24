@@ -1789,7 +1789,7 @@ fn publish_class_table_entries(
 /// rule's source text: [`declaration_of`]), `#category`, `#package`, `#comment`,
 /// `#escapeSchema`, `#exportProjection`; `#domain` other than `nil` and any other key are refused
 /// — **validated completely before effect**: the argument's shape here (`parse_definition`),
-/// `Object` as the superclass (§1's two roots, F.7), a privileged-domain superclass (§1.8), a
+/// `Object` as the superclass (§1's roots, F.7), a privileged-domain superclass (§1.8), a
 /// name bound in `Smalltalk` to anything but a class; and in the host's `define_class`
 /// (`mt_boot`) the declarations under the Tonel reader's grammar, the superclass's kind against
 /// the class's, the shape, distinct non-shadowing instance variables and class-side variables, a

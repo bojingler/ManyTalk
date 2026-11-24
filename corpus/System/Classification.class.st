@@ -16,7 +16,7 @@ shows what a save would do before it is sent. kind is one of Classification kind
   when its policies differ —, which is never applied to the existing class (§28.6.1): a new
   version (ClassSave newVersion: true, §28.6.2) or nothing;
 - #refused: a property 0.1 never changes — the name (a rename: define the new class, remove the
-  old), #domain (§1.8), Object as the superclass (§1's two roots), a package the image has no
+  old), #domain (§1.8), Object as the superclass (§1's roots), a package the image has no
   record of, a type no class defined at run time may have, anything beyond the comment and the
   category of a class of the kernel's packages (Kernel-*, System, SUnit).
 

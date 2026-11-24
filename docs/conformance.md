@@ -15,7 +15,8 @@ administrator's decisions this document cites by number (D32, D74) are in
 | `R-<section>-nn` | Hand-selected normative statements elsewhere ("must", "must not") that need a direct test | `R-4.16.3-01` |
 
 The `R-` rows are seeded by `tools/spec_matrix.py` (`SEEDED`: the normative examples, the
-instrumentation row `R-3.4.1-01`, and since M7 `R-1-01` — §1's two roots of `Object`, ADR-021 F.7 —
+instrumentation row `R-3.4.1-01`, and since M7 `R-1-01` — §1's roots of `Object`, ADR-021 F.7, three
+on the branch TESSERA with `RemoteObject` (ADR-T01 B.1, the decision T10) —
 and the staged-conformance statement's `R-21.1-01` to `R-21.1-08`, ADR-021 A.2, all at stage 1).
 
 Identifiers never change meaning. If the specification is revised, a withdrawn bullet keeps its

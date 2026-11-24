@@ -1,6 +1,7 @@
 "I am the abstract root of the class hierarchy (spec §1). My only direct subclasses are
-ValueObject and IdentityObject; every application-visible object belongs to exactly one branch
-and ordinary subclass creation cannot create a third one.
+ValueObject and IdentityObject and, on the branch TESSERA, the third root RemoteObject (ADR-T01
+B.1, the decision T10; §1's wording for it is the administrator's); every application-visible
+object belongs to exactly one branch and ordinary subclass creation cannot create another one.
 
 The four entry points ==, =, hash and identityHash are primitives. For a value receiver they
 are protected operations (§1.7.4): the runtime answers from the value descriptor and never

@@ -328,7 +328,7 @@ Behavior class >> privateDefine: aClassDefinition [
 	"Define a class of any kind from a whole ClassDefinition (ADR-021 C.3, C.8; spec §28.3,
 	§1.7.1, §1.8, §4.9.1): an Array of key -> value Associations (or { key. value } pairs) with the
 	keys of the Tonel header — #name (a Symbol; bound in Smalltalk only to a class whose new
-	version this is, C.5), #superclass (a class or its name; never Object itself, §1's two roots),
+	version this is, C.5), #superclass (a class or its name; never Object itself, §1's roots),
 	#kind (#identity, the default, #value or #abstract), #type, #instVars or #fields, #equalityKey,
 	#constraints, #classVars and #classInstVars (each entry a declaration of the header's grammar —
 	'Limit', 'var Hits', 'local Cache := [ Dictionary new ]', 'dynamic Current := nil' — or

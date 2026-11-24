@@ -3,7 +3,7 @@
 ClassDefinition — an identity class, a value class and an abstract value class —, its class-side
 initialize stores into unsealed bindings, privateSealDefined seals them, primBind publishes the
 subclasses links and the name last, and only then Smalltalk allClasses lists the class. Object as
-the superclass (§1's two roots, F.7: the second leg of R-1-01 lives in ObjectBranchesTest) and a
+the superclass (§1's roots, F.7: the second leg of R-1-01 lives in ObjectBranchesTest) and a
 privileged-domain superclass (§1.8) are refused before effect; a local and a dynamic binding of a
 run-time class are served by facilities classDefine built into region 0 from the declarations'
 rules (C.8, the owner's decision D37 question 16), which the class's generated

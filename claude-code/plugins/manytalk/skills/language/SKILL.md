@@ -36,7 +36,7 @@ The detail, with more examples:
 
 | Classic Smalltalk | ManyTalk | What to write |
 |---|---|---|
-| `Object subclass: #Foo …` | `Object` has two direct subclasses only | a subclass of `IdentityObject` or `ValueObject` |
+| `Object subclass: #Foo …` | `Object` has its roots alone as direct subclasses | a subclass of `IdentityObject` or `ValueObject` (a TESSERA remote object's class: of `RemoteObject`) |
 | `\| x \|` is a mutable cell | `\| x \|` is bound exactly once | `\| var x \|` for a cell, `\| x := (expr) \|` to bind at the start |
 | a block shares its temporaries with any process | bindings cross by copy; a `var` cell only under a plan | bind the value first, or `futureUnder: #(x)` |
 | `=` and `hash` methods on an immutable class | a value class: the runtime compares the declared fields | `#kind : #value` with `#fields`; no `=`, `hash` or `new` |
@@ -81,7 +81,7 @@ PackageManager apply: (ClassSave
     package: #Sketch
     definition: 'Class { #name : #Basket, #superclass : #Object, #category : ''Sketch'' }'
     comment: 'A basket.')
-"=> Object has exactly two direct subclasses, ValueObject and IdentityObject"
+"=> Object has exactly three direct subclasses, ValueObject, IdentityObject and RemoteObject"
 ```
 
 ## 2. Temporaries are bound once

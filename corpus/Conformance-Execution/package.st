@@ -3,10 +3,11 @@ form of §6.8.4 (ADR-004, ADR-012): ordinary mutation surviving an exception (ro
 together with the order of handler and ensure: blocks, CannotReturn for a non-local return into a
 home activation that has returned, the rejection of a store into a binding-block parameter at
 compile time and of a reflective store into an argument at run time, and the assign-once rule of
-plain temporaries with its reflective counterpart; and the two roots of Object (spec §1, ADR-021
-F.7, row R-1-01): ObjectBranchesTest asserts that Object subclasses is exactly ValueObject and
-IdentityObject, and that a run-time class definition under Object (Behavior primDefine:, slice
-WS-A11.1's classDefine) is refused before effect; and weak references (spec §28.4, ADR-023 F.1,
+plain temporaries with its reflective counterpart; and the roots of Object (spec §1, ADR-021
+F.7, row R-1-01): ObjectBranchesTest asserts that Object subclasses is exactly ValueObject,
+IdentityObject and — on the branch TESSERA, ADR-T01's decision T10 — RemoteObject, and that a
+run-time class definition under Object (Behavior primDefine:, slice WS-A11.1's classDefine) is
+refused before effect; and weak references (spec §28.4, ADR-023 F.1,
 slices WS-W2.1 and WS-W2.2, rows R-28.4-01 to R-28.4-04): WeakReferencesTest asserts that a weak
 slot never exposes an aborted or retried attempt's allocation, that an attempt's and a borrower's
 reads of a weak slot around a collection agree, and that a slot is cleared only when nothing else

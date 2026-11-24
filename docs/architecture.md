@@ -88,7 +88,8 @@ Two 64-bit words precede every heap object and travel with it through relocation
 
 | Word, bits | Field | Notes |
 |---|---|---|
-| H0 0–2, 6–7 | GC mark, FORWARDED, PINNED, reserved | the forwarding pointer overlays H0; the GC mark (bit 0) is set during a copy on a from-space key deferred ephemerons wait on, whose H1 then threads their list (ADR-023 D.1, slice WS-W2.2; an image's loader refuses a header carrying it); bits 6–7, reserved for transaction and Level 0 barriers, stay unused: an attempt's allocations, a transaction's or a speculative attempt's, are told by its chunk ranges (ADR-022 M.2) |
+| H0 0–2, 7 | GC mark, FORWARDED, PINNED, reserved | the forwarding pointer overlays H0; the GC mark (bit 0) is set during a copy on a from-space key deferred ephemerons wait on, whose H1 then threads their list (ADR-023 D.1, slice WS-W2.2; an image's loader refuses a header carrying it); bit 7, reserved for a barrier, stays unused: an attempt's allocations, a transaction's or a speculative attempt's, are told by its chunk ranges (ADR-022 M.2) |
+| H0 6 | REMOTE | a stand-in of a remote object (branch TESSERA; ADR-T01 D.1, the decision T10; runtime layout version 11): the remote object's class in CLASS_INDEX, identity branch, `Bytes` of 24 — the OID and the timeline —, tag 1; set by `standInNew` alone, refused by the loader on any other shape |
 | H0 3 | BRANCH | 0 identity, 1 value (§1) |
 | H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
 | H0 5 | HAS_ID | a 64-bit object ID exists in the side table |
@@ -116,6 +117,18 @@ bits (`Header0::live_format`), the formats' own code; the loader validates every
 (`Header0::format`). Since runtime layout version 10 (slice WS-W2.1; ADR-023 D.2) the weak format
 means what the collector's weak policy decides (section 4, "Weak references"), and an ephemeron —
 never a value's, never reference-free — keeps its key first and its value part after it.
+
+**Stand-ins** (branch TESSERA; ADR-T01 B.1, D.1–D.4; runtime layout version 11). `Object` has a
+third root, `RemoteObject` (well-known class 76), whose residents are identity objects of their
+home's region; outside its home a remote object is a stand-in, an object with H0's `REMOTE` whose
+body is its own 24 bytes, the OID and the big-endian timeline (`mt_core::layout::stand_in`), whose
+identity hash is the OID's last four bytes modulo 2^30 and whose tag is 1. A send to it reads H0
+once, for the class and the bit: its selector is looked up in `RemoteStandIn`'s own method
+dictionary (well-known class 77) without a superclass walk, and a miss is sent to the stand-in's
+class as `remoteForward:arguments:to:` — no `Message`, no `doesNotUnderstand:` (`mt_interp`'s
+`send_at`); any other receiver pays one bit test. Two stand-ins with equal bodies are `==`
+(`identityEqual`, `mt_values::stand_ins_identical`), and the boundary engine admits a stand-in
+without a walk, as an `ActorReference`.
 
 A String is a byte value holding UTF-8; `at:` and `size` count characters. The primitives read
 the bytes in place: a String or Symbol of the ASCII kind (ADR-021 E.4 b, the ADR-001 amendment)

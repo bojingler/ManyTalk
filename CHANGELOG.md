@@ -600,6 +600,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   CBOR's binary64. Every NaN is the canonical one both ways (bytes `7ff8000000000000`); anything
   but a ByteArray of eight bytes signals `InvalidArgument`. Primitives `floatIeeeBytes` and
   `floatFromIeeeBytes`, pure, admitted in Level 0's speculative attempts.
+- The third root `RemoteObject` and its stand-in (ADR-T01 B.1, D.1–D.4, F row H1; the branch's
+  decision T10; slice tessera-hood-standin): `Object`'s roots are `ValueObject`, `IdentityObject`
+  and `RemoteObject`, abstract, whose residents are identity objects of their home and which
+  answers `isValue`, `isRemote` (false) and `copy` itself. Outside its home a remote object is a
+  stand-in: an object of its own class with H0 bit 6, `REMOTE`, its body the OID (16 bytes) and the
+  timeline (8), tag 1, its identity hash the OID's last four bytes modulo 2^30, made by
+  `RemoteStandIn for:oid:timeline:` alone (primitives `standInNew`, `standInOid`,
+  `standInTimeline`). A send to it is looked up in `RemoteStandIn`'s own method dictionary — `==`,
+  `hash`, `class`, `isKindOf:`, `respondsTo:`, `isNil` and its kin, a local `printString`, `oid`,
+  `timeline`, `isRemote` — without a superclass walk, and any other message goes to its class as
+  `remoteForward:arguments:to:` (by default `RemoteRouteMissing`), with no `Message` and no
+  `doesNotUnderstand:`; a send to any other receiver pays one bit test on the header word it
+  reads already. Two stand-ins with equal bodies are `==`; the boundary engine admits one as it
+  admits an `ActorReference`; the image loader refuses the bit on any other shape. Runtime layout
+  version 11 (well-known classes 76–77 `RemoteObject`, `RemoteStandIn`): rebuild images. Both
+  compilers count a resident's `self` as owned and `RemoteStandIn`'s as shareable; R-1-01 asserts
+  the three roots.
 
 ## [0.5.0] - 2026-11-21
 
