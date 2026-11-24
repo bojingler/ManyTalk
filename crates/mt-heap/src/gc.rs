@@ -993,8 +993,9 @@ thread_local! {
     static RULE_PAUSE: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
 
-/// The pause the last collection this thread led gave the heap rule (the tests).
-#[cfg(test)]
+/// The pause the last collection this thread led gave the heap rule (the tests; the re-form's,
+/// which Windows does not build yet).
+#[cfg(all(test, not(windows)))]
 pub(crate) fn rule_pause_here() -> Option<Duration> {
     RULE_PAUSE.with(std::cell::Cell::take)
 }
