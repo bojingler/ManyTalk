@@ -216,8 +216,8 @@ pub struct ServeArgs {
     pub mcp_token_file: Option<PathBuf>,
     /// `--mcp-tools all|read` (D.5); `None` when not given (all).
     pub mcp_tools: Option<crate::mcp::ToolProfile>,
-    /// `--watch on|off` and `--approval call|task` with `--mcp` (ADR-035 K.4 items 5 and 6;
-    /// slice WS-MV3); `None` when neither is given.
+    /// `--watch on|off`, `--approval call|task` (ADR-035 K.4 items 5 and 6; slice WS-MV3) and
+    /// `--approve-in any|browser` (D142; slice WS-MV3b) with `--mcp`; `None` when none is given.
     pub mcp_notices: Option<crate::mcp::NoticeOptions>,
 }
 

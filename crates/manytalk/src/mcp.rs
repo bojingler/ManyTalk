@@ -158,15 +158,16 @@ pub struct McpArgs {
     pub trace_file: Option<PathBuf>,
     /// `--mcp-tools all|read` (D.5): the endpoint's profile.
     pub tools: ToolProfile,
-    /// `--watch on|off` and `--approval call|task` (ADR-035 K.4 items 5 and 6; slice WS-MV3).
+    /// `--watch on|off`, `--approval call|task` (ADR-035 K.4 items 5 and 6; slice WS-MV3) and
+    /// `--approve-in any|browser` (the administrator's decision D142; slice WS-MV3b).
     pub notices: NoticeOptions,
     /// The runtime flags.
     pub runtime: RuntimeOptions,
 }
 
 /// How the endpoint tells a workspace of other writers' changes and asks the user (ADR-035 K.4;
-/// the administrator's decision D140; slice WS-MV3), handed to the image as two words of
-/// `image_info`'s host pairs (`watch`, `approval`).
+/// the administrator's decision D140; slice WS-MV3), handed to the image as words of
+/// `image_info`'s host pairs (`watch`, `approval`, since slice WS-MV3b `approveIn`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NoticeOptions {
     /// `--watch on|off` (K.4 item 5): whether `watch_changes` answers with an MCP task, where the
@@ -176,6 +177,10 @@ pub struct NoticeOptions {
     /// asks the user on the plain call (the default), or as a task awaiting the user — the
     /// fallback should the plain call show no dialog.
     pub approval_task: bool,
+    /// `--approve-in any|browser` (K.4 item 6 as amended; the administrator's decision D142;
+    /// slice WS-MV3b): whether the browser page's answer is the only yes — `browser`, which needs
+    /// a page on the image (`mcp --web-port`, `serve --mcp`) — or the dialog's counts too, `any`.
+    pub approve_in_browser: bool,
 }
 
 impl NoticeOptions {
@@ -204,13 +209,33 @@ impl NoticeOptions {
         }
     }
 
+    /// `--approve-in`'s value: `any` or `browser` (D142; slice WS-MV3b).
+    pub fn parse_approve_in(text: &str) -> Result<bool, String> {
+        match text {
+            "any" => Ok(false),
+            "browser" => Ok(true),
+            other => Err(format!(
+                "`--approve-in {other}`: the user's approval is taken from the dialog or the browser page (any), or from the browser page alone (browser) (ADR-035 K.4 item 6, D142)"
+            )),
+        }
+    }
+
     /// The host pairs the endpoint reads (`McpEndpoint >> host:`).
-    pub fn host_pairs(self) -> [(&'static str, String); 2] {
+    pub fn host_pairs(self) -> [(&'static str, String); 3] {
         [
             ("watch", if self.watch { "on" } else { "off" }.to_string()),
             (
                 "approval",
                 if self.approval_task { "task" } else { "call" }.to_string(),
+            ),
+            (
+                "approveIn",
+                if self.approve_in_browser {
+                    "browser"
+                } else {
+                    "any"
+                }
+                .to_string(),
             ),
         ]
     }
