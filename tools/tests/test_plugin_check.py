@@ -248,9 +248,12 @@ class PluginCheckTest(unittest.TestCase):
         self.assertIn("### `src/Shapes/package.st`", server)
 
     def test_without_the_binary_the_check_says_so(self):
-        status = plugin_check.main(["--root", str(self.tmp), "--manytalk",
-                                    str(self.tmp / "missing" / "manytalk")])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            status = plugin_check.main(["--root", str(self.tmp), "--manytalk",
+                                        str(self.tmp / "missing" / "manytalk")])
         self.assertEqual(status, 2)
+        self.assertIn("no manytalk binary at", err.getvalue())
 
     def test_a_version_other_than_the_workspaces_fails(self):
         self.fixture.generate()
