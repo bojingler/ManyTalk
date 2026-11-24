@@ -4381,4 +4381,8 @@ serves_the_assets_from_a_directory`.
   the target; a class removed under a modified class pane compared, theirs removed; K.3 amended
   above; Take theirs keeps one undo per tab, a later one replacing it.
 
-Checks of the fixes: CHECKSHERE
+Checks of the fixes, on a fresh image of the merged tree: `Web-Tools` (132) and `Web-Server` (101)
+under the reference and the parallel executor, 0 failed; the 15 legs of `tools/browser_legs.py`,
+all passed, `--edit` with `edit.writers.class_changes`; the image suite once under the reference
+executor (2 006 tests, 0 failed); `tools/tests/test_browser_check.py`; `manytalk lint corpus`;
+`web/embed.py --check`; `tools/docs_check.py`; `cli_doc_check`.
