@@ -66,7 +66,7 @@ dry run: nothing written (use --in-place or --out <dir>)
 
 `--in-place` ends with `rewrote 1 file(s) in place`, `--out` with `wrote 2 file(s) to <dir>`.
 
-**What it does not do**, and you do: move `Object` subclasses to the two roots; turn a `var` class
+**What it does not do**, and you do: move `Object` subclasses to the roots `IdentityObject` and `ValueObject`; turn a `var` class
 variable into `once`, `local` or `dynamic` where that is what the code means (the converter only
 ever writes `var`); replace lazy initialisation and class-side mutable objects; replace classic
 protocol the kernel lacks; remove the `#classic` keys from `package.st`.

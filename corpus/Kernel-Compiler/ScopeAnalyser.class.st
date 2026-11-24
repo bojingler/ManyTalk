@@ -387,7 +387,8 @@ ScopeAnalyser >> isSpecialName: aSymbol [
 { #category : #accessing }
 ScopeAnalyser >> receiverKind [
 	"What self is in a method of the behavior (ReceiverKind::of_chain): #shareable for a class
-	side, below ValueObject or Behavior; #owned below IdentityObject; #unknown for a root."
+	side, below ValueObject, Behavior or RemoteStandIn; #owned below IdentityObject or
+	RemoteObject; #unknown for a root."
 	behavior isNil ifTrue: [ ^ declaredReceiverKind ].
 	isMeta ifTrue: [ ^ #shareable ].
 	^ self class receiverKindOfChain: behavior withAllSuperclasses
@@ -397,12 +398,16 @@ ScopeAnalyser >> receiverKind [
 ScopeAnalyser class >> receiverKindOfChain: classes [
 	"What self is for instances of the first of classes, a class followed by its superclasses
 	(ReceiverKind::of_chain): #shareable below ValueObject or Behavior, #owned below
-	IdentityObject, #unknown for a root."
+	IdentityObject, #unknown for a root. Below the third root RemoteObject (ADR-T01 B.1, the
+	decision T10) a resident is #owned, an identity object of its home's region, and the
+	stand-ins' protocol RemoteStandIn runs on stand-ins, #shareable: a stand-in crosses every
+	boundary as an ActorReference does (D.1)."
 	classes do: [ :each |
 		| name |
 		name := each name asSymbol.
-		(name == #ValueObject or: [ name == #Behavior ]) ifTrue: [ ^ #shareable ].
-		name == #IdentityObject ifTrue: [ ^ #owned ] ].
+		(name == #ValueObject or: [ name == #Behavior or: [ name == #RemoteStandIn ] ])
+			ifTrue: [ ^ #shareable ].
+		(name == #IdentityObject or: [ name == #RemoteObject ]) ifTrue: [ ^ #owned ] ].
 	^ #unknown
 ]
 

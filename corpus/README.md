@@ -92,15 +92,18 @@ into an image and `manytalk verify` proves the image matches them.
   except the runtime-handled exception-control fields `signalContext` and `cause`, which are
   never payload and need no omission (ADR-011 F.2; listing `signalContext` under `#omitting`, as
   the M1 classes do, is accepted and redundant).
-- The two roots of `Object` (spec §1; ADR-021 F.7, slice C8.0): a class is a subclass of
+- The roots of `Object` (spec §1; ADR-021 F.7, slice C8.0): a class is a subclass of
   `IdentityObject` or `ValueObject`, never of `Object` — `#superclass : #Object` is
-  `IdentityObject`'s and `ValueObject`'s alone. Mutable state, or a class-side-only protocol of
+  `IdentityObject`'s and `ValueObject`'s alone, and on the branch TESSERA the third root
+  `RemoteObject`'s (ADR-T01 B.1, the decision T10), the root of TESSERA's remote objects, under
+  which a class is a remote object's: resident in its home, a stand-in (`RemoteStandIn`'s
+  protocol) outside it. Mutable state, or a class-side-only protocol of
   external effects or of mutation of its arguments (`SystemClock`, `ExampleImporter`), makes an
   identity class; an immutable object compared by content (`SessionToken`, `WebSocketFrame`) a value
   class; a class-side-only helper with a pure protocol (`Hex`, `Base64`, `WebText`, `WebAssets`,
   `ExampleCardGateway`, `ExampleFault`) an abstract value class,
   `#superclass : #ValueObject, #kind : #abstract`. `ObjectBranchesTest` (row `R-1-01`) asserts that
-  `Object subclasses` is exactly the two roots, and the boot planner refuses a third root from
+  `Object subclasses` is exactly the roots, and the boot planner refuses another root from
   WS-B7.1 on and a second class without a superclass from WS-K10 on.
 - Every method is preceded by `{ #category : #accessing }`; the pattern follows Tonel:
   `Point >> + aPoint [ ... ]`, `Point class >> x: ax y: ay [ ... ]`.

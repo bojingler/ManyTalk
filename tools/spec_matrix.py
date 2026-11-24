@@ -61,8 +61,9 @@ COMPANION = ROOT / "spec" / "companion.md"
 # (id, group, text, regex locating the heading line in the Foundation)
 SEEDED = [
     ("R-1-01", "object-model",
-     "`Object`'s only direct subclasses are `ValueObject` and `IdentityObject`; ordinary subclass "
-     "creation and reflective modification preserve the division",
+     "`Object`'s only direct subclasses are `ValueObject` and `IdentityObject`, and on the branch "
+     "TESSERA `RemoteObject` (ADR-T01's decision T10; §1's wording for it the administrator's); "
+     "ordinary subclass creation and reflective modification preserve the division",
      r"^## 1\. Object model"),
     ("R-17.2-01", "normative-examples",
      "Normative example: transactional assignment to an outer lexical variable — each retry restarts "
@@ -105,7 +106,8 @@ SEEDED = [
      "Transfer-result construction helper TransferResult build: creates a fresh region, executes "
      "locally under its allocation domain, seals a transfer unit, is forbidden in transactions",
      r"^## 33\.5 "),
-    # R-1-01, the two roots of Object (ADR-021 F.7), is seeded above by slice C8.0.
+    # R-1-01, the roots of Object (ADR-021 F.7), is seeded above by slice C8.0; the branch TESSERA
+    # names the third, RemoteObject (ADR-T01 B.1; slice tessera-hood-standin).
     # ADR-021 A.2 (slice D7.1): the staged-conformance statement (ManyTalk 0.1's then, 0.2's since
     # slice WS-H2.2) — hand-selected normative statements of §21.1 ("Level 0 disabled") and of the
     # sections the statement cites, each a facility the statement leaves out with its rejection

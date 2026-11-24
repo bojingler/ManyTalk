@@ -213,6 +213,11 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    is the OID's, as their resident's is (B.4). A stand-in of the home's own resident that arrives
    in a request's binding is resolved to the resident at admission; the reply path converts
    residents to stand-ins; so a resident and a stand-in of it never meet inside one evaluation.
+   Two stand-ins of equal bodies, OID and timeline, are `==` whatever the class their headers
+   name: TESSERA's identity is the pair (timeline, OID), and a remote object's class never changes
+   under `P0-default-22`, so a stand-in whose class differs from its object's is malformed — its
+   home answers by the OID, and no route trusts a stand-in's class (the TESSERA session's answer
+   to question 2 of slice tessera-hood-standin, 2026-11-24).
 5. **Where a forwarded message goes.** Outside any turn: to the router, which turns it into a
    strict query of the receiver's home (C.5) and answers what the home answered. Inside a turn of
    another home: to what the request staged — a read of a declared deeply immutable object, or the
@@ -558,3 +563,49 @@ runtime layout version 11 record the header and the layout.
 - **Not in part A** (the brief's part B): the receiver kind of both compilers below
   `RemoteObject`, `PackageManager`'s texts, R-1-01's documents beyond the matrix's renamed leg,
   the architecture, glossary and conventions texts on two roots, the CHANGELOG line.
+
+## Implementation notes of slice tessera-hood-standin, part B (the third root's texts; 2026-11-24 23:35 to 23:48)
+
+On `TESSERA` f96167ab (part A and tessera-hood-tx-float merged), after the TESSERA session's
+go-ahead and its answers to part A's questions — the first closed by its amendment of D.2's text:
+
+- **Question 2** (two stand-ins of equal bodies naming different classes): they stay `==`; D.4
+  now says why — TESSERA's identity is (timeline, OID), a remote object's class never changes
+  under `P0-default-22`, and a stand-in whose class differs from its object's is malformed.
+- **Question 3**: a stand-in made inside an aborted attempt is refused at the abort boundary as
+  every protocol object is, and that is accepted: a turn carries only bytes out of its
+  transaction (C.1), so no turn depends on carrying a stand-in out.
+- **Question 4**: `RemoteObject >> isRemote` answers false, so that a resident answers false and a
+  stand-in true (the protocol's own method, which a stand-in finds first); `Object` gains nothing,
+  the small hood's rule.
+- **The receiver kind of both compilers** (`mt_compiler::boundaries::ReceiverKind::of_chain`,
+  `ScopeAnalyser class >> receiverKindOfChain:`): `#owned` below `RemoteObject` — a resident is an
+  identity object of its home's region, so the D27 boundary-capture warning applies to it — and
+  `#shareable` below `RemoteStandIn`, whose methods run on stand-ins, which cross every boundary
+  (D.1). The first match of the chain decides, so `RemoteStandIn` is shareable although it is
+  below `RemoteObject`.
+- **The texts on the roots**: `PackageManager`'s refusal of `Object` as a superclass names the
+  three roots; R-1-01's seeded text (`tools/spec_matrix.py`), the matrix and its notes,
+  `docs/coverage.md`, `docs/conformance.md`; `docs/architecture.md`'s header table (H0 bit 6) and a
+  paragraph on stand-ins; `docs/glossary.md` (RemoteObject, Stand-in); the conventions of
+  `CONTRIBUTING.md`, `docs/development.md` and `corpus/README.md`; `docs/web-tools.md`, the
+  comments of `Object`, `Behavior`, `Classification`, Conformance-Execution's package,
+  `ClassDefinitionTest`, the `classDefine` row of `corpus/PRIMITIVES.md`; the plugin's
+  `language` skill, whose run example `Object subclasses` answered the two roots since part A
+  (`tools/plugin_check.py`'s examples failed on it) and whose refusal quotes `primDefine:`'s text,
+  and `docs/claude-code.md`; and a comment of `web/mt-browser.js`, embedded again.
+- **Where the code now differs from the Foundation's §1 as it stands** ("Its only direct
+  subclasses are `ValueObject` and `IdentityObject`"), §1's wording being the administrator's
+  (section "Decided", T10): the boot planner's name test and its Branch messages
+  (`mt_boot::plan`); `Behavior primDefine:`'s refusal (`classDefine`, "three direct subclasses");
+  `PackageManager`'s refusal; `isAbstract` and `basicNew`, which know `RemoteObject` and
+  `RemoteStandIn` (well-known classes 76–77); both compilers' receiver kinds; the class
+  `RemoteObject` itself, a third direct subclass of `Object`, with `Object`'s and Kernel-Objects'
+  comments; R-1-01's test (`testObjectHasExactlyTheThreeRoots`) and its matrix text.
+- **Checks** (23:44 to 23:48): `mt-compiler`'s, `mt-boot`'s and `mt-interp`'s primitive-table
+  tests, `manytalk`'s `fixpoint`, `corpus_syntax`; Kernel-Compiler-Tests (169), Kernel-Tests
+  (1,058, 17 skipped for `fault-injection`) and Conformance-Execution (19) under the reference
+  executor and `--parallel`; clippy and rustdoc with `-D warnings` for `mt-compiler`,
+  `mt-interp`, `mt-boot`; rustfmt; `docs_check`, `spec_matrix --check`, `conformance_sync
+  --check`, `web/embed.py --check`, `plugin_check` with its examples over the built image, and
+  the unit tests of `spec_matrix`, `conformance_sync` and `plugin_check` — all green.

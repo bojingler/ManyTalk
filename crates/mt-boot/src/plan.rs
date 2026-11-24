@@ -2411,9 +2411,9 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
     #[test]
     fn a_second_class_without_a_superclass_is_refused() {
         // Slice WS-K10 (Foundation §1, ADR-021 F.7; ADR-022's notes of slice C9.1, "A row for
-        // WS-B (B8)"): every class but `Object` is under one of the two roots, so a class
+        // WS-B (B8)"): every class but `Object` is under one of the roots, so a class
         // declared `#superclass : nil` beside `Object` — a root no walk from `Object` reaches —
-        // is a Branch error with the third subclass's remedy. As for the third subclass, the
+        // is a Branch error with the fourth subclass's remedy. As for the fourth subclass, the
         // class stays planned (a root at depth 0, its subclass and its methods with it), its
         // other problems are reported too, and the plan is not ok.
         let roots = [
@@ -2490,7 +2490,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             detached.errors[0]
         );
         // A corpus without a class named `Object` has no roots to be under: its classes without
-        // a superclass are not refused (as the third subclass's test's corpus without `Object`).
+        // a superclass are not refused (as the fourth subclass's test's corpus without `Object`).
         let without_object = BootPlan::build(
             &[package(
                 "Other",

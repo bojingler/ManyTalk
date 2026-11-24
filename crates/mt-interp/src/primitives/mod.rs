@@ -1713,11 +1713,12 @@ mod tests {
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
         // tessera-hood-standin's three of the stand-in (ADR-T01 D.1-D.3), `standInNew`,
         // `standInOid` and `standInTimeline`.
+        const MAIN_ROWS: usize = 137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + FLOAT_BYTES_ROWS + STAND_IN_ROWS
+            MAIN_ROWS + FLOAT_BYTES_ROWS + STAND_IN_ROWS
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

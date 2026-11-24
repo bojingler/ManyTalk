@@ -108,8 +108,12 @@ ScopeAnalyserTest >> testClassLikeReceivers [
 
 { #category : #tests }
 ScopeAnalyserTest >> testReceiverKinds [
-	"ReceiverKind::of_chain: an identity object is owned, a value shareable, a root unknown."
+	"ReceiverKind::of_chain: an identity object is owned, a value shareable, a root unknown; a
+	remote object's resident owned and the stand-ins' protocol shareable (ADR-T01 B.1, D.1)."
 	self assert: (ScopeAnalyser for: CodeGeneratorFixture) receiverKind equals: #owned.
+	self assert: (ScopeAnalyser for: RemoteObject) receiverKind equals: #owned.
+	self assert: (ScopeAnalyser for: RemoteStandIn) receiverKind equals: #shareable.
+	self assert: (ScopeAnalyser for: RemoteObject class) receiverKind equals: #shareable.
 	self assert: (ScopeAnalyser for: BoundaryWarning) receiverKind equals: #shareable.
 	self assert: (ScopeAnalyser for: Object) receiverKind equals: #unknown.
 	self assert: (ScopeAnalyser for: Object class) receiverKind equals: #shareable.

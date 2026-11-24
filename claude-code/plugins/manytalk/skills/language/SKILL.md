@@ -36,7 +36,7 @@ The detail, with more examples:
 
 | Classic Smalltalk | ManyTalk | What to write |
 |---|---|---|
-| `Object subclass: #Foo …` | `Object` has two direct subclasses only | a subclass of `IdentityObject` or `ValueObject` |
+| `Object subclass: #Foo …` | `Object` has its roots alone as direct subclasses | a subclass of `IdentityObject` or `ValueObject` (a TESSERA remote object's class: of `RemoteObject`) |
 | `\| x \|` is a mutable cell | `\| x \|` is bound exactly once | `\| var x \|` for a cell, `\| x := (expr) \|` to bind at the start |
 | a block shares its temporaries with any process | bindings cross by copy; a `var` cell only under a plan | bind the value first, or `futureUnder: #(x)` |
 | `=` and `hash` methods on an immutable class | a value class: the runtime compares the declared fields | `#kind : #value` with `#fields`; no `=`, `hash` or `new` |
@@ -63,15 +63,18 @@ one of them:
 Choose a value when the fields never change after construction and two objects with the same
 contents should be equal; choose an identity object when anything about it changes or its identity
 matters. Values cross process boundaries freely; an identity object belongs to the process or
-actor that made it (`manytalk:concurrency`). `isValue` tells them apart.
+actor that made it (`manytalk:concurrency`). `isValue` tells them apart. On the branch TESSERA a
+third root, `RemoteObject`, is the root of TESSERA's remote objects — resident in one home, a
+stand-in outside it (ADR-T01) —, for the extension's classes, not an ordinary application's.
 
 ```smalltalk run
 Object subclasses
-"=> #(IdentityObject ValueObject)"
+"=> #(IdentityObject RemoteObject ValueObject)"
 ```
 
 A header naming `Object` as the superclass is refused everywhere: `manytalk build` reports
-"`Basket` is a direct subclass of `Object`; §1 allows only `ValueObject` and `IdentityObject`",
+"`Basket` is a direct subclass of `Object`; §1 allows only `ValueObject`, `IdentityObject` and
+`RemoteObject`",
 `classify_class` answers `refused`, and `define_class` refuses before any effect. The doit below
 takes the path `define_class` takes, only to show the message; in a project use the tool:
 
@@ -81,7 +84,7 @@ PackageManager apply: (ClassSave
     package: #Sketch
     definition: 'Class { #name : #Basket, #superclass : #Object, #category : ''Sketch'' }'
     comment: 'A basket.')
-"=> Object has exactly two direct subclasses, ValueObject and IdentityObject"
+"=> Object has exactly three direct subclasses, ValueObject, IdentityObject and RemoteObject"
 ```
 
 ## 2. Temporaries are bound once

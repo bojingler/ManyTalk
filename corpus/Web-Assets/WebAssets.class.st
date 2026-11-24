@@ -1273,7 +1273,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 201822 bytes, in 25 literals of at most 8192 bytes."
+	"web/mt-browser.js, 201825 bytes, in 25 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -1769,7 +1769,7 @@ function tonelString(text) {
 
 /**
  * The header New class… opens for the selected package (ADR-021 D.1): an identity class named
- * MyClass under IdentityObject (the two roots of Object, F.7), no instance variables yet, the
+ * MyClass under IdentityObject (one of the roots of Object, F.7), no instance variables yet, the
  * package''s name as its category. Pure: tested without a browser.
  */
 export function newClassTemplate(packageName) {

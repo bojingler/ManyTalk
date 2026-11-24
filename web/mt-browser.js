@@ -489,7 +489,7 @@ function tonelString(text) {
 
 /**
  * The header New class… opens for the selected package (ADR-021 D.1): an identity class named
- * MyClass under IdentityObject (the two roots of Object, F.7), no instance variables yet, the
+ * MyClass under IdentityObject (one of the roots of Object, F.7), no instance variables yet, the
  * package's name as its category. Pure: tested without a browser.
  */
 export function newClassTemplate(packageName) {

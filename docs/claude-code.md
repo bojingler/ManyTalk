@@ -101,11 +101,11 @@ instead (section 5).
   | Skill | What it teaches |
   |---|---|
   | `workflow` | The project's layout and the loop: orient, change through the code tools, try with `evaluate` in a workspace, `run_tests`, review `git diff`, prove the files with `manytalk test --project .`; workspaces and handles, limits and cancelling, write-back's replies, results read as data. Its `allowed-tools` are the image's read-only tools, granted for the turn that invokes it |
-  | `language` | ManyTalk beside standard Smalltalk: the two roots, assign-once temporaries and `var`, one `under:` plan per operation, value classes, sealed class-side state and its forms, package policies, the classifier and new versions |
+  | `language` | ManyTalk beside standard Smalltalk: the roots of `Object`, assign-once temporaries and `var`, one `under:` plan per operation, value classes, sealed class-side state and its forms, package policies, the classifier and new versions |
   | `concurrency` | Futures and tasks, task scopes and parallel collections, actors, ownership and boundaries, shared storage, transactions, Level 0's flags; which construct for which job |
   | `testing` | SUnit in ManyTalk, `run_tests` in the live image against `manytalk test --project` from the files, seeds, schedule scripts and checkpoints |
   | `diagnostics` | The `diagnostics` views, a failure's stack, the transcript, cancelling, and §31's rule that an observation decides nothing |
-  | `converting` | Classic Smalltalk into ManyTalk: `manytalk convert`, the package policies, the two roots, class-side state, `manytalk lint` |
+  | `converting` | Classic Smalltalk into ManyTalk: `manytalk convert`, the package policies, the roots of `Object`, class-side state, `manytalk lint` |
 
 - **The options.** `manytalk` is the command the server starts: `manytalk` on `PATH` by default,
   else the binary's path in an unpacked release. `watch`, `off` by default, turns on the watch

@@ -9,7 +9,8 @@ remoteForward:arguments:to: (ADR-T01 D.1-D.3).
 
 I declare no #kind: my subclasses are identity objects, physically, while the hierarchy says that
 a remote object is neither a value nor an ordinary identity object. So I inherit Object's protocol
-alone and define isValue and copy myself, none of what IdentityObject adds (objectId: a remote
+alone and define isValue, isRemote (false: a resident is the object itself; a stand-in answers
+true from RemoteStandIn's protocol) and copy myself, none of what IdentityObject adds (objectId: a remote
 object's identity is its OID, not the image's ID). basicNew refuses me, as it refuses the other
 roots; a subclass's basicNew makes an ordinary resident, never a stand-in, which only
 RemoteStandIn class >> for:oid:timeline: makes.
@@ -38,6 +39,14 @@ RemoteObject class >> remoteForward: aSelector arguments: anArray to: aStandIn [
 { #category : #testing }
 RemoteObject >> isValue [
 	"A remote object is not a value (§1.1): it has identity, its OID (ADR-T01 B.4)."
+	^ false
+]
+
+{ #category : #testing }
+RemoteObject >> isRemote [
+	"A resident, in its home, is the remote object itself, not its stand-in (ADR-T01 B.2); a
+	stand-in answers true from the stand-ins' protocol, which it looks isRemote up in first. Object
+	defines no isRemote (the small hood): only a remote object's class answers it."
 	^ false
 ]
 

@@ -204,8 +204,10 @@ RemoteStandInTest >> testBasicNewMakesAnOrdinaryResident [
 	self deny: resident isValue.
 	self assert: (resident balance: 3; balance) equals: 3.
 	self assert: resident printString equals: 'a RemoteStandInFixture'.
-	self deny: (resident respondsTo: #isRemote).
-	self should: [ resident isRemote ] raise: MessageNotUnderstood.
+	self deny: resident isRemote.
+	self assert: (resident respondsTo: #isRemote).
+	self assert: self standIn isRemote.
+	self should: [ 3 isRemote ] raise: MessageNotUnderstood.
 	self assert: resident == resident.
 	self assert: resident copy class == RemoteStandInFixture.
 	self deny: resident copy == resident.

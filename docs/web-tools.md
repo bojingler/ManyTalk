@@ -236,8 +236,8 @@ column, as a method's compile error is. **New class…** in the classes' menu op
 on a header template for the selected package (an identity class `MyClass` under `IdentityObject`,
 the package as its category, and a comment to replace); Save defines it (`code.defineClass`) and
 selects it. **New package…** in the packages' menu opens a small pane — the name, the packages
-it requires (prefilled with `Kernel-Objects`, the package of the two roots `IdentityObject` and
-`ValueObject`; any packages the image's registry holds, separated by spaces or commas), the
+it requires (prefilled with `Kernel-Objects`, the package of the roots `IdentityObject` and
+`ValueObject` — and, on the branch TESSERA, `RemoteObject`; any packages the image's registry holds, separated by spaces or commas), the
 comment —, and
 **Define** defines it (`code.definePackage`); it is listed at once, without a class. **Remove
 package…** and **Remove class…** in the packages' and the classes' menus (**Remove…** in their tool
