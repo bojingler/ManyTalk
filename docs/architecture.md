@@ -508,8 +508,9 @@ engine plan's rows RZ and RC).*
   global's value, a class no table names — stays reached through the outward list (the review's m3;
   read as none on G.6's workloads) until a re-form or the next load. **The re-form** (G.7, H.9; the
   administrator's decision D136; slice WS-FC3; `mt_heap::reform`), asked by `RuntimeDiagnostics
-  collectCodeGarbage` or tried under a ceiling where the region's garbage could keep a collection
-  from compacting, runs in one stop before the collection's copy: a full mark from the roots at the
+  collectCodeGarbage` or tried under a ceiling where an estimate of the region's garbage — the words
+  of the region's methods replaced or removed at an install since — covers the copy's shortfall in
+  B.2's test, runs in one stop before the collection's copy: a full mark from the roots at the
   collection's threads (the leader and the helpers that take the seats of the heap's job slot), the
   region traced and the outward list no root, every object that holds oops traced strongly but the
   symbol table's array (so the mark is a superset of what the copy reaches); the fold-in's

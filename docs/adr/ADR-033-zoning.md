@@ -3855,7 +3855,11 @@ region's dead objects and folding surviving new code in (`mt_heap::reform`, `fro
   (primitive `collectCodeGarbage`, a diagnostic; `Heap::collect_code_garbage`,
   `Cause::CodeGarbage`, `gc-log`'s `code-garbage`); **a ceiling's pressure** — a full or requested
   collection under a ceiling and `auto` whose copy B.2's test refuses with the region counted and
-  would allow were the region all garbage; the build and a save (free: the next load re-forms).
+  would allow with the region less **the estimate of its garbage** — the words of the region's
+  methods an install replaced or a removal took out since the load or the last re-form
+  (`SharedHeap::note_code_replaced`, called by the install and removal primitives; the
+  integrator's ruling on the batch review's m4), the re-form's own tables counted (n2) —; the build
+  and a save (free: the next load re-forms).
   Under a ceiling and `auto` or `always` the re-form's copy must pass B.2's test with the garbage
   the mark found counted, else the re-form is declined and counted and the collection runs as it
   would have — under a ceiling, the compaction. After a declined attempt of the ceiling's the next
@@ -3867,8 +3871,10 @@ region's dead objects and folding surviving new code in (`mt_heap::reform`, `fro
   }`, the last the read-only `{ pauseMillis. markMillis. selectMillis. slideMillis. foldMillis.
   copyMillis }` (`mt_heap::FrozenReforms`); `gc-log` records a re-form's phases, its words
   reclaimed and folded and the region's words (`reform=1`, `gc_log::ReformLog`); the report adds
-  the reservation and the re-forms. The stop's pause counts the mark; the heap rule reads the
-  copy's alone, so that a re-form moves no budget.
+  the reservation and the re-forms, and the threads that scanned an object in the last re-form's
+  mark and the most in one. The stop's pause counts every phase; the heap rule, the observer and
+  the probe read the copy's own pause — the mark, the selection, the slide, the fold and the
+  bookkeeping after the copy left out (the batch review's m2) —, so that a re-form moves no budget.
 - *The reservation's bound* (H.9: "a bound WS-FC3 states (a judgement, in its notes)"): four times
   the load's selected words, at least 8 Mi words (64 MiB), of address space
   (`frozen::region::reservation_words`) — 64 MiB on the kernel image, so that a session may fold in
@@ -3992,6 +3998,53 @@ About 34 minutes with the settles. Rung 11's program S with a request (H.9) is l
 whose readings of the candidate take it in gc_costs' `g11` grid; the bench has no request inside
 S's loop today.
 
+**The review and its fixes** (an independent review of 68259cae; the integrator's message of
+2026-11-24, 04:45; built on the batch branch `ws-fc34`, main 691fc1d3 with WS-FC3 and WS-FC4 up to
+a9b015d2 merged).
+
+- *m1, the mark at one thread under the parallel executor*: a helper that took a seat, found no
+  work and the pool empty, ended the mark before the leader had joined, so that the leader marked
+  alone (the reviewer's instrumented build: 5 of 5 re-forms under `--parallel`). The leader is
+  counted among the joined threads before the job is offered; a helper that finds no work waits for
+  the leader's batches. The record counts the threads that scanned an object
+  (`FrozenReforms::last_mark_threads`, `most_mark_threads`; the report's, `gc-log`'s
+  `reform_mark_threads`); `mt-heap`'s `reform_tests` mark with a leader 5 ms late to its own job,
+  failing before the fix and passing after it.
+- *m2, the rule read the re-form's phases*: the pause `rule_after` read ran from the copy's branch,
+  holding the selection, the slide, the fold and the bookkeeping after the copy. The rule, the
+  observer and the probe now read the copy's own pause; a test spends 60 ms in the fold and 60
+  after the copy and finds the stop's pause 120 ms longer and the rule's reading unchanged.
+- *m3, the weak pass's mapping untested*: `tests/frozen.rs` takes the reviewer's doit — a
+  `WeakArray` holding region methods and a literal across a re-form that slides them —, which fails
+  under the reviewer's mutation B (the weak pass leaving region referents unmapped) in the default
+  build as in the verifier's; `reform_tests` checks both weak treatments at unit level.
+- *m4, the ceiling's trigger declined every attempt* (the integrator's ruling: keep it, gate it by
+  an estimate): the trigger marks only where the estimate of the region's garbage covers B.2's
+  shortfall (above), and the estimate starts again at each re-form. `reform_tests` scans ceilings
+  down from where the copy fits on an image of 20 000 methods half removed: above the window no
+  mark, inside it a re-form that passes B.2's test and runs, nothing declined.
+- *n1*: `docs/architecture.md` says the mark runs at the collection's threads; ADR-023's
+  amendment of WS-FC1 says what a re-form does with D.1's keys, weak referents and D.3's Symbols.
+- *n2*: the re-form's own tables — the mark's and the selection's bitmaps over the semispace, the
+  mark's and the map's over the region — are counted against the ceiling with the region's words,
+  as the compaction's side tables are (`SharedHeap::reform_table_words`).
+- *n3*: `MANYTALK_FROZEN_ROOM=<words>` (`frozen-knobs`) caps a fold, and a test re-forms twice with
+  1 000 words of room: what fits folded, the rest counted (`cut_words`) and folded in part by the
+  next, the recompiled code running.
+- *n4*: `mt-heap`'s `shadow_tests` failing under parallel load, on main too — noted, not this
+  batch's.
+- *WS-FC4's review, M1* (here because it meets the re-form): the serial `Copier` maps references
+  into the region through the slide after a re-form — `fwd`, the symbol table, the weak pass — as
+  the parallel copy does; `reform_tests` re-forms by `Copier` and by the parallel copy at 1, 4 and
+  8 threads and finds the same graph and region, every reference mapped, and fails with `Copier`'s
+  mapping removed. *Its m1*: the region verifier writes an exit line as the command returns — the
+  collections after which it checked the region, the words and outward slots compared, the
+  table's region Symbols — or `nothing checked` where no heap formed the region, tested at `on` and
+  `off`. *Its n1*: step 1d's base is 44 minutes in `scripts/release-gate.sh` and WS-FC4's notes
+  (0.5.0's gate log, its 24 parts); *n2*: ADR-034's amendment of WS-FC4 records the shadow
+  buffer's fix (A.4, D132); *n3* (the `cfg(not(windows))` test of `compact.rs`) is WS-FC2's, *n4*
+  noted.
+
 ## Implementation notes of slice WS-FC4 (ADR-033 stage C, G.8, D.4, H.3; D136; 2026-11-22 to 11-24)
 
 On branch `ws-fc4` from main 5f8e04a9, on the release machine alone: H.3's WS-FC4 row — the
@@ -4088,9 +4141,11 @@ the machine at 75 to 97 % CPU, its readings no measurement).
   step 7 then finds built). Step 1d gains the ten `-off` parts, whose twins took 1 769 s at
   0.5.0's gate on the release machine (two of them failing early there), and the four verifier
   runs, each about as long as check.sh's runs of the same form under the gate's load: about 35 to
-  40 minutes more of step 1d's lane, from about 44 to about 80 minutes. Step 1d runs in phase B
-  beside the stage gates' runs, which took 94 minutes at 1 000 seeds at 0.5.0's gate, so the
-  gate's wall time should stay theirs (an estimate from those times; the gate was not run here).
+  40 minutes more of step 1d's lane, from about 44 (0.5.0's gate on the release machine: its 24
+  parts, 2 636 s, the figure `scripts/release-gate.sh` states) to about 80 minutes. Step 1d runs
+  in phase B beside the stage gates' runs, which took 94 minutes at 1 000 seeds at 0.5.0's gate,
+  so the gate's wall time should stay theirs (an estimate from those times; the gate was not run
+  here).
 
 **Findings.**
 

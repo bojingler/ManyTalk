@@ -671,9 +671,10 @@ lane_stage8() {
 }
 # 1d. The collector's correctness checks (ADR-032 G.4; slice WS-H6.2) at the machine's counts, each
 #     part under a limit of its own: 13 minutes on the release machine and 25 on the owner's Windows
-#     machine in the slice's rehearsals, about 49 minutes on the release machine at 0.5.0's gate
-#     with the compaction's parts; since slice WS-FC4 with the frozen region's (H.3). Should the
-#     counts not be read, the step fails with tools/gc_checks.py's own answer.
+#     machine in the slice's rehearsals, about 44 minutes on the release machine at 0.5.0's gate
+#     with the compaction's parts (its 24 parts, 2 636 s); since slice WS-FC4 with the frozen
+#     region's (H.3). Should the counts not be read, the step fails with tools/gc_checks.py's
+#     own answer.
 lane_gc() {
     local memory_token=$memory_token_dir
     gc_out=$out_abs/gc

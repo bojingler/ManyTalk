@@ -2076,3 +2076,10 @@ symbol table's settlement where it lies, in the array's order with the semispace
 never counted among `symbolsDropped`. The weak policy (B.2) is unchanged; the region holds tags 0
 and 1 only and no ephemeron (format kind 5 is never a completed value's, D.1). At `off`, the
 default until slice WS-FC4, nothing changes.
+
+*In a re-form* (ADR-033 G.7, H.9; slice WS-FC3, the batch review's n1), the one collection that
+traces the region, the code does otherwise: its mark traces every weak object and ephemeron
+strongly, so that **D.1**'s keys and a weak object's referents in the region are kept — mapped to
+their new addresses by the weak pass and the ephemerons' forwarding —, and **D.3**'s settlement
+drops a region Symbol only the table holds, as it drops a semispace one, counting it among
+`symbolsDropped`; a region Symbol something else reaches is kept at its new address.

@@ -3861,3 +3861,14 @@ heap whose load formed the region (the same survivors, counts and IDs) and the p
 against the oracle at 1, 4, 8 and 15 threads word for word (the active semispace, the region's
 words with its outward slots mapped, the chunk table, the `IdTable`, the roots and the counts).
 The release gate's compacting comparisons and determinism tests run at both settings (step 1d).
+
+*A.4's shadows with the region* (D132; WS-FC4's fix, its review's n2): the rewrite of a shadow's
+buffer (`Job::rewrite_words`, slice WS-RC6) lacked the address test of the region that the rewrite
+in place (`rewrite_range`) has, so that a helper's shadow took a reference into the region for the
+semispace's and the compaction aborted ("lies above the allocated part of the space", A.9). Found
+by WS-FC4's gate — step 1d's aligned comparison of the fixpoint under `--gc-compact always` with
+the copy threads made (`MANYTALK_GC_EAGER=1`), at 4, 8 and 15 threads, passing at one: only a
+helper's shadow slides into a buffer, and only a heap with copy threads takes helpers. The buffer's
+rewrite now leaves a reference into the region as it is, as the rewrite in place does; the
+compaction against the layout oracle with the slide cut into shadows, the buffers among the slid
+words, is in `frozen_tests` at every thread count. At `off` nothing changed.
