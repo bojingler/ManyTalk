@@ -934,7 +934,6 @@ impl Drop for Served {
 /// unanswered —, and a process that takes a dead child's private port, while a client keeps
 /// sending authorised requests to the held port, receives no request and no token: at most the
 /// dead child's secret of the parent's, which opens nothing.
-#[cfg(unix)]
 #[test]
 fn the_hop_greets_no_stranger_and_a_taken_port_receives_no_request() {
     use std::net::{Ipv4Addr, TcpListener, TcpStream};
