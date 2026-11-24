@@ -1,8 +1,10 @@
-"One tools/call in flight at the MCP endpoint (ADR-035 C.2, E.4, J.5, J.9; slice WS-MC1a), from its request until its reply — the endpoint counts these as its calls in flight, and a moment with none is a quiet point. I keep what the reply needs: the request's id and scope (the legacy session or the exchange that scopes its id, nil for the stdio stream: a notifications/cancelled cancels its own client's call, never another's that used the same id), the exchange the transport routes the reply and progress to, the era and revision it speaks (#modern or #legacy), the tool's row and arguments, the workspace it names, its progress token, when it started, its deadline (evaluate's timeoutSeconds), the ids of the requests it sent to a workspace's session and their replies, the transcript's cursor when it started, for run_tests the tests done as last seen (slice WS-MC2), whose growth extends the deadline up to the cap of the whole run (capMillis:), and why it is being cancelled (#client — the client's cancel: no reply is sent — or #timeout — the reply is a tool error naming the limit)."
+"One tools/call in flight at the MCP endpoint (ADR-035 C.2, E.4, J.5, J.9; slice WS-MC1a), from its request until its reply — the endpoint counts these as its calls in flight, and a moment with none is a quiet point. I keep what the reply needs: the request's id and scope (the legacy session or the exchange that scopes its id, nil for the stdio stream: a notifications/cancelled cancels its own client's call, never another's that used the same id), the exchange the transport routes the reply and progress to, the era and revision it speaks (#modern or #legacy), the tool's row and arguments, the workspace it names, its progress token, when it started, its deadline (evaluate's timeoutSeconds), the ids of the requests it sent to a workspace's session and their replies, the transcript's cursor when it started, for run_tests the tests done as last seen (slice WS-MC2), whose growth extends the deadline up to the cap of the whole run (capMillis:), and why it is being cancelled (#client — the client's cancel: no reply is sent — or #timeout — the reply is a tool error naming the limit).
+
+Since slice WS-MV3 (ADR-035 K.4; the administrator's decision D140) also: the client's capabilities as this request declared them (a modern request's _meta, a legacy session's initialize) — whether it can be asked by elicitation and answered with a task —, the multi round-trip retry's requestState and inputResponses (never read from the tool's arguments), the stream's seq before a read registers (readBase, the registration's base), the approval a retry or an answer brought (approved: the McpApproval whose dialog the user answered with yes), and the approval task whose result my answer becomes instead of a response (task)."
 Class {
 	#name : #McpCall,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progressCount', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'sent', 'limitMillis', 'testsDone', 'capMillis', 'capDeadline', 'filesChanged' ],
+	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progressCount', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'sent', 'limitMillis', 'testsDone', 'capMillis', 'capDeadline', 'filesChanged', 'capabilities', 'requestState', 'inputResponses', 'readBase', 'approved', 'task' ],
 	#category : 'Mcp-Server'
 }
 
@@ -285,6 +287,86 @@ McpCall >> transcriptCursor [
 { #category : #transcript }
 McpCall >> transcriptCursor: anInteger [
 	transcriptCursor := anInteger
+]
+
+{ #category : #approval }
+McpCall >> capabilities [
+	"The client's capabilities as this request declared them (a Dictionary, empty when none)."
+	^ capabilities ifNil: [ Dictionary new ]
+]
+
+{ #category : #approval }
+McpCall >> capabilities: aDictionaryOrNil [
+	capabilities := (aDictionaryOrNil isKindOf: Dictionary) ifTrue: [ aDictionaryOrNil ] ifFalse: [ nil ]
+]
+
+{ #category : #approval }
+McpCall >> declaresElicitation [
+	"Whether the client can be asked in form mode: elicitation declared, empty or with form (the elicitation page: an empty object means form mode)."
+	| elicitation |
+	elicitation := self capabilities at: 'elicitation' ifAbsent: [ nil ].
+	(elicitation isKindOf: Dictionary) ifFalse: [ ^ false ].
+	^ elicitation isEmpty or: [ elicitation includesKey: 'form' ]
+]
+
+{ #category : #approval }
+McpCall >> declaresTasks [
+	"Whether this request carries the tasks extension (io.modelcontextprotocol/tasks under extensions): only then may it be answered with a task."
+	| extensions |
+	extensions := self capabilities at: 'extensions' ifAbsent: [ nil ].
+	(extensions isKindOf: Dictionary) ifFalse: [ ^ false ].
+	^ extensions includesKey: 'io.modelcontextprotocol/tasks'
+]
+
+{ #category : #approval }
+McpCall >> requestState [
+	"The requestState a multi round-trip retry echoes, or nil."
+	^ requestState
+]
+
+{ #category : #approval }
+McpCall >> requestState: aStringOrNil inputResponses: aDictionaryOrNil [
+	requestState := aStringOrNil.
+	inputResponses := aDictionaryOrNil
+]
+
+{ #category : #approval }
+McpCall >> inputResponses [
+	"The InputResponses a retry carries, or nil."
+	^ inputResponses
+]
+
+{ #category : #approval }
+McpCall >> approved [
+	"The McpApproval the user answered yes for this call, or nil."
+	^ approved
+]
+
+{ #category : #approval }
+McpCall >> approved: anMcpApprovalOrNil [
+	approved := anMcpApprovalOrNil
+]
+
+{ #category : #approval }
+McpCall >> task [
+	"The approval task whose result this call's answer becomes, or nil."
+	^ task
+]
+
+{ #category : #approval }
+McpCall >> task: anMcpTaskOrNil [
+	task := anMcpTaskOrNil
+]
+
+{ #category : #registry }
+McpCall >> readBase [
+	"The stream's seq taken before a read, the base of the registrations it makes, or nil."
+	^ readBase
+]
+
+{ #category : #registry }
+McpCall >> readBase: aSeqOrNil [
+	readBase := aSeqOrNil
 ]
 
 { #category : #printing }
