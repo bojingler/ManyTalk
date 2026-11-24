@@ -1599,10 +1599,22 @@ the token file and answers as a tab):
   its `continue` holds the retry up to a minute for the page's answer — a hook that answers the
   dialog can decline, never approve.
 
-The elicitation dialog stays. Nothing here gives the model an answer: no tool takes a decision, and
-the page's needs its token — the user's settings keep it from the model, the plugin cannot — and
-a live tab's session id, which no evaluation reaches; since WS-MV3b's review no evaluation reaches
-the web server's sockets either (the host binds each handle to its holder).
+The elicitation dialog stays. No tool takes a decision, and the page's answer needs its token —
+the user's settings keep it from the model, the plugin cannot — and a live tab's session id, which
+an evaluation's own process does not reach; since WS-MV3b's review no evaluation reaches the web
+server's sockets either (the host binds each handle to its holder).
+
+*Amended 2026-11-24 by the administrator's decision D143: what K guards against.* The notices, the
+gate and the approvals protect the user against the model acting on stale knowledge or overwriting
+the user's work by mistake. They are not a sandbox against a model that sets out to circumvent
+them: `evaluate` runs any code in the image whose code enforces them (WS-MV3b's second review: a
+subclass's method ran in a tab's process and answered the approvals; a replaced method of the
+endpoint skipped the question), and the limit there is Claude Code's own permissions and the
+user's settings. D142's page adds an answer no Claude Code hook can give; it adds no guarantee
+against an evaluation that subverts the image. The image's own code — what the build loaded and
+nobody changed since, every package of the build that is not the application's — counts as
+another writer's (the writer `image`): item 6 asks before the tools replace it, and an evaluation
+is refused it (WS-MV3b's notes, D143).
 
 *The test: does Claude learn of a change to something it took into account before it acts on it?*
 
@@ -1707,6 +1719,7 @@ earlier unit's snapshot keeps J.7's `rewind_image`.
 | WS-MV3 | Claude Code (K.4): the registrations, `watch`, `unwatch`, the notices and their delivery, the gate over code-changing and code-running calls, `base` and `workspace` required (toolset 2), `client` from `${CLAUDE_SESSION_ID}`, the watch task and the tasks extension's `tasks/get` and `tasks/cancel`, the elicitation in a task and on a plain call, `notices` and the hook, the skills' rules (with WS-CC1, or after it); the opt-in `watch` option; the administrator's Claude Code session confirms `input_required` on a plain call — the approval rests on it, else the task fallback with `awaitingApproval` —, when a task's result reaches the model mid-turn and `${session_id}` in a hook's input | L | WS-MV1 | Release machine; the administrator's Claude Code for one session |
 | WS-MV4 | The read-only lock (K.5), if question K1 takes it | S to M | WS-MV2, WS-MV3 | Release machine |
 | WS-MV5 | Two processes and files on disk (K.7, K.8): the base and the compare before every write, the poll feeding the registry, `adopt_changes` and **Load from disk…**; under K6 (b) the lock as a marker under every `--project` and the read-only second process, under (a) the chunk merge, the mutex and a journal per session | M under (b), L under (a) | WS-MV3; WS-RJ1 | Release machine |
+| WS-MV6 | The audit of WS-MV3b's second review (D143): plain data, told by `SystemChange class >> classOf:`, at the boundaries of the privileged processes — the notifier's other requests, results and failures printed over MCP, a tab's own process, the Transcript, the listener and its board, the sources writer, the journal's recorder, `PackageManager apply:` of a program's change object, the endpoint's workspaces —, and an actor spawned through `privateSpawn:spec:` with no writer; hardened as far as the readings show is worth it | S to M | WS-MV3b | Release machine |
 | WS-RJ1 | grows by J.7's refusal per target (K.6), and its seam takes the primitives' announced installs from WS-MV1 (J.9) | — | — | Release machine |
 | WS-MC4 | About half an hour more: two `manytalk mcp` on one project, the lock under `LockFileEx`, the poll's times on NTFS, Claude Code's elicitation dialog on Windows | — | — | The administrator's Windows machine, told a day ahead |
 
@@ -5130,3 +5143,45 @@ reference and the parallel executor (326 each, 0 failed); the image suite once o
 rustfmt, `manytalk lint corpus`, `tools/docs_check.py`; phase H refused and its control unchanged,
 phase I's `'tools'` refused (its actor started through `privateSpawn:spec:` carries no writer, and
 its install passes: the stated residue).
+
+### D143: the image's own code, and what K guards against (2026-11-24 22:44)
+
+The administrator decided the question above as D143, "Mistake guard + protect image code
+(Recommended)": (a) as the guard against mistakes it is, and (c)'s plain statement of it.
+
+- **The image's own code is another writer's.** What the build loaded and nobody changed since —
+  without a project every package the image was built with, under a project every package that is
+  not the application's — counts as the writer `image` (`SystemChangeNotifier class >>
+  imageWriter`). The notifier tells it (`isImageMethod:side:selector:`, `isImageName:`, requests of
+  its service): a method that exists, with no writer recorded for it or its class, of a package
+  (its extension category's, else its class's) of `Smalltalk packages` and not of the
+  application's; a name with no writer recorded, bound to a class of such a package or to a global.
+  The application's packages come from the host's setup (`SystemChangeNotifier
+  applicationPackages:`, sent by `McpHttp`'s and `McpStdio`'s setups, refused to a workspace's
+  evaluation), so that under a project Claude edits the application's code under the usual rules.
+  A workspace's evaluation or test run that would replace or remove such a method, or change,
+  rebind or remove such a class or global, is refused at the install point and the class-level
+  checks with `CodeChangeConflict` ("… is the image's own code, as the build loaded it"); new
+  methods on its classes stay free, and the build's load step and recovery are no evaluations. The
+  endpoint's gate takes the image as the latest writer of such a target (`McpEndpoint >>
+  writerEntryOf:`), so that `save_method`, `define_class` and `remove_class` ask the user, the
+  dialog naming "the build (the image's own code)"; under a project the tools' path refuses the
+  kernel's code anyway (B.5). Test: `McpEndpointTest >>
+  testTheImagesOwnCodeIsAnotherWritersToAnEvaluation` — phase X's replacement of `McpEndpoint >>
+  othersOf:for:` refused, the fixture's loaded method's replacement, removal and its class's
+  rebinding refused, a new method allowed (the control), the save asked. Phase X against the
+  build: refused, the repeated save asks; its control unchanged.
+- **The threat model, stated** in SECURITY.md, the guide's section 12, K.4's amendment and the
+  workflow skill: the notices, the gate and the approvals guard against acting on stale knowledge
+  or overwriting the user's work by mistake; they are not a sandbox against a model that sets out
+  to circumvent them, whose limit is Claude Code's own permissions and the user's settings. D142's
+  page adds an answer no Claude Code hook can give, and no guarantee against an evaluation that
+  subverts the image. The wording that said an evaluation reaches no tab's session id now says its
+  own process does not.
+- **The follow-up slice, WS-MV6** (K.9's table): the audit's groups 3 to 11 above and group 2's
+  remainder — the notifier's other requests and direct sends to its service, results and failures
+  printed over MCP, a tab's own process, the Transcript, the listener and its board, the sources
+  writer, the journal's recorder, `PackageManager apply:` of a program's change object, the
+  endpoint's workspaces' bookkeeping —, and the residue of `privateSpawn:spec:`, an actor spawned
+  with no writer, whose install passes the install point; hardened as far as the readings show is
+  worth it (D143).

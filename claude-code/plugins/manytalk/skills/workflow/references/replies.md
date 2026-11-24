@@ -11,7 +11,7 @@ A tool that fails answers an error whose text begins with its tag:
 
 | Tag | Meaning |
 |---|---|
-| `evaluationFailed` | The evaluation signalled an error, or did not compile (`CompilationError: …`); the text, then the logical stack, innermost frame first. `CodeChangeConflict: …` names a method, a class or a global another writer changed last, which an evaluation — or an actor or a future it started — does not replace |
+| `evaluationFailed` | The evaluation signalled an error, or did not compile (`CompilationError: …`); the text, then the logical stack, innermost frame first. `CodeChangeConflict: …` names a method, a class or a global another writer changed last — or the image's own code, as the build loaded it (D143) —, which an evaluation — or an actor or a future it started — does not replace |
 | `compileFailed` | A method or a header did not compile or parse; the position and the expected token |
 | `stale` | The target changed since the `base` given: read it again |
 | `dependenciesChanged` | The gate: notices came first and head this reply; the call was not carried out (more may wait: `noticesWaiting`) |

@@ -806,6 +806,14 @@ read them, and asks **you** before Claude replaces your work ([ADR-035 K.4](adr/
 the administrator's decision D140; slice WS-MV3). The browser's side — its views told of Claude's
 changes, the compare view of a conflict — is slice WS-MV2's ([the web tools](web-tools.md)).
 
+**What this guards against, and what not** (the administrator's decision D143). The notices, the
+gate and the approvals protect you against Claude acting on stale knowledge of the code or
+overwriting your work by mistake. They are **not a sandbox** against a model that sets out to get
+around them: `evaluate` runs any code in the same image, and the checks are code in that image
+too — an evaluation that means to can reach past them. The limit there is Claude Code's own
+permissions and your settings: which tools and shells the session may use, and whether you let it
+run `evaluate` at all (section 8).
+
 **What registers.** Every read naming a workspace registers what it read with the image's
 dependency registry: `method_source` the method, `describe_class` the class's header, comment and
 protocols, `list_classes` the package's classes, `list_packages` the packages, `implementors`,
@@ -833,6 +841,13 @@ naming the class, the global or the method; Claude changes it with `define_class
 every turn, and so does a future or a task it starts: their installs are checked as the
 evaluation's own. A method the workspace itself changed last, the image's build and a recovery are
 not affected; the notices still tell every other workspace of what an evaluation changes.
+Since D143 the **image's own code** counts as another writer's: what the build loaded and nobody
+changed since — without a project every package the image was built with, under a project every
+package that is not the application's — is refused to an evaluation that would replace or remove
+one of its methods or change, rebind or remove one of its classes or globals, naming it "the
+image's own code"; `save_method`, `define_class` and `remove_class` ask you, the dialog naming the
+build (under a project the kernel's code is refused to the tools anyway, B.5). New methods on its
+classes stay free, and the application's code follows the rules above.
 
 **Notices.** When another writer changes something a workspace registered, the next reply to a
 call naming that workspace begins with `Notices:` — what changed, who changed it (the browser by
@@ -897,8 +912,10 @@ asked about again.
   then only lets the call go on with the page's. The page's answer comes from a tab's own session,
   which the image checks, and a tab needs the page's token: no Claude Code hook and no MCP tool call
   of Claude's can give it, and no evaluation reaches the web server's sockets (each socket is held
-  by the process that opened or accepted it). **Keeping the token from Claude is your settings'
-  part**: the plugin has no permissions of its own ([plugins
+  by the process that opened or accepted it). What the page adds is that: an answer no hook can
+  give. What it does not add is a guarantee against an evaluation that sets out to subvert the
+  image — code of Claude's running where the page's answer is taken (D143, above). **Keeping the
+  token from Claude is your settings' part**: the plugin has no permissions of its own ([plugins
   reference](https://code.claude.com/docs/en/plugins-reference), read 2026-11-24), `manytalk mcp
   --web-port` always writes the page's URL with its token to its `--token-file`, and `serve`
   prints it in its serving line. Start the server in a terminal of your own, never through

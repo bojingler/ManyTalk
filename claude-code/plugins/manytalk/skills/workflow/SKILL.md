@@ -218,7 +218,7 @@ something unexpected.
 | `baseRequired`, or a write refused for its `workspace` or `base` | Toolset 2: pass the workspace's handle and the base the read answered (`absent` for a new target). |
 | a reply beginning `Notices:` | Other writers changed code this workspace read: read the notices first, re-read before building on it (section 10). |
 | `dependenciesChanged` | The gate: this call was not carried out; its reply delivered the notices. Read them, re-read, call again. |
-| `CodeChangeConflict` in an evaluation's or a test run's error | It would change a method, a class or a global another writer changed last — an actor or a future it started counts as the evaluation: nothing changed. Read it (`method_source`, `describe_class`) and change it with `save_method`, `define_class` or `remove_class` on that base, which ask the user. |
+| `CodeChangeConflict` in an evaluation's or a test run's error | It would change a method, a class or a global another writer changed last, or the image's own code — an actor or a future it started counts as the evaluation: nothing changed. Read it (`method_source`, `describe_class`) and change it with `save_method`, `define_class` or `remove_class` on that base, which ask the user. |
 | `declined` | The user kept the other writer's version (`theirs`): nothing written. Tell the user; merge only if they want. |
 | `approvalUnavailable` | This client cannot show the approval dialog and no browser page serves the image: nothing written. Tell the user what you would change. |
 | `approvalPending` | The approval waits for the user in the image's browser page (Approvals, its number): nothing written. Tell the user what you would change and ask them to answer it there; when they say they did, call again with the same arguments. |
@@ -280,7 +280,9 @@ project's files. Recovery goes back to a unit, never to a single message.
 
 The image may be shared: the person edits in the browser while you work, other workspaces (a
 subagent's) save, evaluations install methods. The image tells each workspace of other writers'
-changes to the code it took into account, and asks the user before you replace their work.
+changes to the code it took into account, and asks the user before you replace their work. These
+guard the user against acting on stale knowledge or overwriting their work by mistake; they are no
+sandbox, and never something to get around: if one stops you, tell the user why.
 
 - **Open the workspace first, with your session**: `open_workspace` with
   `client: "${CLAUDE_SESSION_ID}"`, and pass its handle as `workspace` to every call — reads
@@ -300,8 +302,11 @@ changes to the code it took into account, and asks the user before you replace t
   actor or a future it starts — that would change a method, a class or a global another writer
   changed last fails with `CodeChangeConflict` and changes nothing: save the method with
   `save_method` on its base, change the class with `define_class` or `remove_class`, which ask the
-  user. Never name another writer or workspace in an evaluation (`ChangeJournal writer:during:`,
-  `origin:during:`, the binding's `privateBind:`): it is refused.
+  user. The image's own code — what the build loaded, every package that is not the application's
+  — counts as another writer's: an evaluation does not replace or remove its methods, classes or
+  globals (new methods on its classes are fine). Never name another writer or workspace in an
+  evaluation (`ChangeJournal writer:during:`, `origin:during:`, the binding's `privateBind:`): it
+  is refused.
 - **`watch` what you used without reading it** — code seen in a test's failure, a class an
   evaluation used: `watch` with `items` (`{class, side, selector}`, `{class}`, `{package}`);
   `unwatch` what no longer matters (`all: true` drops everything).

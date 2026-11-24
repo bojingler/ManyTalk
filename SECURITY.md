@@ -202,19 +202,24 @@ The baseline protections, as implemented in milestones M1 to M9:
   values (spec §13.3) —, as a future or a task inherits them, so that what it installs is checked
   as the evaluation's is. The change notifier takes only records of its own, of plain data, named
   after the notifying process's writer (since WS-MV3b's second review), so that no object an
-  evaluation made reaches a tab's or the notifier's process through it. What stays outside: a
-  method an evaluation installs into the image's own classes — the kernel classes the exemption
-  names (`Behavior`, `Class`, `ValueClass`, `SystemDictionary`, `PackageManager`, and
-  `DynamicBinding` for the binding), and any other, the endpoint's and the tools' that decide
-  whether to ask among them, whose methods have no writer —, a primitive method a program
-  compiles under a name of its own, an actor spawned through the spawn primitive's own method,
-  which carries no writer, an actor or service the evaluation did not start that installs code on
-  its request, and an object an evaluation made that a privileged process sends a message to — a
-  result's print string over MCP, a Transcript text, a request's argument (ADR-035's WS-MV3b
-  notes list them) —, whose code then runs with that process's authority — each announced, or a
-  gap at the next flush, and none of it an authority: these guard against an agent's mistakes,
-  as everything here does. Whether the approval is to hold against a model that acts deliberately
-  — the image's own code then counted as another writer's — is open, for the administrator. A write that would
+  evaluation made reaches a tab's or the notifier's process through it. Since the administrator's
+  decision D143 the **image's own code** — what the build loaded and nobody changed since: without
+  a project every package the image was built with, under a project every package that is not the
+  application's — counts as another writer's: an evaluation that would replace or remove one of its
+  methods, or change, rebind or remove one of its classes or globals, is refused with
+  `CodeChangeConflict`, and `save_method`, `define_class` and `remove_class` ask. What stays
+  outside: a new method an evaluation adds to the kernel classes the exemption names (`Behavior`,
+  `Class`, `ValueClass`, `SystemDictionary`, `PackageManager`, and `DynamicBinding` for the
+  binding), a primitive method a program compiles under a name of its own, an actor spawned
+  through the spawn primitive's own method, which carries no writer, an actor or service the
+  evaluation did not start that installs code on its request, and an object an evaluation made
+  that a privileged process sends a message to — a result's print string over MCP, a Transcript
+  text, a request's argument (ADR-035's WS-MV3b notes list them, a follow-up slice) —, whose code
+  then runs with that process's authority. **What this guards against** (D143): the notices, the
+  gate and the approvals protect the user against the model acting on stale knowledge or
+  overwriting the user's work by mistake. They are **not a sandbox** against a model that sets out
+  to circumvent them — `evaluate` runs any code in the image the checks are written in —; the limit
+  there is Claude Code's own permissions and the user's settings. A write that would
   replace a version another writer made — or re-create what another writer removed —, and
   `checkpoint`'s acceptance of files that differ from the image, **ask the user** by MCP
   elicitation in form mode: the dialog shows each target, who changed it and the two versions'
@@ -253,7 +258,9 @@ The baseline protections, as implemented in milestones M1 to M9:
   listener, which takes it only from a live tab presenting its session id (128 bits of entropy,
   compared in constant time), and from there to the endpoint, which settles it as the dialog's
   answer would; the first answer decides. No tool takes an answer, so no Claude Code hook and no
-  MCP tool call of the model's can give it; an evaluation reaches neither the endpoint's record nor
+  MCP tool call of the model's can give it — what the page adds. What it does not add is a
+  guarantee against an evaluation that sets out to subvert the image (D143): such code can run
+  where the answer is taken. An evaluation's own process reaches neither the endpoint's record nor
   a tab's session id (§28.2), and since the slice's review none of the web server's sockets: the
   host binds every socket handle to the process that opened or accepted it — an actor's turns as
   the actor — and passes it on only by a key its holder hands out (`netHandOver`, `netClaim`), so

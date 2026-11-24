@@ -25,10 +25,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   notifying process's writer, and refuses anything else with `InvalidArgument`; a record a
   workspace's evaluation sends never makes it the latest writer of another writer's version. An
   actor's init turn declares only bindings its spawner had, with their values, so that an actor an
-  evaluation starts by any spawn names no other writer. Open, for the administrator's decision:
-  an evaluation can still replace the image's own methods — the endpoint's included, which decide
-  whether to ask — and a privileged process still sends messages to objects an evaluation made in
-  about a dozen places (ADR-035's WS-MV3b notes, the second review).
+  evaluation starts by any spawn names no other writer.
+- The image's own code is another writer's to an evaluation (the administrator's decision D143).
+  An evaluation replaced a method of the MCP endpoint itself, and the model's next save went
+  through unasked. What the build loaded and nobody changed since — every package that is not the
+  application's — now counts as the writer `image`: a workspace's evaluation is refused replacing
+  or removing its methods, classes and globals (`CodeChangeConflict`), and `save_method`,
+  `define_class` and `remove_class` ask the user. SECURITY.md, the guide and the workflow skill now
+  say what the notices, the gate and the approvals guard against: the model acting on stale
+  knowledge or overwriting the user's work by mistake — no sandbox against a model that sets out to
+  circumvent them, where Claude Code's permissions and the user's settings are the limit. The
+  remaining paths by which a privileged process meets an evaluation's objects are slice WS-MV6.
 
 ### Added
 
