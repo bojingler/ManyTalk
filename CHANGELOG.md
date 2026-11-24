@@ -102,6 +102,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   alternative read move to the measuring build `frozen-knobs`, and `frozen-verify` keeps the
   region verifier. At `off` the collector behaves as before: the image suite's counts, the
   fixpoint and C.4's determinism are main's.
+- The heap rule's budgets with the frozen code region looked into, documents and a measuring probe
+  only (ADR-033 H.3, H.5; the administrator's decision D136, question 3; slice WS-FC5): rung 10's
+  extra MiB at 512 MiB and 15 workers were two runs' mean, one without a loop collection; at 1 GiB
+  stage C can make one loop collection more where its cheaper copy keeps B* under the floor; the
+  1 GiB footprint under the reference executor is the touch-ahead after the setup's request, not
+  copying. The measuring build `gc-log` writes the heap rule's inputs per collection (`gc-rule:`
+  lines) and reads two options (`MANYTALK_FC5_BSTAR`, `MANYTALK_FC5_TOUCH`). Nothing changes in
+  the shipped build; a fix is the administrator's to decide.
 
 ### Changed
 
