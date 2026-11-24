@@ -2049,13 +2049,27 @@ fn method_installation_bumps_the_epoch_and_protects_value_semantics() {
     w.install(
         "TestObject",
         false,
-        &method("TestObject", "alt", &[], &[], vec![sym("alt")], &[pl(0), ret()]),
+        &method(
+            "TestObject",
+            "alt",
+            &[],
+            &[],
+            vec![sym("alt")],
+            &[pl(0), ret()],
+        ),
     );
     for class in ["TestObject", "Pt"] {
         w.install(
             class,
             false,
-            &method(class, "altEq:", &["o"], &[], vec![sym("altEq")], &[pl(0), ret()]),
+            &method(
+                class,
+                "altEq:",
+                &["o"],
+                &[],
+                vec![sym("altEq")],
+                &[pl(0), ret()],
+            ),
         );
     }
     // self log: TestObject new describe. TestObject addSelector: #describe withMethod: (TestObject primMethodAt: #alt). self log: TestObject new describe.
