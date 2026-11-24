@@ -1,6 +1,6 @@
 "The change journal's recorder (ADR-035 J.3, J.5, J.8; the administrator's decision D122; slice WS-RJ1): the actor the MCP endpoint spawns at its start under manytalk mcp --project (spawnPath:seq:unit:size:cap:, named change journal) and installs as ChangeJournal's recorder, so that every entry the seam's parties record — PackageManager's turn, the sessions, the endpoint — reaches me as a request record:, answered once the entry's line is appended: handed to the operating system before the call that made it is answered (J.3's durability). My turns never ask PackageManager, whose turn waits on me (ChangeJournal's class comment).
 
-A line is one JSON object (lineOf:), appended through SystemJournal append:line:sync: (the host's fileAppend, confined to the project's build/journal/journal.jsonl): session — the session's id, 16 hexadecimal digits the host chose at its start and keeps through its recoveries, so that whose change is whose stays readable should several sessions share a project (ADR-035 K.6, proposed) —, seq — mine, one per entry, going on from the start's record, a files entry repeating its code change's (the manager's sequence number, which keys the pair, is mine to translate: sequences) —, time (wall-clock milliseconds), unit — the open unit, the next one after a #unitClosed —, kind, workspace (an MCP workspace's handle, or null), writer (who made it: 'workspace w…', 'browser session 3', 'mcp', 'evaluation …', 'recovery'; ChangeJournal writerFor:throughTools: where the maker named none — D139: several writers share one image), epoch, and the kind's fields: a code change's request (changeOf:) with its prior state as ChangeJournal textOfState: writes it, the manager's sequence number and files follow or []; a files entry's paths each with the SHA-256 the host wrote (SystemJournal writtenHashOf:); an evaluation's source, handles, outcome, print string and since; a test run's selection, counts and outcome; an installed method's record with its source and category; a gap's count; the endpoint's #unitClosed (manifest, files, intents, label), #recovered (to, reason, report) and #stop. The host's reader validates every one of these (crates/manytalk/src/journal/read.rs). A #unitClosed and a #stop are synced to the device (J.3: a machine's crash loses at most the open unit's tail).
+A line is one JSON object (lineOf:), appended through SystemJournal append:line:sync: (the host's fileAppend, confined to the project's build/journal/journal.jsonl): session — the session's id, 16 hexadecimal digits the host chose at its start and keeps through its recoveries, so that whose change is whose stays readable should several sessions share a project (ADR-035 K.6, proposed) —, seq — mine, one per entry, going on from the start's record, a files entry repeating its code change's (the manager's sequence number, which keys the pair, is mine to translate: sequences) —, time (wall-clock milliseconds), unit — the open unit, the next one after a #unitClosed —, kind, workspace (an MCP workspace's handle, or null), writer (who made it: 'workspace w…', 'browser session 3', 'mcp', 'evaluation …', 'recovery'; ChangeJournal writerFor:throughTools: where the maker named none — D139: several writers share one image), since slice WS-MV7 client where the writer is an MCP workspace that a Claude Code session opened (open_workspace's client, which the endpoint tells me, client:ofWorkspace: — the administrator's decision D144: the session is the writer, and a later start restores its changes as the session's), epoch, and the kind's fields: a code change's request (changeOf:) with its prior state as ChangeJournal textOfState: writes it, the manager's sequence number and files follow or []; a files entry's paths each with the SHA-256 the host wrote (SystemJournal writtenHashOf:); an evaluation's source, handles, outcome, print string and since; a test run's selection, counts and outcome; an installed method's record with its source and category; a gap's count; the endpoint's #unitClosed (manifest, files, intents, label), #recovered (to, reason, report) and #stop. The host's reader validates every one of these (crates/manytalk/src/journal/read.rs). A #unitClosed and a #stop are synced to the device (J.3: a machine's crash loses at most the open unit's tail).
 
 The cap (J.3): the host refuses an append past 256 MiB; I close the journal before, once a line would leave less than reserve bytes below the cap, with a last line journalClosed saying why, and drop every later entry — status says so, and the endpoint's replies and image_info say that recovery is down to snapshots. A line longer than lineLimit is recorded as a gap of one, and so is an append the host refuses (the journal is then closed: a write that failed once is not tried again). status answers { next seq. open unit. whether an entry came since the last unit closed. closed. size. why closed or nil }.
 
@@ -8,7 +8,7 @@ For the tests I am made over another host than SystemJournal (on:host:seq:unit:s
 Class {
 	#name : #McpJournal,
 	#superclass : #IdentityObject,
-	#instVars : [ 'path', 'host', 'session', 'seq', 'unit', 'size', 'cap', 'closed', 'dirty', 'sequences', 'limit' ],
+	#instVars : [ 'path', 'host', 'session', 'seq', 'unit', 'size', 'cap', 'closed', 'dirty', 'sequences', 'limit', 'clients' ],
 	#category : 'Mcp-Server'
 }
 
@@ -22,6 +22,12 @@ McpJournal class >> actorName [
 McpJournal class >> reserve [
 	"How many bytes below the cap the journal closes, room for its last line."
 	^ 65536
+]
+
+{ #category : #constants }
+McpJournal class >> clientLimit [
+	"The most workspaces whose Claude Code session I remember for the lines (D144)."
+	^ 4096
 ]
 
 { #category : #constants }
@@ -61,6 +67,7 @@ McpJournal >> setPath: aPath host: aHost session: aSessionId seq: aSeq unit: aUn
 	closed := nil.
 	dirty := false.
 	sequences := Dictionary new.
+	clients := Dictionary new.
 	limit := self class lineLimit
 ]
 
@@ -78,6 +85,15 @@ McpJournal >> record: aChangeJournalEntry [
 	line := self lineOf: aChangeJournalEntry.
 	line isNil ifTrue: [ ^ false ].
 	^ self append: line entry: aChangeJournalEntry
+]
+
+{ #category : #requests }
+McpJournal >> client: aClient ofWorkspace: aHandle [
+	"The endpoint's one-way message when a workspace opens (slice WS-MV7; the administrator's decision D144): the Claude Code session that opened it, which every later line its writer names carries (client), so that a later start restores its changes as that session's — the first naming stands, at most clientLimit kept."
+	((aClient isKindOf: String) and: [ (self handleOf: aHandle) notNil ]) ifFalse: [ ^ self ].
+	(clients includesKey: aHandle) ifTrue: [ ^ self ].
+	clients size >= self class clientLimit ifTrue: [ ^ self ].
+	clients at: aHandle asString copy put: aClient asString copy
 ]
 
 { #category : #requests }
@@ -174,8 +190,10 @@ McpJournal >> lineOf: anEntry [
 		at: 'kind' put: kind asString;
 		at: 'workspace' put: (self handleOf: anEntry workspace);
 		at: 'epoch' put: anEntry epoch.
-	(#(#codeChange #filesWritten #evaluation #testRun #installed) includes: kind) ifTrue: [
-		line at: 'writer' put: (self writerOf: anEntry) ].
+	(#(#codeChange #filesWritten #evaluation #testRun #installed) includes: kind) ifTrue: [ | writer |
+		writer := self writerOf: anEntry.
+		line at: 'writer' put: writer.
+		(self clientOfWriter: writer) ifNotNil: [ :client | line at: 'client' put: client ] ].
 	kind == #codeChange ifTrue: [
 		line
 			at: 'change' put: (self changeOf: anEntry change);
@@ -218,6 +236,15 @@ McpJournal >> handleOf: anOriginOrNil [
 	^ ((anOriginOrNil copyFrom: 2 to: 17) allSatisfy: [ :each | '0123456789abcdef' includes: each ])
 		ifTrue: [ anOriginOrNil ]
 		ifFalse: [ nil ]
+]
+
+{ #category : #rendering }
+McpJournal >> clientOfWriter: aWriterOrNil [
+	"The Claude Code session of the workspace a writer word names — 'workspace w…', 'evaluation in workspace w…' — as the endpoint told me (client:ofWorkspace:), or nil (slice WS-MV7)."
+	| word |
+	word := SystemChange sessionWordOf: aWriterOrNil.
+	(word notNil and: [ word beginsWith: 'workspace ' ]) ifFalse: [ ^ nil ].
+	^ clients at: (word copyFrom: 11 to: word size) ifAbsent: [ nil ]
 ]
 
 { #category : #rendering }

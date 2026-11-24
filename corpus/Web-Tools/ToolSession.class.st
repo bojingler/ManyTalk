@@ -964,6 +964,7 @@ ToolSession >> dispatch: op args: args id: id [
 		^ self reply: id result: true ].
 	op = 'approvals.list' ifTrue: [ ^ self listApprovals: id ].
 	op = 'approvals.answer' ifTrue: [ ^ self answerApproval: args id: id ].
+	op = 'approvals.revoke' ifTrue: [ ^ self revokeGrant: args id: id ].
 	op = 'activity.subscribe' ifTrue: [ ^ self subscribeActivity: id ].
 	op = 'activity.unsubscribe' ifTrue: [
 		self unsubscribeActivity.
@@ -4873,7 +4874,7 @@ ToolSession class >> approvalQueueCapacity [
 
 { #category : #'operations - approvals' }
 ToolSession >> subscribeApprovals: id [
-	"approvals.subscribe → { approvals } (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b): this session's approvals queue (approvalQueueCapacity changes) handed to the listener actor (HttpServer >> subscribeApprovals:, a one-way message), then the approvals pending now (pendingApprovals, a request the listener answers after the subscription, the same sender's messages in order): every change after them comes as an approval event — { kind: asked, approval }, { kind: answered, approval, decision, session }, { kind: settled, approval, how }, { kind: gap, lost } (approvalOutput:) —, so that the page lists what the MCP endpoint asks the user. unavailable without a listener."
+	"approvals.subscribe → { approvals } (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b): this session's approvals queue (approvalQueueCapacity changes) handed to the listener actor (HttpServer >> subscribeApprovals:, a one-way message), then the approvals pending now (pendingApprovals, a request the listener answers after the subscription, the same sender's messages in order): every change after them comes as an approval event — { kind: asked, approval }, { kind: answered, approval, decision, session }, { kind: settled, approval, how }, { kind: gap, lost } and, since slice WS-MV7 (the administrator's decision D145), { kind: granted, grant }, { kind: grantEnded, grant, how } (approvalOutput:) —, so that the page lists what the MCP endpoint asks the user and the grants in force (the answer's grants, as approvals.list's). unavailable without a listener."
 	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor: no approvals to show' ].
 	approvalQueue isNil ifTrue: [ approvalQueue := SharedQueue new: self class approvalQueueCapacity ].
 	[ listener send: #subscribeApprovals: with: approvalQueue reference ]
@@ -4897,19 +4898,57 @@ ToolSession >> pendingApprovals [
 ]
 
 { #category : #'operations - approvals' }
+ToolSession >> standingGrants [
+	"The listener's grants in force, read-only records (ApprovalBoard >> grants; slice WS-MV7), or none."
+	listener isNil ifTrue: [ ^ #() ].
+	^ [ (listener request: #standingGrants) value ] on: Error do: [ :error | error return: #() ]
+]
+
+{ #category : #'operations - approvals' }
+ToolSession >> describeGrant: aRecord [
+	"A grant's record (McpEndpoint >> boardRecordOfGrant:) as the page reads it: { grant, client, session, by, at, approval } — the Claude Code session's id, the granting workspace's session number, who gave it ('the dialog', 'browser session 3'), when (wall-clock milliseconds) and the approval it came with (D145; slice WS-MV7)."
+	^ Dictionary new
+		at: 'grant' put: (aRecord at: 1);
+		at: 'client' put: (aRecord at: 2);
+		at: 'session' put: (aRecord at: 3);
+		at: 'by' put: (aRecord at: 4);
+		at: 'at' put: (aRecord at: 5);
+		at: 'approval' put: (aRecord at: 6);
+		yourself
+]
+
+{ #category : #'operations - approvals' }
+ToolSession >> revokeGrant: args id: id [
+	"approvals.revoke { grant } → { grant } (the administrator's decision D145; slice WS-MV7): the user's Revoke of grant grant in the Approvals view, handed to the listener with my session's id (HttpServer >> revokeGrant:presenting:), which takes it only from a live tab and puts it on the MCP endpoint's queue; the endpoint ends the grant, which a grantEnded event tells. unavailable without a listener, badRequest without a number, notFound for no such grant, refused for a session that is no live tab."
+	| number taken |
+	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor: no grants to revoke' ].
+	number := args at: 'grant' ifAbsent: [ nil ].
+	number isInteger ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'approvals.revoke takes { grant: its number }' ].
+	sessionToken isNil ifTrue: [ ^ self replyError: id tag: 'refused' text: 'only a browser tab''s session revokes a grant' ].
+	taken := [ (listener request: #revokeGrant:presenting: withArguments: { number. sessionToken text }) value ]
+		on: Error
+		do: [ :error | ^ self replyError: id tag: 'unavailable' text: 'the listener actor takes no revocation: ', (self failureText: error) ].
+	taken == #taken ifTrue: [ ^ self reply: id result: (Dictionary new at: 'grant' put: number; yourself) ].
+	taken == #refused ifTrue: [ ^ self replyError: id tag: 'refused' text: 'only a live browser tab''s session revokes a grant' ].
+	taken == #notFound ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'grant ', number printString, ' is not in force: it was revoked or has ended' ].
+	^ self replyError: id tag: 'unavailable' text: 'no MCP endpoint takes the revocation now (', taken asString, '): try again'
+]
+
+{ #category : #'operations - approvals' }
 ToolSession >> listApprovals: id [
-	"approvals.list → { approvals }: the approvals the MCP endpoint asked on this image and has not settled, oldest first (describeApproval:); unavailable without a listener."
+	"approvals.list → { approvals, grants }: the approvals the MCP endpoint asked on this image and has not settled, oldest first (describeApproval:), and since slice WS-MV7 the grants in force (describeGrant:; D145); unavailable without a listener."
 	| records |
 	records := self pendingApprovals.
 	records isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor: no approvals to show' ].
 	self reply: id result: (Dictionary new
 		at: 'approvals' put: (records collect: [ :each | self describeApproval: each ]) asArray;
+		at: 'grants' put: (self standingGrants collect: [ :each | self describeGrant: each ]) asArray;
 		yourself)
 ]
 
 { #category : #'operations - approvals' }
 ToolSession >> answerApproval: args id: id [
-	"approvals.answer { approval, decision } → { approval, decision } (slice WS-MV3b; D142): the user's answer to the approval numbered approval, decision one of its choices — replace or keep for a write, accept or keep for checkpoint's files —, handed to the listener with my session's id (HttpServer >> answerApproval:decision:presenting:), which takes it only from a live tab and puts it on the MCP endpoint's queue; the endpoint settles the approval as the dialog's answer would. notFound for an approval no longer pending, answered when a tab answered it already, refused when the listener does not take this session's id — an MCP workspace's session, a session with none —, badRequest for another decision, unavailable without a listener."
+	"approvals.answer { approval, decision } → { approval, decision } (slice WS-MV3b; D142): the user's answer to the approval numbered approval, decision one of its choices — replace or keep for a write (and since slice WS-MV7 the grant's, replace, and don't ask again for this session, where the approval offers it: D145), accept or keep for checkpoint's files —, handed to the listener with my session's id (HttpServer >> answerApproval:decision:presenting:), which takes it only from a live tab and puts it on the MCP endpoint's queue; the endpoint settles the approval as the dialog's answer would. notFound for an approval no longer pending, answered when a tab answered it already, refused when the listener does not take this session's id — an MCP workspace's session, a session with none —, badRequest for another decision, unavailable without a listener."
 	| number decision record yes taken |
 	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor: no approvals to answer' ].
 	number := args at: 'approval' ifAbsent: [ nil ].
@@ -4919,8 +4958,10 @@ ToolSession >> answerApproval: args id: id [
 	record isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'approval ', number printString, ' is not pending: it was answered, settled or has expired' ].
 	yes := decision = ((record at: 7) at: 1)
 		ifTrue: [ #yes ]
-		ifFalse: [ decision = ((record at: 7) at: 2) ifTrue: [ #no ] ifFalse: [ nil ] ].
-	yes isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'approval ', number printString, ' takes ', ((record at: 7) at: 1), ' or ', ((record at: 7) at: 2) ].
+		ifFalse: [ decision = ((record at: 7) at: 2)
+			ifTrue: [ #no ]
+			ifFalse: [ ((record at: 7) size >= 6 and: [ decision = ((record at: 7) at: 5) ]) ifTrue: [ #grant ] ifFalse: [ nil ] ] ].
+	yes isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'approval ', number printString, ' takes ', ((record at: 7) at: 1), ' or ', ((record at: 7) at: 2), ((record at: 7) size >= 6 ifTrue: [ ' or ', ((record at: 7) at: 5) ] ifFalse: [ '' ]) ].
 	sessionToken isNil ifTrue: [ ^ self replyError: id tag: 'refused' text: 'only a browser tab''s session answers an approval' ].
 	taken := [ (listener request: #answerApproval:decision:presenting: withArguments: { number. yes. sessionToken text }) value ]
 		on: Error
@@ -4935,7 +4976,7 @@ ToolSession >> answerApproval: args id: id [
 
 { #category : #'operations - approvals' }
 ToolSession >> describeApproval: aRecord [
-	"An approval's record (ApprovalBoard) as the page reads it: { approval, kind, workspace, session, tool, message, choices: { yes, no, yesMeans, noMeans }, askedAt, expiresAt, state, decision?, answeredBy? } — the times the wall clock's milliseconds, state pending or answered."
+	"An approval's record (ApprovalBoard) as the page reads it: { approval, kind, workspace, session, tool, message, choices: { yes, no, yesMeans, noMeans, grant?, grantMeans? }, askedAt, expiresAt, state, decision?, answeredBy? } — the times the wall clock's milliseconds, state pending or answered, grant the third choice of an overwrite asked for a Claude Code session (D145; slice WS-MV7)."
 	| out choices |
 	choices := aRecord at: 7.
 	out := Dictionary new
@@ -4950,20 +4991,27 @@ ToolSession >> describeApproval: aRecord [
 			at: 'no' put: (choices at: 2);
 			at: 'yesMeans' put: (choices at: 3);
 			at: 'noMeans' put: (choices at: 4);
-			yourself);
+			yourself).
+	choices size >= 6 ifTrue: [
+		(out at: 'choices')
+			at: 'grant' put: (choices at: 5);
+			at: 'grantMeans' put: (choices at: 6) ].
+	out
 		at: 'askedAt' put: (aRecord at: 8);
 		at: 'expiresAt' put: (aRecord at: 9);
 		at: 'state' put: (aRecord at: 10) asString;
 		yourself.
 	(aRecord at: 11) ifNotNil: [ :answer |
-		out at: 'decision' put: ((answer at: 1) == #yes ifTrue: [ choices at: 1 ] ifFalse: [ choices at: 2 ]).
+		out at: 'decision' put: ((answer at: 1) == #yes
+			ifTrue: [ choices at: 1 ]
+			ifFalse: [ ((answer at: 1) == #grant and: [ choices size >= 6 ]) ifTrue: [ choices at: 5 ] ifFalse: [ choices at: 2 ] ]).
 		out at: 'answeredBy' put: (answer at: 2) ].
 	^ out
 ]
 
 { #category : #'operations - approvals' }
 ToolSession >> approvalOutput: anItem [
-	"Push one item of my approvals queue as an approval event: { #asked. record } as { kind: asked, approval: its description }, { #answered. number. decision. session } as { kind: answered, approval, decision: yes or no, session }, { #settled. number. how } as { kind: settled, approval, how }, a gap mark as { kind: gap, lost }. Answers whether it went out."
+	"Push one item of my approvals queue as an approval event: { #asked. record } as { kind: asked, approval: its description }, { #answered. number. decision. session } as { kind: answered, approval, decision: yes, no or — since slice WS-MV7 — grant, session }, { #settled. number. how } as { kind: settled, approval, how }, { #granted. record } as { kind: granted, grant: its description } and { #grantEnded. number. how } as { kind: grantEnded, grant, how } (D145), a gap mark as { kind: gap, lost }. Answers whether it went out."
 	| data |
 	data := Dictionary new.
 	anItem isInteger
@@ -4972,9 +5020,12 @@ ToolSession >> approvalOutput: anItem [
 			data at: 'kind' put: (anItem at: 1) asString.
 			(anItem at: 1) == #asked ifTrue: [ data at: 'approval' put: (self describeApproval: (anItem at: 2)) ].
 			(anItem at: 1) == #answered ifTrue: [
-				data at: 'approval' put: (anItem at: 2); at: 'decision' put: ((anItem at: 3) == #yes ifTrue: [ 'yes' ] ifFalse: [ 'no' ]); at: 'session' put: (anItem at: 4) ].
+				data at: 'approval' put: (anItem at: 2); at: 'decision' put: ((anItem at: 3) == #yes ifTrue: [ 'yes' ] ifFalse: [ (anItem at: 3) == #grant ifTrue: [ 'grant' ] ifFalse: [ 'no' ] ]); at: 'session' put: (anItem at: 4) ].
 			(anItem at: 1) == #settled ifTrue: [
-				data at: 'approval' put: (anItem at: 2); at: 'how' put: (anItem at: 3) asString ] ].
+				data at: 'approval' put: (anItem at: 2); at: 'how' put: (anItem at: 3) asString ].
+			(anItem at: 1) == #granted ifTrue: [ data at: 'grant' put: (self describeGrant: (anItem at: 2)) ].
+			(anItem at: 1) == #grantEnded ifTrue: [
+				data at: 'grant' put: (anItem at: 2); at: 'how' put: (anItem at: 3) asString ] ].
 	[ self pushEvent: 'approval' data: data ] on: NetError do: [ :ex | ^ false ].
 	^ true
 ]

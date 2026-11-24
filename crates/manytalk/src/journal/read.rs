@@ -287,6 +287,10 @@ impl Checker {
         // Who made the entry (the administrator's decision D139): `workspace w…`, `browser
         // session 3`, `mcp`, `evaluation …`, `recovery` — a word for the eye, never trusted.
         optional_text(&value, "writer", 128)?;
+        // The Claude Code session of the workspace the writer names (the administrator's decision
+        // D144; slice WS-MV7): `open_workspace`'s `client`, the writer the conflict check compares,
+        // which `last_writers` hands to the next start — visible ASCII, as the image keeps it.
+        client_field(&value)?;
         match value.get("session") {
             None | Some(Value::Null) => {}
             Some(Value::Str(id)) if id.len() == 16 && is_hash_digits(id) => {}
@@ -312,7 +316,15 @@ impl Checker {
         for (key, _) in members {
             let common = matches!(
                 key.as_str(),
-                "kind" | "seq" | "unit" | "time" | "workspace" | "epoch" | "writer" | "session"
+                "kind"
+                    | "seq"
+                    | "unit"
+                    | "time"
+                    | "workspace"
+                    | "epoch"
+                    | "writer"
+                    | "client"
+                    | "session"
             );
             if !common && !allowed.contains(&key.as_str()) {
                 return Err(format!("a {} line has no field {key:?}", kind.name()));
@@ -498,6 +510,24 @@ fn optional_text(value: &Value, key: &str, max: usize) -> Result<(), String> {
         None | Some(Value::Null) => Ok(()),
         Some(Value::Str(text)) if text.len() <= max => Ok(()),
         Some(_) => Err(format!("{key} is no string of at most {max} bytes")),
+    }
+}
+
+/// The longest `client` the image keeps (`McpEndpoint class >> clientLimit`).
+const CLIENT_LIMIT: usize = 128;
+
+/// An optional `client`: visible ASCII, at most [`CLIENT_LIMIT`] bytes (slice WS-MV7).
+fn client_field(value: &Value) -> Result<(), String> {
+    match value.get("client") {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::Str(text))
+            if !text.is_empty()
+                && text.len() <= CLIENT_LIMIT
+                && text.bytes().all(|b| (33..=126).contains(&b)) =>
+        {
+            Ok(())
+        }
+        Some(_) => Err("client is no client name".to_string()),
     }
 }
 
@@ -788,9 +818,11 @@ pub struct Walk {
 /// The latest writer of each target the first `upto` lines changed — a code change of the tools'
 /// or a change record an evaluation made —, for the MCP endpoint's record of latest writers (ADR-035
 /// K.4 item 6; the review of slice WS-MV3, m5: it is no longer empty after a start or a rewind):
-/// `{ key, writer, seq, time, kind }`, the key as the endpoint writes it (`method <Class> <side>
-/// <selector>`, `class <Class>`, `package <name>`), the kind a change record's (`methodChanged`,
-/// `methodRemoved`, `classChanged`, `classRemoved`, `packageDefined`, `packageRemoved`).
+/// `{ key, writer, client, seq, time, kind }`, the key as the endpoint writes it (`method <Class>
+/// <side> <selector>`, `class <Class>`, `package <name>`), the client the Claude Code session the
+/// line names or null (slice WS-MV7: the session is the writer, D144), the kind a change record's
+/// (`methodChanged`, `methodRemoved`, `classChanged`, `classRemoved`, `packageDefined`,
+/// `packageRemoved`).
 pub fn last_writers(reading: &Reading, upto: usize) -> Vec<Value> {
     let mut latest: BTreeMap<String, Value> = BTreeMap::new();
     for line in reading.lines.iter().take(upto) {
@@ -808,12 +840,18 @@ pub fn last_writers(reading: &Reading, upto: usize) -> Vec<Value> {
             .get("writer")
             .and_then(Value::as_str)
             .map_or(Value::Null, Value::str);
+        let client = line
+            .value
+            .get("client")
+            .and_then(Value::as_str)
+            .map_or(Value::Null, Value::str);
         let time = line.value.get("time").cloned().unwrap_or(Value::Null);
         latest.insert(
             key.clone(),
             Value::object([
                 ("key", Value::str(key)),
                 ("writer", writer),
+                ("client", client),
                 ("seq", Value::count(line.seq)),
                 ("time", time),
                 ("kind", Value::str(kind)),
@@ -1481,5 +1519,66 @@ pub(crate) mod tests {
         ];
         let reading = read(&text(&lines));
         assert_eq!(untracked(&reading), BTreeSet::from([2]));
+    }
+
+    /// Slice WS-MV7 (the administrator's decision D144): a line names the Claude Code session of
+    /// its workspace (`client`), which `last_writers` hands to the next start beside the writer —
+    /// null where the line names none —; a client that is no client name stops the reading there.
+    #[test]
+    fn the_last_writers_carry_the_claude_code_session_their_lines_name() {
+        let save = |seq: u64, selector: &str, rest: &str| {
+            line(
+                seq,
+                1,
+                "codeChange",
+                &format!(
+                    r#""change":{{"kind":"methodSave","className":"Integer","side":"instance","source":"{selector} ^ 1","category":"*Shapes"}},"prior":"absent","sequence":{seq},"files":[]{rest}"#
+                ),
+            )
+        };
+        let session = "8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10";
+        let lines = vec![
+            closed(1, 0),
+            save(
+                2,
+                "mine",
+                &format!(r#","writer":"workspace {H}","client":"{session}""#),
+            ),
+            save(3, "plain", &format!(r#","writer":"workspace {H}""#)),
+            save(4, "tabs", r#","writer":"browser session 3""#),
+        ];
+        let reading = read(&text(&lines));
+        assert_eq!(reading.lines.len(), 4, "{:?}", reading.stopped);
+        let writers = last_writers(&reading, reading.lines.len());
+        let of = |key: &str| {
+            writers
+                .iter()
+                .find(|each| each.get("key").and_then(Value::as_str) == Some(key))
+                .cloned()
+                .expect(key)
+        };
+        let mine = of("method Integer instance mine");
+        assert_eq!(mine.get("client").and_then(Value::as_str), Some(session));
+        assert_eq!(
+            mine.get("writer").and_then(Value::as_str),
+            Some(format!("workspace {H}").as_str())
+        );
+        assert_eq!(
+            of("method Integer instance plain").get("client"),
+            Some(&Value::Null)
+        );
+        assert_eq!(
+            of("method Integer instance tabs").get("client"),
+            Some(&Value::Null)
+        );
+        for bad in [r#""""#, r#""a b""#, "7", &format!("\"{}\"", "x".repeat(129))] {
+            let lines = vec![
+                closed(1, 0),
+                save(2, "bad", &format!(r#","writer":"workspace {H}","client":{bad}"#)),
+            ];
+            let reading = read(&text(&lines));
+            assert_eq!(reading.lines.len(), 1, "{bad}");
+            assert!(reading.stopped.is_some(), "{bad}");
+        }
     }
 }

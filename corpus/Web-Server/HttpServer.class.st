@@ -10,7 +10,7 @@ Under manytalk serve --mcp (ADR-035 C.5, D.3; slice WS-MC3) I carry the route of
 
 The server's activity (ADR-035 K.3; slice WS-MV2). A session's Processes view subscribes a counting SharedQueue (subscribeActivity:, unsubscribeActivity:, one-way messages of ToolSession's activity.subscribe), and I put on it what happens to my sessions, as read-only records { kind. session number. role. name. wall-clock milliseconds }: a new session (#sessionOpened, attach:handle:queue:token:) and a retired one (#sessionClosed, retireSession:), an MCP workspace opened and closed (#workspaceOpened, #workspaceClosed: addMcpWorkspace:control:, removeMcpWorkspace:), and what the sessions note of their evaluations and test runs (noteActivity:: #evaluationStarted, #evaluationEnded, #evaluationCancelled); a queue with no room counts what it misses and is told by a gap mark (ServiceSubscribers' counting queues). Nothing of an evaluation is read: a kind, a number and a name.
 
-The approvals in the page (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b). The MCP endpoint serving this image gives me, at its start, the queue its approvals' answers go on (adoptMcpApprovals:) and tells me of every approval it asks and settles (approvalAsked:, approvalSettled:how:, one-way messages), which my ApprovalBoard keeps; a tab's session reads them (pendingApprovals), subscribes a counting queue for their changes (subscribeApprovals:) and answers one (answerApproval:decision:presenting:), which I take only from a live tab: the session id it presents must be a live session's of my table (sessionPresenting:, constant time), so that no evaluation, MCP workspace or other process answers for the user — the endpoint's own session and its workspaces are no records of mine. The answer goes on the endpoint's queue with the tab's session number, and the endpoint settles the approval."
+The approvals in the page (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b). The MCP endpoint serving this image gives me, at its start, the queue its approvals' answers go on (adoptMcpApprovals:) and tells me of every approval it asks and settles (approvalAsked:, approvalSettled:how:, one-way messages), which my ApprovalBoard keeps; a tab's session reads them (pendingApprovals), subscribes a counting queue for their changes (subscribeApprovals:) and answers one (answerApproval:decision:presenting:), which I take only from a live tab: the session id it presents must be a live session's of my table (sessionPresenting:, constant time), so that no evaluation, MCP workspace or other process answers for the user — the endpoint's own session and its workspaces are no records of mine. The answer goes on the endpoint's queue with the tab's session number, and the endpoint settles the approval. Since slice WS-MV7 (the administrator's decision D145) the endpoint tells me of the grants it records and ends (grantGiven:, grantEnded:how:), a tab's session lists them (standingGrants) and revokes one (revokeGrant:presenting:), taken from a live tab alone as an answer is."
 Class {
 	#name : #HttpServer,
 	#superclass : #IdentityObject,
@@ -412,6 +412,33 @@ HttpServer >> answerApproval: aNumber decision: aDecision presenting: aSessionId
 	record := self sessionPresenting: aSessionIdOrNil.
 	(record isNil or: [ record isSession not ]) ifTrue: [ ^ #refused ].
 	^ self approvals answer: aNumber decision: aDecision by: record number
+]
+
+{ #category : #approvals }
+HttpServer >> grantGiven: aRecord [
+	"A one-way message of the MCP endpoint (slice WS-MV7; the administrator's decision D145): a grant it recorded — a Claude Code session may replace other writers' versions without asking —, a read-only record (McpEndpoint >> boardRecordOfGrant:), for the page."
+	self approvals granted: aRecord
+]
+
+{ #category : #approvals }
+HttpServer >> grantEnded: aNumber how: aSymbol [
+	"A one-way message of the MCP endpoint: grant aNumber ended (#revoked, #ended, #closed)."
+	self approvals grantEnded: aNumber how: aSymbol
+]
+
+{ #category : #approvals }
+HttpServer >> standingGrants [
+	"A request of a tab's session (approvals.list, approvals.subscribe): the grants in force, read-only records."
+	^ self approvals grants
+]
+
+{ #category : #approvals }
+HttpServer >> revokeGrant: aNumber presenting: aSessionIdOrNil [
+	"A request of a tab's session (approvals.revoke; slice WS-MV7, D145): the user's revocation of grant aNumber, taken only from a live tab of mine as an answer is (sessionPresenting:) — #refused otherwise —, then the board's: #taken, #notFound, #unavailable or #busy (ApprovalBoard >> revoke:by:)."
+	| record |
+	record := self sessionPresenting: aSessionIdOrNil.
+	(record isNil or: [ record isSession not ]) ifTrue: [ ^ #refused ].
+	^ self approvals revoke: aNumber by: record number
 ]
 
 { #category : #'mcp workspaces' }

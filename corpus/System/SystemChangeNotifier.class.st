@@ -14,7 +14,7 @@ Since slice WS-MV3b (ADR-035 K.4 item 6, WS-MV3's follow-ups) I also remember th
 Class {
 	#name : #SystemChangeNotifier,
 	#superclass : #IdentityObject,
-	#instVars : [ 'subscribers', 'published', 'methodChanges', 'methodWriters', 'ring', 'ringCapacity', 'registry', 'base', 'covered', 'life', 'checkEpoch', 'lastEpoch', 'gapped', 'applicationPackages' ],
+	#instVars : [ 'subscribers', 'published', 'methodChanges', 'methodWriters', 'ring', 'ringCapacity', 'registry', 'base', 'covered', 'life', 'checkEpoch', 'lastEpoch', 'gapped', 'applicationPackages', 'writerClients' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -40,6 +40,12 @@ SystemChangeNotifier class >> mailboxCapacity [
 SystemChangeNotifier class >> replacesMethods: aSystemChange [
 	"Whether aSystemChange replaces every method of its class, both sides (slice WS-MV2; the review's M1): a new version (#classVersioned, its methods recompiled), a removal (#classRemoved, the methods unbound with the name) and a definition or declaration under the name (#classDefined, #classDeclared: a class made again, its methods new) — so that a save on an epoch read before is stale for each of them (lastChangeEpochOf:side:selector:), whichever methods the record names. A header change in place (#classChanged) replaces none the browser edits."
 	^ #(#classVersioned #classRemoved #classDefined #classDeclared) includes: aSystemChange kind
+]
+
+{ #category : #constants }
+SystemChangeNotifier class >> writerClientLimit [
+	"The most workspaces whose Claude Code session I remember (D144): eight open at a time, and the ones a change journal names; past it a workspace is a writer of its own, the safe side."
+	^ 4096
 ]
 
 { #category : #constants }
@@ -304,10 +310,34 @@ SystemChangeNotifier class >> sessionOfEvaluation [
 
 { #category : #querying }
 SystemChangeNotifier class >> isAnotherWriter: aWriterOrNil than: aSession [
-	"Whether the change aWriterOrNil made counts as another writer's for an evaluation of the session aSession: a session's word other than aSession's, the endpoint's own (mcp, tools), a recovery's and an unnamed one excepted."
+	"Whether the change aWriterOrNil made counts as another writer's for an evaluation of the session aSession: another writer as D144 names writers (SystemChange class >> writerNameOf:clients:; slice WS-MV7) — a workspace of the same Claude Code session is the same writer, every browser tab one —, the endpoint's own (mcp, tools), a recovery's and an unnamed one excepted. Two workspaces' words are compared by the service, which holds the clients (isSameWriter:as:, a request); any other pair here."
 	| word |
 	word := SystemChange sessionWordOf: aWriterOrNil.
-	^ (word isNil or: [ word = aSession or: [ #('mcp' 'tools') includes: word ] ]) not
+	(word isNil or: [ word = aSession or: [ #('mcp' 'tools') includes: word ] ]) ifTrue: [ ^ false ].
+	((word beginsWith: 'workspace ') and: [ (aSession isKindOf: String) and: [ aSession beginsWith: 'workspace ' ] ]) ifTrue: [
+		self isActive ifFalse: [ ^ true ].
+		^ ((Service request: #isSameWriter:as: with: word with: aSession) value) ~~ true ].
+	^ (SystemChange writerNameOf: word clients: nil) ~= (SystemChange writerNameOf: aSession clients: nil)
+]
+
+{ #category : #writers }
+SystemChangeNotifier class >> client: aClientOrNil ofWorkspace: aHandle [
+	"Name the Claude Code session that opened the MCP workspace aHandle (open_workspace's client, ${CLAUDE_SESSION_ID}; the administrator's decision D144; slice WS-MV7), so that the conflict check counts every workspace of that session, and the same session after a restart, as one writer: the endpoint sends it when a workspace opens and for the workspaces the change journal names at its start. The first naming of a workspace stands; nil names none (the workspace a writer of its own). A request, ordered before the workspace's first call; a workspace's evaluation is refused with CodeChangeConflict. Answers aClientOrNil."
+	ChangeJournal isWorkspaceEvaluation ifTrue: [ ^ CodeChangeConflict signal: 'an evaluation does not name the Claude Code session of a workspace' ].
+	((aHandle isKindOf: String) and: [ aClientOrNil isNil or: [ aClientOrNil isKindOf: String ] ]) ifFalse: [ ^ InvalidArgument signal: 'client:ofWorkspace: takes a client String or nil and a workspace handle' ].
+	self isActive ifFalse: [ ^ aClientOrNil ].
+	(Service request: #client:ofSession: with: (aClientOrNil isNil ifTrue: [ nil ] ifFalse: [ aClientOrNil asString copy ]) with: 'workspace ', aHandle asString) value.
+	^ aClientOrNil
+]
+
+{ #category : #writers }
+SystemChangeNotifier class >> writerNameOf: aWriterOrNil [
+	"The writer aWriterOrNil names as the conflict check compares writers (SystemChange class >> writerNameOf:clients: over the service's clients; D144) — a request when it is a workspace's, nil while the service is not active."
+	| word |
+	word := SystemChange sessionWordOf: aWriterOrNil.
+	(word notNil and: [ word beginsWith: 'workspace ' ]) ifFalse: [ ^ SystemChange writerNameOf: word clients: nil ].
+	self isActive ifFalse: [ ^ word ].
+	^ (Service request: #writerNameOf: with: word) value
 ]
 
 { #category : #querying }
@@ -330,6 +360,7 @@ SystemChangeNotifier >> initialize [
 	ring := OrderedCollection new.
 	ringCapacity := self class ringCapacity.
 	registry := CodeRegistry new.
+	writerClients := Dictionary new.
 	self rebase
 ]
 
@@ -379,8 +410,41 @@ SystemChangeNotifier >> remember: aWriterOrNil at: aKey [
 	"Remember aWriterOrNil as the latest writer of the method or the name aKey names — unless it is a workspace's evaluation's and the latest is another writer's: the install point refuses such a change before it is made (conflictOfEvaluationIn:selector:, conflictOfEvaluationForName:methods:), so a record that claims one was not made by the kernel, and a workspace may not become another writer's version's latest writer by notifying one (the second review of slice WS-MV3b)."
 	| session |
 	session := SystemChange workspaceEvaluationSessionOf: aWriterOrNil.
-	(session notNil and: [ self class isAnotherWriter: (methodWriters at: aKey ifAbsent: [ nil ]) than: session ]) ifTrue: [ ^ self ].
+	(session notNil and: [ self isAnotherWriter: (methodWriters at: aKey ifAbsent: [ nil ]) than: session ]) ifTrue: [ ^ self ].
 	methodWriters at: aKey put: aWriterOrNil
+]
+
+{ #category : #writers }
+SystemChangeNotifier >> client: aClientOrNil ofSession: aSessionWord [
+	"A request (the class side's client:ofWorkspace:): remember the Claude Code session of the workspace aSessionWord names, unless it was named before — the first naming stands (D144; slice WS-MV7). Answers true."
+	((aSessionWord isKindOf: String) and: [ aSessionWord beginsWith: 'workspace ' ]) ifFalse: [ ^ true ].
+	(writerClients includesKey: aSessionWord) ifTrue: [ ^ true ].
+	writerClients size >= self class writerClientLimit ifTrue: [ ^ true ].
+	writerClients at: aSessionWord asString copy put: ((aClientOrNil isKindOf: String) ifTrue: [ aClientOrNil asString copy ] ifFalse: [ nil ]).
+	^ true
+]
+
+{ #category : #writers }
+SystemChangeNotifier >> writerNameOf: aWriterOrNil [
+	"A request (the class side's): the writer aWriterOrNil names, over my clients (D144)."
+	^ SystemChange writerNameOf: aWriterOrNil clients: writerClients
+]
+
+{ #category : #writers }
+SystemChangeNotifier >> isSameWriter: aWriterOrNil as: aSession [
+	"A request (the class side's isAnotherWriter:than:): whether the two words name one writer over my clients — two workspaces of one Claude Code session (D144)."
+	| name |
+	name := SystemChange writerNameOf: aWriterOrNil clients: writerClients.
+	^ name notNil and: [ name = (SystemChange writerNameOf: aSession clients: writerClients) ]
+]
+
+{ #category : #writers }
+SystemChangeNotifier >> isAnotherWriter: aWriterOrNil than: aSession [
+	"The class side's isAnotherWriter:than: in my own turn, over my clients."
+	| word |
+	word := SystemChange sessionWordOf: aWriterOrNil.
+	(word isNil or: [ word = aSession or: [ #('mcp' 'tools') includes: word ] ]) ifTrue: [ ^ false ].
+	^ (self isSameWriter: word as: aSession) not
 ]
 
 { #category : #backstop }

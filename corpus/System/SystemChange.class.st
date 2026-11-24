@@ -47,6 +47,19 @@ SystemChange class >> sessionWordOf: aWriterOrNil [
 ]
 
 { #category : #accessing }
+SystemChange class >> writerNameOf: aWriterOrNil clients: aDictionaryOrNil [
+	"The writer a writer word names as the conflict check compares writers (the administrator's decision D144; slice WS-MV7): its session part (sessionWordOf:), but an MCP workspace's — 'workspace w…' — is the Claude Code session that opened it, 'Claude Code session' and its id, when aDictionaryOrNil (session word → client) names one, so that every workspace of one session, and the same session after a restart, is one writer; a browser tab's — 'browser session 3' — is 'browser', every tab of the page one writer; any other the session word itself ('disk', 'image', 'mcp'); nil for none, 'evaluation' and 'recovery'."
+	| word client |
+	word := self sessionWordOf: aWriterOrNil.
+	word isNil ifTrue: [ ^ nil ].
+	(word beginsWith: 'browser session ') ifTrue: [ ^ 'browser' ].
+	(word beginsWith: 'workspace ') ifFalse: [ ^ word ].
+	client := aDictionaryOrNil isNil ifTrue: [ nil ] ifFalse: [ aDictionaryOrNil at: word ifAbsent: [ nil ] ].
+	client isNil ifTrue: [ ^ word ].
+	^ 'Claude Code session ', client
+]
+
+{ #category : #accessing }
 SystemChange class >> workspaceEvaluationSessionOf: aWriterOrNil [
 	"The session of a workspace's evaluation's writer word — 'workspace w…' of 'evaluation in workspace w…' — or nil for any other (the second review of slice WS-MV3b)."
 	| prefix |
