@@ -134,7 +134,11 @@ struct Mcp {
 
 impl Mcp {
     fn start(args: &[String]) -> Mcp {
-        let mut command = manytalk();
+        Mcp::spawn_with(manytalk(), args)
+    }
+
+    /// `manytalk mcp` with `args` over `command` (its environment set by the caller).
+    fn spawn_with(mut command: Command, args: &[String]) -> Mcp {
         command.arg("mcp").args(args);
         let mut child = command
             .stdin(Stdio::piped())
@@ -788,4 +792,483 @@ fn serve_project_mcp_keeps_its_port_and_both_tokens_across_a_restart() {
         "",
         "the lock is released"
     );
+}
+
+// ------------------------------------------------------------------------------------------------
+// The review's legs (2026-11-24): the hop's handshake (M1), a cancel (M2), a slow start (M3), a
+// queued call (M4), a stream a dead child left (m5), a passed deadline as a question (m6), load on
+// the held port (m8). Each sets the limits it needs through `MANYTALK_SUPERVISOR_LIMITS`, never a
+// debug build's tripled defaults.
+
+/// A running supervised `serve --project --mcp`: the parent, its streams, the held port, both
+/// tokens and its standard error collected.
+struct Served {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    port: u16,
+    page: String,
+    token: String,
+    stderr: Arc<Mutex<String>>,
+}
+
+impl Served {
+    fn start(project: &Path, limits: Option<&str>) -> Served {
+        let files = project.parent().unwrap().join("tokens");
+        let mcp_file = files.join("mcp.token");
+        let mut args = vec!["serve".to_string(), "--port".to_string(), "0".to_string()];
+        args.extend(project_args(project));
+        args.extend(["--mcp", "--mcp-token-file", mcp_file.to_str().unwrap()].map(str::to_string));
+        let mut command = manytalk();
+        command.args(&args);
+        if let Some(limits) = limits {
+            command.env("MANYTALK_SUPERVISOR_LIMITS", limits);
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let stderr = Arc::new(Mutex::new(String::new()));
+        {
+            let stderr = Arc::clone(&stderr);
+            let mut pipe = child.stderr.take().unwrap();
+            std::thread::spawn(move || {
+                let mut buffer = [0u8; 4096];
+                while let Ok(n) = pipe.read(&mut buffer) {
+                    if n == 0 {
+                        break;
+                    }
+                    stderr
+                        .lock()
+                        .unwrap()
+                        .push_str(&String::from_utf8_lossy(&buffer[..n]));
+                }
+            });
+        }
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        let rest = line
+            .trim_end()
+            .strip_prefix("serving http://127.0.0.1:")
+            .unwrap_or_else(|| panic!("{line:?}\n{}", stderr.lock().unwrap()));
+        let (port, page) = rest.split_once("/?token=").unwrap();
+        std::thread::spawn(move || {
+            let mut rest = String::new();
+            let _ = stdout.read_to_string(&mut rest);
+        });
+        Served {
+            port: port.parse().unwrap(),
+            page: page.to_string(),
+            token: std::fs::read_to_string(&mcp_file)
+                .unwrap()
+                .trim()
+                .to_string(),
+            child,
+            stdin,
+            stderr,
+        }
+    }
+
+    fn errors(&self) -> String {
+        self.stderr.lock().unwrap().clone()
+    }
+
+    /// The number after the `n`-th `marker` on standard error, once it is there.
+    fn number_after(&self, marker: &str, n: usize) -> u32 {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let errors = self.errors();
+            if let Some(value) = errors.match_indices(marker).nth(n - 1).and_then(|(at, _)| {
+                errors[at + marker.len()..]
+                    .split(|c: char| !c.is_ascii_digit())
+                    .next()
+                    .and_then(|d| d.parse::<u32>().ok())
+            }) {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "no {marker:?} {n}:\n{errors}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn child_pid(&self, n: usize) -> u32 {
+        self.number_after("the image runs in process ", n)
+    }
+
+    fn private_port(&self, n: usize) -> u16 {
+        u16::try_from(self.number_after("serves on its private port ", n)).unwrap()
+    }
+
+    fn call(&self, id: u32, tool: &str, arguments: &str) -> (u16, String) {
+        modern_call(self.port, &self.token, id, tool, arguments)
+    }
+
+    fn stop(mut self) -> (ExitStatus, String) {
+        let mut stdin = self.stdin.take().unwrap();
+        writeln!(stdin, "stop").unwrap();
+        stdin.flush().unwrap();
+        let deadline = Instant::now() + PATIENCE;
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "serve did not stop");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        drop(stdin);
+        (status, self.errors())
+    }
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// M1: the private port greets no stranger — one that sends a wrong secret or nothing is closed
+/// unanswered —, and a process that takes a dead child's private port, while a client keeps
+/// sending authorised requests to the held port, receives no request and no token: at most the
+/// dead child's secret of the parent's, which opens nothing.
+#[cfg(unix)]
+#[test]
+fn the_hop_greets_no_stranger_and_a_taken_port_receives_no_request() {
+    use std::net::{Ipv4Addr, TcpListener, TcpStream};
+    let Some(project) = shapes("hop") else {
+        return;
+    };
+    let served = Served::start(&project, None);
+    let private = served.private_port(1);
+    for first in [&b"0123456789abcdef0123456789abcdef"[..], &b""[..]] {
+        let mut stranger = TcpStream::connect((Ipv4Addr::LOCALHOST, private)).unwrap();
+        stranger.write_all(first).unwrap();
+        stranger
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut sent = Vec::new();
+        let _ = stranger.read_to_end(&mut sent);
+        assert!(sent.is_empty(), "a stranger was sent {sent:?}");
+    }
+    // A client sending authorised requests to the held port meanwhile.
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let client = {
+        let (done, port, token) = (Arc::clone(&done), served.port, served.token.clone());
+        std::thread::spawn(move || {
+            let mut id = 100;
+            while !done.load(std::sync::atomic::Ordering::Acquire) {
+                id += 1;
+                let _ = modern_call(port, &token, id, "image_info", "{}");
+            }
+        })
+    };
+    // The impostor: binds the private port once it is free, greets with a guess and keeps what
+    // it is sent.
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let impostor = {
+        let (done, received) = (Arc::clone(&done), Arc::clone(&received));
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let listener = loop {
+                if let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, private)) {
+                    break Some(listener);
+                }
+                if Instant::now() > deadline || done.load(std::sync::atomic::Ordering::Acquire) {
+                    break None;
+                }
+                std::thread::yield_now();
+            };
+            let Some(listener) = listener else {
+                return false;
+            };
+            listener.set_nonblocking(true).unwrap();
+            while !done.load(std::sync::atomic::Ordering::Acquire) && Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut connection, _)) => {
+                        connection.set_nonblocking(false).unwrap();
+                        let _ = connection.write_all(&[b'a'; 32]);
+                        connection
+                            .set_read_timeout(Some(Duration::from_secs(2)))
+                            .unwrap();
+                        let mut got = Vec::new();
+                        let _ = connection.read_to_end(&mut got);
+                        received.lock().unwrap().push(got);
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(5)),
+                }
+            }
+            true
+        })
+    };
+    kill(served.child_pid(1));
+    assert_ne!(served.child_pid(2), 0);
+    served.private_port(2);
+    // The new child serves the client with the same tokens.
+    let (status, info) = served.call(1, "image_info", "{}");
+    assert_eq!(status, 200, "{info}");
+    let (status, _) = http(
+        served.port,
+        "GET",
+        &format!("/?token={}", served.page),
+        &[],
+        "",
+    );
+    assert_eq!(status, 200);
+    std::thread::sleep(Duration::from_secs(2));
+    done.store(true, std::sync::atomic::Ordering::Release);
+    client.join().unwrap();
+    let bound = impostor.join().unwrap();
+    let received = received.lock().unwrap().clone();
+    for got in &received {
+        let text = String::from_utf8_lossy(got);
+        assert!(
+            !text.contains("POST") && !text.contains(&served.token) && got.len() <= 32,
+            "the impostor received {} bytes: {text:?}",
+            got.len()
+        );
+    }
+    println!(
+        "the impostor bound the port: {bound}; it was connected to {} times",
+        received.len()
+    );
+    let (status, errors) = served.stop();
+    assert!(status.success(), "{errors}");
+}
+
+/// M2: a cancelled call is forgotten — the image sends nothing for it, its deadline is gone, and
+/// a crash after it leaves no answer to it from the parent either.
+#[test]
+fn a_cancelled_call_is_forgotten() {
+    let Some(image) = kernel("cancel") else {
+        return;
+    };
+    let mut command = manytalk();
+    command.env("MANYTALK_SUPERVISOR_LIMITS", "call=1,margin=1,probe=20");
+    let mut mcp = Mcp::spawn_with(
+        command,
+        &["--image".to_string(), image.to_str().unwrap().to_string()],
+    );
+    mcp.initialize();
+    let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+    let handle = json_string(&opened, "workspace").expect("a handle");
+    mcp.send(&call(
+        5,
+        "evaluate",
+        &format!(r#"{{"workspace":"{handle}","source":"[ true ] whileTrue","timeoutSeconds":1}}"#),
+    ));
+    mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5}}"#);
+    let info = mcp.ask(6, &call(6, "image_info", "{}"));
+    assert!(info.contains("\"isError\":false"), "{info}");
+    std::thread::sleep(Duration::from_secs(4));
+    kill(mcp.child_pid(1));
+    mcp.child_pid(2);
+    let info = mcp.ask(7, &call(7, "image_info", "{}"));
+    assert!(info.contains("\"isError\":false"), "{info}");
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{errors}");
+    assert!(
+        !lines.iter().any(|line| is_response_to(line, 5)),
+        "nothing answers the cancelled call: {lines:?}"
+    );
+    assert!(!errors.contains("the image hung"), "{errors}");
+}
+
+/// M3: a start longer than the silence's limit — the journal's recovery, the build and the load —
+/// is no hang: both children report health from their first moment.
+#[test]
+fn a_slow_start_is_no_hang() {
+    let Some(project) = shapes("slow") else {
+        return;
+    };
+    let served = Served::start(&project, Some("silence=1"));
+    let (status, info) = served.call(1, "image_info", "{}");
+    assert_eq!(status, 200, "{info}");
+    let (status, errors) = served.stop();
+    assert!(status.success(), "{errors}");
+    assert!(!errors.contains("hung"), "{errors}");
+    let mut command = manytalk();
+    command.env("MANYTALK_SUPERVISOR_LIMITS", "silence=1");
+    let Some(project) = shapes("slow-mcp") else {
+        return;
+    };
+    let mut mcp = Mcp::spawn_with(command, &project_args(&project));
+    mcp.initialize();
+    let info = mcp.ask(1, &call(1, "image_info", "{}"));
+    assert!(info.contains("\"isError\":false"), "{info}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success() && !errors.contains("hung"), "{errors}");
+}
+
+/// M4 and m6 over HTTP: a call queued behind a long evaluation in its workspace counts from the
+/// moment the workspace begins it (C.4), and a deadline passed — a browsing call slower than its
+/// limit — asks the endpoint before anything is killed; the image lives.
+#[test]
+fn a_queued_call_and_a_slow_one_are_no_hang_over_http() {
+    let Some(project) = shapes("queued") else {
+        return;
+    };
+    let served = Served::start(&project, Some("call=2,margin=2,probe=60"));
+    let (_, opened) = served.call(1, "open_workspace", "{}");
+    let handle = json_string(&opened, "workspace").expect("a handle");
+    let long = {
+        let (port, token, handle) = (served.port, served.token.clone(), handle.clone());
+        std::thread::spawn(move || {
+            modern_call(
+                port,
+                &token,
+                2,
+                "evaluate",
+                &format!(
+                    r#"{{"workspace":"{handle}","source":"SystemClock sleepMillis: 6000. 42","timeoutSeconds":30}}"#
+                ),
+            )
+        })
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    // Queued behind the evaluation: its two seconds count once the evaluation ended.
+    let (status, inspected) = served.call(
+        3,
+        "inspect",
+        &format!(r#"{{"workspace":"{handle}","handle":1}}"#),
+    );
+    assert_eq!(status, 200, "{inspected}");
+    let (status, answer) = long.join().unwrap();
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.contains("42"), "{answer}");
+    let errors = served.errors();
+    assert!(
+        !errors.contains("tools/call inspect got no answer"),
+        "the queued call's deadline counted while it waited: {errors}"
+    );
+    // A browsing call slower than its limit: a question to the endpoint, which answers.
+    let (status, exported) = served.call(4, "export_tonel", r#"{"package":"Shapes"}"#);
+    assert_eq!(status, 200, "{exported}");
+    let (status, errors) = served.stop();
+    assert!(status.success(), "{errors}");
+    assert!(!errors.contains("the image hung"), "{errors}");
+}
+
+/// m5: an evaluation answered as an event stream (its request carried a `progressToken`) whose
+/// child dies after its first progress gets the restart as the stream's last event.
+#[test]
+fn an_event_stream_a_dead_child_left_ends_with_the_restart() {
+    use std::net::{Ipv4Addr, TcpStream};
+    let Some(project) = shapes("stream") else {
+        return;
+    };
+    let served = Served::start(&project, None);
+    let (_, opened) = served.call(1, "open_workspace", "{}");
+    let handle = json_string(&opened, "workspace").expect("a handle");
+    let body = format!(
+        r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"evaluate","arguments":{{"workspace":"{handle}","source":"[ true ] whileTrue","timeoutSeconds":200}},"_meta":{{"progressToken":"p-1",{}}}}}}}"#,
+        &MODERN_META[9..MODERN_META.len() - 1]
+    );
+    let port = served.port;
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: evaluate\r\nContent-Length: {}\r\n\r\n{body}",
+        served.token,
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut seen = String::new();
+    while !seen.contains("notifications/progress") {
+        let mut line = String::new();
+        assert!(reader.read_line(&mut line).unwrap() > 0, "{seen}");
+        seen.push_str(&line);
+    }
+    assert!(seen.contains("text/event-stream"), "{seen}");
+    kill(served.child_pid(1));
+    let mut rest = String::new();
+    let _ = reader.read_to_string(&mut rest);
+    assert!(
+        rest.contains("event: message")
+            && rest.contains("\"tag\":\"restarted\"")
+            && rest.contains("\"id\":2"),
+        "{rest}"
+    );
+    let (status, errors) = served.stop();
+    assert!(status.success(), "{errors}");
+}
+
+/// m8: many connections at once on the held port all reach the image through the hop, none
+/// dropped: each a `GET /mcp`, which a connection task answers 405 without the endpoint, so that
+/// the test reads the hop's accepts and handshakes rather than a debug build's endpoint.
+#[test]
+fn many_connections_at_once_are_all_served() {
+    let Some(project) = shapes("load") else {
+        return;
+    };
+    let served = Served::start(&project, None);
+    let threads: Vec<_> = (0..64u32)
+        .map(|_| {
+            let (port, token) = (served.port, served.token.clone());
+            std::thread::spawn(move || {
+                http(
+                    port,
+                    "GET",
+                    "/mcp",
+                    &[("Authorization", format!("Bearer {token}"))],
+                    "",
+                )
+                .0
+            })
+        })
+        .collect();
+    let statuses: Vec<u16> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+    assert!(statuses.iter().all(|s| *s == 405), "{statuses:?}");
+    let (status, info) = served.call(1, "image_info", "{}");
+    assert_eq!(status, 200, "{info}");
+    let (status, errors) = served.stop();
+    assert!(status.success(), "{errors}");
+    assert!(!errors.contains("hung"), "{errors}");
+}
+
+/// WS-MV5's seam, for the batch (the review's note): a second supervised `manytalk mcp` on a
+/// project another process writes serves read-only, and stays so across its child's restart —
+/// the parent's decision reaching every child through the start line. Ignored until WS-MV5's
+/// read-only floor lands with this branch; adapt the words to its `image_info` then.
+#[test]
+#[ignore = "lands with WS-MV5 at the batch: needs its read-only floor"]
+fn a_second_supervised_mcp_stays_read_only_across_a_restart() {
+    let Some(project) = shapes("second") else {
+        return;
+    };
+    let mut writer = Mcp::start(&project_args(&project));
+    writer.initialize();
+    let mut second = Mcp::start(&project_args(&project));
+    second.initialize();
+    let info = second.ask(1, &call(1, "image_info", "{}"));
+    assert!(info.contains("\"readOnly\""), "{info}");
+    kill(second.child_pid(1));
+    second.child_pid(2);
+    let info = second.ask(2, &call(2, "image_info", "{}"));
+    assert!(
+        info.contains("\"readOnly\"") && info.contains("after the image crashed"),
+        "{info}"
+    );
+    let opened = second.ask(3, &call(3, "open_workspace", "{}"));
+    let handle = json_string(&opened, "workspace").expect("a handle");
+    let refused = second.ask(
+        4,
+        &call(
+            4,
+            "save_method",
+            &format!(
+                r#"{{"workspace":"{handle}","class":"Shape","side":"instance","category":"probe","source":"probe ^ 1","base":"absent"}}"#
+            ),
+        ),
+    );
+    assert!(refused.contains("readOnly"), "{refused}");
+    second.close();
+    writer.close();
+    let _ = second.exit_within(Duration::from_secs(60));
+    let _ = writer.exit_within(Duration::from_secs(60));
 }

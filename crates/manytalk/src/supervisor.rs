@@ -1636,6 +1636,7 @@ impl Parent {
                     Check::Fine => None,
                     Check::Probe(why) => {
                         // A deadline passed: is the endpoint alive? Its answer is swallowed.
+                        errln!("manytalk mcp: {why}; asking the endpoint whether it is alive");
                         let key = self.tracker.probe_key(running.generation);
                         let ping = Value::object([
                             ("jsonrpc", Value::str("2.0")),
@@ -2020,6 +2021,7 @@ pub(crate) fn serve_http(
             match check {
                 Check::Fine => {}
                 Check::Probe(why) => {
+                    errln!("manytalk serve: {why}; asking the endpoint whether it is alive");
                     let key = proxy.update(|state| {
                         let key = state.tracker.probe_key(running.generation);
                         state.tracker.probe_sent(key.clone(), now, why);
