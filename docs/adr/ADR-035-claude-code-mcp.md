@@ -5009,4 +5009,12 @@ could approve: the model's own `evaluate`, even under `--approve-in browser`.
 - **n2: the administrator's steps** (outside the repository): the heredoc's `\$`, a deny rule for
   the page's token file, and a step B3 with an `Elicitation` hook that answers every dialog.
 
-Checks of the fixes: in this section's end.
+Checks of the fixes (20:46): `Mcp-Server`, `Web-Tools` and `Web-Server` under the reference and
+the parallel executor (326 each, 0 failed); the image suite once on a fresh image (2 037, 0
+failed); `cargo test -p manytalk --test serve` (38), `--test mcp` (16), `--test journal` (5) and the
+unit tests; `mt-interp`'s and `mt-facilities`' primitive tables; the browser legs `''`, `--edit`,
+`--menus`, `--reload`, `--two-tabs`, `--takeover`, `--cancel`, `--busy` and
+`--cancel-evaluation` (9 of 9: the handovers of the listener, the connections and the durable
+sessions' reattach and takeover); clippy for macOS, `x86_64-pc-windows-msvc` and
+`aarch64-pc-windows-msvc`; rustdoc, rustfmt, `manytalk lint corpus`, `tools/docs_check.py`; the
+review's probes A, B, C, D and F against the fixed build, each refused.

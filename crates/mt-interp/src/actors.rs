@@ -2307,7 +2307,7 @@ pub fn prim_current(
 /// 5; slice WS-MV3b, its review's m2 and m3): the actor's declared initialization environment,
 /// declared once, by its own init turn — the spawn path's last step —, a flat Array of
 /// `DynamicBinding`, value pairs that every later turn receives as its dynamic bindings
-/// ([`Interpreter::materialise_turn`]), and so the children those turns create. Fails outside an
+/// (`Interpreter::materialise_turn`), and so the children those turns create. Fails outside an
 /// init turn, when the actor declared one already, and for anything but an Array of pairs.
 pub fn prim_declare_environment(
     interp: &mut Interpreter,
@@ -2324,7 +2324,7 @@ pub fn prim_declare_environment(
     let environment = call.arg(process, 0);
     if !environment.is_reference()
         || heap.format(environment) != mt_core::Format::Pointers
-        || heap.len(environment) % 2 != 0
+        || !heap.len(environment).is_multiple_of(2)
     {
         return Ok(PrimResult::Fail);
     }
