@@ -1145,7 +1145,11 @@ pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> E
         .project
         .as_ref()
         .and_then(|project| crate::journal::open_for(project, "mcp"));
-    progress.recovered_to(journal.as_ref().and_then(|journal| journal.recovered_unit()));
+    progress.recovered_to(
+        journal
+            .as_ref()
+            .and_then(|journal| journal.recovered_unit()),
+    );
     let mut config = config.clone();
     let code = loop {
         match serve_body(&config, channel, progress, journal.as_ref()) {

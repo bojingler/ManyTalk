@@ -1158,7 +1158,11 @@ pub(crate) mod tests {
             r#""source":"5","handles":0,"outcome":"succeeded","since":3"#,
         );
         lines.push(more);
-        assert_eq!(read(&text(&lines)).recovery_target(), Some(1), "no recovery yet");
+        assert_eq!(
+            read(&text(&lines)).recovery_target(),
+            Some(1),
+            "no recovery yet"
+        );
         // The crash in unit 2; the recovery's lines are the next unit's, its start unit.
         lines.push(line(5, 3, "recovered", r#""to":1,"reason":"crash""#));
         lines.push(start(6, 3));

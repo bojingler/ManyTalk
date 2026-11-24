@@ -627,8 +627,7 @@ impl ServicePool {
             ));
         }
         listener.set_nonblocking(true)?;
-        let handle = lock(&self.shared.handles)
-            .insert_listener(listener, greeting.map(Arc::from));
+        let handle = lock(&self.shared.handles).insert_listener(listener, greeting.map(Arc::from));
         Ok((handle, addr.port()))
     }
 

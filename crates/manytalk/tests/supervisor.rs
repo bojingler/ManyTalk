@@ -1,0 +1,782 @@
+//! Supervision over real processes (ADR-035 J.6; the administrator's decision D122: J4 (a), J5
+//! (b); slice WS-RJ2): `manytalk mcp` runs its image in a child process of the same binary and
+//! restarts it — a child killed in the middle of a call (the call answered with the restart and
+//! the unit the journal recovered to, the old workspace's handle closed, the next call served, the
+//! lock still the parent's), a hung child (`SIGSTOP`: no line comes; the kill and the restart),
+//! the restart limit (three within ten minutes; the fourth crash answered and the command ended),
+//! and the crash edge WS-CC2 found (a start by hand after a crash no longer ends the session
+//! before a reply carried the recovery's offer). `serve --project --mcp` restarted keeps its port
+//! and both tokens. Standard library only (ADR-007): JSON is matched as text.
+
+mod common;
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Longest wait for any answer before the test fails instead of hanging.
+const PATIENCE: Duration = Duration::from_secs(180);
+
+fn manytalk() -> Command {
+    common::manytalk_command()
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A fresh scratch directory of this test process.
+fn scratch(name: &str) -> PathBuf {
+    let dir =
+        std::env::temp_dir().join(format!("manytalk-supervisor-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Builds the kernel image into a scratch directory; `None` without a corpus.
+fn kernel(name: &str) -> Option<PathBuf> {
+    let corpus = repo_root().join("corpus");
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return None;
+    }
+    let image = scratch(name).join("kernel.mtimage");
+    let built = manytalk()
+        .args([
+            "build",
+            corpus.to_str().unwrap(),
+            "-o",
+            image.to_str().unwrap(),
+        ])
+        .output()
+        .expect("the manytalk binary runs");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    Some(image)
+}
+
+/// A copy of `from` at `to`, `build/` left out.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            if entry.file_name() != "build" {
+                copy_tree(&entry.path(), &target);
+            }
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// A scratch copy of `examples/shapes`; `None` without it.
+fn shapes(name: &str) -> Option<PathBuf> {
+    let example = repo_root().join("examples/shapes");
+    if !example.join("project.st").is_file() {
+        println!("skipped: no examples/shapes");
+        return None;
+    }
+    let dir = scratch(name).join("shapes");
+    copy_tree(&example, &dir);
+    Some(dir)
+}
+
+/// The project's arguments: `--project <dir> --kernel <corpus>`.
+fn project_args(project: &Path) -> Vec<String> {
+    vec![
+        "--project".to_string(),
+        project.to_str().unwrap().to_string(),
+        "--kernel".to_string(),
+        repo_root().join("corpus").to_str().unwrap().to_string(),
+    ]
+}
+
+const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"supervisor.rs","version":"1"}}}"#;
+const INITIALIZED: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+
+/// A legacy `tools/call`.
+fn call(id: u32, tool: &str, arguments: &str) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"{tool}","arguments":{arguments}}}}}"#
+    )
+}
+
+/// Whether `line` is the response to `id`.
+fn is_response_to(line: &str, id: u32) -> bool {
+    line.contains(&format!("\"id\":{id},")) || line.contains(&format!("\"id\":{id}}}"))
+}
+
+/// The string value of the first `"key":"…"` in `text` (no escapes inside).
+fn json_string(text: &str, key: &str) -> Option<String> {
+    let start = text.find(&format!("\"{key}\":\""))? + key.len() + 4;
+    let end = text[start..].find('"')?;
+    Some(text[start..start + end].to_string())
+}
+
+/// A running `manytalk mcp` (the parent): its standard input held, its standard output read line
+/// by line and its standard error collected by threads of their own.
+struct Mcp {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: Receiver<String>,
+    stdout: Arc<Mutex<Vec<String>>>,
+    stderr: Arc<Mutex<String>>,
+}
+
+impl Mcp {
+    fn start(args: &[String]) -> Mcp {
+        let mut command = manytalk();
+        command.arg("mcp").args(args);
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the manytalk binary runs");
+        let stdin = child.stdin.take();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut stderr = child.stderr.take().unwrap();
+        let (send, lines) = mpsc::channel();
+        let all = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&all);
+        std::thread::spawn(move || {
+            for line in stdout.lines() {
+                let Ok(line) = line else { break };
+                kept.lock().unwrap().push(line.clone());
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let errors = Arc::new(Mutex::new(String::new()));
+        let collected = Arc::clone(&errors);
+        std::thread::spawn(move || {
+            let mut buffer = [0u8; 4096];
+            loop {
+                match stderr.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => collected
+                        .lock()
+                        .unwrap()
+                        .push_str(&String::from_utf8_lossy(&buffer[..n])),
+                }
+            }
+        });
+        Mcp {
+            child,
+            stdin,
+            lines,
+            stdout: all,
+            stderr: errors,
+        }
+    }
+
+    fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    fn send(&mut self, message: &str) {
+        let stdin = self.stdin.as_mut().expect("standard input is open");
+        stdin.write_all(message.as_bytes()).unwrap();
+        stdin.write_all(b"\n").unwrap();
+        stdin.flush().unwrap();
+    }
+
+    /// The response to `id`, the lines before it skipped.
+    fn response(&mut self, id: u32) -> String {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) if is_response_to(&line, id) => return line,
+                Ok(_) => {}
+                Err(_) => panic!(
+                    "no response to {id}; standard error:\n{}",
+                    self.stderr.lock().unwrap()
+                ),
+            }
+        }
+    }
+
+    fn ask(&mut self, id: u32, message: &str) -> String {
+        self.send(message);
+        self.response(id)
+    }
+
+    /// The legacy session's start.
+    fn initialize(&mut self) {
+        let answer = self.ask(0, INITIALIZE);
+        assert!(answer.contains("\"protocolVersion\""), "{answer}");
+        self.send(INITIALIZED);
+    }
+
+    /// The pid of the `n`-th child (from 1), once standard error names it.
+    fn child_pid(&self, n: usize) -> u32 {
+        let marker = "the image runs in process ";
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let errors = self.stderr.lock().unwrap().clone();
+            if let Some(pid) = errors.match_indices(marker).nth(n - 1).and_then(|(at, _)| {
+                errors[at + marker.len()..]
+                    .split(|c: char| !c.is_ascii_digit())
+                    .next()
+                    .and_then(|digits| digits.parse().ok())
+            }) {
+                return pid;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "child {n} was never started:\n{errors}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Waits until standard error holds `text`.
+    fn stderr_until(&self, text: &str) -> String {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let errors = self.stderr.lock().unwrap().clone();
+            if errors.contains(text) {
+                return errors;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "standard error never said {text:?}:\n{errors}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Waits for the process to exit within `limit`: its status and standard error.
+    fn exit_within(mut self, limit: Duration) -> (ExitStatus, Vec<String>, String) {
+        let deadline = Instant::now() + limit;
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = self.child.kill();
+                panic!(
+                    "manytalk mcp did not exit within {limit:?}; standard error:\n{}",
+                    self.stderr.lock().unwrap()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let settle = Instant::now() + Duration::from_secs(10);
+        while (Arc::strong_count(&self.stderr) > 1 || Arc::strong_count(&self.stdout) > 1)
+            && Instant::now() < settle
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let lines = self.stdout.lock().unwrap().clone();
+        let errors = self.stderr.lock().unwrap().clone();
+        (status, lines, errors)
+    }
+
+    fn close(&mut self) {
+        drop(self.stdin.take());
+    }
+}
+
+impl Drop for Mcp {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Sends `signal` (`KILL`, `STOP`, `CONT`) to `pid` by `/bin/kill`.
+fn signal(pid: u32, signal: &str) {
+    let sent = Command::new("/bin/kill")
+        .arg(format!("-{signal}"))
+        .arg(pid.to_string())
+        .status()
+        .unwrap();
+    assert!(sent.success(), "kill -{signal} {pid}");
+}
+
+/// Kills `pid` the system's way on every platform: `SIGKILL`.
+#[cfg(unix)]
+fn kill(pid: u32) {
+    signal(pid, "KILL");
+}
+
+/// J.6: a child killed in the middle of a call. The call is answered with a tool error saying the
+/// image crashed and was recovered to unit 0, the old workspace's handle answers closed because
+/// the image restarted, the next workspace is served, the legacy session goes on (its
+/// `initialize` replayed to the new child), and the project's lock stays the parent's.
+#[cfg(unix)]
+#[test]
+fn a_child_killed_mid_call_is_restarted_and_the_call_answered() {
+    let Some(project) = shapes("killed") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&project_args(&project));
+    mcp.initialize();
+    let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+    let handle = json_string(&opened, "workspace").expect("a handle");
+    // An evaluation that does not end before the kill, then a call answered after it: the
+    // evaluation is in flight at the child.
+    mcp.send(&call(
+        2,
+        "evaluate",
+        &format!(
+            r#"{{"workspace":"{handle}","source":"[ true ] whileTrue","timeoutSeconds":300}}"#
+        ),
+    ));
+    let info = mcp.ask(3, &call(3, "image_info", "{}"));
+    assert!(info.contains("\"isError\":false"), "{info}");
+    let first = mcp.child_pid(1);
+    assert_ne!(first, mcp.pid());
+    kill(first);
+    let answer = mcp.response(2);
+    assert!(
+        answer.contains("\"isError\":true") && answer.contains("\"tag\":\"restarted\""),
+        "{answer}"
+    );
+    assert!(
+        answer.contains("crashed") && answer.contains("recovered to unit 0"),
+        "{answer}"
+    );
+    let second = mcp.child_pid(2);
+    assert_ne!(first, second);
+    // The old handle: closed by the restart; a new workspace evaluates.
+    let old = mcp.ask(
+        4,
+        &call(
+            4,
+            "evaluate",
+            &format!(r#"{{"workspace":"{handle}","source":"3 + 4"}}"#),
+        ),
+    );
+    assert!(
+        old.contains("\"tag\":\"closed\"") && old.contains("the image restarted"),
+        "{old}"
+    );
+    let opened = mcp.ask(5, &call(5, "open_workspace", "{}"));
+    let fresh = json_string(&opened, "workspace").expect("a handle");
+    let seven = mcp.ask(
+        6,
+        &call(
+            6,
+            "evaluate",
+            &format!(r#"{{"workspace":"{fresh}","source":"3 + 4"}}"#),
+        ),
+    );
+    assert!(
+        seven.contains("\"isError\":false") && seven.contains('7'),
+        "{seven}"
+    );
+    let info = mcp.ask(7, &call(7, "image_info", "{}"));
+    assert!(
+        info.contains("\"restarted\":\"after the image crashed"),
+        "{info}"
+    );
+    // The lock is the parent's throughout.
+    let lock = std::fs::read_to_string(project.join("build/mcp.lock")).unwrap();
+    assert_eq!(lock.trim(), mcp.pid().to_string());
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(
+        errors.contains("manytalk mcp: the image crashed"),
+        "{errors}"
+    );
+    for line in &lines {
+        assert!(
+            line.starts_with('{') && line.contains("\"jsonrpc\":\"2.0\""),
+            "{line}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(project.join("build/mcp.lock")).unwrap(),
+        "",
+        "the lock is released"
+    );
+}
+
+/// J.6: a hung child — stopped by `SIGSTOP`, so that no line comes from it — is killed and a new
+/// child serves; the call it held is answered with the hang.
+#[cfg(unix)]
+#[test]
+fn a_hung_child_is_killed_and_restarted() {
+    let Some(image) = kernel("hung") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&["--image".to_string(), image.to_str().unwrap().to_string()]);
+    mcp.initialize();
+    let first = mcp.child_pid(1);
+    signal(first, "STOP");
+    let started = Instant::now();
+    mcp.send(&call(1, "image_info", "{}"));
+    let answer = mcp.response(1);
+    assert!(
+        answer.contains("\"tag\":\"restarted\"") && answer.contains("hung (no line came"),
+        "{answer}"
+    );
+    assert!(answer.contains("started afresh"), "{answer}");
+    assert!(
+        started.elapsed() >= Duration::from_secs(5),
+        "not before the silence's limit"
+    );
+    let second = mcp.child_pid(2);
+    assert_ne!(first, second);
+    let info = mcp.ask(2, &call(2, "image_info", "{}"));
+    assert!(
+        info.contains("\"isError\":false") && info.contains("hung"),
+        "{info}"
+    );
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(errors.contains("manytalk mcp: the image hung"), "{errors}");
+}
+
+/// J.6: three restarts within ten minutes stop the restarting. The fourth crash's call in flight is
+/// answered so, and the command exits 1.
+#[cfg(unix)]
+#[test]
+fn three_restarts_within_ten_minutes_stop_the_restarting() {
+    let Some(image) = kernel("limit") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&["--image".to_string(), image.to_str().unwrap().to_string()]);
+    mcp.initialize();
+    for n in 1..=3 {
+        let pid = mcp.child_pid(n);
+        kill(pid);
+        mcp.stderr_until(&format!("restarting it (restart {n} of at most 3"));
+        // The new child serves before the next kill.
+        let id = 10 + n as u32;
+        let info = mcp.ask(id, &call(id, "image_info", "{}"));
+        assert!(info.contains("\"isError\":false"), "{info}");
+    }
+    let opened = mcp.ask(20, &call(20, "open_workspace", "{}"));
+    let handle = json_string(&opened, "workspace").expect("a handle");
+    mcp.send(&call(
+        21,
+        "evaluate",
+        &format!(r#"{{"workspace":"{handle}","source":"[ true ] whileTrue"}}"#),
+    ));
+    let info = mcp.ask(22, &call(22, "image_info", "{}"));
+    assert!(info.contains("\"isError\":false"), "{info}");
+    kill(mcp.child_pid(4));
+    let answer = mcp.response(21);
+    assert!(
+        answer.contains("\"tag\":\"restarted\"") && answer.contains("was not restarted"),
+        "{answer}"
+    );
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert_eq!(status.code(), Some(1), "{errors}");
+    assert!(errors.contains("the restarting stops"), "{errors}");
+}
+
+/// The journal's lines of `project`'s session.
+fn journal_text(project: &Path) -> String {
+    std::fs::read_to_string(project.join("build/journal/journal.jsonl")).unwrap_or_default()
+}
+
+/// WS-CC2's crash edge: after a crash, a stop that no reply carried the recovery's offer through
+/// keeps the session — a start by hand with no client, `< /dev/null`, recovers and stops and the
+/// offer survives —, and the first reply that carries it ends that: the next stop ends the session.
+#[cfg(unix)]
+#[test]
+fn a_recoverys_offer_survives_until_a_reply_carries_it() {
+    let Some(project) = shapes("offer") else {
+        return;
+    };
+    let args = project_args(&project);
+    // A session with an evaluation after the start unit, then a crash: the restart recovers to
+    // unit 0 and offers the evaluation; the client then leaves without a call.
+    let mut mcp = Mcp::start(&args);
+    mcp.initialize();
+    let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+    let handle = json_string(&opened, "workspace").expect("a handle");
+    let done = mcp.ask(
+        2,
+        &call(
+            2,
+            "evaluate",
+            &format!(r#"{{"workspace":"{handle}","source":"6 * 7 \"the offered one\""}}"#),
+        ),
+    );
+    assert!(done.contains("42"), "{done}");
+    kill(mcp.child_pid(1));
+    mcp.stderr_until("restarting it (restart 1");
+    mcp.child_pid(2);
+    // Ready when the new child answers a ping (no tool call: no reply carries the report).
+    let pong = mcp.ask(3, r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#);
+    assert!(pong.contains("\"result\""), "{pong}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(
+        !journal_text(&project).contains("\"kind\":\"stop\""),
+        "the session is kept"
+    );
+    // A start by hand with no client (WS-CC2's case): it recovers, stops, and keeps the offer.
+    let by_hand = manytalk()
+        .arg("mcp")
+        .args(&args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        by_hand.status.success(),
+        "{}",
+        String::from_utf8_lossy(&by_hand.stderr)
+    );
+    assert!(
+        !journal_text(&project).contains("\"kind\":\"stop\""),
+        "still no stop: {}",
+        journal_text(&project)
+    );
+    // The next session's first reply carries the offer; its stop then ends the session.
+    let mut mcp = Mcp::start(&args);
+    mcp.initialize();
+    let info = mcp.ask(1, &call(1, "image_info", "{}"));
+    assert!(
+        info.contains("the offered one") && info.contains("\"recovery\""),
+        "{info}"
+    );
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(
+        journal_text(&project).contains("\"kind\":\"stop\""),
+        "the session ended: {}",
+        journal_text(&project)
+    );
+}
+
+/// The modern request's `_meta` (2026-07-28).
+const MODERN_META: &str = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#;
+
+/// One HTTP exchange over a fresh connection to `port`: the status and the body.
+fn http(
+    port: u16,
+    method: &str,
+    target: &str,
+    headers: &[(&str, String)],
+    body: &str,
+) -> (u16, String) {
+    use std::net::{Ipv4Addr, TcpStream};
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    let mut request = format!("{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n");
+    for (name, value) in headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    request.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut response = Vec::new();
+    let _ = stream.read_to_end(&mut response);
+    let text = String::from_utf8_lossy(&response).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((text.as_str(), ""));
+    let status = head
+        .split(' ')
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    (status, body.to_string())
+}
+
+/// A modern `tools/call` of `tool` with `arguments` over `/mcp` with the MCP `token`.
+fn modern_call(port: u16, token: &str, id: u32, tool: &str, arguments: &str) -> (u16, String) {
+    let body = format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"{tool}","arguments":{arguments},{MODERN_META}}}}}"#
+    );
+    http(
+        port,
+        "POST",
+        "/mcp",
+        &[
+            ("Authorization", format!("Bearer {token}")),
+            ("Content-Type", "application/json".to_string()),
+            ("Accept", "application/json, text/event-stream".to_string()),
+            ("MCP-Protocol-Version", "2026-07-28".to_string()),
+            ("Mcp-Method", "tools/call".to_string()),
+            ("Mcp-Name", tool.to_string()),
+        ],
+        &body,
+    )
+}
+
+/// J5 (b): `serve --project --mcp` supervised. The child killed while an evaluation's `POST` is in
+/// flight: the `POST` is answered by the parent with the restart, and the next requests reach the
+/// new image on the same port with the same MCP token and the same page token — the files
+/// unchanged, the lock the parent's —; a `stop` line then stops it cleanly, the files removed.
+#[cfg(unix)]
+#[test]
+fn serve_project_mcp_keeps_its_port_and_both_tokens_across_a_restart() {
+    let Some(project) = shapes("serve") else {
+        return;
+    };
+    let files = project.parent().unwrap().join("tokens");
+    let mcp_file = files.join("mcp.token");
+    let page_file = files.join("page.url");
+    let mut args = vec!["serve".to_string(), "--port".to_string(), "0".to_string()];
+    args.extend(project_args(&project));
+    args.extend(
+        [
+            "--mcp",
+            "--mcp-token-file",
+            mcp_file.to_str().unwrap(),
+            "--token-file",
+            page_file.to_str().unwrap(),
+        ]
+        .map(str::to_string),
+    );
+    let mut child = manytalk()
+        .args(&args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stderr = Arc::new(Mutex::new(String::new()));
+    {
+        let stderr = Arc::clone(&stderr);
+        let mut pipe = child.stderr.take().unwrap();
+        std::thread::spawn(move || {
+            let mut buffer = [0u8; 4096];
+            while let Ok(n) = pipe.read(&mut buffer) {
+                if n == 0 {
+                    break;
+                }
+                stderr
+                    .lock()
+                    .unwrap()
+                    .push_str(&String::from_utf8_lossy(&buffer[..n]));
+            }
+        });
+    }
+    let mut line = String::new();
+    stdout.read_line(&mut line).unwrap();
+    let rest = line
+        .trim_end()
+        .strip_prefix("serving http://127.0.0.1:")
+        .unwrap_or_else(|| panic!("{line:?}\n{}", stderr.lock().unwrap()));
+    let (port, page) = rest.split_once("/?token=").unwrap();
+    let port: u16 = port.parse().unwrap();
+    let page = page.to_string();
+    let token = std::fs::read_to_string(&mcp_file)
+        .unwrap()
+        .trim()
+        .to_string();
+    let page_url = std::fs::read_to_string(&page_file).unwrap();
+    let child_pid = |n: usize| {
+        let marker = "the image runs in process ";
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let errors = stderr.lock().unwrap().clone();
+            if let Some(pid) = errors.match_indices(marker).nth(n - 1).and_then(|(at, _)| {
+                errors[at + marker.len()..]
+                    .split(|c: char| !c.is_ascii_digit())
+                    .next()
+                    .and_then(|d| d.parse::<u32>().ok())
+            }) {
+                return pid;
+            }
+            assert!(Instant::now() < deadline, "no child {n}:\n{errors}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let (status, opened) = modern_call(port, &token, 1, "open_workspace", "{}");
+    assert_eq!(status, 200, "{opened}");
+    let handle = json_string(&opened, "workspace").expect("a handle");
+    // An evaluation in flight on its own connection.
+    let pending = {
+        let (token, handle) = (token.clone(), handle.clone());
+        std::thread::spawn(move || {
+            modern_call(
+                port,
+                &token,
+                2,
+                "evaluate",
+                &format!(
+                    r#"{{"workspace":"{handle}","source":"[ true ] whileTrue","timeoutSeconds":200}}"#
+                ),
+            )
+        })
+    };
+    // Served meanwhile: the evaluation is in flight at the child.
+    let (status, info) = modern_call(port, &token, 3, "image_info", "{}");
+    assert_eq!(status, 200, "{info}");
+    let first = child_pid(1);
+    kill(first);
+    let (status, answer) = pending.join().unwrap();
+    assert_eq!(status, 200, "{answer}");
+    assert!(
+        answer.contains("\"isError\":true")
+            && answer.contains("\"tag\":\"restarted\"")
+            && answer.contains("recovered to unit 0")
+            && answer.contains("\"resultType\":\"complete\""),
+        "{answer}"
+    );
+    assert_ne!(child_pid(2), first);
+    // The same port, the same MCP token: the new image answers, and names the restart.
+    let (status, info) = modern_call(port, &token, 4, "image_info", "{}");
+    assert_eq!(status, 200, "{info}");
+    assert!(
+        info.contains("\"isError\":false") && info.contains("after the image crashed"),
+        "{info}"
+    );
+    let (status, old) = modern_call(
+        port,
+        &token,
+        5,
+        "evaluate",
+        &format!(r#"{{"workspace":"{handle}","source":"3 + 4"}}"#),
+    );
+    assert_eq!(status, 200, "{old}");
+    assert!(old.contains("the image restarted"), "{old}");
+    // The same page token opens the page; the files are as they were.
+    let (status, _) = http(port, "GET", &format!("/?token={page}"), &[], "");
+    assert_eq!(status, 200);
+    assert_eq!(std::fs::read_to_string(&mcp_file).unwrap().trim(), token);
+    assert_eq!(std::fs::read_to_string(&page_file).unwrap(), page_url);
+    let lock = std::fs::read_to_string(project.join("build/mcp.lock")).unwrap();
+    assert_eq!(lock.trim(), child.id().to_string());
+    assert!(
+        stderr
+            .lock()
+            .unwrap()
+            .contains("the port and both tokens stay"),
+        "{}",
+        stderr.lock().unwrap()
+    );
+    writeln!(stdin, "stop").unwrap();
+    stdin.flush().unwrap();
+    let deadline = Instant::now() + PATIENCE;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "serve did not stop");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success(), "{status:?}\n{}", stderr.lock().unwrap());
+    assert!(
+        !mcp_file.exists() && !page_file.exists(),
+        "the files are removed"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("build/mcp.lock")).unwrap(),
+        "",
+        "the lock is released"
+    );
+}

@@ -39,7 +39,9 @@
 
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, Write};
+#[cfg(test)]
+use std::io::{BufReader, Read};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -283,7 +285,10 @@ impl std::fmt::Debug for Channel {
 impl Channel {
     /// A channel over `reader` and `writer`, its two threads started; `termination`, when given,
     /// is the flag whose setting ends the input at once (`SIGHUP`, `SIGINT` and `SIGTERM`);
-    /// `traced`, when given, the trace every line in and out is copied to.
+    /// `traced`, when given, the trace every line in and out is copied to. Since slice WS-RJ2 the
+    /// command's channels are [`fed`](Channel::fed) — the supervised child's from its parent's
+    /// pipe, the parent's output to its client —, and this one is the tests'.
+    #[cfg(test)]
     pub fn over<R, W>(
         reader: R,
         writer: W,
@@ -399,9 +404,10 @@ impl Feeder {
     }
 }
 
-/// The reader thread's loop: every line queued, each without its line end, blank lines skipped,
+/// The reader thread's loop (the tests' [`Channel::over`]): every line queued, each without its line end, blank lines skipped,
 /// an overlong one's place kept as [`Queued::TooLong`]; the end of the input marked at the
 /// reader's end or at a read error.
+#[cfg(test)]
 fn read_lines<R: Read>(reader: R, inbox: &Inbox, traced: Option<&Arc<Trace>>) {
     let mut reader = BufReader::new(reader);
     loop {
