@@ -251,7 +251,9 @@ fn read(path: &Path) -> String {
 
 #[test]
 fn a_crash_is_recovered_at_the_next_start_and_the_image_is_a_build_of_its_files() {
-    let Some(project) = shapes("crash") else { return };
+    let Some(project) = shapes("crash") else {
+        return;
+    };
     let extension = project.join("src/Shapes/Integer.extension.st");
     let mut mcp = Mcp::start(&project);
     // Unit 1: a method saved through the tools, one an evaluation installed.
@@ -324,7 +326,11 @@ fn a_crash_is_recovered_at_the_next_start_and_the_image_is_a_build_of_its_files(
         .arg(repo_root().join("corpus"))
         .output()
         .unwrap();
-    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
     assert_eq!(
         std::fs::read(project.join("build/Shapes.mtimage")).unwrap(),
         std::fs::read(copy.join("build/Shapes.mtimage")).unwrap(),
@@ -349,7 +355,9 @@ fn a_crash_is_recovered_at_the_next_start_and_the_image_is_a_build_of_its_files(
 
 #[test]
 fn a_rewind_of_the_files_is_detected_refused_and_undone_in_the_legacy_era() {
-    let Some(project) = shapes("rewind") else { return };
+    let Some(project) = shapes("rewind") else {
+        return;
+    };
     let extension = project.join("src/Shapes/Integer.extension.st");
     let mut mcp = Mcp::start(&project);
     mcp.initialize_legacy();
@@ -369,8 +377,14 @@ fn a_rewind_of_the_files_is_detected_refused_and_undone_in_the_legacy_era() {
     assert!(refused.contains("unit 1"), "{refused}");
     // rewind_image rebuilds the image in place, its answer in the legacy era from the new image.
     let rewound = mcp.call("rewind_image", "{}");
-    assert!(rewound.contains("recovered to unit 1 (rewind)"), "{rewound}");
-    assert!(!rewound.contains("resultType"), "a legacy answer: {rewound}");
+    assert!(
+        rewound.contains("recovered to unit 1 (rewind)"),
+        "{rewound}"
+    );
+    assert!(
+        !rewound.contains("resultType"),
+        "a legacy answer: {rewound}"
+    );
     let source = mcp.call(
         "method_source",
         r#"{"class":"Integer","side":"instance","selector":"isTiny"}"#,
@@ -381,19 +395,27 @@ fn a_rewind_of_the_files_is_detected_refused_and_undone_in_the_legacy_era() {
     assert!(replayed.contains("applied"), "{replayed}");
     assert_eq!(read(&extension), unit2);
     let errors = mcp.stop();
-    assert!(errors.contains("rewind_image: recovered to unit 1"), "{errors}");
+    assert!(
+        errors.contains("rewind_image: recovered to unit 1"),
+        "{errors}"
+    );
     let _ = std::fs::remove_dir_all(&project);
 }
 
 #[test]
 fn a_line_that_does_not_validate_stops_the_reading_and_the_journal_is_owner_only() {
-    let Some(project) = shapes("tamper") else { return };
+    let Some(project) = shapes("tamper") else {
+        return;
+    };
     let mut mcp = Mcp::start(&project);
     mcp.save("isTiny ^ self < 3", None);
     mcp.checkpoint();
     mcp.kill();
     let journal = project.join("build/journal/journal.jsonl");
-    let mut file = std::fs::OpenOptions::new().append(true).open(&journal).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&journal)
+        .unwrap();
     // Valid JSON, not a line the journal writes: a code change of a class whose name holds a
     // control character, then a line after it.
     writeln!(

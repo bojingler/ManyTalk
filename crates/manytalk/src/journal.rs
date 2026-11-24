@@ -184,8 +184,9 @@ fn private_dir(path: &Path) -> Result<(), String> {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-                    .map_err(|error| format!("cannot make {} owner-only: {error}", path.display()))?;
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|error| {
+                    format!("cannot make {} owner-only: {error}", path.display())
+                })?;
             }
             Ok(())
         }
@@ -194,6 +195,8 @@ fn private_dir(path: &Path) -> Result<(), String> {
             path.display()
         )),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // On Windows the directory inherits its parent's ACL (WS-MC4 verifies it, J.8).
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             {
@@ -354,15 +357,24 @@ impl Manifest {
             .ok_or("no files")?;
         let mut manifest = Manifest::default();
         for file in files {
-            let path = file.get("path").and_then(Value::as_str).ok_or("a file without a path")?;
+            let path = file
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or("a file without a path")?;
             let hash = file
                 .get("sha256")
                 .and_then(Value::as_str)
                 .ok_or("a file without a hash")?;
             if !read::is_source_path(path) || !read::is_hash(hash) {
-                return Err(format!("{path:?} is no Tonel file of a package, or its hash none"));
+                return Err(format!(
+                    "{path:?} is no Tonel file of a package, or its hash none"
+                ));
             }
-            if manifest.files.insert(path.to_string(), hash.to_string()).is_some() {
+            if manifest
+                .files
+                .insert(path.to_string(), hash.to_string())
+                .is_some()
+            {
                 return Err(format!("{path} is named twice"));
             }
         }
@@ -548,8 +560,9 @@ impl Journal {
         // several sessions share a project.
         let session = match continued.as_ref().and_then(Reading::session) {
             Some(session) => session,
-            None => mt_net::entropy::hex_token(8)
-                .map_err(|error| format!("no session id: {error}"))?,
+            None => {
+                mt_net::entropy::hex_token(8).map_err(|error| format!("no session id: {error}"))?
+            }
         };
         let journal = Arc::new(Journal {
             layout,
@@ -597,7 +610,9 @@ impl Journal {
                 .ok_or("no unit is closed: there is nothing to rewind to")?,
         };
         if reading.unit_line(unit).is_none() {
-            return Err(format!("no unit {unit} is closed in this session's journal"));
+            return Err(format!(
+                "no unit {unit} is closed in this session's journal"
+            ));
         }
         self.recover(&reading, unit, Reason::Rewind, force, pending)
     }
@@ -653,7 +668,8 @@ impl Journal {
         force: bool,
         pending: Value,
     ) -> Result<String, String> {
-        let walk = read::walk(reading, unit).ok_or_else(|| format!("no unit {unit} to recover to"))?;
+        let walk =
+            read::walk(reading, unit).ok_or_else(|| format!("no unit {unit} to recover to"))?;
         let unit_line = reading.unit_line(unit).expect("the walk found it");
         let manifest_hash = unit_line
             .value
@@ -713,10 +729,7 @@ impl Journal {
             .map(|(seq, change)| {
                 Value::object([
                     ("seq", Value::count(*seq)),
-                    (
-                        "kind",
-                        change.get("kind").cloned().unwrap_or(Value::Null),
-                    ),
+                    ("kind", change.get("kind").cloned().unwrap_or(Value::Null)),
                     (
                         "className",
                         change.get("className").cloned().unwrap_or(Value::Null),
@@ -743,12 +756,9 @@ impl Journal {
             ("lines", Value::count(reading.lines.len())),
             (
                 "stoppedAt",
-                reading
-                    .stopped
-                    .as_ref()
-                    .map_or(Value::Null, |(line, why)| {
-                        Value::object([("line", Value::count(*line)), ("reason", Value::str(why))])
-                    }),
+                reading.stopped.as_ref().map_or(Value::Null, |(line, why)| {
+                    Value::object([("line", Value::count(*line)), ("reason", Value::str(why))])
+                }),
             ),
             ("torn", Value::Bool(reading.torn)),
         ]);
@@ -771,7 +781,14 @@ impl Journal {
         ]);
         let next_seq = reading.last_seq() + 1;
         let next_unit = self.next_unit(reading);
-        let record = self.record_of(next_seq, next_unit, "continued", Some(recovered), pending, &[]);
+        let record = self.record_of(
+            next_seq,
+            next_unit,
+            "continued",
+            Some(recovered),
+            pending,
+            &[],
+        );
         {
             let mut state = lock(&self.state);
             state.record = record;
@@ -892,7 +909,8 @@ impl Journal {
             if manifest.files.contains_key(path) {
                 continue;
             }
-            let entry = Value::object([("path", Value::str(path)), ("sha256", Value::str(current))]);
+            let entry =
+                Value::object([("path", Value::str(path)), ("sha256", Value::str(current))]);
             if force || written_after(path, current) {
                 match self
                     .store_bytes(current, bytes)
@@ -1019,7 +1037,8 @@ impl Journal {
         let mut bytes_total = 0u64;
         let mut stored = 0u64;
         for file in &listed {
-            let bytes = read_limited(&file.path).map_err(|reason| format!("{}: {reason}", file.rel))?;
+            let bytes =
+                read_limited(&file.path).map_err(|reason| format!("{}: {reason}", file.rel))?;
             let hash = hex(&sha256(&bytes));
             if fs::symlink_metadata(self.layout.stored(&hash)).is_err() {
                 stored += 1;
@@ -1109,7 +1128,10 @@ impl Journal {
             .collect();
         drop(state);
         if changed.is_empty() && added.is_empty() && removed.is_empty() {
-            return Ok(json::render(&Value::object([("matches", Value::Bool(true))])));
+            return Ok(json::render(&Value::object([(
+                "matches",
+                Value::Bool(true),
+            )])));
         }
         let manifests = self.manifests_latest_first();
         let unit = manifests
@@ -1176,7 +1198,9 @@ impl Journal {
             .into_iter()
             .filter_map(|unit| {
                 let bytes = fs::read(self.layout.unit(unit)).ok()?;
-                Manifest::parse(&bytes, unit).ok().map(|manifest| (unit, manifest))
+                Manifest::parse(&bytes, unit)
+                    .ok()
+                    .map(|manifest| (unit, manifest))
             })
             .collect()
     }
@@ -1383,7 +1407,11 @@ fn offer_of(reading: &Reading, line: &read::Line, untracked: bool) -> Value {
             members.push(("files".to_string(), Value::Array(files)));
         }
         Kind::Evaluation => {
-            let source = line.value.get("source").and_then(Value::as_str).unwrap_or("");
+            let source = line
+                .value
+                .get("source")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             members.push(("source".to_string(), Value::str(cut(source, 2000))));
             members.push((
                 "outcome".to_string(),
@@ -1411,7 +1439,9 @@ fn offer_of(reading: &Reading, line: &read::Line, untracked: bool) -> Value {
 /// them (J.3).
 fn set_aside_rest(path: &Path, valid: u64, notes: &mut Vec<String>) -> Result<(), String> {
     let bytes = fs::read(path).map_err(|error| error.to_string())?;
-    let start = usize::try_from(valid).unwrap_or(bytes.len()).min(bytes.len());
+    let start = usize::try_from(valid)
+        .unwrap_or(bytes.len())
+        .min(bytes.len());
     if start == bytes.len() {
         return Ok(());
     }
@@ -1474,7 +1504,11 @@ fn collect_store(layout: &Layout) {
         sessions.push(layout.previous().join(k.to_string()));
     }
     for session in &sessions {
-        for entry in fs::read_dir(session.join("units")).into_iter().flatten().flatten() {
+        for entry in fs::read_dir(session.join("units"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
             let Ok(bytes) = fs::read(entry.path()) else {
                 continue;
             };
@@ -1537,7 +1571,11 @@ mod tests {
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(dir.join("build")).unwrap();
             fs::create_dir_all(dir.join("src/Shapes")).unwrap();
-            fs::write(dir.join("src/Shapes/package.st"), "Package { #name : #Shapes }\n").unwrap();
+            fs::write(
+                dir.join("src/Shapes/package.st"),
+                "Package { #name : #Shapes }\n",
+            )
+            .unwrap();
             fs::write(dir.join("src/Shapes/Square.class.st"), "square v1\n").unwrap();
             Scratch(dir.canonicalize().unwrap())
         }
@@ -1574,7 +1612,11 @@ mod tests {
 
     fn snapshot_line(journal: &Journal, seq: u64, unit: u64, intent: &str) -> String {
         let snapshot = json::parse(journal.snapshot(unit).unwrap().as_bytes()).unwrap();
-        let manifest = snapshot.get("manifest").and_then(Value::as_str).unwrap().to_string();
+        let manifest = snapshot
+            .get("manifest")
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string();
         line(
             seq,
             unit,
@@ -1614,7 +1656,11 @@ mod tests {
         }
         // fileAppend: the journal alone, one line at a time.
         let elsewhere = scratch.0.join("elsewhere.jsonl");
-        assert!(journal.append(elsewhere.to_str().unwrap(), b"{}\n", false).is_err());
+        assert!(
+            journal
+                .append(elsewhere.to_str().unwrap(), b"{}\n", false)
+                .is_err()
+        );
         let path = journal.path_text.clone();
         assert!(journal.append(&path, b"{}", false).is_err());
         assert!(journal.append(&path, b"{}\n{}\n", false).is_err());
@@ -1627,10 +1673,20 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let stored = fs::read_dir(journal.layout().store()).unwrap().next().unwrap().unwrap();
-            assert_eq!(fs::metadata(stored.path()).unwrap().permissions().mode() & 0o777, 0o600);
+            let stored = fs::read_dir(journal.layout().store())
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                fs::metadata(stored.path()).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
             let unit = journal.layout().unit(0);
-            assert_eq!(fs::metadata(unit).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                fs::metadata(unit).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
         }
         let again = json::parse(journal.snapshot(1).unwrap().as_bytes()).unwrap();
         assert_eq!(again.get("stored"), Some(&Value::Int(0)));
@@ -1660,10 +1716,11 @@ mod tests {
     #[test]
     fn the_comparison_follows_the_image_s_writes_and_names_the_unit_the_files_match() {
         let scratch = Scratch::new("compare");
-        let journal = Journal::open(&scratch.build(), &scratch.src()).unwrap().journal;
-        let matches = |journal: &Journal| {
-            json::parse(journal.compare().unwrap().as_bytes()).unwrap()
-        };
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
+        let matches =
+            |journal: &Journal| json::parse(journal.compare().unwrap().as_bytes()).unwrap();
         journal.snapshot(0).unwrap();
         assert_eq!(matches(&journal).get("matches"), Some(&Value::Bool(true)));
         // The image's own write matches; so does a write in flight.
@@ -1695,12 +1752,18 @@ mod tests {
         // A file no unit has: changed, added, no unit.
         fs::write(scratch.file("Shapes/Circle.class.st"), "circle\n").unwrap();
         let answer = matches(&journal);
-        assert_eq!(answer.get("added"), Some(&Value::Array(vec![Value::str("Shapes/Circle.class.st")])));
+        assert_eq!(
+            answer.get("added"),
+            Some(&Value::Array(vec![Value::str("Shapes/Circle.class.st")]))
+        );
         assert_eq!(answer.get("unit"), Some(&Value::Null));
         fs::remove_file(scratch.file("Shapes/Circle.class.st")).unwrap();
         fs::remove_file(&path).unwrap();
         let answer = matches(&journal);
-        assert_eq!(answer.get("removed"), Some(&Value::Array(vec![Value::str("Shapes/Square.class.st")])));
+        assert_eq!(
+            answer.get("removed"),
+            Some(&Value::Array(vec![Value::str("Shapes/Square.class.st")]))
+        );
     }
 
     #[test]
@@ -1708,7 +1771,9 @@ mod tests {
         let scratch = Scratch::new("crash");
         let square = "Shapes/Square.class.st";
         {
-            let journal = Journal::open(&scratch.build(), &scratch.src()).unwrap().journal;
+            let journal = Journal::open(&scratch.build(), &scratch.src())
+                .unwrap()
+                .journal;
             append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
             // Unit 1: a method installed by evaluation, a code change written by the image.
             append(
@@ -1769,7 +1834,11 @@ mod tests {
                 ),
                 false,
             );
-            fs::write(scratch.file("Shapes/package.st"), "Package { #name : #Shapes } \"edited\"\n").unwrap();
+            fs::write(
+                scratch.file("Shapes/package.st"),
+                "Package { #name : #Shapes } \"edited\"\n",
+            )
+            .unwrap();
             append(
                 &journal,
                 &line(
@@ -1781,7 +1850,9 @@ mod tests {
                 false,
             );
             let path = journal.path_text.clone();
-            journal.append(&path, b"{\"seq\":7,\"tor", false).unwrap_err();
+            journal
+                .append(&path, b"{\"seq\":7,\"tor", false)
+                .unwrap_err();
             let mut raw = File::options().append(true).open(&path).unwrap();
             raw.write_all(b"{\"seq\":7,\"tor").unwrap();
         }
@@ -1792,20 +1863,36 @@ mod tests {
         assert_eq!(rec.get("nextUnit"), Some(&Value::Int(3)));
         let recovered = rec.get("recovered").unwrap();
         assert_eq!(recovered.get("unit"), Some(&Value::Int(1)));
-        assert_eq!(recovered.get("reason").and_then(Value::as_str), Some("crash"));
+        assert_eq!(
+            recovered.get("reason").and_then(Value::as_str),
+            Some("crash")
+        );
         // The image's own write after unit 1 restored, its new file removed, the hand edit kept.
-        assert_eq!(fs::read_to_string(scratch.file(square)).unwrap(), "square v2\n");
+        assert_eq!(
+            fs::read_to_string(scratch.file(square)).unwrap(),
+            "square v2\n"
+        );
         assert!(!scratch.file("Shapes/Circle.class.st").exists());
-        assert!(fs::read_to_string(scratch.file("Shapes/package.st")).unwrap().contains("edited"));
+        assert!(
+            fs::read_to_string(scratch.file("Shapes/package.st"))
+                .unwrap()
+                .contains("edited")
+        );
         let files = recovered.get("files").unwrap();
         assert_eq!(count_of(files, "restored"), 1);
         assert_eq!(count_of(files, "removed"), 1);
         assert_eq!(count_of(files, "kept"), 1);
         // The method installed by evaluation in unit 1 is installed again; unit 2's code change and
         // evaluation are offered, by their numbers.
-        let reinstall = recovered.get("reinstall").and_then(Value::as_array).unwrap();
+        let reinstall = recovered
+            .get("reinstall")
+            .and_then(Value::as_array)
+            .unwrap();
         assert_eq!(reinstall.len(), 1);
-        assert_eq!(reinstall[0].get("selector").and_then(Value::as_str), Some("double"));
+        assert_eq!(
+            reinstall[0].get("selector").and_then(Value::as_str),
+            Some("double")
+        );
         let offered: Vec<i64> = recovered
             .get("offered")
             .and_then(Value::as_array)
@@ -1815,11 +1902,25 @@ mod tests {
             .collect();
         assert_eq!(offered, vec![5, 6]);
         // The torn line was set aside; the journal ends with its last whole line.
-        assert!(fs::read(opened.journal.layout().journal()).unwrap().ends_with(b"\n"));
-        assert!(opened.notes.iter().any(|n| n.contains("set aside")), "{:?}", opened.notes);
+        assert!(
+            fs::read(opened.journal.layout().journal())
+                .unwrap()
+                .ends_with(b"\n")
+        );
+        assert!(
+            opened.notes.iter().any(|n| n.contains("set aside")),
+            "{:?}",
+            opened.notes
+        );
         // An offered entry is served whole, its files entry with it; another is not.
         let entry = json::parse(opened.journal.entry(5).unwrap().unwrap().as_bytes()).unwrap();
-        assert_eq!(entry.get("lines").and_then(Value::as_array).map(<[Value]>::len), Some(2));
+        assert_eq!(
+            entry
+                .get("lines")
+                .and_then(Value::as_array)
+                .map(<[Value]>::len),
+            Some(2)
+        );
         assert!(opened.journal.entry(3).unwrap().is_none());
     }
 
@@ -1827,7 +1928,9 @@ mod tests {
     fn a_rewind_restores_a_unit_and_a_forced_one_overwrites_a_hand_edit() {
         let scratch = Scratch::new("rewind");
         let square = "Shapes/Square.class.st";
-        let journal = Journal::open(&scratch.build(), &scratch.src()).unwrap().journal;
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
         append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
         let hash = image_writes(&journal, &scratch, square, "square v2\n");
         append(
@@ -1854,33 +1957,61 @@ mod tests {
         // Rewind to unit 0: the image's write of unit 1 is taken back, and offered.
         let pending = Value::object([("id", Value::Int(41))]);
         journal.rewind(Some(0), false, pending.clone()).unwrap();
-        assert_eq!(fs::read_to_string(scratch.file(square)).unwrap(), "square v1\n");
+        assert_eq!(
+            fs::read_to_string(scratch.file(square)).unwrap(),
+            "square v1\n"
+        );
         let rec = record(&journal);
         assert_eq!(rec.get("pending"), Some(&pending));
         assert_eq!(rec.get("nextUnit"), Some(&Value::Int(2)));
         let recovered = rec.get("recovered").unwrap();
-        assert_eq!(recovered.get("reason").and_then(Value::as_str), Some("rewind"));
         assert_eq!(
-            recovered.get("offered").and_then(Value::as_array).map(<[Value]>::len),
+            recovered.get("reason").and_then(Value::as_str),
+            Some("rewind")
+        );
+        assert_eq!(
+            recovered
+                .get("offered")
+                .and_then(Value::as_array)
+                .map(<[Value]>::len),
             Some(1)
         );
         // The rewound session goes on: its recovery and start unit; then back to unit 1.
         let report = json::render(recovered);
         append(
             &journal,
-            &line(4, 2, "recovered", &format!(r#""to":0,"reason":"rewind","report":{report}"#)),
+            &line(
+                4,
+                2,
+                "recovered",
+                &format!(r#""to":0,"reason":"rewind","report":{report}"#),
+            ),
             false,
         );
         append(&journal, &snapshot_line(&journal, 5, 2, "recovered"), true);
         journal.rewind(Some(1), false, Value::Null).unwrap();
-        assert_eq!(fs::read_to_string(scratch.file(square)).unwrap(), "square v2\n");
+        assert_eq!(
+            fs::read_to_string(scratch.file(square)).unwrap(),
+            "square v2\n"
+        );
         // A hand edit is kept by a rewind, overwritten by a forced one — and kept in the store.
         fs::write(scratch.file(square), "by hand\n").unwrap();
         journal.rewind(Some(0), false, Value::Null).unwrap();
-        assert_eq!(fs::read_to_string(scratch.file(square)).unwrap(), "by hand\n");
+        assert_eq!(
+            fs::read_to_string(scratch.file(square)).unwrap(),
+            "by hand\n"
+        );
         journal.rewind(Some(0), true, Value::Null).unwrap();
-        assert_eq!(fs::read_to_string(scratch.file(square)).unwrap(), "square v1\n");
-        assert!(journal.layout().stored(&hex(&sha256(b"by hand\n"))).is_file());
+        assert_eq!(
+            fs::read_to_string(scratch.file(square)).unwrap(),
+            "square v1\n"
+        );
+        assert!(
+            journal
+                .layout()
+                .stored(&hex(&sha256(b"by hand\n")))
+                .is_file()
+        );
         assert!(journal.rewind(Some(9), false, Value::Null).is_err());
     }
 
@@ -1888,10 +2019,19 @@ mod tests {
     fn a_clean_stop_begins_a_new_session_and_five_are_kept() {
         let scratch = Scratch::new("sessions");
         for round in 0..7 {
-            let journal = Journal::open(&scratch.build(), &scratch.src()).unwrap().journal;
-            assert_eq!(record(&journal).get("state").and_then(Value::as_str), Some("new"));
+            let journal = Journal::open(&scratch.build(), &scratch.src())
+                .unwrap()
+                .journal;
+            assert_eq!(
+                record(&journal).get("state").and_then(Value::as_str),
+                Some("new")
+            );
             append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
-            fs::write(scratch.file("Shapes/Square.class.st"), format!("square {round}\n")).unwrap();
+            fs::write(
+                scratch.file("Shapes/Square.class.st"),
+                format!("square {round}\n"),
+            )
+            .unwrap();
             append(&journal, &line(2, 1, "stop", ""), true);
         }
         let previous = Layout::under(&scratch.build()).previous();
@@ -1903,15 +2043,24 @@ mod tests {
         assert_eq!(kept, BTreeSet::from(["1", "2", "3", "4"].map(String::from)));
         // The store keeps what the kept manifests name: package.st and the five squares of the
         // kept sessions (each session snapshotted the square the round before it wrote).
-        let stored = fs::read_dir(Layout::under(&scratch.build()).store()).unwrap().count();
+        let stored = fs::read_dir(Layout::under(&scratch.build()).store())
+            .unwrap()
+            .count();
         assert_eq!(stored, 1 + SESSIONS_KEPT);
         // A journal that does not read from its first line begins a new session, kept as the
         // previous one.
         let path = Layout::under(&scratch.build()).journal();
         fs::write(&path, b"garbage\n").unwrap();
         let opened = Journal::open(&scratch.build(), &scratch.src()).unwrap();
-        assert!(opened.notes.iter().any(|n| n.contains("could not be read")), "{:?}", opened.notes);
-        assert_eq!(fs::read(previous.join("1").join(JOURNAL_FILE)).unwrap(), b"garbage\n");
+        assert!(
+            opened.notes.iter().any(|n| n.contains("could not be read")),
+            "{:?}",
+            opened.notes
+        );
+        assert_eq!(
+            fs::read(previous.join("1").join(JOURNAL_FILE)).unwrap(),
+            b"garbage\n"
+        );
         let _ = H;
     }
 }

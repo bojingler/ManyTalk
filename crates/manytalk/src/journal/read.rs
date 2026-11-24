@@ -117,7 +117,9 @@ pub struct Reading {
 impl Reading {
     /// Whether the session ended cleanly: its last line a `stop`.
     pub fn ended_cleanly(&self) -> bool {
-        self.lines.last().is_some_and(|line| line.kind == Kind::Stop)
+        self.lines
+            .last()
+            .is_some_and(|line| line.kind == Kind::Stop)
     }
 
     /// The session's id its lines carry (ADR-035 K.6), the first line's.
@@ -569,8 +571,9 @@ fn check_change(change: &Value) -> Result<(), String> {
                 .ok_or("requires is no array")?;
             if requires.len() > 256
                 || !requires.iter().all(|r| {
-                    r.as_str()
-                        .is_some_and(|n| !n.is_empty() && n.len() <= MAX_NAME && !n.chars().any(char::is_control))
+                    r.as_str().is_some_and(|n| {
+                        !n.is_empty() && n.len() <= MAX_NAME && !n.chars().any(char::is_control)
+                    })
                 })
             {
                 return Err("requires are package names".to_string());
@@ -589,7 +592,14 @@ fn check_change(change: &Value) -> Result<(), String> {
 fn check_installed(change: &Value) -> Result<(), String> {
     allowed_keys(
         change,
-        &["kind", "className", "side", "selector", "category", "source"],
+        &[
+            "kind",
+            "className",
+            "side",
+            "selector",
+            "category",
+            "source",
+        ],
     )?;
     let kind = text_field(change, "kind", 32)?;
     const KINDS: [&str; 11] = [
@@ -624,9 +634,7 @@ fn check_installed(change: &Value) -> Result<(), String> {
 
 /// Whether `text` is a workspace handle: `w` and 16 hexadecimal digits (ADR-035 C.4).
 pub fn is_handle(text: &str) -> bool {
-    text.len() == 17
-        && text.starts_with('w')
-        && text[1..].bytes().all(|b| b.is_ascii_hexdigit())
+    text.len() == 17 && text.starts_with('w') && text[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Whether `text` is a SHA-256 in lower-case hexadecimal.
@@ -737,21 +745,19 @@ impl State {
     fn take(&mut self, line: &Line) {
         let change = line.value.get("change");
         match (line.kind, change) {
-            (Kind::CodeChange, Some(change)) => {
-                match change.get("kind").and_then(Value::as_str) {
-                    Some("methodSave" | "methodRemoval") => {
-                        if let Some(key) = key_of(change) {
-                            self.methods.insert(key, MethodState::Tools);
-                        }
+            (Kind::CodeChange, Some(change)) => match change.get("kind").and_then(Value::as_str) {
+                Some("methodSave" | "methodRemoval") => {
+                    if let Some(key) = key_of(change) {
+                        self.methods.insert(key, MethodState::Tools);
                     }
-                    Some("classRemoval") => {
-                        if let Some(class) = class_of_change(change) {
-                            self.forget_class(&class);
-                        }
-                    }
-                    _ => {}
                 }
-            }
+                Some("classRemoval") => {
+                    if let Some(class) = class_of_change(change) {
+                        self.forget_class(&class);
+                    }
+                }
+                _ => {}
+            },
             (Kind::Installed, Some(change)) => {
                 let kind = change.get("kind").and_then(Value::as_str).unwrap_or("");
                 match kind {
@@ -966,7 +972,10 @@ pub(crate) mod tests {
             seq,
             unit,
             "unitClosed",
-            &format!(r#""manifest":"{}","files":1,"intents":["checkpoint"]"#, "a".repeat(64)),
+            &format!(
+                r#""manifest":"{}","files":1,"intents":["checkpoint"]"#,
+                "a".repeat(64)
+            ),
         )
     }
 
@@ -1027,11 +1036,21 @@ pub(crate) mod tests {
             (line(1, 0, "nonsense", ""), "unknown kind"),
             (line(1, 0, "stop", r#""extra":1"#), "no field"),
             (
-                line(1, 0, "evaluation", r#""source":3,"handles":0,"outcome":"succeeded""#),
+                line(
+                    1,
+                    0,
+                    "evaluation",
+                    r#""source":3,"handles":0,"outcome":"succeeded""#,
+                ),
                 "source is no string",
             ),
             (
-                line(1, 0, "evaluation", r#""source":"x","handles":0,"outcome":"exploded""#),
+                line(
+                    1,
+                    0,
+                    "evaluation",
+                    r#""source":"x","handles":0,"outcome":"exploded""#,
+                ),
                 "outcome",
             ),
             (
@@ -1059,7 +1078,10 @@ pub(crate) mod tests {
             ("[1,2]".to_string(), "no object"),
             ("{nope".to_string(), "not JSON"),
         ] {
-            let reading = read(&text(&[closed(1, 0), bad.replace("\"seq\":1,", "\"seq\":2,")]));
+            let reading = read(&text(&[
+                closed(1, 0),
+                bad.replace("\"seq\":1,", "\"seq\":2,"),
+            ]));
             let (number, reason) = reading.stopped.clone().expect(why);
             assert_eq!(number, 2, "{why}");
             assert!(reason.contains(why), "{why}: {reason}");
@@ -1131,7 +1153,10 @@ pub(crate) mod tests {
                 10,
                 3,
                 "unitClosed",
-                &format!(r#""manifest":"{}","files":1,"intents":["recovered"]"#, "a".repeat(64)),
+                &format!(
+                    r#""manifest":"{}","files":1,"intents":["recovered"]"#,
+                    "a".repeat(64)
+                ),
             ),
             installed(11, 4, "half", "half ^ self / 2"),
         ];
@@ -1142,7 +1167,10 @@ pub(crate) mod tests {
         // At unit 2: double was saved through the tools after its evaluation installed it, triple
         // stays an evaluation's.
         let to2 = walk(&reading, 2).unwrap();
-        assert_eq!(to2.state.methods.get(&key("double")), Some(&MethodState::Tools));
+        assert_eq!(
+            to2.state.methods.get(&key("double")),
+            Some(&MethodState::Tools)
+        );
         assert!(matches!(
             to2.state.methods.get(&key("triple")),
             Some(MethodState::Installed { seq: 4, .. })

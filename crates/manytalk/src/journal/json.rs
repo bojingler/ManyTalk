@@ -385,15 +385,24 @@ mod tests {
     fn reads_what_the_journal_writes() {
         let value = parse(br#" {"seq":12,"kind":"codeChange","ws":null,"ok":true,"no":false,"files":["A/B.class.st"],"n":-3} "#).unwrap();
         assert_eq!(value.get("seq"), Some(&Value::Int(12)));
-        assert_eq!(value.get("kind").and_then(Value::as_str), Some("codeChange"));
+        assert_eq!(
+            value.get("kind").and_then(Value::as_str),
+            Some("codeChange")
+        );
         assert_eq!(value.get("ws"), Some(&Value::Null));
         assert_eq!(value.get("ok"), Some(&Value::Bool(true)));
         assert_eq!(value.get("n"), Some(&Value::Int(-3)));
         assert_eq!(
-            value.get("files").and_then(Value::as_array).map(<[Value]>::len),
+            value
+                .get("files")
+                .and_then(Value::as_array)
+                .map(<[Value]>::len),
             Some(1)
         );
-        assert_eq!(render(&value), r#"{"seq":12,"kind":"codeChange","ws":null,"ok":true,"no":false,"files":["A/B.class.st"],"n":-3}"#);
+        assert_eq!(
+            render(&value),
+            r#"{"seq":12,"kind":"codeChange","ws":null,"ok":true,"no":false,"files":["A/B.class.st"],"n":-3}"#
+        );
     }
 
     #[test]
