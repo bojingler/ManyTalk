@@ -1661,7 +1661,8 @@ before a write), ADR-008 (`changes.subscribe`, the read-only floor), A.4 (elicit
 extension taken), `corpus/Web-Server/PRIMITIVES.md`, `docs/web-tools.md`, `docs/cli.md`,
 `SECURITY.md` and the guide (G).
 
-**K.10 Questions for the administrator.**
+**K.10 Questions for the administrator.** *Decided 2026-11-24 (D140): every question as
+recommended — K1 (b), K2 (a), K3 (a), K4 (a), K5 (a), K6 (b), K7 (a), K8 yes; WS-MV4 is not built.*
 
 K1. **Claude Code and the browser on one image** (K.2 to K.5): (a) the dependency registry, its
 notices pulled in replies with the gate; (b) (a), and pushed as well by a watch task where Claude
