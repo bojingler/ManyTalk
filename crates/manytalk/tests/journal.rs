@@ -642,6 +642,39 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
     assert!(after.contains(r#""isError":false"#), "{after}");
     mcp.checkpoint();
     assert_eq!(units_closed(&project), before + 1, "the unit closed");
+
+    // WS-RJ1's held accept behind WS-MV3's elicitation (K.4 item 6): a client that can be asked
+    // asks the user with `accept`; the user's answer, never an argument, closes the unit over the
+    // hand edit, which its line names under `accepted`.
+    let mut text = read(&square);
+    text.push('\n');
+    std::fs::write(&square, text).unwrap();
+    let before = units_closed(&project);
+    let asking = META.replace(
+        r#""clientCapabilities":{}"#,
+        r#""clientCapabilities":{"elicitation":{}}"#,
+    );
+    mcp.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":900,"method":"tools/call","params":{{"name":"checkpoint","arguments":{{"accept":true}},{asking}}}}}"#
+    ));
+    let asked = mcp.response(900);
+    assert!(asked.contains(r#""resultType":"input_required""#), "{asked}");
+    assert!(asked.contains("Shapes/Square.class.st"), "{asked}");
+    let state = asked
+        .split(r#""requestState":""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("a requestState")
+        .to_string();
+    mcp.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":901,"method":"tools/call","params":{{"name":"checkpoint","arguments":{{"accept":true}},"requestState":"{state}","inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"accept"}}}}}},{asking}}}}}"#
+    ));
+    let accepted = mcp.response(901);
+    assert!(accepted.contains(r#""accept":true"#), "{accepted}");
+    mcp.call("image_info", "{}");
+    assert_eq!(units_closed(&project), before + 1, "accepted, the unit closed");
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    assert!(journal.contains("accepted"), "{journal}");
     mcp.stop();
     let _ = std::fs::remove_dir_all(&project);
 }

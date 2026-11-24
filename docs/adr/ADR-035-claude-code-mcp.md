@@ -4304,6 +4304,8 @@ last commit); these notes 13:54. A.4 is amended above as built.
   difference. `tests/mcp.rs` over real pipes: the notices, the gate, the approval in both eras and
   the watch task with `tasks/get` and `tasks/cancel`; the project's writes at toolset 2;
   `tests/journal.rs`' harness writes through a workspace on its base; the parser's tests.
+  `McpHttpTest`: a legacy session's answer to the endpoint's `elicitation/create`, POSTed as a
+  response, resuming the call on its own exchange.
 
 **Departures and readings of K, each with its reason.**
 
