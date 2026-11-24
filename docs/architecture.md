@@ -2497,19 +2497,33 @@ registration —, within the bounds of 2 000 registrations a workspace and 500 a
 the class and then dropping the oldest implicit ones. The browser's views (WS-MV2) and the MCP
 workspaces' reads, `watch` and the notices in replies (WS-MV3) build on it.
 
+*The browser on the stream (ADR-035 K.3; slice WS-MV2).* The page's browser is a view of the code:
+`ToolSession`'s `changes.watch` registers what it shows as `CodeAspect`s for a `CodeDependent` of
+its own (the tab's session and the view, a `ToolView` with its queue), and its notices drive the
+browser's reloads; a gap reloads what it shows and checks the open editor against the image. The
+editors keep a base — an epoch, a class's header and comment, or *absent* for a New pane, which
+`PackageManager`'s turn compares as it compares a journal replay's prior state, in the one form
+an MCP write's base takes too (an expectation list) — and a conflict is
+shown side by side (`web/mt-browser.js`), never overwritten. The page keeps the stream itself
+(`web/mt-changes.js`: the Changes view, Follow), reads the marks of what the MCP workspaces depend
+on (`changes.marks`, the registry's owners by prefix), and the listener actor (`HttpServer`) carries
+the sessions' activity to the Processes views.
+
 *Notices, the gate and the user's approval (ADR-035 K.4; the administrator's decision D140; slice
 WS-MV3).* Each MCP workspace is a `CodeDependent` whose queue the endpoint drains into its pending
 notices; a read naming the workspace registers what it read from the stream's `seq` before it, a
 write its target. A reply to a call naming the workspace heads its notices, which delivers them,
 in batches within what Claude Code keeps whole (an error reply's 9 500 characters, a success's
 45 000); before a call that changes or runs code the endpoint flushes the notifier and refuses the
-call with `dependenciesChanged` while any is undelivered. A workspace's evaluation cannot launder
-another writer's method: the install point refuses it (`CodeChangeConflict`, from the notifier's
-record of each method's last writer). Every write carries a base — the target's kind, the epoch
+call with `dependenciesChanged` while any is undelivered. A workspace's evaluation cannot install
+or remove another writer's method — the install point refuses it (`CodeChangeConflict`, from the
+notifier's record of each method's last writer) — nor rebind the change journal's writer or origin
+to pose as another (`ChangeJournalBinding`); its class-level changes are not refused yet. Every write carries a base — the target's kind, the epoch
 it was read at and the image's hash of its text —, checked against the target now and the
 endpoint's record of each target's latest writer, which the endpoint's change feed keeps and the
 change journal restores at a start, and again in the package manager's turn against the state the
-write read before its check (`PackageManager class >> stateTextOf:`); a write whose target's
+write read before its check (`PackageManager class >> expectationOf:`, the expectation list the
+class pane's base uses too); a write whose target's
 latest writer is another
 asks the user by MCP elicitation — 2026-07-28's `input_required` with a `requestState` naming a
 record of the endpoint's (`McpApproval`, single-use, ten minutes), the legacy era's

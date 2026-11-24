@@ -6,11 +6,13 @@ What follows: several tabs are served concurrently, and an evaluation that does 
 
 Durable tool sessions (the administrator's decision D42, slice WS-E9.0; ADR-008 as amended). The connection table is also the table of the tool sessions: a connection task that upgraded to a WebSocket asks attach:handle:queue:token: — a request served between two slices — with the session id its page presented (or nil), its socket handle, the reference of a fresh request queue and a fresh SessionToken. A live session that presents that id (compared in constant time over every record, ServerConnection >> presents:) is handed the socket as a SessionRequest #attach on its queue — a reload reattaches to its session, and a second tab presenting the id takes it over — and the answer is #attached: the asking task leaves the socket open and ends. Otherwise — no id, an unknown one, a retired one — the asking task's own record becomes a new session (beSession:number:queue:) under the next session number, which is the answer; the task then runs the session. retireSession: forgets a session's id when its grace period has ended (its front process asks, ToolSession), cancelConnection: forgets it before it cancels the task, and cancelEvaluation: (server.cancelEvaluation, ADR-021 D.5's kind) hands a #cancelEvaluation to the session whose evaluation runs in the given process — its evaluator recorded the pid in cell 3 of the control cell — so that the session cancels its own evaluation: the cancellation capability of an evaluation stays with the session's front process, which made the request (ADR-011 C.5), and a session never holds another session's capability. reserveSessionNumber (slice WS-MC1a) hands the MCP endpoint the next session number for a workspace, so the tabs and the workspaces are numbered together. Under manytalk mcp --web-port (slice WS-MC1b) the endpoint also announces its workspaces (addMcpWorkspace:control:, removeMcpWorkspace:) and a queue for their cancels (adoptMcpCancels:), so that a tab's Cancel… of a workspace's evaluation, which no connection of mine runs, goes on that queue (cancelMcpEvaluation:) and the endpoint hands it to the workspace's session.
 
-Under manytalk serve --mcp (ADR-035 C.5, D.3; slice WS-MC3) I carry the route of /mcp (mcpRoute:, an HttpMcpRoute: the MCP token's text, the endpoint inbox's reference, the exchange class) into the listener actor and every connection task, whose handler serves /mcp beside the page and /ws, and every handler knows the bound port, which its Host and Origin rules name. stop also puts the end of serving on the endpoint's inbox, without waiting, so that the endpoint closes every workspace with the server."
+Under manytalk serve --mcp (ADR-035 C.5, D.3; slice WS-MC3) I carry the route of /mcp (mcpRoute:, an HttpMcpRoute: the MCP token's text, the endpoint inbox's reference, the exchange class) into the listener actor and every connection task, whose handler serves /mcp beside the page and /ws, and every handler knows the bound port, which its Host and Origin rules name. stop also puts the end of serving on the endpoint's inbox, without waiting, so that the endpoint closes every workspace with the server.
+
+The server's activity (ADR-035 K.3; slice WS-MV2). A session's Processes view subscribes a counting SharedQueue (subscribeActivity:, unsubscribeActivity:, one-way messages of ToolSession's activity.subscribe), and I put on it what happens to my sessions, as read-only records { kind. session number. role. name. wall-clock milliseconds }: a new session (#sessionOpened, attach:handle:queue:token:) and a retired one (#sessionClosed, retireSession:), an MCP workspace opened and closed (#workspaceOpened, #workspaceClosed: addMcpWorkspace:control:, removeMcpWorkspace:), and what the sessions note of their evaluations and test runs (noteActivity:: #evaluationStarted, #evaluationEnded, #evaluationCancelled); a queue with no room counts what it misses and is told by a gap mark (ServiceSubscribers' counting queues). Nothing of an evaluation is read: a kind, a number and a name."
 Class {
 	#name : #HttpServer,
 	#superclass : #IdentityObject,
-	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections', 'sourcesWriter', 'lastSession', 'mcpWorkspaces', 'mcpCancels', 'mcpRoute' ],
+	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections', 'sourcesWriter', 'lastSession', 'mcpWorkspaces', 'mcpCancels', 'mcpRoute', 'activity' ],
 	#category : 'Web-Server'
 }
 
@@ -251,6 +253,7 @@ HttpServer >> attach: aPresentedIdOrNil handle: aHandle queue: aQueueReference t
 	requester isNil ifTrue: [ ^ #unknown ].
 	lastSession := (lastSession ifNil: [ 0 ]) + 1.
 	requester beSession: aSessionToken number: lastSession queue: aQueueReference.
+	self publishActivity: { #sessionOpened. lastSession. #tab. nil }.
 	^ lastSession
 ]
 
@@ -271,6 +274,7 @@ HttpServer >> retireSession: aPid [
 	record := connections detect: [ :each | each pid = aPid and: [ each isSession ] ] ifNone: [ nil ].
 	record isNil ifTrue: [ ^ #notFound ].
 	record retireSession.
+	self publishActivity: { #sessionClosed. record number. #tab. nil }.
 	^ #retired
 ]
 
@@ -296,13 +300,50 @@ HttpServer >> adoptMcpCancels: aQueueReferenceOrNil [
 HttpServer >> addMcpWorkspace: aNumber control: aControl [
 	"A request of the MCP endpoint: a workspace it opened, its session number and its control cell, from whose third cell I read the pid of the evaluation it runs (as a tab's, ServerConnection >> evaluationPid). No connection of mine: the workspace is the endpoint's. Answers true."
 	mcpWorkspaces := (mcpWorkspaces reject: [ :each | (each at: 1) = aNumber ]) addLast: { aNumber. aControl }; yourself.
+	self publishActivity: { #workspaceOpened. aNumber. #mcp. nil }.
 	^ true
 ]
 
 { #category : #'mcp workspaces' }
 HttpServer >> removeMcpWorkspace: aNumber [
 	"A message of the MCP endpoint: the workspace of session aNumber was closed."
-	mcpWorkspaces := mcpWorkspaces reject: [ :each | (each at: 1) = aNumber ]
+	mcpWorkspaces := mcpWorkspaces reject: [ :each | (each at: 1) = aNumber ].
+	self publishActivity: { #workspaceClosed. aNumber. #mcp. nil }
+]
+
+{ #category : #activity }
+HttpServer >> activity [
+	"The subscribers of the server's activity: counting queues of the sessions whose Processes view listens (ADR-035 K.3; slice WS-MV2)."
+	^ activity ifNil: [ activity := ServiceSubscribers sending: #activity: ]
+]
+
+{ #category : #activity }
+HttpServer >> subscribeActivity: aQueueReference [
+	"A session's message (ToolSession >> subscribeActivity:; ADR-035 K.3, slice WS-MV2): put what happens to the server's sessions on the SharedQueue aQueueReference names — a session or an MCP workspace opened or closed, an evaluation or a test run started, ended or cancelled — as records { kind. session number. role. name. wall-clock milliseconds }, counting what it has no room for (an Integer gap mark before the next record), my turns its one producer. Something that is no queue's reference is ignored."
+	(ServiceSubscribers isSubscriber: aQueueReference) ifFalse: [ ^ self ].
+	(aQueueReference isKindOf: ActorReference) ifTrue: [ ^ self ].
+	self activity addCounting: aQueueReference
+]
+
+{ #category : #activity }
+HttpServer >> unsubscribeActivity: aQueueReference [
+	"A session's message: drop its activity queue."
+	self activity remove: aQueueReference
+]
+
+{ #category : #activity }
+HttpServer >> noteActivity: aRecord [
+	"A session's message (ToolSession >> noteActivity:): { kind. session number. role. name } — #evaluationStarted, #evaluationEnded or #evaluationCancelled —, published with the time I took it. Anything else is ignored."
+	((aRecord isKindOf: Array) and: [ aRecord size = 4 and: [ (aRecord at: 1) isSymbol ] ]) ifFalse: [ ^ self ].
+	self publishActivity: aRecord
+]
+
+{ #category : #activity }
+HttpServer >> publishActivity: aRecord [
+	"Put { kind. session. role. name } and the wall clock's milliseconds now on every activity queue, as a read-only Array (values alone cross into the sessions)."
+	activity isNil ifTrue: [ ^ self ].
+	activity isEmpty ifTrue: [ ^ self ].
+	activity publish: (aRecord, { SystemClock wallMillis }) asReadOnlyCopy
 ]
 
 { #category : #'mcp workspaces' }

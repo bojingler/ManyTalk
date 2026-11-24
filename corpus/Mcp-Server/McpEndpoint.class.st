@@ -1915,8 +1915,8 @@ McpEndpoint >> ask: anOperation args: someArguments for: aCall [
 
 { #category : #bases }
 McpEndpoint >> expectationsOf: someTargets [
-	"What a write expects of its targets in PackageManager's turn: { key. state's text } for each, the state as the manager reads it for a change (PackageManager stateTextOf:), read before the write's bases are checked (refusesBase:of:for:), so that a change landing between the check and the turn — which a base checked here alone let through — makes the turn refuse the write as stale (the review of slice WS-MV3, carried over from WS-MV2's review, m5)."
-	^ (someTargets collect: [ :each | { each at: 'key'. PackageManager stateTextOf: (each at: 'key') } asReadOnlyCopy ]) asArray asReadOnlyCopy
+	"What a write expects of its targets in PackageManager's turn: an expectation list's entry for each — { key. state's text }, for a class { key. state's text. comment } —, the state as the manager reads it for a change (PackageManager expectationOf:, the list the browser's class pane passes too since the merge with slice WS-MV2), read before the write's bases are checked (refusesBase:of:for:), so that a change landing between the check and the turn — which a base checked here alone let through — makes the turn refuse the write as stale (the review of slice WS-MV3, carried over from WS-MV2's review, m5)."
+	^ (someTargets collect: [ :each | PackageManager expectationOf: (each at: 'key') ]) asArray asReadOnlyCopy
 ]
 
 { #category : #bases }

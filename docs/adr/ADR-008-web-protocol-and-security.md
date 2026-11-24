@@ -1397,3 +1397,28 @@ tab's dependent registrations end with it, releases them in the dependency regis
 `code.changed` carried, plus who made a change (a session's number, a workspace's handle) and its
 package, to a holder of the page token, who already has full control of the image. The shapes are in
 `docs/web-tools.md`.
+
+## Amendment (ADR-035 K.2, K.3; D140; slice WS-MV2, 2026-11-24): the views, the bases, the activity
+
+The page's **views** register what they show: `changes.watch { view, items }` →
+`{ view, seq, count }` replaces the named view's registrations (`items` the aspects
+`{ kind, class?, side?, selector?, package? }`), the view a dependent of its own in the registry
+(the tab's session number and the view), whose notices the session pushes as `changes.changed` with
+`view` and `aspect` and whose gaps as `changes.gap { view, lost, dropped? }`; a tab's own changes
+reach none of its views. The stream of WS-MV1's amendment stays whole — the page's Changes view
+reads it —, with `changes.list { limit? }` (the ring newest first) and `changes.versions { seq }` (a
+record's two sources). `changes.marks` answers what the MCP workspaces' registrations name, by owner
+word. The editors' **bases**: `code.save` and `code.defineClass` take `absent: true` for a New pane,
+refused `stale { exists: true }` when the target exists, and `code.defineClass` takes
+`base: { definition, comment, state }` — `state` the class's deciding parts `code.class` answers —,
+refused `stale { definition, comment, state }` when the class changed since (the deciding parts and
+the comment compared in `PackageManager`'s turn) and `stale { removed: true }` when it was removed;
+`code.source` answers `retired`. Since the slice's review a new version of a class, its removal and
+its definition under the name make a save of any of its methods on an earlier epoch stale.
+`activity.subscribe` / `activity.unsubscribe` → `true` subscribe the session to the **listener's
+activity**, pushed as `activity { kind, session, role, name, time }` — sessions and MCP workspaces
+opened and closed, evaluations and test runs started, ended and cancelled — or
+`{ kind: gap, lost }`. The security model is unchanged: everything here reaches a holder of the page
+token, who has full control of the image already; the marks name a workspace's handle and what its
+registrations name, never the model's text, and the activity a session's number, its role and a
+workspace's name, never an evaluation's source or result. The shapes are in `docs/web-tools.md`.

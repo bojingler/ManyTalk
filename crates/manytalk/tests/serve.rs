@@ -696,6 +696,7 @@ fn serves_the_assets_from_a_directory() {
         "mt-transcript.js",
         "mt-workspace.js",
         "mt-browser.js",
+        "mt-changes.js",
         "mt-processes.js",
         "mt-regions.js",
         "mt-inspector.js",

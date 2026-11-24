@@ -36,11 +36,13 @@ Tests in the running image (ADR-035 E.3; slice WS-MC2). test.run { package?, cla
 
 Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:) and its logical stack, an unknown package, class or selector notFound, server.stop and server.cancelConnection without a listener unavailable, a cancel of the session's own connection ownConnection, an evaluation cancelled from a Processes view evaluationCancelled, the editing refusals compileFailed, stale and refused (above), the inspector's notReadable, notFound and refused (above) — inspect.elements' among them —, and lifecycle.closeActor's refused (above).
 
-The stream of code changes and the dependency registry (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV1). changes.subscribe { since?, life? } (life since the review's n3: the stream's run, answered beside seq, a since of another run replayed as a gap) subscribes this session's stream queue (changeQueueCapacity items) with SystemChangeNotifier, counting what it misses — with since, replaying from the notifier's ring in the same turn (subscribeCountingGaps:since:) — and answers { seq }, the seq published last; run pushes each record as changes.changed { kind, class, side, selector, epoch, seq, package, origin, workspace, time } (describeStreamChange:; origin the record's writer, time when it was made) and each gap mark as changes.gap { lost }, flushing the notifier every streamFlushMillis meanwhile so that the backstop's gaps reach the tab (flushStreamIfDue; the review's m1); changes.unsubscribe and the end of the session withdraw it. Until the browser's views register what they show (WS-MV2: CodeAspect >> addDependent: with CodeDependent tab: number view: aViewId notifying: …), a subscribed tab is a dependent of every aspect. My writer — 'workspace w…', 'browser session 3' (an evaluator's its session's, sessionNumber), 'mcp' — is the owner word of my dependent; an evaluation and a test run of mine run under ChangeJournal writer bound to 'evaluation in ' and it (asEvaluationDo:), so that the records they make name them, and the end of the session releases my registrations (releaseRegistrations)."
+The stream of code changes and the dependency registry (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV1). changes.subscribe { since?, life? } (life since the review's n3: the stream's run, answered beside seq, a since of another run replayed as a gap) subscribes this session's stream queue (changeQueueCapacity items) with SystemChangeNotifier, counting what it misses — with since, replaying from the notifier's ring in the same turn (subscribeCountingGaps:since:) — and answers { seq }, the seq published last; run pushes each record as changes.changed { kind, class, side, selector, epoch, seq, package, origin, workspace, time } (describeStreamChange:; origin the record's writer, time when it was made) and each gap mark as changes.gap { lost }, flushing the notifier every streamFlushMillis meanwhile so that the backstop's gaps reach the tab (flushStreamIfDue; the review's m1); changes.unsubscribe and the end of the session withdraw it. Until the browser's views register what they show (WS-MV2: CodeAspect >> addDependent: with CodeDependent tab: number view: aViewId notifying: …), a subscribed tab is a dependent of every aspect. My writer — 'workspace w…', 'browser session 3' (an evaluator's its session's, sessionNumber), 'mcp' — is the owner word of my dependent; an evaluation and a test run of mine run under ChangeJournal writer bound to 'evaluation in ' and it (asEvaluationDo:), so that the records they make name them, and the end of the session releases my registrations (releaseRegistrations).
+
+The page's views and several writers (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV2). changes.watch { view, items } registers what one view of the page shows — the browser's lists and panes are the view 'browser' — as CodeAspects (aspectOf:), replacing what it registered before (watchView:id:): each view is a dependent of its own, my writer and the view (dependentOfView:queue:, CodeDependent tab:view:notifying:'s form), with a queue of its own (a ToolView), which run drains into changes.changed { view, aspect, … } and changes.gap { view, lost, dropped? } (viewOutput:of:); my tab's own changes reach none of its views (the registry re-bases them), and the page applies its own evaluations' from the stream. The editor's base: code.save { absent: true } of a New method pane and code.defineClass { absent: true } of a New class pane are applied expecting the target's absence in PackageManager's turn (applyExpectingAbsent:change:, the replay's check of WS-RJ1) and refused stale { exists: true } once another writer made it (replyExists:text:); code.defineClass { base: { definition, comment, state } } of the class pane over an existing class is refused stale { definition, comment, state } — theirs — when the class's header or comment is no longer what the pane loaded (replyClassStale:class:; the header compared in my process, the deciding parts and the comment again in PackageManager's turn, classBaseOf:class:), and stale { removed: true } when the class was removed since; code.class answers state for it, and code.source answers retired, which the page takes for a method gone with its class; since the slice's review a new version of a class, its removal and its definition under the name stale every method's epoch (SystemChangeNotifier class >> replacesMethods:); a method's stale refusal no longer invites a second save: the page compares. changes.list { limit? } answers the ring's latest records newest first and changes.versions { seq } a record's two sources (the Changes view); changes.marks answers what the MCP workspaces' registrations name (SystemChangeNotifier aspectsWithOwnersBeginning:), the browser's marks. activity.subscribe subscribes my activity queue with the listener actor (HttpServer >> subscribeActivity:), whose records of sessions and workspaces opened and closed and of evaluations started, ended and cancelled (noteActivity:, from forward:op:args:id: and deliver:) run pushes as activity events; activity.unsubscribe and the end of the session withdraw it. The end of the session releases every view's registrations with mine."
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'writing' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing' ],
 	#category : 'Web-Tools'
 }
 
@@ -474,6 +476,13 @@ ToolSession >> pump [
 		[ stream isEmpty or: [ connection isNil ] ] whileFalse: [ | item |
 			item := stream next.
 			(streamSubscribed and: [ (self streamOutput: item) not ]) ifTrue: [ ^ false ] ] ].
+	views isNil ifFalse: [
+		views do: [ :view |
+			[ view queue isEmpty or: [ connection isNil ] ] whileFalse: [
+				(self viewOutput: view queue next of: view) ifFalse: [ ^ false ] ] ] ].
+	activityQueue isNil ifFalse: [
+		[ activityQueue isEmpty or: [ connection isNil ] ] whileFalse: [
+			(self activityOutput: activityQueue next) ifFalse: [ ^ false ] ] ].
 	^ true
 ]
 
@@ -495,6 +504,7 @@ ToolSession >> finish [
 	self unsubscribeTranscript.
 	self unsubscribeChanges.
 	self unsubscribeStream.
+	self unsubscribeActivity.
 	self releaseRegistrations.
 	requests isNil ifTrue: [ ^ self ].
 	retired := true.
@@ -767,7 +777,8 @@ ToolSession >> forward: aRequestText op: op args: args id: id [
 		do: [ :error | ^ self replyError: id tag: 'unavailable' text: 'the session''s evaluator takes no request: ', (self failureText: error) ].
 	given := args at: 'purpose' ifAbsent: [ nil ].
 	purpose := (given isKindOf: String) ifTrue: [ given ] ifFalse: [ nil ].
-	answers add: (EvaluatorRequest task: task id: id operation: op generation: generation purpose: purpose)
+	answers add: (EvaluatorRequest task: task id: id operation: op generation: generation purpose: purpose).
+	(op = 'eval.evaluate' or: [ op = 'test.run' ]) ifTrue: [ self noteActivity: #evaluationStarted ]
 ]
 
 { #category : #'durable sessions' }
@@ -781,6 +792,8 @@ ToolSession >> deliver: anEvaluatorRequest [
 	"Send the answer on the connection that asked; an evaluation answered for an earlier connection, or while none is attached, becomes eval.completed — pushed now, or kept for the next connection (the grace period starting again) —; any other answer of an earlier connection is dropped, its page being gone."
 	| text |
 	text := self answerTextOf: anEvaluatorRequest.
+	(anEvaluatorRequest isEvaluation or: [ anEvaluatorRequest isTestRun ]) ifTrue: [
+		self noteActivity: (anEvaluatorRequest task awaitOutcome isCancelled ifTrue: [ #evaluationCancelled ] ifFalse: [ #evaluationEnded ]) ].
 	(anEvaluatorRequest generation = generation and: [ connection notNil ]) ifTrue: [ ^ self sendText: text ].
 	anEvaluatorRequest isEvaluation ifFalse: [ ^ self ].
 	completion := self completionOf: text purpose: anEvaluatorRequest purpose.
@@ -924,6 +937,14 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'changes.subscribe' ifTrue: [ ^ self subscribeStream: args id: id ].
 	op = 'changes.unsubscribe' ifTrue: [
 		self unsubscribeStream.
+		^ self reply: id result: true ].
+	op = 'changes.watch' ifTrue: [ ^ self watchView: args id: id ].
+	op = 'changes.list' ifTrue: [ ^ self listChanges: args id: id ].
+	op = 'changes.versions' ifTrue: [ ^ self changeVersions: args id: id ].
+	op = 'changes.marks' ifTrue: [ ^ self marks: args id: id ].
+	op = 'activity.subscribe' ifTrue: [ ^ self subscribeActivity: id ].
+	op = 'activity.unsubscribe' ifTrue: [
+		self unsubscribeActivity.
 		^ self reply: id result: true ].
 	op = 'transcript.subscribe' ifTrue: [
 		self subscribeTranscript.
@@ -1587,7 +1608,7 @@ ToolSession >> classDescription: args id: id [
 
 { #category : #'operations - browsing' }
 ToolSession >> describeClass: aClass [
-	"code.class's answer: the summary, the package, the comment, the variables, the header (definitionOf:), the value class's descriptor or the exception's schema, and since slice WS-E8.2 retired, version and, for a retired class, identityHash (ADR-021 C.5: code.class shows the version and whether it is retired)."
+	"code.class's answer: the summary, the package, the comment, the variables, the header (definitionOf:), the value class's descriptor or the exception's schema, and since slice WS-E8.2 retired, version and, for a retired class, identityHash (ADR-021 C.5: code.class shows the version and whether it is retired); since slice WS-MV2, for a class bound to its name, state — its deciding parts as PackageManager's turn compares them (classStateOf:), the class pane's base with the comment."
 	| result |
 	result := self classSummary: aClass.
 	result
@@ -1599,7 +1620,9 @@ ToolSession >> describeClass: aClass [
 		at: 'definition' put: (self definitionOf: aClass);
 		at: 'retired' put: (self isRetiredClass: aClass);
 		at: 'version' put: (self versionOf: aClass).
-	(self isRetiredClass: aClass) ifTrue: [ result at: 'identityHash' put: aClass identityHash ].
+	(self isRetiredClass: aClass)
+		ifTrue: [ result at: 'identityHash' put: aClass identityHash ]
+		ifFalse: [ result at: 'state' put: (self classStateOf: aClass) ].
 	aClass isValueClass ifTrue: [
 		aClass valueDescriptor ifNotNil: [ :descriptor | self describeValue: descriptor into: result ] ].
 	(ExceptionEscapeSchema for: aClass) ifNotNil: [ :schema |
@@ -1845,7 +1868,7 @@ ToolSession >> protocols: args id: id [
 
 { #category : #'operations - browsing' }
 ToolSession >> source: args id: id [
-	"code.source: the source, category, primitive name and pragmas of one method, and the code-modification epoch at the read (read before the method, so that a change between the two makes a later save stale rather than fresh), which code.save takes back as its epoch for PackageManager's staleness check (ADR-021 C.2); and since slice WS-E8.2 generated, whether the method is the class side's initializeDeclaredBindings the class header generates (isGeneratedMethod:; ADR-021 F.1): derived, never saved or removed — the browser shows it read-only."
+	"code.source: the source, category, primitive name and pragmas of one method, and the code-modification epoch at the read (read before the method, so that a change between the two makes a later save stale rather than fresh), which code.save takes back as its epoch for PackageManager's staleness check (ADR-021 C.2); since slice WS-MV2 retired, whether the class is a retired version — which a name finds when no class is bound to it any more: the browser takes such a method for a removed one —; and since slice WS-E8.2 generated, whether the method is the class side's initializeDeclaredBindings the class header generates (isGeneratedMethod:; ADR-021 F.1): derived, never saved or removed — the browser shows it read-only."
 	| behavior selector epoch method |
 	behavior := self behaviorFor: args id: id.
 	behavior isNil ifTrue: [ ^ self ].
@@ -1861,6 +1884,7 @@ ToolSession >> source: args id: id [
 		at: 'pragmas' put: (method pragmas collect: [ :each | self describePragma: each ]);
 		at: 'epoch' put: epoch;
 		at: 'generated' put: (self isGeneratedMethod: method);
+		at: 'retired' put: (self isRetiredClass: behavior instanceSide);
 		yourself)
 ]
 
@@ -2974,8 +2998,8 @@ ToolSession >> ledgerDiagnostics [
 
 { #category : #'operations - editing' }
 ToolSession >> save: args id: id [
-	"code.save { class, side, source, category, epoch? } (ADR-021 D.1, D.2, C.2; section 28.3): one PackageManager apply: of a MethodSave (WS-C8.1). In the manager's turn the source is compiled as a method of the class or metaclass, the save is refused as stale when the method changed since the epoch the page read it at (any announced writer's change), and the method is installed through Behavior >> addSelector:withMethod:, which publishes the method dictionary's new version, advances the code-modification epoch and announces #methodAdded or #methodChanged; the answer is { selector, category, epoch, warnings } with the epoch read after the install. Every refusal comes before any effect and maps onto D.1's error tags (reply:refusal:): compileFailed { line, column, text }, stale { epoch }, refused { reason, properties } (a protected selector of a value class: ProtectedSemanticsError, section 1.10), notFound. A request the manager cannot be asked — inside a transaction, TransactionEffectError — is refused { reason, properties } here, and so, since slice WS-E8.2, are a save of the class side's generated initializeDeclaredBindings, which the class header derives (ADR-021 F.1; refusedDerived:), and a save addressed to a retired version (editableBehaviorFor:id:). warnings are the saved method's boundary-capture warnings since slice WS-E8.2 (methodWarningsFor:in:, MethodCompiler warningsFor:in:, worded as eval.evaluate words its own). With a sources writer (manytalk serve --sources-dir) the class's Tonel files are rewritten after the install (writeSourcesOf:in:categories:into:): the reply gains written, and a file not written adds a sentence to warnings; the image keeps the change either way."
-	| behavior source category epoch categories outcome result |
+	"code.save { class, side, source, category, epoch? | absent? } (ADR-021 D.1, D.2, C.2; section 28.3; absent since slice WS-MV2, ADR-035 K.3: a New method pane's base — refused stale { exists: true } when the method exists by the manager's turn, applyExpectingAbsent:change:): one PackageManager apply: of a MethodSave (WS-C8.1). In the manager's turn the source is compiled as a method of the class or metaclass, the save is refused as stale when the method changed since the epoch the page read it at (any announced writer's change), and the method is installed through Behavior >> addSelector:withMethod:, which publishes the method dictionary's new version, advances the code-modification epoch and announces #methodAdded or #methodChanged; the answer is { selector, category, epoch, warnings } with the epoch read after the install. Every refusal comes before any effect and maps onto D.1's error tags (reply:refusal:): compileFailed { line, column, text }, stale { epoch }, refused { reason, properties } (a protected selector of a value class: ProtectedSemanticsError, section 1.10), notFound. A request the manager cannot be asked — inside a transaction, TransactionEffectError — is refused { reason, properties } here, and so, since slice WS-E8.2, are a save of the class side's generated initializeDeclaredBindings, which the class header derives (ADR-021 F.1; refusedDerived:), and a save addressed to a retired version (editableBehaviorFor:id:). warnings are the saved method's boundary-capture warnings since slice WS-E8.2 (methodWarningsFor:in:, MethodCompiler warningsFor:in:, worded as eval.evaluate words its own). With a sources writer (manytalk serve --sources-dir) the class's Tonel files are rewritten after the install (writeSourcesOf:in:categories:into:): the reply gains written, and a file not written adds a sentence to warnings; the image keeps the change either way."
+	| behavior source category epoch absent categories outcome result |
 	behavior := self editableBehaviorFor: args id: id.
 	behavior isNil ifTrue: [ ^ self ].
 	source := self stringArgument: 'source' of: args.
@@ -2984,15 +3008,20 @@ ToolSession >> save: args id: id [
 	(category isNil or: [ category isKindOf: String ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'category must be a string or null' ].
 	epoch := args at: 'epoch' ifAbsent: [ nil ].
 	(epoch isNil or: [ epoch isInteger ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'epoch must be an integer or null' ].
+	absent := self absentArgumentOf: args id: id.
+	absent isNil ifTrue: [ ^ self ].
+	(absent and: [ epoch notNil ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'a save names the epoch it read the method at, or absent for a new method: not both' ].
 	(self isSaveOfGeneratedMethod: source in: behavior) ifTrue: [ ^ self refusedDerived: id ].
 	(self applicationPackages ifNotNil: [ :application | | selector |
 		selector := [ (Parser parseMethod: source) selector ] on: Error do: [ :error | error return: nil ].
 		selector ifNotNil: [ self kernelRefusalOfMethod: selector in: behavior category: (self categorySymbol: category) application: application ] ])
 			ifNotNil: [ :text | ^ self replyRefusedKernel: id text: text properties: { behavior name } ].
 	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
-	outcome := [ self applyCodeChange: (MethodSave behavior: behavior source: source category: (self categorySymbol: category) epoch: epoch) ]
+	outcome := [ self applyExpectingAbsent: absent change: (MethodSave behavior: behavior source: source category: (self categorySymbol: category) epoch: epoch) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
+	(absent and: [ outcome isRefusal and: [ outcome tag == #stale ] ]) ifTrue: [
+		^ self replyExists: id text: behavior name asString, ' >> ', (self selectorOfSource: source), ' exists in the image, and a new method''s save expects none: nothing changed — compare the two' ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := Dictionary new
 		at: 'selector' put: outcome selector asString;
@@ -3493,7 +3522,7 @@ ToolSession >> askSourcesWriter: aSelector with: someArguments [
 
 { #category : #'operations - editing' }
 ToolSession >> reply: id refusal: aCodeChangeRefusal [
-	"PackageManager's refusal (ADR-021 C.2, D.1, D.2) as D.1's error reply: compileFailed { line, column, text } (the compiler's position parsed from its message — a class header's that does not read; null for a class definition's methods, which its text lists, ADR-021's notes of slice C8.2), stale { epoch } (the epoch of the method's last change, with which a second save overwrites deliberately), refused { reason, properties } (the refusing exception's class name and what the refusal concerns: the selectors, a header's deciding properties, the subclasses that keep a class) and, for a refused header change or new version, classification { kind, properties, newVersionPossible, subclasses, text } (describeClassification:; slice WS-E8.2), and the other tags — notFound, unavailable — with their text."
+	"PackageManager's refusal (ADR-021 C.2, D.1, D.2) as D.1's error reply: compileFailed { line, column, text } (the compiler's position parsed from its message — a class header's that does not read; null for a class definition's methods, which its text lists, ADR-021's notes of slice C8.2), stale { epoch } (the epoch of the method's last change: the new base a deliberate replacement names), refused { reason, properties } (the refusing exception's class name and what the refusal concerns: the selectors, a header's deciding properties, the subclasses that keep a class) and, for a refused header change or new version, classification { kind, properties, newVersionPossible, subclasses, text } (describeClassification:; slice WS-E8.2), and the other tags — notFound, unavailable — with their text."
 	| tag |
 	tag := aCodeChangeRefusal tag.
 	tag == #compileFailed ifTrue: [ ^ self replyCompileFailed: id text: aCodeChangeRefusal text ].
@@ -3566,10 +3595,10 @@ ToolSession >> replyRefused: id error: anException selector: aSelectorOrNil [
 
 { #category : #'operations - editing' }
 ToolSession >> replyStale: id epoch: anEpoch [
-	"stale { epoch } (D.1, C.2): the method changed since the page loaded its source; epoch is the epoch of that change (PackageManager's refusal), with which a second save overwrites deliberately."
+	"stale { epoch } (D.1, C.2): the method changed since the page loaded its source; epoch is the epoch of that change (PackageManager's refusal), the new base a save that replaces it deliberately names — since slice WS-MV2 (ADR-035 K.3) after the page showed the two versions side by side: the second save that overwrote unseen is retired."
 	self replyError: id details: (Dictionary new
 		at: 'tag' put: 'stale';
-		at: 'text' put: 'the method changed in the image since its source was loaded: revert to load it, or save again with the epoch answered here to overwrite it';
+		at: 'text' put: 'the method changed in the image since its source was loaded: compare the two versions — keep yours, take theirs or merge them —; nothing changed';
 		at: 'epoch' put: anEpoch;
 		yourself)
 ]
@@ -3642,8 +3671,8 @@ ToolSession >> describeClassification: aClassification [
 
 { #category : #'operations - class editing' }
 ToolSession >> defineClass: args id: id [
-	"code.defineClass { package, definition, comment?, newVersion?, methods? } → { name, kind, version, epoch, change, package } (ADR-021 D.1, C.3–C.6; section 28.3, 28.6.1, 28.6.2; slice WS-E8.2), one PackageManager apply: — the header read first (readHeader:id:), so that the session knows which change it is: a name bound to no class, or newVersion true, is a ClassSave package:definition:comment:newVersion:methods: — a new class of any kind defined into the package with its methods, every one compiled before anything is defined, or a new version of the class bound to the header's name, its methods recompiled from their sources against the new definition, the name rebound and the old class retired with its descriptor, domain and values (C.5) —; a name bound to a class without newVersion is the header change in place, a ClassUpdate (updateClass:header:definition:package:comment:methods:id:). methods are [{ side, source, category }] (methodTriplesOf:id:), side instance or class; comment null keeps the header's leading comment or the class's. The answer is D.1's { name, kind, version, epoch } — the class's name and kind (identity, value, abstract), its number among the versions of its name and the code-modification epoch after the change — with change, the change's kind (classDefined, classVersioned; classChanged or noChange for a header change), and package. Every refusal before effect, as reply:refusal: maps the manager's: compileFailed (a header that does not read, at its line and column; methods that do not compile, listed in the text), notFound (no such package, no class bound to a new version's name, no superclass), refused { reason, properties } (the kernel's packages, a bound name, the subclasses that keep a class from a new version — named as the properties —, a protected selector of a value class, a definition whose class-side initialize was abandoned with ADR-011 E.3's violation and ADR-021 C.8's sentence, an invalid declaration) with the classification of a refused header change or new version; refused inside a transaction; badRequest for a missing or mistyped argument. Under manytalk serve --sources-dir the class's Tonel files are rewritten afterwards (syncClass:categories:): the reply gains written and the writer's warnings, and a class moved to another package warns that its old file stays to be deleted by hand."
-	| package text comment newVersion methods definition bound categories oldPackage outcome result |
+	"code.defineClass { package, definition, comment?, newVersion?, methods?, absent? | base? } → { name, kind, version, epoch, change, package } (ADR-021 D.1, C.3–C.6; section 28.3, 28.6.1, 28.6.2; slice WS-E8.2; since slice WS-MV2, ADR-035 K.3, the editor's base: absent for a New class pane, refused stale { exists: true } when a class is bound to the header's name by the manager's turn — replyClassExists:name: —, base { definition, comment, state? } for the class pane over an existing class, refused stale { definition, comment, state } when the class's header or comment is no longer what the pane loaded — the header compared here, the deciding parts (state, which code.class answered) and the comment again in PackageManager's turn (classBaseOf:class:) — and stale { removed: true } when no class is bound to the name any more (replyClassStale:class:), so that none overwrites another writer's class unseen or makes a removed one again), one PackageManager apply: — the header read first (readHeader:id:), so that the session knows which change it is: a name bound to no class, or newVersion true, is a ClassSave package:definition:comment:newVersion:methods: — a new class of any kind defined into the package with its methods, every one compiled before anything is defined, or a new version of the class bound to the header's name, its methods recompiled from their sources against the new definition, the name rebound and the old class retired with its descriptor, domain and values (C.5) —; a name bound to a class without newVersion is the header change in place, a ClassUpdate (updateClass:header:definition:package:comment:methods:id:). methods are [{ side, source, category }] (methodTriplesOf:id:), side instance or class; comment null keeps the header's leading comment or the class's. The answer is D.1's { name, kind, version, epoch } — the class's name and kind (identity, value, abstract), its number among the versions of its name and the code-modification epoch after the change — with change, the change's kind (classDefined, classVersioned; classChanged or noChange for a header change), and package. Every refusal before effect, as reply:refusal: maps the manager's: compileFailed (a header that does not read, at its line and column; methods that do not compile, listed in the text), notFound (no such package, no class bound to a new version's name, no superclass), refused { reason, properties } (the kernel's packages, a bound name, the subclasses that keep a class from a new version — named as the properties —, a protected selector of a value class, a definition whose class-side initialize was abandoned with ADR-011 E.3's violation and ADR-021 C.8's sentence, an invalid declaration) with the classification of a refused header change or new version; refused inside a transaction; badRequest for a missing or mistyped argument. Under manytalk serve --sources-dir the class's Tonel files are rewritten afterwards (syncClass:categories:): the reply gains written and the writer's warnings, and a class moved to another package warns that its old file stays to be deleted by hand."
+	| package text comment newVersion methods absent base definition bound categories oldPackage outcome result |
 	package := self stringArgument: 'package' of: args.
 	package isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.defineClass needs a package string: the package the class is in' ].
 	text := self stringArgument: 'definition' of: args.
@@ -3654,9 +3683,23 @@ ToolSession >> defineClass: args id: id [
 	(newVersion == true or: [ newVersion == false ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'newVersion must be true or false' ].
 	methods := self methodTriplesOf: args id: id.
 	methods isNil ifTrue: [ ^ self ].
+	absent := self absentArgumentOf: args id: id.
+	absent isNil ifTrue: [ ^ self ].
+	(absent and: [ newVersion ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'a new version replaces a class that exists: absent names a new class' ].
+	base := args at: 'base' ifAbsent: [ nil ].
+	(base isNil or: [ (base isKindOf: Dictionary) and: [ ((base at: 'definition' ifAbsent: [ nil ]) isKindOf: String) and: [ ((base at: 'comment' ifAbsent: [ nil ]) isNil or: [ (base at: 'comment') isKindOf: String ]) and: [ (base at: 'state' ifAbsent: [ nil ]) isNil or: [ (base at: 'state') isKindOf: String ] ] ] ] ])
+		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'base must be { definition, comment, state? }: the header, the comment and the state code.class answered when the pane loaded them' ].
+	(absent and: [ base notNil ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'a save names the base it read the class at, or absent for a new class: not both' ].
 	definition := self readHeader: text id: id.
 	definition isNil ifTrue: [ ^ self ].
 	bound := self boundClassNamed: definition name.
+	(absent and: [ bound notNil ]) ifTrue: [ ^ self replyClassExists: id name: definition name ].
+	base notNil ifTrue: [
+		"The class pane's base (ADR-035 K.3): a class removed since is a conflict, never defined again
+		silently; the header as rendered here is compared now, the deciding parts and the comment again
+		in PackageManager's turn (classBaseOf:class:)."
+		bound isNil ifTrue: [ ^ self replyClassStale: id class: nil ].
+		(self class: bound isAtBase: base) ifFalse: [ ^ self replyClassStale: id class: bound ] ].
 	(self applicationPackages ifNotNil: [ :application |
 		(bound notNil and: [ newVersion not ])
 			ifTrue: [
@@ -3671,12 +3714,20 @@ ToolSession >> defineClass: args id: id [
 							ifNil: [ self kernelRefusalOfPackage: (definition extraAt: #package) change: 'defining ', definition name asString application: application ] ] ] ])
 		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { definition name } ].
 	(bound notNil and: [ newVersion not ]) ifTrue: [
-		^ self updateClass: bound header: text definition: definition package: package comment: comment methods: methods id: id ].
+		^ base isNil
+			ifTrue: [ self updateClass: bound header: text definition: definition package: package comment: comment methods: methods id: id ]
+			ifFalse: [ self expecting: (self classBaseOf: base class: bound) during: [
+				self updateClass: bound header: text definition: definition package: package comment: comment methods: methods id: id ] ] ].
 	categories := (sourcesWriter isNil or: [ bound isNil ]) ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: bound ].
 	oldPackage := bound isNil ifTrue: [ nil ] ifFalse: [ bound package ].
-	outcome := [ self applyCodeChange: (ClassSave package: package definition: text comment: comment newVersion: newVersion methods: methods) ]
+	outcome := [ base isNil
+		ifTrue: [ self applyExpectingAbsent: absent change: (ClassSave package: package definition: text comment: comment newVersion: newVersion methods: methods) ]
+		ifFalse: [ self expecting: (self classBaseOf: base class: bound) during: [
+			self applyCodeChange: (ClassSave package: package definition: text comment: comment newVersion: newVersion methods: methods) ] ] ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
+	(absent and: [ outcome isRefusal and: [ outcome tag == #stale ] ]) ifTrue: [ ^ self replyClassExists: id name: definition name ].
+	(base notNil and: [ outcome isRefusal and: [ outcome tag == #stale ] ]) ifTrue: [ ^ self replyClassStale: id class: (self boundClassNamed: definition name) ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := self describeClassChange: outcome.
 	self writeSourcesOfClass: outcome categories: categories movedFrom: oldPackage into: result.
@@ -3698,6 +3749,8 @@ ToolSession >> updateClass: aClass header: aString definition: aDefinition packa
 	outcome := [ self applyCodeChange: (ClassUpdate className: aClass name asSymbol definition: aString comment: aCommentOrNil) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
+	(outcome isRefusal and: [ outcome tag == #stale and: [ expecting isKindOf: Array ] ]) ifTrue: [
+		^ self replyClassStale: id class: (self boundClassNamed: aClass name) ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := self describeClassChange: outcome.
 	outcome kind == #noChange ifFalse: [
@@ -3940,8 +3993,11 @@ ToolSession >> describeStreamChange: aSystemChange [
 
 { #category : #'operations - changes' }
 ToolSession >> releaseRegistrations [
-	"The end of the session: the dependency registry drops every registration of mine — a tab's with its retirement, a workspace's session's with its close (ADR-035 K.2) —; nothing for the MCP endpoint's own session, which registers nothing of its own."
+	"The end of the session: the dependency registry drops every registration of mine — a tab's with its retirement, a workspace's session's with its close (ADR-035 K.2), and since slice WS-MV2 every view's of my page (views) —; nothing for the MCP endpoint's own session, which registers nothing of its own."
 	| owner |
+	views isNil ifFalse: [
+		views do: [ :each | SystemChangeNotifier releaseDependent: each dependent ].
+		views := nil ].
 	owner := self writer.
 	owner = 'mcp' ifTrue: [ ^ self ].
 	SystemChangeNotifier releaseDependent: owner
@@ -4432,4 +4488,363 @@ ToolSession >> owner: args id: id [
 	object := self inspectedFor: args id: id.
 	object isNil ifTrue: [ ^ self ].
 	self reply: id result: (self describeRecord: (RuntimeDiagnostics ownerOf: object) named: self class ownerFieldNames)
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> absentArgumentOf: args id: id [
+	"A save's absent argument (ADR-035 K.3; slice WS-MV2): true for a New pane's save, whose base is the target's absence; false when not given; nil after a badRequest reply."
+	| absent |
+	absent := args at: 'absent' ifAbsent: [ false ].
+	(absent == true or: [ absent == false ]) ifTrue: [ ^ absent ].
+	self replyError: id tag: 'badRequest' text: 'absent must be true or false: true for a new method or class, whose base is that it does not exist'.
+	^ nil
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> applyExpectingAbsent: aBoolean change: aCodeChange [
+	"applyCodeChange: of aCodeChange — with aBoolean expecting its target absent (ADR-035 K.3; slice WS-MV2): PackageManager's turn compares the target's state with the absence before it applies anything (expecting:during:, the replay's check of WS-RJ1, PackageManager >> priorStateOf:) and refuses the change as stale when another writer made the target meanwhile, so that a New pane never overwrites a method or a class created since it opened."
+	aBoolean ifFalse: [ ^ self applyCodeChange: aCodeChange ].
+	^ self expecting: (ChangeJournal textOfState: #absent) during: [ self applyCodeChange: aCodeChange ]
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> selectorOfSource: aString [
+	"The selector a method's source declares, as text, or '(a method)' when it does not parse."
+	^ [ (Parser parseMethod: aString) selector asString ] on: Error do: [ :error | error return: '(a method)' ]
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> replyExists: id text: aString [
+	"stale { exists: true } (ADR-035 K.3; slice WS-MV2): a save whose base was the target's absence — a New method or New class pane's — found the target made by another writer since; nothing changed. The page shows the two side by side, the base absent."
+	self replyError: id details: (Dictionary new
+		at: 'tag' put: 'stale';
+		at: 'text' put: aString;
+		at: 'exists' put: true;
+		yourself)
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> replyClassExists: id name: aClassName [
+	"replyExists:text: for a New class pane whose class name another writer bound meanwhile."
+	self replyExists: id text: 'a class ', aClassName asString, ' exists in the image, and a new class''s save expects none: nothing changed — compare the two'
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> class: aClass isAtBase: aBase [
+	"Whether aClass's header and comment are those of aBase, { definition, comment } as code.class answered them when the class pane loaded (slice WS-MV2; a missing comment is the empty one)."
+	^ (self definitionOf: aClass) = (aBase at: 'definition')
+		and: [ (aClass comment ifNil: [ '' ]) = ((aBase at: 'comment' ifAbsent: [ nil ]) ifNil: [ '' ]) ]
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> replyClassStale: id class: aClassOrNil [
+	"stale { definition, comment, state } (ADR-035 K.3; slice WS-MV2): the class pane's save named the header and the comment it loaded, and another writer changed either since — the header as I render it compared before, the deciding parts and the comment in PackageManager's turn (classBaseOf:class:) —; nothing changed. The error carries theirs, the class's header, comment and state now, which the page shows beside the base and the pane's text; a class removed since is stale { removed: true }, its header and comment null."
+	aClassOrNil isNil ifTrue: [
+		^ self replyError: id details: (Dictionary new
+			at: 'tag' put: 'stale';
+			at: 'text' put: 'the class was removed from the image since the class pane loaded it: compare — Keep mine defines it again —; nothing changed';
+			at: 'removed' put: true;
+			at: 'definition' put: nil;
+			at: 'comment' put: nil;
+			yourself) ].
+	self replyError: id details: (Dictionary new
+		at: 'tag' put: 'stale';
+		at: 'text' put: aClassOrNil name asString, ' changed in the image since the class pane loaded it: compare the two versions — keep yours, take theirs or merge them —; nothing changed';
+		at: 'definition' put: (self definitionOf: aClassOrNil);
+		at: 'comment' put: (aClassOrNil comment ifNil: [ '' ]);
+		at: 'state' put: (self classStateOf: aClassOrNil);
+		yourself)
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> classStateOf: aClass [
+	"The class's deciding parts as PackageManager's turn compares them (PackageManager classStateOf:), or nil when the manager cannot be asked (inside a transaction)."
+	^ [ PackageManager classStateOf: aClass name ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> classBaseOf: aBase class: aClass [
+	"What PackageManager's turn expects of the class a pane's save changes (PackageManager >> apply:…expecting:): the expectation list's entry { 'class <name>'. state. comment } — the state the pane loaded (base's state, which code.class answered) or, from an older page, the class's now, and the comment the pane loaded —, so that a change between the session's comparison and the turn is refused stale too."
+	| var state |
+	state := aBase at: 'state' ifAbsent: [ nil ].
+	(state isKindOf: String) ifFalse: [ state := self classStateOf: aClass ].
+	"Since the merge with slice WS-MV3 the expectation list's entry for the class, the one form the manager's turn compares for the page and the MCP endpoint alike (PackageManager class >> isExpectationList:): a method change in the same request finds no entry of its own and expects nothing."
+	^ { { 'class ', aClass name asString. state. (aBase at: 'comment' ifAbsent: [ nil ]) ifNil: [ '' ] } asReadOnlyCopy } asReadOnlyCopy
+]
+
+{ #category : #'operations - views' }
+ToolSession class >> viewNameLimit [
+	"The longest view name changes.watch takes."
+	^ 40
+]
+
+{ #category : #'operations - views' }
+ToolSession class >> changesListDefault [
+	"How many records changes.list answers when the page names no limit."
+	^ 200
+]
+
+{ #category : #'operations - views' }
+ToolSession >> views [
+	"The views of my page that registered what they show (changes.watch), by name: ToolViews; nil before the first."
+	^ views
+]
+
+{ #category : #'operations - views' }
+ToolSession >> dependentOfView: aViewName queue: aSharedQueue [
+	"The CodeDependent of my view aViewName (ADR-035 K.2: a tab's view is a dependent of its own, by its session's number and the view — CodeDependent tab:view:notifying:, WS-MV1's review, m4): my writer the owner — 'browser session 3' — and the view, told through aSharedQueue's reference, my views' registrations together at most CodeDependent tabLimit. A change my tab made itself — through the browser, or one of its evaluations — is not delivered to the view (SystemChange >> isMadeBy:): the page applies those from the stream."
+	^ CodeDependent owner: self writer view: aViewName notifying: aSharedQueue reference limit: CodeDependent tabLimit
+]
+
+{ #category : #'operations - views' }
+ToolSession >> viewNamed: aViewName [
+	"My ToolView named aViewName, made the first time with its queue — changeQueueCapacity notices — and its dependent."
+	views isNil ifTrue: [ views := Dictionary new ].
+	^ views at: aViewName ifAbsentPut: [ | queue |
+		queue := SharedQueue new: self class changeQueueCapacity.
+		ToolView named: aViewName dependent: (self dependentOfView: aViewName queue: queue) queue: queue ]
+]
+
+{ #category : #'operations - views' }
+ToolSession >> isViewName: anObject [
+	"Whether anObject names a view: a String of 1 to viewNameLimit letters, digits, - and _."
+	(anObject isKindOf: String) ifFalse: [ ^ false ].
+	(anObject size between: 1 and: self class viewNameLimit) ifFalse: [ ^ false ].
+	^ anObject allSatisfy: [ :each | each isLetter or: [ each isDigit or: [ each = $- or: [ each = $_ ] ] ] ]
+]
+
+{ #category : #'operations - views' }
+ToolSession >> aspectPartsOf: aKind [
+	"The names an aspect of aKind names (CodeAspect's class comment): #class, #side, #selector, #package."
+	aKind == #method ifTrue: [ ^ #(#class #side #selector) ].
+	aKind == #protocols ifTrue: [ ^ #(#class #side) ].
+	(#(#definition #comment #references #class) includes: aKind) ifTrue: [ ^ #(#class) ].
+	(#(#implementors #senders) includes: aKind) ifTrue: [ ^ #(#selector) ].
+	(#(#classes #packageRecord #package) includes: aKind) ifTrue: [ ^ #(#package) ].
+	^ #()
+]
+
+{ #category : #'operations - views' }
+ToolSession >> aspectOf: anItem [
+	"The CodeAspect a changes.watch item { kind, class?, side?, selector?, package? } names, or nil when it names none: kind one of CodeAspect kinds and, as strings, the names that kind needs (aspectPartsOf:) — side instance or class —; the others are ignored."
+	| word kind parts part var className var side var selector var package |
+	(anItem isKindOf: Dictionary) ifFalse: [ ^ nil ].
+	word := anItem at: 'kind' ifAbsent: [ nil ].
+	(word isKindOf: String) ifFalse: [ ^ nil ].
+	kind := CodeAspect kinds detect: [ :each | each asString = word ] ifNone: [ nil ].
+	kind isNil ifTrue: [ ^ nil ].
+	parts := self aspectPartsOf: kind.
+	part := [ :key | | value |
+		value := anItem at: key ifAbsent: [ nil ].
+		((value isKindOf: String) and: [ value notEmpty ]) ifFalse: [ ^ nil ].
+		value ].
+	(parts includes: #class) ifTrue: [ className := part value: 'class' ].
+	(parts includes: #side) ifTrue: [
+		side := part value: 'side'.
+		(side = 'instance' or: [ side = 'class' ]) ifFalse: [ ^ nil ].
+		side := side asSymbol ].
+	(parts includes: #selector) ifTrue: [ selector := part value: 'selector' ].
+	(parts includes: #package) ifTrue: [ package := part value: 'package' ].
+	^ [ CodeAspect kind: kind className: className side: side selector: selector package: package ]
+		on: InvalidArgument
+		do: [ :error | error return: nil ]
+]
+
+{ #category : #'operations - views' }
+ToolSession >> describeAspect: aCodeAspect [
+	"A CodeAspect as the page names it: { kind, class, side, selector, package }, the names it does not have null."
+	| text |
+	text := [ :each | each ifNil: [ nil ] ifNotNil: [ :name | name asString ] ].
+	^ Dictionary new
+		at: 'kind' put: aCodeAspect kind asString;
+		at: 'class' put: (text value: aCodeAspect className);
+		at: 'side' put: (text value: aCodeAspect side);
+		at: 'selector' put: (text value: aCodeAspect selector);
+		at: 'package' put: (text value: aCodeAspect package);
+		yourself
+]
+
+{ #category : #'operations - views' }
+ToolSession >> watchView: args id: id [
+	"changes.watch { view, items } → { view, seq, count } (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV2): the view of my page named view — the browser's lists and panes are 'browser' — registers what it shows, items the aspects { kind, class?, side?, selector?, package? } (aspectOf:), replacing what it registered before: an aspect no longer named is dropped (SystemChangeNotifier unregister:for:), a new one registered (CodeAspect >> addDependent:base:implicit:, implicit: a view's reads) from the base seq, the seq published last — taken before the page reads what it registered, since the page sends changes.watch before its reads, so that a change after the base reaches the view whatever the read saw (more notices, never fewer) —; the same items again change nothing, no items drop them all. The view is a dependent of its own (dependentOfView:queue:), told through its queue, which run drains: a change of a registered aspect, by any writer but this tab — whose own changes, its evaluations' included, re-base the view's registrations instead (CodeRegistry; the page applies them from the stream) —, as changes.changed with the stream's fields and view and aspect, the registered aspect it touched; a gap mark as changes.gap { view, lost }; the registry's drop of registrations as changes.gap { view, lost: 0, dropped }, after which the view registers again (viewOutput:of:). Answers how many aspects the view registered and the base. badRequest for a view that is no name (isViewName:), items that are no array of aspects."
+	| name items aspects view base old |
+	name := args at: 'view' ifAbsent: [ nil ].
+	(self isViewName: name) ifFalse: [
+		^ self replyError: id tag: 'badRequest' text: 'changes.watch needs a view: a name of 1 to ', self class viewNameLimit printString, ' letters, digits, - or _' ].
+	items := args at: 'items' ifAbsent: [ nil ].
+	(items isKindOf: Array) ifFalse: [
+		^ self replyError: id tag: 'badRequest' text: 'changes.watch needs items: an array of aspects { kind, class?, side?, selector?, package? }' ].
+	aspects := OrderedCollection new.
+	items do: [ :each | | aspect |
+		aspect := self aspectOf: each.
+		aspect isNil ifTrue: [
+			^ self replyError: id tag: 'badRequest' text: 'an aspect is { kind, class?, side?, selector?, package? }: kind one of ', (CodeAspect kinds collect: [ :kind | kind asString ]) asArray printString, ' with the names it needs, side instance or class' ].
+		(aspects includes: aspect) ifFalse: [ aspects add: aspect ] ].
+	view := self viewNamed: name.
+	base := SystemChangeNotifier latestSeq.
+	old := view aspects.
+	old do: [ :each | (aspects includes: each) ifFalse: [ SystemChangeNotifier unregister: each for: view dependent ] ].
+	aspects do: [ :each | (old includes: each) ifFalse: [ each addDependent: view dependent base: base implicit: true ] ].
+	view aspects: aspects asArray.
+	self reply: id result: (Dictionary new
+		at: 'view' put: name;
+		at: 'seq' put: base;
+		at: 'count' put: aspects size;
+		yourself)
+]
+
+{ #category : #'operations - views' }
+ToolSession >> viewOutput: anItem of: aToolView [
+	"Push one notice from aToolView's queue (CodeDependent's class comment): the triple { kind. change. aspect } as changes.changed — describeStreamChange:'s fields with view and aspect (describeAspect:) —, an Integer gap mark as changes.gap { view, lost }, { #dropped. n. nil } as changes.gap { view, lost: 0, dropped: n } — the bounded registry dropped or coarsened registrations: the view's are released here, and the page registers what it shows again and reloads it. Answers whether it went out."
+	[ anItem isInteger
+		ifTrue: [ self pushEvent: 'changes.gap' data: (Dictionary new at: 'view' put: aToolView name; at: 'lost' put: anItem; yourself) ]
+		ifFalse: [
+			(anItem at: 1) == #dropped
+				ifTrue: [
+					SystemChangeNotifier releaseDependent: aToolView dependent.
+					aToolView aspects: #().
+					self pushEvent: 'changes.gap' data: (Dictionary new at: 'view' put: aToolView name; at: 'lost' put: 0; at: 'dropped' put: (anItem at: 2); yourself) ]
+				ifFalse: [ | data |
+					data := self describeStreamChange: (anItem at: 2).
+					data at: 'view' put: aToolView name.
+					data at: 'aspect' put: (self describeAspect: (anItem at: 3)).
+					self pushEvent: 'changes.changed' data: data ] ] ]
+		on: NetError
+		do: [ :ex | ^ false ].
+	^ true
+]
+
+{ #category : #'operations - views' }
+ToolSession >> listChanges: args id: id [
+	"changes.list { limit? } → { seq, changes } (ADR-035 K.3; slice WS-MV2): the records the notifier's ring keeps, the latest limit of them (changesListDefault when absent, at most the ring's capacity), newest first, each described as changes.changed describes one (describeStreamChange:), and seq, the seq published last — what the Changes view lists when it opens and after a gap of the stream. badRequest for a limit that is not a positive Integer up to the ring's capacity."
+	| limit var answer since records |
+	limit := args at: 'limit' ifAbsent: [ self class changesListDefault ].
+	(limit isInteger and: [ limit between: 1 and: SystemChangeNotifier ringCapacity ]) ifFalse: [
+		^ self replyError: id tag: 'badRequest' text: 'limit must be an Integer from 1 to ', SystemChangeNotifier ringCapacity printString ].
+	since := SystemChangeNotifier latestSeq - limit max: 0.
+	answer := SystemChangeNotifier changesSince: since.
+	(answer at: 2) isNil ifTrue: [ answer := SystemChangeNotifier changesSince: since + (answer at: 3) ].
+	records := (answer at: 2) ifNil: [ #() ].
+	self reply: id result: (Dictionary new
+		at: 'seq' put: (answer at: 1);
+		at: 'changes' put: (records reversed collect: [ :each | self describeStreamChange: each ]) asArray;
+		yourself)
+]
+
+{ #category : #'operations - views' }
+ToolSession >> changeVersions: args id: id [
+	"changes.versions { seq } → describeStreamChange:'s fields with source and previous (ADR-035 K.3; slice WS-MV2): the sources of the method a record of the ring installed and of the method it replaced or removed — null where there is none or the image keeps no source —, which the Changes view shows with the difference between them. notFound for a seq the ring no longer (or not yet) holds, badRequest for one that is not a positive Integer."
+	| seq answer record result |
+	seq := args at: 'seq' ifAbsent: [ nil ].
+	(seq isInteger and: [ seq >= 1 ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'changes.versions needs a seq: a positive Integer, a change''s number in the stream' ].
+	answer := SystemChangeNotifier changesSince: seq - 1.
+	record := (answer at: 2) ifNotNil: [ :records | records detect: [ :each | each seq = seq ] ifNone: [ nil ] ].
+	record isNil ifTrue: [
+		^ self replyError: id tag: 'notFound' text: 'no change ', seq printString, ' in the stream''s ring: it keeps the latest ', SystemChangeNotifier ringCapacity printString, ' changes' ].
+	result := self describeStreamChange: record.
+	result at: 'source' put: (self sourceOfMethod: record method).
+	result at: 'previous' put: (self sourceOfMethod: record previous).
+	self reply: id result: result
+]
+
+{ #category : #'operations - views' }
+ToolSession >> sourceOfMethod: aCompiledMethodOrNil [
+	"A method's source, or nil for none."
+	aCompiledMethodOrNil isNil ifTrue: [ ^ nil ].
+	^ [ aCompiledMethodOrNil sourceCode ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #'operations - views' }
+ToolSession >> marks: args id: id [
+	"changes.marks {} → { workspaces, packages, classes, methods, wholeClasses, wholePackages } (ADR-035 K.3, the marks on what Claude depends on; slice WS-MV2): what the MCP workspaces' registrations name, read from the registry (SystemChangeNotifier aspectsWithOwnersBeginning: 'workspace ') — workspaces the owners, packages and classes objects from a name to the owners whose registrations name it (a class's package counting for the package; the references to a class are not the class), methods an object from 'Class side selector' to the owners of a method's registration, wholeClasses and wholePackages the names a coarse registration covers whole. What the browser marks in its lists, so that the user knows which edit reaches Claude."
+	| pairs owners packages classes methods wholeClasses wholePackages add |
+	pairs := SystemChangeNotifier aspectsWithOwnersBeginning: 'workspace '.
+	owners := Set new.
+	packages := Dictionary new.
+	classes := Dictionary new.
+	methods := Dictionary new.
+	wholeClasses := Set new.
+	wholePackages := Set new.
+	add := [ :table :key :who | (table at: key ifAbsentPut: [ Set new ]) addAll: who ].
+	pairs do: [ :pair | | aspect who |
+		aspect := pair at: 1.
+		who := (pair at: 2) collect: [ :each | each asString ].
+		owners addAll: who.
+		aspect package isNil ifFalse: [ add value: packages value: aspect package asString value: who ].
+		(aspect className notNil and: [ aspect kind ~~ #references ]) ifTrue: [ | name |
+			name := aspect className asString.
+			add value: classes value: name value: who.
+			(self boundClassNamed: name) ifNotNil: [ :class | add value: packages value: (self packageNameOf: class) value: who ] ].
+		aspect kind == #method ifTrue: [
+			add value: methods value: aspect className asString, ' ', aspect side asString, ' ', aspect selector asString value: who ].
+		aspect kind == #class ifTrue: [ wholeClasses add: aspect className asString ].
+		aspect kind == #package ifTrue: [ wholePackages add: aspect package asString ] ].
+	self reply: id result: (Dictionary new
+		at: 'workspaces' put: owners asArray sorted;
+		at: 'packages' put: (self sortedValuesOf: packages);
+		at: 'classes' put: (self sortedValuesOf: classes);
+		at: 'methods' put: (self sortedValuesOf: methods);
+		at: 'wholeClasses' put: wholeClasses asArray sorted;
+		at: 'wholePackages' put: wholePackages asArray sorted;
+		yourself)
+]
+
+{ #category : #'operations - views' }
+ToolSession >> sortedValuesOf: aDictionary [
+	"aDictionary of Sets as a Dictionary of sorted Arrays, for the JSON answer."
+	| out |
+	out := Dictionary new.
+	aDictionary keysAndValuesDo: [ :key :value | out at: key put: value asArray sorted ].
+	^ out
+]
+
+{ #category : #'operations - activity' }
+ToolSession class >> activityQueueCapacity [
+	"How many activity records this session's queue holds before the listener counts what it misses (a gap)."
+	^ 64
+]
+
+{ #category : #'operations - activity' }
+ToolSession >> subscribeActivity: id [
+	"activity.subscribe → true (ADR-035 K.3; slice WS-MV2): this session's activity queue (activityQueueCapacity records) subscribed with the listener actor (HttpServer >> subscribeActivity:), which puts on it what happens to the server's sessions — a tab's session or an MCP workspace opened or closed, an evaluation or a test run started, ended or cancelled — and counts what it has no room for; run pushes each as an activity event (activityOutput:). What the Processes view hears between its samples. unavailable without a listener."
+	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor: no activity to hear' ].
+	activityQueue isNil ifTrue: [ activityQueue := SharedQueue new: self class activityQueueCapacity ].
+	[ listener send: #subscribeActivity: with: activityQueue reference ]
+		on: Error
+		do: [ :error | ^ self replyError: id tag: 'unavailable' text: 'the listener actor takes no subscription: ', (self failureText: error) ].
+	self reply: id result: true
+]
+
+{ #category : #'operations - activity' }
+ToolSession >> unsubscribeActivity [
+	"activity.unsubscribe, and the end of the session: the listener drops my activity queue (a one-way message)."
+	(activityQueue isNil or: [ listener isNil ]) ifTrue: [ ^ self ].
+	[ listener send: #unsubscribeActivity: with: activityQueue reference ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #'operations - activity' }
+ToolSession >> noteActivity: aKind [
+	"Tell the listener what happened to my session — #evaluationStarted, #evaluationEnded, #evaluationCancelled (ADR-035 K.3; slice WS-MV2) —, a one-way message, which it puts on every subscribed activity queue (HttpServer >> noteActivity:); nothing without a listener."
+	listener isNil ifTrue: [ ^ self ].
+	[ listener send: #noteActivity: with: { aKind. self sessionNumber. self role. self workspaceName } asReadOnlyCopy ]
+		on: Error
+		do: [ :error | error return: nil ]
+]
+
+{ #category : #'operations - activity' }
+ToolSession >> activityOutput: anItem [
+	"Push one item of my activity queue as an activity event: a record { kind. session. role. name. millis } (HttpServer >> noteActivity:) as { kind, session, role, name, time } — time the wall clock's milliseconds when the listener took it —, a gap mark as { kind: gap, lost }. Answers whether it went out."
+	[ anItem isInteger
+		ifTrue: [ self pushEvent: 'activity' data: (Dictionary new at: 'kind' put: 'gap'; at: 'lost' put: anItem; yourself) ]
+		ifFalse: [
+			self pushEvent: 'activity' data: (Dictionary new
+				at: 'kind' put: (anItem at: 1) asString;
+				at: 'session' put: (anItem at: 2);
+				at: 'role' put: ((anItem at: 3) ifNotNil: [ :each | each asString ]);
+				at: 'name' put: ((anItem at: 4) ifNotNil: [ :each | each asString ]);
+				at: 'time' put: (anItem at: 5);
+				yourself) ] ]
+		on: NetError
+		do: [ :ex | ^ false ].
+	^ true
 ]

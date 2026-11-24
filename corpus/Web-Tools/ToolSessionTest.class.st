@@ -3598,3 +3598,269 @@ ToolSessionTest >> testRefusesATestRunItCannotSelect [
 	self assert: #() equals: (empty at: 'tests') asArray.
 	self assert: ((empty at: 'note') includesSubstring: 'name a package or a class')
 ]
+
+{ #category : #'support - views' }
+ToolSessionTest >> watch: aSession view: aViewName items: anArray [
+	"changes.watch through aSession's connection; answers the reply."
+	^ self ask: aSession op: 'changes.watch' args: (self args: { 'view'. aViewName. 'items'. anArray })
+]
+
+{ #category : #'support - views' }
+ToolSessionTest >> methodItem: aSelector [
+	"A changes.watch item: the method aSelector of ToolSessionEditFixture's instance side."
+	^ self args: { 'kind'. 'method'. 'class'. 'ToolSessionEditFixture'. 'side'. 'instance'. 'selector'. aSelector }
+]
+
+{ #category : #'tests - views' }
+ToolSessionTest >> testAViewRegistersWhatItShowsAndHearsItsChangesByAnyWriter [
+	"changes.watch { view, items } (ADR-035 K.2, K.3; slice WS-MV2): the view registers the aspects it shows and answers how many and the base seq; a change of a registered aspect by any writer is pushed as changes.changed with the stream's fields, the view and the aspect it touched, a change of another method not; items that leave an aspect out drop it, so that its next change reaches the view no more; a view that is no name, an aspect without the names its kind needs and an unknown kind are badRequests."
+	| var session var reply var notices var result |
+	[ session := ToolSession on: connection.
+	self install: 'toolViewed ^ 0' in: ToolSessionEditFixture.
+	reply := self watch: session view: 'browser' items: { self methodItem: 'toolViewed' }.
+	result := reply at: 'result'.
+	self assert: { 'browser'. 1 } equals: { result at: 'view'. result at: 'count' }.
+	self assert: (result at: 'seq') isInteger.
+	ChangeJournal writer: 'browser session 9' during: [ self install: 'toolViewed ^ 1' in: ToolSessionEditFixture ].
+	self install: 'toolUnviewed ^ 1' in: ToolSessionEditFixture.
+	SystemChangeNotifier flush.
+	self assert: session pump.
+	notices := self events: 'changes.changed' on: connection.
+	self assert: 1 equals: notices size.
+	self assert: { 'browser'. 'methodChanged'. 'toolViewed'. 'browser session 9'. 'method'. 'toolViewed' }
+		equals: { notices first at: 'view'. notices first at: 'kind'. notices first at: 'selector'. notices first at: 'origin'. (notices first at: 'aspect') at: 'kind'. (notices first at: 'aspect') at: 'selector' }.
+	self assert: (notices first at: 'seq') > (result at: 'seq').
+	reply := self watch: session view: 'browser' items: { self methodItem: 'toolViewed' }.
+	self assert: 1 equals: ((reply at: 'result') at: 'count').
+	reply := self watch: session view: 'browser' items: #().
+	self assert: 0 equals: ((reply at: 'result') at: 'count').
+	self install: 'toolViewed ^ 2' in: ToolSessionEditFixture.
+	SystemChangeNotifier flush.
+	self assert: session pump.
+	self assert: 1 equals: (self events: 'changes.changed' on: connection) size.
+	self assert: 'badRequest' equals: ((self errorOf: (self watch: session view: 'a view' items: #())) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self watch: session view: 'browser' items: { self args: { 'kind'. 'method'. 'class'. 'ToolSessionEditFixture' } })) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self watch: session view: 'browser' items: { self args: { 'kind'. 'nothing' } })) at: 'tag') ]
+		ensure: [
+			session isNil ifFalse: [ session releaseRegistrations ].
+			self removeSelector: #toolViewed from: ToolSessionEditFixture.
+			self removeSelector: #toolUnviewed from: ToolSessionEditFixture.
+			SystemChangeNotifier flush ]
+]
+
+{ #category : #'tests - views' }
+ToolSessionTest >> testAViewThatMissesNoticesIsToldByAGap [
+	"A view's queue holds changeQueueCapacity items (slice WS-MV2): what it has no room for is counted by the registry and pushed as changes.gap { view, lost } — marked at once in the queue's last place, the rest once the page drained the queue and the notifier flushed —, after which the page reloads what the view shows; every notice is either delivered or counted, none lost silently."
+	| var session var method var gaps |
+	[ session := ToolSession on: connection.
+	method := Compiler compile: 'toolFlooded ^ 0' in: ToolSessionEditFixture classified: #checks.
+	self watch: session view: 'browser' items: { self args: { 'kind'. 'protocols'. 'class'. 'ToolSessionEditFixture'. 'side'. 'instance' } }.
+	1 to: ToolSession changeQueueCapacity // 2 + 10 do: [ :each |
+		ToolSessionEditFixture addSelector: #toolFlooded withMethod: method.
+		ToolSessionEditFixture removeSelector: #toolFlooded ].
+	SystemChangeNotifier flush.
+	self assert: session pump.
+	SystemChangeNotifier flush.
+	self assert: session pump.
+	gaps := self events: 'changes.gap' on: connection.
+	self assert: gaps notEmpty.
+	self assert: (gaps allSatisfy: [ :each | (each at: 'view') = 'browser' and: [ (each at: 'lost') > 0 ] ]).
+	self assert: 2 * (ToolSession changeQueueCapacity // 2 + 10)
+		equals: (self events: 'changes.changed' on: connection) size + (gaps inject: 0 into: [ :sum :each | sum + (each at: 'lost') ]) ]
+		ensure: [
+			session isNil ifFalse: [ session releaseRegistrations ].
+			self removeSelector: #toolFlooded from: ToolSessionEditFixture.
+			SystemChangeNotifier flush ]
+]
+
+{ #category : #'tests - views' }
+ToolSessionTest >> testANewMethodsSaveIsRefusedWhenTheMethodAppearedMeanwhile [
+	"code.save { absent: true } (ADR-035 K.3; slice WS-MV2): a New method pane's save, whose base is the method's absence, is refused stale { exists: true } by the manager's turn when another writer made the method since, the image unchanged; a save of a method nobody made goes through; absent with an epoch, and an absent that is no Boolean, are badRequests."
+	| var session var reply var error |
+	[ session := ToolSession on: connection.
+	self install: 'toolAppeared ^ #theirs' in: ToolSessionEditFixture.
+	reply := self ask: session op: 'code.save' args: (self args: { 'class'. 'ToolSessionEditFixture'. 'side'. 'instance'. 'source'. 'toolAppeared ^ #mine'. 'category'. 'checks'. 'absent'. true }).
+	error := self errorOf: reply.
+	self assert: { 'stale'. true } equals: { error at: 'tag'. error at: 'exists' }.
+	self assert: #theirs equals: ToolSessionEditFixture new toolAppeared.
+	reply := self ask: session op: 'code.save' args: (self args: { 'class'. 'ToolSessionEditFixture'. 'side'. 'instance'. 'source'. 'toolAbsentSaved ^ #mine'. 'category'. 'checks'. 'absent'. true }).
+	self assert: 'toolAbsentSaved' equals: ((reply at: 'result') at: 'selector').
+	self assert: #mine equals: ToolSessionEditFixture new toolAbsentSaved.
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.save' args: (self args: { 'class'. 'ToolSessionEditFixture'. 'side'. 'instance'. 'source'. 'toolAbsentSaved ^ 1'. 'absent'. true. 'epoch'. 3 }))) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.save' args: (self args: { 'class'. 'ToolSessionEditFixture'. 'side'. 'instance'. 'source'. 'toolAbsentSaved ^ 1'. 'absent'. 'yes' }))) at: 'tag') ]
+		ensure: [
+			self removeSelector: #toolAppeared from: ToolSessionEditFixture.
+			self removeSelector: #toolAbsentSaved from: ToolSessionEditFixture.
+			SystemChangeNotifier flush ]
+]
+
+{ #category : #'tests - views' }
+ToolSessionTest >> testAClassPaneSavesAgainstItsBase [
+	"code.defineClass's bases (ADR-035 K.3; slice WS-MV2): a header change naming base { definition, comment } — what code.class answered when the pane loaded — is refused stale with the class's definition and comment now once another writer changed either, nothing changed, and goes through on the new base; a New class pane's save with absent: true is refused stale { exists: true } when a class is bound to its name, and defines a class nobody made; absent with newVersion or with a base, and a base that is no { definition, comment }, are badRequests."
+	| session package name fresh keys var info var error var reply |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'MV2Based') asString.
+	fresh := (self freshName: 'MV2Fresh') asString.
+	keys := ', #superclass : #IdentityObject, #instVars : [ ''alpha'' ], #category : ''MV2'''.
+	[ self define: (self header: name keys: keys) in: package through: session.
+	info := (self ask: session op: 'code.class' args: (self args: { 'name'. name })) at: 'result'.
+	reply := self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. info at: 'definition'. 'comment'. 'Changed by another writer.' }).
+	self assert: 'classChanged' equals: ((reply at: 'result') at: 'change').
+	error := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. info at: 'definition'. 'comment'. 'Mine.'. 'base'. (self args: { 'definition'. info at: 'definition'. 'comment'. info at: 'comment' }) })).
+	self assert: { 'stale'. 'Changed by another writer.'. info at: 'definition' } equals: { error at: 'tag'. error at: 'comment'. error at: 'definition' }.
+	self assert: 'Changed by another writer.' equals: (Smalltalk at: name asSymbol) comment.
+	reply := self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. info at: 'definition'. 'comment'. 'Mine.'. 'base'. (self args: { 'definition'. error at: 'definition'. 'comment'. error at: 'comment' }) }).
+	self assert: 'classChanged' equals: ((reply at: 'result') at: 'change').
+	self assert: 'Mine.' equals: (Smalltalk at: name asSymbol) comment.
+	error := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys. 'comment'. 'A new one.'. 'absent'. true })).
+	self assert: { 'stale'. true } equals: { error at: 'tag'. error at: 'exists' }.
+	self assert: 'Mine.' equals: (Smalltalk at: name asSymbol) comment.
+	reply := self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: fresh keys: keys. 'comment'. 'A new one.'. 'absent'. true }).
+	self assert: 'classDefined' equals: ((reply at: 'result') at: 'change').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys. 'absent'. true. 'newVersion'. true }))) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys. 'absent'. true. 'base'. (self args: { 'definition'. 'x'. 'comment'. 'y' }) }))) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys. 'base'. 'x' }))) at: 'tag') ]
+		ensure: [
+			self ask: session op: 'code.removeClass' args: (self args: { 'name'. fresh }).
+			self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
+			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'tests - views' }
+ToolSessionTest >> testListsTheStreamNewestFirstWithTheVersionsOfAChange [
+	"changes.list { limit? } and changes.versions { seq } (ADR-035 K.3, the Changes view; slice WS-MV2): the ring's latest records newest first, with the stream's fields, and the seq published last; a record's versions — the source the change installed and the one it replaced —; a seq that is no positive Integer a badRequest, one the ring does not hold notFound, a limit beyond the ring's capacity a badRequest."
+	| var session var listed var mine var versions var reply |
+	[ session := ToolSession on: connection.
+	self install: 'toolListed ^ 1' in: ToolSessionEditFixture.
+	self install: 'toolListed ^ 2' in: ToolSessionEditFixture.
+	SystemChangeNotifier flush.
+	listed := (self ask: session op: 'changes.list' args: (self args: { 'limit'. 50 })) at: 'result'.
+	self assert: (listed at: 'seq') >= ((listed at: 'changes') first at: 'seq').
+	mine := (listed at: 'changes') select: [ :each | (each at: 'selector') = 'toolListed' ].
+	self assert: #('methodChanged' 'methodAdded') equals: (mine collect: [ :each | each at: 'kind' ]) asArray.
+	self assert: ((mine at: 1) at: 'seq') > ((mine at: 2) at: 'seq').
+	versions := (self ask: session op: 'changes.versions' args: (self args: { 'seq'. (mine at: 1) at: 'seq' })) at: 'result'.
+	self assert: { 'toolListed ^ 2'. 'toolListed ^ 1'. 'methodChanged' } equals: { versions at: 'source'. versions at: 'previous'. versions at: 'kind' }.
+	versions := (self ask: session op: 'changes.versions' args: (self args: { 'seq'. (mine at: 2) at: 'seq' })) at: 'result'.
+	self assert: { 'toolListed ^ 1'. nil } equals: { versions at: 'source'. versions at: 'previous' }.
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'changes.versions' args: (self args: { 'seq'. 0 }))) at: 'tag').
+	reply := self ask: session op: 'changes.versions' args: (self args: { 'seq'. (listed at: 'seq') + 1000 }).
+	self assert: 'notFound' equals: ((self errorOf: reply) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'changes.list' args: (self args: { 'limit'. SystemChangeNotifier ringCapacity + 1 }))) at: 'tag') ]
+		ensure: [
+			self removeSelector: #toolListed from: ToolSessionEditFixture.
+			SystemChangeNotifier flush ]
+]
+
+{ #category : #'tests - views' }
+ToolSessionTest >> testMarksWhatTheWorkspacesDependOn [
+	"changes.marks (ADR-035 K.3, the marks; slice WS-MV2): what an MCP workspace's registrations name, by owner — the workspace, the class of a method's registration and its package, the method as 'Class side selector', a whole class's coarse registration —; a tab's view's registrations mark nothing."
+	| var queue var dependent var session var marks |
+	[ queue := SharedQueue new: 10.
+	dependent := CodeDependent workspace: 'wMarks' notifying: queue reference.
+	(CodeAspect method: #toolMarked class: #ToolSessionEditFixture side: #instance) addDependent: dependent.
+	(CodeAspect wholeClass: #ToolSessionValueFixture) addDependent: dependent.
+	session := ToolSession on: connection.
+	self watch: session view: 'browser' items: { self args: { 'kind'. 'definition'. 'class'. 'ToolSessionInspectFixture' } }.
+	marks := (self ask: session op: 'changes.marks' args: Dictionary new) at: 'result'.
+	self assert: ((marks at: 'workspaces') includes: 'workspace wMarks').
+	self assert: (((marks at: 'classes') at: 'ToolSessionEditFixture') includes: 'workspace wMarks').
+	self assert: (((marks at: 'methods') at: 'ToolSessionEditFixture instance toolMarked') includes: 'workspace wMarks').
+	self assert: (((marks at: 'packages') at: 'Web-Tools') includes: 'workspace wMarks').
+	self assert: ((marks at: 'wholeClasses') includes: 'ToolSessionValueFixture').
+	self deny: ((marks at: 'classes') includesKey: 'ToolSessionInspectFixture') ]
+		ensure: [
+			session isNil ifFalse: [ session releaseRegistrations ].
+			SystemChangeNotifier releaseDependent: 'workspace wMarks'.
+			SystemChangeNotifier flush ]
+]
+
+{ #category : #'tests - views' }
+ToolSessionTest >> testActivityWantsAListener [
+	"activity.subscribe (ADR-035 K.3; slice WS-MV2) subscribes with the listener actor, which a session the test makes has none of: unavailable."
+	self assert: 'unavailable' equals: ((self errorOf: (self ask: (ToolSession on: connection) op: 'activity.subscribe' args: Dictionary new)) at: 'tag')
+]
+
+{ #category : #'tests - views' }
+ToolSessionTest >> testASaveOnAnEpochBeforeANewVersionIsStale [
+	"A new version that brings its own methods replaces every method of the class (WS-MV2's review, M1; SystemChangeNotifier class >> replacesMethods:): a save of one of them on an epoch read before is refused stale — as a save after another writer's method save is —, the new version's method kept."
+	| session package name keys var epoch var refusal |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'MV2Versioned') asString.
+	keys := ', #superclass : #IdentityObject, #instVars : [ ''a'' ], #category : ''MV2'''.
+	[ self assert: 'classDefined' equals: (((self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys. 'comment'. 'x'. 'methods'. { self args: { 'side'. 'instance'. 'source'. 'area ^ 1'. 'category'. 'geometry' } } })) at: 'result') at: 'change').
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	self assert: 'classVersioned' equals: (((self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''a'', ''b'' ], #category : ''MV2'''. 'comment'. 'x'. 'newVersion'. true. 'methods'. { self args: { 'side'. 'instance'. 'source'. 'area ^ 2'. 'category'. 'geometry' } } })) at: 'result') at: 'change').
+	refusal := PackageManager apply: (MethodSave className: name asSymbol side: #instance source: 'area ^ 3' category: 'geometry' epoch: epoch) ifRefused: [ :each | each ].
+	self assert: refusal isRefusal.
+	self assert: #stale equals: refusal tag.
+	self assert: 2 equals: (Smalltalk at: name asSymbol) new area ]
+		ensure: [
+			self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
+			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'tests - views' }
+ToolSessionTest >> testASaveOnAnEpochBeforeARemovalAndARedefinitionIsStale [
+	"A class removed and defined again under its name replaces every method of the class (WS-MV2's review, M1): a save of one of them on an epoch read before the removal is refused stale, the redefinition's method kept."
+	| session package name keys var epoch var refusal |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'MV2Redefined') asString.
+	keys := ', #superclass : #IdentityObject, #instVars : [ ''a'' ], #category : ''MV2'''.
+	[ self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys. 'comment'. 'x'. 'methods'. { self args: { 'side'. 'instance'. 'source'. 'area ^ 1'. 'category'. 'geometry' } } }).
+	self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'instance'. 'source'. 'area ^ 11'. 'category'. 'geometry' }).
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
+	self assert: 'classDefined' equals: (((self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys. 'comment'. 'x'. 'methods'. { self args: { 'side'. 'instance'. 'source'. 'area ^ 2'. 'category'. 'geometry' } } })) at: 'result') at: 'change').
+	refusal := PackageManager apply: (MethodSave className: name asSymbol side: #instance source: 'area ^ 3' category: 'geometry' epoch: epoch) ifRefused: [ :each | each ].
+	self assert: refusal isRefusal.
+	self assert: #stale equals: refusal tag.
+	self assert: 2 equals: (Smalltalk at: name asSymbol) new area ]
+		ensure: [
+			self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
+			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'tests - views' }
+ToolSessionTest >> testAClassPaneSaveOverARemovedClassIsAConflict [
+	"A class pane's save naming its base, its class removed since, is refused stale { removed: true } and defines nothing (WS-MV2's review, m1): never a class made again silently."
+	| session package name keys var info var error |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'MV2Removed') asString.
+	keys := ', #superclass : #IdentityObject, #instVars : [ ''a'' ], #category : ''MV2'''.
+	[ self define: (self header: name keys: keys) in: package through: session.
+	info := (self ask: session op: 'code.class' args: (self args: { 'name'. name })) at: 'result'.
+	self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
+	error := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. info at: 'definition'. 'comment'. 'Mine.'. 'base'. (self args: { 'definition'. info at: 'definition'. 'comment'. info at: 'comment'. 'state'. info at: 'state' }) })).
+	self assert: { 'stale'. true. nil } equals: { error at: 'tag'. error at: 'removed'. error at: 'definition' }.
+	self deny: (Smalltalk includesKey: name asSymbol) ]
+		ensure: [ self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'tests - views' }
+ToolSessionTest >> testTheManagerComparesAClassBaseInItsTurn [
+	"A class pane's base reaches PackageManager's turn (WS-MV2's review, m5): code.class answers state, the class's deciding parts as the manager compares them (PackageManager classStateOf:); a header change expecting the class's entry { 'class <name>'. state. comment } (the expectation list shared with the MCP endpoint since the merge with slice WS-MV3) is refused stale when the comment is no longer the base's, and applied when both are."
+	| session package name keys var info var state var refusal var outcome |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'MV2Turn') asString.
+	keys := ', #superclass : #IdentityObject, #instVars : [ ''a'' ], #category : ''MV2'''.
+	[ self define: (self header: name keys: keys) in: package through: session.
+	info := (self ask: session op: 'code.class' args: (self args: { 'name'. name })) at: 'result'.
+	state := PackageManager classStateOf: name.
+	self assert: state equals: (info at: 'state').
+	refusal := PackageManager apply: (ClassUpdate className: name asSymbol definition: (info at: 'definition') comment: 'Mine.') origin: nil writer: nil filesFollow: false expecting: { { 'class ', name. state. 'Not the comment.' } asReadOnlyCopy } asReadOnlyCopy ifRefused: [ :each | each ].
+	self assert: refusal isRefusal.
+	self assert: #stale equals: refusal tag.
+	self assert: (info at: 'comment') equals: (Smalltalk at: name asSymbol) comment.
+	outcome := PackageManager apply: (ClassUpdate className: name asSymbol definition: (info at: 'definition') comment: 'Mine.') origin: nil writer: nil filesFollow: false expecting: { { 'class ', name. state. info at: 'comment' } asReadOnlyCopy } asReadOnlyCopy ifRefused: [ :each | each ].
+	self deny: outcome isRefusal.
+	self assert: 'Mine.' equals: (Smalltalk at: name asSymbol) comment ]
+		ensure: [
+			self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
+			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]

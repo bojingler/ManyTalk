@@ -34,7 +34,7 @@ lifecycle.closeActor (the session's actors, one row each with its current turn's
 through a control the session's process is the principal of) and inspect.elements' pages — and
 the processes tool's Workers column (the workers running a process, its speculative attempts and
 its structured operations' members); RecordingConnection is its
-test double, RecordingFiles the writer's, ToolSessionActorFixture an actor its tests use,
+test double, RecordingFiles the writer's, ToolView a view of the page that registered what it shows (since slice WS-MV2; ADR-035 K.2, K.3: changes.watch, the bases of the editors, changes.list, changes.versions, changes.marks and the listener's activity), ToolSessionActorFixture an actor its tests use,
 ToolSessionEditFixture and ToolSessionValueFixture the classes its editing tests change, and
 ToolSessionInspectFixture the holder and the keeper actor of the inspector's checks. Since slice
 WS-MC2 (ADR-035 E.3) test.run runs SUnit tests in the live image, in a turn of the session's
