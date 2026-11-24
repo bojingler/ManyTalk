@@ -224,7 +224,7 @@ class ChangeLog {
     });
     client.events.on('changes.gap', (data) => {
       if (data && data.view === undefined) {
-        this.reload();
+        this.reload('gap');
       }
     });
   }
@@ -251,8 +251,13 @@ class ChangeLog {
     return [...new Set(this.#entries.map((entry) => writerOf(entry.origin)).filter((word) => word !== ''))].sort();
   }
 
-  /** Reads the ring again (changes.list): what the page shows after a gap or when the image is a new one. */
-  reload() {
+  /**
+   * Reads the ring again (changes.list): what the page shows after a gap or when the image is a new
+   * one. Emits 'reset' with { reason }: 'load' (the page had nothing yet), 'gap' (the stream missed
+   * changes — this tab's own evaluations' among them, which reach no view, so the browser resyncs
+   * too), 'life' (another run of the image, whose epochs began again).
+   */
+  reload(reason = 'gap') {
     if (this.#loading !== null) {
       return this.#loading;
     }
@@ -263,7 +268,7 @@ class ChangeLog {
         this.#entries = (answer.changes ?? []).map((entry) => ({ ...entry, receivedAt: entry.receivedAt ?? now }));
         this.#seq = Number.isInteger(answer.seq) ? answer.seq : this.#seq;
         rememberSince(this.#seq, this.#life);
-        this.events.emit('reset', null);
+        this.events.emit('reset', { reason });
       } catch {
         // An older image answers no changes.list: the log keeps what the stream pushes.
       } finally {
@@ -286,7 +291,7 @@ class ChangeLog {
     const newImage = (life !== null && this.#life !== null && life !== this.#life) || (latest !== null && since !== null && latest < since);
     this.#life = life;
     if (since === null || newImage || this.#entries.length === 0) {
-      await this.reload();
+      await this.reload(newImage ? 'life' : 'load');
       return;
     }
     if (latest !== null && latest > this.#seq) {

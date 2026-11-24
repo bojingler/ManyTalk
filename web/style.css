@@ -1697,6 +1697,16 @@ mt-inspector[data-busy="true"] * {
   color: var(--mt-muted);
 }
 
+.mt-browser-compare-protocol {
+  margin: 0 0 2px;
+  font: 11px/1.4 var(--mt-mono);
+  color: var(--mt-muted);
+}
+
+.mt-browser-compare-protocol[data-changed="true"] {
+  color: var(--mt-warn);
+}
+
 .mt-diff {
   margin: 0;
   max-height: 14em;

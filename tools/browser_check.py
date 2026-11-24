@@ -3391,7 +3391,7 @@ def compare_view(subject, mode, who, base_absent=False, theirs_absent=False):
     if theirs_absent:
         heading = f"{subject} was removed by {who} while you edited it"
     elif base_absent:
-        heading = f"{subject} was made by {who} since your new pane opened"
+        heading = f"{subject} exists in the image ({who}), and your pane is a new one"
     else:
         heading = f"{subject} changed by {who} while you edited it"
     return {"heading": heading,
@@ -3489,6 +3489,21 @@ def session_number(cdp):
 def client_call(cdp, body):
     """Runs `body` with the page's client in scope (an async function's body)."""
     return cdp.evaluate("(async () => { const { client } = await import('/web/app.js'); %s })()" % body, await_promise=True)
+
+def reload_page(cdp, seconds=15.0):
+    """Reloads the tab and waits until the new page has connected: the old page's time origin gone
+    (an evaluation while the page navigates may fail, and is asked again)."""
+    before = cdp.evaluate("performance.timeOrigin")
+    cdp.call("Page.reload")
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        try:
+            if cdp.evaluate("performance.timeOrigin") != before:
+                break
+        except RuntimeError:
+            pass
+        time.sleep(0.1)
+    wait_connected(cdp)
 
 def writers_steps(first, second, package, klass, selector, suffix, shot_path, out=None):
     """--edit's several writers (ADR-035 K.3; slice WS-MV2) on the run's method, which the first
@@ -3595,22 +3610,30 @@ def writers_steps(first, second, package, klass, selector, suffix, shot_path, ou
     out["protocol"] = {"dirty": protocol_dirty, "clean_again": not first.evaluate("document.querySelector('mt-browser').isDirty"),
                        "ok": protocol_dirty is True and not first.evaluate("document.querySelector('mt-browser').isDirty")}
 
-    # (f) a New method pane saves with the base absent: refused once the second tab made the method
+    # (f) a New method pane saves with the base absent: refused once the other tab made the method;
+    #     its text survives a reload of the page first (the review of slice WS-MV2). The second
+    #     tab edits here, so that the first keeps its page — the class pane's split lasts while the
+    #     page lives (step 7).
     absent = f"browserAbsent{suffix}"
-    choose_menu(first, "selectors", "New method…")
-    wait_until(first, "document.querySelector('mt-browser').editing?.selector === null", 5.0)
-    type_into_editor(first, f"{absent}\n\t^ #mine")
-    save_through_client(second, klass, f"{absent}\n\t^ #theirs", EDIT_PROTOCOL)
-    click_element(first, browser_button("Save"))
-    exists = wait_until(first, "document.querySelector('mt-browser').conflict?.base === null && document.querySelector('mt-browser').conflict?.mode === 'open'", 10.0)
-    state = conflict_state(first)
-    image = method_source_of(first, klass, absent).get("source")
-    click_element(first, compare_button("Take theirs"))
-    shown = wait_until(first, f"document.querySelector('mt-browser').editing?.selector === {json.dumps(absent)}", 10.0)
-    out["absent"] = {"conflict": state["conflict"], "image": image,
-                     "ok": bool(exists) and image == f"{absent}\n\t^ #theirs" and (state["conflict"] or {}).get("theirs") == image
-                           and (state["conflict"] or {}).get("yours") == f"{absent}\n\t^ #mine"
-                           and "made by" in state["heading"] and bool(shown)}
+    mine_new, theirs_new = f"{absent}\n\t^ #mine", f"{absent}\n\t^ #theirs"
+    open_browser_on(second, package, klass, EDIT_PROTOCOL)
+    choose_menu(second, "selectors", "New method…")
+    wait_until(second, "document.querySelector('mt-browser').editing?.selector === null", 5.0)
+    type_into_editor(second, mine_new)
+    reload_page(second)
+    kept = wait_until(second, f"document.querySelector('mt-browser').editing?.selector === null"
+                              f" && document.querySelector('mt-browser .mt-browser-editor').value === {json.dumps(mine_new)}", 15.0)
+    save_through_client(first, klass, theirs_new, EDIT_PROTOCOL)
+    click_element(second, browser_button("Save"))
+    exists = wait_until(second, "document.querySelector('mt-browser').conflict?.base === null && document.querySelector('mt-browser').conflict?.mode === 'open'", 10.0)
+    state = conflict_state(second)
+    image = method_source_of(second, klass, absent).get("source")
+    click_element(second, compare_button("Take theirs"))
+    shown = wait_until(second, f"document.querySelector('mt-browser').editing?.selector === {json.dumps(absent)}", 10.0)
+    out["absent"] = {"conflict": state["conflict"], "image": image, "kept_across_reload": bool(kept),
+                     "ok": bool(exists) and image == theirs_new and (state["conflict"] or {}).get("theirs") == image
+                           and (state["conflict"] or {}).get("yours") == mine_new and bool(kept)
+                           and "exists in the image" in state["heading"] and bool(shown)}
 
     # (g) the gap: the first tab away while the second floods the class's protocols and changes the
     #     method; the reconnection and the gap resync it, the unsaved text kept and compared
@@ -3661,8 +3684,13 @@ def writers_steps(first, second, package, klass, selector, suffix, shot_path, ou
     save_through_client(second, klass, f"{followed}\n\t^ #followed", EDIT_PROTOCOL)
     opened = wait_until(first, f"document.querySelector('mt-browser').selection.selector === {json.dumps(followed)}"
                                f" && document.querySelector('mt-browser .mt-browser-editor').value.includes('#followed')", 15.0)
+    # a burst of saves: one browse at a time, the last of them opened (the review of slice WS-MV2, m4)
+    for index in (1, 2, 3):
+        save_through_client(second, klass, f"{followed}{index}\n\t^ #followed{index}", EDIT_PROTOCOL)
+    last = wait_until(first, f"document.querySelector('mt-browser').selection.selector === {json.dumps(f'{followed}3')}"
+                             f" && document.querySelector('mt-browser .mt-browser-editor').value.includes('#followed3')", 15.0)
     first.evaluate("document.querySelector('mt-browser').follow(null); 'stopped'")
-    out["follow"] = {"banner": banner, "opened": bool(opened), "ok": banner is True and bool(opened)}
+    out["follow"] = {"banner": banner, "opened": bool(opened), "burst": bool(last), "ok": banner is True and bool(opened) and bool(last)}
 
     # (j) the marks: a workspace's registration marks the method in the selectors list
     workspace = f"wcheck{suffix}"
@@ -3682,8 +3710,42 @@ def writers_steps(first, second, package, klass, selector, suffix, shot_path, ou
                        "ok": {"evaluationStarted", "evaluationEnded"} <= kinds
                              and any(entry.get("text") == activity_text(entry, first_number) for entry in activity)}
     browser_idle(first)
+    # (l) a new version under a dirty method editor, and a class removed under a dirty class pane
+    #     (the review of slice WS-MV2, M1 and n): both compared, who named, nothing overwritten
+    scratch = f"BrowserVersioned{suffix}"
+    header = lambda fields: f"Class {{ #name : #{scratch}, #superclass : #IdentityObject, #instVars : [ {fields} ], #category : '{package}' }}"
+    request_through_client(second, "code.defineClass", {"package": package, "definition": header("'a'"), "comment": "A class the writers' step versions.",
+                                                        "methods": [{"side": "instance", "source": "area\n\t^ 1", "category": "geometry"}]})
+    wait_until(first, has_item("classes", scratch), 10.0)
+    select_in_browser(first, "classes", scratch)
+    select_in_browser(first, "protocols", "geometry")
+    select_in_browser(first, "selectors", "area")
+    browser_idle(first, "document.querySelector('mt-browser').editing?.selector === 'area'", 10.0)
+    type_into_editor(first, "area\n\t^ #mine")
+    versioned = request_through_client(second, "code.defineClass", {"package": package, "definition": header("'a', 'b'"), "comment": "A class the writers' step versions.",
+                                                                    "newVersion": True, "methods": [{"side": "instance", "source": "area\n\t^ 2", "category": "geometry"}]})
+    compared = wait_until(first, "document.querySelector('mt-browser').conflict?.theirs === 'area\\n\\t^ 2'", 15.0)
+    state = conflict_state(first)
+    version_ok = ((versioned.get("result") or {}).get("change") == "classVersioned" and bool(compared)
+                  and editor_state(first)["source"] == "area\n\t^ #mine" and other in (state["conflict"] or {}).get("who", "")
+                  and len((state["conflict"] or {}).get("protocols") or []) == 3)
+    click_element(first, compare_button("Take theirs"))
+    wait_until(first, "document.querySelector('mt-browser').conflict === null && !document.querySelector('mt-browser').isDirty", 10.0)
+    select_in_browser(first, "classes", scratch)
+    browser_idle(first, f"document.querySelector('mt-browser').classEditing?.klass === {json.dumps(scratch)}", 10.0)
+    first.evaluate("""(() => { const c = document.querySelector('mt-browser .mt-browser-comment'); c.value = 'My comment.';
+                              c.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()""")
+    request_through_client(second, "code.removeClass", {"name": scratch})
+    removed = wait_until(first, "document.querySelector('mt-browser').conflict?.kind === 'class' && document.querySelector('mt-browser').conflict?.theirs === null", 15.0)
+    state = conflict_state(first)
+    click_element(first, compare_button("Take theirs"))
+    closed = wait_until(first, "document.querySelector('mt-browser').conflict === null && document.querySelector('mt-browser').classEditing === null", 10.0)
+    out["class_changes"] = {"versioned": version_ok, "removed_heading": state["heading"],
+                            "ok": version_ok and bool(removed) and state["heading"].startswith(f"{scratch} was removed by {other}") and bool(closed)}
+    open_browser_on(first, package, klass, EDIT_PROTOCOL)
+
     out["ok"] = all(out[key]["ok"] for key in ("compare", "take_theirs", "keep_mine", "stale", "protocol", "absent", "gap",
-                                                "changes_view", "follow", "marks", "activity"))
+                                                "changes_view", "follow", "marks", "activity", "class_changes"))
     return out
 
 def edit(page_url, shot_path):
@@ -3979,6 +4041,10 @@ def edit(page_url, shot_path):
                              ("code.removeMethod", {"class": klass, "side": "class", "selector": selector}),
                              ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserAbsent{suffix}"}),
                              ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserFollowed{suffix}"}),
+                             ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserFollowed{suffix}1"}),
+                             ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserFollowed{suffix}2"}),
+                             ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserFollowed{suffix}3"}),
+                             ("code.removeClass", {"name": f"BrowserVersioned{suffix}"}),
                              ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserAfterGap{suffix}"}),
                              ("code.removeClass", {"name": klass}), ("code.removePackage", {"name": package})):
                 request_through_client(first, op, args)

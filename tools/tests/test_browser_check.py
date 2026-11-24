@@ -1406,13 +1406,13 @@ class SeveralWritersTest(unittest.TestCase):
         self.assertEqual(view["heading"], "Foo >> bar changed by Claude, workspace w2, 10:42 while you edited it")
         self.assertEqual(view["buttons"], ["keep", "theirs", "merge", "close"])
         self.assertEqual(view["titles"]["base"], "Base: what you started from")
-        self.assertEqual(bc.compare_view("Foo >> bar", "open", "x", base_absent=True)["heading"], "Foo >> bar was made by x since your new pane opened")
+        self.assertEqual(bc.compare_view("Foo >> bar", "open", "x", base_absent=True)["heading"], "Foo >> bar exists in the image (x), and your pane is a new one")
         self.assertEqual(bc.compare_view("Foo >> bar", "open", "x", theirs_absent=True)["titles"]["theirs"], "Theirs: removed by x")
         self.assertEqual(bc.compare_view("Foo", "merge", "x")["buttons"], ["close"])
         self.assertEqual(bc.compare_view("Foo", "kept", "x")["heading"], "Saved yours over the version of Foo by x")
         for line in ("heading: `Merging ${subject} with the version by ${who}`,", "buttons: ['keep', 'theirs', 'merge', 'close'],",
                      "? `${subject} was removed by ${who} while you edited it`",
-                     ": baseAbsent ? `${subject} was made by ${who} since your new pane opened` : `${subject} changed by ${who} while you edited it`;",
+                     ": baseAbsent ? `${subject} exists in the image (${who}), and your pane is a new one` : `${subject} changed by ${who} while you edited it`;",
                      "keep: this.#button('Keep mine',", "theirs: this.#button('Take theirs',", "merge: this.#button('Merge',"):
             self.assertIn(line, BROWSER_JS)
 

@@ -1858,7 +1858,7 @@ ToolSession >> protocols: args id: id [
 
 { #category : #'operations - browsing' }
 ToolSession >> source: args id: id [
-	"code.source: the source, category, primitive name and pragmas of one method, and the code-modification epoch at the read (read before the method, so that a change between the two makes a later save stale rather than fresh), which code.save takes back as its epoch for PackageManager's staleness check (ADR-021 C.2); and since slice WS-E8.2 generated, whether the method is the class side's initializeDeclaredBindings the class header generates (isGeneratedMethod:; ADR-021 F.1): derived, never saved or removed — the browser shows it read-only."
+	"code.source: the source, category, primitive name and pragmas of one method, and the code-modification epoch at the read (read before the method, so that a change between the two makes a later save stale rather than fresh), which code.save takes back as its epoch for PackageManager's staleness check (ADR-021 C.2); since slice WS-MV2 retired, whether the class is a retired version — which a name finds when no class is bound to it any more: the browser takes such a method for a removed one —; and since slice WS-E8.2 generated, whether the method is the class side's initializeDeclaredBindings the class header generates (isGeneratedMethod:; ADR-021 F.1): derived, never saved or removed — the browser shows it read-only."
 	| behavior selector epoch method |
 	behavior := self behaviorFor: args id: id.
 	behavior isNil ifTrue: [ ^ self ].
@@ -1874,6 +1874,7 @@ ToolSession >> source: args id: id [
 		at: 'pragmas' put: (method pragmas collect: [ :each | self describePragma: each ]);
 		at: 'epoch' put: epoch;
 		at: 'generated' put: (self isGeneratedMethod: method);
+		at: 'retired' put: (self isRetiredClass: behavior instanceSide);
 		yourself)
 ]
 

@@ -1766,15 +1766,14 @@ class MtProcesses extends HTMLElement {
     // The server's activity (ADR-035 K.3; slice WS-MV2): what happens to the sessions, as it happens.
     const activitySection = document.createElement('section');
     activitySection.className = 'mt-processes-section mt-activity';
-    activitySection.dataset.kind = 'lifecycle';
+    activitySection.dataset.kind = 'diagnostics';
     const activityHeading = document.createElement('h3');
     activityHeading.className = 'mt-processes-heading';
     activityHeading.textContent = 'Activity';
-    const activityKind = document.createElement('span');
-    activityKind.className = 'mt-kind';
-    activityKind.dataset.kind = 'lifecycle';
-    activityKind.textContent = 'lifecycle';
-    activityKind.title = 'What the server\'s listener tells of its sessions (activity events): sessions and workspaces opened and closed, evaluations started, ended and cancelled';
+    // Not lifecycle (the review of slice WS-MV2): what the listener tells of every session — its
+    // own and the others' — is an observation of the server, as the tables are, no fact this
+    // session holds authority for (§8.11.7).
+    const activityKind = this.#kindBadge('activity.subscribe: the server\'s listener tells of its sessions — sessions and workspaces opened and closed, evaluations started, ended and cancelled');
     activityHeading.append(' ', activityKind);
     this.#activityNote = document.createElement('p');
     this.#activityNote.className = 'mt-processes-note';
@@ -1783,7 +1782,7 @@ class MtProcesses extends HTMLElement {
     this.#activityList.setAttribute('aria-label', 'Activity, newest first');
     this.#activityList.dataset.count = '0';
     activitySection.append(activityHeading, this.#activityNote, this.#activityList);
-    body.append(selfSection, activitySection, actorsOwnSection, tableSection, attemptsSection, actorsSection, ledgerSection, collectionsSection);
+    body.append(selfSection, actorsOwnSection, tableSection, attemptsSection, actorsSection, ledgerSection, collectionsSection, activitySection);
 
     this.#status = document.createElement('div');
     this.#status.className = 'mt-processes-status';
