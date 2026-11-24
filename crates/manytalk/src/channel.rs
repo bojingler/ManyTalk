@@ -3,10 +3,13 @@
 //! the parsing, the dispatch and every rule are the endpoint's, corpus code (ADR-008's "Rust
 //! serves bytes only"; `corpus/Mcp-Server`).
 //!
-//! A [`Channel`] is built [`over`](Channel::over) any reader and writer: `manytalk mcp` builds it
-//! over standard input and standard output, and a supervisor's child (WS-RJ2, ADR-035 J.6) builds
-//! the same over the pipe pair to its parent — which is again its standard input and output —, so
-//! that the image's body runs unchanged under either. Its two halves:
+//! A [`Channel`] is built over any writer, its input [`fed`](Channel::fed) line by line: since
+//! slice WS-RJ2 (ADR-035 J.6) `manytalk mcp` is a supervisor, whose child builds its channel over
+//! the pipe pair to its parent — its standard input carries the client's lines beside its parent's
+//! control lines, which a demultiplexer separates and feeds (`crate::supervisor`) —, and whose
+//! parent writes to its client through a channel's output; `Channel::over`, a reader
+//! thread over any reader, is the tests'. The image's body runs unchanged either way. Its two
+//! halves:
 //!
 //! - **The input** ([`Inbox`]): a reader thread — the host's watcher thread of C.3 — reads the
 //!   lines, each without its line end, and queues them; blank lines are skipped, and a line longer
@@ -315,7 +318,7 @@ impl Channel {
     /// instead of a reader thread (slice WS-RJ2: a supervised child, whose standard input carries
     /// its parent's control lines beside the client's messages, and the supervisor's own output to
     /// its client; `crate::supervisor`), and whose output is `writer`'s, as
-    /// [`over`](Channel::over) makes it, `traced` the trace of what it writes.
+    /// `over` makes it (the tests'), `traced` the trace of what it writes.
     pub fn fed<W>(
         writer: W,
         termination: Option<&'static AtomicBool>,
@@ -404,9 +407,9 @@ impl Feeder {
     }
 }
 
-/// The reader thread's loop (the tests' [`Channel::over`]): every line queued, each without its line end, blank lines skipped,
-/// an overlong one's place kept as [`Queued::TooLong`]; the end of the input marked at the
-/// reader's end or at a read error.
+/// The reader thread's loop (the tests' `Channel::over`): every line queued, each without its line
+/// end, blank lines skipped, an overlong one's place kept as [`Queued::TooLong`]; the end of the
+/// input marked at the reader's end or at a read error.
 #[cfg(test)]
 fn read_lines<R: Read>(reader: R, inbox: &Inbox, traced: Option<&Arc<Trace>>) {
     let mut reader = BufReader::new(reader);

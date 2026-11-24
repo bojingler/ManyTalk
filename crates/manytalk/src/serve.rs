@@ -117,6 +117,17 @@
 //! project's lock too; slice WS-K38); standard error names the MCP token's file, never the token.
 //! `Host` is checked on every route and `Origin` on `/ws` and `/mcp` (`HttpRequestHandler`).
 //!
+//! **Supervised under `--project`** (ADR-035 J.6, the administrator's decision D122, J5 (b); slice
+//! WS-RJ2): `serve --project --mcp` is a supervisor ([`crate::supervisor::serve_http`]). This
+//! process binds the port once and keeps it, with both tokens, their files and the lock, writes the
+//! files and prints the serving line once its first child serves, and forwards every connection to
+//! the child's private listener — bound by the child's host on 127.0.0.1 at a free port and adopted
+//! into the image (`McpHttp serveOn:listenerHandle:…`), each connection greeted first with a secret
+//! of the child's, which the parent checks before it forwards a byte. A child that crashes or hangs
+//! is killed and a new one recovers the session; the tabs and Claude Code reconnect on the same URL
+//! with the same tokens. The child (`MANYTALK_SUPERVISED=serve`, `child`) takes the tokens and the
+//! port from its parent's start line, never a command line, and its stop from the parent's word.
+//!
 //! **The project's lock** (C.3; slice WS-MC3b, n6 of WS-MC3's review): under `--project --mcp` the
 //! command takes `<dir>/build/mcp.lock` before it builds, as `manytalk mcp --project` does
 //! ([`crate::mcp::ProjectLock`]), so that one MCP endpoint writes a project's sources: a second

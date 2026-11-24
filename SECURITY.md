@@ -295,6 +295,27 @@ The baseline protections, as implemented in milestones M1 to M9:
   held in workspaces named by handles. Claude Code's debug logs may or may not record a helper's
   headers — unconfirmed until the administrator's session reads it (ADR-035 D.3) —: until then
   treat a debug log of a session attached over HTTP as holding the MCP token.
+- **The supervisor and its child** (ADR-035 J.6; the administrator's decision D122, J4 (a), J5 (b);
+  slice WS-RJ2). `manytalk mcp` and `manytalk serve --project --mcp` run the image in a child
+  process of the same binary (`MANYTALK_SUPERVISED` in its environment), joined to the parent by
+  a pipe pair only they hold; the parent keeps the client's channel, the lock, the signals, the
+  token files and, under `serve`, the listening socket. The tokens reach the child through the
+  pipe, never on a command line or in the environment, so no process listing shows them; the
+  child writes no token file and prints no URL. Under `serve` the parent holds 127.0.0.1:`<port>`
+  for the server's whole life and copies each connection's bytes to the child's private listener
+  on 127.0.0.1 at a free port, which takes the same `Host`, `Origin` and token checks: no moment
+  of a restart leaves the port to another local process, and the tokens stay, so a tab and Claude
+  Code reconnect without new ones. The hop is authenticated: every connection to the child's port
+  first carries a secret of that child's (16 bytes of operating-system entropy, fresh for each
+  child, sent by `mt-net` before the image reads anything), compared in constant time, and the
+  parent forwards nothing before it — a process that took a dead child's private port receives no
+  request and no token. A request the parent answers itself (one a dead child left unanswered)
+  carries the restart's text alone, never a token. A crash or a hang is answered by killing the
+  child (`SIGKILL`, `TerminateProcess`) and starting another, three times within ten minutes at
+  most; the new image recovers from the change journal, which the parent never reads.
+  `manytalk mcp --web-port`'s browser listener stays the child's: a restart binds its port again
+  with a new page token in `--token-file`, and in between a local process could take the port, as
+  at a rewind.
 - **An application's code never runs privileged** (ADR-035 B.7, D119 question 5 (a)). `manytalk
   build --project` boots the kernel alone — the privileged boot process initialises and seals the
   kernel's classes and sends no message to an application class, whose methods are not installed

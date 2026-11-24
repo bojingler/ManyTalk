@@ -692,11 +692,11 @@ headers is unconfirmed: treat a debug log of an attached session as holding the 
 
 | What you see | What it means, and what to do |
 |---|---|
-| `/mcp` shows the server failed | Its standard error says why: the build's errors with file and line, a usage error, the lock. Whether `/mcp` shows a stdio server's standard error is not documented: `manytalk build --project .` in the project prints the build's errors, and while a server holds the project's lock, `build/mcp.lock` holds its pid. Do not start `manytalk mcp --project .` by hand after a crash: its start would recover the session and end it, and the next session would not offer what came after the unit. Fix the cause and **Reconnect**; a fresh image is built from the files. |
+| `/mcp` shows the server failed | Its standard error says why: the build's errors with file and line, a usage error, the lock. Whether `/mcp` shows a stdio server's standard error is not documented: `manytalk build --project .` in the project prints the build's errors, and while a server holds the project's lock, `build/mcp.lock` holds its pid. A start by hand after a crash (`manytalk mcp --project . < /dev/null`) recovers the session and keeps its offer for the next session (slice WS-RJ2). Fix the cause and **Reconnect**; a fresh image is built from the files. After three restarts within ten minutes (section 11) the supervisor stopped restarting: its standard error names each crash or hang. |
 | A start refused: `the project's lock …/build/mcp.lock is held by process <pid>` | Today one MCP endpoint serves a project: another `manytalk mcp` (a second Claude Code session in the project) or a `manytalk serve --project --mcp` holds the lock. Attach to that server (section 5), or end the other session or server. A lock whose holder is gone is taken over at the next start, naming the gone pid. This refusal goes away with ADR-035 K's design (D139, D140), not built yet. |
 | `manytalk mcp: removed …/.<name>.writing-<pid>-<n>, a temporary file an interrupted write left` | A write of a process that ended mid-write (a kill, a crash, Windows' stop) left its temporary; the start removed it. Check `git status`: the change it belonged to may be half written. |
 | The image disagrees with the files, or a call is refused `filesChanged` | Files were changed on disk while it ran — a hand edit, a checkout, `/rewind` (section 6): the refusal names them and the unit they match. Rebuild the image from them with `/manytalk:rewind-image` (section 11), or restart `serve` when attached. |
-| A call answered `restarted`, a workspace's handle `closed` | A rewind rebuilt the image: open a new workspace; the reply of the rewind lists what is offered. |
+| A call answered `restarted`, a workspace's handle `closed` | A rewind rebuilt the image, or the image crashed or hung and the supervisor restarted it (the answer says which, and the unit it recovered to; `image_info`'s `restarted` too): open a new workspace; the next reply lists what is offered. |
 | After a crash, entries offered | The start recovered to the last closed unit (section 11): replay what you still want with `replay_entry` or `replay_unit`; evaluate again what is still needed. |
 | `journalClosed`, recovery down to the snapshots | The journal reached its cap of 256 MiB; the session goes on without it. The next start after a clean stop begins a new journal. |
 | A reply's warning that a file was not written, or a change listed as not written in `image_info` | A write failed — save again —, or the change was made by evaluation: save it through the code tools, or let it go with the image. A removal's warning names a file to delete by hand. |
@@ -708,6 +708,7 @@ headers is unconfirmed: treat a debug log of an attached session as holding the 
 | `manytalk mcp header` prints a token, yet `/mcp` refuses it | A server ended without its clean stop (`SIGKILL`, a crash, a Windows console's Ctrl-C) left its token file; the next start on that port replaces it. Meanwhile whatever listens on the port would receive the client's requests. |
 | A call moves to the background, or ends naming a limit | Claude Code moves a call still running after two minutes to a background task; the image ends an evaluation at its `timeoutSeconds` (60 s by default) and a test at its limit, with a reply naming the limit. Give a longer limit for known long work; a `cancel_evaluation` or **Cancel…** in the browser ends one at once. |
 | A result saved to a file | Claude Code keeps a result over 50 000 characters in a file the model reads on demand: ask for less (a class rather than a package), or let Claude read the file. |
+| Standard error: `the image runs in process <pid> (supervised by process <pid>)` | The two processes of one server (section 11): the first holds the channel, the lock and, attached, the port and the tokens; the second serves the image. End the first to stop both; ending the second alone is a crash, which the first recovers from. |
 | Windows: the last Transcript lines missing, a lock taken over at the next start | Claude Code's stop ends the process 300 ms after closing its input (section 4); nothing written is lost. |
 
 ## 10. Testing ManyTalk this way
@@ -767,8 +768,18 @@ The workflow skill's section 9 tells Claude the same.
   `replay_entry` (`seq`) and `replay_unit` (`unit`) apply a code change again, each only if its
   target is still as the entry found it, else `stale`; an evaluation is offered with its source and
   never run again by itself — it had effects outside the image —, so Claude evaluates again what is
-  still needed. Over stdio, **Reconnect** in `/mcp` starts the recovering image; attached, restart
-  `serve`. A restart from inside one `manytalk mcp`, supervised, comes with slice WS-RJ2.
+  still needed. The offer survives until a reply carries it: a session that ends before any reply
+  did — a start by hand after a crash, say — keeps it for the next session.
+- **The supervisor** (ADR-035 J.6, slice WS-RJ2). `manytalk mcp` runs the image in a child process
+  and watches it: a child that crashes, or hangs — its host loop silent, or a call unanswered past
+  its own limit (30 s for a browsing call, an evaluation's `timeoutSeconds` and 30 s) — is killed
+  and a new image starts, recovering as above, without Claude Code noticing more than the answers:
+  each call in flight is answered with a tool error, tag `restarted`, naming the crash or the hang
+  and the unit recovered to; the next reply carries the recovery's report; the old workspaces'
+  handles answer `closed` ("the image restarted"). Three restarts within ten minutes stop the
+  restarting: then `/mcp` shows the server failed, and **Reconnect** starts it afresh. Attached,
+  `serve --project --mcp` does the same and keeps its port and both tokens: the tabs reconnect on
+  the same URL and Claude Code's next request reaches the new image with the same token.
 - **Files changed under the image** — Claude Code's `/rewind`, which restores the files Claude's
   own file tools changed and not the image's writes, a checkout, a hand edit. Before every call the
   image compares the sources root with its last snapshot and its own writes. A call whose target's
@@ -784,7 +795,8 @@ The workflow skill's section 9 tells Claude the same.
   rewind that went too far is undone with `replay_unit`. The old workspaces' handles answer
   `closed`, and calls in flight `restarted`: open a new workspace. Attached, the image cannot
   restart in place: `rewind_image` is refused with the fix, and a restart of the server recovers
-  the same way. Claude has no way to take the changed files as they are into a unit: that waits
+  the same way (the supervisor holds the port across its child's restarts, but a rewind there is a
+  follow-up of slice WS-RJ2's). Claude has no way to take the changed files as they are into a unit: that waits
   for the user's approval by MCP elicitation (ADR-035 K.4 item 6, slice WS-MV3); until then the
   user rewinds or restarts.
 - **Privacy** (J.8; [SECURITY.md](../SECURITY.md)). The journal keeps the sources of evaluations

@@ -5,20 +5,25 @@
 //!
 //! # The two parts (J.9)
 //!
-//! The command is a **front** and a **body**, so that WS-RJ2's supervisor can put a process
-//! between them and the body runs unchanged as the supervisor's child (ADR-035 J.6):
+//! The command is a **front** and a **body**, and since slice WS-RJ2 they are two processes: the
+//! front is the supervisor's parent and the body runs unchanged as its child (ADR-035 J.6;
+//! [`crate::supervisor`]):
 //!
 //! - *The front* ([`run`]) holds what outlives an image: the project's lock
 //!   (`<dir>/build/mcp.lock`, [`ProjectLock`]), the removal of the temporary files an interrupted
 //!   write left in the sources root ([`remove_leftover_temporaries`]), the termination signals
-//!   ([`mt_platform::on_termination`], D127) and the [`Channel`] over standard input and standard
-//!   output.
+//!   ([`mt_platform::on_termination`], D127), `--trace-file` and the client's channel over standard
+//!   input and standard output; it starts the child, watches it and restarts it when it crashes or
+//!   hangs, answering the requests it left in flight.
 //! - *The body* ([`body`]) builds the image afresh from both roots, loads it, grants the sources
 //!   root and runs the endpoint over the channel until the channel's input ends, then stops it
 //!   cleanly. It knows nothing of the lock, the signals or the process that started it: its stop
-//!   is the end of its channel's input, which under a supervisor is the parent closing the pipe.
-//!   Its host loop reports its progress through [`HostProgress`] — the phase, the slices that
-//!   ended and when the last one did, the collections so far —, what WS-RJ2's watchdog reads.
+//!   is the end of its channel's input, which under the supervisor is the parent's word on the
+//!   pipe. Its host loop reports its progress through [`HostProgress`] — the phase, the slices
+//!   that ended and when the last one did, the collections so far, whether a safepoint round is
+//!   open, the unit the journal recovered to —, which the child's reporter thread writes to its
+//!   parent as health lines for the watchdog. The child (`MANYTALK_SUPERVISED=mcp`) runs the body
+//!   over a channel its parent's pipe feeds ([`Channel::fed`]).
 //!
 //! # Start (C.3)
 //!
@@ -105,6 +110,8 @@ use mt_process::Termination;
 use mt_sched::Clock;
 
 use crate::channel::{Channel, Ended};
+#[cfg(doc)]
+use crate::supervisor;
 use crate::project::{ProjectArgs, ResolvedProject};
 use crate::session::{Outcome, RuntimeOptions, Session, ensure_image};
 

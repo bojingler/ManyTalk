@@ -9,6 +9,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- `manytalk mcp` as a supervisor, and `manytalk serve --project --mcp` supervised with its port and
+  both tokens held (ADR-035 J.6; the administrator's decision D122, J4 (a), J5 (b); slice WS-RJ2).
+  The command runs its image in a child process of the same binary and watches it: a health line
+  five times a second from the child's host loop, a deadline for every request (30 s for a
+  browsing call, `evaluate`'s `timeoutSeconds` and 30 s, `run_tests`' cap and 30 s, held while the
+  image builds or an approval waits). A child that crashes or hangs is killed and a new one
+  started, which recovers the session from the change journal (WS-RJ1); the calls in flight are
+  answered with a tool error, tag `restarted`, naming what happened and the unit recovered to, a
+  legacy client's session goes on, and the old workspaces' handles answer `closed`; `image_info`
+  names the restart (`restarted`). Three restarts within ten minutes stop the restarting (exit 1).
+  Under `serve --project --mcp` the parent binds the port once and forwards every connection to
+  the child's private listener — after a greeting, a secret of the child's that `mt-net` sends
+  first (`ServicePool::adopt_listener`), so that no process that takes the private port receives a
+  request or a token —, so that the tabs and Claude Code reconnect on the same URL with the same
+  tokens; a `POST /mcp` a dead child left is answered by the parent. No foreign function is added;
+  the Windows half (the child's process group, `TerminateProcess`, the forwarding) compiles and is
+  tested in slice WS-MC4's visit.
+
 - Claude Code told of other writers' changes, and the user asked before their work is replaced
   (ADR-035 K.4; the administrator's decision D140; slice WS-MV3). A read that names a workspace
   registers what it read with the dependency registry (`method_source` the method, `describe_class`
@@ -421,6 +439,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   key) and the probe's `MANYTALK_FC5_TOUCH` and `MANYTALK_FC5_BSTAR` (`gc-log`) are retired.
 
 ### Fixed
+
+- A start by hand after a crash (`manytalk mcp --project . < /dev/null`) no longer ends the
+  recovered session before a reply carried its offer (slice WS-RJ2; WS-CC2's finding): such a stop
+  keeps the session, and the next start recovers to the same unit and offers the same entries.
 
 - A `manytalk serve` whose standard output's or standard error's reader went away still exits 141
   quietly (slice WS-K7), but only after the token files it had written are removed and, under
