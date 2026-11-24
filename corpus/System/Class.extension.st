@@ -41,10 +41,15 @@ Class >> primBind [
 	privateBind, the primitive method, says how and what it refuses; ADR-021 C.3, C.5) and announce
 	it to SystemChangeNotifier (slice WS-MV1; ADR-035 K.2): #classVersioned when the name was bound
 	to another class, whose new version the receiver is (§28.6.6), #classDefined otherwise.
-	PackageManager's sequences call privateBind and announce their own record."
+	PackageManager's sequences call privateBind and announce their own record. Since slice
+	WS-MV3b (ADR-035 K.4 item 6) a workspace's evaluation or test run is refused with
+	CodeChangeConflict, before any effect, when the name's latest change — or, over a class bound
+	to it, the latest change of one of that class's methods — was another writer's
+	(SystemChangeNotifier conflictOfEvaluationForName:methods:)."
 	| before bound |
-	before := RuntimeDiagnostics codeModificationEpoch.
 	bound := Smalltalk at: self name asSymbol ifAbsent: [ nil ].
+	(SystemChangeNotifier conflictOfEvaluationForName: self name methods: (bound notNil and: [ bound isClass ])) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
+	before := RuntimeDiagnostics codeModificationEpoch.
 	self privateBind.
 	(bound notNil and: [ bound isClass and: [ bound ~~ self ] ])
 		ifTrue: [ SystemChangeNotifier notify: (SystemChange kind: #classVersioned ofClass: self replacing: bound since: before advances: 1) ]
@@ -56,8 +61,11 @@ Class >> primUpdate: aClassUpdate [
 	"Apply the ordinary header changes of ADR-021 C.4 in place (Class >> privateUpdate:, the
 	primitive method, says which and what it refuses) and announce them to SystemChangeNotifier
 	as #classChanged (slice WS-MV1; ADR-035 K.2). PackageManager's ordinary header change calls
-	privateUpdate: and announces its own record."
+	privateUpdate: and announces its own record. Since slice WS-MV3b a workspace's evaluation or
+	test run is refused with CodeChangeConflict, before any effect, when another writer changed the
+	class last (SystemChangeNotifier conflictOfEvaluationForName:methods:)."
 	| before |
+	(SystemChangeNotifier conflictOfEvaluationForName: self name methods: false) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	before := RuntimeDiagnostics codeModificationEpoch.
 	self privateUpdate: aClassUpdate.
 	SystemChangeNotifier notify: (SystemChange kind: #classChanged ofClass: self since: before advances: 1)

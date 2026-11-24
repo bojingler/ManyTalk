@@ -943,8 +943,8 @@ McpEndpointTest >> testTheRecoveryTextNamesWhatIsNotRecovered [
 
 { #category : #'tests - journal' }
 McpEndpointTest >> testAFullFeedLeavesAGapEntryAndTheReplySaysSo [
-	"A feed of 16 records and an evaluation that binds a global 100 times: the records the feed missed are a #gap entry through the journal's one seam, in their place, every record accounted for; the reply's notWritten and the workspace's next report say that changes were lost and that the client should re-read."
-	| journal handle other var before var after entries gaps var reply var report |
+	"A feed of 16 records and an evaluation that binds a global 100 times: the records the feed missed are a #gap entry through the journal's one seam, in their place, every record accounted for; the reply's notWritten and the workspace's next report say that changes were lost and that the client should re-read. Since slice WS-MV3b the endpoint is not served while the evaluation binds, so that the feed overflows under either executor: each bind of an evaluation now asks the notifier who changed the name last (SystemChangeNotifier conflictOfEvaluationForName:methods:), which paces the binds to the notifier's turns, and the endpoint served meanwhile would drain the feed as fast."
+	| journal handle other var before var after entries gaps var reply var report var id |
 	endpoint stop.
 	endpoint := (McpEndpoint on: transport) changeQueueCapacity: 16; start; yourself.
 	journal := SharedQueue new: 1024 producers: #many consumers: #one.
@@ -952,7 +952,12 @@ McpEndpointTest >> testAFullFeedLeavesAGapEntryAndTheReplySaysSo [
 	other := self open: 'watcher'.
 	ChangeJournal install: journal reference.
 	[ before := SystemChangeNotifier flush.
-	reply := self evaluate: '1 to: 100 do: [ :i | Smalltalk at: #McpGapProbeGlobal put: i ]. 0' in: handle.
+	id := self nextId.
+	self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: '1 to: 100 do: [ :i | Smalltalk at: #McpGapProbeGlobal put: i ]. 0'; yourself) id: id.
+	self serveUntil: [ (Smalltalk at: #McpGapProbeGlobal ifAbsent: [ 0 ]) > 0 ].
+	[ (Smalltalk at: #McpGapProbeGlobal ifAbsent: [ 0 ]) < 100 ] whileTrue: [ SystemClock sleepMillis: 1 ].
+	SystemChangeNotifier flush.
+	reply := (self awaitResponse: id) at: 'result'.
 	after := SystemChangeNotifier flush.
 	report := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: other; yourself) ]
 		ensure: [
@@ -1972,7 +1977,7 @@ McpEndpointTest >> testAnEvaluationDoesNotReplaceAnotherWritersClassOrGlobal [
 	methodOwner := self freshName: 'McpContestedMethods'.
 	version := self freshName: 'McpContestedVersion'.
 	own := self freshName: 'McpOwnClass'.
-	[ | define class declared refusals ownAnswer |
+	[ | define class declared refusals removed ownAnswer |
 	define := [ :aName | | made |
 		made := Behavior primDefine: { #name -> aName. #superclass -> #IdentityObject. #category -> #'Mcp-Server'. #package -> #'Mcp-Server' }.
 		made privateSealDefined.
@@ -1999,19 +2004,20 @@ McpEndpointTest >> testAnEvaluationDoesNotReplaceAnotherWritersClassOrGlobal [
 		'Smalltalk at: #', global, ' put: 2. 0'.
 		'Smalltalk removeKey: #', global, '. 0' } collect: [ :each | self evaluate: each in: b ].
 	refusals do: [ :each |
+		self assert: ((self text: each) includesSubstring: 'CodeChangeConflict') description: (self text: each).
 		self assert: true equals: (each at: 'isError').
-		self assert: ((self text: each) includesSubstring: 'CodeChangeConflict').
 		self assert: ((self text: each) includesSubstring: 'was changed last by browser session 99') ].
 	self assert: ((self text: refusals first) includesSubstring: theirs).
 	self assert: ((self text: refusals last) includesSubstring: global).
-	self assert: (Smalltalk at: theirs) comment isNil.
+	self assert: ((Smalltalk at: theirs) comment ifNil: [ '' ]) isEmpty.
 	self deny: (Smalltalk at: theirs) == (Smalltalk at: version).
 	self assert: 1 equals: (Smalltalk at: global).
-	self assert: ((self text: (self evaluate: 'Smalltalk removeKey: #', methodOwner, '. 0' in: b)) includesSubstring: methodOwner, ' >> mcpTheirs was changed last by browser session 99').
+	removed := self evaluate: 'Smalltalk removeKey: #', methodOwner, '. 0' in: b.
+	self assert: ((self text: removed) includesSubstring: methodOwner, ' >> mcpTheirs was changed last by browser session 99') description: (self text: removed).
 	self assert: (Smalltalk includesKey: methodOwner).
 	ownAnswer := self evaluate: '| made | made := Behavior primDefine: { #name -> #', own, '. #superclass -> #IdentityObject. #category -> #''Mcp-Server''. #package -> #''Mcp-Server'' }. made privateSealDefined. made primBind. made primUpdate: { #comment -> ''mine'' }. (Smalltalk at: #', own, ') comment' in: b.
 	self assert: false equals: (ownAnswer at: 'isError').
-	self assert: ((self text: ownAnswer) includesSubstring: 'mine') ]
+	self assert: ((self text: ownAnswer) includesSubstring: 'mine') description: (self text: ownAnswer) ]
 		ensure: [ { theirs. global. methodOwner. version. own } do: [ :each | self removeGlobal: each ] ]
 ]
 
@@ -2027,19 +2033,18 @@ McpEndpointTest >> testAnEvaluationsApplyDoesNotReplaceAnotherWritersClass [
 	[ | header refusals ownAnswer |
 	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
 	header := [ :aName :someVariables | 'Class { #name : #', aName, ', #superclass : #IdentityObject, #instVars : [ ', someVariables, ' ], #category : ''', package, ''' }' ].
-	ChangeJournal writer: 'browser session 99' during: [
-		PackageManager apply: (ClassSave package: package definition: (header value: theirs value: '''a''') comment: 'theirs') ].
+	PackageManager apply: (ClassSave package: package definition: (header value: theirs value: '''a''') comment: 'theirs') origin: nil writer: 'browser session 99' filesFollow: false expecting: nil ifRefused: [ :refusal | self fail: refusal printString ].
 	SystemChangeNotifier flush.
 	refusals := {
 		'PackageManager apply: (ClassUpdate className: #', theirs, ' definition: ', (self literal: (header value: theirs value: '''a''')), ' comment: ''mine''). 0'.
 		'PackageManager apply: (ClassRemoval className: #', theirs, '). 0'.
-		'PackageManager apply: (ClassSave package: #', package, ' definition: ', (self literal: (header value: theirs value: '''a'' ''b''')), ' comment: ''mine'' newVersion: true methods: { { #instance. ''mcpVersioned ^ 2''. #accessing } }). 0' } collect: [ :each | self evaluate: each in: b ].
+		'PackageManager apply: (ClassSave package: #', package, ' definition: ', (self literal: (header value: theirs value: '''a'', ''b''')), ' comment: ''mine'' newVersion: true methods: { { #instance. ''mcpVersioned ^ 2''. #accessing } }). 0' } collect: [ :each | self evaluate: each in: b ].
 	refusals do: [ :each |
+		self assert: ((self text: each) includesSubstring: 'CodeChangeConflict') description: (self text: each).
 		self assert: true equals: (each at: 'isError').
-		self assert: ((self text: each) includesSubstring: 'CodeChangeConflict').
 		self assert: ((self text: each) includesSubstring: theirs, ' was changed last by browser session 99') ].
 	self assert: 'theirs' equals: (Smalltalk at: theirs) comment.
-	self assert: #('a') equals: (Smalltalk at: theirs) instanceVariableNames asArray.
+	self assert: #(#a) equals: (Smalltalk at: theirs) instanceVariableNames asArray.
 	ownAnswer := self evaluate: 'PackageManager apply: (ClassSave package: #', package, ' definition: ', (self literal: (header value: own value: '''a''')), ' comment: ''first''). PackageManager apply: (ClassUpdate className: #', own, ' definition: ', (self literal: (header value: own value: '''a''')), ' comment: ''second''). (Smalltalk at: #', own, ') comment' in: b.
 	self assert: false equals: (ownAnswer at: 'isError').
 	self assert: ((self text: ownAnswer) includesSubstring: 'second') ]

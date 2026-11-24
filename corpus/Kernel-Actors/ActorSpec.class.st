@@ -115,6 +115,12 @@ ActorSpec >> withReporter: anActorReference [
 	^ self class name: name capacity: capacity admission: admission pool: pool priority: priority reporter: anActorReference arguments: arguments
 ]
 
+{ #category : #copying }
+ActorSpec >> withArguments: anObject [
+	"The same spec with anObject as the arguments of the behaviour class's newActorBehaviour: (slice WS-MV3b: the change journal's carrier, System's ChangeJournalCarrier)."
+	^ self class name: name capacity: capacity admission: admission pool: pool priority: priority reporter: reporter arguments: anObject
+]
+
 { #category : #printing }
 ActorSpec >> printOn: aStream [
 	aStream nextPutAll: 'ActorSpec('.

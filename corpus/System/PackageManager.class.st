@@ -262,9 +262,10 @@ PackageManager class >> apply: aCodeChange ifRefused: aBlock [
 
 { #category : #private }
 PackageManager class >> conflictOfEvaluation: aCodeChange [
-	"Why a workspace's evaluation may not make aCodeChange — a method's save or removal whose method another writer changed last (SystemChangeNotifier conflictOfEvaluationIn:selector:) —, or nil."
+	"Why a workspace's evaluation may not make aCodeChange — a method's save or removal whose method another writer changed last (SystemChangeNotifier conflictOfEvaluationIn:selector:), since slice WS-MV3b (WS-MV3's follow-up 1) a class's definition, new version, header change or removal over a class another writer changed last, or one of whose methods another writer changed last — the methods a definition brings are installed by my private sequence, past the install point's check —, and a package's removal over such a class of it (conflictOfEvaluationForName:methods:) —, or nil."
 	| kind class behavior selector |
 	kind := aCodeChange kind.
+	(#(#classSave #classUpdate #classRemoval #packageRemoval) includes: kind) ifTrue: [ ^ self classConflictOfEvaluation: aCodeChange ].
 	(kind == #methodSave or: [ kind == #methodRemoval ]) ifFalse: [ ^ nil ].
 	class := Smalltalk at: aCodeChange className asSymbol ifAbsent: [ nil ].
 	(class notNil and: [ class isClass ]) ifFalse: [ ^ nil ].
@@ -274,6 +275,26 @@ PackageManager class >> conflictOfEvaluation: aCodeChange [
 		ifFalse: [ [ (Parser parseMethod: aCodeChange source) selector ] on: Error do: [ :error | error return: nil ] ].
 	selector isNil ifTrue: [ ^ nil ].
 	^ SystemChangeNotifier conflictOfEvaluationIn: behavior selector: selector asSymbol
+]
+
+{ #category : #private }
+PackageManager class >> classConflictOfEvaluation: aCodeChange [
+	"conflictOfEvaluation: for a class change or a package's removal (slice WS-MV3b): its class's name — a ClassSave's from its header —, the methods counting for a definition, a new version and a removal of a bound class, the header alone for a ClassUpdate; for a PackageRemoval each class bound in the package."
+	| kind name bound |
+	ChangeJournal isWorkspaceEvaluation ifFalse: [ ^ nil ].
+	kind := aCodeChange kind.
+	kind == #packageRemoval ifTrue: [
+		(Smalltalk allClasses select: [ :each | each package = aCodeChange name asSymbol ]) do: [ :each |
+			(SystemChangeNotifier conflictOfEvaluationForName: each name methods: true) ifNotNil: [ :text | ^ text ] ].
+		^ nil ].
+	name := kind == #classSave
+		ifTrue: [ [ (ClassDefinitionReader read: aCodeChange definition) name ] on: Error do: [ :error | error return: nil ] ]
+		ifFalse: [ aCodeChange className ].
+	name isNil ifTrue: [ ^ nil ].
+	bound := Smalltalk at: name asSymbol ifAbsent: [ nil ].
+	^ SystemChangeNotifier
+		conflictOfEvaluationForName: name asSymbol
+		methods: (kind ~~ #classUpdate and: [ bound notNil and: [ bound isClass ] ])
 ]
 
 { #category : #private }

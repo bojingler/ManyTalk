@@ -43,8 +43,16 @@ Actor class >> spawn: aBehaviourClass with: anActorSpec [
 	priority, reporter, the arguments of newActorBehaviour:); answers its ActorControl. A spec
 	without a reporter (or no spec) gets the default reporter (defaultReporter). An argument that
 	is not deeply shareable signals BoundaryViolation, an invalid field InvalidArgument, before
-	anything exists."
-	^ self privateSpawn: aBehaviourClass spec: (self withDefaultReporter: anActorSpec)
+	anything exists. Since slice WS-MV3b (ADR-035 K.4 item 6) an actor an evaluation spawns —
+	a browser tab's or an MCP workspace's (ChangeJournal isEvaluation) — carries the
+	evaluation's writer and workspace into every turn, so that the code it changes is the
+	evaluation's and checked as the evaluation's is: its init turn runs through System's
+	ChangeJournalCarrier, which makes the behaviour from aBehaviourClass as before."
+	| spec |
+	spec := self withDefaultReporter: anActorSpec.
+	(aBehaviourClass isClass and: [ (spec isNil or: [ spec isKindOf: ActorSpec ]) and: [ ChangeJournal isEvaluation ] ])
+		ifTrue: [ ^ self privateSpawn: ChangeJournalCarrier spec: (ChangeJournalCarrier spec: spec for: aBehaviourClass) ].
+	^ self privateSpawn: aBehaviourClass spec: spec
 ]
 
 { #category : #reporting }
