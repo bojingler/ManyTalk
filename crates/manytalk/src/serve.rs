@@ -111,9 +111,11 @@
 //! `~/.manytalk/tokens/<port>.mcp.token`, outside every project). Each opens its own routes
 //! alone. Both files are created afresh, readable by their user alone (mode 0600 on POSIX; a
 //! directory made for them 0700), written before the serving line, so that a script that read the
-//! line finds them, and removed at a clean stop and at `SIGHUP`, `SIGINT` and `SIGTERM` (below);
-//! standard error names the MCP token's file, never the token. `Host` is checked on every route
-//! and `Origin` on `/ws` and `/mcp` (`HttpRequestHandler`).
+//! line finds them, and removed at a clean stop and at `SIGHUP`, `SIGINT` and `SIGTERM` (below),
+//! and before a reader of standard output or standard error that went away ends the process with
+//! 141, at whichever write meets it (`crate::output::before_broken_pipe_exit`, which releases the
+//! project's lock too; slice WS-K38); standard error names the MCP token's file, never the token.
+//! `Host` is checked on every route and `Origin` on `/ws` and `/mcp` (`HttpRequestHandler`).
 //!
 //! **The project's lock** (C.3; slice WS-MC3b, n6 of WS-MC3's review): under `--project --mcp` the
 //! command takes `<dir>/build/mcp.lock` before it builds, as `manytalk mcp --project` does
@@ -762,15 +764,37 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
         _ => None,
     };
     let mut files = TokenFiles::catching_signals();
+    // A reader of standard output or standard error that goes away from here on ends the process
+    // only after the token files are removed and the lock released (slice WS-K38, its review's
+    // n1): any `errln!` of the serving path may meet it — the MCP token's note, the `stopped` line,
+    // a report the Transcript could not take —, on any thread.
+    let lock = Arc::new(Mutex::new(lock));
+    {
+        let (files, lock) = (Arc::clone(&files.files), Arc::clone(&lock));
+        crate::output::before_broken_pipe_exit(Some(Box::new(move || {
+            for file in lock_files(&files).drain(..) {
+                file.remove();
+            }
+            release(&lock);
+        })));
+    }
     let result = serve_with(args, project.as_ref(), &tokens, &mut files);
     // A start that failed leaves no token file behind; a clean stop removes them too, and so does
     // a serving line whose reader went away (slice WS-K38); each releases the lock when there is
     // one.
     files.remove();
-    if let Some(lock) = lock {
-        lock.release();
-    }
+    release(&lock);
+    crate::output::before_broken_pipe_exit(None);
     result
+}
+
+/// Releases the project's lock once, when there is one: taken out of its cell first, so that a
+/// message of the release that meets a broken standard error finds the cell free.
+fn release(lock: &Mutex<Option<crate::mcp::ProjectLock>>) {
+    let held = lock.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(held) = held {
+        held.release();
+    }
 }
 
 /// The body: builds or finds the image, loads it, runs the setup doit with `tokens`, writes the

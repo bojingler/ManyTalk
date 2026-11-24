@@ -15,9 +15,10 @@
 //! handler may do holds no allocation, lock or I/O; a lock-free atomic store takes none). `signal`
 //! on macOS and on glibc and musl has BSD semantics: the handler stays installed after it ran, and
 //! a system call it interrupts is restarted, so a thread blocked in a read of standard input goes
-//! on reading and a second signal sets the flag again. [`on_termination_unless_ignored`] leaves a
-//! signal the process ignores ignored, as a background job of a non-interactive shell has
-//! `SIGINT` and a process `nohup` started has `SIGHUP`. [`end_by`] puts a signal's default
+//! on reading and a second signal sets the flag again. [`on_termination`] leaves an ignored
+//! `SIGHUP` ignored — a process `nohup` started has it so (D139) —, and
+//! [`on_termination_unless_ignored`] every signal the process ignores, as a background job of a
+//! non-interactive shell has `SIGINT`. [`end_by`] puts a signal's default
 //! disposition back — `signal` again, with `SIG_DFL` — and sends the signal to the process by
 //! `/bin/kill`, a process and no foreign call, so that the process ends as an uncaught signal ends
 //! it and its parent reads the same status. Windows has no such signal from Claude Code — it
@@ -117,35 +118,47 @@ mod imp {
         }
     }
 
-    pub(super) fn install(flag: &'static AtomicBool) -> bool {
-        FLAG.store(ptr::from_ref(flag).cast_mut(), Ordering::Release);
-        let handler = on_signal as extern "C" fn(c_int) as usize;
-        SIGNALS.into_iter().all(|sig| {
-            // SAFETY: `signal` takes a signal number and the address of an `extern "C" fn(c_int)`
-            // that lives for the process — `on_signal`, which only loads `FLAG` and stores into
-            // the `'static` flag, both async-signal-safe —; it reads no memory of this process
-            // and answers the previous disposition or `SIG_ERR`.
-            unsafe { signal(sig, handler) != SIG_ERR }
-        })
-    }
+    /// `SIGHUP`'s number, the one signal [`install`] leaves ignored when the process ignores it
+    /// (the administrator's decision D139: `nohup` keeps it ignored).
+    const SIGHUP: c_int = 1;
 
-    /// As [`install`], but a signal the process ignores stays ignored (D134): the textbook order,
-    /// `SIG_IGN` first, whose answer tells the previous disposition, then the handler unless that
-    /// was `SIG_IGN`. Answers whether every signal not ignored was caught.
-    pub(super) fn install_unless_ignored(flag: &'static AtomicBool) -> bool {
-        FLAG.store(ptr::from_ref(flag).cast_mut(), Ordering::Release);
+    /// Catches `sig` with [`on_signal`]: whether it was caught, or, with `keep_ignored`, left
+    /// ignored because the process ignores it (D134) — the textbook order, `SIG_IGN` first, whose
+    /// answer tells the previous disposition, then the handler unless that was `SIG_IGN`.
+    fn catch(sig: c_int, keep_ignored: bool) -> bool {
         let handler = on_signal as extern "C" fn(c_int) as usize;
-        SIGNALS.into_iter().all(|sig| {
-            // SAFETY: as in `install`: a signal number and `SIG_IGN`, a disposition and no
-            // address of this process.
+        if keep_ignored {
+            // SAFETY: `signal` takes a signal number and `SIG_IGN`, a disposition and no address
+            // of this process; it reads no memory of this process and answers the previous
+            // disposition or `SIG_ERR`.
             let previous = unsafe { signal(sig, SIG_IGN) };
             if previous == SIG_ERR {
                 return false;
             }
-            // SAFETY: as in `install`: `on_signal` lives for the process and is
-            // async-signal-safe.
-            previous == SIG_IGN || unsafe { signal(sig, handler) != SIG_ERR }
-        })
+            if previous == SIG_IGN {
+                return true;
+            }
+        }
+        // SAFETY: `signal` takes a signal number and the address of an `extern "C" fn(c_int)` that
+        // lives for the process — `on_signal`, which only loads `FLAG` and stores into the
+        // `'static` flag, both async-signal-safe —; it reads no memory of this process and answers
+        // the previous disposition or `SIG_ERR`.
+        unsafe { signal(sig, handler) != SIG_ERR }
+    }
+
+    /// `SIGINT` and `SIGTERM` caught whatever their disposition was (D127: `manytalk mcp`'s clean
+    /// stop), `SIGHUP` unless the process ignores it (D139). Answers whether every signal not
+    /// left ignored was caught.
+    pub(super) fn install(flag: &'static AtomicBool) -> bool {
+        FLAG.store(ptr::from_ref(flag).cast_mut(), Ordering::Release);
+        SIGNALS.into_iter().all(|sig| catch(sig, sig == SIGHUP))
+    }
+
+    /// As [`install`], but every signal the process ignores stays ignored (D134). Answers whether
+    /// every signal not ignored was caught.
+    pub(super) fn install_unless_ignored(flag: &'static AtomicBool) -> bool {
+        FLAG.store(ptr::from_ref(flag).cast_mut(), Ordering::Release);
+        SIGNALS.into_iter().all(|sig| catch(sig, true))
     }
 
     /// The number of the signal the handler ran for last, 0 before it ran.
@@ -162,11 +175,13 @@ mod imp {
     }
 }
 
-/// Makes `SIGINT` and `SIGTERM` (ADR-035 C.3; D127) and `SIGHUP` (slice WS-K38) set `flag` instead
-/// of ending the process: whether the three handlers were installed. The flag is the caller's to
-/// read; a later call replaces the flag the signals set. A signal the process ignores is caught all
-/// the same (`manytalk mcp`'s clean stop). On Windows nothing is installed and the answer is
-/// `false`: Claude Code stops a stdio server there by closing its standard input.
+/// Makes `SIGINT` and `SIGTERM` (ADR-035 C.3; D127) and `SIGHUP` (the administrator's decision
+/// D139; slice WS-K38) set `flag` instead of ending the process: whether every handler was
+/// installed. The flag is the caller's to read; a later call replaces the flag the signals set.
+/// `SIGINT` and `SIGTERM` are caught even when the process ignores them (`manytalk mcp`'s clean
+/// stop, WS-MC1b); an ignored `SIGHUP` stays ignored, so that `nohup` keeps it ignored (D139). On
+/// Windows nothing is installed and the answer is `false`: Claude Code stops a stdio server there
+/// by closing its standard input.
 pub fn on_termination(flag: &'static AtomicBool) -> bool {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
@@ -253,14 +268,21 @@ mod tests {
 
     /// `SIGTERM` sent to this process by `/bin/kill`, run as a process (no foreign call of the
     /// test's own), sets the flag and ends nothing: the handler stays installed for `SIGINT`
-    /// after it, and for `SIGHUP` (slice WS-K38).
+    /// after it, and for `SIGHUP` (slice WS-K38) — unless this process ignores `SIGHUP` (a test
+    /// run under `nohup`), which `on_termination` then leaves ignored (D139).
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn a_termination_signal_sets_the_flag_and_ends_nothing() {
         use std::sync::atomic::Ordering;
         static FLAG: AtomicBool = AtomicBool::new(false);
+        // Asked before the handler is installed: a child inherits an ignored signal.
+        let hangup_ignored = ignored_here("-HUP");
         assert!(on_termination(&FLAG));
         for signal in ["-TERM", "-INT", "-HUP"] {
+            if signal == "-HUP" && hangup_ignored {
+                println!("SIGHUP is ignored here, and stays ignored");
+                continue;
+            }
             FLAG.store(false, Ordering::Release);
             let status = std::process::Command::new("/bin/kill")
                 .arg(signal)
@@ -281,6 +303,32 @@ mod tests {
             };
             assert_eq!(last_termination_signal(), Some(expected), "{signal}");
         }
+    }
+
+    /// Whether this process ignores `signal`: a `/bin/sleep` it starts, which inherits an ignored
+    /// signal, outlives it by two seconds.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn ignored_here(signal: &str) -> bool {
+        let mut sleeper = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .spawn()
+            .expect("/bin/sleep runs");
+        let sent = std::process::Command::new("/bin/kill")
+            .arg(signal)
+            .arg(sleeper.id().to_string())
+            .status()
+            .expect("/bin/kill runs");
+        assert!(sent.success(), "{signal}");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            if sleeper.try_wait().unwrap().is_some() {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = sleeper.kill();
+        let _ = sleeper.wait();
+        true
     }
 
     #[test]

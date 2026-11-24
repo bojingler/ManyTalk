@@ -4438,6 +4438,120 @@ fn a_serving_line_without_a_reader_removes_the_token_files_and_releases_the_lock
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Waits until `child` has ended (at most `PATIENCE`) and answers its status.
+fn ended(child: &mut Child) -> ExitStatus {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        assert!(Instant::now() < deadline, "the server did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The review of slice WS-K38, n1: a standard error whose reader went away ends `serve` with 141
+/// (slice WS-K7) at whichever write meets it, but only after the token files are removed and the
+/// project's lock released (`output::before_broken_pipe_exit`) — before, the MCP token's note and
+/// the clean stop's `stopped` line ended the process where they stood and left both. Under
+/// `--mcp` the note, the first write to standard error once the files exist, meets it; under
+/// `--project --mcp` the start's first write, the lock's pid cleared; and a browser-only server
+/// with `--token-file` meets it at the `stopped` line of a clean stop.
+#[test]
+fn a_standard_error_without_a_reader_removes_the_token_files_and_releases_the_lock() {
+    let Some(image) = kernel("no-stderr-reader") else {
+        return;
+    };
+    let dir = image.parent().unwrap().to_path_buf();
+    let corpus = repo_root().join("corpus").canonicalize().unwrap();
+    let project = dir.join("shapes");
+    copy_tree(&repo_root().join("examples/shapes"), &project);
+    let _ = std::fs::remove_dir_all(project.join("build"));
+    let project = project.canonicalize().unwrap();
+    let start = |args: &[&str], piped: bool| {
+        let mut child = manytalk()
+            .args(["serve", "--port", "0"])
+            .args(args)
+            .stdin(if piped { Stdio::piped() } else { Stdio::null() })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the manytalk binary runs");
+        drop(child.stderr.take());
+        child
+    };
+
+    // The MCP token's note.
+    let (page, mcp) = (dir.join("note.page.token"), dir.join("note.mcp.token"));
+    let mut child = start(
+        &[
+            "--image",
+            image.to_str().unwrap(),
+            "--mcp",
+            "--token-file",
+            page.to_str().unwrap(),
+            "--mcp-token-file",
+            mcp.to_str().unwrap(),
+        ],
+        false,
+    );
+    assert_eq!(ended(&mut child).code(), Some(141));
+    assert!(
+        !page.exists() && !mcp.exists(),
+        "the note's broken write removes both token files"
+    );
+
+    // Under --project --mcp: the lock released.
+    let mcp = dir.join("project.mcp.token");
+    let mut child = start(
+        &[
+            "--project",
+            project.to_str().unwrap(),
+            "--kernel",
+            corpus.to_str().unwrap(),
+            "--mcp",
+            "--mcp-token-file",
+            mcp.to_str().unwrap(),
+        ],
+        false,
+    );
+    assert_eq!(ended(&mut child).code(), Some(141));
+    assert!(!mcp.exists(), "the MCP token's file is removed");
+    assert_eq!(
+        std::fs::read_to_string(project.join("build/mcp.lock")).unwrap(),
+        "",
+        "the project's lock is released"
+    );
+
+    // The clean stop's `stopped` line.
+    let page = dir.join("stopped.page.token");
+    let mut child = start(
+        &[
+            "--image",
+            image.to_str().unwrap(),
+            "--token-file",
+            page.to_str().unwrap(),
+        ],
+        true,
+    );
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert!(line.starts_with("serving "), "{line:?}");
+    assert!(page.is_file(), "the server serves with its token file");
+    let mut stdin = child.stdin.take().unwrap();
+    writeln!(stdin, "stop").unwrap();
+    stdin.flush().unwrap();
+    assert_eq!(ended(&mut child).code(), Some(141));
+    drop(stdin);
+    assert!(
+        !page.exists(),
+        "the stopped line's broken write removes the token file"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The resident memory of the process `pid` in KiB, read by `ps -o rss=` run as a process.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn resident_kib(pid: u32) -> u64 {
