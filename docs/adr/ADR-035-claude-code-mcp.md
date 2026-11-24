@@ -5786,7 +5786,7 @@ failed); `Conformance-LevelZero` under `--level0` and `--level0=broad` (48 and 8
 primitive changed); `manytalk`'s `--test serve` (38) and `--test mcp` (16); `tools/plugin_check.py`
 (10 of 10), `manytalk lint corpus`, `tools/docs_check.py`; phase X refused, its control unchanged.
 
-### Merged with WS-MV5 and WS-RJ2 (2026-11-24 23:15)
+### Merged with WS-MV5 and WS-RJ2 (2026-11-24 23:24)
 
 Main at `c7afe80e` (batch E3) merged into the branch, both sides' notes and tests kept.
 
