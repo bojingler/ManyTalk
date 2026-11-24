@@ -66,6 +66,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   writes the page's URL with its token to a private file. An evaluation's limit and a test run's
   cap are at most 240 s over HTTP. Both tokens are now made by the command, apart from the image's
   body, so that a supervisor can hold them (J.9).
+- The Claude Code plugin `manytalk` (ADR-035 H; the administrator's decision D119; slice WS-CC1),
+  in `claude-code/`, a marketplace of one plugin: its MCP server `image` starts
+  `manytalk mcp --project` for the session's project (a call's wall clock 1 560 s, above the
+  image's own bound), its one option `manytalk` names the binary, and six skills —
+  `manytalk:workflow`, `language`, `concurrency`, `testing`, `diagnostics` and `converting` —
+  teach the loop of orienting, changing code through the code tools, trying, testing and proving
+  the files with `manytalk test --project`, and the language beside standard Smalltalk; the
+  workflow skill grants the read-only tools for its turn. Installed from a release's
+  `claude-code/` with `claude plugin marketplace add` and `claude plugin install manytalk@manytalk
+  --scope project` ([docs/claude-code.md](docs/claude-code.md)). `tools/plugin_check.py`, in
+  `scripts/check.sh`, holds it to the release: the manifests at the workspace's version, every tool
+  a skill or the page names in the image's table (`manytalk mcp --list-tools`), the generated
+  table of the tools, every example a skill marks evaluated to what it shows, the server's
+  instructions within their bound; `claude plugin validate --strict` only under
+  `MT_PLUGIN_VALIDATE=1`. The evals — a case per skill and per rule, mocks of the server, three
+  cases against a real server on a scratch project — are the administrator's to run on their own
+  account, their scores advisory. `scripts/package.sh` carries `claude-code/` in the archive.
 - Zoning's readings and outcome, documents only (ADR-033 D.4, D.5; slices WS-Z3r and WS-Z4; nothing
   of zoning ships, the store site stays a no-op): in `crates/mt-conformance/benches/RESULTS.md` the
   release machine's readings of the prototype's two stages, an image zone and then tenuring, each

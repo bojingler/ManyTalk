@@ -705,7 +705,11 @@ Claude Code's 50 000 characters —, a key other clients ignore.
 `image_info`). They are for a person to pull into a conversation with an `@` mention in Claude Code;
 agents use the tools. The plugin's server registers as `plugin:manytalk:image`, and how a mention
 names a plugin server's resource is unconfirmed (WS-CC1 reads it, and the guide shows it). No
-subscriptions in the first slices.
+subscriptions in the first slices. (Read by slice WS-CC1 in Claude Code's documents: a mention is
+`@server:protocol://resource/path`, the `@` menu lists the resources beside the files, and nothing
+shows a plugin server's mention; by the documented form
+`@plugin:manytalk:image:manytalk://class/Square`, unconfirmed until the administrator's session
+shows it. In `claude -p` a mention stays plain text, so no eval exercises it.)
 
 **E.8 Prompts: none.** The workflows are the skills' (H.4); prompts would be a second set of slash
 commands saying the same.
@@ -856,8 +860,11 @@ in every session). The attach configuration of C.5 is the project's own `.mcp.js
   rendering; every Smalltalk example a skill marks to run evaluates under `manytalk run --eval` to
   the result it shows, and every Tonel example reads; the front matter is complete, a description
   within the listing's cut, a body under 500 lines, no file or directory a guard entry names; the
-  server's instructions within E.9's bound; `claude plugin validate --strict` where `claude` is
-  installed, reported skipped elsewhere.
+  server's instructions within E.9's bound; `claude plugin validate --strict` only when the
+  administrator opts in with `MT_PLUGIN_VALIDATE=1`, reported skipped otherwise — no agent and no
+  automatic check runs `claude`, even where it is installed (amended as built by slice WS-CC1: the
+  integrator's ruling, for the administrator to confirm; the first draft ran it wherever `claude`
+  was installed).
 - *The evals*, `claude-code/plugins/manytalk/evals/`: a case per skill and per rule that matters —
   the right skill fires, `save_method` comes before `run_tests` (`tool_order`), code is never
   compiled through `evaluate`, a new kernel extension is filed under the application's category and
@@ -1403,7 +1410,7 @@ and E for question 10 —, and the options stay as they were put.
   the v2 runtime probes a dual-era stdio server (WS-MC1b); whether `${MANYTALK_TOKEN}` expands in
   remote headers (WS-MC3; D.3); whether debug logs record a helper's headers (WS-MC3); which shell
   runs a helper on Windows (WS-MC4); how an `@` mention names a plugin server's resource (WS-CC1;
-  E.7).
+  E.7: the documents read, the form left to the administrator's session).
 - *A durable session without a listener*: whether `ToolSession`'s served mode runs over an in-image
   channel with no listener actor (stdio), or needs a listener-less mode (WS-MC1a).
 - *`TestRunner`'s deadline and the hygiene's means*: whether its await can take a deadline, or a

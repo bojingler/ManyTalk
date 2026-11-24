@@ -51,7 +51,7 @@ src/Shapes/package.st       Package { #name : #Shapes, #requires : [ #'Kernel-Ob
 src/Shapes/Square.class.st  one class, its comment, definition and methods
 src/Shapes/Integer.extension.st   the application's extension methods of a kernel class
 src/Shapes-Tests/…          the test package (requires Shapes and SUnit)
-build/                      git-ignored: the image, build/mcp.lock while a server runs
+build/                      git-ignored: the image and the server's files
 ```
 
 - `project.st` names the project and its sources root (`src` by default). Every package is a
@@ -201,7 +201,7 @@ something unexpected.
 | a warning that a file was not written or not deleted | Save again, or delete the named file by hand. |
 | a change listed as not written in `image_info` | Made by evaluation: save it through the tools, or let it go with the image. |
 | the server marked failed in `/mcp` | Its standard error says why; **Reconnect** builds a fresh image from the files. Everything written is in the files; objects and handles are gone. |
-| a start refused naming another process | Another `manytalk mcp` or `manytalk serve --project --mcp` holds `build/mcp.lock` for this project: one image writes a project's sources. Stop it, or attach to that server. |
+| a start refused naming another process | Another `manytalk mcp` or `manytalk serve --project --mcp` serves this project (`build/mcp.lock`), and a second server for the same project is currently refused: stop the other one, or attach to it. |
 | the image disagrees with the files | Files were edited on disk: reconnect the server. |
 | `manytalk test --project .` fails where `run_tests` passed | The image held something the files lack: `git status`, `image_info`'s changes not written, a removal whose file stayed. |
 

@@ -9,11 +9,12 @@
 #   2. four lanes side by side, each into a log of its own printed whole when it ends —
 #      T, the test binaries through tools/test_binaries.py, as many at once as three quarters of
 #      the memory allow (tools/machine.py), then the doc tests; L, every clippy run and rustdoc,
-#      under nice; P, the Python checks; I, `lint corpus` and Conformance-LevelZero under the
-#      reference executor, deterministic per seed whatever runs beside them, then the verifying
-#      binary built under nice into target/barrier-verify (slice WS-Z0's barrier-verify), since
-#      slice WS-RC1 with heap-verify as well (ADR-034 E.4), since slice WS-FC4 with the frozen code
-#      region's verifier, frozen-verify (ADR-033 G.8, H.3);
+#      under nice; P, the Python checks; I, `lint corpus`, since slice WS-CC1 the Claude Code
+#      plugin's check (tools/plugin_check.py, which needs the binary; ADR-035 H.5), and
+#      Conformance-LevelZero under the reference executor, deterministic per seed whatever runs
+#      beside them, then the verifying binary built under nice into target/barrier-verify (slice
+#      WS-Z0's barrier-verify), since slice WS-RC1 with heap-verify as well (ADR-034 E.4), since
+#      slice WS-FC4 with the frozen code region's verifier, frozen-verify (ADR-033 G.8, H.3);
 #   3. the quiet tail, one after another: the test binaries whose tests time themselves, each
 #      alone, the image suite and the legs under the parallel executor, the image suite under the
 #      verifying binary with the frozen region formed — the reference executor and 15 workers
@@ -195,6 +196,16 @@ lane_p() {
 lane_i() {
     step "manytalk lint corpus (capture plans and boundary captures)"
     ./target/debug/manytalk lint corpus
+
+    # Slice WS-CC1 (ADR-035 H.5): the Claude Code plugin against this build — its manifests at the
+    # workspace's version, every tool its skills and docs/claude-code.md name in the image's table
+    # (manytalk mcp --list-tools over the fresh image), references/tools.md that table's
+    # rendering, every example a skill marks evaluated, the server's instructions within E.9's
+    # bound. claude plugin validate runs only under MT_PLUGIN_VALIDATE=1, the administrator's
+    # opt-in, and is reported skipped otherwise.
+    step "the Claude Code plugin (tools/plugin_check.py, ADR-035 H.5)"
+    python3 -B tools/plugin_check.py --manytalk ./target/debug/manytalk \
+        --image target/check-level0/kernel.mtimage
 
     step "Conformance-LevelZero under --level0, the reference executor (ADR-022 K.5)"
     ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0 \

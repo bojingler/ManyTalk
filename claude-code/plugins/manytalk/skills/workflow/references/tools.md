@@ -275,5 +275,5 @@ Read-only, for a person's `@` mention in Claude Code; an agent uses the tools.
 |---|---|---|
 | `manytalk://image` | image | What image_info answers, as JSON. |
 | `manytalk://transcript` | transcript | The image's Transcript output the endpoint keeps. |
-| `manytalk://class/{name}` | class |  |
-| `manytalk://package/{name}` | package |  |
+| `manytalk://class/{name}` | class | A class's Tonel text |
+| `manytalk://package/{name}` | package | A package's Tonel text |
