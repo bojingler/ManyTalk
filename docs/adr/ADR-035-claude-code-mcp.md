@@ -5245,4 +5245,10 @@ child describes nothing. WS-MV5's poll (`sourcesDiverged`) is host work for the 
 supervised `mcp` read-only across its child's restart, the dead child's image removed; the
 writer's restart keeping the marker, its new child writing, the second still reading only) and
 `a_child_without_the_word_that_it_writes_serves_read_only` (a child started with an empty start
-line); `tests/mcp.rs`' two-process leg reads the read-only image by the child's pid.
+line); `tests/mcp.rs`' two-process leg reads the read-only image by the child's pid. Checks on the
+merged tree (the release machine; debug builds but the corpus): `manytalk`'s unit tests 124,
+`tests/mcp.rs` 18, `tests/serve.rs` 37, `tests/journal.rs` 5, `tests/project.rs` 5, `tests/cli.rs`
+4, `tests/supervisor.rs` 13 three times; `Mcp-Server` 83, `Web-Tools` 143 and `Web-Server` 101
+under both executors (release); clippy of `manytalk` and `mt-net` for macOS and
+`x86_64-pc-windows-msvc`, rustdoc; the image suite once: 2038 tests, 1908 passed, 130 skipped,
+none failed.
