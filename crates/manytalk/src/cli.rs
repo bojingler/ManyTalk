@@ -1335,13 +1335,17 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
                 )?)?);
             }
             "--watch" => {
-                let watch = crate::mcp::NoticeOptions::parse_watch(&value(args, &mut i, "--watch")?)?;
+                let watch =
+                    crate::mcp::NoticeOptions::parse_watch(&value(args, &mut i, "--watch")?)?;
                 serve.mcp_notices.get_or_insert_with(Default::default).watch = watch;
             }
             "--approval" => {
                 let task =
                     crate::mcp::NoticeOptions::parse_approval(&value(args, &mut i, "--approval")?)?;
-                serve.mcp_notices.get_or_insert_with(Default::default).approval_task = task;
+                serve
+                    .mcp_notices
+                    .get_or_insert_with(Default::default)
+                    .approval_task = task;
             }
             flag if is_help(flag) => return Ok(Command::Help(Some("serve".into()))),
             flag => {
@@ -2272,6 +2276,52 @@ mod tests {
         };
         assert!(mcp.list_tools);
         assert_eq!(mcp.image, Some(PathBuf::from("i")));
+        // ADR-035 K.4 items 5 and 6 (slice WS-MV3): the watch task and the approval's way, the
+        // watch off for a placeholder a plugin left unexpanded.
+        let Command::Mcp(mcp) =
+            parse(&args(&["mcp", "--watch", "on", "--approval", "task"])).unwrap()
+        else {
+            panic!("not mcp");
+        };
+        assert_eq!(
+            mcp.notices,
+            crate::mcp::NoticeOptions {
+                watch: true,
+                approval_task: true
+            }
+        );
+        let Command::Mcp(mcp) = parse(&args(&["mcp", "--watch", "${user_config.watch}"])).unwrap()
+        else {
+            panic!("not mcp");
+        };
+        assert!(!mcp.notices.watch);
+        assert_eq!(
+            mcp.notices.host_pairs(),
+            [
+                ("watch", "off".to_string()),
+                ("approval", "call".to_string())
+            ]
+        );
+        for (refused, says) in [
+            (&["mcp", "--watch", "maybe"][..], "on or off"),
+            (&["mcp", "--approval", "later"], "on the call or as a task"),
+            (&["serve", "--watch", "on"], "add `--mcp`"),
+        ] {
+            let error = parse(&args(refused)).unwrap_err();
+            assert!(error.contains(says), "{refused:?}: {error}");
+        }
+        let Command::Serve(serve) =
+            parse(&args(&["serve", "--mcp", "--approval", "task"])).unwrap()
+        else {
+            panic!("not serve");
+        };
+        assert_eq!(
+            serve.mcp_notices,
+            Some(crate::mcp::NoticeOptions {
+                watch: false,
+                approval_task: true
+            })
+        );
         assert_eq!(
             parse(&args(&["mcp", "--help"])).unwrap(),
             Command::Help(Some("mcp".into()))

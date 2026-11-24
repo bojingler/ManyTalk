@@ -208,7 +208,10 @@ impl NoticeOptions {
     pub fn host_pairs(self) -> [(&'static str, String); 2] {
         [
             ("watch", if self.watch { "on" } else { "off" }.to_string()),
-            ("approval", if self.approval_task { "task" } else { "call" }.to_string()),
+            (
+                "approval",
+                if self.approval_task { "task" } else { "call" }.to_string(),
+            ),
         ]
     }
 }

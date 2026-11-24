@@ -188,7 +188,14 @@ no stepping, no other process's context, §28.2); saving a running image (M10); 
 application into a running kernel (parcels, M10; B.6); more than one application per image; the MCP
 features this record sets aside (E.7, E.8, E.11): prompts, logging, sampling, elicitation, roots,
 subscriptions, the Tasks extension and MCP Apps. (Section K, proposed on 2026-11-24, takes
-elicitation and the tasks extension; the others stay aside.)
+elicitation and the tasks extension; the others stay aside. Amended as built by slice WS-MV3,
+2026-11-24: elicitation in form mode is taken for the user's approval of a write that replaces
+another writer's version and of a unit closed over files that differ from the image — on the
+plain `tools/call` by 2026-07-28's multi round-trip request, in the legacy era by the server's
+`elicitation/create` request, in an approval task by its `input_required` status —, and the
+tasks extension (`io.modelcontextprotocol/tasks`: `tasks/get`, `tasks/update`, `tasks/cancel`,
+modern requests alone) for the watch task and the approval task; `notifications/tasks`,
+`tasks/list`, `tasks/result`, URL mode, sampling and roots stay aside.)
 
 ### B. Where an application's code lives (item 2)
 

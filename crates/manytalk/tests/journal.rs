@@ -71,6 +71,13 @@ fn quoted(text: &str) -> String {
     out
 }
 
+/// The `base` a reply answers (method_source, describe_class, a write), or `None`.
+fn base_in(reply: &str) -> Option<String> {
+    let start = reply.find("\"base\":\"")? + 8;
+    let end = reply[start..].find('"')?;
+    Some(reply[start..start + end].to_string())
+}
+
 /// A running `manytalk mcp --project`.
 struct Mcp {
     child: Child,
@@ -79,6 +86,9 @@ struct Mcp {
     stderr: Arc<Mutex<String>>,
     next: u32,
     legacy: bool,
+    /// The workspace the harness's writes name (toolset 2, ADR-035 K.4 item 3), opened at the
+    /// first write and again after a rewind closed it.
+    workspace: Option<String>,
 }
 
 impl Mcp {
@@ -126,6 +136,7 @@ impl Mcp {
             stderr: errors,
             next: 0,
             legacy: false,
+            workspace: None,
         }
     }
 
@@ -193,15 +204,50 @@ impl Mcp {
         self.call("image_info", "{}");
     }
 
-    fn save(&mut self, source: &str, epoch: Option<u64>) -> String {
-        let epoch = epoch.map_or_else(String::new, |e| format!(r#","epoch":{e}"#));
+    /// A save of `source` on Integer under `*Shapes` (save_in).
+    fn save(&mut self, source: &str) -> String {
+        self.save_in("Integer", source, "*Shapes")
+    }
+
+    /// A save through the harness's workspace on the base `method_source` answers (absent for a
+    /// new method; toolset 2), the workspace opened again when a rewind closed it.
+    fn save_in(&mut self, class: &str, source: &str, category: &str) -> String {
+        let selector = source.split_whitespace().next().unwrap_or("").to_string();
+        let workspace = self.workspace();
+        let read = self.call(
+            "method_source",
+            &format!(
+                r#"{{"workspace":"{workspace}","class":"{class}","side":"instance","selector":"{selector}"}}"#
+            ),
+        );
+        let base = base_in(&read).unwrap_or_else(|| "absent".to_string());
         self.call(
             "save_method",
             &format!(
-                r#"{{"class":"Integer","side":"instance","source":{},"category":"*Shapes"{epoch}}}"#,
+                r#"{{"workspace":"{workspace}","class":"{class}","side":"instance","source":{},"category":"{category}","base":"{base}"}}"#,
                 quoted(source)
             ),
         )
+    }
+
+    /// The harness's workspace, opened when there is none or the last one was closed.
+    fn workspace(&mut self) -> String {
+        if let Some(handle) = &self.workspace {
+            let handle = handle.clone();
+            let probe = self.call("list_packages", &format!(r#"{{"workspace":"{handle}"}}"#));
+            if !probe.contains(r#""isError":true"#) {
+                return handle;
+            }
+        }
+        let opened = self.call("open_workspace", "{}");
+        let handle = opened
+            .split("\"workspace\":\"")
+            .nth(1)
+            .and_then(|rest| rest.get(..17))
+            .unwrap()
+            .to_string();
+        self.workspace = Some(handle.clone());
+        handle
     }
 
     fn stderr(&self) -> String {
@@ -258,7 +304,7 @@ fn a_crash_is_recovered_at_the_next_start_and_the_image_is_a_build_of_its_files(
     let extension = project.join("src/Shapes/Integer.extension.st");
     let mut mcp = Mcp::start(&project);
     // Unit 1: a method saved through the tools, one an evaluation installed.
-    let saved = mcp.save("isTiny ^ self < 3", None);
+    let saved = mcp.save("isTiny ^ self < 3");
     assert!(saved.contains(r#""isError":false"#), "{saved}");
     let workspace = mcp.call("open_workspace", "{}");
     let handle = workspace
@@ -277,8 +323,7 @@ fn a_crash_is_recovered_at_the_next_start_and_the_image_is_a_build_of_its_files(
     mcp.checkpoint();
     let at_unit = read(&extension);
     // Unit 2, never closed: another save, then the crash.
-    let epoch = number(&saved, "epoch").unwrap();
-    let again = mcp.save("isTiny ^ self < 4", Some(epoch));
+    let again = mcp.save("isTiny ^ self < 4");
     assert!(again.contains(r#""isError":false"#), "{again}");
     assert_ne!(read(&extension), at_unit);
     mcp.kill();
@@ -362,18 +407,17 @@ fn a_rewind_of_the_files_is_detected_refused_and_undone_in_the_legacy_era() {
     let extension = project.join("src/Shapes/Integer.extension.st");
     let mut mcp = Mcp::start(&project);
     mcp.initialize_legacy();
-    let first = mcp.save("isTiny ^ self < 3", None);
+    let first = mcp.save("isTiny ^ self < 3");
     mcp.checkpoint();
     let unit1 = read(&extension);
-    let epoch = number(&first, "epoch").expect("the save's epoch");
-    mcp.save("isTiny ^ self < 4", Some(epoch));
+    mcp.save("isTiny ^ self < 4");
     mcp.checkpoint();
     let unit2 = read(&extension);
     // Claude Code's rewind, by hand: the file as it was at unit 1.
     std::fs::write(&extension, &unit1).unwrap();
     let listed = mcp.call("list_packages", "{}");
     assert!(listed.contains("filesChanged"), "{listed}");
-    let refused = mcp.save("isTiny ^ self < 5", None);
+    let refused = mcp.save("isTiny ^ self < 5");
     assert!(refused.contains(r#""isError":true"#), "{refused}");
     assert!(refused.contains("unit 1"), "{refused}");
     // A unit never closes over files the image does not hold: an evaluation, a checkpoint, and
@@ -426,7 +470,7 @@ fn a_line_that_does_not_validate_stops_the_reading_and_the_journal_is_owner_only
         return;
     };
     let mut mcp = Mcp::start(&project);
-    mcp.save("isTiny ^ self < 3", None);
+    mcp.save("isTiny ^ self < 3");
     mcp.checkpoint();
     mcp.kill();
     let journal = project.join("build/journal/journal.jsonl");
@@ -534,18 +578,32 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
     let mut mcp = Mcp::start(&project);
     let header =
         "Class {\n\t#name : #Circle,\n\t#superclass : #IdentityObject,\n\t#category : 'Shapes'\n}";
+    let workspace = mcp.workspace();
     let defined = mcp.call(
         "define_class",
-        &format!(r#"{{"package":"Shapes","definition":{}}}"#, quoted(header)),
+        &format!(
+            r#"{{"workspace":"{workspace}","package":"Shapes","definition":{},"base":"absent"}}"#,
+            quoted(header)
+        ),
     );
     assert!(defined.contains(r#""isError":false"#), "{defined}");
     mcp.checkpoint();
     let circle = project.join("src/Shapes/Circle.class.st");
     assert!(circle.is_file());
-    let removed = mcp.call("remove_class", r#"{"class":"Circle"}"#);
+    let described = mcp.call(
+        "describe_class",
+        &format!(r#"{{"workspace":"{workspace}","class":"Circle"}}"#),
+    );
+    let removed = mcp.call(
+        "remove_class",
+        &format!(
+            r#"{{"workspace":"{workspace}","class":"Circle","base":"{}"}}"#,
+            base_in(&described).expect("the class's base")
+        ),
+    );
     assert!(removed.contains(r#""isError":false"#), "{removed}");
     std::fs::remove_file(&circle).unwrap();
-    let saved = mcp.save("isTiny ^ self < 3", None);
+    let saved = mcp.save("isTiny ^ self < 3");
     assert!(saved.contains(r#""isError":false"#), "{saved}");
     assert!(!saved.contains("filesChanged"), "{saved}");
     let before = units_closed(&project);
@@ -558,13 +616,10 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
     let mut text = original.clone();
     text.push('\n');
     std::fs::write(&square, text).unwrap();
-    let refused = mcp.call(
-        "save_method",
-        r#"{"class":"Square","side":"instance","source":"double ^ side * 2","category":"accessing"}"#,
-    );
+    let refused = mcp.save_in("Square", "double ^ side * 2", "accessing");
     assert!(refused.contains(r#""isError":true"#), "{refused}");
     assert!(refused.contains("Shapes/Square.class.st"), "{refused}");
-    let other = mcp.save("isSmall ^ self < 10", None);
+    let other = mcp.save("isSmall ^ self < 10");
     assert!(other.contains(r#""isError":false"#), "{other}");
     assert!(other.contains("filesChanged"), "{other}");
     let before = units_closed(&project);
@@ -583,10 +638,7 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
     assert!(accepted.contains(r#""isError":true"#), "{accepted}");
     // The file the image's again: the save of Square goes on, and the unit closes.
     std::fs::write(&square, &original).unwrap();
-    let after = mcp.call(
-        "save_method",
-        r#"{"class":"Square","side":"instance","source":"double ^ side * 2","category":"accessing"}"#,
-    );
+    let after = mcp.save_in("Square", "double ^ side * 2", "accessing");
     assert!(after.contains(r#""isError":false"#), "{after}");
     mcp.checkpoint();
     assert_eq!(units_closed(&project), before + 1, "the unit closed");

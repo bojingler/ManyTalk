@@ -242,6 +242,22 @@ impl Mcp {
         self.response(id)
     }
 
+    /// The next line of standard output that holds `needle`, the others skipped.
+    fn line_with(&mut self, needle: &str) -> String {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) if line.contains(needle) => return line,
+                Ok(_) => {}
+                Err(_) => panic!(
+                    "no line holding {needle:?}; standard error:\n{}",
+                    self.stderr.lock().unwrap()
+                ),
+            }
+        }
+    }
+
     /// Waits until standard error holds `text`.
     fn stderr_until(&self, text: &str) -> String {
         let deadline = Instant::now() + PATIENCE;
@@ -310,6 +326,32 @@ fn assert_only_messages(lines: &[String]) {
         );
     }
 }
+
+/// A modern request's `_meta` whose client capabilities are `capabilities` (a JSON object's text):
+/// elicitation, the tasks extension (slice WS-MV3).
+fn meta_with(capabilities: &str) -> String {
+    format!(
+        r#""_meta":{{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{capabilities},"io.modelcontextprotocol/clientInfo":{{"name":"mcp.rs","version":"1"}}}}"#
+    )
+}
+
+/// A modern `tools/call` whose client declares `capabilities`, with `extra` params (a JSON text of
+/// members, or empty).
+fn call_with(id: u32, tool: &str, arguments: &str, capabilities: &str, extra: &str) -> String {
+    let meta = meta_with(capabilities);
+    let extra = if extra.is_empty() {
+        String::new()
+    } else {
+        format!(",{extra}")
+    };
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"{tool}","arguments":{arguments},{meta}{extra}}}}}"#
+    )
+}
+
+/// The capabilities of a client that shows elicitation dialogs, and of one that also runs tasks.
+const ASKING: &str = r#"{"elicitation":{}}"#;
+const TASKS: &str = r#"{"elicitation":{},"extensions":{"io.modelcontextprotocol/tasks":{}}}"#;
 
 /// The workspace handle of an `open_workspace` reply.
 fn handle_of(reply: &str) -> String {
@@ -655,13 +697,17 @@ fn a_project_is_locked_its_leftovers_removed_and_its_changes_written() {
         "{refusal}"
     );
     assert!(second.stdout.is_empty());
-    // A code change through the tools is written to the project's sources root.
+    // A code change through the tools is written to the project's sources root: since toolset 2
+    // (ADR-035 K.4 item 3) a write names its workspace and its base, absent for a new method.
+    let workspace = handle_of(&mcp.ask(20, &modern_call(20, "open_workspace", "{}")));
     let saved = mcp.ask(
         2,
         &modern_call(
             2,
             "save_method",
-            r#"{"class":"Integer","side":"instance","source":"mcpProbeSquare ^ self * self","category":"*Shapes"}"#,
+            &format!(
+                r#"{{"workspace":"{workspace}","class":"Integer","side":"instance","source":"mcpProbeSquare ^ self * self","category":"*Shapes","base":"absent"}}"#
+            ),
         ),
     );
     assert!(saved.contains("\"isError\":false"), "{saved}");
@@ -673,7 +719,9 @@ fn a_project_is_locked_its_leftovers_removed_and_its_changes_written() {
         &modern_call(
             3,
             "save_method",
-            r#"{"class":"Integer","side":"instance","source":"printString ^ 'no'","category":"*Shapes","epoch":0}"#,
+            &format!(
+                r#"{{"workspace":"{workspace}","class":"Integer","side":"instance","source":"printString ^ 'no'","category":"*Shapes","base":"absent"}}"#
+            ),
         ),
     );
     assert!(refused.contains("\"isError\":true"), "{refused}");
@@ -1214,4 +1262,239 @@ fn the_browser_tools_share_the_image_and_a_tab_cancels_a_workspaces_evaluation()
         !lines.iter().any(|line| line.contains(token)),
         "nor standard output"
     );
+}
+
+/// The base a `method_source` or a write's reply answers.
+fn base_of(reply: &str) -> String {
+    json_string(reply, "base").unwrap_or_else(|| panic!("no base in {reply}"))
+}
+
+/// ADR-035 K.4 over real pipes (the administrator's decision D140; slice WS-MV3): workspace B
+/// read a method that workspace A then changes — B's next evaluate is refused before any effect
+/// (`dependenciesChanged`) with the notice heading the refusal, and the one after runs; B's save
+/// over A's version asks the user (2026-07-28's `input_required`, its `requestState` single-use),
+/// a retry with `replace` saves it; a legacy session asks by an `elicitation/create` request on
+/// standard output, its response on standard input; under `--watch on` a watch task completes once
+/// A changes what B read, its result delivering nothing, and another is cancelled by `tasks/cancel`.
+#[test]
+fn notices_the_gate_the_approval_and_the_watch_task_over_real_pipes() {
+    let Some(image) = kernel("notices") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&["--image", image.to_str().unwrap(), "--watch", "on"]);
+    let fixture = r#""class":"McpEndpointFixture","side":"instance""#;
+    let a = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"theirs"}"#)));
+    let b = handle_of(&mcp.ask(2, &modern_call(2, "open_workspace", r#"{"name":"mine"}"#)));
+    let first = mcp.ask(
+        3,
+        &modern_call(
+            3,
+            "save_method",
+            &format!(r#"{{"workspace":"{a}",{fixture},"source":"mcpPipe ^ 1","base":"absent"}}"#),
+        ),
+    );
+    assert!(first.contains("\"isError\":false"), "{first}");
+    let read = mcp.ask(
+        4,
+        &modern_call(
+            4,
+            "method_source",
+            &format!(r#"{{"workspace":"{b}",{fixture},"selector":"mcpPipe"}}"#),
+        ),
+    );
+    assert!(base_of(&read).starts_with('m'), "{read}");
+    let second = mcp.ask(
+        5,
+        &modern_call(
+            5,
+            "save_method",
+            &format!(
+                r#"{{"workspace":"{a}",{fixture},"source":"mcpPipe ^ 2","base":"{}"}}"#,
+                base_of(&first)
+            ),
+        ),
+    );
+    assert!(second.contains("\"isError\":false"), "{second}");
+    // The gate: B's evaluation waits for the notice, which its refusal delivers.
+    let evaluate = |id: u32| {
+        modern_call(
+            id,
+            "evaluate",
+            &format!(r#"{{"workspace":"{b}","source":"3 + 4"}}"#),
+        )
+    };
+    let held = mcp.ask(6, &evaluate(6));
+    assert!(held.contains("dependenciesChanged"), "{held}");
+    assert!(held.contains("mcpPipe ^ 2"), "{held}");
+    let ran = mcp.ask(7, &evaluate(7));
+    assert!(ran.contains("\"printString\":\"7\""), "{ran}");
+    // The approval: B's save over A's version asks the user; the retry with replace saves it.
+    let reread = mcp.ask(
+        8,
+        &modern_call(
+            8,
+            "method_source",
+            &format!(r#"{{"workspace":"{b}",{fixture},"selector":"mcpPipe"}}"#),
+        ),
+    );
+    let arguments = format!(
+        r#"{{"workspace":"{b}",{fixture},"source":"mcpPipe ^ 3","base":"{}"}}"#,
+        base_of(&reread)
+    );
+    let asked = mcp.ask(9, &call_with(9, "save_method", &arguments, ASKING, ""));
+    assert!(
+        asked.contains("\"resultType\":\"input_required\""),
+        "{asked}"
+    );
+    assert!(asked.contains("elicitation/create"), "{asked}");
+    let state = json_string(&asked, "requestState").expect("a requestState");
+    let answer =
+        r#""inputResponses":{"approval":{"action":"accept","content":{"decision":"replace"}}}"#;
+    let retry = format!(r#""requestState":"{state}",{answer}"#);
+    let saved = mcp.ask(
+        10,
+        &call_with(10, "save_method", &arguments, ASKING, &retry),
+    );
+    assert!(saved.contains("\"isError\":false"), "{saved}");
+    let reused = mcp.ask(
+        11,
+        &call_with(11, "save_method", &arguments, ASKING, &retry),
+    );
+    assert!(reused.contains("\"isError\":true"), "{reused}");
+    // The legacy era asks by a request of the server's on standard output.
+    let init = mcp.ask(
+        12,
+        r#"{"jsonrpc":"2.0","id":12,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{}},"clientInfo":{"name":"mcp.rs","version":"1"}}}"#,
+    );
+    assert!(init.contains("2025-11-25"), "{init}");
+    mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    let theirs = mcp.ask(
+        13,
+        &modern_call(
+            13,
+            "evaluate",
+            &format!(
+                r#"{{"workspace":"{a}","source":"McpEndpointFixture addSelector: #mcpPipe withMethod: (Compiler compile: 'mcpPipe ^ 4' in: McpEndpointFixture classified: nil). 0"}}"#
+            ),
+        ),
+    );
+    let theirs = if theirs.contains("dependenciesChanged") {
+        mcp.ask(
+            14,
+            &modern_call(
+                14,
+                "evaluate",
+                &format!(
+                    r#"{{"workspace":"{a}","source":"McpEndpointFixture addSelector: #mcpPipe withMethod: (Compiler compile: 'mcpPipe ^ 4' in: McpEndpointFixture classified: nil). 0"}}"#
+                ),
+            ),
+        )
+    } else {
+        theirs
+    };
+    assert!(theirs.contains("\"isError\":false"), "{theirs}");
+    let again = mcp.ask(
+        15,
+        &legacy_call(
+            15,
+            "method_source",
+            &format!(r#"{{"workspace":"{b}",{fixture},"selector":"mcpPipe"}}"#),
+        ),
+    );
+    mcp.send(&legacy_call(
+        16,
+        "save_method",
+        &format!(
+            r#"{{"workspace":"{b}",{fixture},"source":"mcpPipe ^ 5","base":"{}"}}"#,
+            base_of(&again)
+        ),
+    ));
+    let request = mcp.line_with("\"method\":\"elicitation/create\"");
+    let id = json_string(&request, "id").expect("the request's id");
+    mcp.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":"{id}","result":{{"action":"accept","content":{{"decision":"replace"}}}}}}"#
+    ));
+    let legacy = mcp.response(16);
+    assert!(legacy.contains("\"isError\":false"), "{legacy}");
+    // The watch task: completed once A changes what B read, its result delivering nothing.
+    let watch = mcp.ask(
+        17,
+        &call_with(
+            17,
+            "watch_changes",
+            &format!(r#"{{"workspace":"{b}"}}"#),
+            TASKS,
+            "",
+        ),
+    );
+    assert!(watch.contains("\"resultType\":\"task\""), "{watch}");
+    let task = json_string(&watch, "taskId").expect("a task id");
+    let theirs = format!(
+        r#"{{"workspace":"{a}","source":"McpEndpointFixture addSelector: #mcpPipe withMethod: (Compiler compile: 'mcpPipe ^ 6' in: McpEndpointFixture classified: nil). 0"}}"#
+    );
+    let changed = mcp.ask(18, &modern_call(18, "evaluate", &theirs));
+    if changed.contains("dependenciesChanged") {
+        let changed = mcp.ask(19, &modern_call(19, "evaluate", &theirs));
+        assert!(changed.contains("\"isError\":false"), "{changed}");
+    }
+    let meta = meta_with(TASKS);
+    let deadline = Instant::now() + PATIENCE;
+    let mut id = 100;
+    let done = loop {
+        id += 1;
+        let detail = mcp.ask(
+            id,
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"tasks/get","params":{{"taskId":"{task}",{meta}}}}}"#
+            ),
+        );
+        if detail.contains("\"status\":\"completed\"") {
+            break detail;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the watch task never completed: {detail}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(done.contains("\"delivered\":false"), "{done}");
+    assert!(done.contains("mcpPipe"), "{done}");
+    let other = mcp.ask(
+        200,
+        &call_with(
+            200,
+            "watch_changes",
+            &format!(r#"{{"workspace":"{b}"}}"#),
+            TASKS,
+            "",
+        ),
+    );
+    // B's notice is pending still: the second watch_changes answers at once and delivers it.
+    assert!(
+        other.contains("\"watching\":false") || other.contains("\"resultType\":\"task\""),
+        "{other}"
+    );
+    if let Some(second) = json_string(&other, "taskId") {
+        let cancelled = mcp.ask(
+            201,
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":201,"method":"tasks/cancel","params":{{"taskId":"{second}",{meta}}}}}"#
+            ),
+        );
+        assert!(
+            cancelled.contains("\"resultType\":\"complete\""),
+            "{cancelled}"
+        );
+    }
+    let refused = mcp.ask(
+        202,
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":202,"method":"tasks/get","params":{{"taskId":"{task}",{META}}}}}"#
+        ),
+    );
+    assert!(refused.contains("-32021"), "{refused}");
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+    assert_only_messages(&lines);
 }
