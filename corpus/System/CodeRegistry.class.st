@@ -103,6 +103,18 @@ CodeRegistry >> registrationOf: anAspect for: aDependentOrOwner [
 	^ { info at: 1. info at: 2 } asReadOnlyCopy
 ]
 
+{ #category : #registering }
+CodeRegistry >> aspectsWithOwnersBeginning: aPrefix [
+	"The registered aspects an owner whose word begins with aPrefix holds, each with those owners: a read-only Array of read-only { aspect. owners } pairs, the owners as Symbols (slice WS-MV2: the browser's marks, ADR-035 K.3)."
+	| found |
+	found := OrderedCollection new.
+	index keysAndValuesDo: [ :aspect :owners | | matching |
+		matching := owners select: [ :each | each beginsWith: aPrefix ].
+		matching isEmpty ifFalse: [
+			found add: { aspect. (matching collect: [ :each | each asSymbol ]) asArray asReadOnlyCopy } asReadOnlyCopy ] ].
+	^ found asArray asReadOnlyCopy
+]
+
 { #category : #delivering }
 CodeRegistry >> deliver: aSystemChange [
 	"A published change: delivered once to every dependent of an aspect it touches, but its maker, whose registrations it re-bases; then the registrations of a removed target end (the class comment)."

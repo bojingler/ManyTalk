@@ -10,7 +10,7 @@ Under manytalk serve --mcp (ADR-035 C.5, D.3; slice WS-MC3) I carry the route of
 Class {
 	#name : #HttpServer,
 	#superclass : #IdentityObject,
-	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections', 'sourcesWriter', 'lastSession', 'mcpWorkspaces', 'mcpCancels', 'mcpRoute' ],
+	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections', 'sourcesWriter', 'lastSession', 'mcpWorkspaces', 'mcpCancels', 'mcpRoute', 'activity' ],
 	#category : 'Web-Server'
 }
 
@@ -251,6 +251,7 @@ HttpServer >> attach: aPresentedIdOrNil handle: aHandle queue: aQueueReference t
 	requester isNil ifTrue: [ ^ #unknown ].
 	lastSession := (lastSession ifNil: [ 0 ]) + 1.
 	requester beSession: aSessionToken number: lastSession queue: aQueueReference.
+	self publishActivity: { #sessionOpened. lastSession. #tab. nil }.
 	^ lastSession
 ]
 
@@ -271,6 +272,7 @@ HttpServer >> retireSession: aPid [
 	record := connections detect: [ :each | each pid = aPid and: [ each isSession ] ] ifNone: [ nil ].
 	record isNil ifTrue: [ ^ #notFound ].
 	record retireSession.
+	self publishActivity: { #sessionClosed. record number. #tab. nil }.
 	^ #retired
 ]
 
@@ -296,13 +298,50 @@ HttpServer >> adoptMcpCancels: aQueueReferenceOrNil [
 HttpServer >> addMcpWorkspace: aNumber control: aControl [
 	"A request of the MCP endpoint: a workspace it opened, its session number and its control cell, from whose third cell I read the pid of the evaluation it runs (as a tab's, ServerConnection >> evaluationPid). No connection of mine: the workspace is the endpoint's. Answers true."
 	mcpWorkspaces := (mcpWorkspaces reject: [ :each | (each at: 1) = aNumber ]) addLast: { aNumber. aControl }; yourself.
+	self publishActivity: { #workspaceOpened. aNumber. #mcp. nil }.
 	^ true
 ]
 
 { #category : #'mcp workspaces' }
 HttpServer >> removeMcpWorkspace: aNumber [
 	"A message of the MCP endpoint: the workspace of session aNumber was closed."
-	mcpWorkspaces := mcpWorkspaces reject: [ :each | (each at: 1) = aNumber ]
+	mcpWorkspaces := mcpWorkspaces reject: [ :each | (each at: 1) = aNumber ].
+	self publishActivity: { #workspaceClosed. aNumber. #mcp. nil }
+]
+
+{ #category : #activity }
+HttpServer >> activity [
+	"The subscribers of the server's activity: counting queues of the sessions whose Processes view listens (ADR-035 K.3; slice WS-MV2)."
+	^ activity ifNil: [ activity := ServiceSubscribers sending: #activity: ]
+]
+
+{ #category : #activity }
+HttpServer >> subscribeActivity: aQueueReference [
+	"A session's message (ToolSession >> subscribeActivity:; ADR-035 K.3, slice WS-MV2): put what happens to the server's sessions on the SharedQueue aQueueReference names — a session or an MCP workspace opened or closed, an evaluation or a test run started, ended or cancelled — as records { kind. session number. role. name. wall-clock milliseconds }, counting what it has no room for (an Integer gap mark before the next record), my turns its one producer. Something that is no queue's reference is ignored."
+	(ServiceSubscribers isSubscriber: aQueueReference) ifFalse: [ ^ self ].
+	(aQueueReference isKindOf: ActorReference) ifTrue: [ ^ self ].
+	self activity addCounting: aQueueReference
+]
+
+{ #category : #activity }
+HttpServer >> unsubscribeActivity: aQueueReference [
+	"A session's message: drop its activity queue."
+	self activity remove: aQueueReference
+]
+
+{ #category : #activity }
+HttpServer >> noteActivity: aRecord [
+	"A session's message (ToolSession >> noteActivity:): { kind. session number. role. name } — #evaluationStarted, #evaluationEnded or #evaluationCancelled —, published with the time I took it. Anything else is ignored."
+	((aRecord isKindOf: Array) and: [ aRecord size = 4 and: [ (aRecord at: 1) isSymbol ] ]) ifFalse: [ ^ self ].
+	self publishActivity: aRecord
+]
+
+{ #category : #activity }
+HttpServer >> publishActivity: aRecord [
+	"Put { kind. session. role. name } and the wall clock's milliseconds now on every activity queue, as a read-only Array (values alone cross into the sessions)."
+	activity isNil ifTrue: [ ^ self ].
+	activity isEmpty ifTrue: [ ^ self ].
+	activity publish: (aRecord, { SystemClock wallMillis }) asReadOnlyCopy
 ]
 
 { #category : #'mcp workspaces' }

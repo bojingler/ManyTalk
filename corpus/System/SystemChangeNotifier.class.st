@@ -160,6 +160,13 @@ SystemChangeNotifier class >> registrationOf: aCodeAspect for: aDependentOrOwner
 	^ (Service request: #registrationOf:for: with: aCodeAspect with: aDependentOrOwner) value
 ]
 
+{ #category : #registry }
+SystemChangeNotifier class >> aspectsWithOwnersBeginning: aPrefix [
+	"A request: the registered aspects that an owner whose word begins with aPrefix holds, each with those owners — a read-only Array of read-only { aspect. owners } pairs, the owners Symbols — once every message accepted before it has been handled (slice WS-MV2: the browser's marks on what the MCP workspaces depend on, aPrefix 'workspace '; ADR-035 K.3)."
+	self isActive ifFalse: [ ^ #() ].
+	^ (Service request: #aspectsWithOwnersBeginning: with: aPrefix asString) value
+]
+
 { #category : #querying }
 SystemChangeNotifier class >> lastChangeEpochOf: aClassName side: aSide selector: aSelector [
 	"The code-modification epoch of the last change the service published for the method
@@ -326,6 +333,12 @@ SystemChangeNotifier >> registrationsOf: aDependentOrOwner [
 SystemChangeNotifier >> registrationOf: aCodeAspect for: aDependentOrOwner [
 	"A request: { base. implicit } of a registration, or nil."
 	^ registry registrationOf: aCodeAspect for: aDependentOrOwner
+]
+
+{ #category : #registry }
+SystemChangeNotifier >> aspectsWithOwnersBeginning: aPrefix [
+	"A request (the class side's)."
+	^ registry aspectsWithOwnersBeginning: aPrefix
 ]
 
 { #category : #accessing }
