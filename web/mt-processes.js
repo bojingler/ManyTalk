@@ -522,6 +522,10 @@ class MtProcesses extends HTMLElement {
       client.events.on('activity', (data) => this.#onActivity(data ?? {})),
     );
     document.addEventListener('mt-view', this.#onView);
+    if (client.session !== null) {
+      // The session attached before this element ran: subscribe now, not at the next attach.
+      this.#subscribeActivity();
+    }
     if (client.isConnected) {
       this.refresh();
       this.#schedule();

@@ -2363,13 +2363,14 @@ class MtBrowser extends HTMLElement {
         if (selector !== null && found.selectors.includes(selector)) {
           this.#selection = { ...this.#selection, selector };
           this.#markSelected('selectors', selector);
-        } else if (!keepEditor) {
+        } else if (!keepEditor && !this.isDirty) {
+          // An editor with unsaved text — a New method pane's too — is never closed under the user.
           this.#returnToClass();
         }
       } else {
         this.#selection = { ...this.#selection, protocol: null, selector: null };
         this.#fillList('selectors', [], null);
-        if (!keepEditor) {
+        if (!keepEditor && !this.isDirty) {
           this.#returnToClass();
         }
       }

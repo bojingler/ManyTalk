@@ -3965,7 +3965,6 @@ def edit(page_url, shot_path):
             "remove_package")))
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
         result["error"] = str(e)
-        import traceback; result["trace"] = traceback.format_exc()  # MV2-DEBUG
         result["ok"] = False
         try:
             screenshot(first, shot_path)
