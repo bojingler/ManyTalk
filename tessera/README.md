@@ -15,8 +15,11 @@ done on branch `TESSERA`, whose outcome is its merge into `main`.
 
 ## Status
 
-Design round (milestone TM0). Nothing of the extension is built yet: the project is the skeleton
-that the image's MCP endpoint serves.
+Design round (milestone TM0). The design record is
+[ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Proposed; its load-bearing assumptions
+are tested by the spikes of `src/Tessera-Spikes` (a request as one turn that evaluates in a
+transaction it abandons and hands its change out; a reference value that forwards to its home;
+TESSERA's canonical encoding against edition 16's vectors). The extension itself is not built yet.
 
 | Milestone | What it brings |
 |---|---|
