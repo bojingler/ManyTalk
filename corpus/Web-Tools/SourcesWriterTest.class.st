@@ -239,3 +239,171 @@ SourcesWriterTest >> testFileWritesAreRefusedInsideATransactionAndWithoutAGrant 
 	self should: [ SystemFile write: '/sources/Web-Tools/X.class.st' contents: 'x' ] raise: Error.
 	self assert: 1 equals: ((SourcesWriter on: '/nowhere') syncPackage: 'Web-Tools') last size
 ]
+
+{ #category : #support }
+SourcesWriterTest >> probeFile [
+	"ToolSessionEditFixture's file rendered from the image with the probe method toolWriterDisk installed: what the image holds, taken as the file's base."
+	^ (ToolSession on: nil) tonelOfClass: ToolSessionEditFixture
+]
+
+{ #category : #support }
+SourcesWriterTest >> withProbe: aBlock [
+	"Evaluate aBlock with the probe method toolWriterDisk installed in ToolSessionEditFixture, its file the image's rendering and the bases taken (RecordingFiles takeBases), removing the probe after."
+	[ self install: 'toolWriterDisk
+	^ #image' in: ToolSessionEditFixture classified: #checks.
+	files at: self classFile put: self probeFile.
+	files takeBases.
+	aBlock value ] ensure: [ self removeSelector: #toolWriterDisk ]
+]
+
+{ #category : #support }
+SourcesWriterTest >> editOnDisk: anOldString to: aNewString [
+	"A hand edit of the class file: anOldString replaced by aNewString."
+	| text at |
+	text := files textAt: self classFile.
+	at := text indexOfSubstring: anOldString.
+	self assert: at > 0.
+	files at: self classFile put: (text copyFrom: 1 to: at - 1), aNewString, (text copyFrom: at + anOldString size to: text size)
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAFileChangedOnDiskIsNoticedTargetByTargetAndAnnounced [
+	"ADR-035 K.8 (slice WS-MV5): a poll finds the file that differs from its base, cuts it and compares it with the image: the method edited on disk is a target of state disk with the disk's source, the untouched methods none; it is announced once, as a record of the writer disk — #methodOnDisk, the disk's source, the image's as the previous one —, and a second poll of the same version announces nothing. A file whose difference is none of the image's targets — the same chunks, other blank lines — is taken as its base again."
+	self withProbe: [ | seq polled target records again |
+		self assert: #() equals: writer poll.
+		self editOnDisk: '^ #image' to: '^ #disk'.
+		seq := SystemChangeNotifier latestSeq.
+		polled := writer poll.
+		self assert: 1 equals: polled size.
+		self assert: 'Web-Tools/ToolSessionEditFixture.class.st' equals: ((polled at: 1) at: 1).
+		self assert: 1 equals: ((polled at: 1) at: 3) size.
+		target := ((polled at: 1) at: 3) at: 1.
+		self assert: 'ToolSessionEditFixture >> toolWriterDisk' equals: (target at: 1).
+		self assert: #method equals: (target at: 2).
+		self assert: #disk equals: (target at: 6).
+		self assert: ((target at: 7) includesSubstring: '^ #disk').
+		self assert: #checks equals: (target at: 8).
+		self assert: ((target at: 9) includesSubstring: '^ #image').
+		SystemChangeNotifier flush.
+		records := ((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each isOnDisk ].
+		self assert: 1 equals: records size.
+		self assert: #methodOnDisk equals: records first kind.
+		self assert: 'disk' equals: records first writer.
+		self assert: #toolWriterDisk equals: records first selector.
+		self assert: (records first sourceText includesSubstring: '^ #disk').
+		self assert: (records first previousSourceText includesSubstring: '^ #image').
+		self deny: records first isMethodChange.
+		writer poll.
+		SystemChangeNotifier flush.
+		again := ((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each isOnDisk ].
+		self assert: 1 equals: again size.
+		"Back to the image's version: nothing differs, nothing listed."
+		self editOnDisk: '^ #disk' to: '^ #image'.
+		self assert: #() equals: writer poll.
+		"Blank lines alone: the same chunks, taken as the base."
+		files at: self classFile put: (files textAt: self classFile), (String with: Character lf), (String with: Character lf).
+		self assert: #() equals: writer poll.
+		self assert: #() equals: writer poll ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAWriteOverAFileChangedOnDiskIsRefusedAndSaysHow [
+	"ADR-035 K.7 (slice WS-MV5): once a file changed on disk, a session's check before a change of its class answers the conflict naming the file and its targets, and the writer's own write of it — the host's compare refusing — is never made: the warning says the file changed on disk and to take it in first; the file keeps the hand edit."
+	self withProbe: [ | refusal answer |
+		self assert: (writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }) isNil.
+		self editOnDisk: '^ #image' to: '^ #disk'.
+		refusal := writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }.
+		self assert: #conflict equals: (refusal at: 1).
+		self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (refusal at: 2) asArray.
+		self assert: ((refusal at: 3) includesSubstring: 'ToolSessionEditFixture >> toolWriterDisk').
+		self assert: ((refusal at: 3) includesSubstring: 'adopt_changes').
+		self assert: (writer refusalForTargets: { { #class. 'SourcesWriterTest' } }) isNil.
+		self install: 'toolWriterDisk
+	^ #saved' in: ToolSessionEditFixture classified: #checks.
+		answer := writer syncMethod: #toolWriterDisk side: #instance className: 'ToolSessionEditFixture' categories: #().
+		self assert: #() equals: (answer at: 1).
+		self assert: (((answer at: 2) at: 1) includesSubstring: 'changed on disk since the image read or wrote it').
+		self assert: ((files textAt: self classFile) includesSubstring: '^ #disk') ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testATargetChangedInBothIsSoMarked [
+	"ADR-035 K.8: a method the image changed since the base — its write refused, say — and the disk changed too is of state both, so that taking the files in chooses it one by one."
+	self withProbe: [ | target |
+		self editOnDisk: '^ #image' to: '^ #disk'.
+		self install: 'toolWriterDisk
+	^ #mine' in: ToolSessionEditFixture classified: #checks.
+		target := (((writer poll) at: 1) at: 3) at: 1.
+		self assert: #both equals: (target at: 6).
+		self assert: ((target at: 9) includesSubstring: '^ #mine').
+		self assert: ((target at: 10) includesSubstring: '^ #image') ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAFileTakenInIsItsBaseAgainAndAKeptTargetIsWritten [
+	"ADR-035 K.8: adopted:hash:keep: after the image took the disk's version in makes the file its base again — nothing listed, the next write goes through —; a file that changed again since it was read is left listed (changedAgain); a target the user kept as the image's is written over the file once the rest is taken in."
+	self withProbe: [ | var entry var answer |
+		self editOnDisk: '^ #image' to: '^ #disk'.
+		entry := writer poll at: 1.
+		self assert: #changedAgain equals: ((writer adopted: (entry at: 1) hash: 'h-other' keep: #()) at: 1).
+		self assert: #remaining equals: ((writer adopted: (entry at: 1) hash: (entry at: 2) keep: #()) at: 1).
+		answer := writer adopted: (entry at: 1) hash: (entry at: 2) keep: #('ToolSessionEditFixture >> toolWriterDisk').
+		self assert: #adopted equals: (answer at: 1).
+		self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (answer at: 2).
+		self assert: ((files textAt: self classFile) includesSubstring: '^ #image').
+		self assert: #() equals: writer poll.
+		self editOnDisk: '^ #image' to: '^ #disk'.
+		entry := writer poll at: 1.
+		self install: 'toolWriterDisk
+	^ #disk' in: ToolSessionEditFixture classified: #checks.
+		answer := writer adopted: (entry at: 1) hash: (entry at: 2) keep: #().
+		self assert: #adopted equals: (answer at: 1).
+		self assert: #() equals: writer poll.
+		self install: 'toolWriterDisk
+	^ #again' in: ToolSessionEditFixture classified: #checks.
+		answer := writer syncMethod: #toolWriterDisk side: #instance className: 'ToolSessionEditFixture' categories: #().
+		self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (answer at: 1) ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAReadOnlyProcessRefusesEveryChangeNamingTheWriter [
+	"ADR-035 K6 (b) (slice WS-MV5): where another process writes the project, the check before every change answers readOnly naming it, and a write is refused by the host with the same words."
+	self withProbe: [ | refusal answer |
+		files readOnly: 'process 7 (manytalk mcp, over stdio)'.
+		refusal := writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }.
+		self assert: #readOnly equals: (refusal at: 1).
+		self assert: ((refusal at: 2) includesSubstring: 'process 7 (manytalk mcp, over stdio) writes it').
+		answer := writer syncPackage: 'Web-Tools'.
+		self assert: #() equals: (answer at: 1).
+		self assert: (((answer at: 2) at: 1) includesSubstring: 'process 7') ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAHeaderAndAMetadataReadAsTheyAreWritten [
+	"The pieces code.loadFromDisk takes from a file: a header cut into its comment, the doubled quotes made single, and its definition; a chunk's category from its metadata, quoted or not; its source as the Tonel reader keeps it."
+	| parts bytes split |
+	parts := SourcesWriter commentAndDefinitionOf: '"A ""quoted"" comment"
+Class {
+	#name : #X
+}'.
+	self assert: 'A "quoted" comment' equals: (parts at: 1).
+	self assert: 'Class {
+	#name : #X
+}' equals: (parts at: 2).
+	self assert: nil equals: ((SourcesWriter commentAndDefinitionOf: 'Class { #name : #X }') at: 1).
+	bytes := (self tonel: 'Class { #name : #X }
+
+{ #category : #''a protocol'' }
+X >> a [ ^ 1 ]
+
+{ #category : #plain }
+X >> b [ ^ 2 ]
+
+X >> c [ ^ 3 ]
+') utf8Encoded.
+	split := writer chunksOf: bytes.
+	self assert: #'a protocol' equals: (writer categoryOfChunk: ((split at: 2) at: 1) of: bytes).
+	self assert: #plain equals: (writer categoryOfChunk: ((split at: 2) at: 2) of: bytes).
+	self assert: nil equals: (writer categoryOfChunk: ((split at: 2) at: 3) of: bytes).
+	self assert: 'a   ^ 1 ' equals: (writer sourceOfChunk: ((split at: 2) at: 1) of: bytes)
+]

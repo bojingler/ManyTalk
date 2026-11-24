@@ -1,8 +1,10 @@
-"A stand-in for SystemFile in the SourcesWriter tests (slice WS-E8.4): files kept in memory, path -> bytes, answering read: (a ByteArray, or an Error for a missing file) and write:contents: (the bytes of a String or ByteArray, or an Error for a path refused with refuse:), and recording every write in order. No file system, no host primitive: the tests drive the writer's editing exactly as manytalk serve --sources-dir drives it over the granted directory."
+"A stand-in for SystemFile in the SourcesWriter tests (slice WS-E8.4): files kept in memory, path -> bytes, answering read: (a ByteArray, or an Error for a missing file) and write:contents: (the bytes of a String or ByteArray, or an Error for a path refused with refuse:), and recording every write in order. No file system, no host primitive: the tests drive the writer's editing exactly as manytalk serve --sources-dir drives it over the granted directory.
+
+Since slice WS-MV5 (ADR-035 K.7, K.8) I stand in for the host's bases too, once a test takes them (takeBases, as the host reads every file at the grant): a write over a file that differs from its base is refused with the host's conflict, diverged: answers the files that differ with both texts as the host's sourcesDiverged does — the hash my own token of the bytes, not a SHA-256 —, rebase:hash: makes a file its base again, and readOnly: names a writing process, which refuses every write. Without bases diverged: and readOnly fail, as the host refuses them where no sources root is granted."
 Class {
 	#name : #RecordingFiles,
 	#superclass : #IdentityObject,
-	#instVars : [ 'contents', 'writes', 'refused' ],
+	#instVars : [ 'contents', 'writes', 'refused', 'bases', 'writer' ],
 	#category : 'Web-Tools'
 }
 
@@ -44,13 +46,101 @@ RecordingFiles >> read: aPath [
 
 { #category : #files }
 RecordingFiles >> write: aPath contents: aStringOrByteArray [
-	"Replace the file with the bytes of aStringOrByteArray and answer their count, as SystemFile write:contents: does; an Error for a refused path."
+	"Replace the file with the bytes of aStringOrByteArray and answer their count, as SystemFile write:contents: does; an Error for a refused path. With bases (takeBases) the host's compare first: a file that differs from its base is refused with a conflict, and every write while readOnly: names a writer."
 	| bytes |
 	(refused includes: aPath) ifTrue: [ ^ self error: 'cannot write the file ', aPath ].
 	bytes := aStringOrByteArray asByteArray.
+	bases isNil ifFalse: [
+		writer isNil ifFalse: [ ^ self error: 'readOnly: this process reads the project only — ', writer, ' — and writes no file' ].
+		(contents at: aPath ifAbsent: [ nil ]) = (bases at: aPath ifAbsent: [ nil ]) ifFalse: [
+			^ self error: 'conflict: ', aPath, ' changed on disk since the image read or wrote it' ].
+		bases at: aPath put: bytes ].
 	contents at: aPath put: bytes.
 	writes add: aPath.
 	^ bytes size
+]
+
+{ #category : #bases }
+RecordingFiles >> takeBases [
+	"Every file as it is now is its base, as the host reads the sources root at the grant (slice WS-MV5)."
+	bases := Dictionary new.
+	contents keysAndValuesDo: [ :path :bytes | bases at: path put: bytes ]
+]
+
+{ #category : #bases }
+RecordingFiles >> remove: aPath [
+	"Remove a file, as a hand edit or a checkout may."
+	contents removeKey: aPath ifAbsent: [ nil ]
+]
+
+{ #category : #bases }
+RecordingFiles >> readOnly: aWriterString [
+	"Serve read-only from now on, aWriterString the process that writes (ADR-035 K6 (b))."
+	writer := aWriterString
+]
+
+{ #category : #bases }
+RecordingFiles >> readOnly [
+	"The writing process when I serve read-only, else nil; an Error without bases, as the host refuses where no sources root is granted."
+	bases isNil ifTrue: [ ^ self error: 'no sources root is granted' ].
+	^ writer
+]
+
+{ #category : #bases }
+RecordingFiles >> tokenOf: aByteArrayOrNil [
+	"My hash of a file's bytes — their String's hash, printed —, nil for no file: what the writer compares and hands back, never a SHA-256."
+	aByteArrayOrNil isNil ifTrue: [ ^ nil ].
+	^ 'h', aByteArrayOrNil asString hash printString, '-', aByteArrayOrNil size printString
+]
+
+{ #category : #bases }
+RecordingFiles >> relativePathOf: aPath [
+	"A test's absolute path made relative to the writer's directory (its first two parts: '/sources/')."
+	| rest |
+	rest := aPath copyFrom: 2 to: aPath size.
+	^ rest copyFrom: (rest indexOf: $/) + 1 to: rest size
+]
+
+{ #category : #bases }
+RecordingFiles >> absolutePathOf: aRelativePath [
+	"The test's path of a file relative to the writer's directory: the directory is /sources."
+	^ '/sources/', aRelativePath
+]
+
+{ #category : #bases }
+RecordingFiles >> diverged: somePathsOrNil [
+	"As the host's sourcesDiverged (SystemSources diverged:): JSON text of the files that differ from their bases — every one, or those somePathsOrNil names, relative to the writer's directory — with both texts; an Error without bases."
+	| candidates files |
+	bases isNil ifTrue: [ ^ self error: 'no sources root is granted' ].
+	candidates := Set new.
+	somePathsOrNil isNil
+		ifTrue: [
+			contents keysDo: [ :path | candidates add: (self relativePathOf: path) ].
+			bases keysDo: [ :path | candidates add: (self relativePathOf: path) ] ]
+		ifFalse: [ somePathsOrNil do: [ :each | candidates add: each ] ].
+	files := OrderedCollection new.
+	(candidates asArray sorted: [ :a :b | a <= b ]) do: [ :rel | | now base |
+		now := contents at: (self absolutePathOf: rel) ifAbsent: [ nil ].
+		base := bases at: (self absolutePathOf: rel) ifAbsent: [ nil ].
+		now = base ifFalse: [
+			files add: (Dictionary new
+				at: 'path' put: rel;
+				at: 'hash' put: (self tokenOf: now);
+				at: 'base' put: (base ifNotNil: [ :bytes | bytes utf8Decoded ]);
+				at: 'disk' put: (now ifNotNil: [ :bytes | bytes utf8Decoded ]);
+				yourself) ] ].
+	^ Json render: (Dictionary new at: 'readOnly' put: writer; at: 'files' put: files asArray; at: 'more' put: 0; yourself)
+]
+
+{ #category : #bases }
+RecordingFiles >> rebase: aRelativePath hash: aHash [
+	"As the host's sourcesRebase: the file's bytes now are its base when they are those of aHash ('absent' for none) — true —, else false."
+	| path now |
+	path := self absolutePathOf: aRelativePath.
+	now := contents at: path ifAbsent: [ nil ].
+	(now isNil ifTrue: [ aHash = 'absent' ] ifFalse: [ (self tokenOf: now) = aHash ]) ifFalse: [ ^ false ].
+	now isNil ifTrue: [ bases removeKey: path ifAbsent: [ nil ] ] ifFalse: [ bases at: path put: now ].
+	^ true
 ]
 
 { #category : #accessing }
