@@ -7,7 +7,7 @@ My kinds (kinds), each made by a class-side message:
 - #implementors and #senders — the query lists of a selector (implementorsOf:, sendersOf:), #references — the methods that refer to a class (referencesTo:);
 - #class and #package, coarse — anything of a whole class, either side (wholeClass:), or of a whole package (wholePackage:), the aspects a bounded registry coarsens to (coarse).
 
-aspectsTouchedBy:packageOf: answers, most specific first, the aspects a change touches (K.2's matching): a method change its method; its side's protocols when a selector came or went or its category changed; the implementors of its selector when it came or went; the senders of every selector and the references to every class the replaced or the new method names in its literal frame (blocks' included); its class and its package, the replaced method's package too. A class change its definition, comment, its package's classes, its class and its package, and — a definition, a declaration, a new version or a removal — the implementors, senders and references lists of the methods it added, replaced or removed, the classes the record names (SystemChange >> classes; the review of slice WS-MV1, m2); a global's binding the references to it and the class of its name; a package change its record, the packages, its classes and the package. What a class's removal or new version and a package's removal end besides is the registry's (CodeRegistry >> deliver:).
+aspectsTouchedBy:packageOf: answers, most specific first, the aspects a change touches (K.2's matching): a method change its method; its side's protocols when a selector came or went or its category changed; the implementors of its selector when it came or went; the senders of every selector and the references to every class the replaced or the new method names in its literal frame (blocks' included; the replaced method's as its record keeps them, SystemChange >> previousNames); its class and its package, the extension packages of either method's category too. A class change its definition, comment, its package's classes, its class and its package, and — a definition, a declaration, a new version or a removal — the implementors, senders and references lists of the methods it added, replaced or removed, which the record keeps (SystemChange >> lists; the review of slice WS-MV1, m2); a global's binding the references to it and the class of its name; a package change its record, the packages, its classes and the package. What a class's removal or new version and a package's removal end besides is the registry's (CodeRegistry >> deliver:).
 
 I define no =, hash or new of my own (spec §1.7.4); my factories build me over basicNew and complete."
 Class {
@@ -112,29 +112,34 @@ CodeAspect class >> wholePackage: aPackageName [
 
 { #category : #matching }
 CodeAspect class >> aspectsTouchedBy: aSystemChange packageOf: aBlock [
-	"The aspects aSystemChange touches, most specific first, without repetition (the class comment; ADR-035 K.2's matching). aBlock answers the package of a method — the CompiledMethod given — or nil: the notifier's, which knows the packages' names (an extension category's package, else its class's)."
+	"The aspects aSystemChange touches, most specific first, without repetition (the class comment; ADR-035 K.2's matching). aBlock answers the package an extension category names — the installed or the replaced method's category given, a Symbol or nil — or nil: the notifier's, which knows the packages' names."
 	| aspects add kind class |
 	aspects := OrderedCollection new.
 	add := [ :anAspect | (aspects includes: anAspect) ifFalse: [ aspects add: anAspect ] ].
 	kind := aSystemChange kind.
 	class := aSystemChange className.
-	aSystemChange isMethodChange ifTrue: [ | methods |
-		methods := { aSystemChange method. aSystemChange previous } reject: [ :each | each isNil ].
+	aSystemChange isMethodChange ifTrue: [ | names |
+		names := aSystemChange previousNames.
 		add value: (self method: aSystemChange selector class: class side: aSystemChange side).
-		(kind ~~ #methodChanged or: [ (self categoryOf: aSystemChange method) ~= (self categoryOf: aSystemChange previous) ])
+		(kind ~~ #methodChanged or: [ (self categoryOf: aSystemChange method) ~= aSystemChange previousCategory ])
 			ifTrue: [ add value: (self protocolsOf: class side: aSystemChange side) ].
 		kind ~~ #methodChanged ifTrue: [ add value: (self implementorsOf: aSystemChange selector) ].
-		methods do: [ :each | (self selectorsNamedBy: each) do: [ :selector | add value: (self sendersOf: selector) ] ].
-		methods do: [ :each | (self classesReferredToBy: each) do: [ :name | add value: (self referencesTo: name) ] ].
+		(self selectorsNamedBy: aSystemChange method) do: [ :selector | add value: (self sendersOf: selector) ].
+		names isNil ifFalse: [ (names at: 1) do: [ :selector | add value: (self sendersOf: selector) ] ].
+		(self classesReferredToBy: aSystemChange method) do: [ :name | add value: (self referencesTo: name) ].
+		names isNil ifFalse: [ (names at: 2) do: [ :name | add value: (self referencesTo: name) ] ].
 		add value: (self wholeClass: class).
 		aSystemChange package isNil ifFalse: [ add value: (self wholePackage: aSystemChange package) ].
-		methods do: [ :each | (aBlock value: each) ifNotNil: [ :package | add value: (self wholePackage: package) ] ].
+		{ self categoryOf: aSystemChange method. aSystemChange previousCategory } do: [ :each |
+			(aBlock value: each) ifNotNil: [ :package | add value: (self wholePackage: package) ] ].
+		(Smalltalk at: class ifAbsent: [ nil ]) ifNotNil: [ :bound |
+			(bound isClass and: [ bound package notNil ]) ifTrue: [ add value: (self wholePackage: bound package) ] ].
 		^ aspects asArray ].
 	aSystemChange isClassChange ifTrue: [
 		add value: (self definitionOf: class).
 		add value: (self commentOf: class).
 		aSystemChange package isNil ifFalse: [ add value: (self classesOf: aSystemChange package) ].
-		self listsOfMethodsOf: aSystemChange classes do: add.
+		aSystemChange lists do: add.
 		add value: (self wholeClass: class).
 		aSystemChange package isNil ifFalse: [ add value: (self wholePackage: aSystemChange package) ].
 		^ aspects asArray ].

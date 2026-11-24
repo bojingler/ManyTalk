@@ -4240,6 +4240,25 @@ Checks of the fixes: the image suite once under the reference executor, the chan
   announced), may send a private method silently. Their changes show as a gap at the first flush,
   which WS-MV3's gate treats as pending (the reviewer confirmed it).
 
+**The batch check's two failures** (2026-11-24 17:29).
+
+- *A record held replaced code alive.* `manytalk tests/frozen.rs`' re-form test found the first
+  re-form reclaiming almost nothing: every record held the method it replaced (`previous`) and a
+  class record the classes (`classes`), and the notifier's ring kept 1 024 records, so stage C's
+  re-form (ADR-033, D136) found the replaced methods still referred to; a record waiting in the
+  notifier's mailbox did the same for the first re-form after a recompile. A record now keeps what
+  a replaced or removed method was — its source, a fresh String, its category and the names its
+  literals held (`previousSource`, `previousCategory`, `previousNames`) — and a class record the
+  query lists of its methods (`lists`), both read as the record is built, never the code objects;
+  the ring and the dependents' notices hold light copies (`SystemChange >> lightened:`) without
+  the installed method either, the source copied and the touched aspects precomputed
+  (`touched`), which the registry's at-once matching reads; a subscriber's record keeps the
+  installed method, as WS-MC1a's journal needs, its queue drained as the change happens.
+  WS-MV2's differences and WS-MV3's notices read texts (`sourceText`, `previousSourceText`),
+  never the objects. `testTheStreamHoldsNoCodeObject`.
+- *`clockWallMillis` undocumented in the kernel's table*: `mt-syntax`'s corpus check reads
+  `corpus/PRIMITIVES.md` for every package not `Web-*`; the System section has its row now.
+
 ## Implementation notes of slice WS-MV2 (2026-11-24)
 
 K.9's WS-MV2 row (the administrator's decision D140; K.3): the browser's views that register, the
@@ -4671,3 +4690,12 @@ The review's n3 (a merge commit's subject) is the coordinator's. Tests now: `Mcp
    then consumes) or the design must hold the call, a design step of its own.
 3. *n1*: a task is tied to its client by the transport and the `clientInfo` name alone — a name,
    no credential; over HTTP every holder of the token is one client (D.3).
+
+**Merged with WS-MV1's batch fix (d1c1d3bc).** A dependent's notice is now a light record, holding
+no method: a notice's source came from the record's method (`addMethodVersionOf:to:`), so the
+notices lost it — the pipes leg found the notice without `mcpPipe ^ 2`. It reads the record's text
+now (`SystemChange >> sourceText`), and the package of a change its `categoryName`; the gate and
+its delivery are unchanged (the notice is the same, with its source). WS-MV2's `changes.versions`,
+in this branch since the merge, read the ring's light records' `method` and `previous`: it answers
+their texts now (`sourceText`, `previousSourceText`). `testTheGateHoldsACodeCall…` asserts the
+source.

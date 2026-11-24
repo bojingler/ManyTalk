@@ -245,14 +245,16 @@ SystemChangeNotifier >> ringCapacity: anInteger [
 { #category : #notifying }
 SystemChangeNotifier >> changed: aSystemChange [
 	"A turn of the service: count the epochs the record covers (the backstop), number it and name
-	its package (published:package:), keep it in the ring, remember a method change's epoch under
-	its method, then offer it to every subscriber and deliver it to the dependents of the aspects
-	it touches."
-	| change |
+	its package (published:package:), keep it in the ring lightened — no code object, so that
+	stage C's re-form reclaims what it replaced (SystemChange >> lightened:) —, remember a method
+	change's epoch under its method, then offer it to every subscriber and deliver it, light, to
+	the dependents of the aspects it touches."
+	| change light |
 	self account: aSystemChange.
 	published := published + 1.
 	change := aSystemChange published: published package: (registry packageOfChange: aSystemChange).
-	ring addLast: change.
+	light := change lightened: (CodeAspect aspectsTouchedBy: change packageOf: [ :category | registry packageOfCategory: category ]).
+	ring addLast: light.
 	ring size > ringCapacity ifTrue: [ ring removeFirst ].
 	change isMethodChange ifTrue: [
 		methodChanges
@@ -267,7 +269,7 @@ SystemChangeNotifier >> changed: aSystemChange [
 			put: change epoch ].
 	registry notePackagesOf: change.
 	subscribers publish: change.
-	registry deliver: change
+	registry deliver: change light: light
 ]
 
 { #category : #backstop }

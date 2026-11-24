@@ -1323,6 +1323,9 @@ McpEndpointTest >> testTheGateHoldsACodeCallUntilTheNoticesAreDelivered [
 	self assert: true equals: (held at: 'isError').
 	self assert: 'dependenciesChanged' equals: (self tagOf: held).
 	self assert: (((self structured: held) at: 'notices') anySatisfy: [ :each | (each at: 'selector') = 'mcpGated' ]).
+	"The method's source now, read from the light record's text (WS-MV1's batch fix: a notice holds no method)."
+	self assert: (((self structured: held) at: 'notices') anySatisfy: [ :each | (each at: 'source' ifAbsent: [ '' ]) = 'mcpGated ^ 2' ]).
+	self assert: ((self text: held) includesSubstring: 'mcpGated ^ 2').
 	passed := self evaluate: '3 + 4' in: b.
 	self assert: false equals: (passed at: 'isError').
 	self assert: '7' equals: ((self structured: passed) at: 'printString').

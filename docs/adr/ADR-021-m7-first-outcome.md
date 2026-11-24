@@ -689,9 +689,10 @@ exactly what changed (the list, the source pane when the shown method changed un
   carrying it (`SystemChange >> published:package:`). A record names its **package** (an
   extension method's from its category, else its class's; a package change's own) and its
   **writer** in the change journal's words (`ChangeJournal writer`, a dynamic binding as `origin`
-  is: `workspace w…`, `browser session 3`, `evaluation in …`, `recovery`), and carries the method
-  a replacement or removal replaced (`previous`), the epoch before (`since`) and how many epoch
-  advances it covers (`advances`). The notifier keeps the latest 1 024 records for replay
+  is: `workspace w…`, `browser session 3`, `evaluation in …`, `recovery`), and carries what the
+  method a replacement or removal replaced was (its source, category and literal names, never the
+  method), the epoch before (`since`) and how many epoch advances it covers (`advances`). The
+  notifier keeps the latest 1 024 records for replay
   (`changesSince:`, `subscribeCountingGaps:since:`), and the browser's `changes.subscribe
   { since? }` answers the latest `seq` and pushes `changes.changed` (C.7's fields with `seq`,
   `package`, `origin`, `workspace`) and `changes.gap { lost }`; `code.subscribe` stays.
