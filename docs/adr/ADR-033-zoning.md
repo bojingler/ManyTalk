@@ -3800,7 +3800,7 @@ main's). What was done:
   run to run. The rates are alike within noise; it is **the test's race**, not the branch's (WS-K35
   saw it on a branch without the region, the integrator's message of 12:35), handed to a K-slice.
 
-## Implementation notes of slice WS-FC3 (ADR-033 G.7, H.9; the administrator's decision D136; 2026-11-22 to 2026-11-24)
+## Implementation notes of slice WS-FC3 (ADR-033 G.7, H.9; D136; 2026-11-22 to 2026-11-24)
 
 On branch `ws-fc3` from main 5f8e04a9, on the release machine alone — builds, tests and untimed
 readings; the administrator's Windows and Linux machines were not used (not available until

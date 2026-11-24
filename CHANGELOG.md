@@ -117,9 +117,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `frozen-knobs` re-forms every n-th collection under `MANYTALK_FROZEN_REFORM=<n>`, and
   `frozen-verify` seeds seven defects of the re-form (`MANYTALK_FROZEN_DEFECT=fold-tag`,
   `fold-forward`, `fold-outward`, `fold-symbols`, `reform-map`, `reform-ids`, `reform-slide`),
-  each caught by its verifier, checks the mark at several threads against one and the region's
-  slide against a layout oracle. The region is reserved beyond its load's words, four times them and at least 64 MiB of
-  address space.
+  each caught by its verifier, checks the mark at several threads against one and the region's slide
+  against a layout oracle. The region is reserved beyond its load's words, four times them and at
+  least 64 MiB of address space.
 
 ### Changed
 
