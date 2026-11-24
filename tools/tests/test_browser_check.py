@@ -1361,5 +1361,100 @@ class SystemLegTest(unittest.TestCase):
         self.assertFalse(broken(lambda r: r["data"]["options"].update(copyThreads=None))["tunables"])
 
 
+
+CHANGES_JS = (Path(__file__).resolve().parents[2] / "web" / "mt-changes.js").read_text(encoding="utf-8")
+PROCESSES_JS = (Path(__file__).resolve().parents[2] / "web" / "mt-processes.js").read_text(encoding="utf-8")
+
+
+class SeveralWritersTest(unittest.TestCase):
+    """The --edit leg's several writers (ADR-035 K.3; slice WS-MV2): the mirrors of the page's pure
+    helpers — who made a change (originLabel), the line difference (lineDiff), the compare view's
+    sentences (compareView), the marks (markOf), the activity's words (activityText) — and the
+    doits the leg evaluates, checked against the page's text where it words them."""
+
+    def test_origins_are_named(self):
+        self.assertEqual(bc.origin_label("workspace w2"), "Claude, workspace w2")
+        self.assertEqual(bc.origin_label("evaluation in workspace w2"), "an evaluation in Claude, workspace w2")
+        self.assertEqual(bc.origin_label("browser session 3"), "browser session 3")
+        self.assertEqual(bc.origin_label("browser session 3", own_session=3), "this tab")
+        self.assertEqual(bc.origin_label("evaluation in browser session 3", own_session=3), "an evaluation in this tab")
+        self.assertEqual(bc.origin_label("mcp"), "Claude")
+        self.assertEqual(bc.origin_label(None), "a writer that did not say who")
+        self.assertEqual(bc.origin_label("recovery"), "the change journal's recovery")
+        self.assertEqual(bc.origin_label("disk"), "a file on disk")
+        for line in ("return `Claude, ${word}`;", "return Number(session[1]) === ownSession ? 'this tab' : `browser session ${session[1]}`;",
+                     "return `an evaluation in ${originLabel(word.slice(evaluation.length), ownSession)}`;",
+                     "return 'a writer that did not say who';", "return 'the change journal\\'s recovery';"):
+            self.assertIn(line, CHANGES_JS)
+
+    def test_the_line_difference_keeps_what_both_share(self):
+        self.assertEqual(bc.line_diff("a\nb\nc", "a\nb\nc"), [("same", "a"), ("same", "b"), ("same", "c")])
+        self.assertEqual(bc.line_diff("a\nb", "a\nx\nb"), [("same", "a"), ("add", "x"), ("same", "b")])
+        self.assertEqual(bc.line_diff("a\nb\nc", "a\nc"), [("same", "a"), ("del", "b"), ("same", "c")])
+        self.assertEqual(bc.line_diff("m\n\t^ 1", "m\n\t^ 2"), [("same", "m"), ("del", "\t^ 1"), ("add", "\t^ 2")])
+        self.assertEqual(bc.line_diff(None, "a"), [("add", "a")])
+        self.assertEqual(bc.line_diff("a", None), [("del", "a")])
+        long_a, long_b = "\n".join(map(str, range(1001))), "\n".join(map(str, range(1001, 2002)))
+        diff = bc.line_diff(long_a, long_b)
+        self.assertEqual([op for op, _ in diff], ["del"] * 1001 + ["add"] * 1001)
+        for line in ("const DIFF_CELLS = 1_000_000;", "} else if (lcs[i + 1][j] >= lcs[i][j + 1]) {",
+                     "lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);"):
+            self.assertIn(line, CHANGES_JS)
+
+    def test_the_compare_view_says_what_happened_and_offers_the_choices(self):
+        view = bc.compare_view("Foo >> bar", "open", "Claude, workspace w2, 10:42")
+        self.assertEqual(view["heading"], "Foo >> bar changed by Claude, workspace w2, 10:42 while you edited it")
+        self.assertEqual(view["buttons"], ["keep", "theirs", "merge", "close"])
+        self.assertEqual(view["titles"]["base"], "Base: what you started from")
+        self.assertEqual(bc.compare_view("Foo >> bar", "open", "x", base_absent=True)["heading"], "Foo >> bar was made by x since your new pane opened")
+        self.assertEqual(bc.compare_view("Foo >> bar", "open", "x", theirs_absent=True)["titles"]["theirs"], "Theirs: removed by x")
+        self.assertEqual(bc.compare_view("Foo", "merge", "x")["buttons"], ["close"])
+        self.assertEqual(bc.compare_view("Foo", "kept", "x")["heading"], "Saved yours over the version of Foo by x")
+        for line in ("heading: `Merging ${subject} with the version by ${who}`,", "buttons: ['keep', 'theirs', 'merge', 'close'],",
+                     "? `${subject} was removed by ${who} while you edited it`",
+                     ": baseAbsent ? `${subject} was made by ${who} since your new pane opened` : `${subject} changed by ${who} while you edited it`;",
+                     "keep: this.#button('Keep mine',", "theirs: this.#button('Take theirs',", "merge: this.#button('Merge',"):
+            self.assertIn(line, BROWSER_JS)
+
+    def test_the_marks_name_who_depends_on_an_item(self):
+        marks = {"workspaces": ["workspace w1", "workspace w2"], "packages": {"P": ["workspace w1", "workspace w2"]},
+                 "classes": {"Foo": ["workspace w2"]}, "methods": {"Foo instance bar": ["workspace w1"]},
+                 "wholeClasses": ["Baz"], "wholePackages": ["Q"]}
+        self.assertEqual(bc.mark_of(marks, "packages", {"value": "P"}), ["workspace w1", "workspace w2"])
+        self.assertEqual(bc.mark_of(marks, "classes", {"value": "Foo", "name": "Foo", "package": "P"}), ["workspace w2"])
+        self.assertEqual(bc.mark_of(marks, "classes", {"value": "Foo@12", "name": "Foo", "retired": "true"}), [])
+        self.assertEqual(bc.mark_of(marks, "selectors", {"klass": "Foo", "side": "instance", "value": "bar"}), ["workspace w1"])
+        self.assertEqual(bc.mark_of(marks, "selectors", {"klass": "Foo", "side": "class", "value": "bar"}), [])
+        marks["classes"]["Baz"] = ["workspace w2"]
+        self.assertEqual(bc.mark_of(marks, "selectors", {"klass": "Baz", "side": "instance", "value": "any"}), ["workspace w2"])
+        marks["packages"]["Q"] = ["workspace w1"]
+        self.assertEqual(bc.mark_of(marks, "classes", {"value": "Qux", "name": "Qux", "package": "Q"}), ["workspace w1"])
+        self.assertEqual(bc.mark_of(None, "packages", {"value": "P"}), [])
+        self.assertEqual(bc.mark_of(marks, "protocols", {"value": "accessing"}), [])
+        self.assertIn("owners = table('methods')[`${context.klass} ${context.side} ${context.value}`]", BROWSER_JS)
+
+    def test_the_activity_is_worded(self):
+        self.assertEqual(bc.activity_text({"kind": "sessionOpened", "session": 3, "role": "tab"}, 3), "session 3 (this tab) opened")
+        self.assertEqual(bc.activity_text({"kind": "workspaceClosed", "session": 5, "role": "mcp"}), "MCP workspace session 5 closed")
+        self.assertEqual(bc.activity_text({"kind": "evaluationStarted", "session": 4, "role": "tab"}), "an evaluation started in session 4")
+        self.assertEqual(bc.activity_text({"kind": "evaluationCancelled", "session": 4, "role": "tab"}), "an evaluation was cancelled in session 4")
+        self.assertEqual(bc.activity_text({"kind": "gap", "lost": 2}), "2 more went by unheard: the tables are sampled")
+        for line in ("return `an evaluation started in ${who}`;", "return `an evaluation was cancelled in ${who}`;",
+                     "const who = `${event.role === 'mcp' ? 'MCP workspace session' : 'session'} ${event.session ?? '?'}"):
+            self.assertIn(line, PROCESSES_JS)
+
+    def test_the_leg_floods_more_than_a_views_queue_holds(self):
+        doit = bc.flood_doit("BrowserPoint1", "browserFlood1", bc.FLOOD_TIMES)
+        self.assertIn("addSelector: #browserFlood1 withMethod: method", doit)
+        self.assertIn("removeSelector: #browserFlood1", doit)
+        self.assertGreater(2 * bc.FLOOD_TIMES, 256)
+        self.assertIn("CodeDependent workspace: 'wcheck1'", bc.marks_doit("K", "m", "wcheck1"))
+        self.assertEqual(bc.marks_doit("K", "m", "wcheck1", register=False), "SystemChangeNotifier releaseDependent: 'workspace wcheck1'. true")
+
+    def test_the_edit_leg_requires_the_several_writers(self):
+        source = (Path(__file__).resolve().parents[2] / "tools" / "browser_check.py").read_text(encoding="utf-8")
+        self.assertIn('"changed_elsewhere", "references", "writers", "remove_method"', source)
+        self.assertIn("mt-changes", bc.ELEMENTS)
+
 if __name__ == "__main__":
     unittest.main()
