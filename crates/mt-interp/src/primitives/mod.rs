@@ -1086,6 +1086,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Diagnostics,
         concurrency::collect_garbage_compacting,
     ),
+    // ADR-033 G.7, H.9 (slice WS-FC3): a requested collection that re-forms the frozen region.
+    entry(
+        "collectCodeGarbage",
+        E::Diagnostics,
+        concurrency::collect_code_garbage,
+    ),
     entry(
         "classTableIncludes",
         E::Diagnostics,
@@ -1576,10 +1582,11 @@ mod tests {
         // and `compactionSet`; slice WS-MC1b's two host primitives of `manytalk mcp`'s stdio
         // channel, `stdioReadLine` and `stdioWriteLine` (ADR-035 C.3); slice WS-MC2's two of the
         // test runner's hygiene in the image, `scheduleInstalled` and `faultClear` (ADR-035 E.3);
-        // slice WS-FC1's `frozenCodeStats`, the frozen code region's record (ADR-033 H.1).
+        // slice WS-FC1's `frozenCodeStats`, the frozen code region's record (ADR-033 H.1); slice
+        // WS-FC3's `collectCodeGarbage`, the region's re-form on request (ADR-033 G.7, H.9).
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

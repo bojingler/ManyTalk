@@ -486,22 +486,38 @@ the image's code out in a region of its own (`HeapConfig::frozen`). Without it
   kernel image's 13.9 — and lays them out at `base + 2·SPACE_STRIDE`, filled once. No collection,
   copy or compaction, requested or not, copies, marks or traces it; its slots that refer out of it
   (the methods' classes, the bindings: about 19 500, the **outward list**) are roots of every
-  collection. Code compiled after the load lives in the ordinary heap, as before. The heap rule's
-  floor counts the region's words, so that collections fall where they fall at `off`; a ceiling
-  and a fixed heap count them once (G.2). WS-Z5r read the load about 5 ms longer (the rule's walk
-  and the layout).
+  collection. Code compiled after the load lives in the ordinary heap, as before, until a
+  re-form folds it in (below). The heap rule's floor counts the region's words, so that
+  collections fall where they fall at `off`; a ceiling and a fixed heap count them once (G.2).
+  WS-Z5r read the load about 5 ms longer (the rule's walk and the layout).
 - **`off`**, the default until slice WS-FC4 switches it on (D136; ADR-033 H.4: once Windows' arm
   is built, so that the gates check both settings first): the heap's two semispaces alone, as
   before slice WS-FC1.
 
 What it changes for a program: nothing it may observe but the collector's work and
 `RuntimeDiagnostics frozenCode` (`{ setting. words. objects. outwardSlots. formMillis.
-loadMillis }`: the region's own cost at the load and the whole load's time;
+loadMillis. reforms. declined. reclaimedWords. foldedWords. lastReform }`: the region's own cost
+at the load and the whole load's time, and its re-forms;
 [section 7](#7-diagnostics-from-inside-the-image)). Nothing stores into the region after the load:
 the store paths that could — a method's literal, a Symbol, a read-only literal — refuse already
 (G.4). A method replaced after the load leaves its region copy as floating garbage, at most the
-region's words, and what only dead region code names stays reached until the next load (a
-removed global's value, say; G.6, the review's m3; slice WS-FC3's re-form will reclaim both).
+region's words, and what only dead region code names stays reached (a removed global's value,
+say; G.6, the review's m3) until a re-form or the next load.
+
+**The re-form** ([ADR-033 G.7, H.9](adr/ADR-033-zoning.md); the administrator's decision D136;
+slice WS-FC3). `RuntimeDiagnostics collectCodeGarbage` asks for one; under a ceiling
+(`--heap-limit`) and `--gc-compact auto` a collection whose copy B.2's test refuses with the region
+counted, and would allow were the region all garbage, tries one too. In one stop: a full mark from
+the roots with the region traced and its outward list no root; the region's dead objects reclaimed
+by a slide over its range; the surviving new code — the installed methods compiled since the load
+or the last re-form, their blocks, inner objects, read-only literals and the Symbols and completed
+values they name, never a binding nor an open attempt's object — folded in above the slid top;
+then the collection's copy, which no longer copies what was folded. Under a ceiling the copy must
+fit B.2's test with the region's garbage counted; where it does not the re-form is declined and
+counted, and the collection runs as it would have. The region is reserved beyond its load's words
+(four times them, at least 64 MiB of address space, touched as a re-form fills it); a fold-in that
+would pass it folds what fits. No option and no variable of the shipped binary: the measuring
+build `frozen-knobs`' `MANYTALK_FROZEN_REFORM=<n>` re-forms every n-th collection for the checks.
 **A session's heap with the region does not save**: `mt_heap::ImageError::FrozenRegion` names
 G.5 (only `build` saves, from a heap no load gave a region). On Windows the option is accepted and
 changes nothing until slice WS-FC2 builds the region there; `frozenCode` answers `#off`.
@@ -914,10 +930,11 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_COUNT_UP_NIL=1` | `count-up-knobs` | Gives the scratch heap a `nil` of its own |
 | `MANYTALK_GC_PROBE=1` | `count-up-knobs` | The probe of more threads on the session's full collections over 64 MiB live (D108; not shipped, D109) |
 | `MANYTALK_FROZEN_CENSUS=FILE` | `frozen-census` | Appends the frozen code region's census: the rule's selection at the load, then one line a collection with the selected words still live and those found dead (ADR-033 stage C, G.6); followed through the base's collections, at `--gc-frozen-code off` |
-| `MANYTALK_FROZEN_REPORT` | `frozen-knobs` | Report: the frozen region's words, objects, outward slots, the region's own cost at the load (`form_ns`) and the whole load's time (`load_ns`), the outward list's traces and their time, and under `frozen-verify` the region's garbage; `frozen: no region` at `--gc-frozen-code off` (ADR-033 H.2) |
+| `MANYTALK_FROZEN_REPORT` | `frozen-knobs` | Report: the frozen region's words, objects, outward slots, the region's own cost at the load (`form_ns`) and the whole load's time (`load_ns`), the outward list's traces and their time, under `frozen-verify` the region's garbage, and since slice WS-FC3 its reservation and re-forms (the words reclaimed, folded and cut, the last one's phases); `frozen: no region` at `--gc-frozen-code off` (ADR-033 H.2, H.9) |
 | `MANYTALK_FROZEN_FLOOR=own` | `frozen-knobs` | The heap rule's floor on the semispace's own live words; without it the floor counts the frozen region's words too, so that collections fall where they fall at `off` (G.2; kept for slice WS-FC5's look, H.2) |
+| `MANYTALK_FROZEN_REFORM=N` | `frozen-knobs` | A re-form of the frozen region (ADR-033 G.7, H.9) at every N-th collection beside the shipped triggers, for GC stress and C.4's determinism with re-forms (slice WS-FC3); a value that is no whole number stops the start |
 | `MANYTALK_FROZEN_MARK=every` | `frozen-verify` | The region's garbage counted at every collection, not only requested ones |
-| `MANYTALK_FROZEN_DEFECT` | `frozen-verify` | A seeded defect, `store`, `outward`, `ids` or `symbols`, which the region verifier or the heap verifier must catch (G.8; with `--gc-frozen-code on`) |
+| `MANYTALK_FROZEN_DEFECT` | `frozen-verify` | A seeded defect, `store`, `outward`, `ids` or `symbols` (G.8), since slice WS-FC3 the re-form's `fold-tag`, `fold-forward`, `fold-outward`, `fold-symbols`, `reform-map`, `reform-ids` or `reform-slide` (H.9), which the region verifier or the heap verifier must catch (with `--gc-frozen-code on`) |
 | `MANYTALK_SLIDE_ORACLE=1` | `heap-verify` | Every full and requested collection compacts by the layout oracle, but under `--gc-compact never`, where it copies (ADR-034 E.4) |
 | `MANYTALK_PLACEMENT_REPORT` | `placement` | Report: one line `placement: key=value … -- <command line>` |
 | `MT_PLACEMENT` | `placement` | `shift=00,offset=none,pad=0000`: moves the image's base, the semispaces and the executors' stacks (ADR-025 H.4, H.5); malformed options fail the run |
@@ -964,7 +981,7 @@ and what it measures). The default build compiles none of them.
 | `heap-verify` | test | `MANYTALK_SLIDE_ORACLE=1`; the heap verifier after every collection, a fault a panic naming it | ADR-034 E.4, ADR-033 D.4 |
 | `barrier-verify` | test | Nothing to give: each collection checks that no oop slot changed without the store site; one line on standard error as the command returns | ADR-033 B.8 |
 | `frozen-census` | measuring | `MANYTALK_FROZEN_CENSUS`; nothing on Windows | ADR-033 stage C, G.6, H.2 |
-| `frozen-knobs` | measuring | `MANYTALK_FROZEN_REPORT`, `MANYTALK_FROZEN_FLOOR`; nothing on Windows. The region itself is the shipped binary's since slice WS-FC1 (`--gc-frozen-code`): the prototype's feature `frozen` and its variable that kept one space are retired | ADR-033 stage C, H.2, H.3 |
+| `frozen-knobs` | measuring | `MANYTALK_FROZEN_REPORT`, `MANYTALK_FROZEN_FLOOR`, `MANYTALK_FROZEN_REFORM`; nothing on Windows. The region itself is the shipped binary's since slice WS-FC1 (`--gc-frozen-code`): the prototype's feature `frozen` and its variable that kept one space are retired | ADR-033 stage C, H.2, H.3 |
 | `frozen-verify` | test | With `frozen-knobs` and `heap-verify`: the region verifier after every collection where `--gc-frozen-code on` formed the region; `MANYTALK_FROZEN_MARK`, `MANYTALK_FROZEN_DEFECT`; nothing on Windows | ADR-033 stage C, G.8 |
 
 ## 6. Exit statuses
@@ -1016,7 +1033,10 @@ What a session runs with, read from inside it (`corpus/System/RuntimeDiagnostics
 - `RuntimeDiagnostics frozenCode` (slice WS-FC1) — `--gc-frozen-code`'s region: `#on` or `#off`,
   its words, objects and outward slots, the milliseconds the region itself cost the load (the
   rule's walk, the layout, the outward list, its IDs) and those the whole image load took, at
-  either setting (`collections`, `heap` and `compactions` count the semispaces alone).
+  either setting, and since slice WS-FC3 its re-forms — how many ran and were declined, the words
+  reclaimed and folded, the last one's pause by phase (`collections`, `heap` and `compactions`
+  count the semispaces alone); `RuntimeDiagnostics collectCodeGarbage` (slice WS-FC3) re-forms it
+  ([the frozen code region](#the-frozen-code-region)).
 
 Two of the options change while the session runs: `RuntimeDiagnostics copyThreads: N`
 (`--gc-threads`) and `compactionSetting: aSymbol` (`--gc-compact`), each answering what it

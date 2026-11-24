@@ -932,6 +932,10 @@ mod imp {
         /// finding m3 in every copy, so that the to-space's reservation bounds every interleaving.
         tail_budget: Option<AtomicUsize>,
         old_ids: &'a IdTable,
+        /// A re-form's map through the region's slide (ADR-033 G.7; slice WS-FC3), `None` in
+        /// every other copy: a reference into the region is mapped through it, else left as it
+        /// is (the address test).
+        region_map: Option<&'a crate::reform::RegionMap>,
         nil: AtomicU64,
         census_span: u32,
         deferred: Mutex<EphemeronIndex>,
@@ -1232,10 +1236,11 @@ mod imp {
                 return w;
             }
             // ADR-033 stage C (G.2): a reference into the frozen region, which no collection
-            // copies, is left as it is — the address test.
+            // copies, is left as it is — the address test —, but in a re-form's copy, which maps
+            // it through the region's slide (G.7; slice WS-FC3).
             #[cfg(not(windows))]
             if crate::space::in_region_range(self.from.base, w.raw()) {
-                return w;
+                return self.region_map.map_or(w, |m| m.map(w));
             }
             let i = self.from.index(w);
             let cell = &self.from.words[i];
@@ -1395,9 +1400,13 @@ mod imp {
                 if !w.is_reference() {
                     continue;
                 }
-                // ADR-033 stage C: the frozen region's references stay (G.2).
+                // ADR-033 stage C: the frozen region's references stay (G.2), mapped through
+                // the slide in a re-form's copy (G.7; slice WS-FC3).
                 #[cfg(not(windows))]
                 if crate::space::in_region_range(self.from.base, w.raw()) {
+                    if let Some(m) = self.region_map {
+                        self.view(lane).store(s, m.map(w).raw());
+                    }
                     continue;
                 }
                 let i = self.from.index(w);
@@ -2220,7 +2229,14 @@ mod imp {
                 )
                 .min(self.rule.copy_cap()),
             );
+            // ADR-033 G.7 (slice WS-FC3): a re-form's map, held for this copy alone.
+            #[cfg(not(windows))]
+            let region_map = lock(&self.region_state().map);
             let job = Job {
+                #[cfg(not(windows))]
+                region_map: region_map.as_ref(),
+                #[cfg(windows)]
+                region_map: None,
                 from,
                 to,
                 from_chunks,
@@ -2359,11 +2375,13 @@ mod imp {
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
             let to = to.view();
             let symbols_dropped = match (symbols, symbol_array) {
-                (Some(table), Some(at)) => settle_symbols(from, to, job.nil(), table, at),
+                (Some(table), Some(at)) => {
+                    settle_symbols(from, to, job.nil(), table, at, job.region_map)
+                }
                 _ => 0,
             };
             lap!(leader.laps, symbols_ns);
-            let weak_cleared = process_weak(from, to, job.nil(), &leader.weak_pass);
+            let weak_cleared = process_weak(from, to, job.nil(), &leader.weak_pass, job.region_map);
             lap!(leader.laps, weakpass_ns);
             let mut lanes = std::mem::take(&mut *lock(&job.lanes));
             let Leader {

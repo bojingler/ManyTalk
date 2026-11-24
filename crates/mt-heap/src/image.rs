@@ -588,7 +588,7 @@ impl Heap {
                 space,
                 slots,
                 starts,
-                ..
+                rule,
             } = crate::frozen::region::form(
                 &from,
                 used,
@@ -599,7 +599,7 @@ impl Heap {
                 crate::frozen::region::base_of(config.base),
             );
             crate::frozen::region::set_pending(space);
-            (slots, starts, started.elapsed())
+            (slots, starts, rule, started.elapsed())
         });
         // G.2: a ceiling and a fixed heap count the region's words once — the heap's constructor
         // sets `region_words` from the region it takes.
@@ -661,7 +661,7 @@ impl Heap {
         #[cfg(not(windows))]
         let collected = {
             let empty = crate::frozen::region::LoadSlots { slots: Vec::new() };
-            let slots = formed.as_ref().map_or(&empty, |(slots, _, _)| slots);
+            let slots = formed.as_ref().map_or(&empty, |(slots, _, _, _)| slots);
             let mut region_roots = slots.roots(shared.region_space());
             let mut collected = shared.copy(
                 &from,
@@ -676,7 +676,7 @@ impl Heap {
                 #[cfg(feature = "gc-log")]
                 std::time::Instant::now(),
             );
-            if let Some((slots, starts, walked)) = formed {
+            if let Some((slots, starts, rule, walked)) = formed {
                 let started = std::time::Instant::now();
                 let region = shared.region_space();
                 for (o, id) in ids.iter() {
@@ -699,17 +699,21 @@ impl Heap {
                 } else {
                     outward
                 };
-                let _ = state.outward.set(outward);
-                let _ = state.starts.set(starts.into_boxed_slice());
+                *lock(&state.outward) = outward;
+                *lock(&state.starts) = starts.into_boxed_slice();
+                // ADR-033 H.9 (slice WS-FC3): the rule's classes, which a re-form's fold-in takes
+                // again.
+                if let Some(rule) = rule {
+                    let _ = state.rule.set(rule);
+                }
                 state.form_ns.store(
                     u64::try_from((walked + started.elapsed()).as_nanos()).unwrap_or(u64::MAX),
                     Ordering::Relaxed,
                 );
                 #[cfg(all(feature = "frozen-verify", not(windows)))]
                 {
-                    let _ = state
-                        .snapshot
-                        .set((0..region.top()).map(|k| region.load(k)).collect());
+                    *lock(&state.snapshot) =
+                        Some((0..region.top()).map(|k| region.load(k)).collect());
                     state
                         .table_symbols
                         .store(shared.region_table_symbols(), Ordering::Relaxed);

@@ -3799,3 +3799,195 @@ main's). What was done:
   triggers between the two reads, at an allocation count that the printed pauses' lengths move from
   run to run. The rates are alike within noise; it is **the test's race**, not the branch's (WS-K35
   saw it on a branch without the region, the integrator's message of 12:35), handed to a K-slice.
+
+## Implementation notes of slice WS-FC3 (ADR-033 G.7, H.9; D136; 2026-11-22 to 2026-11-24)
+
+On branch `ws-fc3` from main 5f8e04a9, on the release machine alone — builds, tests and untimed
+readings; the administrator's Windows and Linux machines were not used (not available until
+2026-11-26, the administrator's word of 2026-11-24). H.3's WS-FC3 row: the re-form, reclaiming the
+region's dead objects and folding surviving new code in (`mt_heap::reform`, `frozen::fold_select`).
+
+**What was built.**
+
+- *The re-form in one stop*, inside a collection's stop and before its copy
+  (`SharedHeap::collect_world`), five phases:
+  1. *The mark*: from `nil`, the image root, the class table, every root holder in a read-only
+     visit (`Visit::Read`) and the lent roots, the region traced as any object and **the outward
+     list no root**. At the collection's threads: the leader and the helpers that take the seats of
+     the heap's job slot — the stopped workers and the woken copy threads, as a copy's (ADR-032 B)
+     —, each claiming an object by its first word's bit in a bitmap of each space (a load before
+     the atomic or, so that `nil`'s and the Symbols' bits stay shared among the caches), scanning
+     from a stack of its own and handing batches of 256 to a pool; the mark ends when every
+     thread that joined is idle with the pool empty. Every object that holds oops is traced
+     strongly — a weak object's and an ephemeron's slots too — but the symbol table's array, so
+     that the mark is a superset of what the copy that follows reaches; a discarded chunk's object
+     is dead (§28.4). The marked set is the reachable set at any thread count; the test build
+     checks it against the mark at one thread.
+  2. *The selection* (H.9; `frozen::fold_select`, from the slice's work in progress of
+     2026-11-22): G.1's per-slot step, factored out of the load's walk (`rule_step`), run from
+     every method of the method dictionaries of the class table's classes that lies in the
+     semispace, over the marked semispace — its blocks, inner objects, read-only literals that are
+     no binding, and the Symbols and completed values they name; never a method no dictionary
+     holds, a binding, an object of a tag above 1, an open attempt's or a discarded chunk's object.
+     In address order while it fits the reservation above the slid top; the rest counted.
+  3. *The slide* (`reform::RegionMap`; ADR-034's amendment of this date): A.3's formula over the
+     region's range with 64-word blocks — an exclusive prefix of the live words per block and a
+     popcount below the address —, the dense prefix mapped to itself, A.3's guard (the mapped
+     reference's first word marked) asserted in every build; A.4's one-thread order, each live
+     object moved down and its references into the region mapped.
+  4. *The fold*: each selected object copied above the slid top in address order, its
+     references into the region mapped, its semispace header made a forwarding one to its region
+     address, as the load lays the region out (G.3).
+  5. *The copy*: the collection's own (`SharedHeap::copy`), the outward list holding the new
+     region's slots that refer out of it — the live objects' outward slots and the folded objects'
+     references to the semispace — as its roots, and the slide's map held in the region's state
+     for that copy alone (`Region::map`): `fwd`, the batched claims, the weak pass and the symbol
+     table map a reference into the region through it, and the copy follows the folded objects'
+     forwarding headers as any. After it the region's `IdTable` entries at their new keys and the
+     folded objects' at their region addresses, the outward list remade from the slots that still
+     refer out, the region's first words, the heap rule's floor over the region's new words
+     (`RuleCell::set_floor_extra`), the pages above the new top given back, the region verifier's
+     snapshot and its count of the table's region Symbols taken again, the re-forms' record.
+- *The bounds* count the region as it stands (`SharedHeap::region_words`, `held_config`): B.2's
+  test, the copying bound, C′, `never`'s checks and a fixed heap; `HeapConfig::region_words` stays
+  the load's.
+- *The triggers*, one set for both halves (H.9, G.7): `RuntimeDiagnostics collectCodeGarbage`
+  (primitive `collectCodeGarbage`, a diagnostic; `Heap::collect_code_garbage`,
+  `Cause::CodeGarbage`, `gc-log`'s `code-garbage`); **a ceiling's pressure** — a full or requested
+  collection under a ceiling and `auto` whose copy B.2's test refuses with the region counted and
+  would allow were the region all garbage; the build and a save (free: the next load re-forms).
+  Under a ceiling and `auto` or `always` the re-form's copy must pass B.2's test with the garbage
+  the mark found counted, else the re-form is declined and counted and the collection runs as it
+  would have — under a ceiling, the compaction. After a declined attempt of the ceiling's the next
+  waits until the collections have doubled since the session's start (a back-off on the attempts,
+  the slice's judgement; no threshold on a volume, D102). The measuring build `frozen-knobs` adds
+  `MANYTALK_FROZEN_REFORM=<n>`, a re-form at every n-th collection, for the checks.
+- *The record*: `RuntimeDiagnostics frozenCode` grows to `{ setting. words. objects.
+  outwardSlots. formMillis. loadMillis. reforms. declined. reclaimedWords. foldedWords. lastReform
+  }`, the last the read-only `{ pauseMillis. markMillis. selectMillis. slideMillis. foldMillis.
+  copyMillis }` (`mt_heap::FrozenReforms`); `gc-log` records a re-form's phases, its words
+  reclaimed and folded and the region's words (`reform=1`, `gc_log::ReformLog`); the report adds
+  the reservation and the re-forms. The stop's pause counts the mark; the heap rule reads the
+  copy's alone, so that a re-form moves no budget.
+- *The reservation's bound* (H.9: "a bound WS-FC3 states (a judgement, in its notes)"): four times
+  the load's selected words, at least 8 Mi words (64 MiB), of address space
+  (`frozen::region::reservation_words`) — 64 MiB on the kernel image, so that a session may fold in
+  about three times the image's code before a fold-in is cut; pages touched as a re-form fills
+  them, given back above its new top. Windows' commit of it is WS-FC2's (ADR-024's amendment).
+- *The seeded defects* (`MANYTALK_FROZEN_DEFECT`, the test build `frozen-verify`), each caught by
+  its verifier: H.9's four — `fold-tag` (the bindings a folded method's literal slots name folded
+  whatever their tag: the write guard at the global's next assignment), `fold-forward` (a slot
+  naming a folded object left out of the copy's roots: the heap verifier, a reference outside the
+  active semispace), `fold-outward` (a slot kept in the outward list after its target was folded:
+  the region verifier, an outward slot that refers into the region), `fold-symbols` (a folded
+  Symbol dropped from the symbol table: the region verifier's count) — and the reclaim's three,
+  `reform-map` (the copy's references to the slid objects left at their old addresses: the heap
+  verifier, not an object's first word in the region), `reform-ids` (the region's IDs carried at
+  their old keys: the heap verifier's `IdTable` check) and `reform-slide` (a slid reference left
+  unmapped by the slide: the slide's layout oracle, below).
+- *The layout oracle for the region's slide* (the test build): the region's live objects copied
+  before the slide, each one's place by a running sum instead of A.3's formula, compared word by
+  word after it, every reference into the region through that sum; and the mark at several
+  threads compared with the mark at one.
+
+**Departures.**
+
+1. *The mark is the re-form's own*, not the compaction's parallel mark in a re-form mode as the
+   slice's plan of 2026-11-22 had it: a mark that is a superset of the copy's reach needs none of
+   the compaction's tables, and the compaction's verified mark stays as it is. Its parallelism is
+   the copy's job slot.
+2. *Weak objects and ephemerons are traced strongly by the mark*: a region referent or key reached
+   only weakly survives the re-form, as G.3 keeps it at every collection; the semispace's weak
+   treatment is the copy's, unchanged.
+3. *A region Symbol only the symbol table holds is dead in a re-form*, as a semispace Symbol is at
+   every copy (ADR-023 D.3): G.3's "kept" is for the collections that do not trace the region.
+4. *B.2's test with the garbage counted* takes the region less the garbage the mark found; the
+   words the fold moves stay counted in the semispace's carved words.
+5. *A re-form never takes a compaction's place*: a declined one leaves the collection as it would
+   have run.
+
+**Findings.**
+
+- *G.6's counts reproduced*: the first re-form after `Kernel-Collections` re-saved whole reclaims
+  26 553 words, after `Kernel-Compiler` 102 057 — G.6's garbage words exactly, now read by the
+  re-form's mark —, and every re-form after that reclaims what the one before folded. The region
+  holds its load's words after each (1 727 940 of the load's 1 727 944 words).
+- *The ceiling's trigger fires and is declined on every workload read*: under a ceiling tight
+  enough for B.2's test to fail, the test's worst case — the active semispace's touched words and
+  every carved word surviving, about twice the semispace — passes the ceiling by more than the
+  region's garbage can make up (2.7 MiB after removing `Kernel-Tests`' 1 143 methods), and on the
+  recompile workloads the new code in the semispace takes the room the garbage frees.
+  `Kernel-Compiler` re-saved once at ceilings of 16 to 27.3 MiB: 1 to 8 attempts each, all
+  declined; `Kernel-Tests`' methods removed: 3 to 6, all declined. The request is the effective
+  trigger; the ceiling's is kept as H.9 writes it, its attempts bounded by the back-off.
+- *What the collections after a re-form copy*: `Kernel-Collections` re-saved five times, the
+  requested collections copying 126 574 words before a re-form and 100 025 after it (−21 %);
+  `Kernel-Compiler` three times, 208 621 and 106 568 (−49 %).
+- *The serve soak's own code is small*: three minutes, four sessions, 15 workers, a re-form every
+  25 collections (the knob): 90 collections, three re-forms folding 1 431, 1 376 and 1 376 words
+  (the soak's class, its saves replacing the methods the re-form before folded), the collections
+  after them copying 1.3 % less than those before.
+- *The mark at several threads*, untimed on a loaded machine (rung 10's 128 MiB retained heap,
+  the reference executor, eight threads joining): 30 ms at one thread before the parallel mark,
+  5 ms with it; at 1 GiB, four threads joining, 69 ms, the selection 41 ms before its iteration
+  over the selection's bits skipped empty words.
+
+**The checks** (D137: targeted, no full `scripts/check.sh` on the branch; the release machine,
+untimed). The image is the branch's corpus's kernel image (one method more than main's,
+`collectCodeGarbage`; 7 900 methods, 8 683 blocks).
+
+| Check | Result |
+|---|---|
+| The image suite under `frozen-verify` (the heap and region verifiers after every collection, the mark checked against one thread, the slide's layout oracle), `--gc-frozen-code on`, `MANYTALK_GC_STRESS=10000`, a re-form every fifth collection (`MANYTALK_FROZEN_REFORM=5`): the reference executor, 15 workers, 15 workers under `--gc-compact always` | 1 958 tests, 1 828 passed, 0 failed, 130 skipped in each; the reference leg made 315 re-forms, which folded 4 233 words of the tests' installed code and reclaimed 333 |
+| The image suite, the default build: `off` and `on`, the reference executor and the parallel one | the same counts in each of the four |
+| The fixpoint (`verify corpus <image> --fixpoint --gc-frozen-code on`, a re-form every fifth collection) | 7 900 methods, 8 683 blocks, 0 differences |
+| C.4's determinism (`tools/gc_checks.py determinism`, the release gate's interleaving rows, seeds 1..300, `MANYTALK_GC_STRESS=1000`, one copy thread twice, 15 and the count-up; `gc-log,frozen-knobs`), `on` with a re-form every fifth collection | passed: 300 seeds ran, repeated at one copy thread, alike at 15 threads and under the count-up; 13 972 collections and 18 900 checkpoint traces at one thread each time, 10 800 of the four runs' records re-forms, their marks at the collections' threads |
+| `crates/manytalk/tests/frozen.rs` | the default build's seven pass (two new: a request re-forms the region — `Kernel-Values` re-saved twice under both executors, the replaced methods reclaimed, the new ones folded, the second re-form reclaiming what the first folded, the region at its load's words and the recompiled code running; at `off` a requested collection —, and under a 20 MiB ceiling the re-forms the copy cannot hold declined); under `frozen-verify` thirteen, adding GC stress with re-forms under both executors and `always`, the verifiers under re-forms, and the seven seeded defects of the re-form, each caught by its verifier |
+| `mt-heap`'s tests | 212 unit tests (three new: A.3's formula over the region) and the integration tests pass |
+| `mt-interp`'s and `mt-tx`'s tests (the registry: 268 primitives, 42 diagnostics) | pass: 211 tests in 15 test binaries, the registry's two tests and `mt-tx`'s classification among them |
+| Lints | clippy `-D warnings` over `mt-heap`, `manytalk`, `mt-interp` and `mt-tx` with all targets, at the default features and with `frozen-knobs`, `frozen-verify`, `frozen-verify` with `gc-log`, `frozen-census` with `frozen-verify`, `barrier-verify` with `heap-verify`, `mt-heap` with all features; both Windows targets at the default and all features; rustdoc `-D warnings` on macOS and Windows: green |
+| `tools/docs_check.py`, `tools/cli_doc_check.py` | 0 unresolved; 37 variables, 0 missing, 0 stale |
+
+**The readings** (untimed, the release machine shared with other slices' builds; the
+measuring build `gc-log,frozen-knobs` of the branch, the kernel image of its corpus).
+
+| Workload | Re-forms | Reclaimed words | Folded words | The region's words | Words a requested collection copies, before → after one re-form |
+|---|---:|---|---|---|---|
+| `Kernel-Collections` re-saved whole, five passes, a request after each | 5 | 26 553, then 26 549 each | 26 549 each | 1 727 944 → 1 727 940 | 126 574 → 100 025 (−21 %; one re-form after five passes) |
+| `Kernel-Compiler` re-saved whole, three passes, a request after each | 3 | 102 053 to 102 057 each | 102 053 each | 1 727 940 | 208 621 → 106 568 (−49 %; one re-form after three passes) |
+| `serve` soak, 3 minutes, 4 sessions, 15 workers, `MANYTALK_FROZEN_REFORM=25` | 3 of 90 collections | 4, 1 376, 1 376 | 1 431, 1 376, 1 376 | 1 729 371 after the first | 104 315 → 102 983 (the collections just before and after) |
+| Rung 10's retained heap, 128 MiB, no new code, a request between three requested collections | 1 | 4 | 0 | 1 727 940 | 17 825 712 both |
+
+The re-form's pause by phase on rung 10's heaps (untimed, other builds running; the reference
+executor, eight threads joining at 128 MiB): 26 ms at 128 MiB (mark 5.3, selection 5.1, slide
+6.0, fold 1.1, copy 8.7), 108 ms at 512 MiB (36.4, 0.8, 6.5, 1.2, 63.6), 124 ms at 1 GiB (42.1,
+1.9, 7.0, 1.3, 72.2): the selection's 5.1 ms at 128 MiB was read before its iteration over set
+bits, which brought it to 0.8 and 1.9 ms on the larger heaps. On the kernel image alone a re-form
+takes about 9 ms (mark 1 to 2.5, slide 6.2 to 6.4, the copy 0.4). G.7's upper bound is WS-Z5r's
+requested compaction, 41.37, 63.30 and 116.04 ms under the reference executor: the timed hold
+below reads the re-form against it.
+
+**The planned timed hold** (one, at most 60 minutes and planned at about 40; under the round's
+rules — the measuring lock and `HOLD`, a start after 60 s below 5 % total CPU, the driver's floor
+and a 60 s settle a part; not run by this slice, its start the administrator's). Binaries from a
+`git archive` of the final commit, each in a target directory of its own, SHA-256 recorded: the
+default build and `gc-log,frozen-knobs`, the layout L0 (no ADR asks for two here); the kernel
+image of that commit's corpus.
+
+1. *The reclaim alone, against G.7's upper bound*: rung 10's retained heaps of 128, 512 and
+   1 024 MiB (gc_costs' `requested_compaction_doit` with the request replaced by
+   `RuntimeDiagnostics collectCodeGarbage`: three requested collections, the request, three
+   requested collections), the reference executor and 15 workers, five runs each under `gc-log`:
+   the re-form's pause by phase against WS-Z5r's requested compaction, and the requested
+   collections after it against those before. About 30 runs of 2 to 4 s: 6 minutes.
+2. *With new code*: G.6's workloads — `Kernel-Collections` re-saved whole five times and
+   `Kernel-Compiler` three, a request after each pass; and the same with `collectGarbage` after
+   each pass and one request at the end — the reference executor and 15 workers, five runs each:
+   the phases, the words reclaimed and folded, and the words each collection copies before and
+   after a re-form. About 40 runs of 3 to 6 s: 6 minutes.
+3. *The `serve` soak with requests between its passes*: ten minutes, four sessions, 15 workers,
+   `MANYTALK_FROZEN_REFORM=25` under `gc-log`, and its base without the knob: 22 minutes.
+
+About 34 minutes with the settles. Rung 11's program S with a request (H.9) is left to WS-P12.1,
+whose readings of the candidate take it in gc_costs' `g11` grid; the bench has no request inside
+S's loop today.

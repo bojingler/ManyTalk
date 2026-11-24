@@ -3828,3 +3828,21 @@ passed; `cargo test -p mt-heap` every test passed (224 in the library); `scripts
 and its binaries run alone passed (73 binaries, 1 139 tests; 9 alone, 479), the image suite under
 both executors and under `barrier-verify`; one image test failed once at 15 workers under GC
 stress and passed in two reruns (ADR-035's notes of the slice).
+
+## Amendment (ADR-033 slice WS-FC3: the region's slide in the re-form, 2026-11-24)
+
+ADR-033 G.7's re-form (H.9; the administrator's decision D136) slides the frozen code region by
+this record's summary and slide over the region's range, inside a copy's stop, never a
+compaction's: **A.3's formula** with a block of 64 words — the live words before the block (an
+exclusive prefix over the blocks) and a popcount of the block's live bits below the address, so
+that `new(A) = prefix(b) + popcount(bits of b below A)` — the region's dense prefix, the words
+below its first dead object, mapped to themselves, and A.3's guard, the mapped reference's
+first-word bit, asserted in every build; then **A.4's one-thread order**, the live objects in
+address order, each moved down and its references into the region mapped
+(`mt_heap::reform::RegionMap`). The stop's copy maps every other reference into the region —
+the semispace's slots, the roots, the weak pass's referents and the symbol table's entries — through
+the same map. Neither a compaction nor B.2's test changes: B.2's test (`fits_under`) counts the
+region's words as they stand since the re-form (`SharedHeap::region_words`), and a re-form under a
+ceiling first asks it with the region's garbage counted (ADR-033 H.9's trigger). The region's slide
+runs at one thread: about 1.7 M words of the kernel image in 5 to 7 ms on the release machine,
+untimed (slice WS-FC3's notes).

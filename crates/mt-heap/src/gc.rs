@@ -195,6 +195,12 @@ pub(crate) enum Cause {
     /// `never`, where it copies; the idle semispace's pages given back before the side tables are
     /// touched, the active one's above the threshold and the side tables' after it.
     Compacting,
+    /// `RuntimeDiagnostics collectCodeGarbage` (ADR-033 G.7, H.9; the administrator's decision
+    /// D136; slice WS-FC3; [`crate::Heap::collect_code_garbage`]): requested, and a re-form of the
+    /// frozen region where the load formed one — its dead objects reclaimed, surviving new code
+    /// folded in — before the stop's copy; without a region, or where B.2's test declines the
+    /// re-form under a ceiling, a requested collection.
+    CodeGarbage,
 }
 
 impl Cause {
@@ -202,9 +208,11 @@ impl Cause {
     pub(crate) fn kind(self) -> Kind {
         match self {
             Cause::Full => Kind::Full,
-            Cause::Requested | Cause::Save | Cause::CountUp(_) | Cause::Compacting => {
-                Kind::Requested
-            }
+            Cause::Requested
+            | Cause::Save
+            | Cause::CountUp(_)
+            | Cause::Compacting
+            | Cause::CodeGarbage => Kind::Requested,
         }
     }
 
@@ -217,6 +225,7 @@ impl Cause {
         match self {
             Cause::Full => "full",
             Cause::Compacting => "compacting",
+            Cause::CodeGarbage => "code-garbage",
             Cause::Requested | Cause::Save | Cause::CountUp(_) => crate::gc_log::cause("requested"),
         }
     }
@@ -226,7 +235,7 @@ impl Cause {
     pub(crate) fn census_kind(self) -> crate::gc_census::GcKind {
         match self {
             Cause::Full => crate::gc_census::GcKind::Threshold,
-            Cause::Requested | Cause::Save | Cause::Compacting => {
+            Cause::Requested | Cause::Save | Cause::Compacting | Cause::CodeGarbage => {
                 crate::gc_census::GcKind::Requested
             }
             Cause::CountUp(_) => crate::gc_census::GcKind::Scratch,
@@ -515,17 +524,27 @@ pub(crate) fn key_state(from: View<'_>, key: Oop) -> KeyState {
 /// saved image — meets a hole. Copies nothing; answers the Symbols dropped. A Symbol is a value
 /// with no lifetime of its own: interned again later, it is `==` to every Symbol of its spelling
 /// (§1.1) and hashes alike.
+///
+/// **In a re-form's copy** (ADR-033 G.7, H.9; slice WS-FC3) `map` is the region's slide: a region
+/// Symbol is kept at its new address where the re-form's mark found it live and dropped where only
+/// the table held it, as a semispace Symbol is; a folded Symbol, forwarded into the region, is kept
+/// there (the test build's seeded defect `fold-symbols` drops the first).
 pub(crate) fn settle_symbols(
     from: View<'_>,
     to: View<'_>,
     nil: Oop,
     table: SymbolTable,
     at: usize,
+    map: Option<&crate::reform::RegionMap>,
 ) -> u64 {
     let shape = to.shape_at(at).expect("copied objects have valid headers");
     let body = at + shape.body_offset;
     let mut kept = 0;
     let mut dropped = 0;
+    #[cfg(not(windows))]
+    let mut drop_folded = map.is_some() && crate::frozen::region::seeded("fold-symbols");
+    #[cfg(windows)]
+    let _ = map;
     for i in 0..table.size {
         let w = Oop::from_raw(to.load(body + i));
         // ADR-033 stage C (G.3): a Symbol in the frozen region is always kept, where it lies (the
@@ -540,13 +559,25 @@ pub(crate) fn settle_symbols(
         }
         #[cfg(windows)]
         let frozen = false;
+        #[cfg(not(windows))]
+        let frozen_survivor = || match map {
+            Some(m) => m.get(w).map(Oop::raw),
+            None => Some(w.raw()),
+        };
+        #[cfg(windows)]
+        let frozen_survivor = || Some(w.raw());
         let survivor = if frozen {
-            Some(w.raw())
+            frozen_survivor()
         } else if w.is_reference() {
             // A Symbol something else reached is forwarded; one in a discarded chunk (forwarding
             // address 0) cannot be — the table's Symbols are allocated outside every attempt
             // (ADR-019 C.6) — and goes with the dead ones.
             match Header0::from_raw(from.load(from.index(w))).forwarding_address() {
+                #[cfg(not(windows))]
+                Some(addr) if drop_folded && crate::space::in_region_range(from.base, addr) => {
+                    drop_folded = false;
+                    None
+                }
                 Some(addr) if addr != 0 => Some(addr),
                 _ => None,
             }
@@ -581,7 +612,19 @@ pub(crate) fn settle_symbols(
 /// reached it, or it is a value an application-weak object kept —, anything else is cleared to
 /// `nil`: dead, or in a discarded chunk (§28.4: a discarded allocation is never exposed). A strong
 /// weak object's slots were forwarded when it was decided. Answers the slots cleared.
-pub(crate) fn process_weak(from: View<'_>, to: View<'_>, nil: Oop, weak_pass: &[usize]) -> u64 {
+///
+/// In a re-form's copy (ADR-033 G.7; slice WS-FC3) a referent in the region is mapped through the
+/// region's slide (`map`): the re-form's mark traced every weak object strongly, so that it is
+/// live.
+pub(crate) fn process_weak(
+    from: View<'_>,
+    to: View<'_>,
+    nil: Oop,
+    weak_pass: &[usize],
+    map: Option<&crate::reform::RegionMap>,
+) -> u64 {
+    #[cfg(windows)]
+    let _ = map;
     let mut cleared = 0;
     for &at in weak_pass {
         let shape = to.shape_at(at).expect("copied objects have valid headers");
@@ -590,9 +633,13 @@ pub(crate) fn process_weak(from: View<'_>, to: View<'_>, nil: Oop, weak_pass: &[
             if !w.is_reference() {
                 continue;
             }
-            // ADR-033 stage C (G.3): a referent in the frozen region is always reached.
+            // ADR-033 stage C (G.3): a referent in the frozen region is always reached, at its
+            // new address after a re-form's slide.
             #[cfg(not(windows))]
             if crate::space::in_region_range(from.base, w.raw()) {
+                if let Some(m) = map {
+                    to.store(s, m.map(w).raw());
+                }
                 continue;
             }
             let h0 = Header0::from_raw(from.load(from.index(w)));
@@ -749,6 +796,13 @@ pub(crate) struct RuleState {
 }
 
 impl RuleCell {
+    /// Sets the words the floor counts beyond the live ones (ADR-033 G.2, H.9): the frozen
+    /// region's after a re-form (slice WS-FC3), as the load set them.
+    #[cfg(not(windows))]
+    pub(crate) fn set_floor_extra(&self, words: usize) {
+        lock(&self.state).rule.floor_extra = words;
+    }
+
     /// The cell of a heap made as `config` says, its logical threshold `capacity` with `live`
     /// words live.
     pub(crate) fn new(config: &HeapConfig, capacity: usize, live: usize) -> RuleCell {
@@ -1145,7 +1199,7 @@ impl SharedHeap {
     /// whose side tables were refused (C.4); under `never` C/2, the threshold's bound, as before
     /// (ADR-032 E.8); the fixed heap, or the reservation without either.
     pub(crate) fn copying_bound(&self, tails: usize, live: usize) -> usize {
-        self.config.copying_bound_words_under(
+        self.held_config().copying_bound_words_under(
             self.compaction(),
             tails,
             self.worker_count() as usize,
@@ -1180,7 +1234,7 @@ impl SharedHeap {
     /// ceiling less its side tables ([`crate::compact::compacting_bound_words`]); the fixed heap,
     /// which a compaction holds as a copy does (C.3), or the reservation without either.
     pub(crate) fn compacting_bound(&self) -> usize {
-        self.config.compacting_bound_words()
+        self.held_config().compacting_bound_words()
     }
 
     /// Whether B.2's test chooses the method of this heap's full collections: `auto` under a
@@ -1204,7 +1258,7 @@ impl SharedHeap {
             Cause::Save | Cause::CountUp(_) => Method::Copy,
             Cause::Compacting if self.compaction() == Compaction::Never => Method::Copy,
             Cause::Compacting => Method::Compact,
-            Cause::Full | Cause::Requested => match self.compaction() {
+            Cause::Full | Cause::Requested | Cause::CodeGarbage => match self.compaction() {
                 Compaction::Never => Method::Copy,
                 Compaction::Always => Method::Compact,
                 _ if !self.tests_the_copy() || self.copy_fits(threads) => Method::Copy,
@@ -1242,7 +1296,7 @@ impl SharedHeap {
         self.fold_done(&mut state);
         let a = self.active.load(Ordering::Acquire);
         let carved = self.spaces[a].top();
-        let fits = self.fits_under(&state, ceiling, a, carved, threads);
+        let fits = self.fits_under(&state, ceiling, a, carved, threads, self.region_words());
         // On the arm the commit ahead granted, asked with the rule's lock released.
         #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
         let fits = fits && {
@@ -1257,6 +1311,22 @@ impl SharedHeap {
     /// with the idle semispace's and the side tables' touched pages ([`copy_fits`](Self::copy_fits)
     /// at a collection's start; [`set_compaction_stopped`](Self::set_compaction_stopped)'s `never`
     /// at the threshold the next collection falls at, slice WS-E10.2).
+    /// B.2's test as [`copy_fits`](Self::copy_fits) asks it, the frozen region counted at
+    /// `region_words` (ADR-033 H.9; slice WS-FC3): its words as they stand, or as a re-form would
+    /// leave them — the trigger under a ceiling and the re-form's own test, its garbage counted.
+    /// True without a ceiling.
+    #[cfg(not(windows))]
+    pub(crate) fn copy_fits_with_region(&self, threads: usize, region_words: usize) -> bool {
+        let Some(ceiling) = self.config.ceiling_words else {
+            return true;
+        };
+        let mut state = lock(&self.rule.state);
+        self.fold_done(&mut state);
+        let a = self.active.load(Ordering::Acquire);
+        let carved = self.spaces[a].top();
+        self.fits_under(&state, ceiling, a, carved, threads, region_words)
+    }
+
     fn fits_under(
         &self,
         state: &RuleState,
@@ -1264,6 +1334,7 @@ impl SharedHeap {
         a: usize,
         carved: usize,
         threads: usize,
+        region_words: usize,
     ) -> bool {
         // What was touched, or planned to be touched ahead, whichever is more (the review's m4).
         let active = state.touched[a].max(state.touch_planned[a]).max(carved);
@@ -1277,9 +1348,9 @@ impl SharedHeap {
             .saturating_add(threads.saturating_mul(lane))
             .saturating_add(labels.saturating_mul(serial));
         let side = side_table_words(&self.config, state.side_touched);
-        // ADR-033 stage C (G.2): the frozen region's words count once against the ceiling.
-        #[cfg(not(windows))]
-        let ceiling = ceiling.saturating_sub(self.config.region_words);
+        // ADR-033 stage C (G.2): the frozen region's words count once against the ceiling —
+        // since slice WS-FC3 the region as it stands, or as a re-form would leave it (H.9).
+        let ceiling = ceiling.saturating_sub(region_words);
         active.saturating_add(idle.max(worst)).saturating_add(side) <= ceiling
     }
 
@@ -1653,7 +1724,7 @@ impl SharedHeap {
             if let (None, Some(ceiling)) = (self.config.fixed_words, self.config.ceiling_words) {
                 // ADR-033 stage C (G.2): the frozen region's words count once against it.
                 #[cfg(not(windows))]
-                let ceiling = ceiling.saturating_sub(self.config.region_words);
+                let ceiling = ceiling.saturating_sub(self.region_words());
                 if live.saturating_mul(2) > ceiling {
                     return Err(SettingRefused::CeilingBelowTwiceLive {
                         ceiling_words: ceiling,
@@ -1662,7 +1733,7 @@ impl SharedHeap {
                 }
                 // `never`'s bound, C/2 (ADR-032 E.8), and what a semispace holds under it: the
                 // bound, the last copy's tails and the next copy's.
-                let bound = self.config.bound_words();
+                let bound = self.held_config().bound_words();
                 if capacity > bound {
                     return Err(SettingRefused::PastNeverBound {
                         threshold_words: capacity,
@@ -1919,7 +1990,7 @@ impl SharedHeap {
         let fixed_words = self
             .config
             .fixed_words
-            .map(|f| f.saturating_sub(self.config.region_words));
+            .map(|f| f.saturating_sub(self.region_words()));
         #[cfg(windows)]
         let fixed_words = self.config.fixed_words;
         let decision = match fixed_words {
@@ -2251,7 +2322,7 @@ impl SharedHeap {
         match cause {
             Cause::Save => 1,
             Cause::CountUp(threads) => threads.clamp(1, MAX_COPY_THREADS as usize),
-            Cause::Full | Cause::Requested | Cause::Compacting => {
+            Cause::Full | Cause::Requested | Cause::Compacting | Cause::CodeGarbage => {
                 // ADR-034 A.8, question 7 (slice WS-RC1): where every copy runs at one thread (the
                 // reference executor with a Level 0 form), a compaction still takes the
                 // collection's threads, its layout the same at any count.
@@ -2421,10 +2492,24 @@ impl SharedHeap {
             self.verify_after_collection("the layout oracle's compaction");
             return;
         }
+        // ADR-033 G.7, H.9 (slice WS-FC3): a re-form's mark where a trigger asks — a request, a
+        // ceiling's pressure, the test builds' knob —, before the method is decided: a re-form
+        // copies after its slide and fold, B.2's test under a ceiling counting the region's
+        // garbage first; a declined re-form leaves the collection as it would have run.
+        #[cfg(not(windows))]
+        let marked = self.reform_marked(roots, lent, cause, threads);
+        #[cfg(not(windows))]
+        let method = if marked.is_some() {
+            Method::Copy
+        } else {
+            self.method_for(cause, threads)
+        };
+        #[cfg(windows)]
+        let method = self.method_for(cause, threads);
         // ADR-034 B.1, B.2 (slices WS-RC1, WS-RC2): the method, decided before anything moves;
         // a compaction in place (`crate::compact`), the copy only where its side tables are
         // refused (C.4); the heap verifier after it in the test builds.
-        if self.method_for(cause, threads) == Method::Compact {
+        if method == Method::Compact {
             // ADR-033 stage C (measuring build `frozen-census`): no forwarding header follows the
             // selection through a slide.
             #[cfg(all(feature = "frozen-census", not(windows)))]
@@ -2540,12 +2625,23 @@ impl SharedHeap {
                 self.count_region_garbage(roots, lent);
             }
             if crate::frozen::region::defect() == Some(crate::frozen::region::Defect::Store)
-                && let Some(&k) = self.region_state().starts.get().and_then(|s| s.first())
+                && let Some(k) = lock(&self.region_state().starts).first().copied()
             {
                 let o = self.region_space().address(k as usize);
                 self.set_slot(o, 0, self.nil());
             }
         }
+        // ADR-033 G.7, H.9 (slice WS-FC3): the re-form's selection, slide and fold before the
+        // copy, which maps the region's references through the slide and follows the folded
+        // objects' forwarding headers; its mark, before the copy's branch, counted in the stop.
+        #[cfg(not(windows))]
+        let reform_marking = marked.as_ref().map_or(Duration::ZERO, |m| {
+            started.saturating_duration_since(m.started)
+        });
+        #[cfg(not(windows))]
+        let reform = marked.map(|marked| self.reform_before_copy(marked, &from_chunks));
+        #[cfg(not(windows))]
+        let copy_started = Instant::now();
         let collected = self.copy(
             from,
             to,
@@ -2588,8 +2684,13 @@ impl SharedHeap {
             let keep = crate::frozen::region::defect() != Some(crate::frozen::region::Defect::Ids);
             #[cfg(not(all(feature = "frozen-verify", not(windows))))]
             let keep = true;
-            // Where the load formed no region (`--gc-frozen-code off`) there is nothing to carry.
-            if keep && self.region_space().top() > 0 {
+            // Where the load formed no region (`--gc-frozen-code off`) there is nothing to carry;
+            // after a re-form's copy its entries at their new keys (G.7, H.9; slice WS-FC3).
+            #[cfg(feature = "gc-log")]
+            let reformed = reform.is_some();
+            if let Some(reform) = reform {
+                self.reform_after_copy(reform, &old_ids, &mut collected.ids, copy_started);
+            } else if keep && self.region_space().top() > 0 {
                 for (o, id) in old_ids.iter() {
                     if self.in_region(o) {
                         collected.ids.insert(o, id);
@@ -2597,8 +2698,12 @@ impl SharedHeap {
                 }
             }
             crate::frozen::region::note(self.region_space(), self.region_state());
+            #[cfg(feature = "gc-log")]
+            let collected = (collected, reformed);
             collected
         };
+        #[cfg(all(feature = "gc-log", not(windows)))]
+        let (collected, reformed) = collected;
         lock(&self.chunks).replace(collected.chunks);
         *lock(&self.ids) = collected.ids;
         *lock(&self.spare_ids) = old_ids;
@@ -2651,8 +2756,12 @@ impl SharedHeap {
             placed.given_back.1 += ns;
         }
         // The stop's pause: the copy's and the pages given back in it (ADR-034 B.2's switch, the
-        // side tables' share on the return); the rule and the observer read the copy's alone.
+        // side tables' share on the return); the rule and the observer read the copy's alone. A
+        // re-form's mark before the copy's branch is the stop's too (ADR-033 H.9; slice WS-FC3):
+        // the rule reads the copy alone, so that a re-form moves no budget.
         let stop = pause + Duration::from_nanos(placed.given_back.1);
+        #[cfg(not(windows))]
+        let stop = stop + reform_marking;
         let mut stats = lock(&self.stats);
         stats.compaction_switches += u64::from(placed.switched);
         stats.compaction_returns += u64::from(placed.returned);
@@ -2732,6 +2841,10 @@ impl SharedHeap {
                 given_back_words: placed.given_back.0 as u64,
                 give_back_ns: placed.given_back.1,
                 charge_words: placed.charge.map(|(p, a)| (p as u64, a as u64)),
+                #[cfg(not(windows))]
+                reform: reformed.then(|| self.reform_log()),
+                #[cfg(windows)]
+                reform: None,
                 pause: stop,
                 used_words_before,
                 copied_words: collected.live_words,

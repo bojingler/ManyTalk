@@ -486,38 +486,56 @@ engine plan's rows RZ and RC).*
   about 13 MiB of the kernel image's 13.9, 94.8 % — and lays the selection out at `base +
   2·SPACE_STRIDE`, a mapping of exactly its words (`mt_platform::Mapping`) filled once, each
   selected object's from-space header forwarding there so that the load's copy answers it at its
-  region address. No collection copies, marks or traces the region, requested ones and
-  compactions included: wherever the collector meets a reference it first asks whether it lies in
-  the region's stride (`space::in_region_range`, a precise range) and leaves it as it is — found by
-  masking a semispace's base down to `2·SPACE_STRIDE`, so a heap that forms the region has its base
-  aligned so, as the default base is, and no heap's semispace reaches past that boundary (both
-  asserted; the review of slice WS-FC1, m1). The
-  region's slots that refer out of it — the methods' `CLASS` slots and the bindings, about 19 500
-  on the kernel image — form the **outward list**, made at the load and roots of every collection:
-  the copy forwards them and stores the new address back (the collector's own store, inside the
-  stop), the compaction marks and rewrites them. A referent or key in the region counts as reached,
-  a Symbol in it is kept, its objects' `IdTable` entries are carried over unchanged. Nothing else
-  stores into it (G.4: "The rule for future writers" above), so it needs no barrier and the list
-  never changes. `locate` masks four spaces (`SharedHeap` declared `repr(C)` so that `active` stays
-  within an acquire load's reach) and the count-up's scratch heap lies four strides up, whether a
-  session forms the region or not. The heap rule's floor counts the region's words with the live
-  ones, so that collections fall where they fall without it; a ceiling and a fixed heap count them
-  once, B.2's test and `never`'s twice-live check on the ceiling less them (G.2). Code compiled
-  after the load lives in the ordinary heap. A replaced method stays in the region as floating
+  region address. No collection copies, marks or traces the region, requested ones and compactions
+  included: wherever the collector meets a reference it first asks whether it lies in the region's
+  stride (`space::in_region_range`, a precise range) and leaves it as it is — found by masking a
+  semispace's base down to `2·SPACE_STRIDE`, so a heap that forms the region has its base aligned
+  so, as the default base is, and no heap's semispace reaches past that boundary (both asserted; the
+  review of slice WS-FC1, m1). The region's slots that refer out of it — the methods' `CLASS` slots
+  and the bindings, about 19 500 on the kernel image — form the **outward list**, made at the load
+  and roots of every collection: the copy forwards them and stores the new address back (the
+  collector's own store, inside the stop), the compaction marks and rewrites them. A referent or key
+  in the region counts as reached, a Symbol in it is kept, its objects' `IdTable` entries are
+  carried over unchanged. Nothing else stores into it (G.4: "The rule for future writers" above), so
+  it needs no barrier and the list changes only at a re-form. `locate` masks four spaces
+  (`SharedHeap` declared `repr(C)` so that `active` stays within an acquire load's reach) and the
+  count-up's scratch heap lies four strides up, whether a session forms the region or not. The heap
+  rule's floor counts the region's words with the live ones, so that collections fall where they
+  fall without it; a ceiling and a fixed heap count them once, B.2's test and `never`'s twice-live
+  check on the ceiling less them, as they stand (G.2). Code compiled after the load lives in the
+  ordinary heap until a re-form folds it in. A replaced method stays in the region as floating
   garbage, bounded by the region's words (G.6); **what only dead region code names** — a removed
-  global's value, a class no table names — stays reached through the outward list until the next
-  load (the review's m3; read as none on G.6's workloads), which slice WS-FC3's re-form (G.7, H.9)
-  will end. A heap with the region does not save (`ImageError::FrozenRegion`, G.5): only `manytalk
-  build` saves, from a heap no load gave a region, and a running image's save, which would thaw it,
-  is M10's. `RuntimeDiagnostics frozenCode` reads the region (`{ setting. words. objects.
-  outwardSlots. formMillis. loadMillis }`: the region's own cost at the load, then the whole
-  load's time); `collections`, `heap` and `compactions` count the semispaces alone.
-  Windows compiles the region off until slice WS-FC2 (Windows' reservation arm): the option is
-  accepted there with no effect. The measuring build `frozen-knobs` reports the region
-  (`MANYTALK_FROZEN_REPORT`) and keeps the floor's alternative read (`MANYTALK_FROZEN_FLOOR=own`),
-  the test build `frozen-verify` its verifier (a write guard in every physical store, the region
-  against its load's snapshot, the outward list's exactness, the symbol table's count) and seeded
-  defects (H.2).
+  global's value, a class no table names — stays reached through the outward list (the review's m3;
+  read as none on G.6's workloads) until a re-form or the next load. **The re-form** (G.7, H.9; the
+  administrator's decision D136; slice WS-FC3; `mt_heap::reform`), asked by `RuntimeDiagnostics
+  collectCodeGarbage` or tried under a ceiling where the region's garbage could keep a collection
+  from compacting, runs in one stop before the collection's copy: a full mark from the roots at one
+  thread, the region traced and the outward list no root, every object that holds oops traced
+  strongly but the symbol table's array (so the mark is a superset of what the copy reaches); the
+  fold-in's selection, G.1's rule run from the methods the class table's method dictionaries hold
+  over the marked semispace (never a binding, an object of a tag above 1 or an open attempt's), what
+  fits the reservation; the region's slide by ADR-034 A.3's formula over its range (64-word blocks,
+  a dense prefix) in A.4's one-thread order; the selection copied above the slid top, its semispace
+  headers forwarding there; then the copy, its `fwd`, batched claims, weak pass and symbol table
+  mapping every reference into the region through the slide (`Region::map`, held for that copy
+  alone), its roots the new region's slots that refer out of it. After it the `IdTable`'s region
+  entries at their new keys, the outward list remade, the floor and the bounds on the region's new
+  words, the pages above its new top given back. Under a ceiling the copy must pass B.2's test with
+  the region's garbage counted, else the re-form is declined and the collection runs as it would
+  have. The region is reserved at four times its load's words, at least 64 MiB of address space; a
+  fold-in past it folds what fits. A heap with the region does not save (`ImageError::FrozenRegion`,
+  G.5): only `manytalk build` saves, from a heap no load gave a region, and a running image's save,
+  which would thaw it, is M10's. `RuntimeDiagnostics frozenCode` reads the region (`{ setting.
+  words. objects. outwardSlots. formMillis. loadMillis. reforms. declined. reclaimedWords.
+  foldedWords. lastReform }`: the region's own cost at the load, the whole load's time, the
+  re-forms); `collections`, `heap` and `compactions` count the semispaces alone. Windows compiles
+  the region off until slice WS-FC2 (Windows' reservation arm): the option is accepted there with no
+  effect. The measuring build `frozen-knobs` reports the region (`MANYTALK_FROZEN_REPORT`) and keeps
+  the floor's alternative read (`MANYTALK_FROZEN_FLOOR=own`), and re-forms every n-th collection for
+  the checks (`MANYTALK_FROZEN_REFORM`), the test build `frozen-verify` its verifier (a write guard
+  in every physical store, the region against its load's or its last re-form's snapshot, the outward
+  list's exactness, the symbol table's count) and seeded defects of the region and of the re-form
+  (G.8, H.9).
 - *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the administrator's
   decisions D92 and D94; `mt_heap::rule`). Each collection places the next as a budget B above the
   copy's top, read from its own readings, nothing counted on the allocation path: the full

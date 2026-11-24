@@ -26,7 +26,9 @@
 //! copying collection by their forwarding headers, so that the words a frozen region would keep as
 //! floating garbage — the objects the base's collections found dead — are counted on any workload.
 
-use mt_core::layout::{class_object, globals_table, special_objects, well_known_classes};
+use mt_core::layout::{
+    class_object, globals_table, method_dictionary, special_objects, well_known_classes,
+};
 use mt_core::{Branch, ClassIndex, Format, Header0, Header1, Oop};
 
 use crate::classes::ClassTable;
@@ -68,6 +70,9 @@ pub(crate) struct Selection {
     /// Of them the code objects (methods and blocks) and their words.
     pub(crate) code_objects: usize,
     pub(crate) code_words: usize,
+    /// The rule's classes as the walk read them (a re-form's fold-in takes them again: class
+    /// indices are never reused).
+    pub(crate) rc: Option<RuleClasses>,
 }
 
 impl Selection {
@@ -78,6 +83,7 @@ impl Selection {
             words: 0,
             code_objects: 0,
             code_words: 0,
+            rc: None,
         }
     }
 
@@ -92,12 +98,19 @@ impl Selection {
         self.bits[i / 64] |= 1 << (i % 64);
     }
 
-    /// The selected objects' first words, ascending.
+    /// The selected objects' first words, ascending: each word's set bits by their trailing zeros,
+    /// so that a re-form's selection over a large semispace skips its empty words at once (slice
+    /// WS-FC3).
     pub(crate) fn starts(&self) -> impl Iterator<Item = usize> + '_ {
         self.bits.iter().enumerate().flat_map(|(k, &w)| {
-            (0..64)
-                .filter(move |b| w & (1u64 << b) != 0)
-                .map(move |b| k * 64 + b)
+            let mut rest = w;
+            std::iter::from_fn(move || {
+                (rest != 0).then(|| {
+                    let b = rest.trailing_zeros() as usize;
+                    rest &= rest - 1;
+                    k * 64 + b
+                })
+            })
         })
     }
 }
@@ -131,13 +144,19 @@ fn head(space: &Space, i: usize) -> Head {
     }
 }
 
-/// The word index of `oop` in `space` when it is a reference below `top`.
+/// The word index of `oop` in `space` when it is a reference below `top` to an object whose header
+/// is no forwarding one (a discarded chunk's object at the load, a copied one; the fold-in excludes
+/// the discarded chunks by their ranges).
 fn index_of(space: &Space, top: usize, oop: Oop) -> Option<usize> {
     if !oop.is_reference() || !space.covers(oop.raw()) {
         return None;
     }
     let i = ((oop.raw() - space.base) >> 3) as usize;
-    (i < top).then_some(i)
+    (i < top
+        && Header0::from_raw(space.load(i))
+            .forwarding_address()
+            .is_none())
+    .then_some(i)
 }
 
 /// The slot `k` of the pointer object at `i`, when it has one.
@@ -231,6 +250,49 @@ fn bindings(space: &Space, top: usize, root: Oop, classes: &ClassTable) -> Vec<u
     out
 }
 
+/// G.1's step from one slot (ADR-033 G.1; the load's walk and since slice WS-FC3 the re-form's
+/// fold-in, H.9, take it alike): whether the object `th` that slot `k` of a holder refers to is
+/// taken — a completed value; a code object's inner identity object, an `Array` or a
+/// `CaptureManifest` of tag 0 or 1 that is no binding, reached from a code object's header slots
+/// (`TEMPS`, `PRAGMAS`, `PRIMITIVE`, a block's `MANIFEST`, `SOURCE`) or below such an object; a
+/// read-only literal, an `Array` or a `CapturePlan` of tag 1 that is no binding, from a code
+/// object's literal slots — and, where it is, whether the walk below it is the code's inner one.
+/// `code` says whether the holder is a method or a block, `inner` whether the walk reached the
+/// holder on an inner path, `binding` whether `th` is one of the bindings code modification
+/// rebinds in place. A code object as `th` is the caller's: a seed at the load, a block folded with
+/// its method at a re-form.
+fn rule_step(
+    rc: &RuleClasses,
+    code: bool,
+    inner: bool,
+    k: usize,
+    th: &Head,
+    binding: bool,
+) -> Option<bool> {
+    // A block's MANIFEST shares the method's PRAGMAS index.
+    let header_inner = code
+        && matches!(
+            k,
+            code::TEMPS | code::PRAGMAS_OR_MANIFEST | code::PRIMITIVE | code::SOURCE
+        );
+    let literal = code && k >= code::LITERALS_START;
+    // A completed value; a code object's inner identity object; a read-only literal that is no
+    // binding.
+    let completed_value = th.value && th.completed;
+    let inner_object = (header_inner || inner)
+        && !th.value
+        && th.tag <= 1
+        && !binding
+        && (Some(th.class) == rc.array || Some(th.class) == rc.manifest);
+    let read_only_literal = literal
+        && !th.value
+        && th.tag == 1
+        && !binding
+        && (Some(th.class) == rc.array || Some(th.class) == rc.plan);
+    (completed_value || inner_object || read_only_literal)
+        .then_some(header_inner || inner || literal)
+}
+
 /// The rule over the objects of `chunks` in `space` (every word below `top` an object's), the
 /// image root `root`, `nil`, the class table `classes`: the selection, its seeds first.
 pub(crate) fn select(
@@ -304,31 +366,12 @@ pub(crate) fn select(
                 continue;
             }
             let th = head(space, t);
-            // A block's MANIFEST shares the method's PRAGMAS index.
-            let header_inner = code
-                && matches!(
-                    k,
-                    code::TEMPS | code::PRAGMAS_OR_MANIFEST | code::PRIMITIVE | code::SOURCE
-                );
-            let literal = code && k >= code::LITERALS_START;
-            // A completed value; a code object's inner identity object; a read-only literal that
-            // is no binding.
-            let completed_value = th.value && th.completed;
-            let inner_object = (header_inner || inner)
-                && !th.value
-                && th.tag <= 1
-                && !is_binding(t)
-                && (Some(th.class) == rc.array || Some(th.class) == rc.manifest);
-            let read_only_literal = literal
-                && !th.value
-                && th.tag == 1
-                && !is_binding(t)
-                && (Some(th.class) == rc.array || Some(th.class) == rc.plan);
-            let take = completed_value || inner_object || read_only_literal;
             // A code object reached through a slot (a block literal, a home method) is a seed.
-            if take && !is_code(&th) {
+            if let Some(inner_below) = rule_step(&rc, code, inner, k, &th, is_binding(t))
+                && !is_code(&th)
+            {
                 sel.set(t);
-                stack.push((t, header_inner || inner || literal));
+                stack.push((t, inner_below));
             }
         }
     }
@@ -341,7 +384,163 @@ pub(crate) fn select(
             sel.code_words += h.words;
         }
     }
+    sel.rc = Some(rc);
     sel
+}
+
+/// What a re-form folds into the region (ADR-033 H.9; slice WS-FC3): the semispace objects G.1's
+/// rule takes from the installed code, those that fit the region's reservation in address order.
+#[derive(Debug, Default)]
+pub(crate) struct Fold {
+    /// The first words of the objects folded, ascending, in the semispace.
+    pub(crate) starts: Vec<usize>,
+    /// Their words, and of them the code objects' (methods and blocks).
+    pub(crate) words: usize,
+    pub(crate) code_objects: usize,
+    /// What the rule took but the reservation could not hold (H.9: "folds what fits, in address
+    /// order, and counts the rest"), left in the semispace behind outward slots.
+    pub(crate) cut_objects: usize,
+    pub(crate) cut_words: usize,
+}
+
+/// **The fold-in's selection** (ADR-033 H.9; the administrator's decision D136; slice WS-FC3):
+/// G.1's rule run after the re-form's mark, in its stop, from the **installed** code — every
+/// method of the method dictionaries of the classes in the class table that lies in the semispace
+/// `from` (`top` its carved words), a region method skipped by its address — over the marked
+/// semispace objects (`marked`, the re-form's mark by first words). Each such method qualifies; so
+/// do the `CompiledBlock`s, the code's inner objects and the read-only literals that are no binding
+/// reached from it through code and immutable literals only ([`rule_step`]), and the Symbols and
+/// the completed values those name. **Never folded**: a method no dictionary holds (a doit's, one
+/// replaced and still running, one the lowering is still building) — reached through a slot, it is
+/// left where it is —; any binding, the globals' and the class variables' (G.1's exclusion by
+/// name); an object whose tag is not 0 or 1; one in an open attempt's chunk (`chunks`' labels, as
+/// `Heap::attempt_of` reads them); one in a discarded chunk (§28.4).
+/// What the walk takes is folded in address order while it fits `room`, the words the region's
+/// reservation leaves above the slid region's top; the rest is counted and stays.
+///
+/// `rc` are the rule's classes as the load read them (class indices are never reused). The test
+/// build's seeded defect `any_tag` (`MANYTALK_FROZEN_DEFECT=fold-tag`, H.9) also folds the bindings
+/// a folded code object's literal slots name, whatever their tag, which the write guard catches at
+/// their next store.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fold_select(
+    from: &Space,
+    top: usize,
+    chunks: &[Chunk],
+    marked: &dyn Fn(usize) -> bool,
+    root: Oop,
+    classes: &ClassTable,
+    rc: &RuleClasses,
+    room: usize,
+    any_tag: bool,
+) -> Fold {
+    let excluded = bindings(from, top, root, classes);
+    let is_binding = |i: usize| excluded.binary_search(&i).is_ok();
+    // The chunks whose objects never fold: an open attempt's, and a discarded one's.
+    let closed: Vec<(usize, usize)> = chunks
+        .iter()
+        .filter(|c| c.attempt.is_some() || c.discarded)
+        .map(|c| (c.start, c.top))
+        .collect();
+    let in_closed = |i: usize| {
+        let k = closed.partition_point(|&(start, _)| start <= i);
+        k > 0 && i < closed[k - 1].1
+    };
+    // Whether the object at `i` may fold at all: a live object's first word (never a discarded
+    // one's forwarded header), outside the closed chunks, of tag 0 or 1.
+    let eligible = |i: usize, binding_ok: bool| -> bool {
+        if Header0::from_raw(from.load(i))
+            .forwarding_address()
+            .is_some()
+            || in_closed(i)
+        {
+            return false;
+        }
+        if !marked(i) {
+            return false;
+        }
+        binding_ok || Header1::from_raw(from.load(i + 1)).tag().0 <= 1
+    };
+    let is_code = |h: &Head| Some(h.class) == rc.method || Some(h.class) == rc.block;
+    let mut sel = Selection::new(top);
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    let live_head = |i: usize| Some(head(from, i));
+    // The seeds: the installed methods in the semispace.
+    for (_, record) in classes.iter() {
+        let Some(ch) = index_of(from, top, record.class_object).and_then(live_head) else {
+            continue;
+        };
+        let Some(mh) = slot(from, &ch, class_object::METHOD_DICTIONARY)
+            .and_then(|o| index_of(from, top, o))
+            .and_then(live_head)
+        else {
+            continue;
+        };
+        let Some(ah) = slot(from, &mh, method_dictionary::METHODS)
+            .and_then(|o| index_of(from, top, o))
+            .and_then(live_head)
+        else {
+            continue;
+        };
+        for k in 0..if ah.format.holds_oops() { ah.len } else { 0 } {
+            let Some(m) = slot(from, &ah, k).and_then(|o| index_of(from, top, o)) else {
+                continue;
+            };
+            if sel.get(m) || !eligible(m, false) {
+                continue;
+            }
+            if Some(head(from, m).class) == rc.method {
+                sel.set(m);
+                stack.push((m, false));
+            }
+        }
+    }
+    while let Some((i, inner)) = stack.pop() {
+        let h = head(from, i);
+        let code = is_code(&h);
+        let n = if h.format.holds_oops() { h.len } else { 0 };
+        for k in 0..n {
+            let Some(t) = slot(from, &h, k).and_then(|o| index_of(from, top, o)) else {
+                continue;
+            };
+            let binding = is_binding(t);
+            // The seeded defect: a binding a literal slot names, whatever its tag.
+            let defect = any_tag && code && k >= code::LITERALS_START && binding;
+            if sel.get(t) || !eligible(t, defect) {
+                continue;
+            }
+            let th = head(from, t);
+            let take = if defect {
+                Some(false)
+            } else if is_code(&th) {
+                // A block goes with the code that names it; a method only from its dictionary.
+                (Some(th.class) == rc.block).then_some(false)
+            } else if Some(th.class) == rc.symbol {
+                Some(false)
+            } else {
+                rule_step(rc, code, inner, k, &th, binding)
+            };
+            if let Some(inner_below) = take {
+                sel.set(t);
+                stack.push((t, inner_below));
+            }
+        }
+    }
+    let mut fold = Fold::default();
+    let mut cut = false;
+    for i in sel.starts() {
+        let h = head(from, i);
+        if !cut && fold.words + h.words <= room {
+            fold.starts.push(i);
+            fold.words += h.words;
+            fold.code_objects += usize::from(is_code(&h));
+        } else {
+            cut = true;
+            fold.cut_objects += 1;
+            fold.cut_words += h.words;
+        }
+    }
+    fold
 }
 
 /// The census of the measuring build `frozen-census` (never shipped): the selection made at the
@@ -503,10 +702,10 @@ pub(crate) mod census {
 /// `frozen-verify`'s.
 pub(crate) mod region {
     use std::cell::RefCell;
-    use std::sync::OnceLock;
     use std::sync::atomic::AtomicU64;
     #[cfg(feature = "frozen-knobs")]
     use std::sync::atomic::Ordering;
+    use std::sync::{Mutex, OnceLock};
 
     use mt_core::{Header0, Oop};
 
@@ -520,16 +719,25 @@ pub(crate) mod region {
     }
 
     /// What a heap knows of its region, beside its space (`SharedHeap::spaces[REGION]`).
+    ///
+    /// The lists change only at a re-form (ADR-033 G.7, H.9; slice WS-FC3), inside its stop; each
+    /// sits behind a lock of its own, which a collection's leader takes once (the outward list's
+    /// trace) and `RuntimeDiagnostics frozenCode` once for its count.
     #[derive(Default)]
     pub(crate) struct Region {
-        /// The outward list (G.3): the region's word indices whose oop refers out of it, set once
-        /// after the load's copy; empty for a heap the load gave no region.
-        pub(crate) outward: OnceLock<Box<[u32]>>,
-        /// The region's objects' first words, ascending (the report and the verifier).
-        pub(crate) starts: OnceLock<Box<[u32]>>,
-        /// The region's words as the load left them (the region verifier's snapshot, G.8).
+        /// The outward list (G.3): the region's word indices whose oop refers out of it, set after
+        /// the load's copy and remade by every re-form; empty for a heap the load gave no region.
+        pub(crate) outward: Mutex<Box<[u32]>>,
+        /// The region's objects' first words, ascending (the record, the report, the verifier and
+        /// the re-form's slide).
+        pub(crate) starts: Mutex<Box<[u32]>>,
+        /// The rule's classes as the load read them (G.1), which the re-form's fold-in takes again
+        /// (H.9): class indices are never reused.
+        pub(crate) rule: OnceLock<super::RuleClasses>,
+        /// The region's words as the load or the last re-form left them (the region verifier's
+        /// snapshot, G.8; taken again after each re-form, H.9).
         #[cfg(feature = "frozen-verify")]
-        pub(crate) snapshot: OnceLock<Box<[u64]>>,
+        pub(crate) snapshot: Mutex<Option<Box<[u64]>>>,
         /// The nanoseconds the region itself cost the load (`RuntimeDiagnostics frozenCode`'s
         /// `formMillis`, H.1; the review of slice WS-FC1, m2): the rule's walk and the layout
         /// before the heap's relocation copy, the `IdTable`'s region entries and the outward list
@@ -539,6 +747,16 @@ pub(crate) mod region {
         /// reservation, the class table, the relocation copy and the region's cost, if any;
         /// `frozenCode`'s `loadMillis`), at either setting; 0 for a heap no load made.
         pub(crate) load_ns: AtomicU64,
+        /// The re-forms' record (G.7, H.9; slice WS-FC3): `RuntimeDiagnostics frozenCode`'s and
+        /// the report's.
+        pub(crate) reforms: Mutex<Reforms>,
+        /// A re-form's map through its slide, held for the stop's copy alone (G.7; slice WS-FC3;
+        /// `crate::reform`): `None` at every other time, so that every other copy leaves a
+        /// reference into the region as it is (the address test).
+        pub(crate) map: Mutex<Option<crate::reform::RegionMap>>,
+        /// The ceiling's trigger's back-off (H.9; slice WS-FC3's judgement): after a declined
+        /// attempt the collection count before which the next is not made.
+        pub(crate) retry_at: std::sync::atomic::AtomicU64,
         /// The collections that traced the outward list, and the nanoseconds it took them (the
         /// measuring build `frozen-knobs`).
         #[cfg(feature = "frozen-knobs")]
@@ -558,17 +776,59 @@ pub(crate) mod region {
         pub(crate) kept_objects: AtomicU64,
         #[cfg(feature = "frozen-knobs")]
         pub(crate) kept_words: AtomicU64,
-        /// The region's Symbols in the symbol table after the load (the region verifier's count).
+        /// The region's Symbols in the symbol table after the load or the last re-form (the
+        /// region verifier's count).
         #[cfg(feature = "frozen-verify")]
         pub(crate) table_symbols: AtomicU64,
     }
 
+    /// The re-forms of a heap's region so far (ADR-033 G.7, H.9; slice WS-FC3).
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(crate) struct Reforms {
+        /// The re-forms done.
+        pub(crate) count: u64,
+        /// The re-forms a ceiling's pressure began and B.2's test, the region's garbage counted,
+        /// declined: the collection compacted as it would have (H.9's trigger under a ceiling).
+        pub(crate) declined: u64,
+        /// The words and objects the re-forms reclaimed (dead region objects) and folded (new code
+        /// moved in), and those the rule took but the reservation could not hold.
+        pub(crate) reclaimed_words: u64,
+        pub(crate) reclaimed_objects: u64,
+        pub(crate) folded_words: u64,
+        pub(crate) folded_objects: u64,
+        pub(crate) cut_words: u64,
+        /// The last re-form's: its words reclaimed and folded, and its pause by phase in
+        /// nanoseconds — the mark, the selection, the slide, the fold, the copy (H.9's `gc-log`
+        /// phases) — and the whole stop.
+        pub(crate) last_reclaimed_words: u64,
+        pub(crate) last_folded_words: u64,
+        pub(crate) last_phases_ns: [u64; 5],
+        pub(crate) last_pause_ns: u64,
+    }
+
     impl Region {
-        /// The outward list, empty before the load set it.
-        pub(crate) fn outward(&self) -> &[u32] {
-            self.outward.get().map_or(&[], |b| b)
+        /// The outward list's length.
+        pub(crate) fn outward_len(&self) -> usize {
+            crate::lock(&self.outward).len()
+        }
+
+        /// The region's objects.
+        pub(crate) fn objects(&self) -> usize {
+            crate::lock(&self.starts).len()
         }
     }
+
+    /// The region's reservation for a load that selected `words` words (ADR-033 H.9; slice
+    /// WS-FC3's judgement): four times them and at least 8 Mi words (64 MiB), address space whose
+    /// pages a re-form touches as it fills them, so that a session may fold in new code up to
+    /// about three times the image's code before a fold-in is cut; references are virtual,
+    /// `base + 8 × index`, so the reservation's size moves no oop.
+    pub(crate) fn reservation_words(words: usize) -> usize {
+        words.saturating_mul(4).max(RESERVE_AT_LEAST_WORDS)
+    }
+
+    /// [`reservation_words`]' floor: 64 MiB.
+    pub(crate) const RESERVE_AT_LEAST_WORDS: usize = 8 << 20;
 
     thread_local! {
         /// The region the loader formed, for the heap it is about to make on this thread
@@ -604,7 +864,8 @@ pub(crate) mod region {
         region_base: u64,
     ) -> Formed {
         let sel = super::select(from, used, chunks, nil, root, classes);
-        let mut words = loader_words(sel.words);
+        // H.9 (slice WS-FC3): reserved beyond the selected words, for the re-forms' fold-in.
+        let mut words = loader_words(reservation_words(sel.words));
         let mut slots = Vec::new();
         let mut starts = Vec::with_capacity(sel.objects);
         {
@@ -629,6 +890,7 @@ pub(crate) mod region {
             space: Space::loaded(region_base, words, sel.words),
             slots: LoadSlots { slots },
             starts,
+            rule: sel.rc,
         }
     }
 
@@ -637,6 +899,8 @@ pub(crate) mod region {
         pub(crate) space: Space,
         pub(crate) slots: LoadSlots,
         pub(crate) starts: Vec<u32>,
+        /// The rule's classes the selection read (the re-form's fold-in takes them again).
+        pub(crate) rule: Option<super::RuleClasses>,
     }
 
     /// Every oop slot of a forming region, a root of the load's copy (and of that copy alone).
@@ -690,13 +954,19 @@ pub(crate) mod region {
     /// `frozen-knobs`).
     #[cfg(feature = "frozen-knobs")]
     pub(crate) fn report_line(region: &Space, state: &Region) -> String {
+        let r = *crate::lock(&state.reforms);
+        let [mark, select, slide, fold, copy] = r.last_phases_ns;
         format!(
             "frozen: region_words={} objects={} outward_slots={} form_ns={} load_ns={} traces={} \
              trace_ns={} garbage_marks={} garbage_objects={} garbage_words={} kept_objects={} \
-             kept_words={}",
+             kept_words={} reserved_words={} reforms={} reforms_declined={} reclaimed_words={} \
+             reclaimed_objects={} folded_words={} folded_objects={} cut_words={} \
+             last_reclaimed_words={} last_folded_words={} last_mark_ns={mark} \
+             last_select_ns={select} last_slide_ns={slide} last_fold_ns={fold} \
+             last_copy_ns={copy} last_reform_ns={}",
             region.top(),
-            state.starts.get().map_or(0, |s| s.len()),
-            state.outward().len(),
+            state.objects(),
+            state.outward_len(),
             state.form_ns.load(Ordering::Relaxed),
             state.load_ns.load(Ordering::Relaxed),
             state.traces.load(Ordering::Relaxed),
@@ -706,6 +976,17 @@ pub(crate) mod region {
             state.garbage_words.load(Ordering::Relaxed),
             state.kept_objects.load(Ordering::Relaxed),
             state.kept_words.load(Ordering::Relaxed),
+            region.max_words(),
+            r.count,
+            r.declined,
+            r.reclaimed_words,
+            r.reclaimed_objects,
+            r.folded_words,
+            r.folded_objects,
+            r.cut_words,
+            r.last_reclaimed_words,
+            r.last_folded_words,
+            r.last_pause_ns,
         )
     }
 
@@ -798,6 +1079,29 @@ pub(crate) mod region {
         Ids,
         /// A region Symbol dropped from the symbol table (the region verifier's count).
         Symbols,
+        /// The re-form's fold-in (H.9; slice WS-FC3) takes the bindings a folded code object's
+        /// literal slots name, whatever their tag (`fold-tag`; the write guard at their next
+        /// store).
+        FoldTag,
+        /// A forwarding header of a folded object not followed: one of the new region's slots
+        /// that name a folded object left out of the copy's roots (`fold-forward`; the heap
+        /// verifier: a reference outside the active semispace after the copy).
+        FoldForward,
+        /// An outward slot kept after its target was folded (`fold-outward`; the region verifier:
+        /// the outward list names a slot that refers into the region).
+        FoldOutward,
+        /// A folded Symbol dropped from the symbol table (`fold-symbols`; the region verifier's
+        /// count: every region Symbol in the table after a re-form).
+        FoldSymbols,
+        /// The reclaim's half: one semispace slot's region reference left at its address before
+        /// the slide (`reform-map`; the heap verifier: no object's first word in the region).
+        ReformMap,
+        /// The reclaim's half: the region's `IdTable` entries carried at their keys before the
+        /// slide (`reform-ids`; the heap verifier's `IdTable` check).
+        ReformIds,
+        /// The reclaim's half: one moved reference in a region slot left at its old address by
+        /// the slide (`reform-slide`; the slide's layout oracle).
+        ReformSlide,
     }
 
     /// The defect seeded, read once.
@@ -810,8 +1114,58 @@ pub(crate) mod region {
                 Some("outward") => Some(Defect::Outward),
                 Some("ids") => Some(Defect::Ids),
                 Some("symbols") => Some(Defect::Symbols),
+                Some("fold-tag") => Some(Defect::FoldTag),
+                Some("fold-forward") => Some(Defect::FoldForward),
+                Some("fold-outward") => Some(Defect::FoldOutward),
+                Some("fold-symbols") => Some(Defect::FoldSymbols),
+                Some("reform-map") => Some(Defect::ReformMap),
+                Some("reform-ids") => Some(Defect::ReformIds),
+                Some("reform-slide") => Some(Defect::ReformSlide),
                 _ => None,
             },
         )
+    }
+
+    /// Whether the defect `d` is seeded (`MANYTALK_FROZEN_DEFECT`; the test build `frozen-verify`,
+    /// never elsewhere).
+    #[inline]
+    #[cfg_attr(not(feature = "frozen-verify"), allow(unused_variables))]
+    pub(crate) fn seeded(d: &str) -> bool {
+        #[cfg(feature = "frozen-verify")]
+        {
+            let name = match defect() {
+                Some(Defect::FoldTag) => "fold-tag",
+                Some(Defect::FoldForward) => "fold-forward",
+                Some(Defect::FoldOutward) => "fold-outward",
+                Some(Defect::FoldSymbols) => "fold-symbols",
+                Some(Defect::ReformMap) => "reform-map",
+                Some(Defect::ReformIds) => "reform-ids",
+                Some(Defect::ReformSlide) => "reform-slide",
+                _ => "",
+            };
+            name == d
+        }
+        #[cfg(not(feature = "frozen-verify"))]
+        false
+    }
+
+    /// Every how many collections a re-form runs in the measuring build `frozen-knobs` (and the
+    /// test build `frozen-verify`, which has it): `MANYTALK_FROZEN_REFORM=<n>`, read once, so that
+    /// GC stress and C.4's determinism meet re-forms under the image suite (ADR-033 H.9's checks;
+    /// slice WS-FC3); none elsewhere, nor without it.
+    pub(crate) fn reform_every() -> Option<u64> {
+        #[cfg(feature = "frozen-knobs")]
+        {
+            static EVERY: OnceLock<Option<u64>> = OnceLock::new();
+            *EVERY.get_or_init(|| {
+                let text = std::env::var("MANYTALK_FROZEN_REFORM").ok()?;
+                let n = text.trim().parse::<u64>().unwrap_or_else(|_| {
+                    panic!("MANYTALK_FROZEN_REFORM is a whole number of collections, not {text:?}")
+                });
+                (n > 0).then_some(n)
+            })
+        }
+        #[cfg(not(feature = "frozen-knobs"))]
+        None
     }
 }

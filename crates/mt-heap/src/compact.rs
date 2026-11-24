@@ -3542,7 +3542,11 @@ impl SharedHeap {
     /// `auto` a collection the test sends to the compaction takes the copy's count.
     pub(crate) fn compacts(&self, cause: Cause) -> bool {
         match cause {
-            Cause::Full | Cause::Requested => self.compaction() == Compaction::Always,
+            // ADR-033 H.9 (slice WS-FC3): a re-form's request is a requested collection where the
+            // re-form is declined or no region is formed; a re-form itself copies.
+            Cause::Full | Cause::Requested | Cause::CodeGarbage => {
+                self.compaction() == Compaction::Always
+            }
             Cause::Compacting => self.compaction() != Compaction::Never,
             Cause::Save | Cause::CountUp(_) => false,
         }
@@ -4359,6 +4363,7 @@ impl SharedHeap {
                 given_back_words: placed.given_back.0 as u64,
                 give_back_ns: placed.given_back.1,
                 charge_words: placed.charge.map(|(p, a)| (p as u64, a as u64)),
+                reform: None,
                 pause,
                 used_words_before: top,
                 copied_words: words,
