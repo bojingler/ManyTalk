@@ -5185,3 +5185,9 @@ The administrator decided the question above as D143, "Mistake guard + protect i
   endpoint's workspaces' bookkeeping —, and the residue of `privateSpawn:spec:`, an actor spawned
   with no writer, whose install passes the install point; hardened as far as the readings show is
   worth it (D143).
+
+Checks of D143's change (23:15): `Mcp-Server`, `Web-Server` and `Web-Tools` under the reference and
+the parallel executor (327 each, 0 failed); the image suite once on a fresh image (2 039, 0
+failed); `Conformance-LevelZero` under `--level0` and `--level0=broad` (48 and 82 passed; no
+primitive changed); `manytalk`'s `--test serve` (38) and `--test mcp` (16); `tools/plugin_check.py`
+(10 of 10), `manytalk lint corpus`, `tools/docs_check.py`; phase X refused, its control unchanged.
