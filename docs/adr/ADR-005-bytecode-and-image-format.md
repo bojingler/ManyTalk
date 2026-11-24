@@ -708,3 +708,32 @@ superclass of the sending method's `CLASS`, so every method a receiver runs is c
 ancestor of its class. The boot's and the load step's lowering give every method its owner as
 `CLASS`, so an image holds no other. **Bytecode version 2, image format 1 and runtime layout version
 10 are unchanged**; ADR-021 C.2's install records the refusal beside `ProtectedSemanticsError`.
+
+## Implementation notes (runtime layout version 11: the stand-in, branch TESSERA, slice tessera-hood-standin, 2026-11-24)
+
+On the branch `TESSERA`, ADR-T01's item H1 (B.1, D.1–D.4; the administrator's decision T10):
+`mt_core::layout::RUNTIME_LAYOUT_VERSION` is **11**; the bytecode version stays 2 and the image
+format version 1.
+
+- **Why the version moves.** H0 bit 6 is `REMOTE` (ADR-001's amendment of the slice): a stand-in
+  of a remote object, an identity object of a `RemoteObject` subclass's class whose body is not its
+  class's shape but `mt_core::layout::stand_in`'s — `Bytes`, 24: the OID (16) and the timeline (8,
+  big-endian) — and whose tag is 1. A binary of layout 10 would load such an image — the loader
+  compares the image format only — and treat the object as an ordinary instance of its class, a
+  send to it running the class's methods over a byte body. And the well-known classes gain
+  positions 76 and 77, `RemoteObject` and `RemoteStandIn` (`manytalk inspect`: "78 of 78
+  present"), appended, so no other position moves. An image of layout 10 holds no stand-in and is
+  read correctly; `manytalk verify` refuses it (layout mismatch) and `manytalk build` rebuilds
+  it, as at every layout change.
+- **The loader** (`mt_heap`'s image validation) refuses `REMOTE` on any other shape — an object
+  not of the identity branch, completed, not `Bytes` of 24, or not of tag 1 —
+  (`ImageError::Corrupt("REMOTE on an object that is not a stand-in")`), as it refuses a
+  reference-free mark or the ASCII kind its object does not support; the heap verifier
+  (`heap-verify`, the tests) checks the same after every collection. Nothing else in the image's
+  save, its load or the frozen code region's rule reads an object's shape from its class: each
+  takes it from the object's own header (`live_format`, `shape_at`), so a stand-in passes them as
+  any byte object, and the region's rule (ADR-033 G.1) never selects one — no code, no Symbol, no
+  completed value.
+- **No opcode.** A send to a stand-in is the ordinary `Send`, `SendSpecial` or a native frame's
+  send; `send_at` decides by the receiver's header (ADR-T01 D.2). The kernel table gains
+  `standInNew`, `standInOid` and `standInTimeline` (`corpus/PRIMITIVES.md`).

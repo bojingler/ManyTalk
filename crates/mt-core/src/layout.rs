@@ -780,7 +780,6 @@ pub mod projected_description {
     pub const MARK_INHERITED: i64 = 16;
 }
 
-/// `Message` instances (`doesNotUnderstand:` argument): `#instVars : [ 'selector', 'arguments' ]`.
 /// The body of a **stand-in** (ADR-T01 D.1; the decision T10; runtime layout version 11): an
 /// object whose H0 has `REMOTE` (`crate::Header0::REMOTE`), its CLASS_INDEX the remote object's
 /// own class, identity branch, format `Bytes` of [`SIZE`] bytes and tag 1 (immutable contents).
@@ -809,6 +808,7 @@ pub mod stand_in {
     }
 }
 
+/// `Message` instances (`doesNotUnderstand:` argument): `#instVars : [ 'selector', 'arguments' ]`.
 pub mod message_object {
     /// The selector Symbol.
     pub const SELECTOR: usize = 0;

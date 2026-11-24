@@ -462,3 +462,33 @@ changes**: a region object's headers are the image's, of tag 0 or 1, and the onl
 set there is HAS_ID (`objectId`), with its `IdTable` entry, carried over by every collection
 unchanged since the key never moves (G.3). The identity hash, fixed at allocation, and the lazy ID
 are as before; the runtime layout version stays 10 and the image format 1.
+
+## Amendment (ADR-T01 H1: H0 bit 6 is `REMOTE`, the stand-in, branch TESSERA, slice tessera-hood-standin, 2026-11-24)
+
+ADR-T01 (TESSERA on ManyTalk, remote objects; Accepted by the administrator on 2026-11-24, its
+decision T10: "Root + stand-in bit") takes the first of ADR-006 hook 2's two reserved bits:
+
+- **H0 bit 6 is `REMOTE`** (`mt_core::Header0::REMOTE`, `remote()`, `with_remote()`): the object
+  is a **stand-in**, the form a remote object has outside its home (ADR-T01 D.1). Its CLASS_INDEX
+  names the remote object's own class, a subclass of `RemoteObject`; its branch is identity; its
+  FORMAT `Bytes` and SIZE 24, the body its own and not its class's shape — the OID (16 bytes) and
+  the timeline (8 bytes, big-endian; `mt_core::layout::stand_in`); its H1 the identity hash
+  TESSERA edition 16 R5.4 gives the OID — its last four bytes as a big-endian unsigned Integer,
+  modulo 2^30 (`stand_in::oid_hash`), the resident's too (ADR-T01 B.4) — and tag 1, immutable
+  contents, so that every process reads it and none writes it.
+- **Bit 7 stays reserved** (`RESERVED_MASK` is bit 7 alone; `reserved_bits()` answers 0 or 1 and
+  `with_reserved_bits` takes 0 or 1): a later use only on evidence (ADR-T01 D.7).
+- **Written once.** The `standInNew` primitive alone sets the bit, through
+  `mt_heap::SharedHeap::seal_stand_in` — the bit, the hash and tag 1 together, on a fresh identity
+  byte object of the stand-in's size —; nothing clears it. The collector copies H0 with the object
+  clearing only `GC_BITS`, a sliding compaction moves the words as they are, and the image saves
+  and restores them, so the bit, the hash and the tag survive every collection and every image;
+  the loader refuses the bit on any other shape (ADR-005's notes of runtime layout version 11).
+- **Read by** the send path (`mt_interp`'s `send_at`, on the word it reads the receiver's class
+  from: a stand-in's selector is looked up in `RemoteStandIn`'s own method dictionary, a miss sent
+  to the class as `remoteForward:arguments:to:`), `identityEqual` (two stand-ins are identical when
+  their bodies are equal, whatever their words; `mt_values::stand_ins_identical`, inside
+  `representation_identical` and `semantic_equal`'s identity components), the boundary engine (a
+  stand-in passes and stops the walk, as an `ActorReference` does) and the stand-in's primitives.
+- **Runtime layout version 11** (ADR-005's notes): an image of layout 10 holds no stand-in. The
+  object ID (§2.1) is untouched: a remote object's identity is its OID, which no side table holds.

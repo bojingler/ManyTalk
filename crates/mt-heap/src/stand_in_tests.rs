@@ -100,7 +100,13 @@ fn a_stand_in_keeps_its_bit_hash_tag_and_body_through_copies_compactions_and_ima
         heap.set_slot(holder, 0, roots.oops[1]);
         roots.push(holder);
         for round in 0..2 {
+            let before = heap.stats().compactions;
             heap.collect(&mut [&mut roots]);
+            assert_eq!(
+                heap.stats().compactions - before,
+                u64::from(compaction == Compaction::Always),
+                "{compaction:?} compacts or copies"
+            );
             heap.shared()
                 .verify_heap()
                 .unwrap_or_else(|fault| panic!("{compaction:?}, round {round}: {fault}"));

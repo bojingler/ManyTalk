@@ -11,7 +11,7 @@
 //! superclass and cached under `RemoteStandIn`'s class index as any lookup is under its class's;
 //! a hit runs the method with the stand-in as receiver, a miss sends
 //! `remoteForward:arguments:to:` to the stand-in's own class with the selector, a fresh `Array`
-//! of the arguments and the stand-in ([`Interpreter::remote_forward`]): no `Message`, no
+//! of the arguments and the stand-in (`Interpreter::remote_forward`): no `Message`, no
 //! `doesNotUnderstand:`. A lookup whose cache key is `RemoteStandIn`'s index is the protocol's
 //! own whatever path fills it, so no other entry can stand for it.
 

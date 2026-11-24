@@ -140,7 +140,7 @@ fn oid_bytes(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<[u8; stand_i
 
 /// The timeline `oop` denotes when it is an Integer in `0 ≤ t < 2^64`.
 fn timeline_value(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<u64> {
-    let integer = interp.values.integer_of(heap, oop)?;
+    let integer = interp.numeric_values(heap)?.integer_of(heap, oop)?;
     u64::try_from(integer.to_i128()?).ok()
 }
 

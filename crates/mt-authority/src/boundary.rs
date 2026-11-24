@@ -1213,7 +1213,7 @@ mod tests {
             Recipient::Shared,
             Recipient::Repeated,
             Recipient::Child(Pid(2)),
-            Recipient::Actor(ActorId(1)),
+            Recipient::Actor(ActorId::new(1, 0)),
             Recipient::Owner(Domain::Process(2)),
         ];
         for recipient in recipients {
