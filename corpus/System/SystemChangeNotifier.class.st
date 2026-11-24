@@ -10,7 +10,7 @@ Since slice WS-MV1 (ADR-035 K.2, K.3; the administrator's decision D140) I am th
 
 Since slice WS-C8.1 I also remember, for every method change I publish, the epoch of the method's last change under { className. side. selector } — and since slice WS-MV2, for every record that replaces all the methods of a class (replacesMethods:: a new version, a removal, a definition under the name), its epoch under { className. nil. nil }, which counts as a change of each of them —: lastChangeEpochOf:side:selector: is a request that answers it (or nil) once every change notified before it has been handled — so it reflects every change announced before the request, whoever made it, through PackageManager or the direct path. PackageManager's staleness check of a save is that question (ADR-021 C.2: the method changed since the epoch the requester read it at).
 
-Since slice WS-MV3b (ADR-035 K.4 item 6, WS-MV3's follow-ups) I also remember the writer of every class-level and global change under { name. nil. nil } — a class defined, changed in place, versioned or removed, a global bound or unbound (nameChangeKinds) —, so that a workspace's evaluation is refused, as at the method install point, when it would change a class or a global another writer changed last, or replace a class one of whose methods another writer changed last (conflictOfEvaluationForName:methods:, lastWritersOfName:methods:); and the writers actors carry: an actor an evaluation spawned registers its spawner's writer and workspace from its init turn (carry:origin:intoActor:, ChangeJournalCarrier), which ChangeJournal answers for its later turns (carriedOf:), the table bounded and its terminated actors dropped (carriedLimit)."
+Since slice WS-MV3b (ADR-035 K.4 item 6, WS-MV3's follow-ups) I also remember the writer of every class-level and global change under { name. nil. nil } — a class defined, changed in place, versioned or removed, a global bound or unbound (nameChangeKinds) —, so that a workspace's evaluation is refused, as at the method install point, when it would change a class or a global another writer changed last, or replace a class one of whose methods another writer changed last (conflictOfEvaluationForName:methods:, lastWritersOfName:methods:); and the writers actors carry: an actor an evaluation spawned registers its spawner's writer and workspace from its init turn (carry:origin:intoActor:, ChangeJournalCarrier), which ChangeJournal answers for its later turns (carriedOf:), the table weak in its actors, so that an idle actor nothing else reaches is reclaimed still (ADR-023 D.4), bounded and its terminated actors dropped (carriedLimit)."
 Class {
 	#name : #SystemChangeNotifier,
 	#superclass : #IdentityObject,
@@ -300,7 +300,7 @@ SystemChangeNotifier >> initialize [
 	ring := OrderedCollection new.
 	ringCapacity := self class ringCapacity.
 	registry := CodeRegistry new.
-	carried := IdentityDictionary new.
+	carried := WeakIdentityKeyDictionary new.
 	self rebase
 ]
 
@@ -534,11 +534,11 @@ SystemChangeNotifier >> lastWritersOfName: aName methods: aBoolean [
 
 { #category : #carrying }
 SystemChangeNotifier >> carry: aWriter origin: anOriginOrNil intoActor: anActorReference [
-	"A turn of the service (the class side's): remember what anActorReference carries; past carriedLimit, the entries of terminated actors go first."
+	"A turn of the service (the class side's): remember what anActorReference carries, the actor held weakly (a WeakIdentityKeyDictionary: an idle actor nothing else reaches is still reclaimed, ADR-023 D.4); past carriedLimit, the entries of terminated actors go first."
 	(anActorReference isKindOf: ActorReference) ifFalse: [ ^ self ].
-	carried isNil ifTrue: [ carried := IdentityDictionary new ].
+	carried isNil ifTrue: [ carried := WeakIdentityKeyDictionary new ].
 	carried size >= self class carriedLimit ifTrue: [
-		(carried keys select: [ :each | each isTerminated ]) do: [ :each | carried removeKey: each ] ].
+		(carried keys select: [ :each | each isTerminated ]) do: [ :each | carried removeKey: each ifAbsent: [ nil ] ] ].
 	carried at: anActorReference put: { aWriter. anOriginOrNil } asReadOnlyCopy
 ]
 
