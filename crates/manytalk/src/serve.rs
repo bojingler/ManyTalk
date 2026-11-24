@@ -216,6 +216,9 @@ pub struct ServeArgs {
     pub mcp_token_file: Option<PathBuf>,
     /// `--mcp-tools all|read` (D.5); `None` when not given (all).
     pub mcp_tools: Option<crate::mcp::ToolProfile>,
+    /// `--watch on|off` and `--approval call|task` with `--mcp` (ADR-035 K.4 items 5 and 6;
+    /// slice WS-MV3); `None` when neither is given.
+    pub mcp_notices: Option<crate::mcp::NoticeOptions>,
 }
 
 impl Default for ServeArgs {
@@ -232,6 +235,7 @@ impl Default for ServeArgs {
             mcp: false,
             mcp_token_file: None,
             mcp_tools: None,
+            mcp_notices: None,
         }
     }
 }
@@ -855,6 +859,7 @@ fn serve_with(
         if let Some(root) = &sources_root {
             host.push(("sourcesRoot", root.display().to_string()));
         }
+        host.extend(args.mcp_notices.unwrap_or_default().host_pairs());
         mcp_setup_source(
             args.port,
             assets_root.as_deref(),

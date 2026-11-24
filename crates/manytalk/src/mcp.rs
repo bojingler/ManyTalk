@@ -158,8 +158,59 @@ pub struct McpArgs {
     pub trace_file: Option<PathBuf>,
     /// `--mcp-tools all|read` (D.5): the endpoint's profile.
     pub tools: ToolProfile,
+    /// `--watch on|off` and `--approval call|task` (ADR-035 K.4 items 5 and 6; slice WS-MV3).
+    pub notices: NoticeOptions,
     /// The runtime flags.
     pub runtime: RuntimeOptions,
+}
+
+/// How the endpoint tells a workspace of other writers' changes and asks the user (ADR-035 K.4;
+/// the administrator's decision D140; slice WS-MV3), handed to the image as two words of
+/// `image_info`'s host pairs (`watch`, `approval`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NoticeOptions {
+    /// `--watch on|off` (K.4 item 5): whether `watch_changes` answers with an MCP task, where the
+    /// request carries the tasks extension; off by default, the plugin's `watch` option.
+    pub watch: bool,
+    /// `--approval call|task` (K.4 item 6): a write that would replace another writer's version
+    /// asks the user on the plain call (the default), or as a task awaiting the user — the
+    /// fallback should the plain call show no dialog.
+    pub approval_task: bool,
+}
+
+impl NoticeOptions {
+    /// `--watch`'s value: `on` or `off` (also `true`/`false`, as a plugin option may hand it); a
+    /// placeholder Claude Code left unexpanded (`${user_config.watch}`, a plugin installed before
+    /// the option) or an empty value is off, so that the server starts all the same.
+    pub fn parse_watch(text: &str) -> Result<bool, String> {
+        match text {
+            "on" | "true" => Ok(true),
+            "off" | "false" | "" => Ok(false),
+            placeholder if placeholder.starts_with("${") => Ok(false),
+            other => Err(format!(
+                "`--watch {other}`: the watch task is on or off (ADR-035 K.4 item 5)"
+            )),
+        }
+    }
+
+    /// `--approval`'s value: `call` or `task`.
+    pub fn parse_approval(text: &str) -> Result<bool, String> {
+        match text {
+            "call" => Ok(false),
+            "task" => Ok(true),
+            other => Err(format!(
+                "`--approval {other}`: the user's approval is asked on the call or as a task (ADR-035 K.4 item 6)"
+            )),
+        }
+    }
+
+    /// The host pairs the endpoint reads (`McpEndpoint >> host:`).
+    pub fn host_pairs(self) -> [(&'static str, String); 2] {
+        [
+            ("watch", if self.watch { "on" } else { "off" }.to_string()),
+            ("approval", if self.approval_task { "task" } else { "call" }.to_string()),
+        ]
+    }
 }
 
 /// The endpoint's tools (ADR-035 D.5): every tool, or the read-only profile.
@@ -366,6 +417,8 @@ pub struct Body {
     pub token_file: Option<PathBuf>,
     /// `--mcp-tools` (D.5).
     pub tools: ToolProfile,
+    /// `--watch` and `--approval` (K.4 items 5 and 6).
+    pub notices: NoticeOptions,
     /// The runtime flags.
     pub runtime: RuntimeOptions,
 }
@@ -556,6 +609,7 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
         web_port: args.web_port,
         token_file: args.token_file.clone(),
         tools: args.tools,
+        notices: args.notices,
         runtime: args.runtime.clone(),
     };
     let code = body(&config, &channel, &progress);
@@ -1157,6 +1211,7 @@ fn serve_body(
     if let Some(note) = &config.note {
         host.push(("note", note.clone()));
     }
+    host.extend(config.notices.host_pairs());
     let source = setup_source(
         sources_root.as_deref(),
         config.project.as_ref().map(|p| p.application.as_slice()),

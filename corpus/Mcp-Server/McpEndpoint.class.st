@@ -2802,11 +2802,11 @@ McpEndpoint >> settleNoticesOf: aWorkspace [
 
 { #category : #notices }
 McpEndpoint >> noticeOf: anItem [
-	"One item of a workspace's notice queue as a notice (ADR-035 K.4 item 1): a triple { aspect kind. change. aspect } — the target, its change, who made it (by: a workspace by its number, a browser tab by its session, an evaluation, a file on disk) and when I took it, its seq and epoch, its new base and, within noticeSourceLimit, its new source or definition —; an Integer gap mark; { #dropped. n. nil }. Anything else is dropped (nil)."
+	"One item of a workspace's notice queue as a notice (ADR-035 K.4 item 1): a triple { aspect kind. change. aspect } — the target, its change, who made it (by: a workspace by its number, a browser tab by its session, an evaluation, a file on disk) and when (the record's time, since WS-MV1's review; when I took it where the host serves no clock), its seq and epoch, its new base and, within noticeSourceLimit, its new source or definition —; an Integer gap mark; { #dropped. n. nil }. Anything else is dropped (nil)."
 	| change notice |
 	anItem isInteger ifTrue: [ ^ self gapNotice: anItem why: 'the registry could not tell them' ].
 	(anItem isKindOf: Array) ifFalse: [ ^ nil ].
-	anItem size = 3 ifFalse: [ ^ nil ].
+	anItem size >= 3 ifFalse: [ ^ nil ].
 	(anItem at: 1) = #dropped ifTrue: [
 		^ Dictionary new
 			at: 'kind' put: 'dropped';
@@ -2825,7 +2825,7 @@ McpEndpoint >> noticeOf: anItem [
 		at: 'package' put: (change package ifNotNil: [ :each | each asString ]);
 		at: 'writer' put: change writer;
 		at: 'by' put: (self wordsOfWriter: change writer);
-		at: 'at' put: SystemClock wallMillis;
+		at: 'at' put: (change time ifNil: [ SystemClock wallMillis ]);
 		at: 'seq' put: change seq;
 		at: 'epoch' put: change epoch;
 		yourself.
@@ -3296,7 +3296,7 @@ McpEndpoint >> noteWriterOf: aSystemChange [
 		at: 'session' put: aSystemChange sessionWord;
 		at: 'seq' put: aSystemChange seq;
 		at: 'epoch' put: aSystemChange epoch;
-		at: 'at' put: SystemClock wallMillis;
+		at: 'at' put: (aSystemChange time ifNil: [ SystemClock wallMillis ]);
 		at: 'by' put: (self wordsOfWriter: aSystemChange writer);
 		at: 'kind' put: aSystemChange kind asString;
 		yourself)

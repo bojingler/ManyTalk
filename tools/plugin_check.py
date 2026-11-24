@@ -11,9 +11,10 @@ and ``docs/claude-code.md`` in the same change") that a tool can see:
 
 - **manifests**: the three manifests read; their versions are the workspace's (``Cargo.toml``);
   the marketplace ``manytalk`` lists the one plugin ``manytalk`` at ``./plugins/manytalk``; the
-  plugin's ``userConfig`` option ``manytalk`` (the binary) and every ``${user_config.…}`` the
-  server's configuration names; the server ``image`` starts ``mcp --project
-  ${CLAUDE_PROJECT_DIR}``, and its ``timeout`` (a call's wall clock, milliseconds) exceeds the
+  plugin's ``userConfig`` options ``manytalk`` (the binary) and, since slice WS-MV3, ``watch``
+  (``off`` by default; ADR-035 K.4 item 5), and every ``${user_config.…}`` the server's
+  configuration names; the server ``image`` starts ``mcp --project ${CLAUDE_PROJECT_DIR} --watch
+  ${user_config.watch}``, and its ``timeout`` (a call's wall clock, milliseconds) exceeds the
   image's own stdio bound of a call and stays below Claude Code's stdio idle window (E.4, H.2);
 - **layout**: no file or directory of ``claude-code/`` that a guard entry of ``.gitignore`` names
   (``.claude/``, ``.remember/``, ``CLAUDE.md``, ``plans/``), nothing but the manifest in a plugin's
@@ -110,6 +111,10 @@ SOURCES_END = "<!-- /sources -->"
 NAME = "manytalk"
 SERVER = "image"
 TOOL_PREFIX = f"mcp__plugin_{NAME}_{SERVER}__"
+# The plugin's options and their defaults: the binary (H.2) and, since slice WS-MV3, the watch task
+# (ADR-035 K.4 item 5: opt-in, off by default), which the server's arguments hand to the image.
+OPTIONS = {NAME: NAME, "watch": "off"}
+SERVER_ARGS = ["mcp", "--project", "${CLAUDE_PROJECT_DIR}", "--watch", "${user_config.watch}"]
 # H.4's skills.
 SKILLS = ("workflow", "language", "concurrency", "testing", "diagnostics", "converting")
 # Claude Code's limits (its skills and MCP pages, ADR-035's sources): the skill listing cuts a
@@ -665,9 +670,9 @@ def check_manifests(root: Path, stdio_limit_seconds: int | None = None) -> tuple
         if not (plugin.get("author") or {}).get("name"):
             problems.append(f"{PLUGIN_JSON}: author.name is required")
         options = plugin.get("userConfig") or {}
-        if set(options) != {NAME}:
-            problems.append(f"{PLUGIN_JSON}: userConfig must hold the one option {NAME!r} "
-                            f"(the binary; H.2), not {sorted(options)}")
+        if set(options) != set(OPTIONS):
+            problems.append(f"{PLUGIN_JSON}: userConfig must hold the options {sorted(OPTIONS)} "
+                            f"(the binary, H.2; the watch task, K.4 item 5), not {sorted(options)}")
         for key, option in options.items():
             unknown = set(option) - USER_CONFIG_KEYS
             if unknown:
@@ -676,9 +681,9 @@ def check_manifests(root: Path, stdio_limit_seconds: int | None = None) -> tuple
             for required in ("type", "title", "description"):
                 if not option.get(required):
                     problems.append(f"{PLUGIN_JSON}: userConfig.{key}.{required} is required")
-        if (options.get(NAME) or {}).get("default") != NAME:
-            problems.append(f"{PLUGIN_JSON}: userConfig.{NAME}.default must be {NAME!r} "
-                            "(the binary on PATH)")
+        for key, default in OPTIONS.items():
+            if (options.get(key) or {}).get("default") != default:
+                problems.append(f"{PLUGIN_JSON}: userConfig.{key}.default must be {default!r}")
     if mcp is not None:
         servers = mcp.get("mcpServers") or {}
         if set(servers) != {SERVER}:
@@ -687,9 +692,8 @@ def check_manifests(root: Path, stdio_limit_seconds: int | None = None) -> tuple
         if server.get("command") != "${user_config.manytalk}":
             problems.append(f"{MCP_JSON}: command {server.get('command')!r}, not "
                             "'${user_config.manytalk}'")
-        if server.get("args") != ["mcp", "--project", "${CLAUDE_PROJECT_DIR}"]:
-            problems.append(f"{MCP_JSON}: args {server.get('args')!r}, not "
-                            "['mcp', '--project', '${CLAUDE_PROJECT_DIR}']")
+        if server.get("args") != SERVER_ARGS:
+            problems.append(f"{MCP_JSON}: args {server.get('args')!r}, not {SERVER_ARGS!r}")
         for reference in re.findall(r"\$\{user_config\.([A-Za-z0-9_]+)\}", json.dumps(mcp)):
             if reference not in options:
                 problems.append(f"{MCP_JSON}: ${{user_config.{reference}}} names no userConfig "

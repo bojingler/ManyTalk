@@ -1,6 +1,8 @@
 "One exchange of /mcp under manytalk serve --mcp (ADR-035 C.5, D.3, E.4; slice WS-MC3), run in the connection task that read the request, after HttpRequestHandler checked its Host, its Origin and the MCP token. I read the body — one JSON-RPC request or notification, at most the handler's 1 MiB —, check it and its protocol headers, hand it to the endpoint's inbox (an McpHttpItem with a fresh reply queue of my own, whose one consumer I am) and wait for the reply on that queue while I poll the socket, then write it: a single JSON object, or — once a notification of the request (its progress) comes before the response and the client accepts text/event-stream — a Server-Sent Events stream of those notifications and then the response (X-Accel-Buffering: no), the connection closed at its end. A notification is answered 202.
 
-The checks before anything is handed on: a body that is no JSON is 400 with -32700, a batch or a response 400 with -32600. A modern request — its params._meta carries io.modelcontextprotocol/protocolVersion, or its MCP-Protocol-Version header names a modern revision — must carry MCP-Protocol-Version equal to the body's revision, Mcp-Method equal to its method and, for tools/call, resources/read and prompts/get, Mcp-Name equal to params.name or params.uri (decoded from its =?base64?…?= form), each in visible ASCII: else 400 with HeaderMismatch (-32020, 2026-07-28's Server Validation). A legacy request — the 2025-11-25 and 2025-06-18 revisions, served in a legacy session (C.2) — opens its session with initialize, whose response carries the Mcp-Session-Id the carrier minted (McpEndpoint >> mintLegacySession), and names it on every later request: without it a request is 400, with one the endpoint does not hold 404, as that revision says; its MCP-Protocol-Version, when sent, must be a revision served (else 400). DELETE with the session's id ends it (200; 404 for one not held).
+The checks before anything is handed on: a body that is no JSON is 400 with -32700, a batch or a response 400 with -32600 — but for a legacy session's response to the endpoint's elicitation/create, handed on as a notification and answered 202 (since slice WS-MV3; serveResponse:).
+
+The tasks extension's tasks/get, tasks/update and tasks/cancel name their task in Mcp-Name (since slice WS-MV3, SEP-2663). A modern request — its params._meta carries io.modelcontextprotocol/protocolVersion, or its MCP-Protocol-Version header names a modern revision — must carry MCP-Protocol-Version equal to the body's revision, Mcp-Method equal to its method and, for tools/call, resources/read and prompts/get, Mcp-Name equal to params.name or params.uri (decoded from its =?base64?…?= form), each in visible ASCII: else 400 with HeaderMismatch (-32020, 2026-07-28's Server Validation). A legacy request — the 2025-11-25 and 2025-06-18 revisions, served in a legacy session (C.2) — opens its session with initialize, whose response carries the Mcp-Session-Id the carrier minted (McpEndpoint >> mintLegacySession), and names it on every later request: without it a request is 400, with one the endpoint does not hold 404, as that revision says; its MCP-Protocol-Version, when sent, must be a revision served (else 400). DELETE with the session's id ends it (200; 404 for one not held).
 
 The reply's status: a modern response whose error is -32601 (method not found) is 404, one whose error is HeaderMismatch or UnsupportedProtocolVersionError 400, as 2026-07-28 asks; every other response is 200, the legacy era's always.
 
@@ -33,8 +35,8 @@ McpHttpExchange class >> replyCapacity [
 
 { #category : #constants }
 McpHttpExchange class >> namedMethods [
-	"The methods whose Mcp-Name header mirrors params.name or params.uri (2026-07-28's Standard Request Headers)."
-	^ #('tools/call' 'resources/read' 'prompts/get')
+	"The methods whose Mcp-Name header mirrors params.name or params.uri (2026-07-28's Standard Request Headers), and since slice WS-MV3 the tasks extension's, whose Mcp-Name mirrors params.taskId (SEP-2663, Streamable HTTP: Routing Headers)."
+	^ #('tools/call' 'resources/read' 'prompts/get' 'tasks/get' 'tasks/update' 'tasks/cancel')
 ]
 
 { #category : #constants }
@@ -79,7 +81,8 @@ McpHttpExchange >> servePost [
 	(message isKindOf: Dictionary) ifFalse: [ ^ self refuse: 400 code: -32600 message: 'Invalid Request: one JSON-RPC request or notification per POST (no batches)' id: nil ].
 	method := message at: 'method' ifAbsent: [ nil ].
 	requestId := message at: 'id' ifAbsent: [ nil ].
-	(method isKindOf: String) ifFalse: [ ^ self refuse: 400 code: -32600 message: 'Invalid Request: a POST carries a JSON-RPC request or notification, never a response' id: (message at: 'id' ifAbsent: [ nil ]) ].
+	(self isLegacyResponse: message) ifTrue: [ ^ self serveResponse: text ].
+	(method isKindOf: String) ifFalse: [ ^ self refuse: 400 code: -32600 message: 'Invalid Request: a POST carries a JSON-RPC request or notification, or in a legacy session the response to the server''s request' id: (message at: 'id' ifAbsent: [ nil ]) ].
 	modern := self isModern: message.
 	problem := modern
 		ifTrue: [ (message includesKey: 'id') ifTrue: [ self headerProblemOf: message method: method ] ifFalse: [ nil ] ]
@@ -92,6 +95,25 @@ McpHttpExchange >> servePost [
 	session := (modern or: [ kind == #initialize ]) ifTrue: [ nil ] ifFalse: [ request headerAt: 'mcp-session-id' ].
 	self hand: kind text: text.
 	self await
+]
+
+{ #category : #serving }
+McpHttpExchange >> serveResponse: aText [
+	"A legacy client's response to the endpoint's elicitation/create (2025-11-25, 2025-06-18; slice WS-MV3, ADR-035 K.4 item 6): in its session — Mcp-Session-Id, else 400 —, handed on as a notification is, answered 202 (2025-11-25's Sending Messages to the Server: a response is accepted with 202)."
+	(self legacyProblemOf: nil) ifNotNil: [ :problem | ^ self refuse: 400 code: -32600 message: problem id: nil ].
+	modern := false.
+	session := request headerAt: 'mcp-session-id'.
+	self hand: #notification text: aText.
+	self await
+]
+
+{ #category : #checking }
+McpHttpExchange >> isLegacyResponse: aMessage [
+	"Whether aMessage is a JSON-RPC response — an id, a result or an error, no method — of the legacy era: neither its body nor its MCP-Protocol-Version names a modern revision (2026-07-28 has no request of the server's to answer)."
+	(aMessage includesKey: 'method') ifTrue: [ ^ false ].
+	(aMessage includesKey: 'id') ifFalse: [ ^ false ].
+	((aMessage includesKey: 'result') or: [ aMessage includesKey: 'error' ]) ifFalse: [ ^ false ].
+	^ (McpEndpoint modernVersions includes: (request headerAt: 'mcp-protocol-version')) not
 ]
 
 { #category : #serving }
@@ -130,9 +152,12 @@ McpHttpExchange >> headerProblemOf: aMessage method: aMethod [
 	(self class namedMethods includes: aMethod) ifFalse: [ ^ nil ].
 	params := aMessage at: 'params' ifAbsent: [ nil ].
 	(params isKindOf: Dictionary) ifFalse: [ ^ 'the body has no params to name' ].
-	expected := (aMethod = 'tools/call' or: [ aMethod = 'prompts/get' ])
-		ifTrue: [ params at: 'name' ifAbsent: [ nil ] ]
-		ifFalse: [ params at: 'uri' ifAbsent: [ nil ] ].
+	expected := (aMethod beginsWith: 'tasks/')
+		ifTrue: [ params at: 'taskId' ifAbsent: [ nil ] ]
+		ifFalse: [
+			(aMethod = 'tools/call' or: [ aMethod = 'prompts/get' ])
+				ifTrue: [ params at: 'name' ifAbsent: [ nil ] ]
+				ifFalse: [ params at: 'uri' ifAbsent: [ nil ] ] ].
 	raw := request headerAt: 'mcp-name'.
 	(self problemOfValue: raw header: 'Mcp-Name' expected: raw) ifNotNil: [ :problem | ^ problem ].
 	named := self decodedName: raw.
