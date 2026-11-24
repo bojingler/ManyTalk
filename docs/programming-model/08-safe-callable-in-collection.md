@@ -43,8 +43,10 @@ tally := [ :amount | counter := counter + amount. counter ] asSafeCallableUnder:
 
 No callback sees another's assignment, and neither does a second invocation in the same
 callback. The results come back in input-position order whatever order the callbacks ran in
-(§11.4). A callback answers a value — an `Association` — because a result must be admissible for
-the invoker; a fresh `Array` of the callback's own would fail that callback.
+(§11.4). A callback answers an `Association` here, but a fresh `Array` or collection of its own
+reaches the invoker as well: every callback allocates under its default allocation lease, in the
+domain the invoker had selected (§4.3, ADR-018 A9.1), so what it makes is the invoker's once the
+collection settles (`ParallelCollectionTest>>testMutableResultsReturnUnderTheDefaultLease`).
 
 ## A handle in a mutable cell
 

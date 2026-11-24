@@ -209,10 +209,22 @@ capabilities (controls, shared regions, lease, task, cancellation, transfer-rece
 shared-reference and actor handles, safe callables) only when runtime-protected, as only the
 runtime's constructors allocate them, and a failure description only as the encoder completed it
 (slices WS-K33, WS-K34; §28.2, §28.3). The rule takes a closure's block and outer context each
-as the runtime's, not as the pair the closure was made over: a closure's copy given another
-context of its own process writes that context's argument slots, which `Context >> tempAt:put:`
-refuses (§6.8.1, §6.8.4). Closing that needs the closure's or the block's layout to bind the
-block to its outer code (ADR-005), a follow-up.
+as the runtime's; what binds them as the pair the closure was made over is that **a closure's slots
+are written by the runtime alone** (slice WS-K40; §6.8.1, §6.8.4): `createBlock` fills them and
+`shallowCopy` copies the three as they are; `instVarAt:put:` and `basicAt:put:` refuse a
+`BlockClosure` with `OwnershipError`, as for runtime-protected storage, and the string builder and
+`exceptionSignal` fail into their methods (`Interpreter::is_closure`), since a closure is its
+creator's own object and the barrier alone admits those stores; and no receiver-variable store
+reaches a closure, without a check per store, because **a method is installed only in the class it
+was compiled for or a subclass of it** (the administrator's decision D141; §28.3, active storage
+safety; `behaviorInstallMethod`, which every install path reaches, refuses another with
+`InvalidArgument`): every method a receiver runs, a super send's too, was compiled for an ancestor
+of its class, the verifier bounds its receiver-variable indices by that class's instance variables,
+and `BlockClosure`, `IdentityObject` and `Object` declare none. Before it a closure's copy given
+another context of its own process wrote that context's argument slots, which
+`Context >> tempAt:put:` refuses, and returned from a live activation it was never given a block
+of; no layout changed (ADR-005's closure keeps its three slots). A new writer of program objects,
+and a new install path, keeps the rule.
 **The rule for future writers** (ADR-033 G.4, H.3; slice WS-FC1): a trusted writer refuses an
 object of tag 1 and an object of tag 0 unless the lowering is building it, so that nothing writes
 a compiled method or block, its inner objects, a Symbol or a read-only literal once the method
@@ -2563,6 +2575,8 @@ kept as they arrive, so that its memory follows what arrived —, and only `/mcp
 `claude-code/` is a marketplace of one plugin, `manytalk`, whose server `image` is
 `manytalk mcp --project` for the session's project, with six skills and the evals, shipped in the
 release archive. It is held to the release by `tools/plugin_check.py` in `scripts/check.sh`: the
-manifests at the workspace's version, the tools the skills name in the image's table
-(`manytalk mcp --list-tools`), the skills' examples evaluated, the server's instructions within
-their bound ([Claude Code](claude-code.md)).
+manifests at the workspace's version, the tools the skills and the guide name in the image's
+table (`manytalk mcp --list-tools`), the tables rendered from it (the workflow skill's
+`references/tools.md` and, since slice WS-CC2, the guide's), the skills' examples evaluated, the
+server's instructions within their bound ([Claude Code](claude-code.md), the guide to developing
+applications with Claude Code).

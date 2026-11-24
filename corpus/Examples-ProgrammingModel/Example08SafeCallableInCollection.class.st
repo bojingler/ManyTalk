@@ -31,7 +31,7 @@ Class {
 { #category : #examples }
 Example08SafeCallableInCollection >> testASafeCallableIsCapturedDataOfTheCallbacks [
 	<conforms: 'E-33.6-08'>
-	| factor transformation answers var counter tally tallies var current snapshot block |
+	| factor transformation answers var counter tally tallies fresh var current snapshot block |
 	"§6.9.1: construct the callable, then let every callback import its handle."
 	factor := 3.
 	transformation := [ :item | item * factor ] asSafeCallable.
@@ -39,13 +39,15 @@ Example08SafeCallableInCollection >> testASafeCallableIsCapturedDataOfTheCallbac
 	self assert: #(3 6 9 12 15) equals: answers.
 	"Invocation-private cells (§6.9.4): every invocation, in every callback, starts from the
 	template's 100 — the callbacks share no cell, and two invocations in one callback neither.
-	A callback answers a value (an Association): a result must be admissible for the invoker
-	(§11.4), which a fresh Array of the callback's own would not be."
+	A callback answers an Association here; a fresh Array of its own would reach the invoker too,
+	allocated under its default allocation lease in the invoker's domain (§4.3, §11.4)."
 	counter := 100.
 	tally := [ :amount | counter := counter + amount. counter ] asSafeCallableUnder: #(counter).
 	tallies := #(1 2 3) parallelCollect: [ :amount | (tally value: amount) -> (tally value: amount) ].
 	self assert: { 101 -> 101. 102 -> 102. 103 -> 103 } equals: tallies.
 	self assert: 100 equals: counter.
+	fresh := #(1 2) parallelCollect: [ :amount | Array with: amount with: (tally value: amount) ].
+	self assert: #(#(1 101) #(2 102)) equals: fresh.
 	"The handle in a mutable cell: the collection's plan snapshots the cell at admission; the
 	callbacks invoke the callable the cell held then."
 	current := transformation.

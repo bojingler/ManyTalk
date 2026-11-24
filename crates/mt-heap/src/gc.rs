@@ -2009,7 +2009,12 @@ impl SharedHeap {
                 grew: false,
                 shrank: false,
             },
-            None => state.rule.after_in(reading, bound, mode),
+            // `gc-log` traces the program's collections' steps, not the count-up's (slice WS-K41).
+            None => {
+                state
+                    .rule
+                    .after_in(reading, bound, mode, !matches!(r.cause, Cause::CountUp(_)))
+            }
         };
         // ADR-033 D.2 (measuring builds): the nursery knob's spacing replaces the budget.
         #[cfg(any(feature = "gc-log", feature = "gc-census"))]

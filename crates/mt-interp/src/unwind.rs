@@ -580,6 +580,12 @@ impl Interpreter {
         call: &PrimCall,
     ) -> PrimResult {
         let exception = call.receiver(process);
+        // Slice WS-K40 (§6.8.1): never a closure, whose slots the runtime alone writes
+        // (`Interpreter::is_closure`) — sent through a method naming the primitive in
+        // `BlockClosure`, the store below made the signalling context the closure's outer one.
+        if self.is_closure(heap, exception) {
+            return PrimResult::Fail;
+        }
         let records_context = exception.is_reference()
             && heap.format(exception).holds_oops()
             && heap.len(exception) > exception_object::PLACEHOLDER_SIGNAL_CONTEXT;

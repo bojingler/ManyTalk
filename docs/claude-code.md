@@ -1,19 +1,80 @@
-# Claude Code and the plugin `manytalk`
+# Developing applications with Claude Code
 
-ManyTalk ships a Claude Code plugin, `manytalk`, in the repository's `claude-code/` and in the
-release archive beside `corpus/` and `docs/` ([ADR-035 H](adr/ADR-035-claude-code-mcp.md); the
-administrator's decision D119; slice WS-CC1). With it Claude Code develops an application project
-against a live image: the plugin starts the image's MCP endpoint, `manytalk mcp`, for the project,
-and its six skills teach Claude the workflow, the language and the rest. This page says what the
-plugin is, how it is installed, and how it is kept true to the release: its check and its evals.
-The full guide of ADR-035 G — the attach mode over HTTP, the two tokens, the security profile, the
-troubleshooting and Windows — is slice WS-CC2's and extends this page.
+ManyTalk lets Claude Code develop an application in a live image of it: Claude browses the
+application's classes, evaluates and inspects, changes its code with every change written to the
+application's Tonel files, runs its tests in the image and from the files, and reads the
+diagnostics — the browser tools' operations, offered as the tools of an MCP server in the image
+([ADR-035](adr/ADR-035-claude-code-mcp.md); the administrator's decisions D119 and D122). A Claude
+Code plugin, `manytalk`, shipped in the repository's `claude-code/` and in the release archive
+beside `corpus/` and `docs/`, starts that server for the project and teaches Claude the workflow,
+the language and the rest. This page is the guide: what it is, its setup on macOS and Windows,
+attaching to a running image, the workflow, the tools, security and permissions, troubleshooting,
+and how the plugin is kept true to the release (slices WS-CC1 and WS-CC2).
 
-In `main`, not released: the plugin ships with the release after 0.5.
+In `main`, not released: the plugin and this guide ship with the release after 0.5.
 
-## 1. What the plugin is
+1. [What it is and what it is not](#1-what-it-is-and-what-it-is-not)
+2. [The plugin](#2-the-plugin)
+3. [Setup on macOS](#3-setup-on-macos)
+4. [Setup on Windows](#4-setup-on-windows)
+5. [Attaching to a running image](#5-attaching-to-a-running-image)
+6. [The workflow](#6-the-workflow)
+7. [The tools and resources](#7-the-tools-and-resources)
+8. [Security and permissions](#8-security-and-permissions)
+9. [Troubleshooting](#9-troubleshooting)
+10. [Testing ManyTalk this way](#10-testing-manytalk-this-way)
+11. [Recovery](#11-recovery)
+12. [Kept true to the release: the check](#12-kept-true-to-the-release-the-check)
+13. [The evals](#13-the-evals)
 
-`claude-code/` is a Claude Code **marketplace**, `manytalk`, of one plugin, also `manytalk`:
+## 1. What it is and what it is not
+
+**For whom.** A developer building an application in ManyTalk with Claude Code, and the
+administrator testing ManyTalk as one (section 10). The application is an **application project**
+([the command line](cli.md#application-projects)): a directory with a `project.st` and its Tonel
+packages under a sources root of its own, `src/` by default, built over the release's kernel.
+
+**Two ways to connect** (ADR-035 C.1):
+
+- **Claude Code starts the image** — the plugin's default. Each session starts
+  `manytalk mcp --project <the project>` ([the command line](cli.md#mcp)), which builds a fresh
+  image from the kernel and the project's files and serves it over standard input and output: no
+  port, no token, nothing to start by hand. The image ends with the session (section 3).
+- **Claude Code attaches to a running image**: `manytalk serve --project . --mcp` serves the
+  browser tools and the MCP endpoint at `/mcp` on one image, so that you watch Claude's changes in
+  the browser, its evaluations in the Processes view and its output in the Transcript, and edit
+  beside it (section 5).
+
+**What it is not** (ADR-035 A.2, A.4):
+
+| | ManyTalk's own development | Application development (this guide) |
+|---|---|---|
+| What changes | the kernel's corpus, the crates, the specification, the ADRs | the application's Tonel packages alone |
+| The image | built from a checkout of the repository | the release's kernel and the application, built from both roots |
+| What may be written | the kernel's working copy (`serve --sources-dir corpus/`) | the application's sources root; the kernel never |
+| The checks | `scripts/check.sh` and the gates | the application's tests: live (`run_tests`) and fresh (`manytalk test --project`) |
+| Where an agent learns the rules | [the development guide](development.md) | the plugin's skills and this guide |
+
+The image is never saved: changes reach disk only as the Tonel files the code tools write, and as
+the project's change journal, from which a crashed or rewound image is recovered (section 11). There
+is no debugger (no stepping, no other process's context), one application per image, no loading
+of an application into a running kernel (parcels, M10), and no binding beyond 127.0.0.1.
+
+**One writer per project, today.** A project's sources are written by one MCP endpoint at a time:
+a second `manytalk mcp --project` or `serve --project --mcp` for the same project is refused at
+its start by the project's lock (section 9). That will change: the administrator decided that
+there will be no refusing project lock (D139) and designed its replacement — views and agents
+told of each other's changes, the user asked to approve a write over another's work, a second
+process served read-only instead of refused ([ADR-035 K](adr/ADR-035-claude-code-mcp.md); D140) —,
+not built yet. Until then the lock stays as section 9 describes it. A browser-only
+`serve --project` takes no lock (D139), so it and an MCP endpoint may both write one project, each
+from its own image, and lose each other's changes: serve the browser and Claude from one image
+instead (section 5).
+
+## 2. The plugin
+
+`claude-code/` is a Claude Code **marketplace**, `manytalk`, of one plugin, also `manytalk`
+(ADR-035 H):
 
 | Path | What |
 |---|---|
@@ -26,14 +87,12 @@ In `main`, not released: the plugin ships with the release after 0.5.
 | `claude-code/plugins/manytalk/evals/` | the evals: cases, mocks of the server, the scratch project |
 
 - **The server.** Claude Code starts `manytalk mcp --project <the project>` at the session's start
-  and stops it at its end ([the command line](cli.md#mcp)): a fresh image built from the kernel
-  and the project's files, its code changes written back to the project's sources, never saved.
-  In `/mcp` it is `plugin:manytalk:image`; Claude Code calls its tools
-  `mcp__plugin_manytalk_image__<tool>`. Every tool, its arguments and its hints:
-  [the tools' table](../claude-code/plugins/manytalk/skills/workflow/references/tools.md),
-  generated from the image. The server's `timeout` (1 560 000 ms) is the image's own bound of a
-  call, 1 500 s, and a margin, below Claude Code's 30-minute idle window of a stdio call, so that
-  the image ends a long call and says why (ADR-035 E.4, H.2).
+  and stops it at its end: a fresh image built from the kernel and the project's files, its code
+  changes written back to the project's sources, never saved. In `/mcp` it is
+  `plugin:manytalk:image`; Claude Code calls its tools `mcp__plugin_manytalk_image__<tool>`
+  (section 7). The server's `timeout` (1 560 000 ms) is the image's own bound of a call, 1 500 s,
+  and a margin, below Claude Code's 30-minute idle window of a stdio call, so that the image ends
+  a long call and says why (ADR-035 E.4, H.2).
 - **The skills**, invoked as `/manytalk:<name>` or by Claude when their description fits:
 
   | Skill | What it teaches |
@@ -58,79 +117,669 @@ In `main`, not released: the plugin ships with the release after 0.5.
 - **The command** `/manytalk:rewind-image [unit]` (J.7; only the user invokes it): the image
   rebuilt from the files as they were at a unit's close — the unit they now match after `/rewind`,
   a checkout or a hand edit, by default — with every later change offered for `replay_entry` and
-  `replay_unit`. The workflow skill's section 9 is the agent's side of recovery.
+  `replay_unit`. The workflow skill's section 9 is the agent's side of recovery, this guide's
+  section 11 the user's.
 
-## 2. Installing it
+## 3. Setup on macOS
 
-On macOS, from a release archive (the archive of `scripts/package.sh` for a checkout):
+Walked through on 2026-11-24 from an archive of `scripts/package.sh`, unpacked under a scratch
+home directory, up to Claude Code: every command below ran as printed there. The steps marked
+**(Claude Code)** need Claude Code and await the administrator's walk-through.
 
-1. **ManyTalk in a stable place.** Unpack the archive and point a stable path at it — for example
-   `~/manytalk/current`, a symbolic link to the release's directory, swapped at an upgrade — and
-   put `manytalk` on `PATH` through a symbolic link to `~/manytalk/current/manytalk`. The binary
-   finds the kernel's corpus next to itself through the link (the archive's layout); a checkout's
-   `target/release/manytalk` has none beside it, so build the archive with `scripts/package.sh` and
-   unpack it instead.
-2. **The marketplace, once per machine**:
-   `claude plugin marketplace add ~/manytalk/current/claude-code`. Claude Code reads a marketplace
-   added from a local path in place, so an upgrade is the link swapped and the session restarted
-   (or `/reload-plugins`): no marketplace added again, no plugin reinstalled. A plugin read in place
-   is not pinned by its `version`; it is whatever the path holds (ADR-035 H.1, H.3).
-3. **The plugin, in each application's repository**:
-   `claude plugin install manytalk@manytalk --scope project`, which records the plugin in the
-   project's `.claude/settings.json` for everyone who clones it. Project scope, so that an image
-   starts only where an application is: a user-scope install would start one in every session.
-   Claude Code asks for the option `manytalk` when the plugin is enabled; accept `manytalk`, or
-   give the binary's path (also `--config manytalk=<path>` on the install, or `/config`).
-4. **The project**: `project.st` at its root, its packages under `src/<Package>/`, a test package,
-   and `build/` in its `.gitignore` ([the command line](cli.md#application-projects);
-   `examples/shapes` in the repository is one). In a directory without `project.st` the server
-   serves the kernel image with no write grant and `image_info` says so.
-5. **Start `claude` in the project.** `/mcp` shows `plugin:manytalk:image` connected; the server's
-   instructions point Claude at `manytalk:workflow`. A server marked failed shows its standard
-   error there; **Reconnect** builds a fresh image from the files.
-6. **The read-only tools allowed** (ADR-035 D.6). Claude Code asks before every MCP tool call
-   unless an allow rule says otherwise; the workflow skill grants the read-only tools only for the
-   turn that invokes it. The durable place is the project's `.claude/settings.json`:
+### 3.1 ManyTalk in a stable place
 
-   ```json
-   {
-     "permissions": {
-       "allow": [
-         "mcp__plugin_manytalk_image__image_info",
-         "mcp__plugin_manytalk_image__inspect",
-         "mcp__plugin_manytalk_image__transcript",
-         "mcp__plugin_manytalk_image__list_packages",
-         "mcp__plugin_manytalk_image__list_classes",
-         "mcp__plugin_manytalk_image__find_class",
-         "mcp__plugin_manytalk_image__describe_class",
-         "mcp__plugin_manytalk_image__method_source",
-         "mcp__plugin_manytalk_image__implementors",
-         "mcp__plugin_manytalk_image__senders",
-         "mcp__plugin_manytalk_image__class_references",
-         "mcp__plugin_manytalk_image__export_tonel",
-         "mcp__plugin_manytalk_image__classify_class",
-         "mcp__plugin_manytalk_image__diagnostics"
-       ]
-     }
-   }
-   ```
+ManyTalk comes as the release archive `manytalk-<version>-macos-arm64.tar.gz` with its SHA-256
+beside it ([the README](../README.md#the-release-archive)); from a checkout,
+`scripts/package.sh` makes the same archive in `build/release/` — a checkout's
+`target/release/manytalk` has no kernel's corpus beside it, which the archive's layout gives the
+binary. Unpack it once under `~/manytalk`, point `~/manytalk/current` at the release's directory
+and put `manytalk` on `PATH` through a link into `~/.local/bin`:
 
-   `evaluate`, `run_tests` and every code change keep asking unless the developer allows them too.
+```sh
+version=0.6.0                                   # the version in the archive's name
+cd ~/Downloads                                  # where the archive and its .sha256 are
+shasum -a 256 -c manytalk-$version-macos-arm64.tar.gz.sha256
+mkdir -p ~/manytalk
+tar xzf manytalk-$version-macos-arm64.tar.gz -C ~/manytalk
+ln -sfn manytalk-$version-macos-arm64 ~/manytalk/current
+mkdir -p ~/.local/bin
+ln -sf ~/manytalk/current/manytalk ~/.local/bin/manytalk
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+source ~/.zshrc
+manytalk --version                              # manytalk 0.6.0 (image format …)
+```
 
-Windows (`manytalk.exe`, PowerShell) is slice WS-MC4's.
+The binary finds the kernel's corpus and image next to itself through the links. If a browser
+downloaded the archive, remove the quarantine attribute after checking the digest
+(`xattr -dr com.apple.quarantine ~/manytalk/manytalk-$version-macos-arm64`; the README's
+Gatekeeper note). **An upgrade** is the link swapped — unpack the new release beside the old one
+and run `ln -sfn manytalk-<new version>-macos-arm64 ~/manytalk/current` — and the next session
+(or `/reload-plugins` in a running one) uses it: no marketplace added again, no plugin
+reinstalled (ADR-035 H.3).
 
-## 3. Resources and the `@` mention
+### 3.2 Claude Code
 
-The server also offers read-only resources for a person to pull into a conversation (ADR-035 E.7):
-`manytalk://class/{name}` and `manytalk://package/{name}` (Tonel text), `manytalk://transcript`
-and `manytalk://image`. Claude Code's documentation gives a mention's form as
-`@server:protocol://resource/path` and registers the plugin's server as `plugin:manytalk:image`; it
-shows no mention of a plugin server's resource. By that form a class reads
-`@plugin:manytalk:image:manytalk://class/Square`, which is unconfirmed until a session shows it;
-typing `@` lists the resources beside the files, searchable, so pick one from the menu. In
-`claude -p` a mention stays plain text, so the evals do not exercise it.
+Install Claude Code and sign in as its documentation says. Its MCP client
+([Claude Code's MCP page](https://code.claude.com/docs/en/mcp)) and its plugins
+([plugin marketplaces](https://code.claude.com/docs/en/plugin-marketplaces)) are what this guide
+uses; nothing of ManyTalk is installed into it but the marketplace and the plugin.
 
-## 4. Kept true to the release: the check
+### 3.3 A project
+
+A project is a directory with a `project.st`, its packages under `src/`, a test package, and
+`build/` in its `.gitignore` ([the command line](cli.md#application-projects); `examples/shapes`
+in the repository is a larger one). A first one, as a git repository:
+
+```sh
+mkdir -p ~/src/greetings && cd ~/src/greetings
+git init -q
+mkdir -p src/Greetings src/Greetings-Tests
+cat > project.st <<'EOF'
+"Greetings, a first application project."
+Project {
+	#name : 'Greetings',
+	#sources : 'src'
+}
+EOF
+printf 'build/\n' > .gitignore
+cat > src/Greetings/package.st <<'EOF'
+"Greeters."
+Package {
+	#name : #Greetings,
+	#requires : [ #'Kernel-Objects' ]
+}
+EOF
+cat > src/Greetings/Greeter.class.st <<'EOF'
+"A greeter, a value: it greets by name with its salutation."
+Class {
+	#name : #Greeter,
+	#superclass : #ValueObject,
+	#kind : #value,
+	#fields : [ #salutation ],
+	#category : 'Greetings'
+}
+
+{ #category : #'instance creation' }
+Greeter class >> salutation: aString [
+	^ self basicNew setSalutation: aString; complete
+]
+
+{ #category : #initialization }
+Greeter >> setSalutation: aString [
+	salutation := aString
+]
+
+{ #category : #greeting }
+Greeter >> greet: aName [
+	^ salutation , ', ' , aName , '!'
+]
+EOF
+cat > src/Greetings-Tests/package.st <<'EOF'
+"The tests of Greetings."
+Package {
+	#name : #'Greetings-Tests',
+	#requires : [ #Greetings, #SUnit ]
+}
+EOF
+cat > src/Greetings-Tests/GreeterTest.class.st <<'EOF'
+"Greeter's greeting."
+Class {
+	#name : #GreeterTest,
+	#superclass : #TestCase,
+	#category : 'Greetings-Tests'
+}
+
+{ #category : #tests }
+GreeterTest >> testGreet [
+	self assert: ((Greeter salutation: 'Hello') greet: 'World') equals: 'Hello, World!'
+]
+EOF
+git add . && git commit -qm 'Greetings'
+manytalk test --project .                       # 1 tests: 1 passed, 0 failed, 0 errors, 0 skipped
+```
+
+`manytalk test --project .` builds `build/Greetings.mtimage` from the kernel and `src/` and runs
+the application's tests, one fresh process each: the authority before a commit, here as later.
+
+### 3.4 The marketplace, once per machine (Claude Code)
+
+```sh
+claude plugin marketplace add ~/manytalk/current/claude-code
+```
+
+Claude Code reads a marketplace added from a local path in place, so the link of section 3.1 is
+all an upgrade changes. A plugin read in place is not pinned by its `version`; it is whatever the
+path holds (ADR-035 H.1).
+
+### 3.5 The plugin, in the project (Claude Code)
+
+```sh
+cd ~/src/greetings
+claude plugin install manytalk@manytalk --scope project
+```
+
+The install records the plugin in the project's `.claude/settings.json`, for everyone who clones
+the project. Project scope, so that an image starts only where an application is: a user-scope
+install would start one in every session. Claude Code asks for the option `manytalk` when the
+plugin is enabled; accept `manytalk`, or give the binary's path (also `--config manytalk=<path>`
+on the install, or `/config`).
+
+### 3.6 The read-only tools allowed
+
+Claude Code asks before every MCP tool call unless an allow rule says otherwise (ADR-035 D.6); the
+workflow skill grants the read-only tools only for the turn that invokes it. The durable place is
+the project's `.claude/settings.json`, beside what the install wrote there:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp__plugin_manytalk_image__image_info",
+      "mcp__plugin_manytalk_image__inspect",
+      "mcp__plugin_manytalk_image__transcript",
+      "mcp__plugin_manytalk_image__list_packages",
+      "mcp__plugin_manytalk_image__list_classes",
+      "mcp__plugin_manytalk_image__find_class",
+      "mcp__plugin_manytalk_image__describe_class",
+      "mcp__plugin_manytalk_image__method_source",
+      "mcp__plugin_manytalk_image__implementors",
+      "mcp__plugin_manytalk_image__senders",
+      "mcp__plugin_manytalk_image__class_references",
+      "mcp__plugin_manytalk_image__export_tonel",
+      "mcp__plugin_manytalk_image__classify_class",
+      "mcp__plugin_manytalk_image__diagnostics",
+      "mcp__plugin_manytalk_image__checkpoint",
+      "Bash(manytalk test --project .)"
+    ]
+  }
+}
+```
+
+These are the tools whose annotations say read-only (section 7); `checkpoint`, which the plugin's
+hooks call at every turn's end and which writes the change journal alone (section 11); and the
+workflow's proof, exactly `manytalk test --project .`. No rule for `git status` or `git diff`:
+Claude Code runs its read-only git commands without asking, and a prefix rule such as
+`Bash(git diff*)` would also allow `git difftool -x <command>`, which runs any command, and
+`git diff --output=<file>`, which writes any file — for everyone who clones the project.
+`evaluate`, `run_tests`, `open_workspace`, the replays, the rewind and every code change keep
+asking unless you allow them too; section 8 says what allowing them grants.
+
+### 3.7 The first session (Claude Code)
+
+Start `claude` in the project:
+
+```sh
+cd ~/src/greetings
+claude
+```
+
+- `/mcp` shows `plugin:manytalk:image` connected. Its first start builds the image (a second or
+  two); a server marked failed is section 9's first entry.
+- The server's instructions point Claude at `/manytalk:workflow`; ask, for example, "Add
+  `Greeter >> greetAll:`, which greets every name of a collection, with a test, and prove it".
+- What follows — as the server answered the same calls of a scripted client in the
+  walk-through —: `image_info` names the project `Greetings`, its packages and the write grant
+  `src/`; `save_method` answers the file it wrote, `Greetings/Greeter.class.st`, under the sources
+  root; `open_workspace` answers a handle and the session's number (`session 1 mcp …` in the
+  Processes view); `evaluate` in it answers `#('Hi, Ann!' 'Hi, Bob!')`; `run_tests` passes
+  `GreeterTest`'s tests in the image; `git diff` shows the method in
+  `src/Greetings/Greeter.class.st`; and `manytalk test --project .` proves the files from a fresh
+  image.
+- Leave with `/exit`: Claude Code stops the server, every workspace is closed, and what the image
+  held beyond the files is gone (section 6).
+
+## 4. Setup on Windows
+
+Written from ADR-035, the README's Windows notes and the notes of slices WS-K35, WS-K38 and WS-MC3;
+**not yet walked through**: slice WS-MC4's visit to the administrator's Windows machine walks it
+through and corrects it. The same steps as on macOS, in PowerShell with `manytalk.exe`:
+
+```powershell
+$version = '0.6.0'                              # the version in the archive's name
+cd $HOME\Downloads
+(Get-FileHash .\manytalk-$version-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-$version-windows-x86_64.zip.sha256).Split(' ')[0]   # True
+Unblock-File .\manytalk-$version-windows-x86_64.zip
+New-Item -ItemType Directory -Force $HOME\manytalk | Out-Null
+Expand-Archive .\manytalk-$version-windows-x86_64.zip -DestinationPath $HOME\manytalk
+New-Item -ItemType Junction -Path $HOME\manytalk\current -Target $HOME\manytalk\manytalk-$version-windows-x86_64 | Out-Null
+[Environment]::SetEnvironmentVariable('Path', "$HOME\manytalk\current;" + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')
+```
+
+- **A new PowerShell window** then finds `manytalk` (`manytalk --version`). The junction plays the
+  link's part and needs no administrator's rights; an upgrade removes it
+  (`cmd /c rmdir "$HOME\manytalk\current"`, which leaves the release's directory) and makes it
+  again for the new release.
+- **SmartScreen and Smart App Control**: the archive is unsigned; `Unblock-File` before the
+  extraction, and the README's notes on what Smart App Control refuses
+  ([the README](../README.md#the-release-archive)).
+- **The project**: the files of section 3.3, saved as UTF-8 by an editor, then
+  `manytalk test --project .`.
+- **Claude Code**: `claude plugin marketplace add $HOME\manytalk\current\claude-code` once, and
+  `claude plugin install manytalk@manytalk --scope project` in the project, as on macOS. Whether
+  Claude Code starts the option's default, `manytalk`, as `manytalk.exe` from `PATH` is for
+  WS-MC4 to confirm; if it does not, give the option the full path
+  (`$HOME\manytalk\current\manytalk.exe`, written out).
+- **The stop**: Claude Code closes the server's standard input and ends its process tree 300 ms
+  later, before the image's clean stop can finish (it has 5 s after the end of its input). Nothing
+  written is lost — the image is never saved, and every file is whole, written as a temporary and
+  renamed over its target —, but the last Transcript lines may not reach standard error, a change
+  that rewrites several files may be left half renamed (`git diff` shows it), and the operating
+  system releases the project's lock with the process: the next start takes it over, naming the
+  gone pid, and removes the temporaries left behind.
+- **The project's lock** is held on `build\mcp.held` beside `build\mcp.lock`, which holds the pid
+  unlocked, so that a refusal names the holder as on macOS (slice WS-K35).
+- **A console's Ctrl-C** ends `manytalk serve` and a `manytalk mcp` run by hand at once, without
+  their clean stop, and leaves the token files (catching it needs `SetConsoleCtrlHandler`,
+  approved by the administrator's decision D139 and built in WS-MC4's visit). Stop a server with
+  `stop` or its **Stop server…** button.
+- **Attaching** (section 5): the same `.mcp.json`; the MCP token's file is
+  `$HOME\.manytalk\tokens\<port>.mcp.token`, its directory inheriting the profile's owner-only
+  access, and which shell runs the `headersHelper` is for WS-MC4 to read.
+
+## 5. Attaching to a running image
+
+Attach when you want to watch and take part: the browser tools and Claude on one image, Claude's
+changes in the system browser as it makes them, its evaluations in the Processes view, your own
+edits beside them. The server is yours to start and stop (ADR-035 C.5, D.3).
+
+**Start the server** in the project, on a port of the project's own (8796 here; any free port):
+
+```sh
+cd ~/src/greetings
+manytalk serve --project . --mcp --port 8796
+```
+
+It builds the image afresh, takes the project's lock, prints the browser tools' URL with the
+page's token — `serving http://127.0.0.1:8796/?token=…` — and names the MCP token's file on
+standard error: `manytalk serve: the MCP endpoint serves http://127.0.0.1:8796/mcp; its token is
+in ~/.manytalk/tokens/8796.mcp.token` (abbreviated here). Open the URL in the browser (or add
+`--open`). Type `stop` to stop it.
+
+**The project's `.mcp.json`** names the endpoint, and a `headersHelper` that reads the MCP token
+afresh on every connection — no token in any file of the project or of Claude Code's:
+
+```sh
+cat > .mcp.json <<'EOF'
+{
+  "mcpServers": {
+    "manytalk": {
+      "type": "http",
+      "url": "http://127.0.0.1:8796/mcp",
+      "headersHelper": "manytalk mcp header --port 8796"
+    }
+  }
+}
+EOF
+manytalk mcp header --port 8796 | sed -E 's/Bearer [^"]+/Bearer <redacted>/'
+```
+
+The last line checks the helper without showing the token: `{"Authorization": "Bearer
+<redacted>"}`. Never print the header itself where a terminal's scrollback or a log keeps it.
+
+`manytalk mcp header --port 8796` prints the header from the default token file of the server on
+that port, so `.mcp.json` names no home path and may be committed. **(Claude Code)** Start
+`claude` in the project: it asks once whether to use the project's servers, and `/mcp` shows
+`manytalk` connected. The tools are the same, called `mcp__manytalk__<tool>`, so the allow rules
+of section 3.6 need their `mcp__manytalk__` twins (`mcp__manytalk__image_info` and so on) for this
+server.
+
+- **The plugin's own server is refused meanwhile.** With the plugin installed in the project,
+  Claude Code also starts `plugin:manytalk:image`, whose `manytalk mcp --project` meets the lock
+  the server holds and exits at once: `/mcp` shows it failed, and its standard error says
+  `manytalk mcp: the project's lock …/build/mcp.lock is held by process <pid>, another manytalk
+  serving this project's MCP endpoint (…); refused`. That is expected while you attach: Claude
+  works through `manytalk`, and the skills, which name the tools by their short names, hold for
+  both servers (the workflow skill's grant of the read-only tools names the plugin's alone).
+  Start the server before `claude`: a session started first holds the lock through the plugin's
+  server, and `serve --project . --mcp` is refused. To keep `/mcp` free of the failed server,
+  disable `plugin:manytalk:image` for the project in `/mcp`, which Claude Code remembers per
+  project, and enable it again when you go back to the plugin's own image. By the administrator's
+  decision D140 (K6 (b)) the second process will start read-only instead of being refused
+  (slice WS-MV5).
+- **A second Claude Code session** in the project attaches to the same server through the same
+  `.mcp.json`: one image, one lock, each session in workspaces of its own.
+- **The browser beside.** Each workspace is a session row of the Processes view
+  (`session <n> [mcp] <name>`, its evaluator beside it); a tab's **Cancel…** cancels a workspace's
+  evaluation, and **Stop server…** stops the server and every workspace with it. The browser and
+  the agent hold separate tokens: the page's token opens the page and `/ws` alone, the MCP token
+  `/mcp` alone (section 8).
+- **Editing beside Claude, today.** A save names the epoch it read the method at, so a method the
+  browser changed since is refused `stale` to Claude, never overwritten unseen; a code tool given
+  a workspace reports in its reply the latest changes made elsewhere since that workspace's last
+  call; and a browser editor whose method changed shows "changed elsewhere", keeping your text.
+  What is missing today — Claude learning of your edits before it acts on them, the browser
+  showing who changed what, your approval asked before Claude replaces your version — is section
+  K's design ([ADR-035 K](adr/ADR-035-claude-code-mcp.md)), not built yet.
+- **Stopping.** `stop`, the page's **Stop server…**, or on macOS Ctrl-C (which removes both token
+  files first) ends the server; Claude Code retries a dropped HTTP server five times, then marks
+  it failed. A restart makes both tokens afresh, and the helper reads the new file: **Reconnect**
+  in `/mcp` needs no edit.
+- **The browser on the plugin's image instead**: `manytalk mcp --web-port <n> --token-file <file>`
+  shares the stdio server's image with the browser tools ([the command line](cli.md#mcp)); the
+  plugin's server passes neither option, so that use needs a `.mcp.json` entry of the project's
+  own in place of the plugin.
+- **Read-only**: `manytalk serve --project . --mcp --mcp-tools read --port 8796` lists 14 tools —
+  browsing, the transcript, `image_info`, the diagnostics and `checkpoint`, which writes the change
+  journal alone — and no request on `/mcp` evaluates, changes code or cancels (section 8).
+
+## 6. The workflow
+
+The workflow skill teaches it; this is its outline (ADR-035 F).
+
+1. **Orient**: `image_info` (the project, its packages, the write grant, the changes not written,
+   the open workspaces), then `list_packages`, `find_class`, `describe_class`, `method_source`.
+2. **Change in the image** through the code tools — `save_method`, `define_class`,
+   `define_package`, `remove_method`, `remove_protocol`, `remove_class`, `remove_package` —, never
+   by evaluation. Each reply names the files `written` and its `warnings`; a write that failed
+   never undoes the image's change, and saving again closes the gap.
+3. **Try**: `open_workspace`, then `evaluate` and `inspect` in it; `run_tests` runs the
+   application's tests in the image; `close_workspace` at the end.
+4. **Review** the files: `git status` and `git diff` of the sources root, from Claude Code's
+   shell.
+5. **Prove the files**: `manytalk test --project .` builds a fresh image from both roots and runs
+   every test; what the image held and the files do not is found here.
+6. **Commit** by the project's own rules.
+
+- **What is not written** (F.3). The writer deletes no file: a removal's reply names the file to
+  delete, and Claude deletes it (`git rm`); a class moved to another package leaves its old file,
+  named the same way. A method an evaluation installs (`addSelector:withMethod:` with a method it
+  compiled) or a global it binds (`Smalltalk at:put:`) is the image's alone: `image_info` lists
+  it among the changes not written and the next replies warn about it; saving it through
+  `save_method` writes it.
+- **Files edited on disk** while the image runs — by hand, a checkout, Claude Code's own edit of a
+  Tonel file or its `/rewind` — are not taken into the image (F.4), but noticed: a call whose
+  target's file changed is refused `filesChanged`, and the image is rebuilt from the files by a
+  rewind (section 11). Change a loaded package through the tools. Section K's design offers to take
+  such files in with the user's approval; not built yet.
+- **Close a unit** when a piece of work is done: `checkpoint`, which the plugin's hooks also call
+  at every turn's end, snapshots the project's files into the change journal (section 11).
+- **A stop or a crash** loses the image's state alone — objects, workspaces, handles, changes made
+  by evaluation; the next start is a fresh image from the files (F.5).
+- **Kernel code is read-only** under a project: a change to a kernel method, class or package is
+  refused before effect, with the fix in its text; a new method on a kernel class is filed under
+  an extension category of an application package (`*Greetings`) and lands in
+  `src/Greetings/<Class>.extension.st` ([serving a project](cli.md#serving-a-project)).
+
+## 7. The tools and resources
+
+The image's tools, generated from the image by `python3 -B tools/plugin_check.py --write` (ADR-035
+E.2, H.5) — over stdio Claude Code calls each `mcp__plugin_manytalk_image__<tool>`, attached
+`mcp__manytalk__<tool>`. Every tool's description and arguments:
+[the workflow skill's tools reference](../claude-code/plugins/manytalk/skills/workflow/references/tools.md),
+generated the same way.
+
+<!-- tools: generated by tools/plugin_check.py --write from the image; do not edit -->
+
+Toolset 1. `?` marks an optional argument; the hints are the tools' own annotations.
+
+| Tool | Arguments | Hints | What it does |
+|---|---|---|---|
+| `image_info` | — | read-only, idempotent | Image information |
+| `open_workspace` | `name`? | — | Open a workspace |
+| `close_workspace` | `workspace` | destructive, idempotent | Close a workspace |
+| `evaluate` | `workspace`, `source`, `arguments`?, `timeoutSeconds`? | destructive | Evaluate Smalltalk |
+| `inspect` | `workspace`, `handle`, `from`?, `limit`? | read-only, idempotent | Inspect an object |
+| `release` | `workspace`, `handles` | idempotent | Release handles |
+| `transcript` | `since`? | read-only, idempotent | Read the transcript |
+| `list_packages` | `workspace`? | read-only, idempotent | List packages |
+| `list_classes` | `package`, `workspace`? | read-only, idempotent | List classes |
+| `find_class` | `pattern`, `limit`?, `workspace`? | read-only, idempotent | Find a class |
+| `describe_class` | `class`, `identityHash`?, `workspace`? | read-only, idempotent | Describe a class |
+| `method_source` | `class`, `side`, `selector`, `workspace`? | read-only, idempotent | Read a method |
+| `implementors` | `selector`, `from`?, `limit`?, `workspace`? | read-only, idempotent | Implementors |
+| `senders` | `selector`, `from`?, `limit`?, `workspace`? | read-only, idempotent | Senders |
+| `class_references` | `class`, `from`?, `limit`?, `workspace`? | read-only, idempotent | Class references |
+| `export_tonel` | `class`?, `package`?, `workspace`? | read-only, idempotent | Export Tonel |
+| `classify_class` | `definition`, `class`?, `package`?, `workspace`? | read-only, idempotent | Classify a class header |
+| `save_method` | `class`, `side`, `source`, `category`?, `epoch`?, `workspace`? | destructive, idempotent | Save a method |
+| `remove_method` | `class`, `side`, `selector`, `workspace`? | destructive, idempotent | Remove a method |
+| `remove_protocol` | `class`, `side`, `protocol`, `selectors`?, `workspace`? | destructive, idempotent | Remove a protocol |
+| `define_class` | `package`, `definition`, `comment`?, `methods`?, `newVersion`?, `workspace`? | destructive | Define a class |
+| `remove_class` | `class`, `workspace`? | destructive, idempotent | Remove a class |
+| `define_package` | `name`, `comment`?, `requires`?, `workspace`? | destructive | Define a package |
+| `remove_package` | `name`, `workspace`? | destructive | Remove a package |
+| `run_tests` | `workspace`, `class`?, `kernel`?, `package`?, `selector`?, `timeoutSeconds`? | — | Run tests |
+| `diagnostics` | `view`, `limit`?, `workspace`? | read-only, idempotent | Diagnostics |
+| `cancel_evaluation` | `pid` | idempotent | Cancel an evaluation |
+| `collect_garbage` | `compacting`? | idempotent | Collect garbage |
+| `checkpoint` | `backgroundTasks`?, `intent`?, `label`? | idempotent | Checkpoint |
+| `replay_entry` | `seq`, `workspace`? | destructive | Replay an offered entry |
+| `replay_unit` | `unit`, `workspace`? | destructive | Replay an offered unit |
+| `rewind_image` | `force`?, `unit`? | destructive | Rewind the image |
+
+The resources, read-only, for a person's `@` mention:
+
+| URI | Name | What it holds |
+|---|---|---|
+| `manytalk://image` | image | What image_info answers, as JSON. |
+| `manytalk://transcript` | transcript | The image's Transcript output the endpoint keeps. |
+| `manytalk://class/{name}` | class | A class's Tonel text |
+| `manytalk://package/{name}` | package | A package's Tonel text |
+
+<!-- /tools -->
+
+**The `@` mention** (E.7). The resources are for a person to pull into a conversation. Claude
+Code's documentation gives a mention's form as `@server:protocol://resource/path` and registers
+the plugin's server as `plugin:manytalk:image`; it shows no mention of a plugin server's resource.
+By that form a class reads `@plugin:manytalk:image:manytalk://class/Greeter`, which is unconfirmed
+until a session shows it; typing `@` lists the resources beside the files, searchable, so pick one
+from the menu. In `claude -p` a mention stays plain text.
+
+**Limits** (E.4, E.6). `evaluate` stops at its `timeoutSeconds`, 60 by default and at most 1 500
+over stdio, 240 attached; `run_tests` limits each test to 10 s by default. An evaluation's print
+string is cut at 10 000 characters; lists come a hundred at a time. `export_tonel` declares a
+result of up to 200 000 characters, above Claude Code's 50 000 at which it saves a result to a
+file.
+
+## 8. Security and permissions
+
+Whoever reaches the endpoint controls the image: evaluation is remote code execution by design,
+as for a browser tab ([SECURITY.md](../SECURITY.md); ADR-035 D.1). An agent may evaluate
+anything; under a project it may also write the application's sources, never the kernel's.
+
+**Over stdio** there is no credential: the channel is the pipes of the process Claude Code
+started. No port is bound and no token made unless `--web-port` asks (D.2).
+
+**Attached, two tokens** (D.3; the administrator's decision D119, question 9):
+
+| | The page's token | The MCP token |
+|---|---|---|
+| Opens | the page and `/ws` | `/mcp` |
+| Presented as | `?token=` in the URL | `Authorization: Bearer <token>`, never in a URL |
+| Travels | on the serving line (standard output, once), the address bar and the tab's storage, every `/ws` upgrade, `--open`'s command line, a `--token-file` | its file, through `manytalk mcp header`'s output into Claude Code, and the header of each `POST` over the loopback |
+| Its file | only with `--token-file <file>` | `~/.manytalk/tokens/<port>.mcp.token` (`--mcp-token-file`), mode 0600, outside every project |
+| On the other's routes | `401` on `/mcp`, a wrong token there | `403` on the page and `/ws` |
+
+Both are made afresh at every start and die with the server; their files are removed at a clean
+stop and, on macOS and Linux, at `SIGINT`, `SIGTERM` and `SIGHUP`. The MCP token never appears on
+a command line, in an environment, on standard output or error, in a reply or a log: no process
+listing shows it. Its file lies in your home, outside the project, because Claude Code reads files
+under its working directory without asking. Every request must also name the server in its `Host`
+header, and a request carrying another site's `Origin` is refused, so that a page in a browser
+cannot rebind to the server.
+
+**The allow rules** (D.6) of section 3.6 let the read-only tools run without asking; every other
+tool asks ([Claude Code's permissions](https://code.claude.com/docs/en/permissions)). Allowing
+`evaluate` — or `mcp__plugin_manytalk_image__*` — gives Claude the image without a prompt: any
+code, any of its process's authority, the application's files written. Allow by tool, in the
+project's `.claude/settings.json` for the team or `.claude/settings.local.json` for yourself.
+
+**The read-only profile**, `--mcp-tools read` (D.5), lists and answers browsing, the transcript,
+`image_info` and the diagnostics alone: no workspace, no evaluation, no code change, no cancel.
+
+- **Attached** (`serve --mcp --mcp-tools read`) it is a boundary for an agent that never sees the
+  page's token: no request on `/mcp` evaluates or changes code, and the MCP token opens nothing
+  else.
+- **Over stdio** it is a profile, not a boundary: the process that starts the image owns it, and
+  an agent able to change the server's configuration or to run `manytalk` starts its own image
+  without it.
+- **Neither is a sandbox** for an agent with a shell or file access under your account: it could
+  read the page's token where it lies (a terminal's scrollback, a `--token-file`), run its own
+  `manytalk serve` or `mcp` on the project with every tool, or edit the sources directly. For an
+  agent the profile should hold, deny it those in the settings it runs under — the shells, writes,
+  reads of the token files and the plugin's own server, which serves every tool —, and allow the
+  attached server's read-only tools by name, for example in the project's
+  `.claude/settings.local.json`:
+
+  ```json
+  {
+    "permissions": {
+      "allow": [
+        "mcp__manytalk__image_info",
+        "mcp__manytalk__transcript",
+        "mcp__manytalk__list_packages",
+        "mcp__manytalk__list_classes",
+        "mcp__manytalk__find_class",
+        "mcp__manytalk__describe_class",
+        "mcp__manytalk__method_source",
+        "mcp__manytalk__implementors",
+        "mcp__manytalk__senders",
+        "mcp__manytalk__class_references",
+        "mcp__manytalk__export_tonel",
+        "mcp__manytalk__classify_class",
+        "mcp__manytalk__diagnostics"
+      ],
+      "deny": [
+        "Bash",
+        "PowerShell",
+        "Edit",
+        "Write",
+        "Read(~/.manytalk/**)",
+        "mcp__plugin_manytalk_image"
+      ]
+    }
+  }
+  ```
+
+  with the server started as `manytalk serve --project . --mcp --mcp-tools read --port 8796`, its
+  serving line kept out of the agent's reach (another terminal), and no `--token-file` the agent
+  could read. By name, not `mcp__manytalk__*`: `settings.local.json` holds for every session in
+  the project, and a full server started later on the same entry and port would otherwise get
+  `evaluate` and every code change without a prompt; by name, its other tools ask. `PowerShell`
+  is Claude Code's shell on Windows without Git Bash, which a `Bash` rule does not cover. Deny
+  rules win over allow rules; add a `Read(…)` deny for any other place a page URL lies. What these
+  rules give is that much: no shell, no file written by Claude Code's own tools, no token file
+  read, and the attached server's other tools and the plugin's server held back. They are no
+  sandbox: a tool or server this list does not name keeps its own rules, so review the session's
+  other permissions too.
+
+**Results are data** (D.7). A print string, a source, transcript text or a test's message may
+carry text the application took from outside; the server marks nothing as an instruction, and the
+skills tell Claude to read results as data — still, review what an agent proposes after reading
+untrusted data.
+
+**Logs** (D.8). Over stdio the Transcript — whatever an evaluation prints — goes to standard
+error, which Claude Code may keep in its logs. Whether Claude Code's debug logs record a helper's
+headers is unconfirmed: treat a debug log of an attached session as holding the MCP token.
+
+## 9. Troubleshooting
+
+| What you see | What it means, and what to do |
+|---|---|
+| `/mcp` shows the server failed | Its standard error says why: the build's errors with file and line, a usage error, the lock. Whether `/mcp` shows a stdio server's standard error is not documented: `manytalk build --project .` in the project prints the build's errors, and while a server holds the project's lock, `build/mcp.lock` holds its pid. Do not start `manytalk mcp --project .` by hand after a crash: its start would recover the session and end it, and the next session would not offer what came after the unit. Fix the cause and **Reconnect**; a fresh image is built from the files. |
+| A start refused: `the project's lock …/build/mcp.lock is held by process <pid>` | Today one MCP endpoint serves a project: another `manytalk mcp` (a second Claude Code session in the project) or a `manytalk serve --project --mcp` holds the lock. Attach to that server (section 5), or end the other session or server. A lock whose holder is gone is taken over at the next start, naming the gone pid. This refusal goes away with ADR-035 K's design (D139, D140), not built yet. |
+| `manytalk mcp: removed …/.<name>.writing-<pid>-<n>, a temporary file an interrupted write left` | A write of a process that ended mid-write (a kill, a crash, Windows' stop) left its temporary; the start removed it. Check `git status`: the change it belonged to may be half written. |
+| The image disagrees with the files, or a call is refused `filesChanged` | Files were changed on disk while it ran — a hand edit, a checkout, `/rewind` (section 6): the refusal names them and the unit they match. Rebuild the image from them with `/manytalk:rewind-image` (section 11), or restart `serve` when attached. |
+| A call answered `restarted`, a workspace's handle `closed` | A rewind rebuilt the image: open a new workspace; the reply of the rewind lists what is offered. |
+| After a crash, entries offered | The start recovered to the last closed unit (section 11): replay what you still want with `replay_entry` or `replay_unit`; evaluate again what is still needed. |
+| `journalClosed`, recovery down to the snapshots | The journal reached its cap of 256 MiB; the session goes on without it. The next start after a clean stop begins a new journal. |
+| A reply's warning that a file was not written, or a change listed as not written in `image_info` | A write failed — save again —, or the change was made by evaluation: save it through the code tools, or let it go with the image. A removal's warning names a file to delete by hand. |
+| `stale` from `save_method` | The method changed since the epoch Claude read: read it again, merge, save with the new epoch. |
+| `401` on `/mcp` after a restart | The helper presented an old token: the server's new token is in its file, which the helper reads at every connection; **Reconnect**. Still `401`: check that `.mcp.json`'s port and the helper's `--port` name the server's port, and that `manytalk` is on the `PATH` of the shell that runs the helper. |
+| `Unhandled NetError: cannot listen on 127.0.0.1 port 8796` | Another process holds the port: stop it or choose another port, in the command and in `.mcp.json`. |
+| `manytalk mcp header` prints a token, yet `/mcp` refuses it | A server ended without its clean stop (`SIGKILL`, a crash, a Windows console's Ctrl-C) left its token file; the next start on that port replaces it. Meanwhile whatever listens on the port would receive the client's requests. |
+| A call moves to the background, or ends naming a limit | Claude Code moves a call still running after two minutes to a background task; the image ends an evaluation at its `timeoutSeconds` (60 s by default) and a test at its limit, with a reply naming the limit. Give a longer limit for known long work; a `cancel_evaluation` or **Cancel…** in the browser ends one at once. |
+| A result saved to a file | Claude Code keeps a result over 50 000 characters in a file the model reads on demand: ask for less (a class rather than a package), or let Claude read the file. |
+| Windows: the last Transcript lines missing, a lock taken over at the next start | Claude Code's stop ends the process 300 ms after closing its input (section 4); nothing written is lost. |
+
+## 10. Testing ManyTalk this way
+
+The administrator tests ManyTalk as an application developer (ADR-035 A.3): an application of
+one's own, in a project of its own, built over a release's kernel — never the repository's
+`corpus/` (`serve --mcp --sources-dir corpus/` is not refused, but neither the plugin nor the
+skills support it, and the kernel's protection holds under `--project` alone).
+
+- **Report** what goes wrong against ManyTalk, with `manytalk --version`, the server's standard
+  error (in `/mcp`), `image_info`'s reply, the steps, and what Claude Code reported.
+- **A trace** of every line in and out — what Claude Code sent and was answered, sources and print
+  strings among them, no token — is `manytalk mcp --trace-file <file>`. The plugin starts its
+  command with fixed arguments, so let its option `manytalk` name a wrapper that adds the option
+  and keeps the signals Claude Code sends the server (`exec`):
+
+  ```sh
+  mkdir -p ~/.manytalk/traces
+  cat > ~/.local/bin/manytalk-traced <<'EOF'
+  #!/bin/sh
+  exec manytalk "$@" --trace-file "$HOME/.manytalk/traces/latest.trace"
+  EOF
+  chmod +x ~/.local/bin/manytalk-traced
+  ```
+
+  then set the plugin's option to `manytalk-traced` (section 3.5) for the session to trace. The
+  file is replaced at each start and readable by you alone; read it before sharing it.
+- **The evals** (section 13) measure the skills over time.
+
+## 11. Recovery
+
+Under `manytalk mcp --project` and `serve --project --mcp` the image keeps the project's **change
+journal**, so that a crash, a kill or a rewind of the files costs the image's own state, never a
+change written or journaled, and the image is rebuilt from the files as they were at a known point
+([ADR-035 J](adr/ADR-035-claude-code-mcp.md); the administrator's decision D122; slice WS-RJ1).
+The workflow skill's section 9 tells Claude the same.
+
+- **The journal**, `build/journal/` (git-ignored with `build/`): `journal.jsonl`, one line for
+  every code change — with the source it replaced and the files written —, every evaluation — its
+  source and its print string cut at 1 000 characters —, every test run and every unit's close;
+  `units/<n>.json`, each unit's snapshot of the sources root's Tonel files (each path with its
+  SHA-256); `store/`, their contents kept once; `previous/1` to `previous/4`, the four sessions
+  before this one. Every line is appended before the reply of the call that made it, and the file
+  is synced at each unit's close.
+- **Units.** Recovery goes back to a unit, never to a single message. Unit 0 closes at the start.
+  A unit closes at an end intent followed by a quiet point, a moment with no call in flight:
+  `checkpoint`, which the workflow skill calls when a piece of work is done, and the plugin's hooks
+  (section 2), which call it at a turn's end and before the next prompt — hints, 5 s at most, that
+  add nothing to the context and hold the close while background tasks run. No unit closes while
+  the files differ from the image.
+- **After a crash or a kill.** A start that finds the journal without its clean stop recovers the
+  session to its last closed unit: the image's own writes since are taken back from the store, files
+  changed otherwise — a hand edit, a checkout — are kept as found, the methods evaluations had
+  installed are installed again (not written), and the image is built afresh from the files, byte
+  for byte the build of those files. What came after the unit is **offered**: `image_info`'s
+  `recovery` and the next reply list the files restored and kept and the entries by `seq` and unit.
+  `replay_entry` (`seq`) and `replay_unit` (`unit`) apply a code change again, each only if its
+  target is still as the entry found it, else `stale`; an evaluation is offered with its source and
+  never run again by itself — it had effects outside the image —, so Claude evaluates again what is
+  still needed. Over stdio, **Reconnect** in `/mcp` starts the recovering image; attached, restart
+  `serve`. A restart from inside one `manytalk mcp`, supervised, comes with slice WS-RJ2.
+- **Files changed under the image** — Claude Code's `/rewind`, which restores the files Claude's
+  own file tools changed and not the image's writes, a checkout, a hand edit. Before every call the
+  image compares the sources root with its last snapshot and its own writes. A call whose target's
+  file differs — the class's file or an extension file of it, the package's directory — is refused
+  before any effect with `filesChanged`, naming the files and the unit they now match; every other
+  call goes on and reports the difference. A file a removal's reply asked to be deleted is expected
+  absent.
+- **The ways on are the user's.** Claude names the files and asks. `/manytalk:rewind-image [unit]`,
+  a command only the user invokes, or `rewind_image` on the user's word, rebuilds the image from the
+  files as they were at a unit's close — by default the unit the files match, else the last closed
+  one —, keeps hand edits as found unless `force` restores over them (they stay in the store
+  either way), and offers every later change for `replay_entry` and `replay_unit`, so that a
+  rewind that went too far is undone with `replay_unit`. The old workspaces' handles answer
+  `closed`, and calls in flight `restarted`: open a new workspace. Attached, the image cannot
+  restart in place: `rewind_image` is refused with the fix, and a restart of the server recovers
+  the same way. Claude has no way to take the changed files as they are into a unit: that waits
+  for the user's approval by MCP elicitation (ADR-035 K.4 item 6, slice WS-MV3); until then the
+  user rewinds or restarts.
+- **Privacy** (J.8; [SECURITY.md](../SECURITY.md)). The journal keeps the sources of evaluations
+  and their print strings — whatever Claude typed or an evaluation printed, secrets included — for
+  the last five sessions, and every replaced source. No prompt text reaches it: the hooks pass
+  none. Its directory is owner-only (0700, its files 0600, on POSIX; on Windows a project outside
+  the user's profile does not inherit the profile's owner-only access, which WS-MC4 verifies).
+  Remove `build/journal/` to forget the sessions. Recovery reads the journal as untrusted data:
+  every line validated, a line that fails stopping the reading and set aside, a stored file checked
+  against its hash, a source compiled under the session's rules and never evaluated for being
+  there.
+
+## 12. Kept true to the release: the check
 
 **The rule** (ADR-035 H.5, as [the command line's page](development.md#conventions) has its own): a
 change that adds, removes or changes a tool, its arguments or results, a project option, or a
@@ -159,8 +808,10 @@ python3 -B tools/plugin_check.py --static           # the checks that need no bi
   `mcp__plugin_manytalk_image__<tool>` anywhere, or an inline code span that is a snake_case word —;
   every mock mocks a tool of the table; the commands' files are read as the skills are, and every
   hook of type `mcp_tool` calls `plugin:manytalk:image`, a tool of the table with that tool's
-  arguments, within J.5's 5 seconds (slice WS-RJ1); the workflow skill's `references/tools.md` and
-  the evals' `mocks/image/_tools.json` are the table's renderings;
+  arguments, within J.5's 5 seconds (slice WS-RJ1);
+- **generated**: the workflow skill's `references/tools.md`, the evals' `mocks/image/_tools.json`
+  and this page's table of section 7, between its `tools` comments, are the image's table's
+  renderings;
 - **examples**: every example a skill marks evaluates to what it shows, under
   `manytalk run --eval` over the fresh image — a fenced block ```` ```smalltalk run ```` ends with
   its expected standard output, one `"=> <line>"` comment a line (a `"` inside doubled); a block
@@ -177,10 +828,11 @@ python3 -B tools/plugin_check.py --static           # the checks that need no bi
   agent and no automatic check runs `claude`, even where it is installed (the integrator's ruling
   on H.5, for the administrator to confirm; ADR-035's notes of slice WS-CC1).
 
-`--write` regenerates `tools.md`, `_tools.json`, the scratch project's script with every case's
-copy, and the agent mock's copy of the project's sources; commit what it changes.
+`--write` regenerates `tools.md`, `_tools.json`, this page's table, the scratch project's script
+with every case's copy, and the agent mock's copy of the project's sources; commit what it
+changes.
 
-## 5. The evals
+## 13. The evals
 
 `claude-code/plugins/manytalk/evals/` holds the plugin's evals in `claude plugin eval`'s format:
 a directory per case with its `prompt.md`, `case.yaml` and `graders/`, run by Claude Code in a

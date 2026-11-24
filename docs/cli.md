@@ -132,8 +132,11 @@ directory given beside it (`build`, `lint`).
   `local`, `dynamic` and `once` facilities are built as `classDefine` builds a run-time class's
   (ADR-021 C.8), its class-side `initialize` methods run in ordinary processes — in the packages'
   load order, superclasses first, under ADR-011 E.3 as a run-time class's, so that one storing a
-  fresh identity object into a class-side binding fails the build with the violation's text —, and
-  its class sides are sealed. `build` reports the step's line, `load: …`.
+  fresh identity object into a class-side binding fails the build with the violation's text — a
+  facility made by hand among them, `DynamicBinding default:`, `ProcessLocal fresh:` or `WriteOnce
+  rule:`: an application declares its forms in the header ([getting started, section
+  4](getting-started.md#4-change-the-corpus)) —, and its class sides are sealed. `build` reports
+  the step's line, `load: …`.
 - **The corpus hash** of a project image is the one definition over the packages of both roots in
   their load order, the kernel's first; over the kernel's root alone it is the kernel image's hash,
   unchanged. `verify --project` therefore proves the kernel's sources and the application's: an
@@ -293,11 +296,15 @@ under `--heap-fixed`, which has no ceiling.
 administrator's decision D138; slice WS-FC6): between collections a copying heap touches its idle
 semispace ahead of the next copy, up to the live words, their growth since the last collection and
 the copy's tails, so that the copy does not pay the first touch of its pages. After a requested
-collection (`RuntimeDiagnostics collectGarbage` or `collectCodeGarbage`, a save's) no growth is expected: a program that
-asks for a collection after its setup is not given pages its next copy may never use (rung 10 at
-1 GiB under the reference executor with the frozen code region: a footprint of about 4 480 MiB
-where it was 5 000; ADR-033 H.5). A live set that grows after the request pays its new pages'
-first touch in its next full collection, about 50 µs per MiB on the release machine.
+collection (`RuntimeDiagnostics collectGarbage` or `collectCodeGarbage`, a save's) no growth is
+expected: a program that asks for a collection after its setup is not given pages its next copy
+may never use (rung 10 at 1 GiB under the reference executor with the frozen code region: a
+footprint of about 4 480 MiB where it was 5 000; ADR-033 H.5). The trade: a live set that grows
+after the request pays its new pages' first touch inside its next full collection's pause, at the
+first-touch cost per MiB ADR-032 F item 3 gives — about 50 µs on the release machine (Apple
+Silicon), 178 µs on the Linux machine and 207 µs on the Windows machine (both x86-64) —, so
+100 MiB of growth adds about 5 ms to that pause on the release machine and 18 to 21 ms on the
+x86-64 machines, once.
 
 **`--heap-fixed SIZE`** (E.8; ADR-031 J.2's hold of slice WS-K15, spelt `--heap-limit` until
 slice WS-R1P.3) holds the heap at SIZE instead, below `2048G` (`HeapConfig::fixed_words`): the rule
@@ -576,6 +583,9 @@ primitives its methods declare this binary implements, and how many of its metho
 the packages in load order with their temporaries and class-variables policies (ADR-012 §6,
 ADR-014 §6), classes, methods and requirements, and the class-side variables declared with a form.
 It takes exactly one path and no option but `--help`; a runtime option before it is a usage error.
+It takes no `--project` either: a project's image is `<dir>/build/<name>.mtimage`, which `build
+--project` writes, and its sources root is no corpus on its own, its packages requiring the
+kernel's.
 
 ### `verify`
 
@@ -689,7 +699,7 @@ not on the terminal.
 | `--token-file <file>` | Also writes the URL with the page's token to the file, for a script (ADR-035 D.3; slice WS-MC3): created afresh, readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the serving line and removed at a clean stop and at `SIGHUP`, `SIGINT` and `SIGTERM` — only while it is still the file this server wrote, so that a second server given the same path keeps its own. It replaces only an empty file or one manytalk wrote; a link, a directory or another file at the path is refused, exit 1, and so is the path of `--mcp-token-file`: each token has a file of its own |
 | `--mcp` | Also serves the image's MCP endpoint at `/mcp` ([below](#the-mcp-endpoint-at-mcp)) |
 | `--mcp-token-file <file>` | With `--mcp`: the file the MCP token is written to, alone — by default `~/.manytalk/tokens/<port>.mcp.token`, in the user's home and outside every project —, under `--token-file`'s rules; standard error names the file, never the token. Without `--mcp` a usage error |
-| `--mcp-tools all\|read` | With `--mcp`: every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md)) — browsing, the transcript, `image_info` and the diagnostics alone —, a boundary here: no request on `/mcp` evaluates, changes code or cancels, and the MCP token opens nothing else. Without `--mcp` a usage error |
+| `--mcp-tools all\|read` | With `--mcp`: every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md)) — browsing, the transcript, `image_info`, the diagnostics and `checkpoint` (which writes the journal, not code) alone —, a boundary here: no request on `/mcp` evaluates, changes code or cancels, and the MCP token opens nothing else. Without `--mcp` a usage error |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 Both directories must exist and be directories (else exit 1). Under `--sources-dir` the image may
@@ -748,7 +758,8 @@ Streamable HTTP, beside the page and `/ws` on the same image: Claude Code, or an
 attaches to the running image, which a browser tab may share — under `--project` the endpoint's
 code tools write the project's sources root, as the browser does. Standard error names the MCP
 token's file once, `manytalk serve: the MCP endpoint serves http://127.0.0.1:<port>/mcp; its token
-is in <file>`.
+is in <file>`. A project's `.mcp.json` entry for Claude Code, with `manytalk mcp header` as its
+`headersHelper`: [attaching to a running image](claude-code.md#5-attaching-to-a-running-image).
 
 - **The MCP token**, a token of its own, made afresh at every start as the page's is, is presented
   only as `Authorization: Bearer <token>` on `/mcp`: a missing or wrong one — the page's among them
@@ -806,7 +817,8 @@ client — starts the command and owns the image. Each message is one line of JS
 revision 2026-07-28 served statelessly and the legacy ones through `initialize`; **standard output
 carries the endpoint's messages alone**, and everything else — the build's messages, the
 Transcript, the command's own notes — goes to standard error. No port is bound and no token is made
-or printed unless `--web-port` asks (D.2).
+or printed unless `--web-port` asks (D.2). The Claude Code plugin `manytalk` starts it for the
+session's project ([Developing applications with Claude Code](claude-code.md)).
 
 | Option | What it does |
 |---|---|
@@ -815,7 +827,7 @@ or printed unless `--web-port` asks (D.2).
 | `--web-port <n>` | Also serves the browser tools on 127.0.0.1 at the port (0 picks a free one) on the same image, sharing its sources writer, so that the developer watches the agent's work; a tab's **Cancel…** of a workspace's evaluation reaches the endpoint. Needs `--token-file` |
 | `--token-file <file>` | With `--web-port`: the file the browser tools' URL, with the page's token, is written to — created afresh, readable by its user alone (mode 0600 on POSIX), removed at a clean stop; standard error names the file, never the token ([SECURITY.md](../SECURITY.md)). It replaces only an empty file or one it wrote; a link, a directory or another file at the path is a usage error |
 | `--trace-file <file>` | Copies every line read and every message written, each after the milliseconds since the start and `<` or `>`, to the file, created afresh and readable by its user alone: what the client sent and was answered, sources and print strings among them. It replaces only an empty file or a trace; anything else at the path is a usage error |
-| `--mcp-tools all\|read` | Every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md); slice WS-MC3): browsing, the transcript, `image_info` and the diagnostics alone. Over stdio a profile, not a boundary: the process that starts the image owns it |
+| `--mcp-tools all\|read` | Every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md); slice WS-MC3): browsing, the transcript, `image_info`, the diagnostics and, since slice WS-RJ1, `checkpoint` (it writes the journal, not code) alone. Over stdio a profile, not a boundary: the process that starts the image owns it |
 | `--list-tools` | Prints the tool table of a fresh image — the `tools/list` definitions, one JSON object a line, in the table's order — and exits 0, serving nothing (ADR-035 H.5); with `--project` it builds the project's image under the project's lock, as a start does; not with `--web-port` or `--trace-file` |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
@@ -857,7 +869,7 @@ every call the endpoint compares the sources root with its last snapshot and its
 file that no longer matches (Claude Code's rewind, a checkout, a hand edit) refuses the code tools
 that write its class or package — a file a removal's reply asked to delete is expected —, and no
 unit closes until `rewind_image` rebuilds the image from the files in the same process, the channel
-kept, or `checkpoint { accept: true }`, on the user's word, takes them as they are. `manytalk serve
+kept (taking the files as they are needs the user's approval, which WS-MV3 brings). `manytalk serve
 --project --mcp` keeps the journal and recovers at its start in the same way; its `rewind_image`
 asks for a restart of the server. Nothing of `build/journal/` is committed.
 
@@ -872,7 +884,9 @@ on standard error naming the file, exit 1. It takes no runtime option.
 ### `convert`
 
 `manytalk convert <dir> [options]` converts the Tonel packages of a corpus or of one package
-directory between classic Smalltalk and ManyTalk's defaults, with the compiler's own analysis
+directory — of a project, its sources root (`<dir>/src`) or one of its packages, not the project's
+directory; `convert` takes no `--project` — between classic Smalltalk and ManyTalk's defaults,
+with the compiler's own analysis
 ([ADR-012 §7](adr/ADR-012-immutable-temporaries-by-default.md),
 [ADR-014 §6](adr/ADR-014-sealed-class-side-state-and-system-services.md)). To `#immutable`, the
 default direction, it marks `var` on every plain temporary that breaks the assign-once rule —
@@ -908,7 +922,7 @@ its block is a literal (the receiver, or the first block argument). `manytalk li
 | `unknown-snapshot` | A name the block does not capture: `InvalidCapture` at run time | none |
 | `plan-selector` | A keyword-per-facet selector such as `futureSnapshotting:`, or the specification's M4 forms `fork:borrowing:`, `fork:snapshotting:borrowing:allocating:`, `parallelCollect:allocatingFrom:named:`, `parallelDo:snapshotting:borrowingDisjoint:` and their kin on the structured operations | rewrites into the `under:` forms (below) |
 | `boundary-capture` | A block literal sent to a boundary operation (`<boundaryBlock:kind:>`) that captures a `var` cell no literal plan names, or `self` of an identity class — the warnings `manytalk build` prints (slice A13) | none |
-| `missing-class-comment`, `missing-package-comment` | A class file or a `package.st` without a comment (ADR-021 F.6, CONTRIBUTING.md; `file:line` of the header) | none |
+| `missing-class-comment`, `missing-package-comment` | A class file or a `package.st` without a comment (ADR-021 F.6; `file:line` of the header); the message cites `CONTRIBUTING.md`, the corpus's rule, except under `--project`, whose application has no such file (slice WS-K41) | none |
 | `code-modification-primitive` | A `<primitive:>` declaration of `behaviorInstallMethod`, `behaviorRemoveSelector`, `bindingsSeal`, `classBind`, `classDefine`, `classSeal`, `classUpdate`, `globalAtPut`, `globalRemove` or `valueClassDeclare` anywhere but the class definitions of `Behavior`, `Class`, `ValueClass` and `SystemDictionary`, an extension method included (C.2, `file:line:column`): the change would be made without its change record | none |
 
 `--fix`'s rewrites (compatibility row 31): `futureSnapshotting: n transferTo: r` →
@@ -963,7 +977,7 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_LEVEL0_TRACE=FILE` | `level0-trace` | Appends the shared cells' accesses in projection order under the reference executor, for `tools/level0_diff.py trace` |
 | `MANYTALK_LEVEL0_BOUND=FILE` | `level0-bound` | Appends the Level 0 levers' census, one JSON report; under a `--level0` form K row 6's no-record candidacies |
 | `MANYTALK_LEVEL0_BOUND_TIMING=FILE` | `level0-bound` | Samples the time inside primitives and collections (ADR-029 A.3's `π`) |
-| `MANYTALK_GC_LOG` | `gc-log` | Report: one record per collection, then one `gc-rule:` line per collection with the heap rule's inputs and choice (r̂, ĉ, B*, the floor, the budget; ADR-032 E.2; slice WS-FC5's probe) |
+| `MANYTALK_GC_LOG` | `gc-log` | Report: one record per collection, then one `gc-rule:` line per step of the heap rule with its inputs and choice (r̂, ĉ, B*, the floor, the budget; ADR-032 E.2; slice WS-FC5's probe), in the records' order: the k-th line is the k-th record's collection. The count-up's copies of its scratch heap have neither a record nor a line (their lines, `clock=off`, came among the others until slice WS-K41 left them out); a fixed heap (`--heap-fixed`) takes no rule step, so its collections have records and no line; under `MANYTALK_GC_NURSERY` a copy's `budget=` is the rule's own, not the knob's budget in force, which the record's `nursery_words=` and `threshold_after_words=` give |
 | `MANYTALK_GC_WHATIF=1` | `gc-log` | Adds to each compaction's record the plan's chain without shadows (`chain_uncut=`) and WS-RC5's dense-prefix what-ifs, work the measured pause otherwise does not carry; any other value is off (ADR-034 A.4, B.6; slice WS-RC6) |
 | `MANYTALK_GC_CENSUS` | `gc-census` | Report: the census's counts |
 | `MANYTALK_GC_NURSERY=SIZE` | `gc-log`, `gc-census` | Places the collections every B_Y = max(N_Y, U) words carved above the last copy's top: bytes, or with `K`, `M`, `G`; at least 64K; a malformed value stops the start (ADR-033 D.2) |

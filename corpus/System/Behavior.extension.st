@@ -10,8 +10,10 @@ Behavior >> addSelector: aSymbol withMethod: aCompiledMethod [
 { #category : #'*System' }
 Behavior >> primAddSelector: aSymbol withMethod: aCompiledMethod [
 	"Install aCompiledMethod under aSymbol (§28.3; the primitive method privateAddSelector:withMethod:):
-	rejected with ProtectedSemanticsError when aSymbol is a protected semantic operation of a
-	value class and with TransactionEffectError inside a transaction, before any effect. Once
+	rejected with InvalidArgument unless the receiver is the class aCompiledMethod was compiled
+	for or a subclass of it (D141), with ProtectedSemanticsError when aSymbol is a protected
+	semantic operation of a value class and with TransactionEffectError inside a transaction,
+	before any effect and any announcement. Once
 	installed, the change is announced to SystemChangeNotifier (ADR-014 §5, ADR-017 J) as
 	#methodAdded, or #methodChanged when the selector had a method; the record names the method
 	installed (ADR-035 J.9, slice WS-MC1a) and, since slice WS-MV1 (ADR-035 K.2: every code change

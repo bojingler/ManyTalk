@@ -284,8 +284,10 @@ as derived:
 - `once Version := [ … ]` is computed by its first reader, in the reading process, then fixed
   (`WriteOnce rule:`); a later store fails with `ImmutableError`. The rule must answer shareable
   data — a value, a String, a number: an identity object the reading process makes cannot be
-  stored into the shared cell (`BoundaryViolation`), so a rule `[ self new ]` suits a value class
-  only.
+  stored into the shared cell (`BoundaryViolation`). So, with the inherited `new`, `[ self new ]`
+  suits no class: an identity class's new instance is refused, and a value class answers `new`
+  with `shouldNotImplement`; a value class's rule calls its factory (`[ self x: 0 y: 0 ]` for a
+  factory `x:y:`, or `[ self new ]` where its class side defines `new` as one).
 - `var Hits` is a shared cell with a named writer (name it in the class comment); its stores accept
   shareable values only, and a compound update such as `Hits := Hits + 1` is atomic only inside
   `Transaction atomic:`.
@@ -299,8 +301,14 @@ as derived:
 State with several writers or with effects belongs in a service, an actor reached through a sealed
 reference; a cache that several processes fill is a `SharedCache`. A class defined at run time —
 in the browser, section 7 — gets these forms from its header, so its class-side `initialize` stores
-only shareable data. `manytalk inspect corpus` lists the forms a corpus declares, and `manytalk
-convert` marks the class-side variables that classic code assigns outside `initialize`
+only shareable data. So does a class of an application project (section 7): its class-side
+`initialize` runs after the kernel's boot, in an ordinary process, and a facility it makes by hand
+— the table's standard forms, `Current := DynamicBinding default: nil`, `ProcessLocal fresh:`,
+`WriteOnce rule:` — is that process's own object, so the store fails with `BoundaryViolation` and
+the build's load step with it, where the header's forms work. The standard form bound by hand
+works in the kernel's corpus alone, whose `initialize` runs in the boot. `manytalk inspect corpus`
+lists the forms a corpus declares, and `manytalk convert` marks the class-side variables that
+classic code assigns outside `initialize`
 ([the compatibility plan](compatibility-plan.md), row 32).
 
 **Weak references** (since 0.2; ADR-023, spec §28.4). A structure that must not keep its entries
@@ -580,13 +588,22 @@ effect, and a new method on a kernel class — a selector it does not understand
 the application's extension category (`*Shapes`) into `src/Shapes/<Class>.extension.st`.
 [cli.md](cli.md#application-projects) has the details.
 
+**With Claude Code.** The Claude Code plugin `manytalk` lets Claude develop such a project in a
+live image of it — browse, evaluate and inspect, change the code with every change written to
+`src/`, run the tests in the image and prove the files with `manytalk test --project .` —, the
+image started by Claude Code for the session or a `manytalk serve --project . --mcp` that the
+browser shares ([Developing applications with Claude Code](claude-code.md); in `main`, not
+released).
+
 ## 8. Futures
 
 A block becomes an independent child with `future` (milestone M2, ADR-011): the child runs in
 its own process under the reference executor, and `value` on the `Future` parks the caller until
 the result is there. Only values and protocol objects may cross: a captured process-owned object
-is rejected with `BoundaryViolation`, and a process-owned result fails the future (observing it
-signals `IndependentFailure`).
+is rejected with `BoundaryViolation`, and a process-owned result fails the future — observing it
+signals a `BoundaryViolation` too, reconstructed from the failure the child published, as every
+failure whose class declares a typed escape schema is (a failure of a class without one arrives as
+an `IndependentFailure` carrying its description).
 
 ```sh
 $ target/release/manytalk run --eval "([ 3 + 4 ] future) value"
@@ -1224,6 +1241,9 @@ Beside the statement, the known limits of 0.5:
 - [development.md](development.md) — commands, repository map, work streams.
 - [web-tools.md](web-tools.md) — the browser tools: starting them, the protocol, the sources
   directory, adding a tool.
+- [claude-code.md](claude-code.md) — developing applications with Claude Code: the plugin
+  `manytalk`, its setup, attaching to a running image, the workflow, security, troubleshooting and
+  recovery.
 - [architecture.md](architecture.md) and [adr/](adr/README.md) — the load-bearing layouts and the
   decisions behind them.
 - [conformance.md](conformance.md) — how the specification's required tests become matrix rows,

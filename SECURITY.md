@@ -138,10 +138,18 @@ The baseline protections, as implemented in milestones M1 to M9:
   output (slice WS-MC1b) and `manytalk serve --mcp` over HTTP at `/mcp` with a token of its own
   (slice WS-MC3, below), and whoever reaches it controls the image as a browser tab does:
   evaluation is remote code execution by design. Its **read-only profile** (`--mcp-tools read`)
-  lists and answers browsing, the transcript, `image_info` and the diagnostics alone — no
-  workspace, no evaluation, no code change, no collection, no cancel —; over standard input it is a
+  lists and answers browsing, the transcript, `image_info`, the diagnostics and `checkpoint` (an
+  end intent, which writes the change journal and no code) alone — no workspace, no evaluation, no
+  code change, no collection, no cancel —; over standard input it is a
   profile, not a boundary, and over HTTP, with the MCP token of its own, a boundary for an agent
-  that never sees the page's token (D.5).
+  that never sees the page's token (D.5). Neither is a sandbox for an agent with a shell or file
+  access under the user's account, which could read the page's token where it lies, start its own
+  server on the project with every tool, or edit the sources: the guide's section on security
+  ([Developing applications with Claude Code](docs/claude-code.md#8-security-and-permissions))
+  gives Claude Code's allow rules for the read-only tools, by name, and deny rules for the shells
+  (`Bash` and, on Windows, `PowerShell`), for writes, for reads of the token files and for the
+  plugin's own server, which serves every tool. Those rules hold back what they name, no more:
+  they are no sandbox, and a tool or server they do not name keeps its own rules.
   Its **workspaces** are durable tool sessions opened by handle (`w` and 16 hex digits of
   operating-system entropy): a handle is a name, not a capability — every client of one
   endpoint may name every workspace — and each workspace's evaluator holds its inspected objects

@@ -2247,6 +2247,10 @@ reports `run_tests`' progress. The count of tests done is written last — at a 
 name of the test that runs next — and read first, so that a notification never names a test that
 already ended (slice WS-K31).
 
+Claude Code's side — the plugin that starts the endpoint for a project, a project's `.mcp.json`
+that attaches to `/mcp`, and the browser beside the agent on one image — is
+[Developing applications with Claude Code](claude-code.md).
+
 ### The MCP endpoint at `/mcp` (ADR-035 C.5, D.3; slice WS-MC3)
 
 Under `manytalk serve --mcp` the listener routes `/mcp` beside the page and `/ws`: the handler

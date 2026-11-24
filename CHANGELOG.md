@@ -68,8 +68,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   checkout, a hand edit — refuses the code tools that write its class or package (per target,
   ADR-035 K.6; a file a removal asked to delete is expected), naming the unit the files match, and
   `rewind_image` rebuilds the image from that unit in the same process, the channel kept (under
-  `serve --mcp` it asks for a restart); `checkpoint { accept: true }`, on the user's word, closes a
-  unit over files the image does not hold. The journal is read as untrusted data (every line validated, a line that fails set
+  `serve --mcp` it asks for a restart); no unit closes over files the image does not hold, and
+  the refusal asks the model to tell the user (accepting them waits for WS-MV3's approval).
+  `checkpoint` is in the read-only profile too: it writes the journal, not code. The journal is read as untrusted data (every line validated, a line that fails set
   aside), owner-only (0700 and 0600 on POSIX), capped at 256 MiB, five sessions kept; every line
   names its session and its writer. Six host primitives (`SystemJournal`: `fileAppend`,
   `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`), four
@@ -152,6 +153,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `MT_PLUGIN_VALIDATE=1`. The evals — a case per skill and per rule, mocks of the server, three
   cases against a real server on a scratch project — are the administrator's to run on their own
   account, their scores advisory. `scripts/package.sh` carries `claude-code/` in the archive.
+- The guide **Developing applications with Claude Code**, `docs/claude-code.md` (ADR-035 G; the
+  administrator's decision D119; slice WS-CC2), grown from the plugin's page: what it is and is
+  not; setup on macOS from the release archive — `~/manytalk/current` linked to the release,
+  `manytalk` linked into `PATH`, a first project, the marketplace and the plugin, the read-only
+  tools allowed, the first session —, and on Windows in PowerShell (to be walked through in slice
+  WS-MC4's visit); attaching to a running image with `manytalk serve --project . --mcp` and a
+  project's `.mcp.json` whose `headersHelper` is `manytalk mcp header --port`; the workflow; the
+  tools and resources in a table generated from the image, which `tools/plugin_check.py --write`
+  renders and the check holds to the image; security and permissions — the two tokens and their
+  paths, the allow rules by name, the read-only profile and the deny rules for an attached agent
+  the profile should hold (the shells, writes, the token files, the plugin's own server) —;
+  troubleshooting; testing ManyTalk this way, with a wrapper that traces a session; and recovery
+  (WS-RJ1's journal, units and `checkpoint`, a crash's offered entries, `filesChanged` and the
+  rewind, the journal's privacy). The project's lock is stated as today's behaviour, to be
+  replaced by ADR-035 K (D139, D140). The README, `getting-started.md`, `docs/cli.md`,
+  `docs/web-tools.md`, `SECURITY.md` and the glossary (MCP endpoint, MCP token, toolset, MCP
+  workspace) point to it, and the workflow skill names the attached server beside the plugin's.
 - Zoning's readings and outcome, documents only (ADR-033 D.4, D.5; slices WS-Z3r and WS-Z4; nothing
   of zoning ships, the store site stays a no-op): in `crates/mt-conformance/benches/RESULTS.md` the
   release machine's readings of the prototype's two stages, an image zone and then tenuring, each
@@ -258,6 +276,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **A method is installed only in the class it was compiled for or a subclass of it** (the
+  administrator's decision D141; §28.3, active storage safety; slice WS-K40):
+  `addSelector:withMethod:` and `primAddSelector:withMethod:` — and with them `PackageManager`, the
+  browser, MCP's `save_method` and `manytalk build --project`'s load step, which all compile for the
+  class they install in — refuse any other with `InvalidArgument` naming §28.3, before any effect:
+  the code-modification epoch does not move and nothing is announced. A method of another hierarchy,
+  a subclass's method installed in its superclass and an instance-side method installed in the class
+  side, or back, were installed before, and a receiver-variable store in one wrote whatever slot of
+  the receiver its index named — a closure's outer context among them. Installing a method compiled
+  for an ancestor, the class itself or, for a metaclass, `Object` is unchanged; a program that
+  installed methods across hierarchies compiles them for the class it installs them in.
 - **The `Host` and `Origin` rules** (ADR-035 D.3; slice WS-MC3): every request to `manytalk
   serve` — the page, the assets, `/ws` and `/mcp` — must name the server in its `Host` header,
   `127.0.0.1:<port>` or `localhost:<port>`, else `403`, and a `/ws` upgrade or a request to
@@ -343,6 +372,26 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   command's own return, and at any write to standard error — the MCP token's note, the `stopped`
   line — through a hook `output` runs once before such an exit. Before, it ended the process where
   it stood and left both.
+- A `MessageNotUnderstood` reconstructed beyond a boundary — handled outside `Transaction atomic:`,
+  or signalled by a failed future's `value` or answered by its `exception` — answers its
+  `messageText`, `'Message not understood: foo'`, where it signalled a new `MessageNotUnderstood`
+  (ADR-011's fix notes; slice WS-K39, a finding of WS-CC1). The escape schema omits the message and
+  the receiver, and the description read the message's selector; the selector is now a field of
+  the exception's own, declared in the schema, which `selector` answers in a reconstruction too.
+  The other 71 schemas were checked: none reads an omitted field.
+- The refusal of an owner-bound capability across a boundary names every owner-bound class —
+  `Task`, `TaskScope`, `ScopedResult`, `ChildAuthority`, `ActorControl`, `SharedStorageControl`,
+  `RegionControl`, `OwnedRegion`, `BorrowLease`, `AllocationLease` —, where it named four, not the
+  `ActorControl` a capture was refused for (ADR-011's fix notes; slice WS-K39).
+- Documents that the release no longer bore out (slice WS-K39, WS-CC1's findings): a process-owned
+  result of a future signals a reconstructed `BoundaryViolation`, not `IndependentFailure`
+  (getting started, section 8); a parallel callback's fresh `Array` reaches the invoker under its
+  default allocation lease (example 8); a `once` rule `[ self new ]` with the inherited `new`
+  suits no class, and the standard forms bound by hand in an application's class-side
+  `initialize` fail the build's load step (getting started, section 4); a new version of a class with subclasses is still refused
+  (the glossary); a class-side instance variable added is descriptor-changing (ADR-021 C.4's
+  amendment); a literal's `copy` is the literal itself (compatibility row 2); `inspect` and
+  `convert` take no `--project` (the command line).
 - The MCP endpoint's `image_info` counts, in `changesLost`, a gap of the change records' feed that
   the same reply's `notWritten` reports — it built its information before the reply's settle and
   read 0 —, and a transcript text longer than the transcript tool's page of 10 000 characters is
@@ -428,11 +477,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `numArgs` and a `Context basicNew:`'s context rows answered what their slots named, and a
   `FailureDescription basicNew` reconstructed a `Boolean` (`failureReconstruct` now takes the
   encoder's descriptions and recorded `Exception` classes alone). Each path has a test that failed
-  before the fix (`crates/manytalk/tests/forged_receivers.rs`). Known limit: a closure is taken
-  when its block and outer context are each the runtime's, not the pair it was made over, so a
-  closure's copy given another context of its own process writes that context's argument slots
-  (§6.8.1, §6.8.4); binding a block to its outer code changes a layout (ADR-005), a follow-up.
-  WS-K33's fix commit cited §28.1; §28.2, the protected runtime objects, is the section.
+  before the fix (`crates/manytalk/tests/forged_receivers.rs`). A closure is taken when its block
+  and outer context are each the runtime's; that they are the pair it was made over is WS-K40's
+  fix, below. WS-K33's fix commit cited §28.1; §28.2, the protected runtime objects, is the
+  section.
+- A closure is bound to the block, context and receiver the runtime made it over (§6.8.1, §6.8.4,
+  §28.2; slice WS-K40, WS-K34's open m1): nothing stores into a `BlockClosure` on a program's
+  behalf any more — `instVarAt:put:` and `basicAt:put:` signal `OwnershipError`, as for
+  runtime-protected storage, the string builder and `exceptionSignal` fail into their methods, and
+  no receiver-variable store reaches a closure, since a method is installed only in the class it
+  was compiled for or a subclass of it (D141, under Changed) —, so `copy` and `shallowCopy` answer
+  a closure over the same three.
+  Before it a closure's copy given another context of its own process wrote that context's argument
+  slots, which `Context >> tempAt:put:` refuses, returned from a live activation it was never given
+  a block of, and given another method's block ended the run with a fatal error; a method compiled
+  for another class and installed in `BlockClosure` wrote a closure's outer context, and one naming
+  `exceptionSignal` made the signalling context a closure's outer one. A closure without the
+  runtime's three slots (a `BlockClosure basicNew`, the copy of a closure `basicResize:` shrank) is
+  refused instead of ending the run. No layout changes. In every release since 0.1.0.
 - On Windows a heap whose ceiling, fixed size or reservation is under 4 MiB compacts again
   (ADR-034 A.9, C.4; slice WS-K35, found by slice WS-W1 on the administrator's Windows machine).
   Such a heap has no shadow pool (fewer than 128 buffers' words), and on the reservation arm the
@@ -453,10 +515,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   measuring build `zeroed-semispaces` was the one build the compiler laid out, and with `placement`
   it put the allocation path's `active` and `threshold` at 264 and 272 bytes (280 and 288 under
   `--all-features`), past an acquire load's immediate offset on ARM64, in builds whose tests no
-  gate runs; now at 96 and 104, the shipped builds unchanged. A.1's check is a constant assertion,
-  so `cargo clippy --all-targets` for Windows' targets on the Mac evaluates it. The two failures
+  gate runs; now at 96 and 104, the shipped builds unchanged. A.1's check is a constant assertion
+  at the crate's level (slice WS-K41; WS-K37 had put it in the tests), so every build evaluates
+  it, `cargo check` for Windows' targets on the Mac among them. The two failures
   recorded for the macOS build `placement` — that check, and a type error in
   `SharedHeap::placement_addresses` under `--all-features` — had gone with slice WS-FC1.
+- `manytalk lint --project`'s `missing-class-comment` and `missing-package-comment` no longer cite
+  `CONTRIBUTING.md`, which an application project does not have (slice WS-K41, WS-K39's finding):
+  the message says what to write and nothing more. `lint <corpus-dir>` keeps the citation, the
+  repository's rule for its corpus.
 
 ## [0.5.0] - 2026-11-21
 

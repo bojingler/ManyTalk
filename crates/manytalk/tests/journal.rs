@@ -526,8 +526,8 @@ fn units_closed(project: &Path) -> usize {
 #[test]
 fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targets() {
     // The review's M1 and J.7 per target (ADR-035 K.6, D140): the file a removal's reply asks to
-    // delete, deleted, is no change; a hand edit refuses the calls that write its class alone, and
-    // `checkpoint { accept: true }` closes a unit over it.
+    // delete, deleted, is no change; a hand edit refuses the calls that write its class alone, no
+    // unit closes over it, and the model cannot accept it (D140, K4: the user's approval, WS-MV3).
     let Some(project) = shapes("targets") else {
         return;
     };
@@ -554,7 +554,8 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
 
     // A hand edit of Square's file: a save of Square refused, one of Integer goes on, reported.
     let square = project.join("src/Shapes/Square.class.st");
-    let mut text = read(&square);
+    let original = read(&square);
+    let mut text = original.clone();
     text.push('\n');
     std::fs::write(&square, text).unwrap();
     let refused = mcp.call(
@@ -573,24 +574,22 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
         before,
         "no unit closes over the hand edit"
     );
-    let accepted = mcp.call("checkpoint", r#"{"accept":true}"#);
-    assert!(accepted.contains(r#""accept":true"#), "{accepted}");
-    mcp.call("image_info", "{}");
-    assert_eq!(
-        units_closed(&project),
-        before + 1,
-        "the accept closed the unit"
-    );
-    let journal = read(&project.join("build/journal/journal.jsonl"));
     assert!(
-        journal.contains(r#""accepted":["Shapes/Square.class.st"]"#),
-        "{journal}"
+        refused.contains("ask"),
+        "the refusal asks the user: {refused}"
     );
+    assert!(!refused.contains("accept"), "{refused}");
+    let accepted = mcp.call("checkpoint", r#"{"accept":true}"#);
+    assert!(accepted.contains(r#""isError":true"#), "{accepted}");
+    // The file the image's again: the save of Square goes on, and the unit closes.
+    std::fs::write(&square, &original).unwrap();
     let after = mcp.call(
         "save_method",
         r#"{"class":"Square","side":"instance","source":"double ^ side * 2","category":"accessing"}"#,
     );
     assert!(after.contains(r#""isError":false"#), "{after}");
+    mcp.checkpoint();
+    assert_eq!(units_closed(&project), before + 1, "the unit closed");
     mcp.stop();
     let _ = std::fs::remove_dir_all(&project);
 }
