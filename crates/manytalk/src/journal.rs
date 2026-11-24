@@ -583,7 +583,12 @@ impl Journal {
         });
         match continued {
             None => {
-                let record = journal.record_of(1, 0, "new", None, Value::Null, &notes);
+                // A new session: the writers of the session before (`previous/1`), if any.
+                let before = fs::read(journal.layout.previous().join("1").join("journal.jsonl"))
+                    .map(|bytes| read::read(&bytes))
+                    .unwrap_or_default();
+                let writers = read::last_writers(&before, before.lines.len());
+                let record = journal.record_of(1, 0, "new", None, Value::Null, &notes, writers);
                 lock(&journal.state).record = record;
             }
             Some(reading) => {
@@ -634,7 +639,16 @@ impl Journal {
             .unwrap_or_default();
         let next_seq = reading.last_seq() + 1;
         let next_unit = self.next_unit(&reading);
-        let mut record = self.record_of(next_seq, next_unit, "continued", None, pending, &[]);
+        let writers = read::last_writers(&reading, reading.lines.len());
+        let mut record = self.record_of(
+            next_seq,
+            next_unit,
+            "continued",
+            None,
+            pending,
+            &[],
+            writers,
+        );
         // `failed`, read by the next image's endpoint: the rewind's call answered with it.
         if let Ok(Value::Object(mut members)) = json::parse(record.as_bytes()) {
             members.push(("failed".to_string(), Value::str(reason)));
@@ -789,6 +803,13 @@ impl Journal {
         ]);
         let next_seq = reading.last_seq() + 1;
         let next_unit = self.next_unit(reading);
+        // The writers as of the unit recovered to (its line and those before it).
+        let upto = reading
+            .lines
+            .iter()
+            .position(|line| line.kind == Kind::UnitClosed && line.unit == unit)
+            .map_or(reading.lines.len(), |index| index + 1);
+        let writers = read::last_writers(reading, upto);
         let record = self.record_of(
             next_seq,
             next_unit,
@@ -796,6 +817,7 @@ impl Journal {
             Some(recovered),
             pending,
             &[],
+            writers,
         );
         {
             let mut state = lock(&self.state);
@@ -811,6 +833,7 @@ impl Journal {
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn record_of(
         &self,
         next_seq: u64,
@@ -819,6 +842,7 @@ impl Journal {
         recovered: Option<Value>,
         pending: Value,
         notes: &[String],
+        writers: Vec<Value>,
     ) -> String {
         let size = lock(&self.file).metadata().map_or(0, |m| m.len());
         json::render(&Value::object([
@@ -836,6 +860,9 @@ impl Journal {
             ),
             ("recovered", recovered.unwrap_or(Value::Null)),
             ("pending", pending),
+            // The latest writer of each target (`read::last_writers`; the review of slice
+            // WS-MV3, m5), which the endpoint's record of latest writers starts from.
+            ("writers", Value::Array(writers)),
         ]))
     }
 
@@ -1187,6 +1214,12 @@ impl Journal {
             ("more", Value::count(more)),
             ("unit", unit.map_or(Value::Null, Value::count)),
             ("files", Value::Array(files)),
+            // The contents of every file that differs, one digest (the review of slice WS-MV3,
+            // m2): `checkpoint`'s accept is bound to the files as the user's dialog showed them.
+            (
+                "digest",
+                Value::str(digest_of(&changed, &added, &removed, &current)),
+            ),
         ])))
     }
 
@@ -1472,6 +1505,29 @@ fn set_aside_rest(path: &Path, valid: u64, notes: &mut Vec<String>) -> Result<()
         aside.display()
     ));
     Ok(())
+}
+
+/// One digest of the files that differ and their contents (`compare`): every changed and added
+/// path with its SHA-256 now, every removed path marked, in path order.
+fn digest_of(
+    changed: &[String],
+    added: &[String],
+    removed: &[String],
+    current: &BTreeMap<String, String>,
+) -> String {
+    let mut lines: Vec<String> = changed
+        .iter()
+        .chain(added)
+        .map(|path| {
+            format!(
+                "{path}\t{}",
+                current.get(path).map_or("unreadable", String::as_str)
+            )
+        })
+        .chain(removed.iter().map(|path| format!("{path}\t-")))
+        .collect();
+    lines.sort();
+    hex(&sha256(lines.join("\n").as_bytes()))
 }
 
 /// Moves this session's journal and units to `previous/1`, the older sessions one further, the

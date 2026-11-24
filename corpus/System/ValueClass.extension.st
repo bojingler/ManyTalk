@@ -3,14 +3,11 @@ Extension { #name : #ValueClass }
 { #category : #'*System' }
 ValueClass class >> named: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil [
 	"Validate and establish a complete value descriptor and a fresh concrete subclass of
-	ValueObject (§1.7.1, §1.9.2; ValueClass class >> primNamed:fields:equalityKey:constraints:):
-	InvalidDeclaration when the declaration is invalid, before anything exists; forbidden inside
-	a transaction (code modification, §28.3). The new class is announced to SystemChangeNotifier
-	as #classDeclared (ADR-017 J) and answered, not bound."
-	| class |
-	class := self primNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil.
-	SystemChangeNotifier notify: (SystemChange kind: #classDeclared behavior: class selector: nil).
-	^ class
+	ValueObject (§1.7.1, §1.9.2; ValueClass class >> primNamed:fields:equalityKey:constraints:,
+	which announces): InvalidDeclaration when the declaration is invalid, before anything exists;
+	forbidden inside a transaction (code modification, §28.3). The new class is announced to
+	SystemChangeNotifier as #classDeclared (ADR-017 J) and answered, not bound."
+	^ self primNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil
 ]
 
 { #category : #'*System' }
@@ -25,8 +22,30 @@ ValueClass class >> named: aSymbol fields: fieldSymbols equalityKey: keySymbols 
 	class's fields named once, every kind supported, every limit known, named once and in range,
 	no other key — otherwise InvalidDeclaration is signalled and no class exists. The new class is
 	announced to SystemChangeNotifier as #classDeclared."
-	| class |
-	class := self primNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil exportProjection: aProjectionOrNil.
-	SystemChangeNotifier notify: (SystemChange kind: #classDeclared behavior: class selector: nil).
+	^ self primNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil exportProjection: aProjectionOrNil
+]
+
+{ #category : #'*System' }
+ValueClass class >> primNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil [
+	"Declare the value class (ValueClass class >> privateNamed:fields:equalityKey:constraints:, the
+	primitive method, says what it validates) and announce it to SystemChangeNotifier as
+	#classDeclared — since slice WS-MV1 the primitive's own selector announces (ADR-035 K.2, J.9).
+	Answers the class, not bound."
+	| before class |
+	before := RuntimeDiagnostics codeModificationEpoch.
+	class := self privateNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil.
+	SystemChangeNotifier notify: (SystemChange kind: #classDeclared ofClass: class since: before advances: 1).
+	^ class
+]
+
+{ #category : #'*System' }
+ValueClass class >> primNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil exportProjection: aProjectionOrNil [
+	"As primNamed:fields:equalityKey:constraints:, with the class's export projection (ValueClass
+	class >> privateNamed:fields:equalityKey:constraints:exportProjection:); announced as
+	#classDeclared (slice WS-MV1)."
+	| before class |
+	before := RuntimeDiagnostics codeModificationEpoch.
+	class := self privateNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil exportProjection: aProjectionOrNil.
+	SystemChangeNotifier notify: (SystemChange kind: #classDeclared ofClass: class since: before advances: 1).
 	^ class
 ]

@@ -139,6 +139,96 @@ impl PrimCall {
     }
 }
 
+/// The classes whose methods may send a code-modification primitive's private method outside
+/// the build's load step (ADR-035 K.2; slice WS-MV1, the review's M1): the four that declare the
+/// primitives, whose System extensions announce every change they make (`Behavior >>
+/// primAddSelector:withMethod:` and kin), and `PackageManager`, whose compound sequences announce
+/// one record each. Either side of each.
+pub const CODE_MODIFYING_CLASSES: [&str; 5] = [
+    "Behavior",
+    "Class",
+    "PackageManager",
+    "SystemDictionary",
+    "ValueClass",
+];
+
+/// Whether a code-modification primitive may run for `call` (ADR-035 K.2; slice WS-MV1, the
+/// review's M1). A method whose selector begins with `private` — the corpus's `<primitive:>`
+/// methods `privateAddSelector:withMethod:`, `privateDefine:`, `privateAt:put:` and kin, which
+/// announce nothing — changes code only inside the build's load step
+/// ([`Interpreter::set_load_step`], the host's alone) or when the method sending it is one of
+/// [`CODE_MODIFYING_CLASSES`]' — the sender's frame, a block's home method's class, compared by
+/// its class index with the kernel's own classes, read from the globals at the run's first
+/// code-modification primitive (a class merely named `Behavior` does not pass). Anywhere else
+/// the primitive fails before any effect and the method's body runs, which announces the change
+/// as the primitive's own selector does (`primAddSelector:withMethod:`). A primitive method of
+/// another name, which a program may compile, is left to the notifier's backstop, which counts
+/// the epoch's advances against the records.
+pub fn code_change_permitted(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &Process,
+    call: &PrimCall,
+) -> bool {
+    use mt_bytecode::layout::{block, method};
+    use mt_core::layout::class_object;
+    use mt_process::FrameKind;
+    // Read the kernel's classes before anything this primitive could change rebinds a name.
+    let kernel = interp.code_modifying_indices(heap);
+    if interp.load_step() {
+        return true;
+    }
+    let own = call.method(interp);
+    if !own.is_reference() || !heap.format(own).holds_oops() || heap.len(own) <= method::SELECTOR {
+        return true;
+    }
+    let selector = heap.slot(own, method::SELECTOR);
+    let private = selector.is_reference()
+        && crate::runtime::rt_bytes(heap, selector)
+            .is_ok_and(|bytes| bytes.starts_with(b"private"));
+    if !private {
+        return true;
+    }
+    let Some(frame) = process.frames.last() else {
+        return false;
+    };
+    let code = frame.code;
+    if !code.is_reference() || !heap.format(code).holds_oops() {
+        return false;
+    }
+    let home = if frame.kind == FrameKind::Block {
+        if heap.len(code) <= block::HOME_METHOD {
+            return false;
+        }
+        heap.slot(code, block::HOME_METHOD)
+    } else {
+        code
+    };
+    if !home.is_reference() || !heap.format(home).holds_oops() || heap.len(home) <= method::CLASS {
+        return false;
+    }
+    let mut class = heap.slot(home, method::CLASS);
+    if !class.is_reference()
+        || !heap.format(class).holds_oops()
+        || heap.len(class) < class_object::SLOT_COUNT
+    {
+        return false;
+    }
+    // A metaclass names no class: its instance side's index is the class's.
+    let name = heap.slot(class, class_object::NAME);
+    if name.is_null() || name == interp.nil {
+        class = heap.slot(class, class_object::THIS_CLASS);
+        if !class.is_reference()
+            || !heap.format(class).holds_oops()
+            || heap.len(class) < class_object::SLOT_COUNT
+        {
+            return false;
+        }
+    }
+    crate::runtime::rt_int(heap, class, class_object::CLASS_INDEX)
+        .is_ok_and(|index| kernel.contains(&index))
+}
+
 /// A primitive implementation. `Err` is fatal to the process.
 pub type PrimFn =
     fn(&mut Interpreter, &mut Heap, &mut Process, &PrimCall) -> Result<PrimResult, VmError>;

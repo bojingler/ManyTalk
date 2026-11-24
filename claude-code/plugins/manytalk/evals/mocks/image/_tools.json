@@ -8,7 +8,7 @@
     "readOnlyHint": true,
     "title": "Image information"
    },
-   "description": "What this image is: the ManyTalk release, the executor, the project and its application packages, the write grant, the changes made by evaluation that no file holds, the open workspaces, the toolset and the protocol revision. Call it first.",
+   "description": "What this image is: the ManyTalk release, the executor, the project and its application packages, the write grant and whose it is (under the read-only profile the browser tabs' alone), the changes made by evaluation that no file holds, the open workspaces with their notices, whether the watch task is on, the toolset and the protocol revision. Call it first.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {},
@@ -25,10 +25,14 @@
     "readOnlyHint": false,
     "title": "Open a workspace"
    },
-   "description": "Open a workspace: a session of its own that evaluates and holds the objects its evaluations answered. Answers the handle that evaluate, inspect and release take. At most 8 are open; one idle for an hour is closed. Close it when done.",
+   "description": "Open a workspace: a session of its own that evaluates and holds the objects its evaluations answered, and that is told of other writers' changes to what it reads. Answers the handle every evaluating, reading and writing tool takes. At most 8 are open; one idle for an hour is closed. Close it when done.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
+     "client": {
+      "description": "Optional: the Claude Code session that opens it (the workflow skill passes its session id), so that the plugin's prompt hook counts this workspace's notices for that session.",
+      "type": "string"
+     },
      "name": {
       "description": "Optional: a name shown in the Processes view and image_info.",
       "type": "string"
@@ -52,7 +56,7 @@
     "additionalProperties": false,
     "properties": {
      "workspace": {
-      "description": "The workspace handle open_workspace answered.",
+      "description": "The workspace handle open_workspace answered. Its notices — other writers' changes to code it read or watches — head the reply.",
       "type": "string"
      }
     },
@@ -72,7 +76,7 @@
     "readOnlyHint": false,
     "title": "Evaluate Smalltalk"
    },
-   "description": "Evaluate a Smalltalk expression in a workspace and answer its print string (cut at 10 000 characters), its class and a handle for a value with state, with the compiler's warnings and the transcript written meanwhile; a failure answers its text and logical stack. With arguments the source is a block, [:shape | shape area], valued with the objects of those handles. Never change code here: use the code tools, whose changes are written to the files.",
+   "description": "Evaluate a Smalltalk expression in a workspace and answer its print string (cut at 10 000 characters), its class and a handle for a value with state, with the compiler's warnings and the transcript written meanwhile; a failure answers its text and logical stack. With arguments the source is a block, [:shape | shape area], valued with the objects of those handles. Each evaluation is one turn of the workspace's evaluator actor: an owner-bound object an earlier evaluation made (a Task, a Future, an ActorControl) is refused in a later one with OwnershipError, and a request to Actor current — the evaluator itself — waits until the limit. Held while the workspace has notices not yet delivered. Never change code here: use the code tools, whose changes are written to the files.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -92,7 +96,7 @@
       "type": "integer"
      },
      "workspace": {
-      "description": "The workspace handle open_workspace answered.",
+      "description": "The workspace handle open_workspace answered. Its notices — other writers' changes to code it read or watches — head the reply.",
       "type": "string"
      }
     },
@@ -130,7 +134,7 @@
       "type": "integer"
      },
      "workspace": {
-      "description": "The workspace handle open_workspace answered.",
+      "description": "The workspace handle open_workspace answered. Its notices — other writers' changes to code it read or watches — head the reply.",
       "type": "string"
      }
     },
@@ -163,7 +167,7 @@
       "type": "array"
      },
      "workspace": {
-      "description": "The workspace handle open_workspace answered.",
+      "description": "The workspace handle open_workspace answered. Its notices — other writers' changes to code it read or watches — head the reply.",
       "type": "string"
      }
     },
@@ -206,12 +210,12 @@
     "readOnlyHint": true,
     "title": "List packages"
    },
-   "description": "The packages of the image with their class counts, each the application's or the kernel's.",
+   "description": "The packages of the image with their class counts, each the application's or the kernel's, with its base, which remove_package takes back.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).",
       "type": "string"
      }
     },
@@ -237,7 +241,7 @@
       "type": "string"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).",
       "type": "string"
      }
     },
@@ -270,7 +274,7 @@
       "type": "string"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).",
       "type": "string"
      }
     },
@@ -290,7 +294,7 @@
     "readOnlyHint": true,
     "title": "Describe a class"
    },
-   "description": "A class's Tonel header, comment, kind, descriptor or schema, and its protocols with their selectors on both sides.",
+   "description": "A class's Tonel header, comment, kind, descriptor or schema, its protocols with their selectors on both sides, and its base, which define_class of it and remove_class take back. With workspace, the class is registered.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -303,7 +307,7 @@
       "type": "integer"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).",
       "type": "string"
      }
     },
@@ -323,7 +327,7 @@
     "readOnlyHint": true,
     "title": "Read a method"
    },
-   "description": "A method's source, category, primitive and pragmas, and the epoch that save_method takes back.",
+   "description": "A method's source, category, primitive and pragmas, and its base, which save_method and remove_method take back. With workspace, the method is registered: another writer's change of it comes as a notice.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -344,7 +348,7 @@
       "type": "string"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).",
       "type": "string"
      }
     },
@@ -383,7 +387,7 @@
       "type": "string"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).",
       "type": "string"
      }
     },
@@ -420,7 +424,7 @@
       "type": "string"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).",
       "type": "string"
      }
     },
@@ -457,7 +461,7 @@
       "type": "integer"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).",
       "type": "string"
      }
     },
@@ -493,7 +497,7 @@
       "type": "string"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).",
       "type": "string"
      }
     },
@@ -527,7 +531,7 @@
       "type": "string"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).",
       "type": "string"
      }
     },
@@ -547,10 +551,14 @@
     "readOnlyHint": false,
     "title": "Save a method"
    },
-   "description": "Compile and install a method and write it to the project's files. A method that exists needs the epoch method_source answered: a method changed since is refused as stale, never overwritten unseen. Under a project a kernel method is never saved over; add a selector of your own under an extension category of an application package (*Package).",
+   "description": "Compile and install a method and write it to the project's files. base is the base method_source answered, absent for a new method: a method changed since is refused as stale, never replaced unseen, and one another writer changed last is replaced only when the user approves it in a dialog the image shows (never on your word). Under a project a kernel method is never saved over; add a selector of your own under an extension category of an application package (*Package). Answers the method's new base.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
+     "base": {
+      "description": "The base method_source answered, or absent for a new method.",
+      "type": "string"
+     },
      "category": {
       "description": "Optional: the protocol.",
       "type": "string"
@@ -558,10 +566,6 @@
      "class": {
       "description": "The class name.",
       "type": "string"
-     },
-     "epoch": {
-      "description": "The epoch method_source answered, for a method that exists.",
-      "type": "integer"
      },
      "side": {
       "description": "instance for the class's own methods, class for its class side.",
@@ -576,14 +580,16 @@
       "type": "string"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.",
       "type": "string"
      }
     },
     "required": [
+     "workspace",
      "class",
      "side",
-     "source"
+     "source",
+     "base"
     ],
     "type": "object"
    },
@@ -598,10 +604,14 @@
     "readOnlyHint": false,
     "title": "Remove a method"
    },
-   "description": "Remove a method and rewrite its files.",
+   "description": "Remove a method and rewrite its files. base is the base method_source answered; another writer's version is removed only on the user's approval.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
+     "base": {
+      "description": "The base method_source answered.",
+      "type": "string"
+     },
      "class": {
       "description": "The class name.",
       "type": "string"
@@ -619,14 +629,16 @@
       "type": "string"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.",
       "type": "string"
      }
     },
     "required": [
+     "workspace",
      "class",
      "side",
-     "selector"
+     "selector",
+     "base"
     ],
     "type": "object"
    },
@@ -641,10 +653,17 @@
     "readOnlyHint": false,
     "title": "Remove a protocol"
    },
-   "description": "Remove every method of a protocol and rewrite the files.",
+   "description": "Remove every method of a protocol and rewrite the files. bases names each method of the protocol with the base method_source answered: another set of methods, or one changed since, is refused as stale.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
+     "bases": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "Each method of the protocol, its selector to its base.",
+      "type": "object"
+     },
      "class": {
       "description": "The class name.",
       "type": "string"
@@ -652,13 +671,6 @@
      "protocol": {
       "description": "The protocol.",
       "type": "string"
-     },
-     "selectors": {
-      "description": "Optional: the methods expected in it; another set is refused as stale.",
-      "items": {
-       "type": "string"
-      },
-      "type": "array"
      },
      "side": {
       "description": "instance for the class's own methods, class for its class side.",
@@ -669,14 +681,16 @@
       "type": "string"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.",
       "type": "string"
      }
     },
     "required": [
+     "workspace",
      "class",
      "side",
-     "protocol"
+     "protocol",
+     "bases"
     ],
     "type": "object"
    },
@@ -691,10 +705,14 @@
     "readOnlyHint": false,
     "title": "Define a class"
    },
-   "description": "Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written.",
+   "description": "Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. base is the class's base describe_class answered, absent for a new class; a method of methods that exists carries the base method_source answered. Answers the class's new base.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
+     "base": {
+      "description": "The base describe_class answered, or absent for a new class.",
+      "type": "string"
+     },
      "comment": {
       "description": "Optional: the class comment.",
       "type": "string"
@@ -704,9 +722,12 @@
       "type": "string"
      },
      "methods": {
-      "description": "Optional: the methods, each { side, source, category }.",
+      "description": "Optional: the methods, each { side, source, category, base }, base for a method that exists.",
       "items": {
        "properties": {
+        "base": {
+         "type": "string"
+        },
         "category": {
          "type": "string"
         },
@@ -737,13 +758,15 @@
       "type": "string"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.",
       "type": "string"
      }
     },
     "required": [
+     "workspace",
      "package",
-     "definition"
+     "definition",
+     "base"
     ],
     "type": "object"
    },
@@ -758,21 +781,27 @@
     "readOnlyHint": false,
     "title": "Remove a class"
    },
-   "description": "Remove a class; the reply names its file to delete by hand.",
+   "description": "Remove a class; the reply names its file to delete by hand. base is the base describe_class answered.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
+     "base": {
+      "description": "The base describe_class answered.",
+      "type": "string"
+     },
      "class": {
       "description": "The class name.",
       "type": "string"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.",
       "type": "string"
      }
     },
     "required": [
-     "class"
+     "workspace",
+     "class",
+     "base"
     ],
     "type": "object"
    },
@@ -787,10 +816,14 @@
     "readOnlyHint": false,
     "title": "Define a package"
    },
-   "description": "Define a package and write its package.st.",
+   "description": "Define a new package and write its package.st; base is absent (a package that appeared meanwhile is refused as stale).",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
+     "base": {
+      "description": "absent: the package is new.",
+      "type": "string"
+     },
      "comment": {
       "description": "Optional: the package comment.",
       "type": "string"
@@ -807,12 +840,14 @@
       "type": "array"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.",
       "type": "string"
      }
     },
     "required": [
-     "name"
+     "workspace",
+     "name",
+     "base"
     ],
     "type": "object"
    },
@@ -827,21 +862,27 @@
     "readOnlyHint": false,
     "title": "Remove a package"
    },
-   "description": "Remove a package without classes; the reply names its directory to delete by hand.",
+   "description": "Remove a package without classes; the reply names its directory to delete by hand. base is the base list_packages answered.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
+     "base": {
+      "description": "The base list_packages answered.",
+      "type": "string"
+     },
      "name": {
       "description": "The package name.",
       "type": "string"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.",
       "type": "string"
      }
     },
     "required": [
-     "name"
+     "workspace",
+     "name",
+     "base"
     ],
     "type": "object"
    },
@@ -881,7 +922,7 @@
       "type": "integer"
      },
      "workspace": {
-      "description": "The workspace handle open_workspace answered.",
+      "description": "The workspace handle open_workspace answered. Its notices — other writers' changes to code it read or watches — head the reply.",
       "type": "string"
      }
     },
@@ -928,7 +969,7 @@
       "type": "string"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).",
       "type": "string"
      }
     },
@@ -999,6 +1040,10 @@
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
+     "accept": {
+      "description": "Optional: true asks the user, in a dialog the image shows, whether the unit may close with the project's files as they are while they differ from the image; only the user's answer accepts them, never this argument.",
+      "type": "boolean"
+     },
      "backgroundTasks": {
       "description": "Optional: the background tasks still running, a count, their list or a JSON text of either; any holds the close.",
       "type": [
@@ -1043,7 +1088,7 @@
       "type": "integer"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).",
       "type": "string"
      }
     },
@@ -1072,7 +1117,7 @@
       "type": "integer"
      },
      "workspace": {
-      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "description": "Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).",
       "type": "string"
      }
     },
@@ -1109,6 +1154,160 @@
    },
    "name": "rewind_image",
    "title": "Rewind the image"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Watch code"
+   },
+   "description": "Register methods, classes or packages you took into account without reading them through a tool (code seen in a test's failure, a class an evaluation used): another writer's change of them comes as a notice heading the workspace's next reply. Reads register by themselves. Without items, the workspace's registrations counted by kind.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "items": {
+      "description": "Optional: each { class, side?, selector? } a method, { class } a whole class, { package } a whole package.",
+      "items": {
+       "properties": {
+        "class": {
+         "type": "string"
+        },
+        "package": {
+         "type": "string"
+        },
+        "selector": {
+         "type": "string"
+        },
+        "side": {
+         "enum": [
+          "instance",
+          "class"
+         ],
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "workspace": {
+      "description": "The workspace handle open_workspace answered. Its notices — other writers' changes to code it read or watches — head the reply.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "workspace"
+    ],
+    "type": "object"
+   },
+   "name": "watch",
+   "title": "Watch code"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Stop watching code"
+   },
+   "description": "Drop registrations of a workspace — what you read or watched and no longer build on — so that changes of it no longer come as notices; all drops every one.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "all": {
+      "description": "Optional: true drops every registration of the workspace.",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Optional: each { class, side?, selector? }, { class } or { package }.",
+      "items": {
+       "properties": {
+        "class": {
+         "type": "string"
+        },
+        "package": {
+         "type": "string"
+        },
+        "selector": {
+         "type": "string"
+        },
+        "side": {
+         "enum": [
+          "instance",
+          "class"
+         ],
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "workspace": {
+      "description": "The workspace handle open_workspace answered. Its notices — other writers' changes to code it read or watches — head the reply.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "workspace"
+    ],
+    "type": "object"
+   },
+   "name": "unwatch",
+   "title": "Stop watching code"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Watch for changes"
+   },
+   "description": "Where the image's watch is on and the client runs MCP tasks: a task that completes once another writer changed code the workspace depends on, or empty after ten minutes; its result names the changes, which still head the next reply. On a result that wakes you: tell the user what changed and ask what to do, never act on it unasked. Otherwise it answers at once with the notices pending.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "workspace": {
+      "description": "The workspace handle open_workspace answered. Its notices — other writers' changes to code it read or watches — head the reply.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "workspace"
+    ],
+    "type": "object"
+   },
+   "name": "watch_changes",
+   "title": "Watch for changes"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Count notices"
+   },
+   "description": "For the plugin's prompt hook: how many changes by other writers the workspaces a Claude Code session opened have not yet been told of, as the hook's JSON output (counts and workspace numbers, no text); {} when none. Delivers nothing: call a tool naming the workspace to read them.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "client": {
+      "description": "The Claude Code session id the workspaces were opened with.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "client"
+    ],
+    "type": "object"
+   },
+   "name": "notices",
+   "title": "Count notices"
   }
  ]
 }

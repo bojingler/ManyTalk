@@ -21,6 +21,7 @@ The script (standard library only) holds the routing table and writes one Tonel 
 | `/web/mt-transcript.js` | `mt-transcript.js` | `mtTranscriptJs` | `text/javascript; charset=utf-8` |
 | `/web/mt-workspace.js` | `mt-workspace.js` | `mtWorkspaceJs` | `text/javascript; charset=utf-8` |
 | `/web/mt-browser.js` | `mt-browser.js` | `mtBrowserJs` | `text/javascript; charset=utf-8` |
+| `/web/mt-changes.js` | `mt-changes.js` | `mtChangesJs` | `text/javascript; charset=utf-8` |
 | `/web/mt-processes.js` | `mt-processes.js` | `mtProcessesJs` | `text/javascript; charset=utf-8` |
 | `/web/mt-regions.js` | `mt-regions.js` | `mtRegionsJs` | `text/javascript; charset=utf-8` |
 | `/web/mt-inspector.js` | `mt-inspector.js` | `mtInspectorJs` | `text/javascript; charset=utf-8` |
@@ -75,12 +76,14 @@ The HTML page carries `Content-Security-Policy` both as a `<meta>` element and a
 for the same-origin WebSocket, `base-uri 'none'`, `object-src 'none'` and `frame-ancestors 'none'`
 (the last only has effect as a header). Because inline `<style>` is forbidden by that policy, the
 custom elements build light DOM and are styled by `style.css` rather than by shadow-DOM style
-sheets. Scripts are loaded as eight `<script type="module">` elements in order (`app.js` first);
+sheets. Scripts are loaded as nine `<script type="module">` elements in order (`app.js` first);
 the tool modules import `client` from `app.js`, and `app.js` imports nothing from them, so there is
 no circular import; `mt-processes.js` and `mt-inspector.js` (ADR-021 D.3, slice WS-E8.3) also
 import the generic record helpers of `mt-regions.js` (the same module URL, so it runs once). The
 inspector added a module, not a new kind of asset, and so did the System reporter (`mt-system.js`,
-slice WS-E10.2): the media types and the routing table's form are unchanged.
+slice WS-E10.2) and the Changes view (`mt-changes.js`, slice WS-MV2; ADR-035 K.3), which
+`mt-browser.js` imports for the page's log of the stream and its pure helpers: the media types and
+the routing table's form are unchanged.
 The session token reaches the page through the URL query (`/?token=…`, which the server requires to
 serve the page at all and which therefore stays in the address bar so that a reload works), this
 tab's `sessionStorage`, or the token form; it is never passed to `prompt()`, `alert()` or the

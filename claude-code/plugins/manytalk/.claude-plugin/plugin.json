@@ -7,13 +7,24 @@
     "name": "ManyTalk"
   },
   "license": "MIT",
-  "keywords": ["smalltalk", "manytalk", "mcp", "live image"],
+  "keywords": [
+    "smalltalk",
+    "manytalk",
+    "mcp",
+    "live image"
+  ],
   "userConfig": {
     "manytalk": {
       "type": "string",
       "title": "The manytalk binary",
       "description": "The manytalk command the image's MCP server starts: manytalk on PATH by default, else the path of the binary in an unpacked ManyTalk release.",
       "default": "manytalk"
+    },
+    "watch": {
+      "type": "string",
+      "title": "Watch for other writers' changes",
+      "description": "on or off (the default). On: Claude keeps an MCP task open per workspace that ends as soon as someone else changes code Claude depends on, so that Claude hears of it sooner and an idle Claude reports it and asks you. Needs Claude Code's MCP tasks (interactive terminal sessions). Leave it off if you set CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS to 0 or CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND to 1: Claude would then wait on the watch for up to ten minutes.",
+      "default": "off"
     }
   }
 }

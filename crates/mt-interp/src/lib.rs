@@ -194,8 +194,8 @@ pub mod transactions;
 pub mod unwind;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 
 use mt_authority::SharedTables;
 use mt_core::layout::special_objects;
@@ -464,6 +464,16 @@ pub struct World {
     /// The code-modification epoch (§28.3); bumped by method installation and removal, read at
     /// every method-cache probe.
     code_epoch: AtomicU64,
+    /// Whether an application build's load step runs (ADR-035 B.7, K.2; slice WS-MV1, the
+    /// review's M1): the one extent in which the code-modification primitives change code for
+    /// any caller without the change record their announcing methods make
+    /// ([`Interpreter::set_load_step`], [`primitives::code_change_permitted`]).
+    load_step: AtomicBool,
+    /// The class indices of the kernel's code-modifying classes
+    /// ([`primitives::CODE_MODIFYING_CLASSES`]), read from the globals at the first
+    /// code-modification primitive of the run, before any program could rebind one of their names
+    /// (the re-check of slice WS-MV1's review: the exemption goes by identity, not by name).
+    code_modifying_indices: OnceLock<Vec<i64>>,
     /// The raw outcome of every settled host process by pid (`Run`). A host process
     /// (`Executor::admit`/`readmit`, `Process::hosted`) stays in its slot with its raw outcome
     /// for the host to read and re-arm; every other process — a child, whose handle carries its
@@ -709,6 +719,8 @@ impl World {
     pub fn new() -> World {
         let world = World {
             code_epoch: AtomicU64::new(0),
+            load_step: AtomicBool::new(false),
+            code_modifying_indices: OnceLock::new(),
             outcomes: Mutex::new(HashMap::new()),
             pending_settlements: Mutex::new(HashMap::new()),
             pending_count: AtomicUsize::new(0),
@@ -2225,6 +2237,34 @@ impl Interpreter {
     /// The parked processes.
     pub fn parked(&self) -> &[Process] {
         &self.parked
+    }
+
+    /// Marks the extent of an application build's load step (ADR-035 B.7; slice WS-MV1): only
+    /// the host sets it, around the step that installs the application's methods before anything
+    /// subscribes, so that the code-modification primitives' private methods change code there
+    /// for the host's own sends ([`primitives::code_change_permitted`]).
+    pub fn set_load_step(&self, on: bool) {
+        self.world.load_step.store(on, Ordering::Release);
+    }
+
+    /// Whether the load step's extent is marked ([`set_load_step`](Self::set_load_step)).
+    pub fn load_step(&self) -> bool {
+        self.world.load_step.load(Ordering::Acquire)
+    }
+
+    /// The class indices of the kernel's code-modifying classes, read from the globals once per
+    /// run, at its first code-modification primitive ([`primitives::code_change_permitted`]).
+    pub(crate) fn code_modifying_indices(&self, heap: &Heap) -> &[i64] {
+        self.world.code_modifying_indices.get_or_init(|| {
+            primitives::CODE_MODIFYING_CLASSES
+                .iter()
+                .filter_map(|name| {
+                    let class = self.global(heap, name)?;
+                    crate::runtime::rt_int(heap, class, mt_core::layout::class_object::CLASS_INDEX)
+                        .ok()
+                })
+                .collect()
+        })
     }
 
     /// Bumps the code-modification epoch (§28.3), invalidating every method-cache entry.

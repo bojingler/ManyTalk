@@ -227,7 +227,23 @@ on the button; Enter in the list browses it; a right click on PackageManager >> 
 selectors list opens the menu as the selector's context menu, Implementors answers a page of
 REFERENCES_PAGE methods with More, More the next page, and a click on a method of another package
 browses it there (<name>-references.png); Close closes the list. The leg's two methods are removed
-again, and the first tab shows browserCheck<n> as before. The second tab's derived method (step 6)
+again, and the first tab shows browserCheck<n> as before. (4c) Several writers (ADR-035 K.3; slice WS-MV2;
+`edit.writers`, writers_steps): unsaved text over the second tab's save opens the compare view —
+base, theirs and yours, who changed it named, the editor's text kept, the image theirs
+(<name>-compare.png) —; Take theirs and Put mine back; Keep mine over another change, theirs left
+in view; a save refused stale (the view's registrations dropped, so that it hears nothing) opening
+the compare view, Merge saving the merge, a synthetic changes.gap registering the view again; the
+Protocol field counting as unsaved text; a New method pane's save refused once the second tab made
+the method (the base absent); the gap — the first tab's connection closed while the second floods
+the class's protocols (flood_doit, FLOOD_TIMES added and removed methods, more notices than a view's
+queue holds) and changes the method, its reconnection and its changes.gap resyncing it, the unsaved
+text kept and compared —; the Changes view listing the second tab's save with who made it
+(origin_label) and its difference (line_diff); Follow opening the method the followed writer saves;
+a workspace's registration (marks_doit) marking the method in the selectors list; the Processes
+view's Activity having heard the second tab's evaluation (activity_text); since the slice's review
+a New method pane's text kept across a reload (the second tab's, reload_page), Follow's burst of
+three saves opening the last, a new version under unsaved method text and a class removed under a
+modified class pane compared (edit.writers.class_changes). The second tab's derived method (step 6)
 has the menu too, a read-only method's.
 (5) Remove
 method… (the confirmation accepted): both lists lose it. (6) The second tab opens
@@ -254,7 +270,8 @@ Menus (--menus; slice WS-E10.1, ADR-021 D): one tab, a package BrowserMenus<n> o
 with three classes — BrowserMenuShape<n> and BrowserMenuAlone<n> under IdentityObject, and
 BrowserMenuCircle<n> under the shape — and three methods (menus_methods: two of the circle's in the
 protocol geometry, area naming the shape from its frame, and the class beside's shapes naming it
-from a block), made through the page's client. (1) Each list's ▾ button (Package ▾, Class ▾,
+from a block), made through the page's client — and, since a tab's own changes reach none of its views
+(slice WS-MV2), the browser refreshed —. (1) Each list's ▾ button (Package ▾, Class ▾,
 Protocol ▾, Method ▾), a real click: the menu (role menu, the button's aria-haspopup and
 aria-expanded), its entries in MENU_ENTRIES' order, each enabled exactly as menu_enabled (the page's
 menuEnabled) says for the selection, the focus on the first; a disabled entry clicked leaves the
@@ -728,7 +745,7 @@ def open_tab(page_url):
     cdp.call("Runtime.enable"); cdp.call("Log.enable"); cdp.call("Page.enable")
     return cdp
 
-ELEMENTS = ["mt-transcript", "mt-workspace", "mt-browser", "mt-processes", "mt-regions", "mt-inspector",
+ELEMENTS = ["mt-transcript", "mt-workspace", "mt-browser", "mt-changes", "mt-processes", "mt-regions", "mt-inspector",
             "mt-system"]
 
 def wait_connected(cdp, seconds=15):
@@ -3311,6 +3328,429 @@ def references_steps(first, package, klass, selector, suffix, shot_path):
                     and result["closed"] and result["removed"] == [True, True])
     return result
 
+# Several writers on one image (ADR-035 K.3; the administrator's decision D140; slice WS-MV2):
+# the browser's views register what they show, a conflict is compared side by side and never
+# overwritten unseen, a gap reloads what a view shows, and who changed what is named. The mirrors
+# below follow mt-changes.js's and mt-browser.js's pure helpers; tools/tests/test_browser_check.py
+# checks them against the page's text.
+
+def origin_label(origin, own_session=None):
+    """Who made a change, in words (mt-changes.js's originLabel)."""
+    word = origin if isinstance(origin, str) else ""
+    if word == "":
+        return "a writer that did not say who"
+    if word.startswith("evaluation in "):
+        return "an evaluation in " + origin_label(word[len("evaluation in "):], own_session)
+    if word == "evaluation":
+        return "an evaluation"
+    if word.startswith("workspace "):
+        return "Claude, " + word
+    if word == "mcp":
+        return "Claude"
+    match = re.fullmatch(r"browser session (\d+)", word)
+    if match:
+        return "this tab" if own_session is not None and int(match.group(1)) == own_session else f"browser session {match.group(1)}"
+    if word == "recovery":
+        return "the change journal's recovery"
+    if word == "disk":
+        return "a file on disk"
+    return word
+
+def line_diff(before, after):
+    """The difference of two texts line by line (mt-changes.js's lineDiff): [(op, text)], op
+    'same', 'del' or 'add', the longest common subsequence's, deletions first where both fit."""
+    a = [] if before is None else str(before).split("\n")
+    b = [] if after is None else str(after).split("\n")
+    n, m = len(a), len(b)
+    if n * m > 1_000_000:
+        return [("del", x) for x in a] + [("add", x) for x in b]
+    lcs = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            lcs[i][j] = lcs[i + 1][j + 1] + 1 if a[i] == b[j] else max(lcs[i + 1][j], lcs[i][j + 1])
+    out, i, j = [], 0, 0
+    while i < n and j < m:
+        if a[i] == b[j]:
+            out.append(("same", a[i])); i += 1; j += 1
+        elif lcs[i + 1][j] >= lcs[i][j + 1]:
+            out.append(("del", a[i])); i += 1
+        else:
+            out.append(("add", b[j])); j += 1
+    out.extend(("del", x) for x in a[i:])
+    out.extend(("add", x) for x in b[j:])
+    return out
+
+def compare_view(subject, mode, who, base_absent=False, theirs_absent=False):
+    """What the compare view says (mt-browser.js's compareView): heading, note, titles, buttons."""
+    titles = {"base": "Base: none — your pane was a new one" if base_absent else "Base: what you started from",
+              "theirs": f"Theirs: removed by {who}" if theirs_absent else f"Theirs: by {who}",
+              "yours": "Yours: your unsaved text"}
+    if mode == "merge":
+        return {"heading": f"Merging {subject} with the version by {who}",
+                "note": "Edit yours in the editor below against theirs: Save saves it over theirs.", "titles": titles, "buttons": ["close"]}
+    if mode == "kept":
+        return {"heading": f"Saved yours over the version of {subject} by {who}",
+                "note": "Theirs, which yours replaced, stays in view here until you close it.", "titles": titles, "buttons": ["close"]}
+    if theirs_absent:
+        heading = f"{subject} was removed by {who} while you edited it"
+    elif base_absent:
+        heading = f"{subject} exists in the image ({who}), and your pane is a new one"
+    else:
+        heading = f"{subject} changed by {who} while you edited it"
+    return {"heading": heading,
+            "note": "Nothing is overwritten unseen: Keep mine saves yours over theirs, Take theirs shows theirs (yours kept for Put mine back), Merge edits yours against theirs.",
+            "titles": titles, "buttons": ["keep", "theirs", "merge", "close"]}
+
+def mark_of(marks, list_name, context):
+    """Who among the MCP workspaces depends on a list's item (mt-browser.js's markOf)."""
+    if not isinstance(marks, dict):
+        return []
+    table = lambda key: marks.get(key) if isinstance(marks.get(key), dict) else {}
+    whole = lambda key: marks.get(key) if isinstance(marks.get(key), list) else []
+    owners = []
+    if list_name == "packages":
+        owners = table("packages").get(context.get("value"), [])
+    elif list_name == "classes":
+        if context.get("retired") == "true":
+            return []
+        name = context.get("name") or context.get("value")
+        owners = table("classes").get(name)
+        if owners is None:
+            owners = table("packages").get(context.get("package"), []) if context.get("package") in whole("wholePackages") else []
+    elif list_name == "selectors":
+        owners = table("methods").get(f"{context.get('klass')} {context.get('side')} {context.get('value')}")
+        if owners is None:
+            if context.get("klass") in whole("wholeClasses"):
+                owners = table("classes").get(context.get("klass"), [])
+            elif context.get("package") in whole("wholePackages"):
+                owners = table("packages").get(context.get("package"), [])
+            else:
+                owners = []
+    return sorted(owners)
+
+def activity_text(event, own_session=None):
+    """An activity event in words (mt-processes.js's activityText)."""
+    kind = str(event.get("kind") or "")
+    if kind == "gap":
+        return f"{event.get('lost', 'some')} more went by unheard: the tables are sampled"
+    who = ("MCP workspace session" if event.get("role") == "mcp" else "session") + f" {event.get('session', '?')}"
+    if event.get("session") == own_session and event.get("role") != "mcp":
+        who += " (this tab)"
+    if event.get("name"):
+        who += f" {event['name']}"
+    words = {"sessionOpened": f"{who} opened", "workspaceOpened": f"{who} opened", "sessionClosed": f"{who} closed",
+             "workspaceClosed": f"{who} closed", "evaluationStarted": f"an evaluation started in {who}",
+             "evaluationEnded": f"an evaluation ended in {who}", "evaluationCancelled": f"an evaluation was cancelled in {who}"}
+    return words.get(kind, f"{kind} in {who}")
+
+def flood_doit(klass, selector, times):
+    """The --edit leg's gap (slice WS-MV2): a method of the run's class added and removed `times`
+    times — each an announced change of the class's protocols —, more notices than a view's queue
+    (ToolSession changeQueueCapacity, 256) holds while its tab is away."""
+    return (f"| method | method := Compiler compile: '{selector} ^ 0' in: {klass} classified: #flood. "
+            f"1 to: {times} do: [ :each | {klass} addSelector: #{selector} withMethod: method. {klass} removeSelector: #{selector} ]. {times}")
+
+def marks_doit(klass, selector, workspace, register=True):
+    """The --edit leg's marks (slice WS-MV2): a workspace's registration of the run's method made
+    as an MCP workspace's read makes one (ADR-035 K.2), or released again."""
+    if not register:
+        return f"SystemChangeNotifier releaseDependent: 'workspace {workspace}'. true"
+    return (f"(CodeAspect method: #{selector} class: #{klass} side: #instance) addDependent: "
+            f"(CodeDependent workspace: '{workspace}' notifying: (SharedQueue new: 10) reference). true")
+
+FLOOD_TIMES = 300
+
+def conflict_state(cdp):
+    """The browser's compare view as the page shows it: the conflict, its heading, its buttons shown."""
+    return json.loads(cdp.evaluate("""
+      (() => { const b = document.querySelector('mt-browser');
+               const pane = b.querySelector('.mt-browser-compare');
+               return JSON.stringify({ conflict: b.conflict, shown: !pane.hidden,
+                                       heading: pane.querySelector('.mt-browser-compare-heading').textContent,
+                                       columns: [...pane.querySelectorAll('.mt-browser-compare-column')].map((c) => c.dataset.column),
+                                       buttons: [...pane.querySelectorAll('button')].filter((x) => !x.hidden).map((x) => x.textContent),
+                                       gaps: b.gapsHeard, dirty: b.isDirty,
+                                       putBack: [...b.querySelectorAll('.mt-browser-editbar button')].some((x) => x.textContent === 'Put mine back' && !x.hidden) }); })()
+    """))
+
+def compare_button(label):
+    """A button of the browser's compare view, as a JavaScript expression."""
+    return f"[...document.querySelectorAll('mt-browser .mt-browser-compare button')].find((b) => b.textContent === {json.dumps(label)})"
+
+def type_into_editor(cdp, text):
+    """Puts `text` into the method editor and fires its input event, as typing would."""
+    cdp.evaluate("""
+      (() => { const ta = document.querySelector('mt-browser .mt-browser-editor'); ta.value = %s; ta.focus();
+               ta.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()
+    """ % json.dumps(text))
+
+def session_number(cdp):
+    """The tab's session number, as session.attached gave it."""
+    return cdp.evaluate("(async () => { const { client } = await import('/web/app.js'); return client.session?.number ?? null; })()",
+                        await_promise=True)
+
+def client_call(cdp, body):
+    """Runs `body` with the page's client in scope (an async function's body)."""
+    return cdp.evaluate("(async () => { const { client } = await import('/web/app.js'); %s })()" % body, await_promise=True)
+
+def reload_page(cdp, seconds=15.0):
+    """Reloads the tab and waits until the new page has connected: the old page's time origin gone
+    (an evaluation while the page navigates may fail, and is asked again)."""
+    before = cdp.evaluate("performance.timeOrigin")
+    cdp.call("Page.reload")
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        try:
+            if cdp.evaluate("performance.timeOrigin") != before:
+                break
+        except RuntimeError:
+            pass
+        time.sleep(0.1)
+    wait_connected(cdp)
+
+def writers_steps(first, second, package, klass, selector, suffix, shot_path, out=None):
+    """--edit's several writers (ADR-035 K.3; slice WS-MV2) on the run's method, which the first
+    tab shows unmodified: (a) unsaved text over the second tab's save opens the compare view —
+    base, theirs and yours side by side, who changed it named, the editor's text kept, the image
+    theirs —; (b) Take theirs and Put mine back; (c) Keep mine over another change, theirs left in
+    view; (d) a save refused stale — the view hearing nothing — opens the compare view instead of
+    overwriting, and Merge saves the merge; a synthetic gap registers the view again; (e) the
+    protocol field counts as unsaved text; (f) a New method pane's save with the base absent is
+    refused once the second tab made the method; (g) the gap: the first tab's connection closed
+    while the second floods the class's protocols past its view's queue and changes the method, its
+    reconnection and its changes.gap resync it — the unsaved text kept and compared with the newer
+    version —; (h) the Changes view lists the second tab's save with who made it and its difference;
+    (i) Follow opens the method the followed writer saves; (j) a workspace's registration marks the
+    method in the selectors list; (k) the Processes view heard the second tab's evaluation. `out`
+    collects the steps as they pass, so that a failure leaves the steps before it in the summary."""
+    out = {} if out is None else out
+    second_number = session_number(second)
+    first_number = session_number(first)
+    out["sessions"] = {"first": first_number, "second": second_number}
+    other = f"browser session {second_number}"
+    compare_shot = f"{os.path.splitext(shot_path)[0]}-compare{os.path.splitext(shot_path)[1] or '.png'}"
+    mine = edit_method_source(suffix, "mine")
+
+    # (a) unsaved text over a change elsewhere: the compare view, nothing overwritten
+    show_browser(first)
+    base = method_source_of(first, klass, selector).get("source")
+    type_into_editor(first, mine)
+    theirs1 = edit_method_source(suffix, "theirs")
+    save_through_client(second, klass, theirs1, EDIT_PROTOCOL)
+    opened = wait_until(first, "document.querySelector('mt-browser').conflict?.mode === 'open'", 10.0)
+    state = conflict_state(first)
+    conflict = state["conflict"] or {}
+    image = method_source_of(first, klass, selector).get("source")
+    screenshot(first, compare_shot)
+    out["compare"] = {"conflict": conflict, "heading": state["heading"], "buttons": state["buttons"], "image": image,
+                      "screenshot": compare_shot,
+                      "ok": bool(opened) and conflict.get("base") == base and conflict.get("theirs") == theirs1
+                            and conflict.get("yours") == mine and other in (conflict.get("who") or "")
+                            and state["shown"] and state["columns"] == ["base", "theirs", "yours"]
+                            and state["buttons"] == ["Keep mine", "Take theirs", "Merge", "Close"]
+                            and state["heading"].startswith(f"{klass} >> {selector} changed by {other}")
+                            and editor_state(first)["source"] == mine and image == theirs1}
+
+    # (b) Take theirs; Put mine back
+    click_element(first, compare_button("Take theirs"))
+    took = wait_until(first, f"document.querySelector('mt-browser').conflict === null && !document.querySelector('mt-browser').isDirty"
+                             f" && document.querySelector('mt-browser .mt-browser-editor').value === {json.dumps(theirs1)}", 10.0)
+    state = conflict_state(first)
+    put_back_offered = state["putBack"]
+    click_element(first, browser_button("Put mine back"))
+    back = wait_until(first, f"document.querySelector('mt-browser .mt-browser-editor').value === {json.dumps(mine)} && document.querySelector('mt-browser').isDirty", 5.0)
+    out["take_theirs"] = {"took": bool(took), "put_back_offered": put_back_offered, "back": bool(back),
+                          "ok": bool(took) and put_back_offered and bool(back)}
+
+    # (c) Keep mine over another change: yours saved on theirs as the base, theirs left in view
+    theirs2 = edit_method_source(suffix, "theirsAgain")
+    save_through_client(second, klass, theirs2, EDIT_PROTOCOL)
+    again = wait_until(first, f"document.querySelector('mt-browser').conflict?.theirs === {json.dumps(theirs2)}", 10.0)
+    state = conflict_state(first)
+    again_base = (state["conflict"] or {}).get("base")
+    click_element(first, compare_button("Keep mine"))
+    kept = wait_until(first, "document.querySelector('mt-browser').conflict?.mode === 'kept'", 10.0)
+    state = conflict_state(first)
+    image = method_source_of(first, klass, selector).get("source")
+    status = editor_state(first)["status"]
+    click_element(first, compare_button("Close"))
+    closed = wait_until(first, "document.querySelector('mt-browser').conflict === null", 5.0)
+    out["keep_mine"] = {"base": again_base, "image": image, "kept_theirs": (state["conflict"] or {}).get("theirs"), "status": status,
+                        "ok": bool(again) and again_base == theirs1 and bool(kept) and image == mine
+                              and (state["conflict"] or {}).get("theirs") == theirs2 and status.startswith("Saved") and bool(closed)
+                              and state["buttons"] == ["Close"]}
+
+    # (d) the second save that overwrote unseen is retired: the view hears nothing, a stale save
+    #     opens the compare view and changes nothing; Merge saves the merge; a gap registers again
+    request_through_client(first, "changes.watch", {"view": "browser", "items": []})
+    mine2 = edit_method_source(suffix, "mineToo")
+    type_into_editor(first, mine2)
+    theirs3 = edit_method_source(suffix, "theirsThird")
+    save_through_client(second, klass, theirs3, EDIT_PROTOCOL)
+    click_element(first, browser_button("Save"))
+    refused = wait_until(first, f"document.querySelector('mt-browser').conflict?.theirs === {json.dumps(theirs3)}", 10.0)
+    status = editor_state(first)["status"]
+    image_after_refusal = method_source_of(first, klass, selector).get("source")
+    click_element(first, compare_button("Merge"))
+    merging = wait_until(first, "document.querySelector('mt-browser').conflict?.mode === 'merge'", 5.0)
+    click_element(first, browser_button("Save"))
+    merged = wait_until(first, "document.querySelector('mt-browser').conflict === null && document.querySelector('mt-browser .mt-browser-status').textContent.startsWith('Saved')", 10.0)
+    image = method_source_of(first, klass, selector).get("source")
+    gaps = first.evaluate("document.querySelector('mt-browser').gapsHeard")
+    client_call(first, "client.events.emit('changes.gap', { view: 'browser', lost: 0 }); return 'gap';")
+    regained = wait_until(first, f"document.querySelector('mt-browser').gapsHeard > {int(gaps or 0)}", 5.0)
+    browser_idle(first)
+    out["stale"] = {"status": status, "image_after_refusal": image_after_refusal, "image": image,
+                    "ok": bool(refused) and "[stale]" in status and image_after_refusal == theirs3 and bool(merging)
+                          and bool(merged) and image == mine2 and bool(regained)}
+
+    # (e) the protocol field counts as unsaved text
+    first.evaluate("""(() => { const p = document.querySelector('mt-browser .mt-browser-protocol input'); p.value = 'checked-elsewhere';
+                              p.dispatchEvent(new Event('input', { bubbles: true })); return 'set'; })()""")
+    protocol_dirty = first.evaluate("document.querySelector('mt-browser').isDirty")
+    first.evaluate("""(() => { const p = document.querySelector('mt-browser .mt-browser-protocol input'); p.value = %s;
+                              p.dispatchEvent(new Event('input', { bubbles: true })); return 'reset'; })()""" % json.dumps(EDIT_PROTOCOL))
+    out["protocol"] = {"dirty": protocol_dirty, "clean_again": not first.evaluate("document.querySelector('mt-browser').isDirty"),
+                       "ok": protocol_dirty is True and not first.evaluate("document.querySelector('mt-browser').isDirty")}
+
+    # (f) a New method pane saves with the base absent: refused once the other tab made the method;
+    #     its text survives a reload of the page first (the review of slice WS-MV2). The second
+    #     tab edits here, so that the first keeps its page — the class pane's split lasts while the
+    #     page lives (step 7).
+    absent = f"browserAbsent{suffix}"
+    mine_new, theirs_new = f"{absent}\n\t^ #mine", f"{absent}\n\t^ #theirs"
+    open_browser_on(second, package, klass, EDIT_PROTOCOL)
+    choose_menu(second, "selectors", "New method…")
+    wait_until(second, "document.querySelector('mt-browser').editing?.selector === null", 5.0)
+    type_into_editor(second, mine_new)
+    reload_page(second)
+    kept = wait_until(second, f"document.querySelector('mt-browser').editing?.selector === null"
+                              f" && document.querySelector('mt-browser .mt-browser-editor').value === {json.dumps(mine_new)}", 15.0)
+    save_through_client(first, klass, theirs_new, EDIT_PROTOCOL)
+    click_element(second, browser_button("Save"))
+    exists = wait_until(second, "document.querySelector('mt-browser').conflict?.base === null && document.querySelector('mt-browser').conflict?.mode === 'open'", 10.0)
+    state = conflict_state(second)
+    image = method_source_of(second, klass, absent).get("source")
+    click_element(second, compare_button("Take theirs"))
+    shown = wait_until(second, f"document.querySelector('mt-browser').editing?.selector === {json.dumps(absent)}", 10.0)
+    out["absent"] = {"conflict": state["conflict"], "image": image, "kept_across_reload": bool(kept),
+                     "ok": bool(exists) and image == theirs_new and (state["conflict"] or {}).get("theirs") == image
+                           and (state["conflict"] or {}).get("yours") == mine_new and bool(kept)
+                           and "exists in the image" in state["heading"] and bool(shown)}
+
+    # (g) the gap: the first tab away while the second floods the class's protocols and changes the
+    #     method; the reconnection and the gap resync it, the unsaved text kept and compared
+    select_in_browser(first, "selectors", selector)
+    browser_idle(first, f"document.querySelector('mt-browser').editing?.selector === {json.dumps(selector)}", 10.0)
+    base = method_source_of(first, klass, selector).get("source")
+    mine3 = edit_method_source(suffix, "mineThird")
+    type_into_editor(first, mine3)
+    gaps = first.evaluate("document.querySelector('mt-browser').gapsHeard")
+    client_call(first, "client.disconnect(); return 'away';")
+    flooded = request_through_client(second, "eval.evaluate", {"source": flood_doit(klass, f"browserFlood{suffix}", FLOOD_TIMES)})
+    theirs4 = edit_method_source(suffix, "theirsFourth")
+    save_through_client(second, klass, theirs4, EDIT_PROTOCOL)
+    client_call(first, "client.connect(); return 'back';")
+    wait_connected(first)
+    resynced = wait_until(first, f"document.querySelector('mt-browser').conflict?.theirs === {json.dumps(theirs4)}", 20.0)
+    save_through_client(second, klass, f"browserAfterGap{suffix}\n\t^ 0", "flood")
+    heard = wait_until(first, f"document.querySelector('mt-browser').gapsHeard > {int(gaps or 0)}", 20.0)
+    state = conflict_state(first)
+    out["gap"] = {"flooded": (flooded.get("result") or {}).get("printString"), "gaps_before": gaps, "gaps": state.get("gaps"),
+                  "conflict": state["conflict"],
+                  "ok": (flooded.get("result") or {}).get("printString") == str(FLOOD_TIMES) and bool(resynced) and bool(heard)
+                        and (state["conflict"] or {}).get("base") == base and (state["conflict"] or {}).get("yours") == mine3
+                        and editor_state(first)["source"] == mine3}
+    click_element(first, compare_button("Take theirs"))
+    wait_until(first, "document.querySelector('mt-browser').conflict === null && !document.querySelector('mt-browser').isDirty", 10.0)
+
+    # (h) the Changes view: the second tab's save, who made it, its difference to the version before
+    click_element(first, "document.querySelector('.mt-menu [data-view=\"changes\"]')")
+    listed = wait_until(first, f"""(() => {{ const c = document.querySelector('mt-changes');
+        const e = c.shown.find((x) => x.label === {json.dumps(f'{klass} >> {selector}')} && x.kind === 'methodChanged' && x.who === {json.dumps(other)});
+        return e ? e.seq : null; }})()""", 10.0)
+    detail = None
+    if listed:
+        click_element(first, f"document.querySelector('mt-changes .mt-list-item[data-value=\"{int(listed)}\"]')")
+        wait_until(first, "(document.querySelector('mt-changes').detail?.lines ?? []).length > 0", 10.0)
+        detail = first.evaluate("JSON.stringify(document.querySelector('mt-changes').detail)")
+        detail = json.loads(detail) if detail else None
+    lines = (detail or {}).get("lines") or []
+    out["changes_view"] = {"seq": listed, "heading": (detail or {}).get("heading"), "lines": lines[:12],
+                           "ok": bool(listed) and any(line["op"] == "add" for line in lines) and other in ((detail or {}).get("heading") or "")}
+    show_browser(first)
+
+    # (i) Follow: the method the followed writer saves opens in the browser
+    followed = f"browserFollowed{suffix}"
+    first.evaluate("document.querySelector('mt-browser').follow(%s); 'following'" % json.dumps(other))
+    banner = first.evaluate("!document.querySelector('mt-browser .mt-browser-follow').hidden")
+    save_through_client(second, klass, f"{followed}\n\t^ #followed", EDIT_PROTOCOL)
+    opened = wait_until(first, f"document.querySelector('mt-browser').selection.selector === {json.dumps(followed)}"
+                               f" && document.querySelector('mt-browser .mt-browser-editor').value.includes('#followed')", 15.0)
+    # a burst of saves: one browse at a time, the last of them opened (the review of slice WS-MV2, m4)
+    for index in (1, 2, 3):
+        save_through_client(second, klass, f"{followed}{index}\n\t^ #followed{index}", EDIT_PROTOCOL)
+    last = wait_until(first, f"document.querySelector('mt-browser').selection.selector === {json.dumps(f'{followed}3')}"
+                             f" && document.querySelector('mt-browser .mt-browser-editor').value.includes('#followed3')", 15.0)
+    first.evaluate("document.querySelector('mt-browser').follow(null); 'stopped'")
+    out["follow"] = {"banner": banner, "opened": bool(opened), "burst": bool(last), "ok": banner is True and bool(opened) and bool(last)}
+
+    # (j) the marks: a workspace's registration marks the method in the selectors list
+    workspace = f"wcheck{suffix}"
+    select_in_browser(first, "selectors", selector)
+    registered = request_through_client(first, "eval.evaluate", {"source": marks_doit(klass, selector, workspace)})
+    item = f"document.querySelector('mt-browser .mt-list[data-list=\"selectors\"] .mt-list-item[data-value=\"{selector}\"]')"
+    marked = wait_until(first, f"{item}?.dataset.watched === 'true' && {item}.title.includes('Claude, workspace {workspace}')", 12.0)
+    request_through_client(first, "eval.evaluate", {"source": marks_doit(klass, selector, workspace, register=False)})
+    unmarked = wait_until(first, f"{item} && {item}.dataset.watched === undefined", 12.0)
+    out["marks"] = {"registered": (registered.get("result") or {}).get("printString"), "marked": bool(marked), "unmarked": bool(unmarked),
+                    "ok": bool(marked) and bool(unmarked)}
+
+    # (k) the activity the Processes view heard: the second tab's evaluation started and ended
+    activity = json.loads(first.evaluate("JSON.stringify(document.querySelector('mt-processes').activity)") or "[]")
+    kinds = {entry.get("kind") for entry in activity if entry.get("session") == second_number}
+    out["activity"] = {"kinds": sorted(k for k in kinds if k), "texts": [entry.get("text") for entry in activity[:6]],
+                       "ok": {"evaluationStarted", "evaluationEnded"} <= kinds
+                             and any(entry.get("text") == activity_text(entry, first_number) for entry in activity)}
+    browser_idle(first)
+    # (l) a new version under a dirty method editor, and a class removed under a dirty class pane
+    #     (the review of slice WS-MV2, M1 and n): both compared, who named, nothing overwritten
+    scratch = f"BrowserVersioned{suffix}"
+    header = lambda fields: f"Class {{ #name : #{scratch}, #superclass : #IdentityObject, #instVars : [ {fields} ], #category : '{package}' }}"
+    request_through_client(second, "code.defineClass", {"package": package, "definition": header("'a'"), "comment": "A class the writers' step versions.",
+                                                        "methods": [{"side": "instance", "source": "area\n\t^ 1", "category": "geometry"}]})
+    wait_until(first, has_item("classes", scratch), 10.0)
+    select_in_browser(first, "classes", scratch)
+    select_in_browser(first, "protocols", "geometry")
+    select_in_browser(first, "selectors", "area")
+    browser_idle(first, "document.querySelector('mt-browser').editing?.selector === 'area'", 10.0)
+    type_into_editor(first, "area\n\t^ #mine")
+    versioned = request_through_client(second, "code.defineClass", {"package": package, "definition": header("'a', 'b'"), "comment": "A class the writers' step versions.",
+                                                                    "newVersion": True, "methods": [{"side": "instance", "source": "area\n\t^ 2", "category": "geometry"}]})
+    compared = wait_until(first, "document.querySelector('mt-browser').conflict?.theirs === 'area\\n\\t^ 2'", 15.0)
+    state = conflict_state(first)
+    version_ok = ((versioned.get("result") or {}).get("change") == "classVersioned" and bool(compared)
+                  and editor_state(first)["source"] == "area\n\t^ #mine" and other in (state["conflict"] or {}).get("who", "")
+                  and len((state["conflict"] or {}).get("protocols") or []) == 3)
+    click_element(first, compare_button("Take theirs"))
+    wait_until(first, "document.querySelector('mt-browser').conflict === null && !document.querySelector('mt-browser').isDirty", 10.0)
+    select_in_browser(first, "classes", scratch)
+    browser_idle(first, f"document.querySelector('mt-browser').classEditing?.klass === {json.dumps(scratch)}", 10.0)
+    first.evaluate("""(() => { const c = document.querySelector('mt-browser .mt-browser-comment'); c.value = 'My comment.';
+                              c.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()""")
+    request_through_client(second, "code.removeClass", {"name": scratch})
+    removed = wait_until(first, "document.querySelector('mt-browser').conflict?.kind === 'class' && document.querySelector('mt-browser').conflict?.theirs === null", 15.0)
+    state = conflict_state(first)
+    click_element(first, compare_button("Take theirs"))
+    closed = wait_until(first, "document.querySelector('mt-browser').conflict === null && document.querySelector('mt-browser').classEditing === null", 10.0)
+    out["class_changes"] = {"versioned": version_ok, "removed_heading": state["heading"],
+                            "ok": version_ok and bool(removed) and state["heading"].startswith(f"{scratch} was removed by {other}") and bool(closed)}
+    open_browser_on(first, package, klass, EDIT_PROTOCOL)
+
+    out["ok"] = all(out[key]["ok"] for key in ("compare", "take_theirs", "keep_mine", "stale", "protocol", "absent", "gap",
+                                                "changes_view", "follow", "marks", "activity", "class_changes"))
+    return out
+
 def edit(page_url, shot_path):
     """--edit (ADR-021 D.1, D.4, D.9; slices WS-E8.1 and WS-E8.2): the editing half from the browser —
     see the module documentation."""
@@ -3437,6 +3877,13 @@ def edit(page_url, shot_path):
 
         # 4b. the method menu (slice WS-E9.1): Implementors and Senders, the list browsing each method
         result["references"] = references_steps(first, package, klass, selector, suffix, f"{stem}-references{ext or '.png'}")
+
+        # 4c. several writers (slice WS-MV2): the compare view, the bases, a gap, origins, Changes,
+        #     Follow, the marks, the activity; the first tab shows the method unmodified afterwards
+        result["writers"] = {}
+        writers_steps(first, second, package, klass, selector, suffix, shot_path, result["writers"])
+        select_in_browser(first, "selectors", selector)
+        browser_idle(first, f"document.querySelector('mt-browser').editing?.selector === {json.dumps(selector)}", 10.0)
 
         # 5. Remove method… (the confirmation accepted): both lists lose it, the pane shows the class
         first.evaluate("window.confirm = () => true; 'confirmations accepted'")
@@ -3579,7 +4026,7 @@ def edit(page_url, shot_path):
                                           and all(item["value"] != package for item in state["packages"]) and bool(gone)}
         result["ok"] = bool(all(result[key]["ok"] for key in (
             "package", "define_class", "panes", "template", "inspect_it", "compile_error", "save", "other_tab",
-            "changed_elsewhere", "references", "remove_method", "derived", "classified", "classification_rendering",
+            "changed_elsewhere", "references", "writers", "remove_method", "derived", "classified", "classification_rendering",
             "new_version", "retired_view", "descriptors", "export_class", "export_package", "remove_class",
             "remove_package")))
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
@@ -3595,6 +4042,13 @@ def edit(page_url, shot_path):
             for op, args in (("code.removeMethod", {"class": klass, "side": "instance", "selector": selector}),
                              ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserCaller{suffix}"}),
                              ("code.removeMethod", {"class": klass, "side": "class", "selector": selector}),
+                             ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserAbsent{suffix}"}),
+                             ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserFollowed{suffix}"}),
+                             ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserFollowed{suffix}1"}),
+                             ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserFollowed{suffix}2"}),
+                             ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserFollowed{suffix}3"}),
+                             ("code.removeClass", {"name": f"BrowserVersioned{suffix}"}),
+                             ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserAfterGap{suffix}"}),
                              ("code.removeClass", {"name": klass}), ("code.removePackage", {"name": package})):
                 request_through_client(first, op, args)
         except Exception:
@@ -4978,6 +5432,9 @@ def menus_leg(page_url, shot_path):
             made.append(request_through_client(cdp, "code.save", {"class": klass, "side": "instance", "source": source, "category": protocol}))
         result["made"] = all("result" in answer for answer in made)
         cdp.evaluate(confirm)
+        # The tab's own changes reach none of its views since slice WS-MV2 (the registry re-bases
+        # them; ADR-035 K.2): the browser reads its lists again, as the operations of its own do.
+        cdp.evaluate("document.querySelector('mt-browser').refresh(); 'refreshing'")
         open_browser_on(cdp, package, names["circle"])
 
         # 1. each pane's menu by a real click on its ▾ button: its entries, enabled for the selection

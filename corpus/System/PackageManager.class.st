@@ -60,23 +60,27 @@ compileFailed), every method is compiled first against the new definition — Sc
 forDefinition:superclass:meta:, by B.5's parallelCollect: when there are
 parallelCompileThreshold or more, as the fixpoint compiles —, and any failure refuses the whole
 definition before effect, every failure listed (compileFailed); a protected selector of a value
-class is refused before effect too. Then Behavior primDefine: (the classDefine argument built
+class is refused before effect too. Then Behavior privateDefine: (the classDefine argument built
 from the ClassDefinition: #instVars or #fields, the class-side declarations as { name. form.
 rule } with the rule's source text, never evaluated, #escapeSchema and #exportProjection as
 pairs, #package; an InvalidDeclaration is refused, nothing defined), the methods installed by the
-install primitive behind addSelector:withMethod: (the class's own record covers them), the
-class-side initialize when the class side defines one (never initializeDeclaredBindings, which
-classDefine generated and whose facilities it built: C.8), privateSealDefined, primBind — the
-subclasses links and the name in one publication — and #classDefined; the reply carries D.1's
+install primitive (privateAddSelector:withMethod:, which announces nothing: the class's own record
+covers them), the class-side initialize when the class side defines one (never
+initializeDeclaredBindings, which classDefine generated and whose facilities it built: C.8),
+privateSealDefined, privateBind — the subclasses links and the name in one publication — and
+#classDefined, one record whose advances are the definition's, the installations' and the
+binding's (slice WS-MV1: the primitives' own selectors announce, so my sequences call the private
+primitive methods and announce once); the reply carries D.1's
 { name, kind, version, epoch }. A name bound to a class is refused (a ClassUpdate changes a header,
 a new version replaces the class). An abandoned definition — its class-side initialize failed —
 answers refused with the exception's text, and when ADR-011 E.3 refused a class-side store
 (BoundaryViolation) the text adds C.8's sentence: a class defined at run time may hold only
 shareable data in its class-side bindings; nothing else changed (the unbound class stays in the
-class table, never listed).
+class table, never listed; since slice WS-MV1 announced as #classDeclared, the epochs its
+definition and installations advanced so covered).
 
 Header changes in place (C.4's ordinary edits). A ClassUpdate is classified first: #noChange
-answers without a change record, #ordinary goes through Class >> primUpdate: — the comment, the
+answers without a change record, #ordinary goes through Class >> privateUpdate: — the comment, the
 category, the package, the added class variables — and #classChanged, and #descriptorChanging or
 #refused is answered as refused with the classification (its properties and newVersionPossible),
 nothing changed.
@@ -89,7 +93,7 @@ recompiled from its sourceCode against the new definition (the generated initial
 skipped, the save's methods replacing the old ones of their selectors), every failure listed
 before any effect; then classDefine under the bound name — a fresh descriptor and nominal domain
 for a value, a fresh class index, a fresh schema —, the methods, the class-side initialize,
-privateSealDefined, primBind rebinding the name, #classVersioned with the epoch after the rebind.
+privateSealDefined, privateBind rebinding the name, #classVersioned with the epoch after the rebind.
 The old class is retired: unbound, still linked, its descriptor, domain, schema, methods and
 instances kept, so old values keep their class, domain and hash and no state migrates (§28.6.2
 step 5; Example07ValueVersions shows the application's migration). versionOf: answers a class's
@@ -247,9 +251,29 @@ PackageManager class >> apply: aCodeChange ifRefused: aBlock [
 	"As apply:, answering the value of aBlock with the CodeChangeRefusal (its tag one of
 	compileFailed, stale, refused, unavailable, notFound) instead of signalling it. Not a tool's
 	request (apply:origin:filesFollow:ifRefused:): the change is made for the calling process's
-	ChangeJournal origin, and no file is written for it (slice WS-MC1a; F.3)."
+	ChangeJournal origin, and no file is written for it (slice WS-MC1a; F.3). Since the review of
+	slice WS-MV3 (M1; ADR-035 K.4 item 6) a workspace's evaluation that saves or removes a method
+	another writer changed last is refused with CodeChangeConflict, before the request, as the
+	announcing install path refuses it (conflictOfEvaluation:)."
 	(aCodeChange isKindOf: CodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval' ].
+	(self conflictOfEvaluation: aCodeChange) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	^ self reply: (self request: #apply:origin:filesFollow:throughTools: withArguments: { aCodeChange. ChangeJournal origin. false. false }) ifRefused: aBlock
+]
+
+{ #category : #private }
+PackageManager class >> conflictOfEvaluation: aCodeChange [
+	"Why a workspace's evaluation may not make aCodeChange — a method's save or removal whose method another writer changed last (SystemChangeNotifier conflictOfEvaluationIn:selector:) —, or nil."
+	| kind class behavior selector |
+	kind := aCodeChange kind.
+	(kind == #methodSave or: [ kind == #methodRemoval ]) ifFalse: [ ^ nil ].
+	class := Smalltalk at: aCodeChange className asSymbol ifAbsent: [ nil ].
+	(class notNil and: [ class isClass ]) ifFalse: [ ^ nil ].
+	behavior := aCodeChange side == #class ifTrue: [ class class ] ifFalse: [ class ].
+	selector := kind == #methodRemoval
+		ifTrue: [ aCodeChange selector ]
+		ifFalse: [ [ (Parser parseMethod: aCodeChange source) selector ] on: Error do: [ :error | error return: nil ] ].
+	selector isNil ifTrue: [ ^ nil ].
+	^ SystemChangeNotifier conflictOfEvaluationIn: behavior selector: selector asSymbol
 ]
 
 { #category : #private }
@@ -277,13 +301,33 @@ PackageManager class >> apply: aCodeChange origin: anOriginOrNil filesFollow: aB
 
 { #category : #applying }
 PackageManager class >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil filesFollow: aBoolean expecting: aPriorStateTextOrNil ifRefused: aBlock [
-	"As apply:origin:filesFollow:ifRefused:, a tool's request, naming its writer and, for a replay, the prior state it expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). aWriterOrNil names who asks, as the change journal's entry keeps it — 'workspace w…' for an MCP workspace's call, 'browser session 3' for a browser tab's, 'mcp' for an MCP call naming no workspace (ToolSession >> writer) —, so that recovery tells whose change is whose. aPriorStateTextOrNil, the state an offered entry found as ChangeJournal textOfState: wrote it: in the manager's turn, before anything is applied, a target in another state refuses the change as stale, naming both; nil expects nothing."
+	"As apply:origin:filesFollow:ifRefused:, a tool's request, naming its writer and, for a replay, the prior state it expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). aWriterOrNil names who asks, as the change journal's entry keeps it — 'workspace w…' for an MCP workspace's call, 'browser session 3' for a browser tab's, 'mcp' for an MCP call naming no workspace (ToolSession >> writer) —, so that recovery tells whose change is whose. aPriorStateTextOrNil, the state an offered entry found as ChangeJournal textOfState: wrote it: in the manager's turn, before anything is applied, a target in another state refuses the change as stale, naming both; since slice WS-MV2 also a class pane's base and since WS-MV3's review every MCP write's, in one form, an expectation list (isExpectationList:) whose entry for the change's target — { key. state }, for a class { key. state. comment } (classStateOf: or expectationOf: and the comment loaded) — the turn compares with the target's state and the class's comment; nil expects nothing."
 	(aCodeChange isKindOf: CodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval' ].
 	(anOriginOrNil isNil or: [ anOriginOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the origin of a change is a workspace handle, a String, or nil' ].
 	(aWriterOrNil isNil or: [ aWriterOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the writer of a change is a String or nil' ].
 	(aBoolean == true or: [ aBoolean == false ]) ifFalse: [ ^ InvalidArgument signal: 'filesFollow: takes true or false' ].
-	(aPriorStateTextOrNil isNil or: [ aPriorStateTextOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'expecting: takes a prior state''s text or nil' ].
+	(aPriorStateTextOrNil isNil or: [ (aPriorStateTextOrNil isKindOf: String) or: [ self isExpectationList: aPriorStateTextOrNil ] ])
+		ifFalse: [ ^ InvalidArgument signal: 'expecting: takes a prior state''s text, a list of { target key. state''s text } or { target key. state''s text. comment } entries, or nil' ].
 	^ self reply: (self request: #apply:origin:writer:filesFollow:throughTools:expecting: withArguments: { aCodeChange. anOriginOrNil. aWriterOrNil. aBoolean. true. aPriorStateTextOrNil }) ifRefused: aBlock
+]
+
+{ #category : #testing }
+PackageManager class >> isExpectationList: anObject [
+	"Whether anObject is a list of expectations by target — the one form PackageManager's turn compares for a write's base, the MCP endpoint's and the browser's class pane's alike (the review of slice WS-MV3, carried over from WS-MV2's review, m5; ADR-035 K.3, K.4 item 3): an Array of entries { target key. state's text } or, for a class, { target key. state's text. comment }, all Strings, the key as keyOfChange: writes it. A class pane's base { state. comment } of slice WS-MV2 is the entry { 'class <name>'. state. comment } (ToolSession >> classBaseOf:class:)."
+	^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each |
+		(each isKindOf: Array) and: [ (each size = 2 or: [ each size = 3 ]) and: [ each allSatisfy: [ :part | part isKindOf: String ] ] ] ] ]
+]
+
+{ #category : #'accessing classes' }
+PackageManager class >> stateTextOf: aTargetKey [
+	"A request: the state of the target aTargetKey names — 'method <class> <side> <selector>', 'class <name>', 'package <name>' (keyOfChange:) — as the change journal writes a prior state (ChangeJournal textOfState:), 'absent' for none: what an MCP write expects of its target in the turn that applies it, read before its base is checked (the review of slice WS-MV3: the base compared in the manager's turn, as WS-MV2 compares a class pane's)."
+	^ self request: #stateTextOf: with: aTargetKey
+]
+
+{ #category : #'accessing classes' }
+PackageManager class >> expectationOf: aTargetKey [
+	"A request: the entry of an expectation list (isExpectationList:) for the target aTargetKey names, read in one turn — { key. state } (stateTextOf:), and for a class bound to its name { key. state. comment }, its comment '' for none —, read-only."
+	^ self request: #expectationOf: with: aTargetKey
 ]
 
 { #category : #testing }
@@ -318,6 +362,12 @@ PackageManager class >> versionOf: aClass [
 	version n."
 	(aClass isClass and: [ aClass isMeta not ]) ifFalse: [ ^ InvalidArgument signal: 'versionOf: takes a class' ].
 	^ self request: #versionOf: with: aClass
+]
+
+{ #category : #'accessing classes' }
+PackageManager class >> classStateOf: aClassName [
+	"A request: the state of the class bound to aClassName as the change journal writes a prior state (priorStateOfClass:, ChangeJournal textOfState:) — its deciding parts, 'absent' for none —, the base a class pane names with the comment (slice WS-MV2; ADR-035 K.3): a save expecting the class's entry { 'class <name>'. state. comment } is refused stale by my turn when either is no longer the class's (apply:…expecting:)."
+	^ self request: #classStateOf: with: aClassName asSymbol
 ]
 
 { #category : #'accessing classes' }
@@ -756,16 +806,17 @@ PackageManager >> apply: aCodeChange origin: anOriginOrNil filesFollow: aBoolean
 
 { #category : #applying }
 PackageManager >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil filesFollow: aBoolean throughTools: aToolBoolean expecting: aPriorStateTextOrNil [
-	"apply:origin:filesFollow:throughTools:, the seam's turn, with the change's writer and the prior state a replay expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). The journal's entry names aWriterOrNil — or, without one, the workspace a tool's request came for, else 'tools', and for a change no tool asked for (an evaluation's own apply:) 'evaluation', with its workspace. With aPriorStateTextOrNil the target's state now — priorStateOf:, as ChangeJournal textOfState: writes it — is compared with it before anything is applied, and another state refuses the change as stale, naming both, so that a replay never overwrites a target that changed since its entry was made."
-	| prior writer result |
+	"apply:origin:filesFollow:throughTools:, the seam's turn, with the change's writer and the prior state a replay expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). The journal's entry names aWriterOrNil — or, without one, the workspace a tool's request came for, else 'tools', and for a change no tool asked for (an evaluation's own apply:) 'evaluation', with its workspace. With aPriorStateTextOrNil the target's state now — priorStateOf:, as ChangeJournal textOfState: writes it — is compared with it before anything is applied, and another state refuses the change as stale, naming both, so that a replay never overwrites a target that changed since its entry was made. Since WS-MV2's review (m5) and WS-MV3's, a write's base is compared here too, in one check: an expectation list's entry for the change's target (expectationOf:in:) — its state, and for a class its comment —, so that a change landing between a base's check and this turn is refused."
+	| expected prior writer result |
 	Checkpoint reach: #packageManagerApplying.
-	prior := (ChangeJournal isRecording or: [ aPriorStateTextOrNil notNil ]) ifTrue: [ self priorStateOf: aCodeChange ] ifFalse: [ nil ].
-	aPriorStateTextOrNil isNil ifFalse: [ | now |
+	expected := self expectationOf: aCodeChange in: aPriorStateTextOrNil.
+	prior := (ChangeJournal isRecording or: [ expected notNil ]) ifTrue: [ self priorStateOf: aCodeChange ] ifFalse: [ nil ].
+	expected isNil ifFalse: [ | now |
 		now := ChangeJournal textOfState: prior.
-		(ChangeJournal state: now matches: aPriorStateTextOrNil) ifFalse: [
-			^ CodeChangeRefusal tag: #stale text: 'the target of ', aCodeChange printString, ' is no longer as the change journal''s entry found it — then: ', (self briefState: aPriorStateTextOrNil), '; now: ', (self briefState: now) ] ].
+		(self expectation: expected metBy: now for: aCodeChange) ifFalse: [
+			^ CodeChangeRefusal tag: #stale text: (self staleTextOf: aCodeChange expected: expected now: now) ] ].
 	writer := aWriterOrNil ifNil: [ ChangeJournal writerFor: anOriginOrNil throughTools: aToolBoolean ].
-	result := ChangeJournal origin: anOriginOrNil throughTools: aToolBoolean during: [
+	result := ChangeJournal origin: anOriginOrNil writer: writer throughTools: aToolBoolean during: [
 		[ aCodeChange applyIn: self ]
 			on: CompilationError, CompileError do: [ :e | e return: (CodeChangeRefusal tag: #compileFailed text: e messageText asString) ]
 			on: Error do: [ :e | e return: (self refusalFor: e concerning: nil) ] ].
@@ -811,6 +862,85 @@ PackageManager >> priorStateOf: aCodeChange [
 ]
 
 { #category : #journal }
+PackageManager >> expectationOf: aCodeChange in: anExpectationOrNil [
+	"What aCodeChange expects of its target: a replay's one text for every change, or from an expectation list (PackageManager class >> isExpectationList:) the entry under aCodeChange's target (keyOfChange:), nil for none (the review of slice WS-MV3; WS-MV2's class base is such an entry)."
+	| key |
+	(anExpectationOrNil isNil or: [ anExpectationOrNil isKindOf: String ]) ifTrue: [ ^ anExpectationOrNil ].
+	key := self keyOfChange: aCodeChange.
+	key isNil ifTrue: [ ^ nil ].
+	^ anExpectationOrNil detect: [ :each | (each at: 1) = key ] ifNone: [ nil ]
+]
+
+{ #category : #journal }
+PackageManager >> expectation: anExpectation metBy: aStateText for: aCodeChange [
+	"Whether the target's state now, aStateText, is what anExpectation (expectationOf:in:) expects: a replay's text, or an entry's state — and for a class's entry its comment too, compared in this turn (slice WS-MV2's review, m5)."
+	(anExpectation isKindOf: String) ifTrue: [ ^ ChangeJournal state: aStateText matches: anExpectation ].
+	(ChangeJournal state: aStateText matches: (anExpectation at: 2)) ifFalse: [ ^ false ].
+	anExpectation size < 3 ifTrue: [ ^ true ].
+	^ (self commentOfTargetOf: aCodeChange) = (anExpectation at: 3)
+]
+
+{ #category : #journal }
+PackageManager >> staleTextOf: aCodeChange expected: anExpectation now: aStateText [
+	"The text of the refusal of a change whose target is not as anExpectation expects."
+	(anExpectation isKindOf: String) ifTrue: [
+		^ 'the target of ', aCodeChange printString, ' is no longer as the change journal''s entry found it — then: ', (self briefState: anExpectation), '; now: ', (self briefState: aStateText) ].
+	anExpectation size > 2 ifTrue: [
+		^ 'the class of ', aCodeChange printString, ' changed since the base its save names: its header or its comment — then: ', (self briefState: (anExpectation at: 2)), '; now: ', (self briefState: aStateText) ].
+	^ 'the target of ', aCodeChange printString, ' changed after its base was checked — then: ', (self briefState: (anExpectation at: 2)), '; now: ', (self briefState: aStateText)
+]
+
+{ #category : #journal }
+PackageManager >> expectationOf: aTargetKey [
+	"A request (the class side's): an expectation list's entry for the target, its state and, for a class, its comment, read in this one turn."
+	| state parts class |
+	state := self stateTextOf: aTargetKey.
+	parts := aTargetKey substrings: ' '.
+	class := (parts size = 2 and: [ parts first = 'class' ]) ifTrue: [ self boundClassNamed: (parts at: 2) ] ifFalse: [ nil ].
+	class isNil ifTrue: [ ^ { aTargetKey. state } asReadOnlyCopy ].
+	^ { aTargetKey. state. class comment ifNil: [ '' ] } asReadOnlyCopy
+]
+
+{ #category : #journal }
+PackageManager >> keyOfChange: aCodeChange [
+	"The key of aCodeChange's target as the MCP endpoint's record of latest writers writes it — 'method <class> <side> <selector>', 'class <name>', 'package <name>' —, or nil."
+	| kind |
+	kind := aCodeChange kind.
+	(kind == #methodSave or: [ kind == #methodRemoval ]) ifTrue: [ | selector |
+		selector := kind == #methodRemoval
+			ifTrue: [ aCodeChange selector ]
+			ifFalse: [ [ (Parser parseMethod: aCodeChange source) selector ] on: Error do: [ :error | error return: nil ] ].
+		selector isNil ifTrue: [ ^ nil ].
+		^ 'method ', aCodeChange className asString, ' ', aCodeChange side asString, ' ', selector asString ].
+	kind == #classSave ifTrue: [
+		^ ([ (ClassDefinitionReader read: aCodeChange definition) name ] on: Error do: [ :error | error return: nil ])
+			ifNotNil: [ :name | 'class ', name asString ] ].
+	(kind == #classUpdate or: [ kind == #classRemoval ]) ifTrue: [ ^ 'class ', aCodeChange className asString ].
+	(kind == #packageDefinition or: [ kind == #packageRemoval ]) ifTrue: [ ^ 'package ', aCodeChange name asString ].
+	^ nil
+]
+
+{ #category : #journal }
+PackageManager >> stateTextOf: aTargetKey [
+	"A request (the class side's): the target's state as priorStateOf: reads it for a change of it."
+	| parts kind |
+	parts := aTargetKey substrings: ' '.
+	parts isEmpty ifTrue: [ ^ 'absent' ].
+	kind := parts first.
+	(kind = 'method' and: [ parts size = 4 ]) ifTrue: [ | behavior method |
+		behavior := self behaviorNamed: (parts at: 2) side: (parts at: 3) asSymbol.
+		behavior isNil ifTrue: [ ^ 'absent' ].
+		method := behavior compiledMethodAt: (parts at: 4) asSymbol ifAbsent: [ nil ].
+		^ ChangeJournal textOfState: (method isNil ifTrue: [ #absent ] ifFalse: [ method sourceCode ifNil: [ #noSource ] ]) ].
+	(kind = 'class' and: [ parts size = 2 ]) ifTrue: [ ^ ChangeJournal textOfState: (self priorStateOfClass: (self boundClassNamed: (parts at: 2))) ].
+	(kind = 'package' and: [ parts size = 2 ]) ifTrue: [
+		^ ChangeJournal textOfState: ((packages at: (parts at: 2) asSymbol ifAbsent: [ nil ])
+			ifNil: [ #absent ]
+			ifNotNil: [ :record | { #package. record name. record requires asArray } asReadOnlyCopy ]) ].
+	^ 'absent'
+]
+
+{ #category : #journal }
 PackageManager >> briefState: aStateText [
 	"A prior state's text for a refusal: its first line, cut at 120 characters."
 	| head var end |
@@ -820,6 +950,24 @@ PackageManager >> briefState: aStateText [
 	end > 0 ifTrue: [ ^ head copyFrom: 1 to: end - 1 ].
 	head size <= 120 ifTrue: [ ^ head ].
 	^ (head copyFrom: 1 to: 120), '…'
+]
+
+{ #category : #journal }
+PackageManager >> classStateOf: aName [
+	"A request (the class side's)."
+	^ ChangeJournal textOfState: (self priorStateOfClass: (self boundClassNamed: aName))
+]
+
+{ #category : #journal }
+PackageManager >> commentOfTargetOf: aCodeChange [
+	"The comment of the class a class change targets — the class bound to its name, the header's for a ClassSave —, '' for none, nil when no class is bound to it (slice WS-MV2: a class pane's base)."
+	| name class |
+	name := aCodeChange kind == #classSave
+		ifTrue: [ [ (ClassDefinitionReader read: aCodeChange definition) name ] on: Error do: [ :error | error return: nil ] ]
+		ifFalse: [ [ aCodeChange className ] on: Error do: [ :error | error return: nil ] ].
+	class := self boundClassNamed: name.
+	class isNil ifTrue: [ ^ nil ].
+	^ class comment ifNil: [ '' ]
 ]
 
 { #category : #journal }
@@ -966,7 +1114,7 @@ PackageManager >> applyClassSave: aClassSave [
 { #category : #applying }
 PackageManager >> applyClassUpdate: aClassUpdate [
 	"ADR-021 C.4: classify first — #noChange answers without a change record, #ordinary is applied
-	in place through Class >> primUpdate: and published as #classChanged, a descriptor-changing or
+	in place through Class >> privateUpdate: and published as #classChanged, a descriptor-changing or
 	refused header is answered as refused with the classification and nothing changes. The update
 	advances the epoch once and may regenerate the class side's initializeDeclaredBindings (a class
 	variable added with a form), so the selector index enters the class's own selectors again."
@@ -981,10 +1129,10 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 	classification isOrdinary ifFalse: [ ^ CodeChangeRefusal refusedBy: classification ].
 	update := self updateOf: class to: definition comment: aClassUpdate comment.
 	before := RuntimeDiagnostics codeModificationEpoch.
-	class primUpdate: update.
+	class privateUpdate: update.
 	self index: [ self enterClass: class ] afterAdvancing: 1 from: before.
 	applied := applied + 1.
-	^ self publishClass: #classChanged of: class
+	^ self publishClass: #classChanged of: class replacing: nil since: before advances: 1
 ]
 
 { #category : #applying }
@@ -1013,8 +1161,8 @@ PackageManager >> applyClassRemoval: aClassRemoval [
 { #category : #defining }
 PackageManager >> applyNewClass: aClassSave definition: aDefinition [
 	"ADR-021 C.3's sequence for a class that does not exist: compile every method first — any
-	failure refuses before effect —, then primDefine:, the methods, the class-side initialize,
-	privateSealDefined, primBind, #classDefined."
+	failure refuses before effect —, then privateDefine:, the methods, the class-side initialize,
+	privateSealDefined, privateBind, #classDefined."
 	| bound superclass triples models before class |
 	bound := Smalltalk at: aDefinition name ifAbsent: [ nil ].
 	bound isNil ifFalse: [
@@ -1034,7 +1182,7 @@ PackageManager >> applyNewClass: aClassSave definition: aDefinition [
 	(models isKindOf: CodeChangeRefusal) ifTrue: [ ^ models ].
 	Checkpoint reach: #packageManagerCompiled.
 	before := RuntimeDiagnostics codeModificationEpoch.
-	class := Behavior primDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
+	class := Behavior privateDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
 	^ self complete: class with: models sources: triples kind: #classDefined version: 1 from: before replacing: nil
 ]
 
@@ -1045,7 +1193,7 @@ PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
 	or of the kernel and in an image without sources —; every method of the old class and
 	metaclass recompiled from its sourceCode against the new definition first, every failure listed
 	before any effect; then classDefine under the bound name, the methods, the class-side
-	initialize, privateSealDefined, primBind rebinding the name, #classVersioned; the old class
+	initialize, privateSealDefined, privateBind rebinding the name, #classVersioned; the old class
 	retired."
 	| old classification superclass triples models before class |
 	old := self boundClassNamed: aDefinition name.
@@ -1059,19 +1207,20 @@ PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
 	(models isKindOf: CodeChangeRefusal) ifTrue: [ ^ models ].
 	Checkpoint reach: #packageManagerCompiled.
 	before := RuntimeDiagnostics codeModificationEpoch.
-	class := Behavior primDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
+	class := Behavior privateDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
 	^ self complete: class with: models sources: triples kind: #classVersioned version: (self versionOf: old) + 1 from: before replacing: old
 ]
 
 { #category : #defining }
 PackageManager >> complete: aClass with: models sources: triples kind: aKind version: anInteger from: anEpoch replacing: anOldClassOrNil [
-	"C.3's sequence after primDefine:: the methods installed by the install primitive (the class's
-	own change record covers them), the class-side initialize when the class side defines one —
+	"C.3's sequence after privateDefine:: the methods installed by the install primitive (the class's
+	own change record covers them: privateAddSelector:withMethod:), the class-side initialize when the class side defines one —
 	its failure abandons the definition: refused with the exception's text, C.8's sentence added
-	for ADR-011 E.3's BoundaryViolation, the class left unbound —, privateSealDefined, primBind
-	(binding the name, or rebinding it for a new version, whose old class is retired), the selector
-	index, the change record. anEpoch is the code-modification epoch read before primDefine:, which
-	advanced it once, as each install and primBind do and privateSealDefined does not: the index
+	for ADR-011 E.3's BoundaryViolation, the class left unbound, announced as #classDeclared —,
+	privateSealDefined, privateBind (binding the name, or rebinding it for a new version, whose old
+	class is retired), the selector index, the change record, which covers the models size + 2
+	advances (slice WS-MV1). anEpoch is the code-modification epoch read before privateDefine:, which
+	advanced it once, as each install and privateBind do and privateSealDefined does not: the index
 	enters the class's selectors under its name, after the old version's left (anOldClassOrNil),
 	when the epoch moved by exactly that many — a class-side initialize that changed code leaves the
 	index to the next query's walk, as an abandoned definition does."
@@ -1079,11 +1228,11 @@ PackageManager >> complete: aClass with: models sources: triples kind: aKind ver
 		| behavior method |
 		behavior := (triple at: 1) == #class ifTrue: [ aClass class ] ifFalse: [ aClass ].
 		method := model privateAssembleIn: behavior source: (triple at: 2) category: (self categorySymbolOf: (triple at: 3)).
-		behavior primAddSelector: method selector withMethod: method ].
+		behavior privateAddSelector: method selector withMethod: method ].
 	(aClass class includesSelector: #initialize) ifTrue: [
-		[ aClass initialize ] on: Error do: [ :e | ^ self abandoned: aClass by: e ] ].
+		[ aClass initialize ] on: Error do: [ :e | ^ self abandoned: aClass by: e since: anEpoch advances: models size + 1 ] ].
 	aClass privateSealDefined.
-	aClass primBind.
+	aClass privateBind.
 	self
 		index: [
 			anOldClassOrNil isNil ifFalse: [ self withdrawClass: anOldClassOrNil ].
@@ -1092,16 +1241,19 @@ PackageManager >> complete: aClass with: models sources: triples kind: aKind ver
 		from: anEpoch.
 	anInteger = 1 ifFalse: [ versions at: aClass put: anInteger ].
 	applied := applied + 1.
-	^ self publishClass: aKind of: aClass
+	^ self publishClass: aKind of: aClass replacing: anOldClassOrNil since: anEpoch advances: models size + 2
 ]
 
 { #category : #defining }
-PackageManager >> abandoned: aClass by: anError [
+PackageManager >> abandoned: aClass by: anError since: anEpoch advances: anInteger [
 	"An abandoned definition (ADR-021 C.3): its class-side initialize failed, so the class stays
 	unbound and unlinked in the class table, never listed; the refusal carries the exception's
 	text — and C.8's sentence when ADR-011 E.3 refused a class-side store of a fresh identity
-	object, which passes at boot and not at run time."
+	object, which passes at boot and not at run time. The unbound class is announced as
+	#classDeclared, covering the anInteger advances its definition and installations made from
+	anEpoch, so that the notifier counts them (slice WS-MV1)."
 	| refusal |
+	SystemChangeNotifier notify: (SystemChange kind: #classDeclared ofClass: aClass since: anEpoch advances: anInteger).
 	refusal := self refusalFor: anError concerning: nil.
 	(anError isKindOf: BoundaryViolation) ifFalse: [ ^ refusal ].
 	^ CodeChangeRefusal
@@ -1582,17 +1734,20 @@ PackageManager >> publish: aKind for: aName [
 	"Publish the change of the package aName as aKind (ADR-021 C.7) and answer its result; the
 	epoch is the code-modification epoch read now, as SystemChange kind:named: reads it."
 	| change |
-	change := SystemChangeNotifier notify: (SystemChange kind: aKind named: aName).
+	change := SystemChangeNotifier notify: (SystemChange kind: aKind package: aName).
 	^ CodeChangeResult kind: aKind named: aName epoch: change epoch
 ]
 
 { #category : #private }
-PackageManager >> publishClass: aKind of: aClass [
+PackageManager >> publishClass: aKind of: aClass replacing: anOldClassOrNil since: anEpoch advances: anInteger [
 	"Publish the change of the class as aKind — #classDefined, #classChanged or #classVersioned
 	(ADR-021 C.7) — and answer its result with D.1's { name, kind, version, epoch }: the epoch read
-	after the change, the record's."
+	after the change, the record's. The record covers the anInteger advances of the code-modification
+	epoch my primitives made from anEpoch (slice WS-MV1: the notifier's backstop counts them) and
+	names the class — and the version anOldClassOrNil it replaced —, whose methods the registry's
+	query lists match (the review of slice WS-MV1, m2)."
 	| change |
-	change := SystemChangeNotifier notify: (SystemChange kind: aKind named: aClass name asSymbol).
+	change := SystemChangeNotifier notify: (SystemChange kind: aKind ofClass: aClass replacing: anOldClassOrNil since: anEpoch advances: anInteger).
 	^ CodeChangeResult kind: aKind className: aClass name asSymbol classKind: (self class kindOf: aClass) version: (self versionOf: aClass) package: aClass package epoch: change epoch
 ]
 

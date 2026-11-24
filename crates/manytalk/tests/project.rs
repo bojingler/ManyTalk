@@ -8,7 +8,9 @@
 //! binding refused as ADR-011 E.3 refuses a run-time class's — and its class sides sealed),
 //! `verify --project` over both roots and its mismatch once an application file changes, `test
 //! --project` running the application's tests alone, `run --project`, `lint --project` reporting
-//! the application's findings alone, and the usage rules of `--project` and `--kernel`. The
+//! the application's findings alone, the load step announcing nothing while the primitives' own
+//! selectors announce in the running image (ADR-035 K.9, slice WS-MV1), and the usage rules of
+//! `--project` and `--kernel`. The
 //! browser's write-back under `serve --project` is `serve.rs`'s. Standard library only (ADR-007).
 
 mod common;
@@ -390,6 +392,33 @@ fn the_load_step_runs_the_applications_initialize_unprivileged() {
         "{out}"
     );
     let _ = std::fs::remove_dir_all(&project);
+}
+
+/// ADR-035 K.9's WS-MV1 row (the administrator's decision D140): the load step installs the
+/// application's methods through the private primitive method, which announces nothing, before
+/// anything subscribes — the built image's stream starts empty, `seq` 0 —, while in the running
+/// image the primitive's own selector, `primAddSelector:withMethod:`, announces its change.
+#[test]
+fn the_load_step_announces_nothing_and_the_primitives_own_selectors_do() {
+    let Some(kernel) = kernel() else { return };
+    let project = shapes("announce");
+    let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
+    let ran = run(&[
+        "run",
+        "--project",
+        p,
+        "--kernel",
+        k,
+        "--eval",
+        "| before after | before := SystemChangeNotifier latestSeq. \
+         Square primAddSelector: #mv1Probe withMethod: \
+             (Compiler compile: 'mv1Probe ^ 1' in: Square classified: #probes). \
+         after := SystemChangeNotifier latestSeq. \
+         { before. after - before. ((SystemChangeNotifier changesSince: before) at: 2) first selector }",
+    ]);
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(text(&ran.stdout).trim_end(), "#(0 1 #mv1Probe)");
+    let _ = std::fs::remove_dir_all(project.parent().unwrap_or(&project));
 }
 
 /// The usage rules (exit status 2): `--kernel` needs `--project`; `--image` and `--sources-dir`

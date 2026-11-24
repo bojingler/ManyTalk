@@ -7,12 +7,14 @@ methods, classes and packages since M7, its method menu's Implementors and Sende
 **provisional attempts** (ADR-019 N) and since M8 the session's actors, the **Workers** column (the
 administrator's decision D43) and Level 0's attempts under `serve --level0` and `serve
 --level0=broad` (ADR-022 N.3; ADR-028 R.1), the **region and lease inspector** (ADR-018 K), since M7
-the object **inspector** (ADR-021 D.3) and, since slice WS-E10.2, the **System reporter** behind one
-main menu — how `manytalk serve` starts and stops them, the URL and token flow, the WebSocket
-protocol of `ToolSession`, the security headers, the process model (a listener actor, one durable
-session of two processes per tab — since M8, the administrator's decision D42 —, the `Transcript`
-service; ADR-017 J, ADR-011 H.5), how `--assets-dir` works, how `--sources-dir` writes the browser's
-edits back to the Tonel files (since M7), and how to add a tool. `SECURITY.md` has the threat model.
+the object **inspector** (ADR-021 D.3), since slice WS-E10.2 the **System reporter** and, since
+slice WS-MV2, the **Changes** view (ADR-035 K.3: the image's code changes as several writers make
+them) behind one main menu — how `manytalk serve` starts and stops them, the URL and token flow, the
+WebSocket protocol of `ToolSession`, the security headers, the process model (a listener actor, one
+durable session of two processes per tab — since M8, the administrator's decision D42 —, the
+`Transcript` service; ADR-017 J, ADR-011 H.5), how `--assets-dir` works, how `--sources-dir` writes
+the browser's edits back to the Tonel files (since M7), and how to add a tool. `SECURITY.md` has the
+threat model.
 
 ## Starting the tools
 
@@ -33,17 +35,17 @@ serving http://127.0.0.1:8765/?token=3f2a9c0d6b8e4f1a7c5d2e9b0a6f4c3d
 type stop (or press Ctrl-D) to stop the server cleanly; Ctrl-C ends it at once
 ```
 
-Open the URL in Safari or Chrome. The page shows the connection status and a main menu with seven
-items: **Browser** (selected when the page opens), **Workspace**, **Transcript**, **Processes**,
-**Regions**, **Inspector** and, since slice WS-E10.2, **System**. The Browser shows packages,
-classes, protocols and selectors of the live image with the class's header and comment, or a
-method's source, in an editable pane — it defines and removes packages and classes, saves classes'
-headers and methods, and makes new versions of classes —; the Workspace view shows the workspace
-(type `3 + 4`, press **Do it** or Ctrl/Cmd-D; **Print it** or Ctrl/Cmd-P inserts the result after
-the selection; **Inspect it** or Ctrl/Cmd-I opens the result in the Inspector) next to the
-transcript, which shows what the image writes to `Transcript` (`Transcript show: 'hi'` evaluated in
-the workspace appears there); the Transcript view shows the same transcript full width; the
-Processes view shows this connection's task and the scheduler's processes, the transactions in
+Open the URL in Safari or Chrome. The page shows the connection status and a main menu with eight
+items: **Browser** (selected when the page opens), since slice WS-MV2 **Changes**, **Workspace**,
+**Transcript**, **Processes**, **Regions**, **Inspector** and, since slice WS-E10.2, **System**. The
+Browser shows packages, classes, protocols and selectors of the live image with the class's header
+and comment, or a method's source, in an editable pane — it defines and removes packages and
+classes, saves classes' headers and methods, and makes new versions of classes —; the Workspace view
+shows the workspace (type `3 + 4`, press **Do it** or Ctrl/Cmd-D; **Print it** or Ctrl/Cmd-P inserts
+the result after the selection; **Inspect it** or Ctrl/Cmd-I opens the result in the Inspector) next
+to the transcript, which shows what the image writes to `Transcript` (`Transcript show: 'hi'`
+evaluated in the workspace appears there); the Transcript view shows the same transcript full width;
+the Processes view shows this connection's task and the scheduler's processes, the transactions in
 progress and the actors; the Regions view shows the regions this connection's evaluations answered
 and kept — owned regions and, since M5, shared regions of ordinary objects —, and the leases and
 structured operations of the whole image; the Inspector shows one object an evaluation answered —
@@ -99,8 +101,10 @@ on the Browser; since slice WS-E9.0 the same storage keeps the session's id (`ma
 never shown), the workspace's text with its selection (`manytalk.workspace`), the browser's
 selection — package, class, side, protocol, method (`manytalk.browser`) — and the handle the
 Inspector shows with its trail (`manytalk.inspector`) and, since slice WS-E10.2, the System view's
-settings — auto-refresh, its interval and the sections shown (`manytalk.system`) —, so that a reload
-comes back to all of them.
+settings — auto-refresh, its interval and the sections shown (`manytalk.system`) —, and since slice
+WS-MV2 the browser's unsaved text (`manytalk.browser.unsaved`, with the base it was typed over), the
+text **Take theirs** set aside (`manytalk.browser.undo`) and the last `seq` and `life` of the stream
+the page saw (`manytalk.changes`), so that a reload comes back to all of them.
 Keyboard: Tab reaches the selected item, Left/Right (or Up/Down), Home and End
 move the selection and activate it, as a tablist does; the items are ordinary buttons, so Enter
 and Space work too. There is exactly one `<mt-transcript>` element: the menu moves it into the
@@ -158,11 +162,12 @@ below): on the page or `/ws` it is a wrong token.
 
 | Tool | Element | File | WebSocket operations | Classification |
 |---|---|---|---|---|
-| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event; classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage`; since M8 the method menu (WS-E9.1): `code.implementors`, `code.senders`; the pane menus (WS-E10.1): `code.findClass`, `code.references`, `code.removeProtocol` | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
+| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event (since WS-MV1 also `changes.subscribe`/`changes.unsubscribe`, the numbered stream, with `changes.changed` and `changes.gap`); classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage`; since M8 the method menu (WS-E9.1): `code.implementors`, `code.senders`; the pane menus (WS-E10.1): `code.findClass`, `code.references`, `code.removeProtocol`; since WS-MV2 `changes.watch` (what the view shows, registered: its notices `changes.changed` and `changes.gap` with `view`), `changes.marks` and the editors' bases (`absent`, `base`) of `code.save` and `code.defineClass` | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
+| Changes (since WS-MV2) | `<mt-changes>` | `web/mt-changes.js` | `changes.subscribe { since, life }` with `changes.changed` and `changes.gap` (the stream, no `view`), `changes.list`, `changes.versions` | logical reflection (§28.1): the records `SystemChangeNotifier` published, kept in its ring — who made a change (the change journal's writer), what and when, and the sources of the method it installed and of the one it replaced —; nothing changed |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J); under `serve`, also the report of a callback's unhandled error (ADR-021 D.5; since WS-E8.4) |
 | Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in a turn of the session's evaluator actor (since slice WS-E9.0; before it, in the connection's own task, §9), with the turn's authority and the actor's allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line; since M7 **Inspect it** (Ctrl/Cmd-I) opens the result's handle (`object`) in the Inspector, and a failed evaluation's logical stack — class, selector, block or not, of the evaluating process — is listed under the status line (ADR-021 D.5; since WS-E8.4); while the evaluation runs the workspace does not react and shows the busy cursor, and its text is kept across a reload (since WS-E9.0) |
 | Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.elements` (since WS-E9.2), `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the session reads of an object it holds, in a turn of its evaluator actor under that turn's authority (since WS-E9.0), through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`, and since WS-E9.2 `basicSize` and `basicAt:` a page at a time; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
-| Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `lifecycle.actors`, `lifecycle.closeActor`, `diag.processes`, `diag.workers`, `diag.attempts`, `diag.levelZero`, `diag.actors`, `diag.waitChains`, `diag.collections`, `server.stop`, `server.cancelConnection`, `server.evaluations`, `server.cancelEvaluation` | two kinds, labelled on the page: *lifecycle* — the session's own front process's name and priority, facts it holds authority for (§8.11.7), and since WS-E9.2 the actors it holds a handle for as their holders see them (`ActorReference >> name` and `state`, the current turn's pid beside them) and their close through a control the session's process is the principal of (§15.7); *diagnostics* — `RuntimeDiagnostics processes` (since WS-E9.2 with each process's Workers count), `workers` (counts only, since WS-E9.2), `attempts` (since WS-E9.2 with restricted Level 0's speculative attempts beside the transactions), `levelZero` (the session's Level 0 mode and counts, since WS-E9.2), `ledgerCounts`, `actors`, `waitChains` and `collections` (§31, §31.1, §29.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop`, `server.cancelConnection` and, since WS-E9.0, `server.evaluations` and `server.cancelEvaluation` are controls of the server over its own listener, connection tasks and sessions' evaluations (ADR-008, ADR-021 D.5), not a debug authority: nothing of a cancelled process is read (§28.2) |
+| Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `lifecycle.actors`, `lifecycle.closeActor`, `diag.processes`, `diag.workers`, `diag.attempts`, `diag.levelZero`, `diag.actors`, `diag.waitChains`, `diag.collections`, `server.stop`, `server.cancelConnection`, `server.evaluations`, `server.cancelEvaluation`; since WS-MV2 `activity.subscribe`, `activity.unsubscribe` and the `activity` event | two kinds, labelled on the page: *lifecycle* — the session's own front process's name and priority, facts it holds authority for (§8.11.7), and since WS-E9.2 the actors it holds a handle for as their holders see them (`ActorReference >> name` and `state`, the current turn's pid beside them) and their close through a control the session's process is the principal of (§15.7); *diagnostics* — `RuntimeDiagnostics processes` (since WS-E9.2 with each process's Workers count), `workers` (counts only, since WS-E9.2), `attempts` (since WS-E9.2 with restricted Level 0's speculative attempts beside the transactions), `levelZero` (the session's Level 0 mode and counts, since WS-E9.2), `ledgerCounts`, `actors`, `waitChains` and `collections` (§31, §31.1, §29.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop`, `server.cancelConnection` and, since WS-E9.0, `server.evaluations` and `server.cancelEvaluation` are controls of the server over its own listener, connection tasks and sessions' evaluations (ADR-008, ADR-021 D.5), not a debug authority: nothing of a cancelled process is read (§28.2) |
 | Regions (the region and lease inspector) | `<mt-regions>` | `web/mt-regions.js` | `lifecycle.self`, `lifecycle.regions`, `diag.grants` | two kinds, labelled on the page (ADR-018 K, ADR-019 J.9): *lifecycle* — the ordinary authority state of the regions this session kept: the `OwnedRegion`s its task created, as their owner inspects them (`registeredFootprints`, `OwnedRegion >> grants`), and the `SharedRegion`s it manages, through the management capability (`control`, `SharedRegion >> grants`), or only holds, as any holder may know them (§4.16.7's second treatment: the ordinary state, without claiming that an access is available now); *diagnostics* — `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` across the image (§31): kinds, states, counts and pids, never contents |
 | System (the System reporter) | `<mt-system>` | `web/mt-system.js` | `diag.system`, `system.collectGarbage`, `system.set` (since WS-E10.2) | *diagnostics* — `diag.system`, one reply built from `RuntimeDiagnostics workers`, `seed`, `levelZeroMode`, `speculationWindow`, `ledgerCounts`, `actorCounts`, `heap`, `collections`, `compactions`, `copyThreads`, `weakReferences` and `levelZero` and `Actor defaultMailboxCapacity` (§31, §29.1, §21.6): implementation observations, never facts to decide on; `system.collectGarbage` (`RuntimeDiagnostics collectGarbage`, `collectGarbageCompacting`; ADR-034 B.4) and `system.set` (`RuntimeDiagnostics copyThreads:`, `compactionSetting:`; ADR-032 B, D.4 and ADR-034 B.1 as amended) are the session's controls of the runtime, diagnostics as `collectGarbage` is: no lifecycle API, nothing of a process read |
 | Main menu, connection status, token form and session notice | (page glue) | `web/app.js` | `session.ping`; the pushes `session.attached`, `session.takenOver` and `eval.completed` (since WS-E9.0) | session housekeeping, neither lifecycle nor diagnostic: the session's id kept and presented, a takeover's notice with **Take it back** and **New session** |
@@ -191,19 +196,21 @@ WS-E10.1) opens a template for the selected class, side and protocol; **Remove m
 selected method after a confirmation; **Export as Tonel** in the packages' and the classes' menus
 shows the Tonel text in a read-only pane with a Copy button. **Save** compiles through `code.save`
 and installs through the §28.3 path; a compile error is marked under the editor at its line and
-column, the stale check refuses a save of a method that changed since it was loaded (the marker says
-to Revert or save again with the answered epoch), a protected selector of a value class is refused,
-and the compiler's boundary-capture warnings are listed as the workspace lists them. Under `manytalk
-serve --sources-dir` (since WS-E8.4) the status line of a save or a removal also names the Tonel
-files it rewrote ("Saved Foo >> bar (epoch 12) — wrote My-Package/Foo.class.st"), and a file that
-could not be written is listed among the warnings while the image keeps the change ("Writing the
-sources: `--sources-dir`", below). The lists refresh on `code.changed` events, so another tab's save
-shows here, and a method shown while it changes elsewhere is reloaded or, with unsaved edits, marked
-"changed elsewhere". Ctrl/Cmd-I in the editor evaluates the selection and opens the result in the
-Inspector, as the workspace's Inspect it does. The class side's `initializeDeclaredBindings` that a
-header's `local`, `dynamic` and `once` declarations generate (ADR-021 F.1) is shown **derived**:
-read-only, without Save, Revert or Remove method…, a note saying to edit the header instead
-(`code.source` answers `generated`). The inspector, slice E8.3, has a view of its own (below).
+column, the stale check refuses a save of a method that changed since it was loaded (since slice
+WS-MV2 the compare view opens, below: no second save overwrites unseen), a protected selector of a
+value class is refused, and the compiler's boundary-capture warnings are listed as the workspace
+lists them. Under `manytalk serve --sources-dir` (since WS-E8.4) the status line of a save or a
+removal also names the Tonel files it rewrote ("Saved Foo >> bar (epoch 12) — wrote
+My-Package/Foo.class.st"), and a file that could not be written is listed among the warnings while
+the image keeps the change ("Writing the sources: `--sources-dir`", below). The lists refresh when
+what they show changes elsewhere, so another tab's save — or Claude's — shows here, and a method
+shown while it changes elsewhere is reloaded or, with unsaved edits, compared side by side (since
+slice WS-MV2, "Several writers", below; `code.changed` events until then). Ctrl/Cmd-I in the editor
+evaluates the selection and opens the result in the Inspector, as the workspace's Inspect it does.
+The class side's `initializeDeclaredBindings` that a header's `local`, `dynamic` and `once`
+declarations generate (ADR-021 F.1) is shown **derived**: read-only, without Save, Revert or Remove
+method…, a note saying to edit the header instead (`code.source` answers `generated`). The
+inspector, slice E8.3, has a view of its own (below).
 
 Since slice WS-E8.2 (ADR-021 D.1, D.2, C.3–C.6; §28.6) the browser edits **classes and packages**.
 Selecting a class without a selector shows its **class pane**: the Tonel header (`code.class`'s
@@ -359,9 +366,68 @@ defined with methods, or a new version with methods of its own, is the protocol'
 retired class is addressed by its identity hash, which `code.classes` answers, since its name finds
 another class or none.
 
+**Several writers** (since slice WS-MV2; ADR-035 K.3, the administrator's decision D140: "the user
+can see what claude is doing in the code, but also contribute directly"). The browser is a view of
+the image's code that registers what it shows with the image's dependency registry
+(`changes.watch`, view `browser`): the list of packages, the selected package's classes, the shown
+class's definition, comment and protocols of the side, the shown method and the open Implementors,
+Senders or Class references list — registered again whenever the selection changes, before the
+reads it asks for, so that a change between the two is not missed. Each updates when what it shows
+changes, by any writer — another tab, Claude's MCP workspace, an evaluation (this tab's own
+evaluations come from the stream: the registry tells a tab's views nothing of the tab's own
+changes, and the operation that made a change through the browser refreshes what it changed) —,
+and the status line names who and when: *Shape >> area changed by Claude, workspace w2, 10:42:
+reloaded.* A **gap** — notices the view's queue had no room for, registrations the bounded
+registry dropped, a reconnection — makes the view register again and reload what it shows: the
+lists read again keeping the pane, the open editor checked against the image (an unmodified one
+reloaded, one with unsaved text compared), an open references list asked again. A burst of more
+than 16 notices waiting is applied as one such reload.
+
+*The user's contribution, never overwritten.* An editor keeps its **base** — the method's source and
+epoch, the class's header and comment as loaded, or, for **New method…** and **New class…**,
+*absent* — and its unsaved text includes the **Protocol** field and both halves of the class pane.
+When its method or class changes under unsaved text — a new version of the class, its removal or
+its definition under the name counting as a change of each of its methods —, or its save is refused
+`stale` (another writer's change that the notice had not brought yet), or a New pane's target exists
+(`stale { exists: true }`), the **compare view** opens between the heading and the editor: who
+changed it and when, and three columns — the base, theirs and yours, theirs and yours as their
+differences to the base, line by line, a method's protocol above each (a category moved is a
+change too); a class removed under the pane is theirs *removed*. **Keep mine** saves yours over theirs, theirs as the new base
+(its epoch; *absent* when theirs was removed), and theirs stays in view until **Close**; **Take
+theirs** shows theirs in the editor and keeps yours in the tab's storage, which **Put mine back**
+returns, unsaved, over theirs — one undo per tab: a later Take theirs replaces it —; **Merge** makes
+theirs the base and leaves yours in the editor to merge by hand, the compare view beside it, and
+**Save** saves the merge. The second save that overwrote unseen is retired. Unsaved text survives a
+reload in the tab's storage with its base, and comes back over the method or class it was typed
+for — compared, when the image moved on meanwhile; a New method or New class pane's text comes back
+in its pane. An editor whose base the image still holds takes the base's epoch afresh after a
+reconnection, a gap or a reload, since a restarted image counts its epochs from 0 again.
+
+*What Claude depends on.* The lists **mark** (◆ after the name, who in the item's title) the
+packages, classes and methods an MCP workspace's registrations name (`changes.marks`, read when the
+lists change and every 5 seconds while the Browser is shown), so that the user knows which edit will
+reach Claude. **Follow** (chosen in the Changes view, below) opens each method the followed writer
+saves as it saves it, with a banner and **Stop following**, while the browser holds no unsaved text.
+
+### The Changes view (slice WS-MV2; ADR-035 K.3)
+
+The **Changes** view (`<mt-changes>`, `web/mt-changes.js`) lists the image's one ordered stream of
+code changes, newest first: the time, what changed (`Shape >> area`, a class, a package), the kind
+and who made it — *Claude, workspace w2*, *browser session 3* or *this tab*, *an evaluation in …*
+(`originLabel`) —, filtered by **Show** (every writer, or one). Choosing an entry, by a click or
+with Up, Down, Home and End, shows the difference between the version the change replaced and the
+one it made (`changes.versions`, line by line: `-` the version before's lines, `+` this change's);
+**Browse**, Enter or a double click opens it in the Browser. **Follow** a workspace hands the
+Browser that writer (above) and switches to it. The page keeps the latest 1 024 changes
+(`changeLog`, which the browser reads too): when the tab's session attaches it subscribes since the
+last `seq` it saw (`changes.subscribe { since, life }`), the image replaying what it missed from
+its ring, and it reads the ring again (`changes.list`) when it has nothing yet, after a gap of the
+stream, or when the image is a new one.
+
 ### The processes tool
 
-Seven sections and a toolbar (since slice WS-E9.2 **This session's actors**, below). **This
+Eight sections and a toolbar (since slice WS-E9.2 **This session's actors**, since slice WS-MV2
+**Activity**, below). **This
 connection** (badge *lifecycle*) names the task serving this tab — since slice WS-E9.0 its session's
 front process, `session <number>`; before it the connection task, `connection <handle>` — and its
 base priority, from `lifecycle.self`: the only lifecycle facts the session holds authority for
@@ -490,7 +556,12 @@ the parallel executor a process another worker runs is listed with its name and 
 slice its worker held the process and the row showed neither —: each worker publishes the process
 it runs, and the snapshot is read while the world is stopped for a moment. Under the reference
 executor the one worker runs the asking session's process, so nothing else counts a worker at the
-moment of the snapshot. **This session's actors** (badge *lifecycle*, `lifecycle.actors`, since
+moment of the snapshot. **Activity** (badge *diagnostics*, since slice WS-MV2; ADR-035 K.3), the
+last section, lists newest first what the server's listener tells of its sessions as it happens
+(`activity.subscribe`, the `activity` events): a tab's session or an MCP workspace opened or closed,
+an evaluation or a test run started, ended or cancelled — "an evaluation started in session 4" —,
+each arrival refreshing the view while it is shown; the tables are the samples of the rest (§31).
+**This session's actors** (badge *lifecycle*, `lifecycle.actors`, since
 slice WS-E9.2), above the table, lists the actors the session holds a handle for — its evaluator
 actor, the server's listener `web server`, the sources writer under `--sources-dir`, and the actors
 its evaluations answered (an evaluation answering `Actor spawn: …`'s control, or an
@@ -1316,6 +1387,34 @@ The browser's method editing (`code.*`, since M7; slice WS-E8.1, ADR-021 D.1, C.
 { "id": 15, "result": true }
 { "event": "code.changed", "data": { "kind": "methodRemoved", "class": "Integer", "side": "instance", "selector": "double", "epoch": 1242 } }
 
+{ "id": 17, "op": "changes.subscribe", "args": { "since": 310, "life": 1795521000000 } }
+{ "id": 17, "result": { "seq": 312, "life": 1795521000000 } }
+{ "event": "changes.changed", "data": { "kind": "methodAdded", "class": "Integer", "side": "instance", "selector": "double", "epoch": 1241, "seq": 311, "package": "Kernel-Numbers", "origin": "browser session 3", "workspace": null, "time": 1795522432895 } }
+{ "event": "changes.changed", "data": { "kind": "methodRemoved", "class": "Integer", "side": "instance", "selector": "double", "epoch": 1242, "seq": 312, "package": "Kernel-Numbers", "origin": "evaluation in workspace w3f1c09a2b4d5e6f7", "workspace": "w3f1c09a2b4d5e6f7", "time": 1795522433012 } }
+{ "event": "changes.gap", "data": { "lost": 1 } }
+
+{ "id": 18, "op": "changes.watch", "args": { "view": "browser", "items": [ { "kind": "packages" }, { "kind": "classes", "package": "Kernel-Numbers" }, { "kind": "method", "class": "Integer", "side": "instance", "selector": "double" } ] } }
+{ "id": 18, "result": { "view": "browser", "seq": 312, "count": 3 } }
+{ "event": "changes.changed", "data": { "view": "browser", "aspect": { "kind": "method", "class": "Integer", "side": "instance", "selector": "double", "package": null }, "kind": "methodChanged", "class": "Integer", "side": "instance", "selector": "double", "epoch": 1250, "seq": 313, "package": "Kernel-Numbers", "origin": "workspace w3f1c09a2b4d5e6f7", "workspace": "w3f1c09a2b4d5e6f7", "time": 1795522440120 } }
+{ "event": "changes.gap", "data": { "view": "browser", "lost": 12 } }
+
+{ "id": 19, "op": "code.save", "args": { "class": "Integer", "side": "instance", "source": "triple\n\t^ self * 3", "category": "arithmetic", "absent": true } }
+{ "id": 19, "error": { "tag": "stale", "exists": true, "text": "Integer >> triple exists in the image, and a new method's save expects none: nothing changed — compare the two" } }
+
+{ "id": 20, "op": "code.defineClass", "args": { "package": "Shapes", "definition": "Class { #name : #Shape, … }", "comment": "Mine.", "base": { "definition": "Class { #name : #Shape, … }", "comment": "As loaded.", "state": "state:(#class #Shape 1 …)" } } }
+{ "id": 20, "error": { "tag": "stale", "definition": "Class { #name : #Shape, … }", "comment": "Changed by another writer.", "state": "state:(#class #Shape 1 …)", "text": "Shape changed in the image since the class pane loaded it: …" } }
+
+{ "id": 21, "op": "changes.list", "args": { "limit": 2 } }
+{ "id": 21, "result": { "seq": 313, "changes": [ { "seq": 313, "kind": "methodChanged", … }, { "seq": 312, "kind": "methodRemoved", … } ] } }
+{ "id": 22, "op": "changes.versions", "args": { "seq": 313 } }
+{ "id": 22, "result": { "seq": 313, "kind": "methodChanged", …, "source": "double\n\t^ self * 2", "previous": "double\n\t^ self + self" } }
+{ "id": 23, "op": "changes.marks", "args": {} }
+{ "id": 23, "result": { "workspaces": [ "workspace w3f1c09a2b4d5e6f7" ], "packages": { "Kernel-Numbers": [ "workspace w3f1c09a2b4d5e6f7" ] }, "classes": { "Integer": [ "workspace w3f1c09a2b4d5e6f7" ] }, "methods": { "Integer instance double": [ "workspace w3f1c09a2b4d5e6f7" ] }, "wholeClasses": [], "wholePackages": [] } }
+
+{ "id": 24, "op": "activity.subscribe", "args": {} }
+{ "id": 24, "result": true }
+{ "event": "activity", "data": { "kind": "evaluationStarted", "session": 4, "role": "tab", "name": null, "time": 1795522441007 } }
+
 { "id": 16, "op": "code.export", "args": { "name": "Fraction" } }
 { "id": 16, "result": { "tonel": "\"I am …\"\nClass {\n\t#name : #Fraction, …", "files": [ { "path": "Kernel-Numbers/Fraction.class.st", "tonel": "…" } ] } }
 ```
@@ -1472,7 +1571,68 @@ offers, between two polls, as `code.changed { kind, class, side, selector, epoch
 method kinds, `#classDeclared` and `#globalBound`, and since slice WS-E8.2 the class and package
 kinds `classDefined`, `classChanged`, `classVersioned`, `classRemoved`, `packageDefined` and
 `packageRemoved` (`class` the class's or the package's name, `side` and `selector` `null`) —, so
-every tab that subscribed sees another tab's change. `code.export { name }` or `{ package }` answers
+every tab that subscribed sees another tab's change. Since slice WS-MV1 (ADR-035 K.3)
+`changes.subscribe { since?, life? }` subscribes the tab to the image's ordered stream instead and
+answers `{ seq, life }`, the number `SystemChangeNotifier` gave the change it published last and the
+stream's life, the run of the image it belongs to (`seq` goes on from the saved image's in every
+run); with `since` the notifier first replays, in the same turn, the changes after it that its ring
+of 1 024 still holds, and a `since` sent with another `life` replays the whole ring after a gap.
+Each change is pushed as `changes.changed { kind, class, side, selector, epoch, seq, package,
+origin, workspace, time }` — `seq` its number, `package` the package it concerns (an extension
+method's own),
+`origin` who made it in the change journal's words (`workspace w…`, `browser session 3`,
+`evaluation in browser session 3`, `recovery`, `null` when nobody said), `workspace` the MCP
+workspace's handle it was made for, `time` when it was made (wall-clock milliseconds) —, and every
+gap as `changes.gap { lost }`: changes the tab's queue had no room for (marked at once, its last
+place kept for the mark), a `since` older than the ring or of another life, or a change no record
+announced (the notifier's backstop, which the tab's pump asks for every second); after a gap the
+page reads its views again. `changes.unsubscribe` answers `true`; a mistyped `since` or `life` is a
+`badRequest`. The stream is the tab's whole: every change, as with `code.subscribe`, which stays
+for an older page; the page's Changes view and its Follow read it.
+
+Since slice WS-MV2 (ADR-035 K.2, K.3) a **view** of the page registers what it shows:
+`changes.watch { view, items }` — `view` a name of 1 to 40 letters, digits, `-` and `_` (the
+browser's is `browser`), `items` the aspects it shows, each `{ kind, class?, side?, selector?,
+package? }` with the names its kind needs (`method`: class, side, selector; `protocols`: class,
+side; `definition`, `comment`, `references`, `class`: class; `implementors`, `senders`: selector;
+`classes`, `packageRecord`, `package`: package; `packages`: none) — answers `{ view, seq, count }`:
+the view's registrations are now those items, an item left out dropped and a new one registered from
+`seq`, the stream's latest, taken before the reads the page makes next. The view is a dependent of
+its own (`CodeDependent tab:view:notifying:`; ADR-035 K.2) with a queue of 256 notices: a change of
+a registered aspect, by any writer but this tab — whose own changes, its evaluations' included,
+re-base the view's registrations instead —, is pushed as `changes.changed` with the stream's fields
+and `view` and `aspect`, the registered aspect it touched, once per change; what the queue had no
+room for, and registrations the bounded registry dropped, as `changes.gap { view, lost, dropped? }`,
+after which the view registers again and reloads what it shows. `items` that are no array of such
+aspects, or a view that is no name, are a `badRequest`; the end of the session releases every view's
+registrations. `changes.list { limit? }` answers `{ seq, changes }`, the ring's latest `limit`
+records (200 by default, at most 1 024) newest first as `changes.changed` describes them;
+`changes.versions { seq }` one record with `source` and `previous`, the sources of the method it
+installed and of the one it replaced or removed (`null` where there is none), `notFound` for a
+`seq` the ring does not hold; `changes.marks {}` what the MCP workspaces' registrations name —
+`workspaces`, the owners; `packages`, `classes` and `methods` (`"Class side selector"`) from a name
+to its owners, a class's package counting for the package; `wholeClasses` and `wholePackages`, what
+a coarse registration covers whole —, which the browser marks. The editors' **bases**:
+`code.save { …, absent: true }` — a New method pane's — is refused `stale { exists: true }` when the
+method exists by the time the manager applies it, and `code.defineClass { …, absent: true }` — a New
+class pane's — when a class is bound to the header's name (both compared in `PackageManager`'s turn,
+as a journal replay's prior state is); `code.defineClass { …, base: { definition, comment, state } }`
+— the class pane over a class it loaded, `state` the class's deciding parts `code.class` answers —
+is refused `stale { definition, comment, state }`, theirs, when the class's header or comment is no
+longer the base (the header compared by the session, the state and the comment again in the
+manager's turn), and `stale { removed: true }` when no class is bound to the name any more;
+`absent` with an `epoch`, with `newVersion` or with a `base` is a `badRequest`. A method's
+`stale { epoch }` carries theirs' epoch, which a deliberate replacement names after the page showed
+both; since the review of slice WS-MV2 a new version of the class, its removal and its definition
+under the name count as a change of each of its methods (`SystemChangeNotifier class >>
+replacesMethods:`), so a save on an epoch read before is stale after them too. `code.source`
+answers `retired`, whether its class is a retired version — what a name finds once the class was
+removed —, which the browser takes for a method that is gone. `activity.subscribe` answers `true` once the session's queue (64 records) is subscribed with
+the listener, which pushes `activity { kind, session, role, name, time }` — `sessionOpened`,
+`sessionClosed`, `workspaceOpened`, `workspaceClosed`, `evaluationStarted`, `evaluationEnded`,
+`evaluationCancelled` — and `activity { kind: gap, lost }` for what the queue missed; `unavailable`
+without a listener; `activity.unsubscribe` answers `true`.
+`code.export { name }` or `{ package }` answers
 `{ tonel, files: [{ path, tonel }] }`: the Tonel text of one class in the corpus's file form (the
 comment, the header, every own method under its category, the class side first) or of every class of
 a package — the classes bound to their names, since slice WS-E8.2: a retired version has no file of
@@ -2472,21 +2632,21 @@ few seconds in the first through the workspace without waiting for it, evaluates
 second while the first is still busy, opens the Processes view in the second with real clicks on the
 menu item and on **Refresh**, and checks that both sessions' front processes (`session <n>`, one
 marked as this connection; since slice WS-E9.0), the first tab's evaluation — the turn of its
-evaluator actor, with a **Cancel…** of another session's evaluation — and the listener's `web
-server` turn are listed before the first evaluation finishes; its summary's
-`two_tabs.ok` says whether every check held (observed 2026-10-17: the second tab answered after 16
-ms while the first took 3.4 s; observed again with the listener actor on 2026-10-18: 57 ms against
-3.6 s). The actor-cycle check (`--actor-cycle`) evaluates in the workspace a doit that spawns two
-actors of the test fixture `ActorTestRecorder` and starts the request cycle of F-34.3-114 between
-them (§15.9.1), then refreshes the Processes view until `diag.waitChains` reports it, and checks
-that the chain is marked a cycle and highlighted together with both actors' rows (`actor_cycle.ok`;
-the screenshot shows the Actors section). The two actors stay deadlocked for the server's lifetime:
-run it against a throw-away server only. The regions check (`--regions`, ADR-018 K) opens two tabs:
-the first evaluates a doit answering a region with a registered subregion and range and finds it
-under *lifecycle* in its own Regions view (`build/regions-lifecycle.png`); the view then renders
-synthetic answers — an allocation lease and a grant carrying fields the page does not know by name —
-through its own refresh with the page's client stubbed for those two operations, and the check finds
-every row and the unknown fields as columns; then the first tab starts a doit that lends a subregion
+evaluator actor, with a **Cancel…** of another session's evaluation — and the listener's
+`web server` turn are listed before the first evaluation finishes; its summary's `two_tabs.ok` says
+whether every check held (observed 2026-10-17: the second tab answered after 16 ms while the first
+took 3.4 s; observed again with the listener actor on 2026-10-18: 57 ms against 3.6 s). The
+actor-cycle check (`--actor-cycle`) evaluates in the workspace a doit that spawns two actors of the
+test fixture `ActorTestRecorder` and starts the request cycle of F-34.3-114 between them (§15.9.1),
+then refreshes the Processes view until `diag.waitChains` reports it, and checks that the chain is
+marked a cycle and highlighted together with both actors' rows (`actor_cycle.ok`; the screenshot
+shows the Actors section). The two actors stay deadlocked for the server's lifetime: run it against
+a throw-away server only. The regions check (`--regions`, ADR-018 K) opens two tabs: the first
+evaluates a doit answering a region with a registered subregion and range and finds it under
+*lifecycle* in its own Regions view (`build/regions-lifecycle.png`); the view then renders synthetic
+answers — an allocation lease and a grant carrying fields the page does not know by name — through
+its own refresh with the page's client stubbed for those two operations, and the check finds every
+row and the unknown fields as columns; then the first tab starts a doit that lends a subregion
 exclusively to a scope's child (`fork:under: (BorrowRequest exclusive: footprint)`), which holds the
 lease for three seconds, returns it and lives three more, and the second tab finds the lease under
 *diagnostics* with its holder and the scope with its owner (the screenshot), the lease gone while
@@ -2528,85 +2688,101 @@ column, the totals line, the edges' sentences and the highlights. Last, the firs
 point; the holder is handed the waiter's observation and waits for it. The second tab finds the
 waiter listed `retrying` on `access`, its access edge to the holder in a chain marked a cycle and
 highlighted with both processes and the attempt (`build/attempts-access.png`), and releases the doit
-through a checkpoint; the doit cancels the waiter at its retry point and answers `'#cancelled, cell
-0'`, and chain and attempt are gone. Each doit gives up after a minute and releases its hold itself.
-Since M6 a family leg follows (ADR-020 N.2, `attempts.families`): the view renders a synthetic tree
-— a family with a head and a candidate member, both complete and provisional, a nested family under
-a member, a re-executing member and one whose parent is not listed — and checks the rows' order,
-depths, badges and the family rows (`attempts.families_rendering`); then the first tab runs a
-transaction whose collection lends each of its three members a fresh `SharedStorage`, the third
-admitting a nested collection of its own, and is held after the first member's establishment. Under
-the server's speculation window (ADR-020 J.2; 16 by default) the later members have run ahead as
-candidates by then — the doit's script holds the first member until the second has completed
-(ADR-020 K.2's forced order; since slice WS-E8.3: unforced, a second member still running at the
-first establishment was promoted to the head at its turn, J.3, and the leg failed on its mode
-whenever the scheduler ran it late, in 8 of 12 runs measured), and the leg waits for that state, up
-to 45 s, recording the reason when it does not come —, and the second tab finds the owner's row, the
-family's row (three positions, one established, the window, none left unstarted) and the members'
-rows indented under it — the second a *candidate*, complete with a candidate success marked
-*provisional* and waiting on `turn`, the third a *candidate* awaiting its turn at its nested
-admission, each one's transaction-local grant counted —, the members marked in the processes table,
-their grants in `diag.grants` with their transaction's age, nothing under `lifecycle.*`
-(`build/attempts-family.png`), releases the hold from its workspace (`'committed 60'`) and finds the
-family gone. Under `--speculation-window 0` (M6a's serial readiness) the leg expects the second
-member as the head and the third not started. `attempts.ok` summarises the checks,
-`attempts.complete` says whether the access leg could be set up. The inspect check (`--inspect`,
-ADR-021 D.3, D.9; slice WS-E8.3) uses one tab: the Inspector is the sixth menu item; a real click on
-**Inspect it** opens `3/4` there — kind value, its hash equal to its identity hash, its descriptor's
-line, its two fields, the owner section under *diagnostics* saying a value has no owner, no object
-ID — and **Observe ID** shows the refusal for a value; Ctrl-I opens an OrderedCollection — kind
-identity, its three fields, the internal Array's **Inspect** opening the Array and **Back**
-returning —, and Observe ID shows the numeric ID, the one `inspect.id` answers again; a collection a
-future allocated into a SharedRegion is readable, its owner the shared domain; a holder
-(`ToolSessionInspectFixture`) of the retained alias of a unit a keeper actor took lists that field
-as not readable from this session, and opening it shows the object not readable (`OwnershipError`,
-class Array), nothing of its state, Observe ID off, the owner an actor, while `inspect.object`,
-`inspect.fields` and `inspect.id` through the page's client answer `notReadable` and nothing of the
-unit reaches the page (`build/inspect-foreign.png`); Back to the holder and **Release** leave its
-handle `notFound`; and the view renders synthetic answers — a retired value with a nominal domain,
-fields the page does not know by name, a field not readable, an observed ID, an object not readable
-through `AccessSuspended` — with the page's client stubbed for the inspector's operations.
-`inspect.ok` summarises; a console problem fails it. The keeper actor lives on: a throw-away server.
-The edit check (`--edit`, ADR-021 D.1, D.4, D.9; slices WS-E8.1 and WS-E8.2) uses two tabs and real
-clicks throughout: New package… defines `BrowserCheck<n>` (its requirements prefilled), which the
-second tab's list gains from the `code.changed` event; New class… opens the package's header
-template, and a value class `BrowserPoint<n>` with the field `x` and a comment is saved, which the
-second tab's list gains too; the class pane's divider (slice WS-K9), with the viewport 1000 pixels
-high so that every move has room: a separator, horizontal, a tab stop controlling the header, its
-cursor `row-resize`, neither pane with a grip; a drag through input events puts the boundary where
-the pointer goes, the focus staying in the header; Shift+Tab from the comment reaches the divider,
-and Up, Enter, Enter again, End and Home move it, then a last drag — each move assessed: the
-header's and the comment's heights changed in opposite directions, the header where
-`divider_split` puts it, each pane within its minimum, the class bar where it was, the ARIA value
-following; New method…'s template, Ctrl-I on `3/4` in the editor opening the Inspector, a method
-that does not compile marked at its line and column, a method saved into the protocol `accessing`
-and re-read through `code.source` with its epoch — the editor without a grip, 150 pixels taller in
-a window 150 pixels taller and back, the edit bar as high as before, right under it and as far from
-the window's bottom, and every text area's grip as the style sheet means it, the package pane's
-comment the only one with a grip —, the second tab's protocols and selectors gaining it, a change
-saved from the second tab reloaded and marked "changed elsewhere" in the first; the method menu
-(since slice WS-E9.1, `edit.references`): a method sending the saved method's selector from a block
-and a class-side method of it saved, a click on **Method ▾** showing the menu with its entries
-(Implementors and Senders, and since slice WS-E10.1 New method… and Remove method…, which the leg
-chooses there as it chooses New package…, New class…, Export as Tonel and the removals in the other
-menus) and the focus on the first, Implementors listing the instance side and the class side and a
-click on the class side's line browsing it, Down on the button, Down and Enter choosing Senders,
-which lists the sending method found through its block's literals, Enter in the list browsing it,
-then a right click on `PackageManager >> printOn:` opening the menu as the selector's context menu,
-Implementors answering a page of 100 with More, More the rest, a line of another package browsed
-there (`build/edit-references.png`) and Close; Remove method… taking the saved method from both
-tabs; the second tab opens `ClassSideFormsFixture class >> initializeDeclaredBindings`, shown
-derived and read-only, the method menu offered for it too; an instance of the class kept by the
-workspace's Inspect it; the class pane shown again with the divider's split kept (`edit.panes`
-summarises the panes); the class pane's header gains the field `y` and Save classifies it —
-descriptor-changing (`fields`), never applied, Create new version offered
-(`build/edit-classify.png`; the protocol's own refusal of the header change, with its
-classification, checked through the page's client) —, the page renders synthetic classifications of
-every kind through its own `renderClassification`, compared with the check's mirror of
-`classificationView`; Create new version makes version 2, listed beside version 1 marked retired
-(`build/edit-version.png`); the retired version opens read-only; `inspect.object` shows the two
-descriptor versions — the old instance retired with the field `x`, a new one with `x` and `y`, their
-nominal domains apart; Export as Tonel of the class and of the package (one file, the bound
+through a checkpoint; the doit cancels the waiter at its retry point and answers
+`'#cancelled, cell 0'`, and chain and attempt are gone. Each doit gives up after a minute and
+releases its hold itself. Since M6 a family leg follows (ADR-020 N.2, `attempts.families`): the view
+renders a synthetic tree — a family with a head and a candidate member, both complete and
+provisional, a nested family under a member, a re-executing member and one whose parent is not
+listed — and checks the rows' order, depths, badges and the family rows
+(`attempts.families_rendering`); then the first tab runs a transaction whose collection lends each
+of its three members a fresh `SharedStorage`, the third admitting a nested collection of its own,
+and is held after the first member's establishment. Under the server's speculation window (ADR-020
+J.2; 16 by default) the later members have run ahead as candidates by then — the doit's script holds
+the first member until the second has completed (ADR-020 K.2's forced order; since slice WS-E8.3:
+unforced, a second member still running at the first establishment was promoted to the head at its
+turn, J.3, and the leg failed on its mode whenever the scheduler ran it late, in 8 of 12 runs
+measured), and the leg waits for that state, up to 45 s, recording the reason when it does not come
+—, and the second tab finds the owner's row, the family's row (three positions, one established, the
+window, none left unstarted) and the members' rows indented under it — the second a *candidate*,
+complete with a candidate success marked *provisional* and waiting on `turn`, the third a
+*candidate* awaiting its turn at its nested admission, each one's transaction-local grant counted —,
+the members marked in the processes table, their grants in `diag.grants` with their transaction's
+age, nothing under `lifecycle.*` (`build/attempts-family.png`), releases the hold from its workspace
+(`'committed 60'`) and finds the family gone. Under `--speculation-window 0` (M6a's serial
+readiness) the leg expects the second member as the head and the third not started. `attempts.ok`
+summarises the checks, `attempts.complete` says whether the access leg could be set up. The inspect
+check (`--inspect`, ADR-021 D.3, D.9; slice WS-E8.3) uses one tab: the Inspector is the sixth menu
+item; a real click on **Inspect it** opens `3/4` there — kind value, its hash equal to its identity
+hash, its descriptor's line, its two fields, the owner section under *diagnostics* saying a value
+has no owner, no object ID — and **Observe ID** shows the refusal for a value; Ctrl-I opens an
+OrderedCollection — kind identity, its three fields, the internal Array's **Inspect** opening the
+Array and **Back** returning —, and Observe ID shows the numeric ID, the one `inspect.id` answers
+again; a collection a future allocated into a SharedRegion is readable, its owner the shared domain;
+a holder (`ToolSessionInspectFixture`) of the retained alias of a unit a keeper actor took lists
+that field as not readable from this session, and opening it shows the object not readable
+(`OwnershipError`, class Array), nothing of its state, Observe ID off, the owner an actor, while
+`inspect.object`, `inspect.fields` and `inspect.id` through the page's client answer `notReadable`
+and nothing of the unit reaches the page (`build/inspect-foreign.png`); Back to the holder and
+**Release** leave its handle `notFound`; and the view renders synthetic answers — a retired value
+with a nominal domain, fields the page does not know by name, a field not readable, an observed ID,
+an object not readable through `AccessSuspended` — with the page's client stubbed for the
+inspector's operations. `inspect.ok` summarises; a console problem fails it. The keeper actor lives
+on: a throw-away server. The edit check (`--edit`, ADR-021 D.1, D.4, D.9; slices WS-E8.1 and
+WS-E8.2) uses two tabs and real clicks throughout: New package… defines `BrowserCheck<n>` (its
+requirements prefilled), which the second tab's list gains from its view's notice (the
+`code.changed` event before slice WS-MV2); New class… opens the package's header template, and a
+value class `BrowserPoint<n>` with the field `x` and a comment is saved, which the second tab's list
+gains too; the class pane's divider (slice WS-K9), with the viewport 1000 pixels high so that every
+move has room: a separator, horizontal, a tab stop controlling the header, its cursor `row-resize`,
+neither pane with a grip; a drag through input events puts the boundary where the pointer goes, the
+focus staying in the header; Shift+Tab from the comment reaches the divider, and Up, Enter, Enter
+again, End and Home move it, then a last drag — each move assessed: the header's and the comment's
+heights changed in opposite directions, the header where `divider_split` puts it, each pane within
+its minimum, the class bar where it was, the ARIA value following; New method…'s template, Ctrl-I on
+`3/4` in the editor opening the Inspector, a method that does not compile marked at its line and
+column, a method saved into the protocol `accessing` and re-read through `code.source` with its
+epoch — the editor without a grip, 150 pixels taller in a window 150 pixels taller and back, the
+edit bar as high as before, right under it and as far from the window's bottom, and every text
+area's grip as the style sheet means it, the package pane's comment the only one with a grip —, the
+second tab's protocols and selectors gaining it, a change saved from the second tab reloaded and
+marked "changed elsewhere" in the first; the method menu (since slice WS-E9.1, `edit.references`): a
+method sending the saved method's selector from a block and a class-side method of it saved, a click
+on **Method ▾** showing the menu with its entries (Implementors and Senders, and since slice
+WS-E10.1 New method… and Remove method…, which the leg chooses there as it chooses New package…, New
+class…, Export as Tonel and the removals in the other menus) and the focus on the first,
+Implementors listing the instance side and the class side and a click on the class side's line
+browsing it, Down on the button, Down and Enter choosing Senders, which lists the sending method
+found through its block's literals, Enter in the list browsing it, then a right click on
+`PackageManager >> printOn:` opening the menu as the selector's context menu, Implementors answering
+a page of 100 with More, More the rest, a line of another package browsed there
+(`build/edit-references.png`) and Close; since slice WS-MV2 several writers (`edit.writers`; ADR-035
+K.3): unsaved text in the first tab over the second tab's save opens the compare view — base, theirs
+and yours, who changed it named, the editor's text kept, the image theirs (`build/edit-compare.png`)
+—, Take theirs and Put mine back, Keep mine over another change with theirs left in view, a save
+refused stale (the view's registrations dropped, so that it hears nothing) opening the compare view
+and Merge saving the merge, a synthetic gap registering the view again, the Protocol field counting
+as unsaved text, a New method pane's text kept across a reload of its page and its save refused once
+the other tab made the method (the base absent), the gap — the first tab's connection closed while
+the second floods the class's protocols with 300 added and removed methods and changes the method,
+its reconnection and its `changes.gap` comparing the unsaved text with the newer version —, the
+Changes view listing the second tab's save with who made it and its difference, Follow opening the
+method the followed writer saves and, of a burst of three saves, the last, a workspace's
+registration (made by an evaluation) marking the method in the selectors list, the Processes view's
+Activity having heard the second tab's evaluation, and, since the slice's review, a new version of a
+class of the run's made by the second tab under unsaved text in a method of it compared and a
+removal of that class under a modified class pane compared, theirs removed; Remove method… taking
+the saved method from both tabs; the second tab opens
+`ClassSideFormsFixture class >> initializeDeclaredBindings`, shown derived and read-only, the method
+menu offered for it too; an instance of the class kept by the workspace's Inspect it; the class pane
+shown again with the divider's split kept (`edit.panes` summarises the panes); the class pane's
+header gains the field `y` and Save classifies it — descriptor-changing (`fields`), never applied,
+Create new version offered (`build/edit-classify.png`; the protocol's own refusal of the header
+change, with its classification, checked through the page's client) —, the page renders synthetic
+classifications of every kind through its own `renderClassification`, compared with the check's
+mirror of `classificationView`; Create new version makes version 2, listed beside version 1 marked
+retired (`build/edit-version.png`); the retired version opens read-only; `inspect.object` shows the
+two descriptor versions — the old instance retired with the field `x`, a new one with `x` and `y`,
+their nominal domains apart; Export as Tonel of the class and of the package (one file, the bound
 version's; `build/edit-export.png`); Remove class…, both versions then listed retired, and Remove
 package…, the package gone from both tabs. `edit.ok` summarises and `edit.complete` is true (D.9's
 leg whole); a console problem fails it. An instance and the retired classes stay: a throw-away

@@ -66,7 +66,8 @@ Commands:
   test [--image <image>] [--filter <text>]... [--coverage -o <file>] [--seed <n> | --seeds <a>..<b>]
                                   run the image's SUnit tests, one process per test and seed
   serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>] [--open]
-        [--token-file <file>] [--mcp [--mcp-token-file <file>] [--mcp-tools all|read]]
+        [--token-file <file>] [--mcp [--mcp-token-file <file>] [--mcp-tools all|read]
+        [--watch on|off] [--approval call|task]]
                                   serve the browser tools on 127.0.0.1 and print their URL;
                                   with --mcp also the MCP endpoint at /mcp (ADR-035 C.5)
   run, test, serve and lint --project <dir> [--kernel <dir>]
@@ -75,7 +76,8 @@ Commands:
                                   sources alone, test runs its tests, lint reports its findings
                                   (ADR-035 B)
   mcp [--project <dir> [--kernel <dir>] | --image <image>] [--web-port <n> --token-file <file>]
-      [--trace-file <file>] [--mcp-tools all|read] [--list-tools]
+      [--trace-file <file>] [--mcp-tools all|read] [--watch on|off] [--approval call|task]
+      [--list-tools]
                                   serve the image's MCP endpoint over standard input and output,
                                   for Claude Code or another MCP client (ADR-035 C.3)
   mcp header (--token-file <file> | --port <n>)
@@ -398,7 +400,8 @@ macro_rules! serve_usage {
             "\
 Usage: manytalk serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>]
                       [--open] [--token-file <file>]
-                      [--mcp [--mcp-token-file <file>] [--mcp-tools all|read]]
+                      [--mcp [--mcp-token-file <file>] [--mcp-tools all|read]
+                      [--watch on|off] [--approval call|task]]
 
 Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
 directory, else kernel.mtimage next to the executable (the release archive's layout; built
@@ -471,6 +474,13 @@ Options:
                              read-only profile (ADR-035 D.5): browsing, the transcript, image_info
                              and the diagnostics alone; with the MCP token of its own a boundary:
                              no request on /mcp evaluates, changes code or cancels
+  --watch on|off             with --mcp: whether watch_changes answers with an MCP task that
+                             completes once another writer changed code a workspace depends on
+                             (ADR-035 K.4 item 5); off by default
+  --approval call|task       with --mcp: how a write that would replace another writer's version
+                             asks the user — call (the default): on the tools/call itself, by
+                             elicitation; task: as an MCP task awaiting the user, where the
+                             request carries the tasks extension (ADR-035 K.4 item 6)
   --level0                   run restricted Level 0 in every connection's doit (ADR-022 A.1;
                              also --level0=restricted), off by default; --level0=broad runs
                              broader Level 0 (ADR-028 A.2)
@@ -549,6 +559,13 @@ Options:
   --mcp-tools all|read       the endpoint's tools: all (the default), or read, the read-only
                              profile (ADR-035 D.5) — over stdio a profile, not a boundary: the
                              process that starts the image owns it
+  --watch on|off             whether watch_changes answers with an MCP task that completes once
+                             another writer changed code a workspace depends on (ADR-035 K.4
+                             item 5): off by default, the plugin's watch option
+  --approval call|task       how a write that would replace another writer's version asks the
+                             user: call (the default), on the tools/call itself by elicitation;
+                             task, as an MCP task awaiting the user where the request carries
+                             the tasks extension (ADR-035 K.4 item 6)
   --list-tools               print the tool table of a fresh image — the tools/list definitions,
                              one JSON object a line, in the table's order — and exit
 
@@ -1317,6 +1334,19 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
                     "--mcp-tools",
                 )?)?);
             }
+            "--watch" => {
+                let watch =
+                    crate::mcp::NoticeOptions::parse_watch(&value(args, &mut i, "--watch")?)?;
+                serve.mcp_notices.get_or_insert_with(Default::default).watch = watch;
+            }
+            "--approval" => {
+                let task =
+                    crate::mcp::NoticeOptions::parse_approval(&value(args, &mut i, "--approval")?)?;
+                serve
+                    .mcp_notices
+                    .get_or_insert_with(Default::default)
+                    .approval_task = task;
+            }
             flag if is_help(flag) => return Ok(Command::Help(Some("serve".into()))),
             flag => {
                 if !parse_runtime_flag(args, &mut i, &mut serve.runtime)? {
@@ -1334,9 +1364,13 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
                 .to_string(),
         );
     }
-    if !serve.mcp && (serve.mcp_token_file.is_some() || serve.mcp_tools.is_some()) {
+    if !serve.mcp
+        && (serve.mcp_token_file.is_some()
+            || serve.mcp_tools.is_some()
+            || serve.mcp_notices.is_some())
+    {
         return Err(
-            "`--mcp-token-file` and `--mcp-tools` are options of the MCP endpoint: add `--mcp` (ADR-035 C.5)"
+            "`--mcp-token-file`, `--mcp-tools`, `--watch` and `--approval` are options of the MCP endpoint: add `--mcp` (ADR-035 C.5)"
                 .to_string(),
         );
     }
@@ -1417,6 +1451,14 @@ fn parse_mcp(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
             "--list-tools" => mcp.list_tools = true,
             "--mcp-tools" => {
                 mcp.tools = crate::mcp::ToolProfile::parse(&value(args, &mut i, "--mcp-tools")?)?;
+            }
+            "--watch" => {
+                mcp.notices.watch =
+                    crate::mcp::NoticeOptions::parse_watch(&value(args, &mut i, "--watch")?)?;
+            }
+            "--approval" => {
+                mcp.notices.approval_task =
+                    crate::mcp::NoticeOptions::parse_approval(&value(args, &mut i, "--approval")?)?;
             }
             flag if is_help(flag) => return Ok(Command::Help(Some("mcp".into()))),
             flag => {
@@ -2234,6 +2276,52 @@ mod tests {
         };
         assert!(mcp.list_tools);
         assert_eq!(mcp.image, Some(PathBuf::from("i")));
+        // ADR-035 K.4 items 5 and 6 (slice WS-MV3): the watch task and the approval's way, the
+        // watch off for a placeholder a plugin left unexpanded.
+        let Command::Mcp(mcp) =
+            parse(&args(&["mcp", "--watch", "on", "--approval", "task"])).unwrap()
+        else {
+            panic!("not mcp");
+        };
+        assert_eq!(
+            mcp.notices,
+            crate::mcp::NoticeOptions {
+                watch: true,
+                approval_task: true
+            }
+        );
+        let Command::Mcp(mcp) = parse(&args(&["mcp", "--watch", "${user_config.watch}"])).unwrap()
+        else {
+            panic!("not mcp");
+        };
+        assert!(!mcp.notices.watch);
+        assert_eq!(
+            mcp.notices.host_pairs(),
+            [
+                ("watch", "off".to_string()),
+                ("approval", "call".to_string())
+            ]
+        );
+        for (refused, says) in [
+            (&["mcp", "--watch", "maybe"][..], "on or off"),
+            (&["mcp", "--approval", "later"], "on the call or as a task"),
+            (&["serve", "--watch", "on"], "add `--mcp`"),
+        ] {
+            let error = parse(&args(refused)).unwrap_err();
+            assert!(error.contains(says), "{refused:?}: {error}");
+        }
+        let Command::Serve(serve) =
+            parse(&args(&["serve", "--mcp", "--approval", "task"])).unwrap()
+        else {
+            panic!("not serve");
+        };
+        assert_eq!(
+            serve.mcp_notices,
+            Some(crate::mcp::NoticeOptions {
+                watch: false,
+                approval_task: true
+            })
+        );
         assert_eq!(
             parse(&args(&["mcp", "--help"])).unwrap(),
             Command::Help(Some("mcp".into()))

@@ -2,11 +2,13 @@
 
 The front process is spawned as a Task (serveNumber:handle:name:inbox:outbox:requests:control:sourcesWriter:): named 'session <number> mcp <name>' (ToolSession class >> processNameFor:role:name:), it records its pid, builds the channel and a ToolSession made a workspace (beWorkspace:named:) and durable (serveAs:token:queue:control:, which spawns the evaluator actor 'session <number> evaluations'), with no grace period: once the channel ends, the session retires as soon as no evaluation runs. Only values, shared references and the sources writer's reference cross into it.
 
-The calls. One call at a time is in the session (current): the evaluator answers one request at a time anyway, so a second evaluate waits for the first (E.4), and a call still queued is cancelled by dropping it. A call is sent as one to four requests (the inspect tool reads four operations), each with an id of the endpoint's, and is answered when all their replies are back. lastUsed is the monotonic time of the last call naming me, from which the idle close counts; changes are the change records made elsewhere since my last reply (C.4), at most changesLimit, the oldest dropped and counted."
+The calls. One call at a time is in the session (current): the evaluator answers one request at a time anyway, so a second evaluate waits for the first (E.4), and a call still queued is cancelled by dropping it. A call is sent as one to four requests (the inspect tool reads four operations), each with an id of the endpoint's, and is answered when all their replies are back. lastUsed is the monotonic time of the last call naming me, from which the idle close counts.
+
+The dependency registry (ADR-035 K.2, K.4; the administrator's decision D140; slice WS-MV3). I am a dependent of the image's code: my dependent (CodeDependent workspace: my handle — the owner word of my tool requests, ToolSession >> writer —) is told through my notice queue, which holds CodeDependent noticeLimit undelivered notices and counts what it misses by a gap mark. The endpoint registers what my reads read and what watch names, drains the queue at every slice (takeNotices:) into my pending notices — at most CodeDependent noticeLimit, the rest counted (noticesMore) and told as one notice that more of what I took into account changed —, and a reply to a call naming me heads them: that delivers them (deliver:), K.4 item 1. They replace C.4's changes made elsewhere, which named every change of anyone else (toolset 1): a notice names a change of what I registered, and a gap of the endpoint's feed comes as a gap notice. The client is the Claude Code session that opened me (open_workspace's client, the workflow skill's ${CLAUDE_SESSION_ID}): a name the model passes, no credential — it chooses which workspaces the hook's notices tool counts, nothing else. My watch task (watch_changes) and my approval task (a write answered as a task awaiting the user, during which my other writes are refused awaitingApproval) are at most one each."
 Class {
 	#name : #McpWorkspace,
 	#superclass : #IdentityObject,
-	#instVars : [ 'handle', 'name', 'number', 'inbox', 'outbox', 'requests', 'control', 'observation', 'cancellation', 'lastUsed', 'queue', 'current', 'changes', 'droppedChanges', 'closed', 'opened' ],
+	#instVars : [ 'handle', 'name', 'number', 'inbox', 'outbox', 'requests', 'control', 'observation', 'cancellation', 'lastUsed', 'queue', 'current', 'closed', 'opened', 'client', 'dependent', 'noticeQueue', 'notices', 'noticesMore', 'watchTask', 'approvalTask' ],
 	#category : 'Mcp-Server'
 }
 
@@ -16,11 +18,6 @@ McpWorkspace class >> endMark [
 	^ 0
 ]
 
-{ #category : #constants }
-McpWorkspace class >> changesLimit [
-	"How many change records made elsewhere a workspace keeps for its next reply."
-	^ 100
-]
 
 { #category : #constants }
 McpWorkspace class >> nameLimit [
@@ -72,11 +69,13 @@ McpWorkspace >> setNumber: aNumber name: aName [
 	name := aName.
 	handle := self class newHandle.
 	queue := OrderedCollection new.
-	changes := OrderedCollection new.
-	droppedChanges := 0.
 	closed := false.
 	opened := SystemClock monotonicMillis.
-	lastUsed := opened
+	lastUsed := opened.
+	noticeQueue := SharedQueue new: CodeDependent noticeLimit.
+	dependent := CodeDependent workspace: handle notifying: noticeQueue reference.
+	notices := OrderedCollection new.
+	noticesMore := 0
 ]
 
 { #category : #initialization }
@@ -258,24 +257,95 @@ McpWorkspace >> cancelEvaluationIn: aPid [
 	^ true
 ]
 
-{ #category : #changes }
-McpWorkspace >> noteChange: aDescription [
-	"Keep a change made elsewhere for my next reply, dropping the oldest beyond changesLimit."
-	changes addLast: aDescription.
-	changes size > self class changesLimit ifTrue: [
-		changes removeFirst.
-		droppedChanges := droppedChanges + 1 ]
+
+
+{ #category : #notices }
+McpWorkspace >> dependent [
+	"My dependent in the dependency registry (CodeAspect >> addDependent:base:implicit:)."
+	^ dependent
 ]
 
-{ #category : #changes }
-McpWorkspace >> takeChanges [
-	"The changes made elsewhere since my last reply, as { changes. dropped }, and forget them."
-	| taken dropped |
-	taken := changes asArray.
-	dropped := droppedChanges.
-	changes := OrderedCollection new.
-	droppedChanges := 0.
-	^ { taken. dropped }
+{ #category : #notices }
+McpWorkspace >> ownerWord [
+	"My owner word: 'workspace ' and my handle, as the change journal's writer names my tool requests."
+	^ dependent owner
+]
+
+{ #category : #notices }
+McpWorkspace >> client [
+	"The Claude Code session that opened me (open_workspace's client), or nil."
+	^ client
+]
+
+{ #category : #notices }
+McpWorkspace >> client: aStringOrNil [
+	client := aStringOrNil
+]
+
+{ #category : #notices }
+McpWorkspace >> takeNotices: aBlock [
+	"Drain my notice queue: each item — a triple { aspect kind. change. aspect }, an Integer gap mark, { #dropped. n. nil } — turned into a notice by aBlock (nil to drop it) and kept for my next reply, at most CodeDependent noticeLimit kept, the rest counted. Answers whether anything was taken."
+	| var any |
+	any := false.
+	[ noticeQueue isEmpty ] whileFalse: [ | notice |
+		notice := aBlock value: noticeQueue next.
+		any := true.
+		notice isNil ifFalse: [ self addNotice: notice ] ].
+	^ any
+]
+
+{ #category : #notices }
+McpWorkspace >> addNotice: aNotice [
+	"Keep aNotice for my next reply; beyond CodeDependent noticeLimit counted instead."
+	notices size >= CodeDependent noticeLimit
+		ifTrue: [ noticesMore := noticesMore + 1 ]
+		ifFalse: [ notices addLast: aNotice ]
+]
+
+{ #category : #notices }
+McpWorkspace >> pendingNotices [
+	"The undelivered notices, oldest first."
+	^ notices asArray
+]
+
+{ #category : #notices }
+McpWorkspace >> noticesMore [
+	"How many notices beyond the kept ones were counted, not kept."
+	^ noticesMore
+]
+
+{ #category : #notices }
+McpWorkspace >> hasPendingNotices [
+	^ notices notEmpty or: [ noticesMore > 0 ]
+]
+
+{ #category : #notices }
+McpWorkspace >> deliver: anInteger [
+	"The first anInteger pending notices were delivered: forgotten; once every kept one is, the count of the others too (their notice was among them)."
+	anInteger timesRepeat: [ notices removeFirst ].
+	notices isEmpty ifTrue: [ noticesMore := 0 ]
+]
+
+{ #category : #tasks }
+McpWorkspace >> watchTask [
+	"My open watch task, or nil."
+	^ watchTask
+]
+
+{ #category : #tasks }
+McpWorkspace >> watchTask: anMcpTaskOrNil [
+	watchTask := anMcpTaskOrNil
+]
+
+{ #category : #tasks }
+McpWorkspace >> approvalTask [
+	"My approval task still waiting for the user, or nil."
+	^ approvalTask
+]
+
+{ #category : #tasks }
+McpWorkspace >> approvalTask: anMcpTaskOrNil [
+	approvalTask := anMcpTaskOrNil
 ]
 
 { #category : #lifecycle }

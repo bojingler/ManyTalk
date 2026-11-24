@@ -17,9 +17,10 @@ local, dynamic and once of ADR-021 F.1), the record the in-image compiler and th
 
 A class defined at run time (ADR-021 C.3, C.5; slice WS-A11.1) goes through Behavior primDefine:,
 which answers it unbound and unsealed; its class-side initialize may bind the class variables;
-privateSealDefined seals them (classSeal, the mechanism of bootstrapSeal); primBind (classBind)
-links it into its superclass's subclasses and binds — or, for a new version, rebinds — its name
-in Smalltalk in one publication under the world stop, the last step. primUpdate: (classUpdate)
+privateSealDefined seals them (classSeal, the mechanism of bootstrapSeal); primBind (classBind,
+the primitive method privateBind) links it into its superclass's subclasses and binds — or, for a
+new version, rebinds — its name in Smalltalk in one publication under the world stop, the last
+step. primUpdate: (classUpdate, the primitive method privateUpdate:)
 applies the ordinary header changes in place — the comment, the category, the package, class
 variables added with their forms and initial values or rules, a local, dynamic or once one served
 by a facility in the image-shared region with the class's generated initializeDeclaredBindings
@@ -28,6 +29,10 @@ class's fields or key, the superclass or the kind are a new version, whose old c
 reachable, retired and unbound (§28.6.6). classVariableBindingAt: answers the binding object of a
 class variable the class or a superclass declares, the literal a compiled method holds. An
 existing class is never unsealed. PackageManager runs the sequence for the tools (slice WS-C8.2).
+Since slice WS-MV1 (ADR-035 K.2, J.9) primDefine:, primBind and primUpdate: are System's methods
+that announce their change to SystemChangeNotifier; the primitive methods privateDefine:,
+privateBind and privateUpdate: announce nothing, and PackageManager's sequences call them under one
+record of their own.
 
 The five forms of a class-side binding (spec §4.9.1; ADR-021 F.1, F.3) and when to use each — a
 class variable or class-side instance variable has exactly one, declared in the header, and every
@@ -122,7 +127,7 @@ Class >> classVariableBindingAt: aSymbol [
 ]
 
 { #category : #'class definition' }
-Class >> primBind [
+Class >> privateBind [
 	"Publish the receiver, a class Behavior primDefine: answered, as the last step of its
 	definition (ADR-021 C.3, C.5; spec §1.10, §28.3): under the world stop and in one publication,
 	link it into its superclass's subclasses (and its metaclass into the superclass's metaclass's)
@@ -131,10 +136,13 @@ Class >> primBind [
 	the code-modification epoch advanced. Only then do Smalltalk allClasses and Object
 	withAllSubclasses list the class. The class side must be sealed first (privateSealDefined;
 	ADR-014 §1: every published class side is sealed); a class already linked, or whose name is
-	bound to something that is not a class, is refused. The caller announces the change
-	(#globalBound, #classDefined: WS-C8.2's PackageManager). TransactionEffectError inside a
-	transaction."
+	bound to something that is not a class, is refused. The primitive, without the announcement:
+	primBind (System) calls me and announces #classDefined, or #classVersioned for a name a class
+	held (slice WS-MV1; ADR-035 K.2); PackageManager's sequences call me alone and announce their
+	own record (WS-C8.2). TransactionEffectError inside a transaction. Sent from elsewhere outside
+	the build's load step, I announce as primBind does (the review's M1)."
 	<primitive: #classBind>
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primBind ].
 	^ self error: 'cannot bind ', self name, ': a class is bound once, after privateSealDefined, under a name that is free or names a class (ADR-021 C.3)'
 ]
 
@@ -151,7 +159,7 @@ Class >> privateSealDefined [
 ]
 
 { #category : #'class definition' }
-Class >> primUpdate: aClassUpdate [
+Class >> privateUpdate: aClassUpdate [
 	"Apply the ordinary header changes of ADR-021 C.4 in place, under the world stop with the
 	code-modification epoch advanced (C.3): an Array of key -> value pairs with #comment (a String
 	or nil), #category and #package (a Symbol or nil), and #classVars — class variables to add,
@@ -165,7 +173,11 @@ Class >> primUpdate: aClassUpdate [
 	variable, a value class's fields or key, the superclass or the kind are a new version (C.5).
 	InvalidDeclaration before effect for another key, a name already visible to the class or a rule
 	that is not a literal or a block; BoundaryViolation for a value that may not be shared.
-	TransactionEffectError inside a transaction."
+	TransactionEffectError inside a transaction. The primitive, without the announcement:
+	primUpdate: (System) calls me and announces #classChanged (slice WS-MV1); PackageManager's
+	ordinary header change calls me alone and announces its own record. Sent from elsewhere outside
+	the build's load step, I announce as primUpdate: does (the review's M1)."
 	<primitive: #classUpdate>
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primUpdate: aClassUpdate ].
 	^ InvalidDeclaration signal: 'invalid class update for ', self name, ': ', aClassUpdate printString
 ]

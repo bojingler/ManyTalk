@@ -7,7 +7,10 @@
             "type": "mcp_tool",
             "server": "plugin:manytalk:image",
             "tool": "checkpoint",
-            "input": { "intent": "stop", "backgroundTasks": "${background_tasks}" },
+            "input": {
+              "intent": "stop",
+              "backgroundTasks": "${background_tasks}"
+            },
             "timeout": 5
           }
         ]
@@ -20,7 +23,18 @@
             "type": "mcp_tool",
             "server": "plugin:manytalk:image",
             "tool": "checkpoint",
-            "input": { "intent": "prompt" },
+            "input": {
+              "intent": "prompt"
+            },
+            "timeout": 5
+          },
+          {
+            "type": "mcp_tool",
+            "server": "plugin:manytalk:image",
+            "tool": "notices",
+            "input": {
+              "client": "${session_id}"
+            },
             "timeout": 5
           }
         ]

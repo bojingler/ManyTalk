@@ -11,9 +11,14 @@ A tool that fails answers an error whose text begins with its tag:
 
 | Tag | Meaning |
 |---|---|
-| `evaluationFailed` | The evaluation signalled an error, or did not compile (`CompilationError: …`); the text, then the logical stack, innermost frame first |
+| `evaluationFailed` | The evaluation signalled an error, or did not compile (`CompilationError: …`); the text, then the logical stack, innermost frame first. `CodeChangeConflict: …` names a method another writer changed last, which an evaluation does not replace |
 | `compileFailed` | A method or a header did not compile or parse; the position and the expected token |
-| `stale` | The method changed since the `epoch` given: read it again |
+| `stale` | The target changed since the `base` given: read it again |
+| `dependenciesChanged` | The gate: notices came first and head this reply; the call was not carried out (more may wait: `noticesWaiting`) |
+| `declined` | The user kept the other writer's version, under `theirs`; nothing written |
+| `approvalUnavailable` | The client shows no approval dialog; nothing written |
+| `approvalExpired`, `approvalTimedOut` | The user's answer is gone, used or never came; nothing written |
+| `awaitingApproval` | A write of this workspace waits for the user's answer |
 | `refused` | Refused before effect, the fix in the text: a kernel change under a project, among others |
 | `notFound` | No such class, method, package, workspace or handle |
 | `closed` | The workspace was closed: open another |
@@ -25,12 +30,14 @@ Claude Code shows as the call's failure.
 
 ```json
 {"release": "0.5.0", "statement": "ManyTalk 0.5.0 (the reference language, stages 1 to 6, Level 0 disabled)",
- "executor": "reference", "workers": 1, "levelZero": "disabled", "toolset": 1,
+ "executor": "reference", "workers": 1, "levelZero": "disabled", "toolset": 2,
  "project": "Shapes", "applicationPackages": ["Shapes", "Shapes-Tests"],
- "writeGrant": "/path/to/shapes/src", "note": null,
+ "writeGrant": "/path/to/shapes/src", "writeGrantHolder": "this endpoint and the browser tabs",
+ "watch": false, "approval": "call", "note": null,
  "changesNotWritten": [], "changesLost": 0,
  "workspaces": [{"workspace": "we5b21c3c26f23876", "name": "try", "session": 1,
-                 "evaluating": false, "idleSeconds": 1}],
+                 "evaluating": false, "idleSeconds": 1, "client": "…", "notices": 0,
+                 "watching": false, "awaitingApproval": false}],
  "workspaceLimit": 8, "profile": "all", "transport": "stdio", "...": "..."}
 ```
 
@@ -39,10 +46,11 @@ change records the endpoint could not follow. `note` says when the server runs w
 
 ## Browsing
 
-`method_source` (`class`, `side`, `selector`):
+`method_source` (`workspace`, `class`, `side`, `selector`), its `base` the token a write takes
+back:
 
 ```text
-"Square >> area, category 'measuring', epoch 0"
+"Square >> area, category 'measuring', base 'm0.2282386112'"
 area
 	^ side * side
 ```
@@ -111,13 +119,14 @@ mutable cell
 — each with a print string, a class and, for an object with state, a handle of its own —, a page of
 its indexed elements, and its owner, labelled an implementation observation.
 
-A reply to a call that names a workspace ends with the changes made elsewhere since its last
-call:
+A reply to a call that names a workspace begins with its notices — other writers' changes to what
+it read or watches —, then the call's own result (structured `notices`):
 
 ```text
-Changes made elsewhere since this workspace's last call:
-  methodAdded Square >> perimeter (epoch 1)
-  methodChanged Square >> area (epoch 2)
+Notices: other writers changed code this workspace took into account — read it again before you build on it:
+  Square >> area changed by the browser (session 3) at 10:42:05 UTC (seq 12), base now m14.3915223790; its source now:
+      area
+      	^ side * side * 1
 ```
 
 ## Changing code
@@ -125,20 +134,28 @@ Changes made elsewhere since this workspace's last call:
 `save_method`, a new method, then an extension of a kernel class:
 
 ```json
-{"selector": "perimeter", "category": "measuring", "epoch": 1, "warnings": [],
- "written": ["Shapes/Square.class.st"]}
+{"selector": "perimeter", "category": "measuring", "epoch": 1, "base": "m1.1838120113",
+ "warnings": [], "written": ["Shapes/Square.class.st"]}
 ```
 
 ```json
-{"selector": "isCube", "category": "*Shapes", "epoch": 3, "warnings": [],
- "written": ["Shapes/Integer.extension.st"]}
+{"selector": "isCube", "category": "*Shapes", "epoch": 3, "base": "m3.2091145377",
+ "warnings": [], "written": ["Shapes/Integer.extension.st"]}
 ```
 
 `written` names the files relative to the sources root. Refusals:
 
 ```text
-stale: the method changed in the image since its source was loaded: revert to load it, or save
-again with the epoch answered here to overwrite it
+stale: Square >> area changed since your base (the browser (session 3) at 10:42:05 UTC): read it
+again (method_source) and write on the new base
+```
+
+A save over a version another writer made is asked of the user first, in a dialog the image shows;
+`keep` answers:
+
+```text
+declined: the user kept the other version (accept): nothing was written. Their version is under
+theirs: read it, merge if the user wants, and tell the user
 ```
 
 ```text

@@ -9,11 +9,15 @@ before, validates the value for repeated sharing (BoundaryViolation, ADR-011 E.3
 code-modification epoch and is forbidden inside a transaction (TransactionEffectError). Mutable
 system state is therefore a var class variable or lives behind a service, never in a global.
 bindingAt: answers the binding object of a global — what a compiled method's literal frame holds
-(ADR-021 B.2) — and removeKey: removes a name: primRemoveKey: (slice WS-A11.1) takes the entry out
-under at:put:'s publication protocol with the epoch advanced, leaving the binding object its value
-for the code that holds it (§28.6.6; ADR-021 C.3), and removeKey: (slice WS-C8.2) announces the
-removal — #classRemoved for a class, #globalBound otherwise —, as at:put: announces a binding.
-PackageManager's ClassRemoval unbinds a class through it.
+(ADR-021 B.2) — and removeKey: removes a name: the primitive method privateRemoveKey: (slice
+WS-A11.1, named primRemoveKey: until WS-MV1) takes the entry out under at:put:'s publication
+protocol with the epoch advanced, leaving the binding object its value for the code that holds it
+(§28.6.6; ADR-021 C.3), and removeKey: (slice WS-C8.2) announces the removal — #classRemoved for
+a class, #globalBound otherwise —, as at:put: announces a binding. PackageManager's ClassRemoval
+unbinds a class through it. Since slice WS-MV1 (ADR-035 K.2, J.9: every code change announces
+itself) the primitives' own selectors primAt:put: and primRemoveKey: announce as at:put: and
+removeKey: do, which now delegate to them; the primitive methods privateAt:put: and
+privateRemoveKey: announce nothing, and the notifier counts what they change as a gap.
 
 Since slice WS-B7.1 (ADR-021 C.1) I also carry the package records: Packages is a read-only
 Array of Package values, one per manifest of the corpus in load order, bound by the image builder
@@ -50,16 +54,30 @@ SystemDictionary >> at: aSymbol put: anObject [
 	(§28.3, ADR-014 §3) — the binding is left sealed and the code-modification epoch advances.
 	Signals TransactionEffectError inside a transaction and BoundaryViolation for a value that
 	may not be shared (ADR-011 E.3), before any effect. Once bound, the change is announced to
-	SystemChangeNotifier as #globalBound (ADR-017 J). Answers anObject."
-	self primAt: aSymbol put: anObject.
-	SystemChangeNotifier notify: (SystemChange globalBound: aSymbol).
-	^ anObject
+	SystemChangeNotifier as #globalBound (ADR-017 J): primAt:put:. Answers anObject."
+	^ self primAt: aSymbol put: anObject
 ]
 
 { #category : #private }
 SystemDictionary >> primAt: aSymbol put: anObject [
-	"The binding-modification primitive of at:put:, without the announcement."
+	"Bind aSymbol to anObject (privateAt:put:, the binding-modification primitive) and announce
+	the binding to SystemChangeNotifier as #globalBound — since slice WS-MV1 the primitive's own
+	selector announces (ADR-035 K.2, J.9). Answers anObject."
+	| before |
+	before := RuntimeDiagnostics codeModificationEpoch.
+	self privateAt: aSymbol put: anObject.
+	SystemChangeNotifier notify: (SystemChange globalBound: aSymbol since: before).
+	^ anObject
+]
+
+{ #category : #private }
+SystemDictionary >> privateAt: aSymbol put: anObject [
+	"The binding-modification primitive of at:put:, without the announcement: what primAt:put:
+	announces (slice WS-MV1). Since the review's M1 the primitive binds only inside the build's
+	load step or for a sender in the code-modifying classes (Behavior isCodeModifyingCaller:);
+	sent by anything else, it fails before effect and I announce as primAt:put: does."
 	<primitive: #globalAtPut>
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primAt: aSymbol put: anObject ].
 	^ self error: 'cannot bind ', aSymbol printString
 ]
 
@@ -246,7 +264,7 @@ SystemDictionary >> bootstrapCheck [
 { #category : #accessing }
 SystemDictionary >> bindingAt: aSymbol [
 	"The binding object of the global aSymbol (ADR-021 C.3, B.2: the object a compiled method's
-	literal frame holds for the global, which at:put: rebinds in place and primRemoveKey: leaves
+	literal frame holds for the global, which at:put: rebinds in place and removeKey: leaves
 	alone, §28.6.6) — a read-only { key. value } Array. KeyNotFound for an unbound name."
 	<primitive: #globalBinding>
 	^ KeyNotFound signalFor: aSymbol
@@ -256,7 +274,7 @@ SystemDictionary >> bindingAt: aSymbol [
 SystemDictionary >> removeKey: aSymbol [
 	"Remove the global aSymbol (ADR-021 C.3, C.6; §28.3, §28.6.6; slice WS-C8.2): the
 	binding-modification protocol of at:put: run backwards — the table's entry goes under the
-	world stop with the code-modification epoch advanced (primRemoveKey:), and the binding object
+	world stop with the code-modification epoch advanced (privateRemoveKey:), and the binding object
 	keeps its value for the compiled code that holds it as a literal, so a removed class stays
 	reachable through its instances and the methods that name it, and is collected only when
 	nothing does. Once removed, the change is announced to SystemChangeNotifier as #classRemoved
@@ -264,24 +282,37 @@ SystemDictionary >> removeKey: aSymbol [
 	subscriber reads it again and finds the name unbound). Answers the value that was bound.
 	KeyNotFound for an unbound name; TransactionEffectError inside a transaction, before effect.
 	PackageManager's ClassRemoval is the tools' path, which refuses a class of the kernel's
-	packages or one with subclasses first; this façade, like at:put:, is every remover's."
-	| value |
-	value := self primRemoveKey: aSymbol.
-	SystemChangeNotifier notify: (value isClass
-		ifTrue: [ SystemChange kind: #classRemoved named: aSymbol ]
-		ifFalse: [ SystemChange globalBound: aSymbol ]).
-	^ value
+	packages or one with subclasses first; this façade, like at:put:, is every remover's:
+	primRemoveKey:, which announces."
+	^ self primRemoveKey: aSymbol
 ]
 
 { #category : #private }
 SystemDictionary >> primRemoveKey: aSymbol [
+	"Remove the global aSymbol (privateRemoveKey:, the primitive method) and announce the removal
+	to SystemChangeNotifier — #classRemoved when the value was a class, #globalBound otherwise —:
+	since slice WS-MV1 the primitive's own selector announces (ADR-035 K.2, J.9). Answers the
+	value that was bound."
+	| before value |
+	before := RuntimeDiagnostics codeModificationEpoch.
+	value := self privateRemoveKey: aSymbol.
+	SystemChangeNotifier notify: (value isClass
+		ifTrue: [ SystemChange kind: #classRemoved ofClass: value named: aSymbol since: before advances: 1 ]
+		ifFalse: [ SystemChange globalBound: aSymbol since: before ]).
+	^ value
+]
+
+{ #category : #private }
+SystemDictionary >> privateRemoveKey: aSymbol [
 	"Remove the binding of aSymbol from the table under the publication protocol of at:put:
 	(ADR-021 C.3, C.6; §28.3): the entry goes, the code-modification epoch advances, and the
 	binding object keeps its value for the compiled code that holds it as a literal (§28.6.6) — a
 	removed class stays reachable through its instances and the methods that name it. Answers the
 	value that was bound. KeyNotFound for an unbound name; TransactionEffectError inside a
-	transaction. The public removeKey: announces the removal (#classRemoved for a class); this
-	primitive façade does not."
+	transaction. primRemoveKey: and the public removeKey: announce the removal (#classRemoved for
+	a class); this primitive method does not, and sent from elsewhere outside the load step it
+	announces as primRemoveKey: does (the review's M1)."
 	<primitive: #globalRemove>
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primRemoveKey: aSymbol ].
 	^ KeyNotFound signalFor: aSymbol
 ]

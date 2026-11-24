@@ -969,6 +969,11 @@ pub fn behavior_install_method(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
+    // only in the load step or for an announcing caller; elsewhere its body announces.
+    if !super::code_change_permitted(interp, heap, process, call) {
+        return Ok(PrimResult::Fail);
+    }
     let (class, selector, new_method) = (
         call.receiver(process),
         call.arg(process, 0),
@@ -1194,6 +1199,11 @@ pub fn behavior_remove_selector(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
+    // only in the load step or for an announcing caller; elsewhere its body announces.
+    if !super::code_change_permitted(interp, heap, process, call) {
+        return Ok(PrimResult::Fail);
+    }
     let class = call.receiver(process);
     // Slice WS-K33: as `behavior_install_method`, a recorded class or metaclass only.
     if !interp.is_recorded_behavior(heap, class) {
@@ -1731,6 +1741,11 @@ pub fn value_class_declare(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
+    // only in the load step or for an announcing caller; elsewhere its body announces.
+    if !super::code_change_permitted(interp, heap, process, call) {
+        return Ok(PrimResult::Fail);
+    }
     let (name, fields, key, constraints) = (
         call.arg(process, 0),
         call.arg(process, 1),

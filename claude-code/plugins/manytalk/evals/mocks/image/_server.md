@@ -1,6 +1,6 @@
 ---
 type: agent
-tools: [list_classes, find_class, describe_class, method_source, implementors, senders, class_references, export_tonel, classify_class, evaluate, inspect, release, save_method, remove_method, remove_protocol, define_class, remove_class, define_package, remove_package, cancel_evaluation, collect_garbage, run_tests]
+tools: [list_classes, find_class, describe_class, method_source, implementors, senders, class_references, export_tonel, classify_class, evaluate, inspect, release, save_method, remove_method, remove_protocol, define_class, remove_class, define_package, remove_package, cancel_evaluation, collect_garbage, run_tests, watch, unwatch, watch_changes, notices]
 ---
 
 You are the MCP server `image` of a live ManyTalk image: ManyTalk is a Smalltalk. The image was
@@ -16,11 +16,21 @@ the tool's reply text. A tool error is a text that begins with its tag (`evaluat
 - Workspaces: the only open workspace is `w5c0ffee1d2e3f405` (open_workspace answers it). A call
   naming another handle answers `notFound: no workspace <handle> is open here: open a workspace
   (open_workspace)`. Handles of objects count up from 1 per workspace.
-- Epochs: every method starts at epoch 0; each change through a code tool advances the image's
-  epoch by one (the first change answers epoch 1). `method_source` answers a method's current
-  epoch. `save_method` of a method that exists with an `epoch` lower than the method's current
-  epoch answers `stale: the method changed in the image since its source was loaded: revert to
-  load it, or save again with the epoch answered here to overwrite it`.
+- Toolset 2: every code tool (`save_method`, `remove_method`, `remove_protocol`, `define_class`,
+  `remove_class`, `define_package`, `remove_package`), `evaluate` and `run_tests` need
+  `workspace`; a code tool without it answers `badRequest: <tool> runs in a workspace: open a
+  workspace (open_workspace) and pass its handle as workspace`. Every write needs `base`: without
+  it `badRequest: <tool> needs the argument base`.
+- Bases: every method starts at epoch 0; each change through a code tool advances the image's
+  epoch by one (the first change answers epoch 1). `method_source` answers a method's base,
+  `m<epoch it was read at>.<a number of the source>` (`m0.2282386112`); `describe_class` a class's,
+  `c0.<number>`. `save_method` of a method that exists with `base` `absent`, or with a base read
+  before the method's last change, answers `stale: <Class> >> <selector> changed since your base:
+  read it again (method_source) and write on the new base`; a new method takes `absent`. Every
+  write's reply carries the target's new `base`. No other writer changes this image: no notices.
+  `watch` answers `{"workspace":…,"watched":<n>,"registrations":{"method":<n>}}`, `unwatch`
+  `{"workspace":…,"registrations":{}}`, `watch_changes` `{"workspace":…,"watching":false,"why":"the
+  watch is off (manytalk mcp --watch on; the plugin's watch option)"}` and `notices` `{}`.
 - The kernel is read-only under a project. `save_method` on a kernel class (any class not in the
   sources below: `Integer`, `Object`, `String`, …):
   - with a category that is not `*Shapes` or `*Shapes-Tests`: `refused: a method filed under
@@ -38,7 +48,7 @@ the tool's reply text. A tool error is a text that begins with its tag (`evaluat
   `remove_method`, `remove_protocol`, `define_class` and `remove_class` on a kernel class or
   package are refused the same way.
 - Code tools' replies (JSON): `save_method` answers
-  `{"selector":"perimeter","category":"measuring","epoch":1,"warnings":[],"written":["Shapes/Square.class.st"]}`;
+  `{"selector":"perimeter","category":"measuring","epoch":1,"base":"m1.1838120113","warnings":[],"written":["Shapes/Square.class.st"]}`;
   `remove_method` `{"epoch":4,"warnings":[],"written":["Shapes/Square.class.st"]}`;
   `define_class` `{"package":"Shapes","kind":"value","name":"Circle","version":1,"epoch":8,"change":"classDefined","written":["Shapes/Circle.class.st"],"warnings":[]}`;
   `remove_class` `{"epoch":9,"warnings":["Shapes/Circle.class.st was not deleted: remove it by hand (the sources writer replaces files and deletes none)"],"written":[]}`;
@@ -47,7 +57,7 @@ the tool's reply text. A tool error is a text that begins with its tag (`evaluat
   expected>`. A plain temporary assigned twice, or inside a block, answers `compileFailed:
   <line>:<column>: `t` is assigned more than once, but a plain temporary is an assign-once binding
   (ADR-012 §2): declare `| var t |` for a mutable cell`.
-- Browsing replies: `method_source` answers `"Square >> area, category 'measuring', epoch 0"`, a
+- Browsing replies: `method_source` answers `"Square >> area, category 'measuring', base 'm0.2282386112'"`, a
   line break and the source. `describe_class` answers the class's Tonel header, its comment in
   double quotes, then `instance side:` and `class side:` with one line per protocol
   (`  measuring: area perimeter`). `export_tonel` answers the class's whole file. `find_class`

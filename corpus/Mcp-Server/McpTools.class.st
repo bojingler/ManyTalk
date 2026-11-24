@@ -2,7 +2,9 @@
 
 A row (rows) is { name. title. kind. hints. profile. handler. description. properties. required }: the tool's name (snake_case, MCP's character set), its title; kind #endpoint (answered by McpEndpoint itself: the workspaces, the transcript, image_info), #session (answered by the endpoint's own ToolSession, which evaluates nothing: browsing, the code changes, the diagnostics) or #workspace (answered by the durable session of the workspace its handle names: evaluate, inspect, release, run_tests); hints, the annotations stated true among #readOnly, #destructive and #idempotent — every tool states all four, openWorldHint false: the image reaches nothing beyond the host's grants (D.6); profile #read when the read-only profile lists the tool (D.5: browsing, the transcript, image_info, the diagnostics), #all otherwise; handler, the McpEndpoint selector that answers a call; the description the model reads; the properties, each { name. type. description } with type #string, #integer, #boolean, #integers, #strings, #methods or an Array of the strings an enum allows; and the names required. Tools are listed in this order, which never depends on anything but the release (E.10: deterministic). toolset is 1: a tool or an optional argument added keeps it; a tool removed or renamed, an argument made required or a result's shape changed increments it, with a CHANGELOG line.
 
-Slice WS-MC2 added run_tests (#workspace: test.run in the workspace's evaluator, ADR-035 E.3), with no hint true — it may change the image, and runs again —, to toolset 1 (a tool added keeps it); slice WS-RJ1 adds recovery's four (ADR-035 J.4, J.5, J.7; #endpoint, toolset 1 kept): checkpoint, an end intent that closes the unit at the next quiet point, idempotent, answering no content (J.5: a hook's answer adds nothing to the context), whose backgroundTasks takes a count, a list or a JSON text (type #tasks), listed in the read-only profile too — it writes the journal, never code —, so that the plugin's hooks reach it there; replay_entry and replay_unit, which apply what a recovery offered, each checked against its target; and rewind_image, which rebuilds the image from a unit's files and restarts it."
+Slice WS-MC2 added run_tests (#workspace: test.run in the workspace's evaluator, ADR-035 E.3), with no hint true — it may change the image, and runs again —, to toolset 1 (a tool added keeps it); slice WS-RJ1 adds recovery's four (ADR-035 J.4, J.5, J.7; #endpoint, toolset 1 kept): checkpoint, an end intent that closes the unit at the next quiet point, idempotent, answering no content (J.5: a hook's answer adds nothing to the context), whose backgroundTasks takes a count, a list or a JSON text (type #tasks), listed in the read-only profile too — it writes the journal, never code —, so that the plugin's hooks reach it there; replay_entry and replay_unit, which apply what a recovery offered, each checked against its target; and rewind_image, which rebuilds the image from a unit's files and restarts it.
+
+Toolset 2 (slice WS-MV3; ADR-035 K.4, the administrator's decision D140): every write — save_method, remove_method, remove_protocol, define_class, remove_class, define_package, remove_package — takes workspace and base, required (K.4 item 3): the token method_source, describe_class or list_packages answers, absent for a new target; save_method's epoch and remove_protocol's selectors give way to base and bases (type #bases: an object of selector to base), and a define_class method item carries its base (#methods); every reply naming a workspace heads its notices (K.4 item 1) where toolset 1 reported changesElsewhere. New tools: watch and unwatch (K.2's explicit half; type #items: an array of { class, side?, selector? } or { package }), watch_changes (the watch task, K.4 item 5) and notices (the UserPromptSubmit hook's, item 7; in the read-only profile); open_workspace takes client (item 4) and checkpoint accept again, which asks the user (item 6)."
 Class {
 	#name : #McpTools,
 	#superclass : #ValueObject,
@@ -12,8 +14,8 @@ Class {
 
 { #category : #constants }
 McpTools class >> toolset [
-	"The tool set's own version (ADR-035 E.10)."
-	^ 1
+	"The tool set's own version (ADR-035 E.10): 2 since slice WS-MV3 (K.4 item 3: workspace and base made required on the writes, epoch and selectors replaced by base and bases, changesElsewhere by the notices)."
+	^ 2
 ]
 
 { #category : #constants }
@@ -34,22 +36,23 @@ McpTools class >> operationOfView: aView [
 { #category : #table }
 McpTools class >> rows [
 	"Every tool of toolset 1, in the order tools/list answers them."
-	| workspace optionalWorkspace side |
-	workspace := #('workspace' #string 'The workspace handle open_workspace answered.').
-	optionalWorkspace := #('workspace' #string 'Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.').
+	| workspace optionalWorkspace writingWorkspace side |
+	workspace := #('workspace' #string 'The workspace handle open_workspace answered. Its notices — other writers'' changes to code it read or watches — head the reply.').
+	optionalWorkspace := #('workspace' #string 'Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).').
+	writingWorkspace := #('workspace' #string 'The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.').
 	side := { 'side'. #('instance' 'class'). 'instance for the class''s own methods, class for its class side.' }.
 	^ {
 		{ 'image_info'. 'Image information'. #endpoint. #(#readOnly #idempotent). #read. #imageInfo:.
-			'What this image is: the ManyTalk release, the executor, the project and its application packages, the write grant, the changes made by evaluation that no file holds, the open workspaces, the toolset and the protocol revision. Call it first.'.
+			'What this image is: the ManyTalk release, the executor, the project and its application packages, the write grant and whose it is (under the read-only profile the browser tabs'' alone), the changes made by evaluation that no file holds, the open workspaces with their notices, whether the watch task is on, the toolset and the protocol revision. Call it first.'.
 			#(). #() }.
 		{ 'open_workspace'. 'Open a workspace'. #endpoint. #(). #all. #openWorkspace:.
-			'Open a workspace: a session of its own that evaluates and holds the objects its evaluations answered. Answers the handle that evaluate, inspect and release take. At most 8 are open; one idle for an hour is closed. Close it when done.'.
-			#(#('name' #string 'Optional: a name shown in the Processes view and image_info.')). #() }.
+			'Open a workspace: a session of its own that evaluates and holds the objects its evaluations answered, and that is told of other writers'' changes to what it reads. Answers the handle every evaluating, reading and writing tool takes. At most 8 are open; one idle for an hour is closed. Close it when done.'.
+			#(#('name' #string 'Optional: a name shown in the Processes view and image_info.') #('client' #string 'Optional: the Claude Code session that opens it (the workflow skill passes its session id), so that the plugin''s prompt hook counts this workspace''s notices for that session.')). #() }.
 		{ 'close_workspace'. 'Close a workspace'. #endpoint. #(#destructive #idempotent). #all. #closeWorkspace:.
 			'Close a workspace: its running evaluation is cancelled and its inspected objects released; its handle answers closed afterwards.'.
 			{ workspace }. #('workspace') }.
 		{ 'evaluate'. 'Evaluate Smalltalk'. #workspace. #(#destructive). #all. #evaluate:.
-			'Evaluate a Smalltalk expression in a workspace and answer its print string (cut at 10 000 characters), its class and a handle for a value with state, with the compiler''s warnings and the transcript written meanwhile; a failure answers its text and logical stack. With arguments the source is a block, [:shape | shape area], valued with the objects of those handles. Never change code here: use the code tools, whose changes are written to the files.'.
+			'Evaluate a Smalltalk expression in a workspace and answer its print string (cut at 10 000 characters), its class and a handle for a value with state, with the compiler''s warnings and the transcript written meanwhile; a failure answers its text and logical stack. With arguments the source is a block, [:shape | shape area], valued with the objects of those handles. Each evaluation is one turn of the workspace''s evaluator actor: an owner-bound object an earlier evaluation made (a Task, a Future, an ActorControl) is refused in a later one with OwnershipError, and a request to Actor current — the evaluator itself — waits until the limit. Held while the workspace has notices not yet delivered. Never change code here: use the code tools, whose changes are written to the files.'.
 			{ workspace. #('source' #string 'The Smalltalk expression, or with arguments a block taking them.'). #('arguments' #integers 'Optional: handles of this workspace''s objects, the block''s arguments.'). #('timeoutSeconds' #integer 'Optional: the limit, 60 seconds by default; the evaluation is cancelled when it passes.') }.
 			#('workspace' 'source') }.
 		{ 'inspect'. 'Inspect an object'. #workspace. #(#readOnly #idempotent). #all. #inspect:.
@@ -64,7 +67,7 @@ McpTools class >> rows [
 			'A page of the image''s Transcript output after a cursor, from any process: at most 10 000 characters, the next cursor and whether more follows.'.
 			#(#('since' #integer 'Optional: the cursor a previous call answered; 0 or absent for all that is kept.')). #() }.
 		{ 'list_packages'. 'List packages'. #session. #(#readOnly #idempotent). #read. #listPackages:.
-			'The packages of the image with their class counts, each the application''s or the kernel''s.'.
+			'The packages of the image with their class counts, each the application''s or the kernel''s, with its base, which remove_package takes back.'.
 			{ optionalWorkspace }. #() }.
 		{ 'list_classes'. 'List classes'. #session. #(#readOnly #idempotent). #read. #listClasses:.
 			'The classes of a package with their superclass, the superclass''s package, kind, version and whether retired.'.
@@ -73,10 +76,10 @@ McpTools class >> rows [
 			'Classes whose name matches a pattern: exactly, as a prefix, by its capitals (OC finds OrderedCollection) or as a substring, with their packages.'.
 			{ #('pattern' #string 'The pattern.'). #('limit' #integer 'Optional: at most this many, 50 by default.'). optionalWorkspace }. #('pattern') }.
 		{ 'describe_class'. 'Describe a class'. #session. #(#readOnly #idempotent). #read. #describeClass:.
-			'A class''s Tonel header, comment, kind, descriptor or schema, and its protocols with their selectors on both sides.'.
+			'A class''s Tonel header, comment, kind, descriptor or schema, its protocols with their selectors on both sides, and its base, which define_class of it and remove_class take back. With workspace, the class is registered.'.
 			{ #('class' #string 'The class name.'). #('identityHash' #integer 'Optional: a retired version''s identity hash, as list_classes answers it.'). optionalWorkspace }. #('class') }.
 		{ 'method_source'. 'Read a method'. #session. #(#readOnly #idempotent). #read. #methodSource:.
-			'A method''s source, category, primitive and pragmas, and the epoch that save_method takes back.'.
+			'A method''s source, category, primitive and pragmas, and its base, which save_method and remove_method take back. With workspace, the method is registered: another writer''s change of it comes as a notice.'.
 			{ #('class' #string 'The class name.'). side. #('selector' #string 'The selector.'). optionalWorkspace }. #('class' 'side' 'selector') }.
 		{ 'implementors'. 'Implementors'. #session. #(#readOnly #idempotent). #read. #implementors:.
 			'The classes that define a selector, a page at a time.'.
@@ -94,26 +97,26 @@ McpTools class >> rows [
 			'The dry run of a class header edit: whether it changes nothing, is ordinary, changes the descriptor (a new version) or is refused, with the deciding properties. Changes nothing.'.
 			{ #('definition' #string 'The Tonel class header.'). #('package' #string 'Optional: the package the class would be in.'). #('class' #string 'Optional: the class the header edits.'). optionalWorkspace }. #('definition') }.
 		{ 'save_method'. 'Save a method'. #session. #(#destructive #idempotent). #all. #saveMethod:.
-			'Compile and install a method and write it to the project''s files. A method that exists needs the epoch method_source answered: a method changed since is refused as stale, never overwritten unseen. Under a project a kernel method is never saved over; add a selector of your own under an extension category of an application package (*Package).'.
-			{ #('class' #string 'The class name.'). side. #('source' #string 'The method''s source.'). #('category' #string 'Optional: the protocol.'). #('epoch' #integer 'The epoch method_source answered, for a method that exists.'). optionalWorkspace }. #('class' 'side' 'source') }.
+			'Compile and install a method and write it to the project''s files. base is the base method_source answered, absent for a new method: a method changed since is refused as stale, never replaced unseen, and one another writer changed last is replaced only when the user approves it in a dialog the image shows (never on your word). Under a project a kernel method is never saved over; add a selector of your own under an extension category of an application package (*Package). Answers the method''s new base.'.
+			{ writingWorkspace. #('class' #string 'The class name.'). side. #('source' #string 'The method''s source.'). #('category' #string 'Optional: the protocol.'). #('base' #string 'The base method_source answered, or absent for a new method.') }. #('workspace' 'class' 'side' 'source' 'base') }.
 		{ 'remove_method'. 'Remove a method'. #session. #(#destructive #idempotent). #all. #removeMethod:.
-			'Remove a method and rewrite its files.'.
-			{ #('class' #string 'The class name.'). side. #('selector' #string 'The selector.'). optionalWorkspace }. #('class' 'side' 'selector') }.
+			'Remove a method and rewrite its files. base is the base method_source answered; another writer''s version is removed only on the user''s approval.'.
+			{ writingWorkspace. #('class' #string 'The class name.'). side. #('selector' #string 'The selector.'). #('base' #string 'The base method_source answered.') }. #('workspace' 'class' 'side' 'selector' 'base') }.
 		{ 'remove_protocol'. 'Remove a protocol'. #session. #(#destructive #idempotent). #all. #removeProtocol:.
-			'Remove every method of a protocol and rewrite the files.'.
-			{ #('class' #string 'The class name.'). side. #('protocol' #string 'The protocol.'). #('selectors' #strings 'Optional: the methods expected in it; another set is refused as stale.'). optionalWorkspace }. #('class' 'side' 'protocol') }.
+			'Remove every method of a protocol and rewrite the files. bases names each method of the protocol with the base method_source answered: another set of methods, or one changed since, is refused as stale.'.
+			{ writingWorkspace. #('class' #string 'The class name.'). side. #('protocol' #string 'The protocol.'). #('bases' #bases 'Each method of the protocol, its selector to its base.') }. #('workspace' 'class' 'side' 'protocol' 'bases') }.
 		{ 'define_class'. 'Define a class'. #session. #(#destructive). #all. #defineClass:.
-			'Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written.'.
-			{ #('package' #string 'The package.'). #('definition' #string 'The Tonel class header.'). #('comment' #string 'Optional: the class comment.'). #('newVersion' #boolean 'Optional: true for a new version of an existing class.'). #('methods' #methods 'Optional: the methods, each { side, source, category }.'). optionalWorkspace }. #('package' 'definition') }.
+			'Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. base is the class''s base describe_class answered, absent for a new class; a method of methods that exists carries the base method_source answered. Answers the class''s new base.'.
+			{ writingWorkspace. #('package' #string 'The package.'). #('definition' #string 'The Tonel class header.'). #('base' #string 'The base describe_class answered, or absent for a new class.'). #('comment' #string 'Optional: the class comment.'). #('newVersion' #boolean 'Optional: true for a new version of an existing class.'). #('methods' #methods 'Optional: the methods, each { side, source, category, base }, base for a method that exists.') }. #('workspace' 'package' 'definition' 'base') }.
 		{ 'remove_class'. 'Remove a class'. #session. #(#destructive #idempotent). #all. #removeClass:.
-			'Remove a class; the reply names its file to delete by hand.'.
-			{ #('class' #string 'The class name.'). optionalWorkspace }. #('class') }.
+			'Remove a class; the reply names its file to delete by hand. base is the base describe_class answered.'.
+			{ writingWorkspace. #('class' #string 'The class name.'). #('base' #string 'The base describe_class answered.') }. #('workspace' 'class' 'base') }.
 		{ 'define_package'. 'Define a package'. #session. #(#destructive). #all. #definePackage:.
-			'Define a package and write its package.st.'.
-			{ #('name' #string 'The package name.'). #('requires' #strings 'Optional: the packages it requires.'). #('comment' #string 'Optional: the package comment.'). optionalWorkspace }. #('name') }.
+			'Define a new package and write its package.st; base is absent (a package that appeared meanwhile is refused as stale).'.
+			{ writingWorkspace. #('name' #string 'The package name.'). #('base' #string 'absent: the package is new.'). #('requires' #strings 'Optional: the packages it requires.'). #('comment' #string 'Optional: the package comment.') }. #('workspace' 'name' 'base') }.
 		{ 'remove_package'. 'Remove a package'. #session. #(#destructive). #all. #removePackage:.
-			'Remove a package without classes; the reply names its directory to delete by hand.'.
-			{ #('name' #string 'The package name.'). optionalWorkspace }. #('name') }.
+			'Remove a package without classes; the reply names its directory to delete by hand. base is the base list_packages answered.'.
+			{ writingWorkspace. #('name' #string 'The package name.'). #('base' #string 'The base list_packages answered.') }. #('workspace' 'name' 'base') }.
 		{ 'run_tests'. 'Run tests'. #workspace. #(). #all. #runTests:.
 			'Run SUnit tests in this live image, in a workspace: by default the tests of the application''s packages; package or class names others (a kernel package''s too), selector narrows them to one test method, kernel true adds every kernel test. Each test runs isolated under a time limit and is reported passed, failed, error or skipped, a failure with its message and stack. The quick check: the image keeps what the tests change, and manytalk test --project proves the files. Many kernel tests need manytalk test''s fresh process: their failures here are expected.'.
 			{ workspace. #('package' #string 'Optional: a package whose test classes run.'). #('class' #string 'Optional: one test class.'). #('selector' #string 'Optional: only the tests with this selector.'). #('kernel' #boolean 'Optional: true to add the kernel''s tests to the application''s.'). #('timeoutSeconds' #integer 'Optional: the limit of each test, 10 seconds by default; a test past it is cancelled and reported as an error.') }.
@@ -129,7 +132,7 @@ McpTools class >> rows [
 			#(#('compacting' #boolean 'Optional: true for a compacting collection.')). #() }.
 		{ 'checkpoint'. 'Checkpoint'. #endpoint. #(#idempotent). #read. #checkpoint:.
 			'Mark the end of a piece of work: the image closes its unit at the next moment no call is in flight, with a snapshot of the project''s files that recovery and rewind_image go back to. Call it when a task is done. With backgroundTasks (a count, the list or its JSON text) work still running in the background holds the close until a later checkpoint without it. Answers no content.'.
-			#(#('backgroundTasks' #tasks 'Optional: the background tasks still running, a count, their list or a JSON text of either; any holds the close.') #('intent' #('checkpoint' 'stop' 'prompt') 'Optional: what calls: checkpoint (a skill, the default), stop or prompt (the plugin''s hooks).') #('label' #string 'Optional: a label for the eye; its first line is kept, cut at 80 characters.')). #() }.
+			#(#('backgroundTasks' #tasks 'Optional: the background tasks still running, a count, their list or a JSON text of either; any holds the close.') #('intent' #('checkpoint' 'stop' 'prompt') 'Optional: what calls: checkpoint (a skill, the default), stop or prompt (the plugin''s hooks).') #('label' #string 'Optional: a label for the eye; its first line is kept, cut at 80 characters.') #('accept' #boolean 'Optional: true asks the user, in a dialog the image shows, whether the unit may close with the project''s files as they are while they differ from the image; only the user''s answer accepts them, never this argument.')). #() }.
 		{ 'replay_entry'. 'Replay an offered entry'. #endpoint. #(#destructive). #all. #replayEntry:.
 			'Apply one entry a recovery offered (image_info lists them under recovery, by seq): a code change through the package manager, written to the files, only if its target is as the entry found it — else refused, naming then and now; a method an evaluation installed, installed again, unwritten; an evaluation is answered with its source and never run again by itself: evaluate it again if it is needed.'.
 			{ #('seq' #integer 'The entry''s seq, as the recovery lists it.'). optionalWorkspace }. #('seq') }.
@@ -138,7 +141,19 @@ McpTools class >> rows [
 			{ #('unit' #integer 'The unit, as the recovery lists its entries.'). optionalWorkspace }. #('unit') }.
 		{ 'rewind_image'. 'Rewind the image'. #endpoint. #(#destructive). #all. #rewindImage:.
 			'Rebuild the image from the project''s files as they were at a unit''s close: by default the unit the files now match (after Claude Code''s rewind or a git checkout), else the last closed unit. The image''s own writes after the unit are taken back, hand edits kept unless force (kept in the journal''s store either way), the methods evaluations installed are installed again, and every change after the unit is offered for replay_entry and replay_unit. Every workspace closes; the image restarts and answers with the report.'.
-			#(#('unit' #integer 'Optional: the unit to rebuild from.') #('force' #boolean 'Optional: true to restore files edited by hand too.')). #() }
+			#(#('unit' #integer 'Optional: the unit to rebuild from.') #('force' #boolean 'Optional: true to restore files edited by hand too.')). #() }.
+		{ 'watch'. 'Watch code'. #endpoint. #(#idempotent). #all. #watchTool:.
+			'Register methods, classes or packages you took into account without reading them through a tool (code seen in a test''s failure, a class an evaluation used): another writer''s change of them comes as a notice heading the workspace''s next reply. Reads register by themselves. Without items, the workspace''s registrations counted by kind.'.
+			{ workspace. #('items' #items 'Optional: each { class, side?, selector? } a method, { class } a whole class, { package } a whole package.') }. #('workspace') }.
+		{ 'unwatch'. 'Stop watching code'. #endpoint. #(#idempotent). #all. #unwatchTool:.
+			'Drop registrations of a workspace — what you read or watched and no longer build on — so that changes of it no longer come as notices; all drops every one.'.
+			{ workspace. #('items' #items 'Optional: each { class, side?, selector? }, { class } or { package }.'). #('all' #boolean 'Optional: true drops every registration of the workspace.') }. #('workspace') }.
+		{ 'watch_changes'. 'Watch for changes'. #endpoint. #(#readOnly #idempotent). #all. #watchChanges:.
+			'Where the image''s watch is on and the client runs MCP tasks: a task that completes once another writer changed code the workspace depends on, or empty after ten minutes; its result names the changes, which still head the next reply. On a result that wakes you: tell the user what changed and ask what to do, never act on it unasked. Otherwise it answers at once with the notices pending.'.
+			{ workspace }. #('workspace') }.
+		{ 'notices'. 'Count notices'. #endpoint. #(#readOnly #idempotent). #read. #noticesTool:.
+			'For the plugin''s prompt hook: how many changes by other writers the workspaces a Claude Code session opened have not yet been told of, as the hook''s JSON output (counts and workspace numbers, no text); {} when none. Delivers nothing: call a tool naming the workspace to read them.'.
+			#(#('client' #string 'The Claude Code session id the workspaces were opened with.')). #('client') }
 	}
 ]
 
@@ -204,6 +219,17 @@ McpTools class >> schemaOfType: aType description: aString [
 			aType == #string ifTrue: [ schema at: 'type' put: 'string' ].
 			aType == #integer ifTrue: [ schema at: 'type' put: 'integer' ].
 			aType == #tasks ifTrue: [ schema at: 'type' put: #('integer' 'array' 'string') ].
+			aType == #bases ifTrue: [ schema at: 'type' put: 'object'; at: 'additionalProperties' put: (Dictionary new at: 'type' put: 'string'; yourself) ].
+			aType == #items ifTrue: [
+				schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new
+					at: 'type' put: 'object';
+					at: 'properties' put: (Dictionary new
+						at: 'class' put: (Dictionary new at: 'type' put: 'string'; yourself);
+						at: 'side' put: (Dictionary new at: 'type' put: 'string'; at: 'enum' put: #('instance' 'class'); yourself);
+						at: 'selector' put: (Dictionary new at: 'type' put: 'string'; yourself);
+						at: 'package' put: (Dictionary new at: 'type' put: 'string'; yourself);
+						yourself);
+					yourself) ].
 			aType == #boolean ifTrue: [ schema at: 'type' put: 'boolean' ].
 			aType == #integers ifTrue: [ schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new at: 'type' put: 'integer'; yourself) ].
 			aType == #strings ifTrue: [ schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new at: 'type' put: 'string'; yourself) ].
@@ -214,6 +240,7 @@ McpTools class >> schemaOfType: aType description: aString [
 						at: 'side' put: (Dictionary new at: 'type' put: 'string'; at: 'enum' put: #('instance' 'class'); yourself);
 						at: 'source' put: (Dictionary new at: 'type' put: 'string'; yourself);
 						at: 'category' put: (Dictionary new at: 'type' put: 'string'; yourself);
+						at: 'base' put: (Dictionary new at: 'type' put: 'string'; yourself);
 						yourself);
 					at: 'required' put: #('source');
 					yourself) ] ].
@@ -249,6 +276,8 @@ McpTools class >> value: anObject fits: aType [
 	aType == #integers ifTrue: [ ^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each | each isInteger ] ] ].
 	aType == #strings ifTrue: [ ^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each | each isKindOf: String ] ] ].
 	aType == #methods ifTrue: [ ^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each | each isKindOf: Dictionary ] ] ].
+	aType == #items ifTrue: [ ^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each | each isKindOf: Dictionary ] ] ].
+	aType == #bases ifTrue: [ ^ (anObject isKindOf: Dictionary) and: [ anObject notEmpty and: [ anObject values allSatisfy: [ :each | each isKindOf: String ] ] ] ].
 	^ false
 ]
 
@@ -258,7 +287,9 @@ McpTools class >> wordOf: aType [
 	(aType isKindOf: Array) ifTrue: [ ^ 'one of ', (aType inject: '' into: [ :text :each | text isEmpty ifTrue: [ each ] ifFalse: [ text, ', ', each ] ]) ].
 	aType == #integers ifTrue: [ ^ 'an array of integers' ].
 	aType == #strings ifTrue: [ ^ 'an array of strings' ].
-	aType == #methods ifTrue: [ ^ 'an array of { side, source, category } objects' ].
+	aType == #methods ifTrue: [ ^ 'an array of { side, source, category, base } objects' ].
+	aType == #items ifTrue: [ ^ 'an array of { class, side, selector } or { package } objects' ].
+	aType == #bases ifTrue: [ ^ 'an object of at least one selector, each its base' ].
 	aType == #integer ifTrue: [ ^ 'an integer' ].
 	aType == #tasks ifTrue: [ ^ 'a count, an array or a JSON text of either' ].
 	aType == #boolean ifTrue: [ ^ 'true or false' ].

@@ -752,6 +752,92 @@ pub struct Walk {
     pub untracked: BTreeSet<u64>,
 }
 
+/// The latest writer of each target the first `upto` lines changed — a code change of the tools'
+/// or a change record an evaluation made —, for the MCP endpoint's record of latest writers (ADR-035
+/// K.4 item 6; the review of slice WS-MV3, m5: it is no longer empty after a start or a rewind):
+/// `{ key, writer, seq, time, kind }`, the key as the endpoint writes it (`method <Class> <side>
+/// <selector>`, `class <Class>`, `package <name>`), the kind a change record's (`methodChanged`,
+/// `methodRemoved`, `classChanged`, `classRemoved`, `packageDefined`, `packageRemoved`).
+pub fn last_writers(reading: &Reading, upto: usize) -> Vec<Value> {
+    let mut latest: BTreeMap<String, Value> = BTreeMap::new();
+    for line in reading.lines.iter().take(upto) {
+        let Some(change) = line.value.get("change") else {
+            continue;
+        };
+        let target = match line.kind {
+            Kind::CodeChange => code_change_target(change),
+            Kind::Installed => record_target(change),
+            _ => None,
+        };
+        let Some((key, kind)) = target else { continue };
+        let writer = line
+            .value
+            .get("writer")
+            .and_then(Value::as_str)
+            .map_or(Value::Null, Value::str);
+        let time = line.value.get("time").cloned().unwrap_or(Value::Null);
+        latest.insert(
+            key.clone(),
+            Value::object([
+                ("key", Value::str(key)),
+                ("writer", writer),
+                ("seq", Value::count(line.seq)),
+                ("time", time),
+                ("kind", Value::str(kind)),
+            ]),
+        );
+    }
+    latest.into_values().collect()
+}
+
+/// A tools' code change's target key and its change record's kind.
+fn code_change_target(change: &Value) -> Option<(String, &'static str)> {
+    match change.get("kind").and_then(Value::as_str)? {
+        "methodSave" => key_of(change).map(|k| (method_key(&k), "methodChanged")),
+        "methodRemoval" => key_of(change).map(|k| (method_key(&k), "methodRemoved")),
+        "classSave" | "classUpdate" => {
+            class_of_change(change).map(|c| (format!("class {c}"), "classChanged"))
+        }
+        "classRemoval" => class_of_change(change).map(|c| (format!("class {c}"), "classRemoved")),
+        "packageDefinition" => {
+            package_of(change).map(|p| (format!("package {p}"), "packageDefined"))
+        }
+        "packageRemoval" => package_of(change).map(|p| (format!("package {p}"), "packageRemoved")),
+        _ => None,
+    }
+}
+
+/// A change record's (an installed entry's) target key and kind.
+fn record_target(change: &Value) -> Option<(String, &'static str)> {
+    let kind = change.get("kind").and_then(Value::as_str)?;
+    let name = change.get("className").and_then(Value::as_str)?;
+    match kind {
+        "methodAdded" | "methodChanged" => {
+            key_of(change).map(|k| (method_key(&k), "methodChanged"))
+        }
+        "methodRemoved" => key_of(change).map(|k| (method_key(&k), "methodRemoved")),
+        "classDefined" | "classChanged" | "classVersioned" | "classDeclared" => {
+            Some((format!("class {name}"), "classChanged"))
+        }
+        "classRemoved" => Some((format!("class {name}"), "classRemoved")),
+        "packageDefined" => Some((format!("package {name}"), "packageDefined")),
+        "packageRemoved" => Some((format!("package {name}"), "packageRemoved")),
+        _ => None,
+    }
+}
+
+fn method_key((class, side, selector): &MethodKey) -> String {
+    format!("method {class} {side} {selector}")
+}
+
+fn package_of(change: &Value) -> Option<String> {
+    change
+        .get("name")
+        .or_else(|| change.get("className"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
 /// The selector a method's source defines, read by the compiler's parser.
 pub fn selector_of(source: &str) -> Option<String> {
     mt_syntax::parse_method(source).ok().map(|m| m.selector)

@@ -2472,11 +2472,68 @@ seam, `ChangeJournal record:`: `PackageManager`'s turn records each change in
 apply order under a sequence number of its own, the session the files its writer wrote for it under
 that number (the writer's turns ask the manager, so the manager's turn cannot wait on it) and every
 evaluation with its source and outcome, the endpoint each change record the tools did not make and
-a gap entry for any its feed missed, and every reply waits for its entries. What an evaluation
-changes through a code-modification primitive (`primAt:put:`, `primRemoveKey:`,
-`primAddSelector:withMethod:`, `primRemoveSelector:`, `primDefine:`, `primBind`, `primUpdate:`,
-`ValueClass primNamed:…`) announces nothing and is not itemized; recovery lists such an evaluation
-by the code-modification epoch.
+a gap entry for any its feed missed, and every reply waits for its entries. Since slice WS-MV1
+(ADR-035 K.2) what an evaluation changes through a code-modification primitive's own selector
+(`primAt:put:`, `primRemoveKey:`, `primAddSelector:withMethod:`, `primRemoveSelector:`,
+`primDefine:`, `primBind`, `primUpdate:`, `ValueClass primNamed:…`) announces itself and is an
+`#installed` entry; the private primitive methods those selectors wrap change code unannounced only
+in the build's load step or for the code-modifying classes' methods, and announce when anything
+else sends them; a primitive method a program compiles under its own name is the notifier's
+backstop's, reported as a gap, and recovery still lists an evaluation whose epochs no entry
+covers.
+
+*The stream and the dependency registry (ADR-035 K.2, K.3; the administrator's decision D140;
+slice WS-MV1).* `SystemChangeNotifier` numbers what it publishes (`seq`, in acceptance order),
+names each record's package and writer, keeps the latest 1 024 for replay, and counts the epoch's
+advances its records cover so that a change no record announced shows as a gap. A browser tab
+subscribes with `changes.subscribe { since? }` and receives `changes.changed` and `changes.gap`.
+The notifier's service also holds the dependency registry: `CodeAspect` values name code by
+place (a method, a class's definition, comment or protocols, a package's classes or record, the
+packages, the implementors, senders and references lists, a whole class or package), `anAspect
+addDependent: aCodeDependent` registers a workspace or a tab (its owner word, the actor or queue
+told), and every record is matched against the table and delivered as `update:with:from:` — once
+per dependent, never to the change's own maker, at once for a change between a read and its
+registration —, within the bounds of 2 000 registrations a workspace and 500 a tab, coarsened to
+the class and then dropping the oldest implicit ones. The browser's views (WS-MV2) and the MCP
+workspaces' reads, `watch` and the notices in replies (WS-MV3) build on it.
+
+*The browser on the stream (ADR-035 K.3; slice WS-MV2).* The page's browser is a view of the code:
+`ToolSession`'s `changes.watch` registers what it shows as `CodeAspect`s for a `CodeDependent` of
+its own (the tab's session and the view, a `ToolView` with its queue), and its notices drive the
+browser's reloads; a gap reloads what it shows and checks the open editor against the image. The
+editors keep a base — an epoch, a class's header and comment, or *absent* for a New pane, which
+`PackageManager`'s turn compares as it compares a journal replay's prior state, in the one form
+an MCP write's base takes too (an expectation list) — and a conflict is
+shown side by side (`web/mt-browser.js`), never overwritten. The page keeps the stream itself
+(`web/mt-changes.js`: the Changes view, Follow), reads the marks of what the MCP workspaces depend
+on (`changes.marks`, the registry's owners by prefix), and the listener actor (`HttpServer`) carries
+the sessions' activity to the Processes views.
+
+*Notices, the gate and the user's approval (ADR-035 K.4; the administrator's decision D140; slice
+WS-MV3).* Each MCP workspace is a `CodeDependent` whose queue the endpoint drains into its pending
+notices; a read naming the workspace registers what it read from the stream's `seq` before it, a
+write its target. A reply to a call naming the workspace heads its notices, which delivers them,
+in batches within what Claude Code keeps whole (an error reply's 9 500 characters, a success's
+45 000); before a call that changes or runs code the endpoint flushes the notifier and refuses the
+call with `dependenciesChanged` while any is undelivered. A workspace's evaluation cannot install
+or remove another writer's method — the install point refuses it (`CodeChangeConflict`, from the
+notifier's record of each method's last writer) — nor rebind the change journal's writer or origin
+to pose as another (`ChangeJournalBinding`); its class-level changes are not refused yet. Every write carries a base — the target's kind, the epoch
+it was read at and the image's hash of its text —, checked against the target now and the
+endpoint's record of each target's latest writer, which the endpoint's change feed keeps and the
+change journal restores at a start, and again in the package manager's turn against the state the
+write read before its check (`PackageManager class >> expectationOf:`, the expectation list the
+class pane's base uses too); a write whose target's
+latest writer is another
+asks the user by MCP elicitation — 2026-07-28's `input_required` with a `requestState` naming a
+record of the endpoint's (`McpApproval`, single-use, ten minutes), the legacy era's
+`elicitation/create` request on the call's stream, or an approval task (`McpTask`, the tasks
+extension's `tasks/get`, `tasks/update`, `tasks/cancel`) —, every answer settled by one path, and
+the same dialog guards a unit closed over files that differ, bound to their digest. The dialog
+holds only where no Claude Code hook answers it; an approval in the browser page is to follow
+(D142). The watch task, an `McpTask` too, completes when the workspace has
+a notice, its result delivering nothing; `notices` counts a client's workspaces' notices for the
+plugin's prompt hook.
 
 *Recovery: snapshots and the change journal (ADR-035 J; the administrator's decision D122; slice
 WS-RJ1).* Under a project the endpoint installs a recorder actor, `McpJournal`, which appends each

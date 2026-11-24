@@ -188,7 +188,14 @@ no stepping, no other process's context, §28.2); saving a running image (M10); 
 application into a running kernel (parcels, M10; B.6); more than one application per image; the MCP
 features this record sets aside (E.7, E.8, E.11): prompts, logging, sampling, elicitation, roots,
 subscriptions, the Tasks extension and MCP Apps. (Section K, proposed on 2026-11-24, takes
-elicitation and the tasks extension; the others stay aside.)
+elicitation and the tasks extension; the others stay aside. Amended as built by slice WS-MV3,
+2026-11-24: elicitation in form mode is taken for the user's approval of a write that replaces
+another writer's version and of a unit closed over files that differ from the image — on the
+plain `tools/call` by 2026-07-28's multi round-trip request, in the legacy era by the server's
+`elicitation/create` request, in an approval task by its `input_required` status —, and the
+tasks extension (`io.modelcontextprotocol/tasks`: `tasks/get`, `tasks/update`, `tasks/cancel`,
+modern requests alone) for the watch task and the approval task; `notifications/tasks`,
+`tasks/list`, `tasks/result`, URL mode, sampling and roots stay aside.)
 
 ### B. Where an application's code lives (item 2)
 
@@ -1365,7 +1372,9 @@ workspaces, and one registry serves both.
   registry: a method change notifies its method, its class's protocols when a category or a
   selector came or went, the implementors of its selector when it came or went, the senders or
   references lists that listed it or whose selector or class the new method's literals name, and
-  the coarse class and package; a class change its definition or comment and its package's classes;
+  the coarse class and package; a class change its definition or comment and its package's classes
+  — and, a definition, a new version or a removal, the implementors, senders and references lists
+  of the methods it adds, replaces or removes (amended 2026-11-24 by WS-MV1's review, m2) —;
   a package change its record and the packages. Each dependent so found receives the change; a
   workspace's own change notifies it not and re-bases its registration. A registration whose base
   is older than the registry's last change of its aspect — a change that fell between a read and its
@@ -1421,6 +1430,17 @@ workspaces, and one registry serves both.
   second save that overwrote unseen is retired: a save refused `stale` opens the compare view.
   Unsaved text survives a reload in the tab's storage, as the workspace's does (D42). The user's
   save then notifies every workspace that depends on it (K.4).
+- *Amended 2026-11-24, as built by slice WS-MV2 and its review* (the notes of WS-MV2 below, its
+  departures 1 to 3). (1) `changes.subscribe` stays the tab's whole stream — the Changes view and
+  Follow read it —, and the views narrow what reaches each of them: `changes.watch { view, items }`
+  registers a view's aspects, whose notices come tagged with the view. (2) A tab's own changes —
+  its browser's and its evaluations' — reach none of its views (the dependent is the view, the
+  owner the tab: WS-MV1's review, m4); the browser refreshes what its own operations change and
+  applies its own evaluations' changes from the stream. (3) A class pane's base is the header, the
+  comment and the class's deciding parts (`state`): the header is compared by the session, the
+  deciding parts and the comment again in `PackageManager`'s turn, as a method's epoch and a New
+  pane's absence are; a class removed since is a conflict. A new version of a class, its removal
+  and its definition under the name count as a change of each of its methods.
 
 **K.4 What Claude learns, and whether MCP can deliver it.**
 
@@ -4015,3 +4035,667 @@ written from J and WS-RJ1's notes).
 - **Checks** after the review, on the merged tree with its release binary: `plugin_check` (all
   ten), its tests, `docs_check`, `cli_doc_check` and its tests; attached on 8796 and 8797, the
   redacted check, 32 tools, the read-only profile's 14 and the lock's refusal of a start by hand.
+
+## Implementation notes of slice WS-MV1 (2026-11-24)
+
+K.9's WS-MV1 row (the administrator's decision D140: K1 (b), K3 (a), K5 (a)): the stream in the
+image (K.3), the code-modification primitives announcing outside the build's load step, the
+unannounced epoch as a gap, WS-RJ1's seam, and the registry (K.2) with its registration API. The
+browser's views are WS-MV2's, Claude Code's registrations, `watch`, the notices and the gate
+WS-MV3's. Begun 2026-11-24 11:10 on WS-RJ1's branch (merged again at 057abc2b); these notes 12:22.
+
+**What was built.**
+
+- **The stream** (`SystemChangeNotifier`, `SystemChange`, `ServiceSubscribers`). Every record the
+  notifier publishes is a copy carrying `seq`, its published count in acceptance order, and its
+  `package` (`SystemChange >> published:package:`); records carry their `writer` (a new dynamic
+  binding, `ChangeJournal writer`, which `PackageManager`'s turn binds to the request's writer and
+  a session's evaluation and test run to `evaluation in` and the session's, `ToolSession >>
+  asEvaluationDo:`), the method a replacement or removal replaced (`previous`), the epoch before
+  (`since`) and the advances they cover (`advances`). The latest 1 024 stay in a ring:
+  `changesSince:` answers the records after a seq or how many the ring lost, `latestSeq` the last
+  seq, and `subscribeCountingGaps:since:` replays and subscribes a counting queue in one turn (a gap
+  mark first for what the ring lost). `ToolSession`'s `changes.subscribe { since? }` and
+  `changes.unsubscribe` push `changes.changed` and `changes.gap` (`docs/web-tools.md`, ADR-008's
+  amendment).
+- **The primitives announce.** The `<primitive:>` methods are renamed `private…` in the four
+  classes the lint allows (`privateAddSelector:withMethod:`, `privateRemoveSelector:`, `Behavior
+  privateDefine:`, `Class >> privateBind`, `privateUpdate:`, `ValueClass privateNamed:…`,
+  `SystemDictionary >> privateAt:put:`, `privateRemoveKey:`); the `prim…` selectors are System's
+  methods that call them and announce — `#methodAdded`/`#methodChanged`, `#methodRemoved`,
+  `#classDeclared` for `primDefine:` and `primNamed:…`, `#classDefined` or `#classVersioned` for
+  `primBind`, `#classChanged`, `#globalBound`, `#classRemoved` —, and `addSelector:withMethod:`,
+  `removeSelector:`, `at:put:`, `removeKey:` and `named:…` delegate to them. `PackageManager`'s
+  class definitions and header changes call the private methods and announce one record covering
+  their advances (an abandoned definition announces `#classDeclared`), and the build's load step
+  (`build.rs`) installs through `privateAddSelector:withMethod:`: a built image's stream starts at
+  `seq` 0 (`tests/project.rs`).
+- **The backstop.** The notifier counts the epoch's advances against what its records cover and
+  publishes a shortfall as a gap (`checkUnannounced`, at each flush), a gap mark to every counting
+  queue and every dependent (`ServiceSubscribers >> addGap:`, `CodeRegistry >> addGap:`).
+- **The registry** (`CodeAspect`, `CodeDependent`, `CodeRegistry`, `CodeRegistryEntry`, in
+  `System`). Aspects of twelve kinds; `anAspect addDependent: aDependent` (`…base:`,
+  `…base:implicit:`) and `removeDependent:`, one-way messages to the notifier, whose turns keep the
+  table, match each published record (`CodeAspect class >> aspectsTouchedBy:packageOf:`, K.2's
+  matching, and for a class's removal or new version and a package's removal every registered
+  aspect naming it) and deliver it once to each dependent so found — `update:with:from:` to an
+  actor, `{ kind. change. aspect }` on a queue —, never to its own maker, whose registrations it
+  re-bases; a registration whose base is older than a ring record touching its aspect gets it at
+  once, one older than the ring a gap mark. The bounds: an owner's limit (2 000 a workspace, 500 a
+  tab) coarsens the class with most registrations of its parts to the whole class, then drops the
+  oldest implicit registration and tells `{ #dropped. n. nil }`; a queue's capacity
+  (`CodeDependent noticeLimit`, 100, for a workspace) bounds the undelivered notices, beyond which
+  one gap mark; a removed method's, class's or package's registrations end with the removal, an
+  owner's with `SystemChangeNotifier releaseDependent:` — `McpEndpoint >> close:` (the idle close
+  and the stop included) and `ToolSession >> finish` (a tab's retirement) call it.
+  `registrationsOf:` counts by kind (`watch` without items).
+- **WS-RJ1's seam** (`McpEndpoint >> takeChange:`): what an evaluation changes through a
+  primitive's own selector arrives as a record and is an `#installed` entry naming its writer
+  (`ChangeJournalEntry installed:`); a private method's change reaches the journal as the
+  notifier's gap, a `#gap` entry; the reader's comparison of an evaluation's epochs (`untracked`)
+  stays the backstop, unchanged.
+- **Tests.** `SystemChangeNotifierTest` (5 new: `seq`, the ring on a notifier of its own, packages
+  and writers, the primitives' selectors announcing, the backstop's gap), `CodeRegistryTest` (12:
+  aspects, matching, a queue's and an actor's delivery, the owner's own change, the base, the
+  ring's gap, the bounds, a full queue, the registrations' end, the backstop for dependents),
+  `ToolSessionTest >> testStreamsChangesWithTheirSeqOriginAndPackage`, `McpEndpointTest >>
+  testAPrimitivesChangeIsAnInstalledEntry` and `testTheSeamHasNoSecondPath` over the private
+  methods, and `tests/project.rs`'
+  `the_load_step_announces_nothing_and_the_primitives_own_selectors_do`.
+
+**Departures and decisions of the slice, each with its reason.**
+
+1. *The primitives announce through their own selectors, not their `<primitive:>` methods.* A
+   primitive method's body runs only when the primitive fails, so it cannot announce a success,
+   and `Kernel-Objects` and `Kernel-Values`, which declare them, load before `System`'s notifier.
+   K.2's "the code-modification primitives gain the announcement" is read as the selectors J.9
+   names; the pragma methods are `private…`, which since the review's M1 (below) change code
+   unannounced only in the load step or for the code-modifying classes' methods. J.9's boundary
+   therefore moves from the `prim…`
+   selectors to the `private…` ones, which only the announcing methods, `PackageManager`'s
+   sequences, the load step and the tests send (`testTheSeamHasNoSecondPath`).
+2. *The backstop counts advances, judged one flush late* (superseded by the review's M1, below:
+   a gap at the first flush that sees it). A record reaches the notifier as late as
+   its process takes between its primitive and its `notify:`, so a shortfall is a gap only when the
+   next flush finds it still not made up, a record whose epoch before is older than the first
+   flush's counting for it. A process held across two flushes between its primitive and its record
+   shows as a false gap and then as its record — more notices, never fewer. The count starts when
+   something listens (a subscription or registration after none, or a new life of the image, whose
+   epoch starts at 0), in the notifier's turn: a change no record announces between a listener's
+   send and that turn is not counted.
+3. *A registration's base is the stream's `seq`* (`SystemChangeNotifier latestSeq` before the
+   read), which orders it exactly against the records; K.4 item 3's `base` token of the epoch and
+   the hash is the tools' (WS-MV3), the registry's base its `seq` part.
+4. *The kinds' names*: K.2's coarse class and package are `#class` and `#package`, so the package
+   record is `#packageRecord`.
+5. *One delivery per dependent per change*, from the most specific aspect it registered, not one
+   per aspect: a notice per change is what K.4 item 1 counts.
+6. *The origin is the change journal's writer word and the workspace handle.* K.3's "a workspace
+   and its number" — the workspace's number is the endpoint's (WS-MV3 adds it to a notice); a
+   tab's number is in its word. A durable session's evaluator now names its session
+   (`ToolSession >> sessionNumber`), so that a tab's evaluation is `evaluation in browser session
+   3`, where WS-RJ1's journal wrote `mcp`.
+7. *A record carries no time* (superseded by the review's m3, below: the record reads the
+   existing clock primitive as it is built).
+8. *The record's package is the notifier's* (`CodeRegistry >> packageOfChange:`), from the
+   package names it knows — the image's, and those its records define and remove —, since
+   `PackageManager`'s turns ask the notifier and must not be asked back.
+9. *`changes.subscribe` delivers every change* until the browser's views register (WS-MV2), as
+   `code.subscribe` does; it is the stream's seam, not yet K.3's narrowed one.
+10. *The bounds' last resort*: with no implicit registration left the oldest explicit one goes,
+    told the same way; a registration a coarsened class covers is not added again.
+11. *K.11's costs are not read*: no timed runs this round. Per record the matching scans the
+    literal frames of two methods and looks the aspects up in one dictionary; a registration scans
+    the ring back to its base.
+
+**Seams for WS-MV2 and WS-MV3.** A tab's dependent is `CodeDependent tab: number notifying: aQueue`
+and a workspace's `CodeDependent workspace: handle notifying: (SharedQueue new: CodeDependent
+noticeLimit)`; a read takes `SystemChangeNotifier latestSeq` before it and registers `anAspect
+addDependent: aDependent base: thatSeq implicit: true`, `watch` the same with `implicit: false`,
+`unwatch` is `removeDependent:`, `watch` without items `registrationsOf:`; the notices are what the
+queue holds — triples, gap marks, drops —, and the gate settles them by `SystemChangeNotifier flush`
+before it drains. The registrations end at `close:` and `finish` already. A Changes view reads
+`changesSince:`.
+
+**Checks.** The image suite once under the reference executor (1 985 tests, 0 failed);
+`Kernel-Tests`, `Web-Tools`, `Mcp-Server` and `Web-Server` under `--parallel` (1 311, 0 failed);
+`manytalk lint corpus`; `cargo test -p manytalk` for `forged_receivers`, `run`, `journal` and `project`; the
+primitives' count test; clippy and rustdoc for `manytalk`; `tools/docs_check.py`.
+
+**The review's fixes** (the integrator's rulings, 2026-11-24 13:16).
+
+- *M1, the private methods.* Any program could send `privateAddSelector:withMethod:` and kin, and
+  the backstop caught it a flush late, after the gate's one flush. The primitives now change code
+  for a `private…` method only inside the build's load step — a flag only the host sets
+  (`Interpreter::set_load_step`, around `build.rs`' load step) — or for a sender whose method is one
+  of `Behavior`'s, `Class`'s, `ValueClass`'s, `SystemDictionary`'s or `PackageManager`'s (either
+  side; a block's home method; `mt_interp::primitives::code_change_permitted`,
+  `CODE_MODIFYING_CLASSES`). Sent from anywhere else the primitive fails before effect and the
+  method's body announces the change as the primitive's own selector does (`Behavior
+  isCodeModifyingCaller:` tells the body which case it is in), so a program's direct `private…` send
+  is announced (`SystemChangeNotifierTest >> testAProgramsPrivateSendIsAnnounced`). What remains —
+  a primitive method a program compiles under a name of its own, or a method it installs into one
+  of those classes, whose installation is itself announced — is the backstop's, which now publishes
+  a shortfall as a gap at the first flush that sees it; a record that arrives after its change by
+  the time its process takes, past a flush, shows as a gap first and is counted when it comes.
+- *m1, gaps for tabs.* A counting queue keeps its last place for a gap mark, so the change it has
+  no room for is marked at once (five records into a queue of three: two records and a mark, no
+  flush), the registry's queues the same; and a tab's pump flushes the notifier at most every
+  second while its stream is subscribed (`ToolSession >> flushStreamIfDue`), so a tab without an
+  MCP endpoint beside it gets the backstop's gaps and its pending marks.
+- *m2, class records and the query lists.* A class's definition, declaration, new version or
+  removal names the classes whose methods it added, replaced or removed (`SystemChange >>
+  classes`: the class, a new version's replaced one after it, a removal's removed one), and touches
+  the implementors, senders and references lists of their methods (`CodeAspect class >>
+  listsOfMethodsOf:do:`); K.2's text above is amended to match.
+- *m3, the time.* A record carries when it was made, the wall clock's milliseconds read as it is
+  built (`SystemChange class >> clockMillis`, the existing `clockWallMillis` primitive that
+  `SystemClock` wraps; no new primitive), nil where the host serves none; it is no part of the
+  record's equality (`#equalityKey`) and enters no output the reference executor's runs compare;
+  `changes.changed` carries it as `time`. K.4's "when" holds.
+- *m4, the view.* The dependent is the view: `CodeDependent tab:view:notifying:` beside the
+  tab-level `tab:notifying:`; the registry keys dependents by owner and view, so one view's
+  `removeDependent:` never drops another's, a view's queue items name it (`{ kind. change. aspect.
+  view }`), the tab's limit counts all its views, and releasing the tab (its owner word, or a
+  dependent without a view) ends every view's.
+- *m5, the recovery's text.* The changes of classes and globals recovery does not make again —
+  now also an evaluation's `primDefine:`, `primBind` and kin, which leave `#installed` entries —
+  are listed in the recovery's text the model reads (`McpEndpoint >> textOfRecovery:`, at most 20),
+  not only in the structured `notRecovered`.
+- *n3, the stream's life: added.* `seq` goes on from the saved image's in every run, so a page's
+  `since` could name a seq of an earlier run. The stream has a life — the run's start, the wall
+  clock less the run's own elapsed time (`RuntimeDiagnostics heap`), kept through the run —;
+  `changes.subscribe` answers `{ seq, life }` and takes `{ since, life }`, and a since of another
+  life replays the whole ring after a gap mark (`SystemChangeNotifier subscribeCountingGaps:since:
+  life:`, `life`).
+- *n1, a limit.* The seam trusts what the image's own code tells it: a program may call
+  `SystemChangeNotifier notify:` with a record of its own making, give a record `advances:` it did
+  not make, or run under `ChangeJournal writer:during:` naming another writer — masking a change
+  from the backstop or mislabelling its origin. These are the parties' words, as the journal's
+  writer is (WS-RJ1's departure 9), not an authority; the epoch count and the journal's reader stay
+  the checks.
+
+Checks of the fixes: the image suite once under the reference executor, the changed packages under
+`--parallel`, `cargo test -p mt-interp`, `manytalk`'s affected tests, clippy and rustdoc for
+`mt-interp` and `manytalk`, `tools/docs_check.py`.
+
+**The re-check's two points** (2026-11-24 13:36).
+
+- *A late record no longer hides a later silent change.* A flush can land while a record is on its
+  way — inside `PackageManager`'s class sequence, whose advances come before its one record — and
+  publish its advances as a gap; counting them again when the record came let a later change no
+  record announces net to nothing at the gate's flush. The notifier keeps what it published as gaps
+  (`gapped`), and a record whose epoch before is older than the last check takes the advances it
+  made before that check off it instead of counting them again (`SystemChangeNotifier >>
+  account:`; `SystemChangeNotifierTest >> testALateRecordDoesNotHideALaterSilentChange`).
+- *The exemption goes by identity.* `code_change_permitted` compares the sending method's class —
+  a metaclass's instance side — by its class index with the kernel's own five classes, read from
+  the globals at the run's first code-modification primitive, before anything could rebind one of
+  their names; a class merely named `Behavior` is refused
+  (`testAClassMerelyNamedBehaviorIsNotExempt`).
+  The bodies' `isCodeModifyingCaller:` still goes by name, so such a sender ends in the body's
+  error: refused, never unannounced.
+- *What still reaches the exemption*: an application's extension methods on those kernel classes,
+  and a method an evaluation installs into one of them (`Behavior addSelector:withMethod:`, itself
+  announced), may send a private method silently. Their changes show as a gap at the first flush,
+  which WS-MV3's gate treats as pending (the reviewer confirmed it).
+
+**The batch check's two failures** (2026-11-24 17:29).
+
+- *A record held replaced code alive.* `manytalk tests/frozen.rs`' re-form test found the first
+  re-form reclaiming almost nothing: every record held the method it replaced (`previous`) and a
+  class record the classes (`classes`), and the notifier's ring kept 1 024 records, so stage C's
+  re-form (ADR-033, D136) found the replaced methods still referred to; a record waiting in the
+  notifier's mailbox did the same for the first re-form after a recompile. A record now keeps what
+  a replaced or removed method was — its source, a fresh String, its category and the names its
+  literals held (`previousSource`, `previousCategory`, `previousNames`) — and a class record the
+  query lists of its methods (`lists`), both read as the record is built, never the code objects;
+  the ring and the dependents' notices hold light copies (`SystemChange >> lightened:`) without
+  the installed method either, the source copied and the touched aspects precomputed
+  (`touched`), which the registry's at-once matching reads; a subscriber's record keeps the
+  installed method, as WS-MC1a's journal needs, its queue drained as the change happens.
+  WS-MV2's differences and WS-MV3's notices read texts (`sourceText`, `previousSourceText`),
+  never the objects. `testTheStreamHoldsNoCodeObject`.
+- *`clockWallMillis` undocumented in the kernel's table*: `mt-syntax`'s corpus check reads
+  `corpus/PRIMITIVES.md` for every package not `Web-*`; the System section has its row now.
+
+## Implementation notes of slice WS-MV2 (2026-11-24)
+
+K.9's WS-MV2 row (the administrator's decision D140; K.3): the browser's views that register, the
+resync on a gap, the conflicts, origins named, the Changes view, Follow, the marks and the activity
+events. Begun 2026-11-24 12:59 on WS-MV1's branch (89e4da3e), WS-MV1's review fixes merged at
+4986dc34; these notes 13:55.
+
+**What was built.**
+
+- **The views register** (`ToolSession`, `ToolView`). `changes.watch { view, items }` replaces what
+  a view of the page registered with what it shows now, the items `CodeAspect`s
+  (`aspectOf:`), each view a `CodeDependent` of its own — the tab's writer and the view,
+  `tab:view:notifying:`'s form — with a queue of its own (256 notices), which the session's pump
+  drains into `changes.changed { view, aspect, … }` and `changes.gap { view, lost, dropped? }`. A
+  registration's base is the seq the session reads before the page's reads, since the page sends
+  `changes.watch` before them: a change between the two reaches the view. The browser
+  (`web/mt-browser.js`, view `browser`) registers the packages, the selected package's classes, the
+  shown class's definition, comment and protocols of the side, the shown method and the open
+  Implementors, Senders or references list, again at every change of its selection.
+- **The resync.** A `changes.gap` of the view, a registry's drop and every reconnection make the
+  view register again from scratch and reload what it shows: the lists read again keeping the
+  pane, the open editor checked against the image, an open list asked again; a burst of more than
+  16 waiting notices is one such reload. The stream's `life` (WS-MV1's n3) goes back with `since`.
+- **Conflicts.** An editor keeps its base — the method's source and epoch, the class pane's header
+  and comment, *absent* for a New pane — and its unsaved text includes the Protocol field. A change
+  under unsaved text, a `stale` refusal and a New pane's target made meanwhile open the compare
+  view: base, theirs and yours side by side (yours and theirs as line differences to the base, an
+  LCS of the lines, `lineDiff`), who changed it and when, **Keep mine** (a save on theirs as the
+  base, theirs left in view), **Take theirs** (yours kept in the tab's storage, **Put mine back**)
+  and **Merge** (theirs the base, yours in the editor beside the compare view). The second save is
+  retired: a `stale` save opens the compare view and the page no longer re-saves with the answered
+  epoch. `code.save` and `code.defineClass` take `absent: true`, applied expecting the target's
+  absence in `PackageManager`'s turn — `ToolSession >> applyExpectingAbsent:change:`, WS-RJ1's
+  `expecting:during:` with `ChangeJournal textOfState: #absent` — and refused
+  `stale { exists: true }`;
+  `code.defineClass` takes `base: { definition, comment }` and is refused `stale { definition,
+  comment }` (theirs). Unsaved text survives a reload (`manytalk.browser.unsaved`, with its base).
+- **Origins named** from the record's writer and its time (`originLabel`, `changedBy`: "changed by
+  Claude, workspace w2, 10:42", "this tab", "an evaluation in browser session 3").
+- **Changes** (`web/mt-changes.js`): the page keeps the stream (`changeLog`, the latest 1 024,
+  subscribed since its last seq, read again from the ring after a gap or for a new image), lists it
+  newest first by writer, and shows a change's difference to the version before (`changes.list`,
+  `changes.versions` over the ring's records' `method` and `previous`). **Follow** hands the
+  browser a writer whose method saves it opens as they come, while it holds no unsaved text.
+- **The marks**: `changes.marks` answers what the MCP workspaces' registrations name, by owner
+  (`SystemChangeNotifier aspectsWithOwnersBeginning:`, a request over `CodeRegistry`'s index), and
+  the browser marks those packages, classes and methods (◆, who in the title), read when its lists
+  change and every 5 seconds while shown.
+- **The activity events**: the listener actor (`HttpServer`) publishes, to the counting queues the
+  sessions' `activity.subscribe` gave it, a session opened (`attach:…`) and retired
+  (`retireSession:`), an MCP workspace opened and closed (`addMcpWorkspace:control:`,
+  `removeMcpWorkspace:`) and what the sessions note of their evaluations and test runs (started in
+  `forward:…`, ended or cancelled in `deliver:`); the Processes view lists them in a section of its
+  own and refreshes on each.
+- **Documents**: `docs/web-tools.md`, ADR-008's amendment, the CHANGELOG, `docs/architecture.md`,
+  the roadmap, the README's status, `web/EMBED.md`, the corpus classes' comments; `WebAssets`
+  regenerated (a ninth module, `mt-changes.js`).
+- **Tests.** `ToolSessionTest` (7: a view's registration and its notices by another writer, a
+  view's gap, the absent base of a method, the class pane's bases and a New class's, the ring's list
+  and a change's versions, the marks, the activity without a listener), `HttpServerTest >>
+  testPublishesTheSessionsActivityToItsSubscribers`; the browser check's `--edit` leg's
+  `edit.writers` (`writers_steps`) and the mirrors' unit tests (`SeveralWritersTest`).
+
+**Departures and readings of K, each with its reason.**
+
+1. *`changes.subscribe` stays the whole stream; the views narrow by `changes.watch`.* K.3 has
+   `changes.subscribe` push "the changes of the aspects the tab's views registered". The page needs
+   the whole stream too — the Changes view lists it, Follow follows a writer through it, a stale
+   save names who made theirs from it — so the stream stays every change, and each view's notices
+   come on its own queue, tagged with the view, from `changes.watch`. A tab receives a change once
+   on the stream and once per view that registered it.
+2. *The tab's own changes reach none of its views* (WS-MV1's review fix: the dependent is the view,
+   the owner the tab, and the owner's own change re-bases instead of notifying). The browser's own
+   saves refresh what they changed themselves, as before; this tab's evaluations' changes, which the
+   browser should follow, are applied from the stream (`origin` `evaluation in browser session
+   <own>`), through the same plan as a notice.
+3. *The class pane's base is the header, the comment and the deciding parts* (since the review, m5;
+   at first it was compared by the session alone). The manager's prior state of a class (WS-RJ1's
+   journal) holds the deciding parts, not the comment, and changing it is the journal's; so the
+   session compares the header it renders, and `PackageManager`'s turn compares `{ state. comment }`
+   — the state `code.class` answered when the pane loaded and the comment — before it applies
+   anything (`apply:…expecting:` with a class base). A change of a part the state leaves out (a
+   value class's constraint, a class-side variable's form) in the moment between the session's
+   comparison and the turn is not seen. *Since the merge with WS-MV3* the class base is the entry
+   `{ 'class <name>'. state. comment }` of the expectation list the MCP writes pass too
+   (`ToolSession >> classBaseOf:class:`; `isClassBase:` retired for `isExpectationList:`), one
+   check in the turn for both (WS-MV3's notes, "Merged with WS-MV2").
+4. *The gap's resync is the view's whole reload*, not a replay: a view's queue holds notices, not
+   records, and the ring's records are the stream's. A New pane's target registers nothing until it
+   is saved; its absent base guards it.
+5. *Merge is by hand.* K.11 says there is no automatic merge; Merge makes theirs the base and leaves
+   yours in the editor with the compare view beside it.
+6. *Follow follows any writer.* The Changes view offers the workspaces it has seen; the browser's
+   `follow:` takes any writer word (the check follows the second tab's session).
+7. *The marks are polled*, every 5 seconds while the Browser is shown and when its lists change: a
+   workspace's registration announces nothing, and a registry event for it would be WS-MV3's to add.
+   A protocol and a retired class are never marked; a coarse class or package registration marks
+   all of it.
+8. *The activity is the listener's*, which already makes and retires the sessions and hears the MCP
+   workspaces open and close (WS-MC1b); a workspace's evaluations are noted where its session has a
+   listener. The activity is a session's number, its role and a name, nothing of an evaluation.
+9. *The registry query is a new request on the notifier* (`aspectsWithOwnersBeginning:`), System's
+   one addition of this slice, beside WS-MV1's.
+10. *An editor with unsaved text is never closed by a list's reload.* Before the slice another
+    writer's method added to the shown class's side reloaded its protocols and showed the class
+    over an open New method pane (`returnToClass`); a reload now leaves an editor with unsaved
+    text — a New pane's included — where it is.
+11. *The browser check's `--menus` leg refreshes the browser after the setup it makes through the
+    page's client*: those are the tab's own changes, which reach none of its views (2.); the
+    browser's own operations refresh what they change, as before.
+
+**Checks** (the Mac; no timed runs). `Web-Tools` and `Web-Server` under the reference and the
+parallel executor (229 tests each, 0 failed); the image suite once under the reference executor
+(2 000 tests, 0 failed); every leg of `tools/browser_legs.py` on throw-away servers — the default
+leg, `--edit` with `edit.writers`, `--menus`, `--reload`, `--system`, `--two-tabs`, `--inspect`,
+`--regions`, `--attempts`, `--busy`, `--cancel-evaluation`, `--takeover`, `--cancel`, `--workers`
+and `--actor-cycle`, all passed; `tools/tests` (586); `manytalk lint corpus`; `web/embed.py
+--check`; `tools/docs_check.py`; `cli_doc_check`; `cargo test -p manytalk --test serve
+serves_the_assets_from_a_directory`.
+
+**The review's fixes** (2026-11-24 15:47; WS-MV1 merged again at 329b9598).
+
+- *M1, a class change replaces its methods.* A new version that brings its own methods, a removal
+  and a definition under the name replaced the method an editor held without a per-method record, so
+  a save on the old epoch overwrote. The notifier keeps such a record's epoch under the class
+  (`SystemChangeNotifier class >> replacesMethods:`, `{ className. nil. nil }`), and
+  `lastChangeEpochOf:side:selector:` answers the later of it and the method's own; the page checks
+  an open method editor of the class on such a notice — with unsaved text, compared, theirs read
+  again (absent for a removed class: `code.source` answers `retired` for a retired version, which a
+  name finds once the class is unbound) —, as it checks one on its method's own notice
+  (`ToolSessionTest >> testASaveOnAnEpochBeforeANewVersionIsStale`,
+  `testASaveOnAnEpochBeforeARemovalAndARedefinitionIsStale`, the reviewer's two doits).
+- *m1*: a class pane's save naming a base over a class removed since is refused `stale { removed:
+  true }`, never a class defined again (`testAClassPaneSaveOverARemovedClassIsAConflict`).
+- *m2*: a gap of the stream, and another run of the image, make the browser resync (lists, open
+  editor), since a tab's own evaluations reach no view (`changeLog`'s `reset { reason }`).
+- *m3*: an editor whose base the image still holds takes the base's epoch afresh on a resync and
+  when its unsaved text comes back after a reload: a restarted image counts its epochs from 0.
+- *m4*: Follow browses one change at a time, the latest save waiting, and asks again after each
+  read whether the editor holds unsaved text before it moves the selection.
+- *m5*: departure 3, rewritten above (`PackageManager class >> classStateOf:`, `isClassBase:`,
+  `commentOfTargetOf:`; `testTheManagerComparesAClassBaseInItsTurn`). **For the integrator**:
+  WS-MV3's `McpEndpoint >> refusesBase:of:for:` compares a write's base in the endpoint's process
+  before the call reaches `PackageManager`'s turn, the same window this slice had for a class's base;
+  where a write passes no epoch or class base on to the turn, a change in that window is not seen.
+  WS-MV3's files are not changed here. (Closed by WS-MV3's review and the merge: every MCP write's
+  base is compared in the turn, in the expectation list the class pane's base shares.)
+- *n*: Activity badged *diagnostics* and listed last; the protocol shown in a method's compare view;
+  a New pane's text kept across a reload; the new-pane refusals no longer say another writer made
+  the target; a class removed under a modified class pane compared, theirs removed; K.3 amended
+  above; Take theirs keeps one undo per tab, a later one replacing it.
+
+Checks of the fixes, on a fresh image of the merged tree: `Web-Tools` (132) and `Web-Server` (101)
+under the reference and the parallel executor, 0 failed; the 15 legs of `tools/browser_legs.py`,
+all passed, `--edit` with `edit.writers.class_changes`; the image suite once under the reference
+executor (2 006 tests, 0 failed); `tools/tests/test_browser_check.py`; `manytalk lint corpus`;
+`web/embed.py --check`; `tools/docs_check.py`; `cli_doc_check`.
+
+## Implementation notes of slice WS-MV3 (2026-11-24)
+
+K.9's WS-MV3 row (the administrator's decision D140: K1 (b), K2 (a), K3 (a), K4 (a)): Claude Code's
+side of several writers on one image — the registrations, `watch` and `unwatch`, the notices and
+their delivery, the gate, toolset 2's bases, the user's approval by elicitation (with WS-RJ1's held
+`accept`), the watch task with the tasks extension, the hook's `notices`, the skills' rules. Begun
+2026-11-24 12:59 on WS-MV1's branch (merged again at 4986dc34; main e600dd2a merged with WS-RJ1's
+last commit); these notes 13:54. A.4 is amended above as built.
+
+**What was built.**
+
+- **Registrations** (K.2, K3 (a)). A read naming a workspace takes `SystemChangeNotifier latestSeq`
+  before it (`McpEndpoint >> prepare:`) and, once answered, registers what it read implicitly with
+  the workspace's `CodeDependent` (owner `workspace w…`, a queue of `noticeLimit`): `method_source`
+  the method; `describe_class` the definition, the comment and both sides' protocols;
+  `list_classes` the package's classes; `list_packages` the packages; `implementors`, `senders`,
+  `class_references` their lists; `export_tonel` the whole class or package. A write registers its
+  target from the base after it (`registerFor:`, `aspectsOf:`). `watch { workspace, items? }`
+  registers explicitly (`{ class, side?, selector? }`, `{ class }`, `{ package }`), without items
+  answers the registrations by kind; `unwatch { workspace, items | all }` drops them. They end with
+  the workspace (`close:`, WS-MV1's `releaseDependent:`).
+- **Notices** (K.4 item 1). The endpoint drains each workspace's queue at every slice into its
+  pending notices (`McpWorkspace >> takeNotices:`, at most 100, the rest counted), each the target,
+  the change, who (`wordsOfWriter:`: a workspace by its number, the browser by its session, an
+  evaluation), when (the record's time since WS-MV1's review), seq, epoch, the new base and the new
+  source or definition within 2 000 characters; a gap mark, a `{ #dropped. n }` and the feed's own
+  gap (`takeGap:`) are notices too. `answer:structured:text:isError:` heads them before the call's
+  own result, as many as fit 50 000 characters (200 000 for `export_tonel`) less the result and a
+  margin, and delivers those (`deliver:`) once the response is sent; a cancelled call, an
+  `InputRequiredResult`, a task's result and the hook's answer deliver none.
+- **The gate** (K.4 item 2, K2 (a); `gate:` in `callTool:`, after the schema and J.7's files).
+  `save_method`, `remove_method`, `remove_protocol`, `define_class`, `remove_class`,
+  `define_package`, `remove_package`, `evaluate`, `run_tests` — and a replay naming a workspace —
+  flush the notifier, drain the workspace's queue and, with any notice pending, are refused
+  `dependenciesChanged` before any effect, the refusal heading the notices; a workspace whose
+  approval task waits is refused `awaitingApproval` first.
+- **Toolset 2** (K.4 item 3, E.10). Every write requires `workspace` and `base`: `m`, `c` or `p`,
+  the epoch the read was made at, a dot and the image's hash of the target's text (a method's
+  source and category, a class's definition and comment, a package record's requires and
+  comment), or `absent`; `method_source`, `describe_class` and `list_packages` answer it, and a
+  write's reply the new one. `refusesBase:of:for:` refuses `stale` a target whose text differs, that
+  appeared or went, or whose latest change the endpoint recorded after the base's epoch
+  (`lastWriters`, fed by `noteWriterOf:` from the endpoint's feed); `save_method` also hands the
+  epoch to `code.save`, whose manager turn checks it again. `remove_protocol` takes `bases`
+  (selector to base) for `selectors`, a `define_class` method item its `base`. `open_workspace`
+  takes `client` (K.4 item 4).
+- **The approval** (K.4 item 6, K4 (a); `approves:targets:yours:`, `McpApproval`). A write any of
+  whose existing targets' latest change was another writer's asks the user: a form-mode dialog —
+  who asks, each target with who changed it and when, the line difference from theirs to the
+  write's cut to 40 lines (`McpApproval diffFrom:to:`, a longest common subsequence with one line of
+  context), one choice `replace` or `keep`. Modern requests get an `InputRequiredResult`
+  (`resultType: "input_required"`, `inputRequests.approval`, `requestState`); the retry's
+  `inputResponses` and `requestState` (params, never arguments) consume the record and, with
+  `replace` and the targets as shown (`targetsOf:unchangedIn:`), apply the write. The legacy era
+  gets the server's `elicitation/create` request on the call's stream (no `mode` under 2025-06-18),
+  the call in flight until the session's response (`takeClientResponse:session:`; over HTTP a
+  legacy session's POST of a response is taken, 202) or ten minutes (`approvalTimedOut`). Under
+  `--approval task` a request with the tasks extension is answered as an `McpTask` in
+  `input_required`, which `tasks/update` answers, the workspace's gated calls refused
+  `awaitingApproval` meanwhile. `keep`, `decline`, `cancel` or no answer write nothing and answer
+  `declined` with `theirs`; a client that declares no elicitation is refused `approvalUnavailable`.
+  `checkpoint { accept: true }` asks the same way (`approvesAccept:`) before a unit closes over the
+  files that differ (WS-RJ1's held `accept`).
+- **Tasks** (`McpTask`; the tasks extension, modern requests alone). `server/discover` advertises
+  `io.modelcontextprotocol/tasks` when a task can come (`--watch on` or `--approval task`);
+  `tasks/get` answers the DetailedTask (`resultType: "complete"`), `tasks/update` and
+  `tasks/cancel` an empty result; a request without the extension is -32021 with the required
+  capability, an unknown task -32602. Over HTTP `tasks/*` name their task in `Mcp-Name`. A task's
+  times are ISO 8601 in UTC, `ttlMs` its wait and an hour, `pollIntervalMs` 2 000; an ended task is
+  kept an hour.
+- **The watch task** (K.4 item 5, K1 (b); `watchChanges:`). With `--watch on` and the extension,
+  `watch_changes { workspace }` answers a task that completes with the workspace's notices named —
+  `delivered: false`, the text telling Claude to report and ask, never to act unasked — or empty
+  after ten minutes; a new one completes the old; the workspace's close completes it. With notices
+  already pending, the watch off or no extension it answers at once (the notices heading the reply).
+- **The hook** (K.4 item 7). `notices { client }`, in the read-only profile too, answers the hook's
+  JSON output — `hookSpecificOutput.additionalContext` of counts and workspace numbers alone — or
+  `{}`, with no report; the plugin's `UserPromptSubmit` hook calls it with `${session_id}`.
+- **The host** (`crates/manytalk`): `manytalk mcp` and `serve --mcp` take `--watch on|off` and
+  `--approval call|task` (`mcp::NoticeOptions`), handed to the image as `image_info`'s host pairs
+  `watch` and `approval`; `image_info` names them and the write grant's holder (WS-CC2's review, n1:
+  the browser tabs' alone under `--mcp-tools read`). `evaluate`'s description carries WS-K39's
+  proposal as its review corrected it (`OwnershipError`, `Actor current` waiting until the limit).
+- **The plugin**: the option `watch` (`off`) passed as `--watch ${user_config.watch}`; the
+  `notices` hook; the workflow skill's section 10, its errors and its `allowed-tools` (with
+  `watch_changes` and `notices`, read-only); the replies reference and the evals' mock at toolset 2;
+  `tools/plugin_check.py` knows the option, the argument and MCP's words.
+- **Tests.** `McpEndpointTest` (73 in `Mcp-Server` under both executors): toolset 2's bases and
+  reads registering, the gate, `watch` and `unwatch`, the approval by retry (`keep`, a reused and a
+  foreign `requestState`, `replace`, an own version asking nothing, `approvalUnavailable`), the
+  legacy era's request in 2025-11-25 and 2025-06-18, the approval task (`awaitingApproval`,
+  `tasks/update`, `tasks/cancel`, -32021, -32602), the watch task (working, completed undelivered,
+  cancelled, refused without the extension), the hook's `notices`, `writeGrantHolder`, the dialog's
+  difference. `tests/mcp.rs` over real pipes: the notices, the gate, the approval in both eras and
+  the watch task with `tasks/get` and `tasks/cancel`; the project's writes at toolset 2;
+  `tests/journal.rs`' harness writes through a workspace on its base; the parser's tests.
+  `McpHttpTest`: a legacy session's answer to the endpoint's `elicitation/create`, POSTed as a
+  response, resuming the call on its own exchange.
+
+**Departures and readings of K, each with its reason.**
+
+1. *`requestState` names a record, it does not carry the state.* K.4 item 6 has it carry an HMAC
+   over the tool, the arguments' digest, the workspace, the seq, the target's state and an expiry.
+   The image has no HMAC (WS-RJ1: no SHA-256 of its own), and single use needs a record on the
+   server anyway (the multi round-trip page: integrity bounds replay, single use is the server's);
+   so `requestState` is 16 bytes of operating-system entropy naming an `McpApproval` that holds the
+   tool, the arguments' JSON, the workspace, each target's seq and hash and the expiry, consumed by
+   the first retry that names it. Unguessable, unforgeable, bound and single-use as K asks.
+2. *Notices replace `changesElsewhere`* (K.4 item 1's "becomes"): a workspace hears of changes to
+   what it registered, no longer of every change by anyone; the endpoint's feed gap is a gap notice.
+3. *Another writer is the record's session word* (`SystemChange >> sessionWord`): not the
+   workspace's own requests or evaluations, not the endpoint's own (`mcp`: replays without a
+   workspace), a recovery's or an unnamed writer's (the build's load, the boot); another workspace
+   of the same Claude Code session is another writer. Only an existing target asked: a removal left
+   no version; the record was the endpoint's, from its start. *Since the review (m5)* a target
+   another writer removed asks before it is re-created, and the record starts from the change
+   journal's (below).
+4. *The base's hash is the image's `String hash`*, deterministic across images, and a method's
+   staleness also the endpoint's record of a change after the base's epoch (A then B then A by
+   others is stale); a class's or package's by the same record, the notifier keeping no class
+   epochs.
+5. *The plain call is the default, the task the host's choice* (`--approval task`), until the
+   administrator's session confirms which shows the dialog (K.11); a request without the extension
+   asks on the call even under `task`.
+6. *A watch task with notices already pending is not made*: the call answers at once and delivers
+   them, which tells Claude sooner than a task completing at once.
+7. *The hook's answer is the hook's JSON*, `{}` when nothing changed — the no-op output of the
+   hooks page — rather than no content, so that the hook never reads an empty answer as a failure.
+8. *`define_package` takes `base: "absent"`*: a package that exists is refused by the manager
+   anyway; `remove_package`'s base comes from `list_packages`.
+9. *The watch option is a string*, `on` or `off`, without `options` (which keeps a plugin from
+   loading before Claude Code v2.1.271); the binary takes `true` and `false` too and a placeholder
+   left unexpanded as `off`, so that the server starts all the same.
+10. *A workspace gets the sources writer only when it is an actor's reference*: a test's
+    `SourcesWriter` cannot cross into the workspace's Task (the endpoint's own session writes).
+
+**What the record does not settle, read by the administrator's Claude Code session** (its steps
+kept outside the repository; no agent ran Claude Code): whether an `InputRequiredResult` on a plain
+`tools/call` shows the dialog and comes back as a retry, else whether the task fallback does; when
+a task's result reaches the model mid-turn and whether an idle Claude woken by one reports and
+asks; whether `${session_id}` reaches an `mcp_tool` hook's input and `${CLAUDE_SESSION_ID}` the
+skill's text, and how `${user_config.watch}` is substituted.
+
+**Left for others.** The browser's views registering, its compare view and the "Load from disk"
+of K.8 (WS-MV2, WS-MV5); `adopt_changes` (WS-MV5); a tab's change heading Claude's notices is
+already delivered by WS-MV1's registry. K.11's costs — memory per registration, a reply's notices,
+the base's states — were not read: no timed runs this round.
+
+### After the review (2026-11-24)
+
+The review asked for M1–M3 before the merge and for m1–m6, n1 and n2; the coordinator added
+WS-MV2's review's m5 for the MCP writes. What changed, and what was read for it:
+
+- **M1: an evaluation does not launder another writer's version.** At the one install point
+  (`Behavior >> primAddSelector:withMethod:` and `primRemoveSelector:`, D141's single path) an
+  install or removal made under the writer `evaluation in workspace w…` — a workspace's evaluation
+  or test run — whose method's latest change was another writer's is refused before any effect
+  with `CodeChangeConflict` (System), naming the method and its writer
+  (`SystemChangeNotifier class >> conflictOfEvaluationIn:selector:`, from the notifier's new record
+  of each method's last writer, a request answered after every change notified before it). An
+  evaluation's own `PackageManager apply:` asks the same before its request. A browser tab's
+  evaluation, the tools' turn (whose writes ask by elicitation), the build's load, a recovery
+  (`recovery`), the endpoint's own (`mcp`, `tools`) and a transaction (refused there anyway) pass.
+  Claude then saves with `save_method` on that base, which asks. `testAnEvaluationDoesNotReplace…`
+  (the probe), `SystemChangeNotifierTest >> testAWorkspacesEvaluationDoesNotReplace…`.
+- **M2: notices in batches that fit the client.** Claude Code passes an error result's text as the
+  tool's error message and keeps one longer than about 11 000 characters only in its first and
+  last 5 000; it saves a successful result over 50 000 characters to a file (its MCP page, "MCP
+  output limits and warnings", read 2026-11-24; the default token limit, 25 000, is larger than
+  either). So a reply's text — its own report measured first — heads notices only within 9 500
+  characters for an error result and 45 000 for a success (190 000 for `export_tonel`, E.6);
+  only the notices a reply shows count as delivered, the rest wait under `noticesWaiting` and the
+  gate holds for the next batch; a notice too long for any reply goes without its source (`cut`),
+  so that every reply delivers at least one. The refusal stays an error result: a success would
+  keep 45 000 characters whole, but the model must read that the call was not carried out, and
+  the batches bound the cost. `testManyNoticesComeInBatches…`: forty notices of 400-character
+  sources, each refusal within the limit, the gate holding until the last batch.
+- **M3: the dialog's limit, documented** (SECURITY.md, the guide's section 12, the workflow
+  skill): Claude Code's `Elicitation` and `ElicitationResult` hooks and the Agent SDK's
+  `onElicitation` callback can answer or change the dialog's answer without showing it (its MCP
+  page: "To auto-respond to elicitation requests without showing a dialog, use the `Elicitation`
+  hook"; its hooks reference: `action` accept, decline or cancel with the form's `content`; both
+  read 2026-11-24), from any settings scope, another plugin or a repository's committed settings,
+  and a model in `bypassPermissions` mode can write one; K4's "the answer reaching the image, never
+  the model" holds only where none answers. The administrator decided the stronger path as D142 —
+  approvals in the browser page beside the dialog, a per-image setting requiring it —, a follow-up
+  slice; its answer will enter through `McpEndpoint >> settle:decision:answer:for:`, the one path
+  every answer now takes (the legacy response, `tasks/update`; a retry records its decision in the
+  approval the same way, `McpApproval >> decide:`), so that the record and its use need no rework.
+  The skill now forbids writing or suggesting such a hook or a mode that skips the user's prompts.
+- **m1**: a write resumed by a legacy response or `tasks/update` runs J.7's files check and the
+  gate again before its handler (`resume:`); a call cancelled while its legacy question waits
+  drops its approval, so a later yes writes nothing. Two tests from the probes.
+- **m2**: `checkpoint`'s accept is bound to the files' contents: the host's comparison answers a
+  `digest` — SHA-256 over every differing path with its hash now, a removed one marked
+  (`journal::digest_of`) — which the approval keeps and the unit's close requires; a file edited
+  after the dialog is asked about again (`tests/journal.rs`).
+- **m3**: the dialog shows every target's difference (`proposedTextOf:for:` per target, up to
+  eight targets, 40 lines in all, at least six each); a declined answer's `theirs` names each.
+- **m4**: the task path asks only a client that declared elicitation; without it the write is
+  refused `approvalUnavailable`, no task made.
+- **m5**: a replay is made under its entry's writer (`ToolSession >> writing:during:`), no longer
+  as `mcp`; a target another writer removed asks before a write re-creates it; the host hands the
+  image, in the journal's start record, the latest writer of each target the session's journal
+  names — the session before's for a new session, as of the unit recovered to after a recovery or
+  a rewind (`journal::read::last_writers`) — and the endpoint restores its record from it
+  (`restoreWriters:`), epoch 0 and "before the restart". A workspace's writes are restored too:
+  its handle does not outlive its image, so after a restart Claude is asked again about what it
+  wrote itself — the safe side, to be weighed against its noise in the administrator's session.
+- **m6**: the administrator's session steps (outside the repository): C3 with the watch off so
+  that the hook's reminder shows, a step to look for `Elicitation` hooks, `--debug`, a check that
+  the model never sees a `requestState`, and the negotiated revision recorded.
+- **n1**: a task answers only the client that made it — the transport and the `clientInfo` name
+  of its requests, a name and no credential (over HTTP every holder of the token is one client,
+  D.3); `awaitingApproval`'s text no longer names the task id (the structured task fields still
+  carry it, which the extension requires).
+- **n2**: a call answered after 110 s — Claude Code moves a call still running after two minutes
+  to a background task whose result arrives as a task notification (its MCP page, "Automatic
+  backgrounding of long tool calls") — delivers no notice.
+- **WS-MV2's m5, for the MCP writes: the base compared in the manager's turn.** Before its bases
+  are checked a write reads what it expects of each target as the manager reads it for a change
+  (`PackageManager class >> stateTextOf:`, a request), and its request carries the list of
+  `{ key. state }` pairs (`ToolSession >> expecting:during:`, `PackageManager >>
+  expectationOf:in:`); the turn refuses a change whose target is no longer in that state as
+  `stale`, "changed after its base was checked". A change landing between the check and the turn
+  is refused; one landing before the check fails the check. `testAWritesBaseIsComparedInThe…`.
+
+The review's n3 (a merge commit's subject) is the coordinator's. Tests now: `Mcp-Server` 81,
+`SystemChangeNotifierTest` 20; `tests/mcp.rs`' leg has A's evaluation refused and A's save asked;
+`tests/journal.rs` the accept's digest and the restored writer.
+
+### Merged with WS-MV2, and the re-review (2026-11-24)
+
+- **One check in the turn for the page and the MCP endpoint.** WS-MV2 compared a class pane's base
+  `{ state. comment }` in `PackageManager`'s turn; this slice compared every MCP write's base there
+  as a list of `{ key. state }` pairs. Merged, there is one form, the *expectation list*
+  (`PackageManager class >> isExpectationList:`): entries `{ key. state }` and, for a class bound
+  to its name, `{ key. state. comment }`, the key as `keyOfChange:` writes it. The turn takes the
+  entry for its change's target (`expectationOf:in:`; a replay's single text stays as WS-RJ1 made
+  it) and compares the state and, for a class, the comment (`expectation:metBy:for:`), refusing
+  `stale` with the wording of the case (`staleTextOf:expected:now:`). The page's class base is the
+  entry `{ 'class <name>'. state. comment }` (`ToolSession >> classBaseOf:class:`), so that a
+  method change in the same request finds no entry and expects nothing; the endpoint's entries come
+  from `PackageManager class >> expectationOf:`, which reads a class's state and comment in one
+  turn. WS-MV2's per-method epochs (a class record staling its methods) and `classStateOf:` stand.
+- **An evaluation cannot pose as another writer** (the re-review's probe: `ChangeJournal writer:
+  'tools' during: […]` installed over another's method and the save after it asked nothing).
+  ChangeJournal's three bindings — the writer, the origin, the tools' flag — are
+  `ChangeJournalBinding`s, whose `value:during:` refuses to bind another value with
+  `CodeChangeConflict` while the current writer is a workspace's evaluation or test run
+  (`ChangeJournal isWorkspaceEvaluation`), before the block runs; the binding reached through
+  reflection (`classVarNamed:`) is the same object. `origin:writer:throughTools:during:` now binds
+  the writer innermost, so that the manager's turn of an evaluation's own `apply:` binds the
+  origin first. The host's, the endpoint's and the tools' code bind in their own processes and are
+  never refused. A consequence: tests that set the writer themselves (the kernel's notifier tests,
+  `McpEndpointTest`'s other writer) fail when run by a workspace's `run_tests`; `manytalk test` runs
+  them. `testAnEvaluationCannotPoseAsAnotherWriter` (the probe, the reflective form, another origin).
+- **What is refused is methods.** The install point's check covers a method's install and removal.
+  An evaluation's class-level change over another writer's version is not refused yet (below).
+
+**Follow-ups** (for WS-MV3b, with D142's browser approval):
+
+1. *Class-level changes from an evaluation* over another writer's version — `primDefine:`,
+   `primBind`, `primUpdate:`, `Smalltalk at:put:` and `removeKey:`, a `PackageManager apply:` of a
+   class definition — are not refused; nor is an install from an actor the evaluation spawned,
+   whose turns start with no writer (read 2026-11-24: an actor's turn answers `ChangeJournal writer`
+   nil), or a direct `privateBind:` of the binding, a private method.
+2. *D142's browser answer* fits a held call — the legacy era's request, an approval task — through
+   `settle:decision:answer:for:`, but not the default 2026-07-28 retry, where no call is held while
+   the user answers: the answer must wait for the retry (the approval's `decision`, which the retry
+   then consumes) or the design must hold the call, a design step of its own.
+3. *n1*: a task is tied to its client by the transport and the `clientInfo` name alone — a name,
+   no credential; over HTTP every holder of the token is one client (D.3).
+
+**Merged with WS-MV1's batch fix (d1c1d3bc).** A dependent's notice is now a light record, holding
+no method: a notice's source came from the record's method (`addMethodVersionOf:to:`), so the
+notices lost it — the pipes leg found the notice without `mcpPipe ^ 2`. It reads the record's text
+now (`SystemChange >> sourceText`), and the package of a change its `categoryName`; the gate and
+its delivery are unchanged (the notice is the same, with its source). WS-MV2's `changes.versions`,
+in this branch since the merge, read the ring's light records' `method` and `previous`: it answers
+their texts now (`sourceText`, `previousSourceText`). `testTheGateHoldsACodeCall…` asserts the
+source.
