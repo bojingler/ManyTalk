@@ -632,21 +632,36 @@ fn the_rule_reads_the_pause_per_method() {
     let mut copy_only = Rule::new(RuleClock::Wall, 1 << 10, 1 << 10, 0);
     let mut mixed = Rule::new(RuleClock::Wall, 1 << 10, 1 << 10, 0);
     for _ in 0..3 {
-        copy_only.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Copy);
-        mixed.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Copy);
+        copy_only.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Copy, true);
+        mixed.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Copy, true);
     }
     // A compaction ten times slower: a heap still in the copy keeps the copies' ĉ.
-    let a = copy_only.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Copy);
-    let b = mixed.after_in(reading(Method::Compact, 1e-2), usize::MAX, Method::Copy);
+    let a = copy_only.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Copy, true);
+    let b = mixed.after_in(
+        reading(Method::Compact, 1e-2),
+        usize::MAX,
+        Method::Copy,
+        true,
+    );
     assert_eq!(a.budget, b.budget, "the copies' ĉ");
     // In the compaction, the compaction's ĉ: a larger budget at once.
-    let c = mixed.after_in(reading(Method::Compact, 1e-2), usize::MAX, Method::Compact);
+    let c = mixed.after_in(
+        reading(Method::Compact, 1e-2),
+        usize::MAX,
+        Method::Compact,
+        true,
+    );
     assert!(c.grew && c.budget > b.budget, "{c:?} against {b:?}");
     // No compaction read yet: the copies' ĉ stands in.
     let mut fresh = Rule::new(RuleClock::Wall, 1 << 10, 1 << 10, 0);
-    let d = fresh.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Compact);
+    let d = fresh.after_in(
+        reading(Method::Copy, 1e-3),
+        usize::MAX,
+        Method::Compact,
+        true,
+    );
     let mut copy = Rule::new(RuleClock::Wall, 1 << 10, 1 << 10, 0);
-    let e = copy.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Copy);
+    let e = copy.after_in(reading(Method::Copy, 1e-3), usize::MAX, Method::Copy, true);
     assert_eq!(d, e);
     assert_eq!(Method::Compact.name(), "compact");
 }

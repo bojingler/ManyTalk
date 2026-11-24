@@ -827,6 +827,21 @@ pub struct SharedHeap {
     frozen: Box<frozen::region::Region>,
 }
 
+// ADR-032 A.1 (slice WS-R1P.1's finding, kept by WS-R1P.3): the fields the allocation path loads
+// with acquire stay within an acquire load's immediate offset (`LDAPUR`, at most 255 bytes on
+// AArch64), so that no field added to `SharedHeap` makes `reserve` and `alloc_with` take an `add`
+// before each load; the rule's state is boxed for it. A constant assertion at the crate's level
+// since slice WS-K41 (WS-K37's review, n6), evaluated by every build of `mt-heap` at every feature
+// set — `cargo check` and `cargo build` as well as the tests —, so that a target no machine here
+// runs is checked by any build for it (`cargo clippy` for Windows' two targets on the Mac). Before
+// it the assertion sat in the tests (slice WS-K37) and, earlier still, was the test
+// `the_allocation_paths_fields_stay_within_a_loads_offset`.
+const _: () = assert!(
+    std::mem::offset_of!(SharedHeap, active) <= 248
+        && std::mem::offset_of!(SharedHeap, threshold) <= 248,
+    "the allocation path's fields past an acquire load's immediate offset (ADR-032 A.1)"
+);
+
 impl SharedHeap {
     /// Takes the two semispaces out of a heap that no handle holds any more, leaving empty ones in
     /// their place (the count-up's scratch heap, whose blocks outlive it: ADR-032 D.4,
@@ -3522,21 +3537,6 @@ mod tests {
         let refused = ImageError::ReservationRefused { bytes: 1 << 42 };
         assert!(refused.to_string().contains("refused to reserve"));
     }
-
-    /// ADR-032 A.1 (slice WS-R1P.1's finding, kept by WS-R1P.3): the fields the allocation path
-    /// loads with acquire stay within an acquire load's immediate offset (`LDAPUR`, at most 255
-    /// bytes on AArch64), so that no field added to `SharedHeap` makes `reserve` and `alloc_with`
-    /// take an `add` before each load. The rule's state is boxed for it. Checked as the tests
-    /// compile since slice WS-K37 (before it the test
-    /// `the_allocation_paths_fields_stay_within_a_loads_offset`), so that a target no machine here
-    /// runs is checked too: `cargo clippy --all-targets` for Windows' two targets on the Mac, every
-    /// feature set `scripts/check.sh` lints there (`--all-features` among them, where `threshold`
-    /// lay at 288 before the slice).
-    const _: () = assert!(
-        std::mem::offset_of!(SharedHeap, active) <= 248
-            && std::mem::offset_of!(SharedHeap, threshold) <= 248,
-        "the allocation path's fields past an acquire load's immediate offset (ADR-032 A.1)"
-    );
 
     /// Waits, a millisecond at a time, until `done` answers true; at most ten seconds.
     fn eventually(what: &str, mut done: impl FnMut() -> bool) {
