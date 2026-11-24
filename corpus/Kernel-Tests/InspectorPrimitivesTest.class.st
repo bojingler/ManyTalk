@@ -319,12 +319,16 @@ InspectorPrimitivesTest >> testTheCollectorSettingsChangeAtRunTimeAndRefuseBefor
 				self assert: (RuntimeDiagnostics copyThreads at: 2) equals: (RuntimeDiagnostics heap at: 9) ] ].
 	setting := RuntimeDiagnostics compactions at: 8.
 	setting = #never ifFalse: [
-		[	| count |
+		[	| count reforms |
 			self assert: setting equals: (RuntimeDiagnostics compactionSetting: #always).
 			self assert: #always equals: (RuntimeDiagnostics compactions at: 8).
 			count := RuntimeDiagnostics compactions at: 1.
+			reforms := RuntimeDiagnostics frozenCode at: 7.
 			RuntimeDiagnostics collectGarbage.
-			self assert: (RuntimeDiagnostics compactions at: 1) > count ]
+			"A re-form of the frozen code region copies in the compaction's place: the test
+			builds' MANYTALK_FROZEN_REFORM may make this collection one (ADR-033 H.9)."
+			self assert: ((RuntimeDiagnostics compactions at: 1) > count
+				or: [ (RuntimeDiagnostics frozenCode at: 7) > reforms ]) ]
 				ensure: [ RuntimeDiagnostics compactionSetting: setting ] ].
 	self assert: setting equals: (RuntimeDiagnostics compactions at: 8)
 ]
