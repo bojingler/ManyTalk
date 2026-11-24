@@ -309,6 +309,7 @@ fn demultiplex<R: Read>(
     stop: &AtomicBool,
 ) {
     let mut reader = BufReader::new(reader);
+    let mut told = false;
     loop {
         match channel::read_line(&mut reader, MAX_LINE + MESSAGE.len()) {
             Ok(Some(Read1::Line(line))) => match Frame::read(&trimmed(line)) {
@@ -325,11 +326,17 @@ fn demultiplex<R: Read>(
                 Some(Frame::Control(value)) => {
                     if let Some(start) = value.get("start") {
                         let _ = started.send(start.clone());
-                    } else if value.get("stop").is_some() {
-                        if value.get("stop").and_then(Value::as_str) == Some("signal") {
+                    } else if let Some(how) = value.get("stop") {
+                        // The parent's word: a signal's stop ends the input at once, the end
+                        // of the client's input after what was queued.
+                        told = true;
+                        if how.as_str() == Some("signal") {
                             CHILD_STOP.store(true, Ordering::Release);
                         }
                         stop.store(true, Ordering::Release);
+                        if let Some(feeder) = feeder {
+                            feeder.end();
+                        }
                     }
                 }
                 Some(Frame::Health(_)) | None => {}
@@ -341,6 +348,14 @@ fn demultiplex<R: Read>(
             }
             Ok(None) | Err(_) => break,
         }
+    }
+    if !told {
+        // The parent is gone without a word — killed or crashed —: the image ends at once, as its
+        // parent did, with no clean stop, as a killed `manytalk mcp` or `serve` always ended (the
+        // journal keeps no stop line, so the next start recovers the session, J.4); a child left
+        // stopping would write on while the next start takes the project.
+        errln!("manytalk: the supervising process is gone; the image ends at once");
+        std::process::exit(1);
     }
     stop.store(true, Ordering::Release);
     if let Some(feeder) = feeder {
@@ -524,12 +539,24 @@ fn spawn_child(
     let exe = std::env::current_exe()
         .map_err(|error| format!("cannot find this program to start its child: {error}"))?;
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let mut child = Command::new(exe)
+    let mut command = Command::new(exe);
+    command
         .args(args)
         .env(ENV, role.name())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    // On Windows the child is a process group of its own (`CREATE_NEW_PROCESS_GROUP`, std's
+    // `creation_flags`), so that a console's Ctrl-C, which reaches every process attached to the
+    // console, reaches the parent alone, as the child's ignored `SIGINT` does elsewhere; untested
+    // until slice WS-MC4's visit.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    }
+    let mut child = command
         .spawn()
         .map_err(|error| format!("cannot start the image's process: {error}"))?;
     let stdin = child.stdin.take().expect("piped");
@@ -1204,6 +1231,7 @@ impl Parent {
             }
             // The client's reader of standard output went away: a stop, as the end of the input.
             if stopping.is_none() && client.output.is_broken() {
+                running.control(&Value::object([("stop", Value::str("input"))]));
                 running.close_input();
                 stopping = Some((now + stop_wait(false), false));
             }
@@ -1221,6 +1249,7 @@ impl Parent {
                 }
                 Ok(Event::ClientEnd) => {
                     if stopping.is_none() {
+                        running.control(&Value::object([("stop", Value::str("input"))]));
                         running.close_input();
                         stopping = Some((now + stop_wait(false), false));
                     }
@@ -1918,17 +1947,36 @@ mod tests {
         assert_eq!(Frame::read(b"m"), None);
     }
 
+    /// A writer the tests read back.
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
     #[test]
-    fn a_message_writer_frames_each_line() {
-        let out = FramedOut::over(Box::new(Vec::new()));
-        let shared = Arc::clone(&out.out);
+    fn a_message_writer_frames_each_line_and_control_lines_interleave_whole() {
+        let sink = Sink::default();
+        let out = FramedOut::over(Box::new(sink.clone()));
         let mut writer = out.messages();
-        writer.write_all(b"{\"id\":1}").unwrap();
+        writer.write_all(br#"{"id":1}"#).unwrap();
         writer.write_all(b"\n").unwrap();
         writer.flush().unwrap();
         out.control(&Value::object([("ready", Value::Null)]));
-        drop(writer);
-        let _ = shared;
+        writer.write_all(b"{\"id\":2}\n{\"id\":3}\n").unwrap();
+        writer.flush().unwrap();
+        let text = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(
+            text,
+            "m {\"id\":1}\nc {\"ready\":null}\nm {\"id\":2}\nm {\"id\":3}\n"
+        );
     }
 
     fn line(text: &str) -> Vec<u8> {
@@ -2072,6 +2120,28 @@ mod tests {
             t0,
         );
         assert_eq!(watch.verdict(t0), None, "no slice deadline while it builds");
+    }
+
+    #[test]
+    fn a_post_to_mcp_is_kept_whole_and_nothing_else_is() {
+        let body = r#"{"jsonrpc":"2.0","id":9,"method":"tools/list"}"#;
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:1\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let mut capture = Capture::default();
+        let (head, tail) = request.as_bytes().split_at(30);
+        capture.take(head);
+        assert_eq!(capture.request(), None, "not whole yet");
+        capture.take(tail);
+        assert_eq!(capture.request(), Some(body.as_bytes()));
+        assert!(capture.complete.is_some());
+        let mut page = Capture::default();
+        page.take(b"GET /?token=aa HTTP/1.1\r\nHost: 127.0.0.1:1\r\n\r\n");
+        assert_eq!(page.request(), None);
+        assert_eq!(page.mcp, Some(false));
+        assert!(same_secret(b"0123", b"0123"));
+        assert!(!same_secret(b"0123", b"0124") && !same_secret(b"0123", b"012"));
     }
 
     #[test]

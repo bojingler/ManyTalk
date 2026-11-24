@@ -296,7 +296,8 @@ impl Drop for Mcp {
     }
 }
 
-/// Sends `signal` (`KILL`, `STOP`, `CONT`) to `pid` by `/bin/kill`.
+/// Sends `signal` (`STOP`, say) to `pid` by `/bin/kill`.
+#[cfg(unix)]
 fn signal(pid: u32, signal: &str) {
     let sent = Command::new("/bin/kill")
         .arg(format!("-{signal}"))
@@ -306,17 +307,28 @@ fn signal(pid: u32, signal: &str) {
     assert!(sent.success(), "kill -{signal} {pid}");
 }
 
-/// Kills `pid` the system's way on every platform: `SIGKILL`.
-#[cfg(unix)]
+/// Kills `pid` the system's way: `SIGKILL` on POSIX, `TerminateProcess` (`taskkill /F`) on Windows
+/// (untested there until slice WS-MC4's visit).
 fn kill(pid: u32) {
+    #[cfg(unix)]
     signal(pid, "KILL");
+    #[cfg(windows)]
+    {
+        let root = std::env::var_os("SystemRoot")
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        let sent = Command::new(root.join(r"System32\taskkill.exe"))
+            .args(["/F", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(sent.success(), "taskkill /F /PID {pid}");
+    }
 }
 
 /// J.6: a child killed in the middle of a call. The call is answered with a tool error saying the
 /// image crashed and was recovered to unit 0, the old workspace's handle answers closed because
 /// the image restarted, the next workspace is served, the legacy session goes on (its
 /// `initialize` replayed to the new child), and the project's lock stays the parent's.
-#[cfg(unix)]
 #[test]
 fn a_child_killed_mid_call_is_restarted_and_the_call_answered() {
     let Some(project) = shapes("killed") else {
@@ -445,7 +457,6 @@ fn a_hung_child_is_killed_and_restarted() {
 
 /// J.6: three restarts within ten minutes stop the restarting. The fourth crash's call in flight is
 /// answered so, and the command exits 1.
-#[cfg(unix)]
 #[test]
 fn three_restarts_within_ten_minutes_stop_the_restarting() {
     let Some(image) = kernel("limit") else {
@@ -490,7 +501,6 @@ fn journal_text(project: &Path) -> String {
 /// WS-CC2's crash edge: after a crash, a stop that no reply carried the recovery's offer through
 /// keeps the session — a start by hand with no client, `< /dev/null`, recovers and stops and the
 /// offer survives —, and the first reply that carries it ends that: the next stop ends the session.
-#[cfg(unix)]
 #[test]
 fn a_recoverys_offer_survives_until_a_reply_carries_it() {
     let Some(project) = shapes("offer") else {
@@ -617,7 +627,6 @@ fn modern_call(port: u16, token: &str, id: u32, tool: &str, arguments: &str) -> 
 /// flight: the `POST` is answered by the parent with the restart, and the next requests reach the
 /// new image on the same port with the same MCP token and the same page token — the files
 /// unchanged, the lock the parent's —; a `stop` line then stops it cleanly, the files removed.
-#[cfg(unix)]
 #[test]
 fn serve_project_mcp_keeps_its_port_and_both_tokens_across_a_restart() {
     let Some(project) = shapes("serve") else {

@@ -460,10 +460,12 @@ fn listener_source(
 }
 
 /// The doit of `--mcp` (ADR-035 C.5): `McpHttp serveOn:…`, the listener with the route of `/mcp`,
-/// the sources writer and the endpoint's carrier, answering `{ carrier. reference. url }`.
+/// the sources writer and the endpoint's carrier, answering `{ carrier. reference. url }`. The
+/// port is the one the URL and the `Host` and `Origin` rules name; with a handle, the listener
+/// the host bound and adopted, which the image serves instead of binding the port (a supervised
+/// child's private listener, `listenerHandle:`; ADR-035 J.6, slice WS-RJ2).
 fn mcp_setup_source(
-    port: u16,
-    listener: Option<u32>,
+    (port, listener): (u16, Option<u32>),
     assets_dir: Option<&Path>,
     sources_dir: Option<&Path>,
     application: Option<&[String]>,
@@ -1124,8 +1126,10 @@ fn serve_with(
             None => None,
         };
         mcp_setup_source(
-            adopted.map_or(args.port, |(_, port)| port),
-            adopted.map(|(handle, _)| handle),
+            (
+                adopted.map_or(args.port, |(_, port)| port),
+                adopted.map(|(handle, _)| handle),
+            ),
             assets_root.as_deref(),
             sources_root.as_deref(),
             application,
@@ -1415,8 +1419,7 @@ mod tests {
         };
         assert_eq!(
             mcp_setup_source(
-                0,
-                None,
+                (0, None),
                 None,
                 Some(Path::new("/p/src")),
                 Some(&["Shapes".to_string()]),
@@ -1430,8 +1433,7 @@ mod tests {
         // A supervised child's: the listener its host bound, the parent's port (slice WS-RJ2).
         assert!(
             mcp_setup_source(
-                8796,
-                Some(7),
+                (8796, Some(7)),
                 None,
                 None,
                 None,
