@@ -3965,3 +3965,69 @@ the await fails the two awaiter tests; the scope's join without `resume_join_hol
 tests, without its withdrawal the probe, without its re-park the woken join; the family's join
 without its withdrawal fails the family test. A family join abandoned after a doom passes the same
 withdrawal and has no test of its own.
+
+## Fix notes (WS-K39, after 0.5.0): a reconstructed `MessageNotUnderstood`'s text (2026-11-24)
+
+Found by slice WS-CC1 while writing the plugin's skills (ADR-035's notes of WS-CC1, "Findings, for
+the integrator"): `[ Transaction atomic: [ nil foo ] ] on: Error do: [ :e | e messageText ]`
+signalled a new `MessageNotUnderstood` from the handler. So did `[ [ nil foo ] future value ] on:
+Error do: [ :e | e messageText ]` and `[ nil foo ] future exception messageText`: every typed
+reconstruction of the class (F.3; §19.11.8), at a transaction's abort boundary (ADR-019 L.3) as from
+a future's failure.
+
+### Cause
+
+`MessageNotUnderstood`'s schema declared `messageText` and omitted `message` and `receiver`, working
+objects, with the default `nil` (§19.11.6). `Object >> doesNotUnderstand:` never sets
+`messageText`, so the encoder carried `nil` across, and `Exception >> messageText` fell back to
+`description`, which answered `'Message not understood: ', message selector` — `nil selector` in a
+reconstruction. The original exception was never affected; neither was the unhandled report
+(`describe_exception` reads the `messageText` slot alone), nor `MessageNotUnderstood new
+messageText` before the fix — that failed the same way, with no boundary involved.
+
+### Fix
+
+- **The selector is a field of its own.** `#instVars : [ 'message', 'receiver', 'selector' ]`;
+  `message:` sets `selector` from the message, and the schema declares it, `#selector :
+  #immutableText` (a Symbol is a text kind, F.2's table; §19.11.9 names selectors among the causal
+  information a schema may keep). `message` and `receiver` stay omitted. `description` reads
+  `selector`, never `message`: `'Message not understood: foo'` in the domain and in a reconstruction
+  alike, `'Message not understood'` for an instance never given a message. `MessageNotUnderstood >>
+  selector` answers it. No runtime layout changes: nothing in Rust knows the class's slots beyond
+  `exception_object`'s three (`mt_core::layout`), and the interpreter never makes the exception —
+  `doesNotUnderstand:` does, in the corpus.
+- *Not chosen*: setting `messageText` in `doesNotUnderstand:` — the unhandled report reads that
+  slot, so every unhandled `MessageNotUnderstood` would have printed `Unhandled
+  MessageNotUnderstood: Message not understood: foo` where the kernel's other errors (`ZeroDivide`,
+  `KeyNotFound`, `SubscriptOutOfBounds`) print their class alone, and every send that is not
+  understood would build a String; a nil guard in `description` alone — it ends the failure but
+  loses the selector across every boundary.
+- **The other schemas, checked.** Of the image's 72 escape schemas, three omit a field of their
+  class's own: `MessageNotUnderstood`'s, `ExampleImportFailure`'s (`workingRows`; example 17) and
+  `ConformanceValidationFailure`'s (`workingObject`; F-34.3-177), and of the last two no method but
+  the field's accessor reads the field. Every other class's `description` or
+  `messageText` reads declared fields only — `KeyNotFound`'s `key`, `SubscriptOutOfBounds`'s
+  `index`, `CodeChangeRefused`'s `refusal` (nil-guarded), `TransactionFailure`'s `tag` — or none,
+  and the probes across an abort boundary answer their texts (`'key not found: #abc'`, `'subscript
+  out of bounds: 5'`, `'division by zero'`). The classes without a schema of their own cross
+  descriptively and run no method of theirs.
+- **The owner-bound refusal's text** (C.5; the same finding). `Violation::OwnerBound`'s text named
+  `Task`, `SharedStorageControl`, `RegionControl` and `OwnedRegion`, so the refusal of a captured
+  `ActorControl` read "it captures c (an ActorControl): an owner-bound capability (Task,
+  SharedStorageControl, RegionControl, OwnedRegion) cannot cross the boundary". It names the nine
+  well-known owner-bound classes of C.5's table as amended — `Task`, `TaskScope`, `ScopedResult`,
+  `ChildAuthority`, `ActorControl`, `SharedStorageControl`, `OwnedRegion`, `BorrowLease`,
+  `AllocationLease` — and `RegionControl`, which the interpreter adds by name; `from_well_known`
+  takes its list from the same constant, `OWNER_BOUND_WELL_KNOWN`. The text keeps its first words,
+  "an owner-bound capability", which callers and examples match.
+
+### Tests
+
+`TransactionFailureTest >> testAReconstructedMessageNotUnderstoodNamesItsSelector` (Kernel-Tests):
+reconstructed at an abort boundary and from a future's failure, the exception is a
+`MessageNotUnderstood` without message or receiver whose `selector` and `messageText` name the
+selector; the original's text and a fresh instance's. It fails without the fix (an unhandled
+`MessageNotUnderstood`, the image built from the slice's corpus with the old class) and passes under
+both executors. `boundary::tests::owner_bound_text_names_every_owner_bound_class` (`mt-authority`):
+the text lists exactly the classes of `OWNER_BOUND_WELL_KNOWN` and `RegionControl`; the old text
+fails it.
