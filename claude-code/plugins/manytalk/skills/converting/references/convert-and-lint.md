@@ -116,7 +116,7 @@ A run over a class with three classic plans and no comment, before `--fix`:
 ./src/Legacy-Shop/Pricer.class.st:12:19: plan-selector: futureSnapshotting: puts the plan in the selector (ADR-013: one under: argument); write future
 ./src/Legacy-Shop/Pricer.class.st:20:18: plan-selector: futureSnapshotting: puts the plan in the selector (ADR-013: one under: argument); write futureUnder: #(count)
 ./src/Legacy-Shop/Pricer.class.st:25:4: boundary-capture: Pricer >> rateLater: the block of #future captures self (through rate); a Pricer owned by a process or an actor cannot cross the boundary (BoundaryViolation at run time): bind the values the block needs to temporaries before it, or make Pricer an actor and send it requests (inside a turn, capture Actor current rather than self)
-./src/Legacy-Shop/Pricer.class.st:1: missing-class-comment: the class Pricer has no class comment (CONTRIBUTING.md: every class has one); write what it is for in double quotes before `Class {`
+./src/Legacy-Shop/Pricer.class.st:1: missing-class-comment: the class Pricer has no class comment; write what it is for in double quotes before `Class {`
 17 methods checked: 1 redundant snapshot plan, 0 plans with unknown names, 2 keyword-per-facet plan selectors, 1 boundary capture, 1 missing class comment, 0 missing package comments, 0 code-modification primitive declarations
 ```
 

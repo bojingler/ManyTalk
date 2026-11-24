@@ -224,8 +224,12 @@ Behavior >> canUnderstand: aSymbol [
 { #category : #'code modification' }
 Behavior >> privateAddSelector: aSymbol withMethod: aCompiledMethod [
 	"Install aCompiledMethod under aSymbol (§28.3): the code-modification primitive, without the
-	announcement. Rejected with ProtectedSemanticsError when aSymbol is a protected semantic
-	operation of a value class; TransactionEffectError inside a transaction. The announcing
+	announcement. Rejected with InvalidArgument unless the receiver is the class aCompiledMethod
+	was compiled for or a subclass of it, so that every method a receiver runs was compiled for
+	an ancestor of its class and stores only into instance variables it has (§28.3: active
+	storage safety; the administrator's decision D141); with ProtectedSemanticsError when aSymbol
+	is a protected semantic operation of a value class; TransactionEffectError inside a
+	transaction. The announcing
 	primAddSelector:withMethod: and addSelector:withMethod: (System) call me and then announce the
 	change to SystemChangeNotifier (ADR-017 J; ADR-035 K.2, slice WS-MV1); the boot's load step and
 	PackageManager's class definitions, whose own record covers the installation, call me alone.

@@ -692,6 +692,10 @@ fn exec<M: Mode>(
             }
             let pops = matches!(instruction, I::PopStoreReceiverVariable(_));
             let value = peek(process)?;
+            // No closure is ever this receiver (slice WS-K40, the administrator's decision D141):
+            // a method is installed only in the class it was compiled for or a subclass, the
+            // verifier bounds the index by that class's instance variables, and `BlockClosure`,
+            // `IdentityObject` and `Object` declare none (`behaviorInstallMethod`).
             let accessed = write_slot(
                 &mut M::access(&mut process.attempt),
                 &interp.authority,

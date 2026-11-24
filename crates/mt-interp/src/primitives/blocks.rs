@@ -29,7 +29,8 @@ fn ret(v: Oop) -> Out {
 /// `BlockClosure basicNew:` naming a `CompiledBlock basicNew:` ran bytecodes nothing verified
 /// (§28.3), and a closure's copy given a forged outer context had the block's outer stores write
 /// whatever that context's slots named. `safeCallableCreate` takes such a closure no more than any
-/// capture does (`capture::resolve`).
+/// capture does (`capture::resolve`). Since slice WS-K40 no program writes a closure's slots
+/// ([`Interpreter::is_closure`]), so a closure's copy keeps the pair the runtime made.
 fn is_block(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     interp.is_instance_of_well_known(heap, oop, well_known_classes::BLOCK_CLOSURE)
 }
@@ -135,8 +136,11 @@ pub fn block_compiled_block(
     if !is_block(interp, heap, closure) {
         return Ok(PrimResult::Fail);
     }
-    // Slice WS-K34: the block of a closure the runtime made, as every block row takes it.
-    let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
+    // Slice WS-K34: the block of a closure the runtime made, as every block row takes it; since
+    // slice WS-K40 the read's bound refuses a closure without the slot (a `BlockClosure basicNew`).
+    let Ok(cb) = rt_slot(heap, closure, block_closure::COMPILED_BLOCK) else {
+        return Ok(PrimResult::Fail);
+    };
     if !interp.is_runtime_block(heap, cb) {
         return Ok(PrimResult::Fail);
     }

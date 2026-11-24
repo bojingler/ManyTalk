@@ -610,6 +610,15 @@ checks):
 | `#domain` (a privileged domain, §1.8) | refused | refused | refused |
 | the name (a rename) | refused (define the new class, remove the old) | refused | refused |
 
+*Amendment (slice WS-K39, 2026-11-24): the classifier as built.* The row "a class variable or
+class-side instance variable **added**" holds for a class variable alone. A class-side instance
+variable added is **descriptor-changing**, and so is any other change of `#classInstVars`:
+`classUpdate` cannot grow the class object's layout in place (the departures 2 of slices A11.1 and
+C8.2, below). A class variable's rule changed is descriptor-changing beside its removal and its
+form. `ClassDefinitionTest >> testTheClassifiersDescriptorChangingRows` checks both, and the
+classifier answers `#descriptorChanging` deciding `#classInstanceVariables` or `#classVariables`,
+and `code.classify` says so before a save. The table stays as decided.
+
 A class-side `initialize` of a run-time class that allocates a fresh identity object is not a
 header property: it fails under ADR-011 E.3 when it runs, and `code.defineClass` answers
 `refused` with the text C.8 gives. "Ordinary" edits apply in place through `classUpdate` (and the
@@ -8700,3 +8709,16 @@ application project, and leave them as they are without one:
   evaluates anything; the rules keep the tools, and so the files, from changing the kernel.
 
 *Implemented in slice WS-AP1 (2026-11-19; ADR-035's implementation notes of slice WS-AP1).*
+
+## Amendment (the administrator's decision D141: the install's ancestry rule; slice WS-K40, 2026-11-24)
+
+`behaviorInstallMethod`, beneath `Behavior >> addSelector:withMethod:` and every path of C.1's
+manager, refuses a method unless the receiver is the class it was compiled for or a subclass of it —
+`InvalidArgument` naming §28.3 (active storage safety), before any effect and so before the epoch's
+advance and the change record —, beside the value class's protected selectors
+(`ProtectedSemanticsError`) and the transaction (`TransactionEffectError`). The manager, the
+browser, MCP's `save_method` and the load step of `manytalk build --project` (ADR-035 B.7) compile
+for the class they install in and are unchanged; a fixture that installed a method compiled for
+another class compiles it for the class it installs it in. ADR-005's amendment of the same date
+states why: the verifier's bound on receiver-variable indices then holds for every receiver, and no
+receiver-variable store reaches a closure.

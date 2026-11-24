@@ -266,13 +266,24 @@ impl Rule {
     /// [`after_in`](Self::after_in) for a heap in the method its collection ran (the tests).
     #[cfg(test)]
     pub(crate) fn after(&mut self, reading: Reading, bound: usize) -> Decision {
-        self.after_in(reading, bound, reading.method)
+        self.after_in(reading, bound, reading.method, true)
     }
 
     /// The budget after a collection that read `reading`, at most `bound` less the live words
     /// (E.2 to E.4; `bound` the threshold's bound: half the ceiling, E.8, or since ADR-034 B.1
     /// the copying bound or C′), for a heap in `method` (ADR-034 C.2: whose ĉ B* reads).
-    pub(crate) fn after_in(&mut self, reading: Reading, bound: usize, method: Method) -> Decision {
+    ///
+    /// `logged`: whether the measuring build `gc-log` traces the step (slice WS-FC5's probe,
+    /// `gc_log::RuleTrace`); false for the count-up's copies of its scratch heap, of which `gc-log`
+    /// records nothing (ADR-032 D.4; slice WS-K41, Batch H's review, n3), so that the `gc-rule:`
+    /// lines are the program's collections' alone. No decision reads it.
+    pub(crate) fn after_in(
+        &mut self,
+        reading: Reading,
+        bound: usize,
+        method: Method,
+        logged: bool,
+    ) -> Decision {
         let live = reading.live;
         let floor = self.floor(live);
         // E.7: under counts the pause is κL, a count of steps.
@@ -327,31 +338,35 @@ impl Rule {
         self.budget = budget;
         // Slice WS-FC5's probe (ADR-033 H.5's first effect): the rule's inputs and choice, read
         // after the decision, so that the rates include a full collection's closed interval.
+        #[cfg(not(feature = "gc-log"))]
+        let _ = logged;
         #[cfg(feature = "gc-log")]
-        crate::gc_log::rule(crate::gc_log::RuleTrace {
-            clock: match self.clock {
-                RuleClock::Off => "off",
-                RuleClock::Wall => "wall",
-                RuleClock::Steps => "steps",
-            },
-            kind: match reading.kind {
-                Kind::Full => "full",
-                Kind::Requested => "requested",
-            },
-            method: method.name(),
-            live,
-            carved: traced.0,
-            mutator: traced.1,
-            pauses: traced.2,
-            pause,
-            rate: self.rates.mean().unwrap_or(-1.0),
-            cost: self.cost(method).unwrap_or(-1.0),
-            wanted: self.wanted(live, method),
-            floor,
-            before,
-            budget,
-            bound,
-        });
+        if logged {
+            crate::gc_log::rule(crate::gc_log::RuleTrace {
+                clock: match self.clock {
+                    RuleClock::Off => "off",
+                    RuleClock::Wall => "wall",
+                    RuleClock::Steps => "steps",
+                },
+                kind: match reading.kind {
+                    Kind::Full => "full",
+                    Kind::Requested => "requested",
+                },
+                method: method.name(),
+                live,
+                carved: traced.0,
+                mutator: traced.1,
+                pauses: traced.2,
+                pause,
+                rate: self.rates.mean().unwrap_or(-1.0),
+                cost: self.cost(method).unwrap_or(-1.0),
+                wanted: self.wanted(live, method),
+                floor,
+                before,
+                budget,
+                bound,
+            });
+        }
         Decision {
             budget,
             grew,

@@ -335,9 +335,12 @@ fn append_to_builder<M: Mode>(
     chars: i64,
 ) -> Result<Option<PrimResult>, VmError> {
     let builder = call.receiver(process);
+    // Slice WS-K40: never a closure, whose slots the runtime alone writes
+    // (`Interpreter::is_closure`; a method may name the primitive in `BlockClosure`).
     if !builder.is_reference()
         || !heap.format(builder).holds_oops()
         || heap.len(builder) <= sb::PLACEHOLDER_CHARACTER_COUNT
+        || interp.is_closure(heap, builder)
     {
         return Ok(Some(PrimResult::Fail));
     }

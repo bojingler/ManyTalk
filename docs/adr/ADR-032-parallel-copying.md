@@ -3932,3 +3932,24 @@ collection each (the machine then 94 % busy), the first heap's compaction added 
 0.4 to 1.0 ms, the second's 45.7 MiB in 3.8 to 3.9 ms, the peak 93 MiB. The roadmap's item is
 reworded to that remainder; mappings for these tables would widen D130, the administrator's to
 decide.
+
+## Implementation notes of slice WS-K41 (ADR-032 A.1, D.4; 2026-11-24)
+
+On branch `ws-k41` from main b71d1aeb, on the release machine (builds and tests only, the machine
+shared with other slices); from 12:09.
+
+**A.1's assertion in every build** (WS-K37's review, n6). WS-K37 left the constant assertion on
+`SharedHeap`'s offsets in `mt-heap`'s `#[cfg(test)] mod tests`, so a build without the tests —
+`cargo check`, `cargo build`, a release — never evaluated it. It is a crate-level
+`const _: () = assert!(…)` beside `SharedHeap` now, evaluated by every build of `mt-heap` at every
+feature set. Checked: a bound tightened to 8 bytes for the probe (never committed) failed a plain
+`cargo check -p mt-heap` with the assertion's message; with the bound as written, `cargo clippy
+--all-targets` on macOS at the default, `placement` and `--all-features`, and `cargo check` and
+`cargo clippy --all-targets` for `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` with
+`zeroed-semispaces,placement`, all clean.
+
+**The count-up's copies in `gc-log`** (Batch H's review, n3; D.4). The measuring build records
+nothing of the count-up's copies of its scratch heap (`Cause::CountUp`), but the heap rule's trace
+(ADR-033 H.5, slice WS-FC5's probe) still wrote a `gc-rule:` line, `clock=off`, for each of them,
+so the lines did not count the records' collections. `Rule::after_in` takes a `logged` flag, false
+for those copies; ADR-033's note of this slice says the rest.
