@@ -4699,3 +4699,82 @@ its delivery are unchanged (the notice is the same, with its source). WS-MV2's `
 in this branch since the merge, read the ring's light records' `method` and `previous`: it answers
 their texts now (`sourceText`, `previousSourceText`). `testTheGateHoldsACodeCall…` asserts the
 source.
+
+## Implementation notes of slice WS-RJ2 (2026-11-24)
+
+J.9's row for WS-RJ2 (J.6; the administrator's decision D122: J4 (a), J5 (b)): `manytalk mcp` as a
+supervisor and `serve --project --mcp` supervised, the listener and both tokens held across a
+restart. Begun 2026-11-24 18:46; the design below 18:58, before the code.
+
+**The design.**
+
+- *Two processes of one binary.* The process the client or the person starts is the **parent**;
+  it re-executes its own binary (`std::env::current_exe`) with the same arguments and
+  `MANYTALK_SUPERVISED=mcp` or `serve` in the environment, and that **child** runs the body
+  (WS-MC1b's seam, `mcp::body`; `serve`'s body likewise). The parent holds what outlives an image:
+  the client's channel (standard input and output), the project's lock (WS-MV5's marker), the
+  signals, `--trace-file`, and under `serve` the listening socket, both tokens and their files.
+  The child takes none of them; it ignores `SIGHUP`, `SIGINT` and `SIGTERM` (D127's handler, its
+  flag unread: a terminal's Ctrl-C reaches the whole process group, and the parent decides) and
+  stops when its standard input ends, so that a parent's death leaves no image behind.
+- *The pipe pair* carries lines with a two-byte prefix: `m ` a message of the client's or for it,
+  `c ` a control line (JSON), `h ` a health line (JSON). The first line to a child is `c
+  {"start":…}`: under `serve` the two tokens, the port and the greeting (below) — through the
+  pipe, never on a command line. The child answers `c {"ready":…}` once it serves, with the unit
+  its journal recovered to, and `c {"stopped":…}` at a clean stop.
+- *The watchdog* (J.6). The child's reporter thread writes a health line every 200 ms from
+  `HostProgress` — the phase, the slices, how long since the last slice ended — and whether a
+  safepoint round is open (`SharedHeap::in_progress`, a collection's; no flag of `mt-heap`'s is
+  needed: J.9's "a flag of `mt-heap`'s" is the handshake's round, readable from any thread). The
+  child is hung when no line comes for 5 s, or while it serves when no slice ended for 10 s with
+  no round open (a round extends it to 120 s), or when a request gets no answer within its own
+  deadline: 30 s for a browsing call, `evaluate`'s `timeoutSeconds` and 30 s, `run_tests`' cap and
+  30 s; a call naming a workspace counts from the moment the call before it in that workspace was
+  answered (one call at a time is in a workspace's session, C.4); every deadline is held while
+  the child builds or loads and while a request of the server's to the client (an elicitation) is
+  unanswered, and a progress notification for a call extends its deadline. Debug builds, which
+  the tests run and Claude Code does not, have three times as long. The numbers are judgements
+  (J.11).
+- *A crash or a hang*: the child is killed (`Child::kill`: `SIGKILL`, `TerminateProcess` on
+  Windows) and waited for, and a new child starts; its body opens the journal, which recovers the
+  session to the last closed unit (J.4, WS-RJ1), and serves. Every request in flight is answered by
+  the parent once the new child is ready: a `tools/call` with a tool error (`isError`, tag
+  `restarted`) saying that the image crashed or hung and was recovered to unit *n*, that the next
+  reply carries the recovery's report and that the workspaces are closed; any other request with
+  JSON-RPC's internal error. The parent composes them — the request's id and era are all it needs
+  — so that a request whose connection the dead child held (HTTP) is answered too. Lines the client
+  sends meanwhile wait in the new child's input. A legacy client's `initialize` and
+  `notifications/initialized` are sent to the new child first, the response to the parent's copy
+  swallowed, so that its session goes on with the capabilities it declared. The new image's
+  endpoint answers an unknown handle "closed: the image restarted" (the host's word `restarted`,
+  which `image_info` shows). Three restarts within ten minutes stop the restarting: the requests in
+  flight are answered so, and the parent exits 1. A first start that never got ready is no
+  restart: the command fails as before.
+- *The listening socket across a restart* (J5 (b)) — **std alone, no foreign function**. The
+  parent binds 127.0.0.1:`<port>` once and keeps it; each child binds a private listener on
+  127.0.0.1:0 in the host (Rust), adopted into `mt-net`'s handle table
+  (`ServicePool::adopt_listener`, new) and handed to the setup doit as a handle beside the public
+  port, which the image's `Host` and `Origin` rules and URL name (`McpHttp serveOn:listenerHandle:…`;
+  `HttpServer >> adoptListenerHandle:` was there). The parent accepts each connection on the public
+  port, connects to the child's private port and copies the bytes both ways (two threads a
+  connection; a half-close is passed on, so that a closed stream still cancels its request, C.5).
+  The hop is authenticated: `mt-net` writes a per-child secret of 16 bytes of entropy (the
+  greeting, handed through the pipe) on every connection the adopted listener accepts, and the
+  parent forwards nothing until it has read it, so that a process that bound a dead child's private
+  port — or took it on Windows by `SO_REUSEADDR` — never receives a client's bytes or tokens. While
+  no child is ready a connection waits at the parent. A `POST /mcp` whose child died before a byte
+  of its response came back is answered by the parent as above. The alternatives weighed: the
+  child inheriting the public socket at spawn (std puts a socket only on a child's standard input,
+  output or error, which the pipe pair needs, and on Windows needs `WSADuplicateSocket` or an
+  `unsafe` conversion of a socket to a handle: a foreign function, the administrator's decision)
+  and the bytes multiplexed over the pipe pair (a virtual socket kind in `mt-net`, its flow control
+  per connection: larger, and the kernel's loopback does it).
+- *The crash edge WS-CC2 found* (a start by hand after a crash recovers the session, then ends it,
+  and the offer is lost): a clean stop whose start recovered with entries offered, whose report no
+  reply carried and after which nothing was journaled, writes no `stop` line, so that the next
+  start continues the session; and a start that finds the journal ending with such a recovery's
+  start unit recovers to the unit that recovery recovered to, so that the same entries are offered
+  again — until a session's reply carries the report.
+- *The writer's marker* (D140 K6 (b), WS-MV5): the parent takes it and holds it across every
+  restart, so that no other process takes writing over meanwhile; the child takes none and is
+  told by the start line whether it writes.
