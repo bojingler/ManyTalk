@@ -195,8 +195,10 @@ The baseline protections, as implemented in milestones M1 to M9:
   globals are guarded as methods are: an evaluation's declaration, binding, header change, rebinding
   or removal of a class or a global another writer changed last — through the primitives' own
   selectors or its own `PackageManager apply:` —, or of a class one of whose methods another writer
-  changed last, is refused with `CodeChangeConflict` before effect; and an actor an evaluation
-  spawns carries its writer and workspace into every turn, as a future or a task inherits them, so
+  changed last, is refused with `CodeChangeConflict` before effect, and so are the tools' forms of
+  `PackageManager apply:`, which name a writer; and an actor an evaluation spawns carries its
+  writer and workspace into every turn and its turns' children — its initialization environment,
+  which only its init turn declares, once (spec §13.3) —, as a future or a task inherits them, so
   that what it installs is checked as the evaluation's is. What stays outside: a method an
   evaluation installs into the kernel classes the exemption names (`Behavior`, `Class`,
   `ValueClass`, `SystemDictionary`, `PackageManager`, and `DynamicBinding` for the binding), a
@@ -241,10 +243,19 @@ The baseline protections, as implemented in milestones M1 to M9:
   each tab and may be answered there. The page's answer goes from the tab's session to the
   listener, which takes it only from a live tab presenting its session id (128 bits of entropy,
   compared in constant time), and from there to the endpoint, which settles it as the dialog's
-  answer would; the first answer decides. The page needs its token, which the plugin's deny rules
-  keep from the model, and no tool takes an answer, so no Claude Code hook and no tool call of the
-  model's can give it; an evaluation reaches neither the endpoint's record nor a tab's session id
-  (§28.2). An approval's number, which the page and an `approvalPending` reply show, is a name, not
+  answer would; the first answer decides. No tool takes an answer, so no Claude Code hook and no
+  MCP tool call of the model's can give it; an evaluation reaches neither the endpoint's record nor
+  a tab's session id (§28.2), and since the slice's review none of the web server's sockets: the
+  host binds every socket handle to the process that opened or accepted it — an actor's turns as
+  the actor — and passes it on only by a key its holder hands out (`netHandOver`, `netClaim`), so
+  that an evaluation can neither take a page request from the listener nor write into a tab. The
+  page needs its token, and **keeping it from the model is the user's settings' part**: a plugin
+  has no permissions of its own, `manytalk mcp --web-port` always writes the page's URL with its
+  token to its `--token-file`, and `serve` prints it. Start the server outside Claude's shell and
+  deny the session reading the token file and running a shell (`Read(<the token file>)`,
+  `Bash`, `PowerShell`; the guide's section 8); without them a model with a shell can read the
+  token, open a tab of its own and answer there, and the page guards the approval against hooks
+  answering the dialog only. An approval's number, which the page and an `approvalPending` reply show, is a name, not
   a credential; its `requestState` never leaves the protocol. **`--approve-in browser`** makes the
   page's answer the only yes: the dialog then offers `continue`, which holds the call up to a
   minute for the page's answer, and `keep`, so that a hook answering the dialog can decline or

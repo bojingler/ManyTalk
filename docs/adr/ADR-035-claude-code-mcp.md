@@ -1573,8 +1573,9 @@ decision D142; the design in WS-MV3b's notes below). Item 6's dialog can be answ
 Code's `Elicitation` and `ElicitationResult` hooks and the Agent SDK's `onElicitation` callback, so
 that the image cannot tell their answer from the person's (WS-MV3's review, M3). The approval can
 therefore also be given in the browser page on the same image — `serve --mcp`, or `manytalk mcp`
-with `--web-port` —, which no hook answers and whose token the plugin's deny rules keep from the
-model:
+with `--web-port` —, which no hook answers and whose token the user's own deny rules must keep
+from the model (the plugin has none; WS-MV3b's review, m4: without them a model with a shell reads
+the token file and answers as a tab):
 
 - every approval the endpoint asks is listed in every tab, under **Approvals** — a banner over the
   tools while one waits —, with the dialog's text and difference, who asks and how long it stays
@@ -1599,7 +1600,9 @@ model:
   dialog can decline, never approve.
 
 The elicitation dialog stays. Nothing here gives the model an answer: no tool takes a decision, and
-the page's needs its token and a live tab's session id, which no evaluation reaches.
+the page's needs its token — the user's settings keep it from the model, the plugin cannot — and
+a live tab's session id, which no evaluation reaches; since WS-MV3b's review no evaluation reaches
+the web server's sockets either (the host binds each handle to its holder).
 
 *The test: does Claude learn of a change to something it took into account before it acts on it?*
 
@@ -4811,8 +4814,9 @@ fulfilled". The browser's answer is such an out-of-band interaction.
    `requestState` is asked again by the dialog, for the same approval, when the page has not
    answered it.
 7. **The model can never answer.** No tool takes a decision — the tool table is unchanged —; the
-   page's answer needs the page's token, which the plugin's deny rules keep from the model, and a
-   live tab's session id, 128 bits a tab holds, which the listener checks; an evaluation reaches
+   page's answer needs the page's token, which the user's own deny rules must keep from the model
+   (corrected by the review, m4: a plugin has no permissions part), and a live tab's session id,
+   128 bits a tab holds, which the listener checks; an evaluation reaches
    neither the endpoint's approvals (its process's objects) nor the listener's table or a tab's
    session (the listener actor's and the tab's connection task's, §28.2). Under `any` the dialog's
    limit stays as SECURITY.md states it; under `browser` a hook or the SDK's callback can only
@@ -4949,3 +4953,60 @@ the browser legs `''`, `--edit` and `--menus` on throw-away servers (3 of 3; the
 beside the dialog — the page lists the approval, its answer decides when the dialog is answered
 afterwards —, and B2, `--approve-in browser` — the dialog's `continue` and `keep`, `continue`
 waiting up to a minute for the page —, after WS-MV3's C0 (no hook answers the dialog) and C1.
+
+### After the review (2026-11-24 20:40)
+
+The review confirmed end to end (its probes, phases A to G) that something other than the user
+could approve: the model's own `evaluate`, even under `--approve-in browser`.
+
+- **M1, older than the slice: an evaluation used the web server's sockets.** `mt-net` numbers its
+  handles 1, 2, 3, … in one namespace, and the host gated only the stdio channel (`admits`). An
+  evaluation took a page request from the listener (handle 1), answered `/web/mt-regions.js` with
+  its own script, which the browser ran — a tab of its own with the page's token, `approvals.answer
+  replace` —, and the model's repeated `save_method` was applied; it also wrote a forged
+  `approval` frame into a live tab. *Fixed in the host*: `NetOwners` (in `HostSettings`) holds each
+  handle for the caller that opened (`netListen`) or accepted (`netAccept`) it — the interpreter
+  tells the host who calls every host primitive (`Host::caller`, `HostCaller`: an actor's turns as
+  the actor, any other process by its pid) — and every net primitive on a handle from another
+  caller fails before effect. A handle passes on as a capability: its holder's `netHandOver`
+  answers a fresh key of 16 bytes of entropy, and the caller presenting it to `netClaim` holds the
+  handle from then on, the key spent. The spawning process hands the bound listener to the
+  listener actor's init turn (`HttpListenerSpec`'s `key`), the listener hands each accepted socket
+  to its connection task, and a connection task attaching to a live durable session hands its
+  socket over in the `#attach` request (`SessionRequest attach:key:`), claiming it back when no
+  session takes it. The two primitives are appended to the kernel's table (`netHandOver`,
+  `netClaim`; `corpus/Web-Server/PRIMITIVES.md`); `mt-net`'s pool is unchanged (WS-RJ2 changes
+  `pool.rs`: nothing to merge there). A handle the table never saw — one the host binds itself and
+  hands to the image, as WS-RJ2's `adopt_listener` will — is held by its first caller, the setup's
+  process, before any evaluation exists. Tests: `host.rs`' unit test of the table, `serve.rs`'
+  `an_evaluation_uses_none_of_the_web_servers_sockets`; the probes' phases A and B refused.
+- **m1: the tools' forms of `apply:`** (`apply:origin:filesFollow:ifRefused:`,
+  `apply:origin:writer:filesFollow:expecting:ifRefused:`) named any writer and skipped
+  `conflictOfEvaluation:`. A workspace's evaluation is refused them with `CodeChangeConflict`
+  (`refuseToolsFormInEvaluation`); its own `apply:` is checked as before
+  (`testAnEvaluationIsRefusedTheToolsFormsOfApply`).
+- **m2 and m3: the carried writer.** The notifier's table of carried writers had a public message,
+  which an evaluation used to relabel its actor `'tools'`, and a future started in a turn of the
+  actor had no writer (`Actor current` is nil there). Both by one change: spec §13.3's declared
+  initialization environment is built (ADR-017's amendment of this date): the actor's init turn
+  declares, once, binding/value pairs (`Actor class >> declareEnvironment:`, the primitive
+  `actorDeclareEnvironment`, refused outside an init turn and a second time), and every later turn
+  starts with them bound, so that its children inherit them. `ChangeJournalCarrier`'s init turn
+  declares the evaluation's writer and workspace; the notifier's table, `carry:origin:intoActor:`,
+  `carriedOf:`, `ChangeJournal class >> carriedValueOf:` and `ChangeJournalBinding >>
+  effectiveValue` are gone, and with them a request per lookup. Tests: the actor test's future in a
+  turn and its refused later declaration.
+- **m4: the documents relied on "the plugin's deny rules"**, but a plugin has no permissions part
+  (the plugins reference, read 2026-11-24), and `mcp --web-port` always writes the page's token to
+  its file. The guide's section 12, SECURITY.md and K.4's amendment now tell the user to start the
+  server outside Claude's shell and to deny the token file and the shells in their own settings,
+  and say what holds without them: a model with a shell reads the token and answers as a tab, and
+  the page then guards against hooks answering the dialog only.
+- **n1: an approval's number carries a prefix of its endpoint's own** (`approvalBase`, 1000 to 9999
+  from entropy, times `approvalsPerEndpoint` 100 000): WS-RJ2's supervisor keeps the port and the
+  page's token across a restart, and a click on the older list now finds no approval rather than
+  another write.
+- **n2: the administrator's steps** (outside the repository): the heredoc's `\$`, a deny rule for
+  the page's token file, and a step B3 with an `Elicitation` hook that answers every dialog.
+
+Checks of the fixes: in this section's end.

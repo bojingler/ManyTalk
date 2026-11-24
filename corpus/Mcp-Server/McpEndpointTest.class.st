@@ -2159,6 +2159,9 @@ McpEndpointTest >> testTheModelsRetryFindsTheBrowsersAnswer [
 	self assert: 'approvalPending' equals: (self tagOf: pending).
 	number := ((self structured: pending) at: 'error') at: 'approval'.
 	self assert: number equals: (self board first at: 1).
+	"The review of slice WS-MV3b, n1: the number carries the endpoint's own prefix."
+	self assert: endpoint approvalBase * McpEndpoint approvalsPerEndpoint + 1 equals: number.
+	self assert: (endpoint approvalBase between: 1000 and: 9999).
 	self assert: ((self text: pending) includesSubstring: 'Approvals (approval ', number printString).
 	again := self call: 'save_method' arguments: arguments.
 	self assert: 'approvalPending' equals: (self tagOf: again).

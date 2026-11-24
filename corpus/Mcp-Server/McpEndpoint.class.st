@@ -24,7 +24,7 @@ Stopping (stop): every workspace closed — its evaluation cancelled —, the su
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase' ],
 	#category : 'Mcp-Server'
 }
 
@@ -287,6 +287,14 @@ McpEndpoint >> browserHoldMillis: anInteger [
 McpEndpoint >> approvalNumbered: anInteger [
 	"The approval I keep under the page's number anInteger, or nil (for the tests)."
 	^ approvals values detect: [ :each | each number = anInteger ] ifNone: [ nil ]
+]
+
+{ #category : #approval }
+McpEndpoint >> approvalBase [
+	"The prefix of my approvals' numbers, 1000 to 9999 from operating-system entropy, chosen once (the review of slice WS-MV3b, n1): a restarted image — WS-RJ2's supervisor keeps the port and the page's token — numbers its approvals under another prefix, so that a click on the page's older list answers no approval of the new image (notFound) rather than another write."
+	approvalBase isNil ifTrue: [
+		approvalBase := ((SystemEntropy bytes: 2) inject: 0 into: [ :sum :each | sum * 256 + each ]) \\ 9000 + 1000 ].
+	^ approvalBase
 ]
 
 { #category : #configuring }
@@ -2923,6 +2931,12 @@ McpEndpoint class >> browserHoldMillis [
 	^ 60000
 ]
 
+{ #category : #constants }
+McpEndpoint class >> approvalsPerEndpoint [
+	"How many approvals one endpoint numbers under its prefix (approvalBase): an approval's number is the prefix times this, plus my count."
+	^ 100000
+]
+
 { #category : #notices }
 McpEndpoint >> drainNoticesOf: aWorkspace [
 	"Take what the dependency registry put on aWorkspace's notice queue into its pending notices (noticeOf:). Answers whether anything was taken."
@@ -3565,12 +3579,12 @@ McpEndpoint >> holdFor: aCall approval: anApproval [
 
 { #category : #approval }
 McpEndpoint >> keep: anApproval [
-	"Keep anApproval while it is asked (slice WS-MV3b; D142): numbered once — the page's name for it, with the asking workspace's session number —, marked browser-only under --approve-in browser, and where a listener serves browser tabs published to the page (HttpServer >> approvalAsked:, its board record). Asking again keeps it as it is. Answers it."
+	"Keep anApproval while it is asked (slice WS-MV3b; D142): numbered once — the page's name for it, my count under my own prefix (approvalBase), with the asking workspace's session number —, marked browser-only under --approve-in browser, and where a listener serves browser tabs published to the page (HttpServer >> approvalAsked:, its board record). Asking again keeps it as it is. Answers it."
 	(approvals includesKey: anApproval nonce) ifTrue: [ ^ anApproval ].
 	anApproval number isNil ifTrue: [ | workspace |
 		approvalCount := approvalCount + 1.
 		workspace := self workspaceAt: anApproval workspaceHandle.
-		anApproval number: approvalCount workspaceNumber: (workspace isNil ifTrue: [ nil ] ifFalse: [ workspace number ]) ].
+		anApproval number: self approvalBase * self class approvalsPerEndpoint + approvalCount workspaceNumber: (workspace isNil ifTrue: [ nil ] ifFalse: [ workspace number ]) ].
 	approveIn == #browser ifTrue: [ anApproval beBrowserOnly ].
 	listener isNil ifFalse: [ anApproval beServedByPage ].
 	approvals at: anApproval nonce put: anApproval.

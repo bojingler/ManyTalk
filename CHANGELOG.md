@@ -7,6 +7,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Security
+
+- An evaluation can no longer use the web server's sockets (slice WS-MV3b, its review's M1).
+  Socket handles were small numbers any process could use: an MCP workspace's evaluation took
+  page requests from the listener, served its own script on the page's origin and wrote frames
+  into a tab, and so could answer the user's approval in the page. The host now binds every handle
+  to the process that opened or accepted it — an actor's turns as the actor — and refuses every
+  other process's use before effect; a handle passes on only by a key its holder hands out (the
+  new primitives `netHandOver` and `netClaim`), which the listener, its connection tasks and the
+  durable sessions use.
+
 ### Added
 
 - The user's approval in the browser page, beside Claude Code's dialog (ADR-035 K.4 item 6 as
@@ -24,8 +35,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   meant `approvalUnavailable`. `--approve-in any|browser` (both `mcp`, which then needs
   `--web-port`, and `serve --mcp`; `image_info`'s `approveIn`) makes the page's answer the only
   yes: the dialog offers `continue`, which holds the call up to a minute for the page, and `keep`,
-  so that a hook answering the dialog can decline, never approve. SECURITY.md, the guide's section
-  12, the workflow skill, `docs/web-tools.md` and `docs/cli.md` describe it.
+  so that a hook answering the dialog can decline, never approve. An approval's number carries a
+  prefix of its endpoint's own. Keeping the page's token from Claude is the user's settings' part
+  (a plugin has no permissions): SECURITY.md, the guide's section 12, the workflow skill,
+  `docs/web-tools.md` and `docs/cli.md` describe it, with the deny rules to add.
 
 - Claude Code told of other writers' changes, and the user asked before their work is replaced
   (ADR-035 K.4; the administrator's decision D140; slice WS-MV3). A read that names a workspace
@@ -71,10 +84,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   global changes over another writer's version — `primDefine:`, `primBind`, `primUpdate:`,
   `Smalltalk at:put:` and `removeKey:`, `ValueClass named:…`, its own `PackageManager apply:` of a
   class change or a package's removal —, and a class one of whose methods another writer changed
-  last, are refused with `CodeChangeConflict` too; an actor an evaluation spawns carries its writer
-  and workspace into every turn (`ChangeJournalCarrier`), a future or a task inheriting them; the
-  binding's `privateBind:` and `privateUnbind` refuse a workspace's evaluation; and an MCP task's
-  id is 128 bits of entropy, its bearer handle. The browser's marks name a coarse registration's
+  last, are refused with `CodeChangeConflict` too, and so are the tools' forms of `PackageManager
+  apply:`; an actor an evaluation spawns carries its writer and workspace into every turn and its
+  turns' children (`ChangeJournalCarrier` declares them as the actor's initialization environment,
+  spec §13.3, the new primitive `actorDeclareEnvironment`, an init turn's alone, once), a future or
+  a task inheriting them; the binding's `privateBind:` and `privateUnbind` refuse a workspace's
+  evaluation; and an MCP task's id is 128 bits of entropy, its bearer handle. The browser's marks name a coarse registration's
   own owners (WS-MV2's review).
 
 - The image's stream of code changes and its dependency registry (ADR-035 K.2, K.3; the

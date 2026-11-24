@@ -894,9 +894,20 @@ asked about again.
   difference, how long it stays answerable and **Replace** and **Keep** (**Accept the files** and
   **Keep** for `checkpoint`'s accept). Answer in either place; the first answer decides, and the
   other is passed over — Claude Code's dialog stays open until you answer it too, and its answer
-  then only lets the call go on with the page's. The page's answer needs the page's token, which the plugin's deny rules
-  keep from Claude, and comes from your tab's own session, which the image checks: no Claude Code
-  hook and no tool call of Claude's can give it. With **`--approve-in browser`** (on `manytalk mcp`,
+  then only lets the call go on with the page's. The page's answer comes from a tab's own session,
+  which the image checks, and a tab needs the page's token: no Claude Code hook and no MCP tool call
+  of Claude's can give it, and no evaluation reaches the web server's sockets (each socket is held
+  by the process that opened or accepted it). **Keeping the token from Claude is your settings'
+  part**: the plugin has no permissions of its own ([plugins
+  reference](https://code.claude.com/docs/en/plugins-reference), read 2026-11-24), `manytalk mcp
+  --web-port` always writes the page's URL with its token to its `--token-file`, and `serve`
+  prints it in its serving line. Start the server in a terminal of your own, never through
+  Claude's shell, and deny Claude the token file and the shells in the settings the session runs
+  under, as section 8 shows — for example `"Read(/path/to/page.url)"`, `"Bash"`, `"PowerShell"`
+  under `permissions.deny` in the project's `.claude/settings.local.json`. Without such rules a
+  Claude with a shell can read the token, open a tab of its own and answer there: the page then
+  guards your approval against hooks that answer the dialog, not against the model. With
+  **`--approve-in browser`** (on `manytalk mcp`,
   with `--web-port`, and on `serve --mcp`) the page's answer is the only yes: the dialog then
   offers `continue`, which waits up to a minute for your answer in the page, and `keep`, and a hook
   that answers the dialog can only decline. The dialog stays either way; the plugin's own server

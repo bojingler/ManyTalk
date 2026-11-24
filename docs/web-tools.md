@@ -2132,7 +2132,14 @@ listener actor's reference (an `ActorReference`, a protocol object) and the sour
 reference or `nil`, which it hands to its session — and serves the connection
 to completion: it waits for the request head by polling the socket with short reads (each a park
 of the task), lets an `HttpRequestHandler` answer the request or complete the WebSocket upgrade,
-and runs the `ToolSession` until the connection ends, closing the socket whatever happens. The
+and runs the `ToolSession` until the connection ends, closing the socket whatever happens. Since
+slice WS-MV3b (its review's M1) the host binds every socket handle to the process that opened or
+accepted it — the listener actor's turns as the actor — and refuses every other process's use of
+it, so that no evaluation reaches the server's sockets: the listener hands each accepted socket to
+its task with a key (`NetSocket class >> handOver:`), which the task claims first (`claim:key:`),
+the spawning process hands the bound listener to the actor the same way, and a connection task
+that attaches its socket to a live durable session hands it over in the `#attach` request
+(`SessionRequest attach:key:`), the session claiming it ([PRIMITIVES.md](../corpus/Web-Server/PRIMITIVES.md)). The
 task's process is named `connection <handle>`. Nothing of the server crosses: not the server
 object, not a block, not a socket object (`BoundaryViolation` otherwise) — the pattern of
 ADR-011 D.1/C.5 that the spec requires of every child, and of every turn (§14.3: a task created
