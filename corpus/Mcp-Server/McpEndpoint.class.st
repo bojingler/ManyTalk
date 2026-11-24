@@ -954,9 +954,7 @@ McpEndpoint >> workspaceOf: aCall required: aBoolean [
 		^ nil ].
 	workspace := self workspaceAt: handle.
 	workspace isNil ifTrue: [
-		(closedHandles includes: handle)
-			ifTrue: [ self fail: aCall tag: 'closed' text: 'the workspace ', handle, ' is closed: open a workspace (open_workspace)' ]
-			ifFalse: [ self fail: aCall tag: 'notFound' text: 'no workspace ', handle, ' is open here: open a workspace (open_workspace)' ].
+		self failUnknown: handle for: aCall.
 		^ nil ].
 	workspace touch.
 	aCall workspace: workspace.
@@ -1230,6 +1228,7 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 		at: 'recovery' put: (recovery ifNotNil: [ :report | self summaryOfRecovery: report ]);
 		at: 'filesChanged' put: filesState;
 		at: 'note' put: (host at: 'note' ifAbsent: [ nil ]);
+		at: 'restarted' put: self restarted;
 		yourself
 ]
 
@@ -1287,6 +1286,20 @@ McpEndpoint >> listOfWorkspaces: someWorkspaces [
 	^ (someWorkspaces inject: '' into: [ :text :each | (text isEmpty ifTrue: [ '' ] ifFalse: [ text, ', ' ]), each handle, ' ', each name ])
 ]
 
+{ #category : #workspaces }
+McpEndpoint >> failUnknown: aHandle for: aCall [
+	"Answer aCall's handle aHandle, which names no open workspace, with a tool error naming the fix: closed — one I closed, or, after the supervisor restarted the image (restarted; ADR-035 J.6, slice WS-RJ2), any handle, since the restart closed every workspace the image before had open —, else not found."
+	(closedHandles includes: aHandle) ifTrue: [ ^ self fail: aCall tag: 'closed' text: 'the workspace ', aHandle, ' is closed: open a workspace (open_workspace)' ].
+	self restarted isNil ifFalse: [ ^ self fail: aCall tag: 'closed' text: 'the workspace ', aHandle, ' is closed: the image restarted ', self restarted, ', which closed every workspace — open a workspace (open_workspace)' ].
+	^ self fail: aCall tag: 'notFound' text: 'no workspace ', aHandle, ' is open here: open a workspace (open_workspace)'
+]
+
+{ #category : #accessing }
+McpEndpoint >> restarted [
+	"Why the image restarted, when the supervisor started it after a crash or a hang of the image before (the host's word restarted; ADR-035 J.6, slice WS-RJ2), else nil."
+	^ host at: 'restarted' ifAbsent: [ nil ]
+]
+
 { #category : #tools }
 McpEndpoint >> closeWorkspace: aCall [
 	"close_workspace { workspace } (C.4): idempotent — a closed handle answers closed again."
@@ -1294,7 +1307,7 @@ McpEndpoint >> closeWorkspace: aCall [
 	handle := aCall argument: 'workspace'.
 	workspace := self workspaceAt: handle.
 	workspace isNil ifTrue: [
-		(closedHandles includes: handle) ifFalse: [ ^ self fail: aCall tag: 'notFound' text: 'no workspace ', handle, ' is open here: open a workspace (open_workspace)' ].
+		((closedHandles includes: handle) or: [ self restarted notNil ]) ifFalse: [ ^ self failUnknown: handle for: aCall ].
 		^ self finish: aCall structured: (Dictionary new at: 'workspace' put: handle; at: 'closed' put: true; yourself) text: 'workspace ', handle, ' is closed' ].
 	self close: workspace.
 	self finish: aCall structured: (Dictionary new at: 'workspace' put: handle; at: 'closed' put: true; yourself) text: 'workspace ', handle, ' closed'
@@ -2124,11 +2137,21 @@ McpEndpoint >> startJournal [
 
 { #category : #journal }
 McpEndpoint >> stopJournal [
-	"The journal's end: a #stop entry, synced, at a clean stop — so that the next start begins a new session —, none when the image stops for a rewind's restart, whose session goes on; the recorder the endpoint found put back."
+	"The journal's end: a #stop entry, synced, at a clean stop — so that the next start begins a new session —, none when the image stops for a rewind's restart, whose session goes on; the recorder the endpoint found put back. Since slice WS-RJ2 (WS-CC2's finding) none either while a recovery's offer was not taken (keepsOffer): the next start then continues the session and offers the same entries again."
 	journal isNil ifTrue: [ ^ self ].
-	restartRequest isNil ifTrue: [ ChangeJournal record: ChangeJournalEntry stop ].
+	(restartRequest isNil and: [ self keepsOffer not ]) ifTrue: [ ChangeJournal record: ChangeJournalEntry stop ].
 	ChangeJournal install: previousRecorder.
 	journal := nil
+]
+
+{ #category : #journal }
+McpEndpoint >> keepsOffer [
+	"Whether my stop keeps the session open for the next start (slice WS-RJ2; WS-CC2's finding: a start by hand after a crash recovered the session and ended it, and the entries the recovery offered were offered no more): true when my start recovered with entries offered, no reply carried the recovery's report, and nothing was journaled since the start unit closed — the image did nothing, so the next start recovers to the same unit and offers them again (the host's journal reads it so, J.4)."
+	| status |
+	(recovery isNil or: [ recoveryReported ~~ false ]) ifTrue: [ ^ false ].
+	(offered isEmpty and: [ (recovery at: 'offeredMore' ifAbsent: [ 0 ]) = 0 ]) ifTrue: [ ^ false ].
+	status := self journalStatus.
+	^ status notNil and: [ (status at: 3) == false ]
 ]
 
 { #category : #journal }

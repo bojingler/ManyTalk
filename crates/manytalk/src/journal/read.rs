@@ -160,6 +160,39 @@ impl Reading {
     pub fn lines_of(&self, seq: u64) -> Vec<&Line> {
         self.lines.iter().filter(|line| line.seq == seq).collect()
     }
+
+    /// The unit a start that continues this session recovers to (J.4): the last closed unit —
+    /// unless the journal ends with a recovery's start unit, the image having done nothing after
+    /// it (its stop kept the recovery's offer, or it crashed before any call), when it is the unit
+    /// that recovery recovered to, so that the same entries are offered again (slice WS-RJ2,
+    /// WS-CC2's finding: the offer survives until a session's reply carries it). `None` when no
+    /// unit is closed.
+    pub fn recovery_target(&self) -> Option<u64> {
+        let last = *self.closed_units().last()?;
+        let tail = self.lines.last()?;
+        let recovered_start = tail.kind == Kind::UnitClosed
+            && tail.unit == last
+            && tail
+                .value
+                .get("intents")
+                .and_then(Value::as_array)
+                .is_some_and(|intents| intents.iter().any(|i| i.as_str() == Some("recovered")));
+        if recovered_start
+            && let Some(to) = self
+                .lines
+                .iter()
+                .rev()
+                .find(|line| line.kind == Kind::Recovered)
+                .and_then(|line| line.value.get("to"))
+                .and_then(Value::as_int)
+                .and_then(|to| u64::try_from(to).ok())
+            && to != last
+            && self.unit_line(to).is_some()
+        {
+            return Some(to);
+        }
+        Some(last)
+    }
 }
 
 /// Reads `bytes`, a journal's contents.
@@ -1092,6 +1125,66 @@ pub(crate) mod tests {
         format!(
             r#"{{"seq":{seq},"time":1,"unit":{unit},"kind":"{kind}","workspace":"{H}","epoch":{seq}{rest}}}"#
         )
+    }
+
+    /// Slice WS-RJ2 (WS-CC2's finding): a journal that ends with a recovery's start unit — the
+    /// image did nothing after it — is recovered to the unit that recovery recovered to, so that
+    /// its entries are offered again; anything after the start unit makes the last closed unit the
+    /// target, as before.
+    #[test]
+    fn a_recovery_the_image_did_nothing_after_is_made_again_to_its_unit() {
+        let start = |seq: u64, unit: u64| {
+            line(
+                seq,
+                unit,
+                "unitClosed",
+                &format!(
+                    r#""manifest":"{}","files":1,"intents":["recovered"]"#,
+                    "a".repeat(64)
+                ),
+            )
+        };
+        let save = line(
+            2,
+            1,
+            "evaluation",
+            r#""source":"3 + 4","handles":0,"outcome":"succeeded","since":1"#,
+        );
+        let mut lines = vec![closed(1, 0), save, closed(3, 1)];
+        let more = line(
+            4,
+            2,
+            "evaluation",
+            r#""source":"5","handles":0,"outcome":"succeeded","since":3"#,
+        );
+        lines.push(more);
+        assert_eq!(read(&text(&lines)).recovery_target(), Some(1), "no recovery yet");
+        // The crash in unit 2; the recovery's lines are the next unit's, its start unit.
+        lines.push(line(5, 3, "recovered", r#""to":1,"reason":"crash""#));
+        lines.push(start(6, 3));
+        assert_eq!(
+            read(&text(&lines)).recovery_target(),
+            Some(1),
+            "the recovery's own unit, which did nothing: its target again"
+        );
+        let to1 = walk(&read(&text(&lines)), 1).unwrap();
+        let offered: Vec<u64> = to1
+            .offered
+            .iter()
+            .map(|i| read(&text(&lines)).lines[*i].seq)
+            .collect();
+        assert_eq!(offered, vec![4], "the entry after unit 1 is offered again");
+        lines.push(line(
+            7,
+            4,
+            "evaluation",
+            r#""source":"6","handles":0,"outcome":"succeeded","since":3"#,
+        ));
+        assert_eq!(
+            read(&text(&lines)).recovery_target(),
+            Some(3),
+            "work after the recovery: its start unit, as before"
+        );
     }
 
     pub(crate) fn closed(seq: u64, unit: u64) -> String {

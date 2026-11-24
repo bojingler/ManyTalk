@@ -349,6 +349,18 @@ fn image_path(path: &str) -> PathBuf {
 pub struct NetPool(OnceLock<SyncNet>);
 
 impl NetPool {
+    /// Adopts a listener the host bound (ADR-035 J.6, slice WS-RJ2; [`SyncNet::adopt_listener`]):
+    /// its handle and port.
+    pub fn adopt_listener(
+        &self,
+        sched: &Arc<Scheduler>,
+        listener: std::net::TcpListener,
+        greeting: Option<Vec<u8>>,
+    ) -> Result<(u32, u16), mt_net::NetError> {
+        let (handle, port) = self.get(sched).adopt_listener(listener, greeting)?;
+        Ok((handle.0, port))
+    }
+
     fn get(&self, sched: &Arc<Scheduler>) -> &SyncNet {
         self.0.get_or_init(|| {
             let sched = Arc::clone(sched);

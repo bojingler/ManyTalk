@@ -239,7 +239,7 @@ impl Trace {
     }
 
     /// Notes one line: `direction` `<` for a line read, `>` for a message written.
-    fn note(&self, direction: char, line: &[u8]) {
+    pub(crate) fn note(&self, direction: char, line: &[u8]) {
         let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(out) = file.as_mut() else {
             return;
@@ -294,6 +294,47 @@ impl Channel {
         R: Read + Send + 'static,
         W: Write + Send + 'static,
     {
+        let channel = Channel::writing(writer, termination, traced.clone());
+        let reading = Arc::clone(&channel);
+        let started = std::thread::Builder::new()
+            .name("mcp-input".to_string())
+            .spawn(move || read_lines(reader, &reading.input, traced.as_ref()));
+        if started.is_err() {
+            errln!("manytalk mcp: cannot read standard input; the session ends");
+            channel.input.end_of_input.store(true, Ordering::Release);
+        }
+        channel
+    }
+
+    /// A channel whose input is fed from outside, line by line, through the answered [`Feeder`]
+    /// instead of a reader thread (slice WS-RJ2: a supervised child, whose standard input carries
+    /// its parent's control lines beside the client's messages, and the supervisor's own output to
+    /// its client; `crate::supervisor`), and whose output is `writer`'s, as
+    /// [`over`](Channel::over) makes it, `traced` the trace of what it writes.
+    pub fn fed<W>(
+        writer: W,
+        termination: Option<&'static AtomicBool>,
+        traced: Option<Arc<Trace>>,
+    ) -> (Arc<Self>, Feeder)
+    where
+        W: Write + Send + 'static,
+    {
+        let channel = Channel::writing(writer, termination, traced);
+        let feeder = Feeder {
+            channel: Arc::clone(&channel),
+        };
+        (channel, feeder)
+    }
+
+    /// The channel with its writer thread started and no reader.
+    fn writing<W>(
+        writer: W,
+        termination: Option<&'static AtomicBool>,
+        traced: Option<Arc<Trace>>,
+    ) -> Arc<Self>
+    where
+        W: Write + Send + 'static,
+    {
         let broken = Arc::new(AtomicBool::new(false));
         let written = Arc::new(AtomicU64::new(0));
         let (sender, messages) = mpsc::channel::<Vec<u8>>();
@@ -313,15 +354,6 @@ impl Channel {
                 written: Arc::clone(&written),
             },
         });
-        let reading = Arc::clone(&channel);
-        let reading_trace = traced.clone();
-        let started = std::thread::Builder::new()
-            .name("mcp-input".to_string())
-            .spawn(move || read_lines(reader, &reading.input, reading_trace.as_ref()));
-        if started.is_err() {
-            errln!("manytalk mcp: cannot read standard input; the session ends");
-            channel.input.end_of_input.store(true, Ordering::Release);
-        }
         let started = std::thread::Builder::new()
             .name("mcp-output".to_string())
             .spawn(move || {
@@ -333,6 +365,37 @@ impl Channel {
             channel.output.broken.store(true, Ordering::Release);
         }
         channel
+    }
+}
+
+/// The input side of a [`Channel::fed`] channel: what its reader thread would queue, handed in by
+/// the caller — a supervised child's demultiplexer of its standard input (slice WS-RJ2).
+pub struct Feeder {
+    channel: Arc<Channel>,
+}
+
+impl Feeder {
+    /// Queues one line, its line end dropped; a blank line is skipped, as the reader skips it.
+    pub fn line(&self, mut line: Vec<u8>) {
+        while line.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+            line.pop();
+        }
+        if !line.iter().all(u8::is_ascii_whitespace) {
+            self.channel.input.push(Queued::Line(line));
+        }
+    }
+
+    /// Queues the place of a line longer than [`MAX_LINE`] that was dropped (its length).
+    pub fn too_long(&self, length: usize) {
+        self.channel.input.push(Queued::TooLong(length));
+    }
+
+    /// Ends the input: the reader's end.
+    pub fn end(&self) {
+        self.channel
+            .input
+            .end_of_input
+            .store(true, Ordering::Release);
     }
 }
 
@@ -370,7 +433,7 @@ fn read_lines<R: Read>(reader: R, inbox: &Inbox, traced: Option<&Arc<Trace>>) {
 }
 
 /// One read of [`read_line`].
-enum Read1 {
+pub(crate) enum Read1 {
     /// A line, its line feed included when it had one.
     Line(Vec<u8>),
     /// A line longer than the limit, read to its end and dropped: its length.
@@ -378,7 +441,10 @@ enum Read1 {
 }
 
 /// The next line of `reader`, at most `limit` bytes kept: `None` at the end of the input.
-fn read_line<R: BufRead>(reader: &mut R, limit: usize) -> std::io::Result<Option<Read1>> {
+pub(crate) fn read_line<R: BufRead>(
+    reader: &mut R,
+    limit: usize,
+) -> std::io::Result<Option<Read1>> {
     let mut line = Vec::new();
     let mut length = 0usize;
     loop {

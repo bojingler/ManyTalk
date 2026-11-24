@@ -69,6 +69,16 @@ impl SyncNet {
         }
     }
 
+    /// Adopts a listener the host bound on loopback, each accepted connection sent `greeting`
+    /// first ([`ServicePool::adopt_listener`]; ADR-035 J.6, slice WS-RJ2).
+    pub fn adopt_listener(
+        &self,
+        listener: std::net::TcpListener,
+        greeting: Option<Vec<u8>>,
+    ) -> Result<(Handle, u16), NetError> {
+        self.pool.adopt_listener(listener, greeting)
+    }
+
     /// Binds `127.0.0.1:port` (`0` for an ephemeral port).
     pub fn listen_loopback(&self, port: u16) -> Result<(Handle, u16), NetError> {
         self.listen(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))

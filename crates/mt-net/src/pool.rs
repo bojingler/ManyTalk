@@ -413,6 +413,10 @@ impl CompletionQueue {
 struct ListenerEntry {
     listener: Arc<TcpListener>,
     closed: Arc<AtomicBool>,
+    /// What every accepted connection is sent first, before its handle is answered: an adopted
+    /// listener's greeting ([`ServicePool::adopt_listener`]; ADR-035 J.6, slice WS-RJ2), `None`
+    /// for a listener `netListen` bound.
+    greeting: Option<Arc<[u8]>>,
 }
 
 struct ConnectionEntry {
@@ -433,13 +437,14 @@ impl HandleTable {
         Handle(self.next)
     }
 
-    fn insert_listener(&mut self, listener: TcpListener) -> Handle {
+    fn insert_listener(&mut self, listener: TcpListener, greeting: Option<Arc<[u8]>>) -> Handle {
         let handle = self.allocate();
         self.listeners.insert(
             handle.0,
             ListenerEntry {
                 listener: Arc::new(listener),
                 closed: Arc::new(AtomicBool::new(false)),
+                greeting,
             },
         );
         handle
@@ -462,6 +467,12 @@ impl HandleTable {
             .get(&handle.0)
             .map(|entry| (Arc::clone(&entry.listener), Arc::clone(&entry.closed)))
             .ok_or_else(|| NetError::invalid_handle(handle.0))
+    }
+
+    fn greeting(&self, handle: Handle) -> Option<Arc<[u8]>> {
+        self.listeners
+            .get(&handle.0)
+            .and_then(|entry| entry.greeting.clone())
     }
 
     fn connection(&self, handle: Handle) -> Result<(Arc<TcpStream>, Arc<AtomicBool>), NetError> {
@@ -594,6 +605,31 @@ impl ServicePool {
         drop(pending);
         self.shared.available.notify_one();
         Ok(id)
+    }
+
+    /// Adopts a listener the host bound (ADR-035 J.6; slice WS-RJ2): a supervised child's private
+    /// listener, which the image serves through the answered handle as if `netListen` had bound
+    /// it, and whose every accepted connection is sent `greeting` first, before its handle is
+    /// answered — the secret by which the supervisor that connects there knows the child's
+    /// listener from any other that took the port. Only a loopback listener is adopted
+    /// ([`NetErrorKind::RemoteBindingRefused`] otherwise, ADR-008). Answers the handle and the
+    /// bound port.
+    pub fn adopt_listener(
+        &self,
+        listener: TcpListener,
+        greeting: Option<Vec<u8>>,
+    ) -> Result<(Handle, u16), NetError> {
+        let addr = listener.local_addr()?;
+        if !addr.ip().is_loopback() {
+            return Err(NetError::new(
+                NetErrorKind::RemoteBindingRefused,
+                "adopting a listener on an address other than loopback is refused (ADR-008)",
+            ));
+        }
+        listener.set_nonblocking(true)?;
+        let handle = lock(&self.shared.handles)
+            .insert_listener(listener, greeting.map(Arc::from));
+        Ok((handle, addr.port()))
     }
 
     /// The queue completions are delivered to; the scheduler keeps a clone of the `Arc`.
@@ -850,7 +886,7 @@ impl Shared {
         let listener = TcpListener::bind(addr)?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
-        let handle = lock(&self.handles).insert_listener(listener);
+        let handle = lock(&self.handles).insert_listener(listener, None);
         Ok(Outcome::Listening {
             listener: handle,
             port,
@@ -859,6 +895,7 @@ impl Shared {
 
     fn accept(&self, handle: Handle, timeout: Option<Duration>) -> Result<Outcome, NetError> {
         let (listener, closed) = lock(&self.handles).listener(handle)?;
+        let greeting = lock(&self.handles).greeting(handle);
         let deadline = timeout.map(|timeout| Instant::now() + timeout);
         loop {
             if closed.load(Ordering::Acquire) {
@@ -873,6 +910,14 @@ impl Shared {
                     // non-blocking mode; reads and writes rely on blocking mode with timeouts.
                     stream.set_nonblocking(false)?;
                     let _ = stream.set_nodelay(true);
+                    // An adopted listener's greeting goes first (ADR-035 J.6, slice WS-RJ2): a
+                    // few bytes into a fresh connection's empty send buffer, which never waits;
+                    // a peer gone meanwhile is a connection that never came.
+                    if let Some(greeting) = &greeting
+                        && (&stream).write_all(greeting).is_err()
+                    {
+                        continue;
+                    }
                     let connection = lock(&self.handles).insert_connection(stream);
                     return Ok(Outcome::Accepted { connection, peer });
                 }

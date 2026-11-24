@@ -1138,6 +1138,10 @@ pub struct Session {
     pub options: RuntimeOptions,
     /// The worker threads of parallel mode (empty in reference mode).
     pub workers: WorkerPool,
+    /// The blocking-service pool the hosts of every worker share, created on first use (slice
+    /// WS-RJ2: kept here so that a supervised child adopts its private listener,
+    /// [`Session::adopt_listener`]).
+    net: Arc<NetPool>,
 }
 
 impl Session {
@@ -1284,7 +1288,23 @@ impl Session {
             booted,
             options: options.clone(),
             workers,
+            net,
         }
+    }
+
+    /// Adopts `listener`, which the host bound on loopback, into the session's blocking-service
+    /// pool, so that the image serves it through the answered handle as if `netListen` had bound
+    /// it; every connection it accepts is sent `greeting` first (ADR-035 J.6, slice WS-RJ2: a
+    /// supervised child's private listener, `mt_net::ServicePool::adopt_listener`). Answers the
+    /// handle and the port.
+    pub fn adopt_listener(
+        &self,
+        listener: std::net::TcpListener,
+        greeting: Option<Vec<u8>>,
+    ) -> Result<(u32, u16), String> {
+        self.net
+            .adopt_listener(&self.sched, listener, greeting)
+            .map_err(|error| format!("cannot adopt the listener: {error}"))
     }
 
     /// Opens `image` and wires the interpreter with `options`.

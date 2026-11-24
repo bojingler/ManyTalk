@@ -353,6 +353,13 @@ pub struct HostProgress {
     slices: AtomicU64,
     last_slice_micros: AtomicU64,
     collections: AtomicU64,
+    /// The heap whose safepoint round — a collection's — the reading reports open (slice WS-RJ2:
+    /// the host loop's thread holds the heap through a collection, so another thread reads the
+    /// shared heap's handshake instead, `mt_heap::SharedHeap::in_progress`).
+    heap: std::sync::Mutex<Option<Arc<mt_heap::SharedHeap>>>,
+    /// The unit the change journal recovered to at the body's start, `u64::MAX` for none (slice
+    /// WS-RJ2: what a supervised child's `ready` line names).
+    recovered: AtomicU64,
 }
 
 /// One reading of [`HostProgress`].
@@ -366,6 +373,8 @@ pub struct ProgressReading {
     pub since_last_slice: Option<Duration>,
     /// The heap's collections when the last slice ended.
     pub collections: u64,
+    /// Whether a safepoint round of the heap — a collection's — is open now (slice WS-RJ2).
+    pub round_open: bool,
 }
 
 impl Default for HostProgress {
@@ -376,6 +385,8 @@ impl Default for HostProgress {
             slices: AtomicU64::new(0),
             last_slice_micros: AtomicU64::new(0),
             collections: AtomicU64::new(0),
+            heap: std::sync::Mutex::new(None),
+            recovered: AtomicU64::new(u64::MAX),
         }
     }
 }
@@ -390,14 +401,40 @@ impl HostProgress {
             slices,
             since_last_slice: (slices > 0).then(|| self.origin.elapsed().saturating_sub(at)),
             collections: self.collections.load(Ordering::Acquire),
+            round_open: self
+                .heap
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|heap| heap.in_progress()),
         }
     }
 
-    fn enter(&self, phase: Phase) {
+    /// The unit the change journal recovered to at the start, if it recovered (slice WS-RJ2).
+    pub fn recovered_unit(&self) -> Option<u64> {
+        let unit = self.recovered.load(Ordering::Acquire);
+        (unit != u64::MAX).then_some(unit)
+    }
+
+    /// Notes the unit the journal recovered to (slice WS-RJ2).
+    pub(crate) fn recovered_to(&self, unit: Option<u64>) {
+        self.recovered
+            .store(unit.unwrap_or(u64::MAX), Ordering::Release);
+    }
+
+    /// Reads the safepoint rounds of `heap` from now on (slice WS-RJ2).
+    pub(crate) fn watch_heap(&self, heap: &Arc<mt_heap::SharedHeap>) {
+        *self
+            .heap
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(heap));
+    }
+
+    pub(crate) fn enter(&self, phase: Phase) {
         self.phase.store(phase as u8, Ordering::Release);
     }
 
-    fn slice_ended(&self, collections: u64) {
+    pub(crate) fn slice_ended(&self, collections: u64) {
         let micros = u64::try_from(self.origin.elapsed().as_micros()).unwrap_or(u64::MAX);
         self.last_slice_micros.store(micros, Ordering::Release);
         self.collections.store(collections, Ordering::Release);
@@ -424,6 +461,10 @@ pub struct Body {
     pub notices: NoticeOptions,
     /// The runtime flags.
     pub runtime: RuntimeOptions,
+    /// Under a supervisor, after a restart: why the image restarted, the host's word `restarted`
+    /// for `image_info`, which the endpoint also names when a workspace's handle is unknown
+    /// (ADR-035 J.6; slice WS-RJ2).
+    pub restarted: Option<String>,
 }
 
 /// The termination flag `SIGINT` and `SIGTERM` set (D127), and `SIGHUP` (slice WS-K38).
@@ -464,6 +505,10 @@ fn run_diverted(args: &McpArgs) -> ExitCode {
                 ExitCode::from(1)
             }
         };
+    }
+    // ADR-035 J.6 (slice WS-RJ2): a supervised child runs the body alone, over its parent's pipe.
+    if crate::supervisor::child_role() == Some(crate::supervisor::Role::Mcp) {
+        return child(args);
     }
     match front(args) {
         Ok(code) => code,
@@ -598,28 +643,39 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
         )?)),
         None => None,
     };
-    let channel = Channel::over(
-        std::io::stdin(),
-        std::io::stdout(),
-        Some(&TERMINATION),
+    // ADR-035 J.6 (slice WS-RJ2): the front is the supervisor's parent; the body runs in a child
+    // process of this binary (`child`), restarted when it crashes or hangs. The lock stays this
+    // process's across every restart.
+    let code = crate::supervisor::mcp(&crate::supervisor::McpParent {
+        termination: &TERMINATION,
         trace,
-    );
-    let progress = HostProgress::default();
-    let config = Body {
-        project,
-        image: args.image.clone(),
-        note,
-        web_port: args.web_port,
-        token_file: args.token_file.clone(),
-        tools: args.tools,
-        notices: args.notices,
-        runtime: args.runtime.clone(),
-    };
-    let code = body(&config, &channel, &progress);
+        project: project.is_some(),
+        start: Vec::new(),
+    });
     if let Some(lock) = lock {
         lock.release();
     }
     Ok(code)
+}
+
+/// A supervised child's run (ADR-035 J.6; slice WS-RJ2): the body over the channel its parent's
+/// pipe feeds, with neither the lock nor the signals, which are the parent's; the start line says
+/// why the image restarted, if it did.
+fn child(args: &McpArgs) -> ExitCode {
+    crate::supervisor::mcp_child(|start| {
+        let (project, note) = resolve_project(&args.project)?;
+        Ok(Body {
+            project,
+            image: args.image.clone(),
+            note,
+            web_port: args.web_port,
+            token_file: args.token_file.clone(),
+            tools: args.tools,
+            notices: args.notices,
+            runtime: args.runtime.clone(),
+            restarted: crate::supervisor::restarted_word(start),
+        })
+    })
 }
 
 /// The project's lock (C.3): `<dir>/build/mcp.lock`, locked by the operating system for this
@@ -1089,6 +1145,7 @@ pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> E
         .project
         .as_ref()
         .and_then(|project| crate::journal::open_for(project, "mcp"));
+    progress.recovered_to(journal.as_ref().and_then(|journal| journal.recovered_unit()));
     let mut config = config.clone();
     let code = loop {
         match serve_body(&config, channel, progress, journal.as_ref()) {
@@ -1187,6 +1244,7 @@ fn serve_body(
     };
     let mut session =
         Session::open_with(&image, false, &options).map_err(|error| error.to_string())?;
+    progress.watch_heap(session.heap.shared());
     if let Some(ended) = channel.input.ended() {
         return Ok(Service::Exit(stopped_before_serving(ended)));
     }
@@ -1213,6 +1271,9 @@ fn serve_body(
     }
     if let Some(note) = &config.note {
         host.push(("note", note.clone()));
+    }
+    if let Some(restarted) = &config.restarted {
+        host.push(("restarted", restarted.clone()));
     }
     host.extend(config.notices.host_pairs());
     let source = setup_source(

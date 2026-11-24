@@ -426,3 +426,53 @@ fn polled_reads_lose_no_byte_of_a_stream() {
     assert!(timeouts > 0, "the polls met timeouts between the frames");
     drop(client);
 }
+
+/// ADR-035 J.6 (slice WS-RJ2): a listener the host bound and the pool adopted is served as one
+/// `netListen` bound, and every connection it accepts is sent the greeting first, before the
+/// pool answers its handle; a listener on another address than loopback is refused.
+#[test]
+fn an_adopted_listener_greets_every_connection_first() {
+    use std::io::{Read, Write};
+    let pool = ServicePool::new(2);
+    let bound = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let (listener, port) = pool
+        .adopt_listener(bound, Some(b"secret\n".to_vec()))
+        .unwrap();
+    assert_ne!(port, 0);
+    for round in 0..2u8 {
+        let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        client.set_read_timeout(PATIENT).unwrap();
+        let connection = accept(&pool, listener);
+        let mut greeting = [0u8; 7];
+        client.read_exact(&mut greeting).unwrap();
+        assert_eq!(&greeting, b"secret\n", "connection {round}");
+        client.write_all(&[round]).unwrap();
+        let id = pool
+            .submit(Operation::Read {
+                connection,
+                max: 16,
+                timeout: PATIENT,
+            })
+            .unwrap();
+        match wait(&pool, id) {
+            Ok(Outcome::Data(data)) => assert_eq!(data, vec![round]),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    // A listener `netListen` bound greets nobody.
+    let (plain, plain_port) = listen(&pool);
+    let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, plain_port)).unwrap();
+    let _connection = accept(&pool, plain);
+    client
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let mut byte = [0u8; 1];
+    assert!(client.read(&mut byte).is_err(), "nothing was sent");
+    // Only loopback is adopted (ADR-008).
+    if let Ok(any) = std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, 0)) {
+        assert_eq!(
+            pool.adopt_listener(any, None).unwrap_err().kind,
+            NetErrorKind::RemoteBindingRefused
+        );
+    }
+}

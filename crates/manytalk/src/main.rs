@@ -65,6 +65,7 @@ mod run;
 mod serve;
 mod services;
 mod session;
+mod supervisor;
 mod test;
 
 use std::process::ExitCode;
