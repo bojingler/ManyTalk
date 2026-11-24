@@ -20,10 +20,18 @@
 //! region object, whose outward slot keeps an object only it names alive (G.6's m3) — and an
 //! object that a weak slot of each treatment and an ephemeron's key name. The heap verifier runs
 //! after every collection (the test builds), the region's references included (G.8).
+//!
+//! And the image grown until its slide is cut into shadows (ADR-034 A.4 as amended, D132): the
+//! compaction against the layout oracle word for word at every thread count, the shadows' buffers
+//! among the slid words (slice WS-FC4's finding: a buffer's rewrite took a reference into the
+//! region for the semispace's).
 
 use mt_core::layout::{special_objects, well_known_classes};
 use mt_core::{Branch, Format, ObjectId, Oop, Tag};
 
+use crate::compact::{
+    Eager, REGION_WORDS, SHADOW_CAP, eager_here, last_slide, shadow_buffers_here, shadow_cap_here,
+};
 use crate::compact_tests::{Snapshot, compacting};
 use crate::copy_tests::{Collection, KEPT, ORACLE, classes, config, counts, delta};
 use crate::slide_tests::fixture;
@@ -557,3 +565,119 @@ fn the_compaction_equals_the_layout_oracle_word_for_word_with_the_region_formed(
     }
 }
 
+/// Resets this thread's shadow switches when a test ends, passed or not (as `shadow_tests`').
+struct ShadowSwitches;
+
+impl ShadowSwitches {
+    fn set(cap: usize, buffers: usize, eager: Eager) -> ShadowSwitches {
+        shadow_cap_here(cap);
+        shadow_buffers_here(Some(buffers));
+        eager_here(eager);
+        ShadowSwitches
+    }
+}
+
+impl Drop for ShadowSwitches {
+    fn drop(&mut self) {
+        shadow_cap_here(SHADOW_CAP);
+        shadow_buffers_here(None);
+        eager_here(Eager::Off);
+    }
+}
+
+/// The image loaded as `config` says with the region formed, grown by a chain of objects over
+/// `regions` compaction regions above a garbage object: each object's slots `nil` — a region
+/// object — but its count and its link, and one in eight naming a method, so that a slide of the
+/// chain moves references into the region. Answers the garbage's root index too.
+fn grown(image: &Image, config: HeapConfig, regions: usize) -> (Heap, RootSet, usize) {
+    let (mut heap, mut roots) = load(image, config);
+    let c = classes(&heap);
+    let w = heap.worker();
+    let garbage = heap
+        .alloc(w, &mut roots, AllocRequest::pointers(c.pointers, 98))
+        .unwrap();
+    let at = roots.len();
+    roots.push(garbage);
+    let mut words = 0;
+    let mut k = 0usize;
+    let mut before: Option<Oop> = None;
+    while words < regions * REGION_WORDS {
+        let o = heap
+            .alloc(w, &mut roots, AllocRequest::pointers(c.pointers, 30))
+            .unwrap();
+        heap.set_slot(o, 1, Oop::small_integer(k as i64).unwrap());
+        if k.is_multiple_of(8) {
+            let m = method(&heap, &roots, 1 + k % (METHODS - 1));
+            heap.set_slot(o, 2, m);
+        }
+        if let Some(b) = before {
+            heap.set_slot(b, 0, o);
+        }
+        before = Some(o);
+        roots.push(o);
+        words += 32;
+        k += 1;
+    }
+    (heap, roots, at)
+}
+
+/// ADR-034 A.4 as amended (D132) with the region (H.3; slice WS-FC4's finding): a heap whose load
+/// formed the region slides nearly whole once its garbage is dropped, cut into shadows (a cap of
+/// 4, a pool of 3 buffers), and equals the layout oracle word for word — the active semispace,
+/// the region's words, the chunk table, the `IdTable`, the roots, the counts — at every thread
+/// count, the shadows taken in the job's order and first (so that one thread too slides shadows
+/// into buffers): a shadow's buffer leaves its references into the region, `nil` among them, as
+/// they are. Before the fix the rewrite of a buffer's words took them for the semispace's.
+#[test]
+fn a_slide_cut_into_shadows_leaves_the_references_into_the_region_as_they_are() {
+    let image = image();
+    let regions = 40;
+    let run = |config: HeapConfig, by_oracle: bool| -> Vec<(Snapshot, Vec<u64>)> {
+        let (mut heap, mut roots, garbage) = grown(&image, config, regions);
+        (0..2)
+            .map(|round| {
+                if round == 1 {
+                    roots.oops.remove(garbage);
+                }
+                let before = heap.stats();
+                if by_oracle {
+                    heap.collect_by_slide_oracle(&mut [&mut roots]);
+                } else {
+                    heap.collect(&mut [&mut roots]);
+                }
+                (Snapshot::of(&heap, &roots, &before), region_words(&heap))
+            })
+            .collect()
+    };
+    let oracle = run(config(1), true);
+    let mut runs: Vec<(u32, Eager)> = counts().into_iter().map(|t| (t, Eager::Off)).collect();
+    runs.extend(counts().into_iter().map(|t| (t, Eager::First)));
+    for (threads, eager) in runs {
+        let _switches = ShadowSwitches::set(4, 3, eager);
+        let compacted = run(compacting(threads), false);
+        let what = format!("{threads} threads, {eager:?}");
+        let slide = last_slide().expect("a compaction ran");
+        assert!(
+            slide.plan.shadows > 0,
+            "{what}: the slide is cut into shadows: {slide:?}"
+        );
+        if eager == Eager::First {
+            assert!(
+                slide.buffered > 0,
+                "{what}: a shadow slid into a buffer: {slide:?}"
+            );
+        }
+        for (round, ((snapshot, region), (expected, expected_region))) in
+            compacted.iter().zip(&oracle).enumerate()
+        {
+            if let Some(d) = snapshot.difference(expected) {
+                panic!("{what}, round {}: {d}", round + 1);
+            }
+            assert!(
+                region == expected_region,
+                "{what}, round {}: the region's words differ",
+                round + 1
+            );
+        }
+    }
+}
