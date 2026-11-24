@@ -38,7 +38,7 @@ Errors. Unknown operations get the error tag unknownOperation, unreadable reques
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting' ],
 	#category : 'Web-Tools'
 }
 
@@ -945,7 +945,7 @@ ToolSession >> dispatch: op args: args id: id [
 { #category : #operations }
 ToolSession >> evaluate: args id: id [
 	"eval.evaluate { source, arguments?, printLimit? }: the result's printString and class name, or the failure's description; either way with the compiler's boundary-capture warnings under 'warnings' when there are any (slice A13). Since slice WS-MC1a (ADR-035 E.2, E.6, J.3): arguments, inspector handles of this session's table, are the arguments of the block the source answers, valued in this evaluation — [:shape | shape area], the standard form (D6), no new syntax —, notFound for a handle the table does not hold, the evaluation failing when the source answers no block of that many arguments; printLimit cuts the print string at that many characters with a mark saying how much was cut (describe:printLimit:), which the MCP endpoint asks for; and every evaluation passes the change journal's one seam (journalEvaluation:handles:outcome:printed:) with its source, the number of handles, its outcome and its print string or failure text — recorded before the reply, and on a cancellation as the turn unwinds — while it runs under ChangeJournal origin bound to this session's origin, so the change records it makes carry the workspace's handle."
-	| source handles count objects printLimit warnings var result var journaled |
+	| source handles count objects printLimit warnings since var result var journaled |
 	source := args at: 'source' ifAbsent: [ nil ].
 	(source isKindOf: String) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'eval.evaluate needs a source string' ].
 	handles := args at: 'arguments' ifAbsent: [ nil ].
@@ -960,6 +960,7 @@ ToolSession >> evaluate: args id: id [
 			self inspectedAt: each ifAbsent: [
 				^ self replyError: id tag: 'notFound' text: 'no inspected object under the argument handle ', each printString, ': it was released, or dropped as the least recently handed out of ', self class inspectedObjectsLimit printString, ' — evaluate again to have a handle' ] ] ].
 	warnings := self warningsFor: source.
+	since := RuntimeDiagnostics codeModificationEpoch.
 	result := nil.
 	journaled := false.
 	[ ChangeJournal origin: self origin during: [
@@ -967,13 +968,13 @@ ToolSession >> evaluate: args id: id [
 			on: Error
 			do: [ :ex |
 				journaled := true.
-				self journalEvaluation: source handles: count outcome: #failed printed: (self failureText: ex).
+				self journalEvaluation: source handles: count outcome: #failed printed: (self failureText: ex) since: since.
 				self replyEvaluationFailed: id exception: ex warnings: warnings.
 				ex return: nil ] ].
 	  result isNil ifFalse: [
 		journaled := true.
-		self journalEvaluation: source handles: count outcome: #succeeded printed: (result at: 'printString') ] ]
-		ensure: [ journaled ifFalse: [ self journalEvaluation: source handles: count outcome: #cancelled printed: nil ] ].
+		self journalEvaluation: source handles: count outcome: #succeeded printed: (result at: 'printString') since: since ] ]
+		ensure: [ journaled ifFalse: [ self journalEvaluation: source handles: count outcome: #cancelled printed: nil since: since ] ].
 	result isNil ifTrue: [ ^ self ].
 	warnings isEmpty ifFalse: [ result at: 'warnings' put: warnings ].
 	self reply: id result: result
@@ -994,14 +995,22 @@ ToolSession >> valueOf: aSource with: someObjectsOrNil [
 
 { #category : #'change journal' }
 ToolSession >> journalEvaluation: aSource handles: anInteger outcome: aSymbol printed: aStringOrNil [
-	"The change journal's one seam for an evaluation (ADR-035 J.3, J.9; slice WS-MC1a): its source, the number of handles passed as its block's arguments (never their objects), its outcome — #succeeded, #failed, #cancelled — and its print string or failure text (the entry cuts it), with this session's origin, the workspace handle."
+	"journalEvaluation:handles:outcome:printed:since: with the epoch the evaluation began at unknown."
+	self journalEvaluation: aSource handles: anInteger outcome: aSymbol printed: aStringOrNil since: nil
+]
+
+{ #category : #'change journal' }
+ToolSession >> journalEvaluation: aSource handles: anInteger outcome: aSymbol printed: aStringOrNil since: anEpochOrNil [
+	"The change journal's one seam for an evaluation (ADR-035 J.3, J.9; slice WS-MC1a): its source, the number of handles passed as its block's arguments (never their objects), its outcome — #succeeded, #failed, #cancelled — and its print string or failure text (the entry cuts it), with this session's origin, the workspace handle. Since slice WS-RJ1 the code-modification epoch when it began (anEpochOrNil) too, so that the journal's reader tells an evaluation that changed code through a primitive, which announces nothing (J.9)."
 	ChangeJournal record: (ChangeJournalEntry
 		evaluation: aSource
 		handles: anInteger
 		outcome: aSymbol
 		printString: aStringOrNil
+		since: anEpochOrNil
 		epoch: RuntimeDiagnostics codeModificationEpoch
-		workspace: self origin)
+		workspace: self origin
+		writer: self writer)
 ]
 
 { #category : #'change journal' }
@@ -1012,24 +1021,44 @@ ToolSession >> journalTestRun: aSelectionString counts: someCounts outcome: aSym
 		counts: someCounts
 		outcome: aSymbol
 		epoch: RuntimeDiagnostics codeModificationEpoch
-		workspace: self origin)
+		workspace: self origin
+		writer: self writer)
 ]
 
 { #category : #'change journal' }
 ToolSession >> applyCodeChange: aCodeChange [
-	"One PackageManager apply: of aCodeChange for this session (ADR-021 C.1): its CodeChangeResult, or the CodeChangeRefusal. Since slice WS-MC1a (ADR-035 J.3, J.9) the request carries this session's origin — the workspace handle the manager's journal entry and change records carry — and whether a files entry follows: with a sources writer this session records the files it wrote for the change (journalFilesOf:change:), an empty list included, so that the manager's entry announcing them and this one are a pair."
+	"One PackageManager apply: of aCodeChange for this session (ADR-021 C.1): its CodeChangeResult, or the CodeChangeRefusal. Since slice WS-MC1a (ADR-035 J.3, J.9) the request carries this session's origin — the workspace handle the manager's journal entry and change records carry — and whether a files entry follows: with a sources writer this session records the files it wrote for the change (journalFilesOf:change:), an empty list included, so that the manager's entry announcing them and this one are a pair. Since slice WS-RJ1, within expecting:during: — a replay of an offered entry (J.4 item 4) — the request carries the prior state the entry found, and the manager refuses it as stale unless its target is still in that state."
 	^ PackageManager
 		apply: aCodeChange
 		origin: self origin
+		writer: self writer
 		filesFollow: sourcesWriter notNil
+		expecting: expecting
 		ifRefused: [ :refusal | refusal ]
+]
+
+{ #category : #'change journal' }
+ToolSession >> writer [
+	"Who I am to the change journal (slice WS-RJ1; the administrator's decision D139, several writers sharing one image): 'workspace w…' when I work for an MCP workspace (origin), 'browser session 3' for a browser tab's session, 'mcp' for the MCP endpoint's own session answering a call that names no workspace."
+	self origin isNil ifFalse: [ ^ 'workspace ', self origin ].
+	number isNil ifFalse: [ ^ 'browser session ', number printString ].
+	^ 'mcp'
+]
+
+{ #category : #'change journal' }
+ToolSession >> expecting: aPriorStateTextOrNil during: aBlock [
+	"Evaluate aBlock with every code change it applies expecting aPriorStateTextOrNil — the prior state an offered journal entry found, as ChangeJournal textOfState: writes it — and answer its value (slice WS-RJ1; ADR-035 J.4 item 4: a replay is applied only if its target is as the entry found it)."
+	| previous |
+	previous := expecting.
+	expecting := aPriorStateTextOrNil.
+	^ aBlock ensure: [ expecting := previous ]
 ]
 
 { #category : #'change journal' }
 ToolSession >> journalFilesOf: someFiles change: aCodeChangeResult [
 	"The change journal's files entry of the code change aCodeChangeResult answered (ADR-035 J.3, J.9; the integrator's ruling within D122): the files the sources writer wrote for it, possibly none, keyed by the change's sequence number, which the manager's turn assigned, through the same seam as the manager's entry — recorded before the reply. Nothing without a sources writer, when the manager's entry said that no files follow."
 	sourcesWriter isNil ifTrue: [ ^ self ].
-	ChangeJournal record: (ChangeJournalEntry filesWritten: someFiles sequence: aCodeChangeResult sequence epoch: aCodeChangeResult epoch workspace: self origin)
+	ChangeJournal record: (ChangeJournalEntry filesWritten: someFiles sequence: aCodeChangeResult sequence epoch: aCodeChangeResult epoch workspace: self origin writer: self writer)
 ]
 
 { #category : #'change journal' }

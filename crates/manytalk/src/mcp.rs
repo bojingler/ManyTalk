@@ -168,7 +168,8 @@ pub enum ToolProfile {
     /// Every tool of the table (the default).
     #[default]
     All,
-    /// The read-only profile: browsing, the transcript, `image_info` and the diagnostics.
+    /// The read-only profile: browsing, the transcript, `image_info`, the diagnostics and
+    /// `checkpoint` (it writes the change journal, not code; slice WS-RJ1).
     Read,
 }
 
@@ -1003,26 +1004,81 @@ fn setup_answer(
 enum Served {
     /// The carrier's `serve` returned: the endpoint stopped.
     Stopped,
+    /// The carrier's `serve` answered a restart request (`rewind_image`, ADR-035 J.7): the image
+    /// stopped for the body to recover and serve a new one over the same channel.
+    Restart(String),
     /// The stop did not finish within its limit.
     Overtaken(Ended),
     /// The serving process failed.
     Failed(String),
 }
 
-/// The body: builds and loads the image, starts the endpoint over `channel` and serves until the
-/// channel's input ends, then stops cleanly (the module documentation). `progress` is updated as
-/// the host loop goes.
+/// How one image's service ended.
+enum Service {
+    /// The command's exit.
+    Exit(ExitCode),
+    /// A restart request of the image's (`rewind_image`, ADR-035 J.7), as JSON text.
+    Restart(String),
+}
+
+/// The body: opens the project's change journal — recovering a session a crash left (ADR-035
+/// J.4; [`crate::journal`]) —, builds and loads the image, starts the endpoint over `channel` and
+/// serves until the channel's input ends, then stops cleanly (the module documentation). A
+/// `rewind_image` stops the image, recovers its files to the unit it names and serves a new
+/// image over the same channel, which answers the call (J.7). `progress` is updated as the host
+/// loop goes.
 pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> ExitCode {
-    let code = match serve_body(config, channel, progress) {
-        Ok(code) => code,
-        Err(message) => {
-            errln!("manytalk mcp: {message}");
-            ExitCode::from(1)
+    let journal = config
+        .project
+        .as_ref()
+        .and_then(|project| crate::journal::open_for(project, "mcp"));
+    let mut config = config.clone();
+    let code = loop {
+        match serve_body(&config, channel, progress, journal.as_ref()) {
+            Ok(Service::Exit(code)) => break code,
+            Ok(Service::Restart(request)) => {
+                let Some(journal) = &journal else {
+                    errln!("manytalk mcp: a restart was asked without a change journal; stopping");
+                    break ExitCode::from(1);
+                };
+                errln!("manytalk mcp: {}", restart(journal, &request));
+                if let Some(project) = &mut config.project
+                    && let Ok(names) =
+                        mt_syntax::tonel::package_names(&project.project.sources_root())
+                {
+                    // A rewind may take back or bring back an application package (B.4).
+                    project.application = names;
+                }
+            }
+            Err(message) => {
+                errln!("manytalk mcp: {message}");
+                break ExitCode::from(1);
+            }
         }
     };
     let _ = channel.output.close(Duration::from_millis(200));
     progress.enter(Phase::Stopped);
     code
+}
+
+/// A restart request's recovery (J.7): `{ unit, force, pending }`, the unit to rewind to (the
+/// last closed one when null), whether hand edits are restored over, and the call the next image
+/// answers. Answers a sentence for standard error.
+fn restart(journal: &crate::journal::Journal, request: &str) -> String {
+    let parsed = crate::journal::parse_restart(request);
+    match parsed {
+        Ok((unit, force, pending)) => match journal.rewind(unit, force, pending.clone()) {
+            Ok(note) => format!("rewind_image: {note}"),
+            Err(reason) => {
+                journal.rewind_failed(&reason, pending);
+                format!("rewind_image could not recover ({reason}); the files are as they were")
+            }
+        },
+        Err(reason) => {
+            journal.rewind_failed(&reason, crate::journal::Value::Null);
+            format!("rewind_image's request did not read ({reason})")
+        }
+    }
 }
 
 /// The stop of a start the channel's end overtook (the review's m4): the clean stop's exit, with
@@ -1041,11 +1097,12 @@ fn serve_body(
     config: &Body,
     channel: &Arc<Channel>,
     progress: &HostProgress,
-) -> Result<ExitCode, String> {
+    journal: Option<&Arc<crate::journal::Journal>>,
+) -> Result<Service, String> {
     // The review's m4: the channel's end is read between the start's steps; the build and the
     // image's load are single steps of the host's and run to their end first (C.3).
     if let Some(ended) = channel.input.ended() {
-        return Ok(stopped_before_serving(ended));
+        return Ok(Service::Exit(stopped_before_serving(ended)));
     }
     progress.enter(Phase::Building);
     let sources_root = match &config.project {
@@ -1063,7 +1120,7 @@ fn serve_body(
         None => ensure_image(config.image.as_deref(), "mcp")?,
     };
     if let Some(ended) = channel.input.ended() {
-        return Ok(stopped_before_serving(ended));
+        return Ok(Service::Exit(stopped_before_serving(ended)));
     }
     progress.enter(Phase::Loading);
     // Sleeps in real time (ADR-011 notes "WS-K3"), as under `serve`.
@@ -1074,13 +1131,15 @@ fn serve_body(
     let mut session =
         Session::open_with(&image, false, &options).map_err(|error| error.to_string())?;
     if let Some(ended) = channel.input.ended() {
-        return Ok(stopped_before_serving(ended));
+        return Ok(Service::Exit(stopped_before_serving(ended)));
     }
     session.warn_if_pre_boot("mcp");
     session.settings.discard_transcript.set(true);
     session.settings.transcript_to_stderr.set(true);
     *session.settings.sources_root.borrow_mut() = sources_root.clone();
     *session.settings.channel.borrow_mut() = Some(Arc::clone(channel));
+    // ADR-035 J.3 (slice WS-RJ1): the project's journal, which the endpoint reads at its start.
+    *session.settings.journal.borrow_mut() = journal.cloned();
 
     let release = env!("CARGO_PKG_VERSION").to_string();
     let mut host: Vec<(&str, String)> = vec![
@@ -1118,7 +1177,7 @@ fn serve_body(
     let pair = loop {
         if let Some(ended) = channel.input.ended() {
             session.stop_workers();
-            return Ok(stopped_before_serving(ended));
+            return Ok(Service::Exit(stopped_before_serving(ended)));
         }
         let outcome = session.run(pid, None, Some(Instant::now() + SLICE));
         progress.slice_ended(session.heap.collections());
@@ -1197,7 +1256,13 @@ fn serve_body(
         progress.slice_ended(session.heap.collections());
         match outcome {
             Outcome::Timeout => {}
-            Outcome::Step(Step::Done(_)) => break Served::Stopped,
+            // A String answered is the endpoint's restart request (`rewind_image`, J.7).
+            Outcome::Step(Step::Done(answer)) => {
+                break match restart_request(&session, answer) {
+                    Some(request) => Served::Restart(request),
+                    None => Served::Stopped,
+                };
+            }
             other => break Served::Failed(describe(&other)),
         }
         crate::serve::deliver_reports(&mut session, &mut deliveries);
@@ -1225,6 +1290,14 @@ fn serve_body(
     }
     session.drain_transcript(Some(deadline.max(Instant::now() + SLICE)));
     crate::serve::flush_reports(&session);
+    if let Served::Restart(request) = served {
+        // The channel stays: the next image serves it (J.7).
+        if let Some(file) = token_file {
+            file.remove();
+        }
+        session.stop_workers();
+        return Ok(Service::Restart(request));
+    }
     let written = channel.output.close(
         deadline
             .saturating_duration_since(Instant::now())
@@ -1261,8 +1334,16 @@ fn serve_body(
             errln!("manytalk mcp: the endpoint stopped serving: {report}");
             ExitCode::from(1)
         }
+        Served::Restart(_) => unreachable!("a restart returned above"),
     };
-    Ok(code)
+    Ok(Service::Exit(code))
+}
+
+/// The serving process's answer as a restart request: a String (`McpStdio >> serve` answers the
+/// endpoint's `rewind_image` request so, `nil` at an ordinary stop).
+fn restart_request(session: &Session, answer: Oop) -> Option<String> {
+    (answer.is_reference() && session.heap.format(answer) == Format::Bytes)
+        .then(|| String::from_utf8_lossy(session.heap.bytes(answer)).into_owned())
 }
 
 /// `--list-tools` (H.5): the tool table of a fresh image, one definition a line.

@@ -755,19 +755,19 @@ McpEndpointTest >> testACodeChangeWithoutItsFilesEntryLeavesItsFilesUnattributed
 
 { #category : #'tests - journal' }
 McpEndpointTest >> testTheSeamHasNoSecondPath [
-	"One seam (J.9), structurally: the method primitives are sent, outside the test packages, only by the methods that announce their change or that PackageManager's turn runs — Behavior >> addSelector:withMethod: and removeSelector: (System's), and PackageManager's own —, a CodeChange is applied (applyIn:) only by PackageManager >> apply:origin:filesFollow:throughTools:, and outside PackageManager and the tests the only sender of any of the manager's apply requests is ToolSession >> applyCodeChange:, so that no tool's code change bypasses it (a definePackage: sending apply:ifRefused: itself fails here)."
+	"One seam (J.9), structurally: the method primitives are sent, outside the test packages, only by the methods that announce their change or that PackageManager's turn runs — Behavior >> addSelector:withMethod: and removeSelector: (System's), and PackageManager's own —, a CodeChange is applied (applyIn:) only by PackageManager >> apply:origin:writer:filesFollow:throughTools:expecting: (since slice WS-RJ1 the seam's turn, with the writer and a replay's expected prior state; apply:origin:filesFollow:throughTools: delegates to it), and outside PackageManager and the tests the only sender of any of the manager's apply requests is ToolSession >> applyCodeChange:, so that no tool's code change bypasses it (a definePackage: sending apply:ifRefused: itself fails here)."
 	| var senders |
 	#(#primAddSelector:withMethod: #primRemoveSelector:) do: [ :selector |
 		senders := (PackageManager sendersOf: selector) reject: [ :each | ((Smalltalk at: (each at: 1)) package ifNil: [ '' ]) asString endsWith: 'Tests' ].
 		self assert: (senders allSatisfy: [ :each | (each at: 1) == #Behavior or: [ (each at: 1) == #PackageManager ] ]) description: selector printString, ' sent by ', senders printString ].
 	senders := PackageManager sendersOf: (#(#applyIn:) at: 1).
-	self assert: #(#(#PackageManager #instance #apply:origin:filesFollow:throughTools:)) equals: (senders collect: [ :each | each asArray ]) asArray.
-	#(#apply: #apply:ifRefused: #apply:origin:filesFollow:ifRefused: #apply:origin:filesFollow:throughTools:) do: [ :selector |
+	self assert: #(#(#PackageManager #instance #apply:origin:writer:filesFollow:throughTools:expecting:)) equals: (senders collect: [ :each | each asArray ]) asArray.
+	#(#apply: #apply:ifRefused: #apply:origin:filesFollow:ifRefused: #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:expecting:ifRefused: #apply:origin:writer:filesFollow:throughTools:expecting:) do: [ :selector |
 		senders := ((PackageManager sendersOf: selector)
 			reject: [ :each | (each at: 1) == #PackageManager or: [ self isTestClass: (Smalltalk at: (each at: 1)) ] ])
 			collect: [ :each | each asArray ].
 		self assert: (senders allSatisfy: [ :each | each = #(#ToolSession #instance #applyCodeChange:) ]) description: selector printString, ' sent by ', senders printString ].
-	self assert: (((PackageManager sendersOf: (#(#apply:origin:filesFollow:ifRefused:) at: 1)) collect: [ :each | each asArray ]) includes: #(#ToolSession #instance #applyCodeChange:))
+	self assert: (((PackageManager sendersOf: (#(#apply:origin:writer:filesFollow:expecting:ifRefused:) at: 1)) collect: [ :each | each asArray ]) includes: #(#ToolSession #instance #applyCodeChange:))
 ]
 
 { #category : #'tests - protocol' }

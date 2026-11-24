@@ -470,6 +470,20 @@ records them instead, through the same seam, as a `#filesWritten` entry keyed by
 sequence number — a package change advances no epoch —, an empty list included (the integrator's
 ruling within D122).
 
+*Amendment (ADR-035 J.3, J.4, J.9; D122, D139; slice WS-RJ1, 2026-11-24): the writer and a
+replay's expectation.* The seam's turn is `apply: aCodeChange origin: anOriginOrNil writer:
+aWriterOrNil filesFollow: aBoolean throughTools: aToolBoolean expecting: aPriorStateTextOrNil`
+(`apply:origin:filesFollow:throughTools:` delegates to it); a tool's request is `PackageManager
+apply:origin:writer:filesFollow:expecting:ifRefused:`, which `ToolSession >> applyCodeChange:`
+sends. The entry names the change's **writer** — `workspace w…`, `browser session n`, `mcp`,
+`evaluation …` (`ToolSession >> writer`, `ChangeJournal writerFor:throughTools:`) —, so that
+recovery tells whose change is whose. With an **expectation** — a replay of an offered journal
+entry — the turn reads the target's prior state (`priorStateOf:`, written as `ChangeJournal
+textOfState:` writes it) before anything is applied and refuses the change as `stale`, naming then
+and now, unless it is the state the entry recorded (`ChangeJournal state:matches:`: equal, or a
+method's source with the same words, since a rebuilt image reads a method back from its Tonel file
+with other whitespace); a refusal leaves the image as it was, as every refusal does.
+
 **C.2 One method change, end to end** (the browser's save, D.1): `code.save` → the session's
 task sends `PackageManager apply: (MethodSave class: C side: s source: text category: cat
 epoch: e)` → in the manager's turn: (1) `MethodCompiler compile: text in: C` (or `C class`)
@@ -803,6 +817,18 @@ rewrite the Tonel files — then `manytalk verify` and `build` see the change, a
 truth" holds live. Recommendation: accept it; it is the only way the editing half completes the
 development loop, and the surface is one flag and one primitive confined to one directory, stated
 in `SECURITY.md`. Default until decided: not built; `code.export` only.
+
+*Amendment (ADR-035 J.3, J.4, J.7; D122; slice WS-RJ1, 2026-11-24): the writer's snapshot and the
+host's restoration.* Under a project's change journal (`manytalk mcp --project`, `serve --project
+--mcp`) a unit's snapshot of the sources root is taken in the sources writer's turn
+(`SourcesWriter >> snapshotUnit:`, the host's `sourcesSnapshot`), so that it never sees half a
+change; and the host follows every `fileWrite` into the root — its new hash noted before the write
+starts, kept once it succeeded —, so that the comparison before each MCP call (`sourcesCompare`)
+knows what the root should hold and the journal's files entries name what was written
+(`sourcesWritten`). Recovery (J.4) restores files from the journal's store and removes a file the
+image made after the unit, as the host's work before the build, confined to the Tonel files of the
+root's package directories under `mt_net::sources`' rules, as `fileWrite` is; the writer itself
+still deletes nothing.
 
 **D.7 Completeness of the process, actor and region inspectors**, against their documents
 (`docs/web-tools.md`, ADR-017 F, ADR-018 K, ADR-019 N, ADR-020 N): "complete" means the
