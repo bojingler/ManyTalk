@@ -4921,7 +4921,7 @@ parent secret, the review's M1); `tests/supervisor.rs` there.
 ### After the review (2026-11-24)
 
 The independent review of the slice and the coordinator's rulings: M1 to M4, m5 to m9 and n10, n11
-fixed before the batch; the seam with WS-MV5 prepared for the batch's merge. 20:09 to 21:xx.
+fixed before the batch; the seam with WS-MV5 prepared for the batch's merge. Begun 20:09.
 
 - **M1, security: the greeting went to anyone.** `mt-net` wrote the child's greeting to every
   connection of the private port, so a local process learnt it, bound the port once the child was
@@ -4990,3 +4990,13 @@ the parent removes a dead child's at the restart (`remove_child_leftovers`, by t
 tests that read `build/mcp.lock` read its pid, which WS-MV5 keeps; and
 `a_second_supervised_mcp_stays_read_only_across_a_restart`, ignored until the batch, is the leg
 for a second supervised `mcp`.
+
+**Checks after the review** (the release machine, shared; debug builds but the suite):
+`tests/supervisor.rs` 11 legs (one ignored) three times in a row and twice more beside the `serve`
+and `mcp` suites running at once; `tests/mcp.rs` 16 beside them; `tests/serve.rs` 36,
+`tests/journal.rs` 5, `tests/cli.rs` 4, `manytalk`'s unit tests 117 and `mt-net`'s pass (beside
+the load, `serve`'s `SIGINT` leg met its own environment's ignored `SIGINT`, a background job's,
+and took that branch; alone it passes); clippy (`-D warnings`, all targets) of `manytalk` and
+`mt-net` for macOS and `x86_64-pc-windows-msvc`, rustdoc (`-D warnings`) of both for both,
+rustfmt, `tools/docs_check.py`, `tools/cli_doc_check.py`; the image suite once on the release
+binary: 2026 tests, 1896 passed, 130 skipped, none failed.
