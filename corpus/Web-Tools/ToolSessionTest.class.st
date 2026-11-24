@@ -3781,3 +3781,86 @@ ToolSessionTest >> testActivityWantsAListener [
 	"activity.subscribe (ADR-035 K.3; slice WS-MV2) subscribes with the listener actor, which a session the test makes has none of: unavailable."
 	self assert: 'unavailable' equals: ((self errorOf: (self ask: (ToolSession on: connection) op: 'activity.subscribe' args: Dictionary new)) at: 'tag')
 ]
+
+{ #category : #'tests - views' }
+ToolSessionTest >> testASaveOnAnEpochBeforeANewVersionIsStale [
+	"A new version that brings its own methods replaces every method of the class (WS-MV2's review, M1; SystemChangeNotifier class >> replacesMethods:): a save of one of them on an epoch read before is refused stale — as a save after another writer's method save is —, the new version's method kept."
+	| session package name keys var epoch var refusal |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'MV2Versioned') asString.
+	keys := ', #superclass : #IdentityObject, #instVars : [ ''a'' ], #category : ''MV2'''.
+	[ self assert: 'classDefined' equals: (((self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys. 'comment'. 'x'. 'methods'. { self args: { 'side'. 'instance'. 'source'. 'area ^ 1'. 'category'. 'geometry' } } })) at: 'result') at: 'change').
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	self assert: 'classVersioned' equals: (((self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''a'', ''b'' ], #category : ''MV2'''. 'comment'. 'x'. 'newVersion'. true. 'methods'. { self args: { 'side'. 'instance'. 'source'. 'area ^ 2'. 'category'. 'geometry' } } })) at: 'result') at: 'change').
+	refusal := PackageManager apply: (MethodSave className: name asSymbol side: #instance source: 'area ^ 3' category: 'geometry' epoch: epoch) ifRefused: [ :each | each ].
+	self assert: refusal isRefusal.
+	self assert: #stale equals: refusal tag.
+	self assert: 2 equals: (Smalltalk at: name asSymbol) new area ]
+		ensure: [
+			self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
+			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'tests - views' }
+ToolSessionTest >> testASaveOnAnEpochBeforeARemovalAndARedefinitionIsStale [
+	"A class removed and defined again under its name replaces every method of the class (WS-MV2's review, M1): a save of one of them on an epoch read before the removal is refused stale, the redefinition's method kept."
+	| session package name keys var epoch var refusal |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'MV2Redefined') asString.
+	keys := ', #superclass : #IdentityObject, #instVars : [ ''a'' ], #category : ''MV2'''.
+	[ self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys. 'comment'. 'x'. 'methods'. { self args: { 'side'. 'instance'. 'source'. 'area ^ 1'. 'category'. 'geometry' } } }).
+	self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'instance'. 'source'. 'area ^ 11'. 'category'. 'geometry' }).
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
+	self assert: 'classDefined' equals: (((self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys. 'comment'. 'x'. 'methods'. { self args: { 'side'. 'instance'. 'source'. 'area ^ 2'. 'category'. 'geometry' } } })) at: 'result') at: 'change').
+	refusal := PackageManager apply: (MethodSave className: name asSymbol side: #instance source: 'area ^ 3' category: 'geometry' epoch: epoch) ifRefused: [ :each | each ].
+	self assert: refusal isRefusal.
+	self assert: #stale equals: refusal tag.
+	self assert: 2 equals: (Smalltalk at: name asSymbol) new area ]
+		ensure: [
+			self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
+			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'tests - views' }
+ToolSessionTest >> testAClassPaneSaveOverARemovedClassIsAConflict [
+	"A class pane's save naming its base, its class removed since, is refused stale { removed: true } and defines nothing (WS-MV2's review, m1): never a class made again silently."
+	| session package name keys var info var error |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'MV2Removed') asString.
+	keys := ', #superclass : #IdentityObject, #instVars : [ ''a'' ], #category : ''MV2'''.
+	[ self define: (self header: name keys: keys) in: package through: session.
+	info := (self ask: session op: 'code.class' args: (self args: { 'name'. name })) at: 'result'.
+	self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
+	error := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. info at: 'definition'. 'comment'. 'Mine.'. 'base'. (self args: { 'definition'. info at: 'definition'. 'comment'. info at: 'comment'. 'state'. info at: 'state' }) })).
+	self assert: { 'stale'. true. nil } equals: { error at: 'tag'. error at: 'removed'. error at: 'definition' }.
+	self deny: (Smalltalk includesKey: name asSymbol) ]
+		ensure: [ self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'tests - views' }
+ToolSessionTest >> testTheManagerComparesAClassBaseInItsTurn [
+	"A class pane's base reaches PackageManager's turn (WS-MV2's review, m5): code.class answers state, the class's deciding parts as the manager compares them (PackageManager classStateOf:); a header change expecting { state. comment } is refused stale when the comment is no longer the base's, and applied when both are."
+	| session package name keys var info var state var refusal var outcome |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'MV2Turn') asString.
+	keys := ', #superclass : #IdentityObject, #instVars : [ ''a'' ], #category : ''MV2'''.
+	[ self define: (self header: name keys: keys) in: package through: session.
+	info := (self ask: session op: 'code.class' args: (self args: { 'name'. name })) at: 'result'.
+	state := PackageManager classStateOf: name.
+	self assert: state equals: (info at: 'state').
+	refusal := PackageManager apply: (ClassUpdate className: name asSymbol definition: (info at: 'definition') comment: 'Mine.') origin: nil writer: nil filesFollow: false expecting: { state. 'Not the comment.' } asReadOnlyCopy ifRefused: [ :each | each ].
+	self assert: refusal isRefusal.
+	self assert: #stale equals: refusal tag.
+	self assert: (info at: 'comment') equals: (Smalltalk at: name asSymbol) comment.
+	outcome := PackageManager apply: (ClassUpdate className: name asSymbol definition: (info at: 'definition') comment: 'Mine.') origin: nil writer: nil filesFollow: false expecting: { state. info at: 'comment' } asReadOnlyCopy ifRefused: [ :each | each ].
+	self deny: outcome isRefusal.
+	self assert: 'Mine.' equals: (Smalltalk at: name asSymbol) comment ]
+		ensure: [
+			self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
+			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]

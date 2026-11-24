@@ -38,7 +38,7 @@ Errors. Unknown operations get the error tag unknownOperation, unreadable reques
 
 The stream of code changes and the dependency registry (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV1). changes.subscribe { since?, life? } (life since the review's n3: the stream's run, answered beside seq, a since of another run replayed as a gap) subscribes this session's stream queue (changeQueueCapacity items) with SystemChangeNotifier, counting what it misses — with since, replaying from the notifier's ring in the same turn (subscribeCountingGaps:since:) — and answers { seq }, the seq published last; run pushes each record as changes.changed { kind, class, side, selector, epoch, seq, package, origin, workspace, time } (describeStreamChange:; origin the record's writer, time when it was made) and each gap mark as changes.gap { lost }, flushing the notifier every streamFlushMillis meanwhile so that the backstop's gaps reach the tab (flushStreamIfDue; the review's m1); changes.unsubscribe and the end of the session withdraw it. Until the browser's views register what they show (WS-MV2: CodeAspect >> addDependent: with CodeDependent tab: number view: aViewId notifying: …), a subscribed tab is a dependent of every aspect. My writer — 'workspace w…', 'browser session 3' (an evaluator's its session's, sessionNumber), 'mcp' — is the owner word of my dependent; an evaluation and a test run of mine run under ChangeJournal writer bound to 'evaluation in ' and it (asEvaluationDo:), so that the records they make name them, and the end of the session releases my registrations (releaseRegistrations).
 
-The page's views and several writers (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV2). changes.watch { view, items } registers what one view of the page shows — the browser's lists and panes are the view 'browser' — as CodeAspects (aspectOf:), replacing what it registered before (watchView:id:): each view is a dependent of its own, my writer and the view (dependentOfView:queue:, CodeDependent tab:view:notifying:'s form), with a queue of its own (a ToolView), which run drains into changes.changed { view, aspect, … } and changes.gap { view, lost, dropped? } (viewOutput:of:); my tab's own changes reach none of its views (the registry re-bases them), and the page applies its own evaluations' from the stream. The editor's base: code.save { absent: true } of a New method pane and code.defineClass { absent: true } of a New class pane are applied expecting the target's absence in PackageManager's turn (applyExpectingAbsent:change:, the replay's check of WS-RJ1) and refused stale { exists: true } once another writer made it (replyExists:text:); code.defineClass { base: { definition, comment } } of the class pane over an existing class is refused stale { definition, comment } — theirs — when the class's header or comment is no longer what the pane loaded (replyClassStale:class:, compared in my process before the manager's turn); a method's stale refusal no longer invites a second save: the page compares. changes.list { limit? } answers the ring's latest records newest first and changes.versions { seq } a record's two sources (the Changes view); changes.marks answers what the MCP workspaces' registrations name (SystemChangeNotifier aspectsWithOwnersBeginning:), the browser's marks. activity.subscribe subscribes my activity queue with the listener actor (HttpServer >> subscribeActivity:), whose records of sessions and workspaces opened and closed and of evaluations started, ended and cancelled (noteActivity:, from forward:op:args:id: and deliver:) run pushes as activity events; activity.unsubscribe and the end of the session withdraw it. The end of the session releases every view's registrations with mine."
+The page's views and several writers (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV2). changes.watch { view, items } registers what one view of the page shows — the browser's lists and panes are the view 'browser' — as CodeAspects (aspectOf:), replacing what it registered before (watchView:id:): each view is a dependent of its own, my writer and the view (dependentOfView:queue:, CodeDependent tab:view:notifying:'s form), with a queue of its own (a ToolView), which run drains into changes.changed { view, aspect, … } and changes.gap { view, lost, dropped? } (viewOutput:of:); my tab's own changes reach none of its views (the registry re-bases them), and the page applies its own evaluations' from the stream. The editor's base: code.save { absent: true } of a New method pane and code.defineClass { absent: true } of a New class pane are applied expecting the target's absence in PackageManager's turn (applyExpectingAbsent:change:, the replay's check of WS-RJ1) and refused stale { exists: true } once another writer made it (replyExists:text:); code.defineClass { base: { definition, comment, state } } of the class pane over an existing class is refused stale { definition, comment, state } — theirs — when the class's header or comment is no longer what the pane loaded (replyClassStale:class:; the header compared in my process, the deciding parts and the comment again in PackageManager's turn, classBaseOf:class:), and stale { removed: true } when the class was removed since; a method's stale refusal no longer invites a second save: the page compares. changes.list { limit? } answers the ring's latest records newest first and changes.versions { seq } a record's two sources (the Changes view); changes.marks answers what the MCP workspaces' registrations name (SystemChangeNotifier aspectsWithOwnersBeginning:), the browser's marks. activity.subscribe subscribes my activity queue with the listener actor (HttpServer >> subscribeActivity:), whose records of sessions and workspaces opened and closed and of evaluations started, ended and cancelled (noteActivity:, from forward:op:args:id: and deliver:) run pushes as activity events; activity.unsubscribe and the end of the session withdraw it. The end of the session releases every view's registrations with mine."
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
@@ -1598,7 +1598,7 @@ ToolSession >> classDescription: args id: id [
 
 { #category : #'operations - browsing' }
 ToolSession >> describeClass: aClass [
-	"code.class's answer: the summary, the package, the comment, the variables, the header (definitionOf:), the value class's descriptor or the exception's schema, and since slice WS-E8.2 retired, version and, for a retired class, identityHash (ADR-021 C.5: code.class shows the version and whether it is retired)."
+	"code.class's answer: the summary, the package, the comment, the variables, the header (definitionOf:), the value class's descriptor or the exception's schema, and since slice WS-E8.2 retired, version and, for a retired class, identityHash (ADR-021 C.5: code.class shows the version and whether it is retired); since slice WS-MV2, for a class bound to its name, state — its deciding parts as PackageManager's turn compares them (classStateOf:), the class pane's base with the comment."
 	| result |
 	result := self classSummary: aClass.
 	result
@@ -1610,7 +1610,9 @@ ToolSession >> describeClass: aClass [
 		at: 'definition' put: (self definitionOf: aClass);
 		at: 'retired' put: (self isRetiredClass: aClass);
 		at: 'version' put: (self versionOf: aClass).
-	(self isRetiredClass: aClass) ifTrue: [ result at: 'identityHash' put: aClass identityHash ].
+	(self isRetiredClass: aClass)
+		ifTrue: [ result at: 'identityHash' put: aClass identityHash ]
+		ifFalse: [ result at: 'state' put: (self classStateOf: aClass) ].
 	aClass isValueClass ifTrue: [
 		aClass valueDescriptor ifNotNil: [ :descriptor | self describeValue: descriptor into: result ] ].
 	(ExceptionEscapeSchema for: aClass) ifNotNil: [ :schema |
@@ -3008,7 +3010,7 @@ ToolSession >> save: args id: id [
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
 	(absent and: [ outcome isRefusal and: [ outcome tag == #stale ] ]) ifTrue: [
-		^ self replyExists: id text: behavior name asString, ' >> ', (self selectorOfSource: source), ' exists: another writer defined it since this new method''s pane opened; nothing changed — compare the two' ].
+		^ self replyExists: id text: behavior name asString, ' >> ', (self selectorOfSource: source), ' exists in the image, and a new method''s save expects none: nothing changed — compare the two' ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := Dictionary new
 		at: 'selector' put: outcome selector asString;
@@ -3658,7 +3660,7 @@ ToolSession >> describeClassification: aClassification [
 
 { #category : #'operations - class editing' }
 ToolSession >> defineClass: args id: id [
-	"code.defineClass { package, definition, comment?, newVersion?, methods?, absent? | base? } → { name, kind, version, epoch, change, package } (ADR-021 D.1, C.3–C.6; section 28.3, 28.6.1, 28.6.2; slice WS-E8.2; since slice WS-MV2, ADR-035 K.3, the editor's base: absent for a New class pane, refused stale { exists: true } when a class is bound to the header's name by the manager's turn — replyClassExists:name: —, base { definition, comment } for the class pane over an existing class, refused stale { definition, comment } when the class's header or comment is no longer what the pane loaded — replyClassStale:class: —, so that neither overwrites another writer's class unseen), one PackageManager apply: — the header read first (readHeader:id:), so that the session knows which change it is: a name bound to no class, or newVersion true, is a ClassSave package:definition:comment:newVersion:methods: — a new class of any kind defined into the package with its methods, every one compiled before anything is defined, or a new version of the class bound to the header's name, its methods recompiled from their sources against the new definition, the name rebound and the old class retired with its descriptor, domain and values (C.5) —; a name bound to a class without newVersion is the header change in place, a ClassUpdate (updateClass:header:definition:package:comment:methods:id:). methods are [{ side, source, category }] (methodTriplesOf:id:), side instance or class; comment null keeps the header's leading comment or the class's. The answer is D.1's { name, kind, version, epoch } — the class's name and kind (identity, value, abstract), its number among the versions of its name and the code-modification epoch after the change — with change, the change's kind (classDefined, classVersioned; classChanged or noChange for a header change), and package. Every refusal before effect, as reply:refusal: maps the manager's: compileFailed (a header that does not read, at its line and column; methods that do not compile, listed in the text), notFound (no such package, no class bound to a new version's name, no superclass), refused { reason, properties } (the kernel's packages, a bound name, the subclasses that keep a class from a new version — named as the properties —, a protected selector of a value class, a definition whose class-side initialize was abandoned with ADR-011 E.3's violation and ADR-021 C.8's sentence, an invalid declaration) with the classification of a refused header change or new version; refused inside a transaction; badRequest for a missing or mistyped argument. Under manytalk serve --sources-dir the class's Tonel files are rewritten afterwards (syncClass:categories:): the reply gains written and the writer's warnings, and a class moved to another package warns that its old file stays to be deleted by hand."
+	"code.defineClass { package, definition, comment?, newVersion?, methods?, absent? | base? } → { name, kind, version, epoch, change, package } (ADR-021 D.1, C.3–C.6; section 28.3, 28.6.1, 28.6.2; slice WS-E8.2; since slice WS-MV2, ADR-035 K.3, the editor's base: absent for a New class pane, refused stale { exists: true } when a class is bound to the header's name by the manager's turn — replyClassExists:name: —, base { definition, comment, state? } for the class pane over an existing class, refused stale { definition, comment, state } when the class's header or comment is no longer what the pane loaded — the header compared here, the deciding parts (state, which code.class answered) and the comment again in PackageManager's turn (classBaseOf:class:) — and stale { removed: true } when no class is bound to the name any more (replyClassStale:class:), so that none overwrites another writer's class unseen or makes a removed one again), one PackageManager apply: — the header read first (readHeader:id:), so that the session knows which change it is: a name bound to no class, or newVersion true, is a ClassSave package:definition:comment:newVersion:methods: — a new class of any kind defined into the package with its methods, every one compiled before anything is defined, or a new version of the class bound to the header's name, its methods recompiled from their sources against the new definition, the name rebound and the old class retired with its descriptor, domain and values (C.5) —; a name bound to a class without newVersion is the header change in place, a ClassUpdate (updateClass:header:definition:package:comment:methods:id:). methods are [{ side, source, category }] (methodTriplesOf:id:), side instance or class; comment null keeps the header's leading comment or the class's. The answer is D.1's { name, kind, version, epoch } — the class's name and kind (identity, value, abstract), its number among the versions of its name and the code-modification epoch after the change — with change, the change's kind (classDefined, classVersioned; classChanged or noChange for a header change), and package. Every refusal before effect, as reply:refusal: maps the manager's: compileFailed (a header that does not read, at its line and column; methods that do not compile, listed in the text), notFound (no such package, no class bound to a new version's name, no superclass), refused { reason, properties } (the kernel's packages, a bound name, the subclasses that keep a class from a new version — named as the properties —, a protected selector of a value class, a definition whose class-side initialize was abandoned with ADR-011 E.3's violation and ADR-021 C.8's sentence, an invalid declaration) with the classification of a refused header change or new version; refused inside a transaction; badRequest for a missing or mistyped argument. Under manytalk serve --sources-dir the class's Tonel files are rewritten afterwards (syncClass:categories:): the reply gains written and the writer's warnings, and a class moved to another package warns that its old file stays to be deleted by hand."
 	| package text comment newVersion methods absent base definition bound categories oldPackage outcome result |
 	package := self stringArgument: 'package' of: args.
 	package isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.defineClass needs a package string: the package the class is in' ].
@@ -3674,14 +3676,18 @@ ToolSession >> defineClass: args id: id [
 	absent isNil ifTrue: [ ^ self ].
 	(absent and: [ newVersion ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'a new version replaces a class that exists: absent names a new class' ].
 	base := args at: 'base' ifAbsent: [ nil ].
-	(base isNil or: [ (base isKindOf: Dictionary) and: [ ((base at: 'definition' ifAbsent: [ nil ]) isKindOf: String) and: [ (base at: 'comment' ifAbsent: [ nil ]) isNil or: [ (base at: 'comment') isKindOf: String ] ] ] ])
-		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'base must be { definition, comment }: the header and the comment code.class answered when the pane loaded them' ].
+	(base isNil or: [ (base isKindOf: Dictionary) and: [ ((base at: 'definition' ifAbsent: [ nil ]) isKindOf: String) and: [ ((base at: 'comment' ifAbsent: [ nil ]) isNil or: [ (base at: 'comment') isKindOf: String ]) and: [ (base at: 'state' ifAbsent: [ nil ]) isNil or: [ (base at: 'state') isKindOf: String ] ] ] ] ])
+		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'base must be { definition, comment, state? }: the header, the comment and the state code.class answered when the pane loaded them' ].
 	(absent and: [ base notNil ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'a save names the base it read the class at, or absent for a new class: not both' ].
 	definition := self readHeader: text id: id.
 	definition isNil ifTrue: [ ^ self ].
 	bound := self boundClassNamed: definition name.
 	(absent and: [ bound notNil ]) ifTrue: [ ^ self replyClassExists: id name: definition name ].
-	(base notNil and: [ bound notNil ]) ifTrue: [
+	base notNil ifTrue: [
+		"The class pane's base (ADR-035 K.3): a class removed since is a conflict, never defined again
+		silently; the header as rendered here is compared now, the deciding parts and the comment again
+		in PackageManager's turn (classBaseOf:class:)."
+		bound isNil ifTrue: [ ^ self replyClassStale: id class: nil ].
 		(self class: bound isAtBase: base) ifFalse: [ ^ self replyClassStale: id class: bound ] ].
 	(self applicationPackages ifNotNil: [ :application |
 		(bound notNil and: [ newVersion not ])
@@ -3697,13 +3703,20 @@ ToolSession >> defineClass: args id: id [
 							ifNil: [ self kernelRefusalOfPackage: (definition extraAt: #package) change: 'defining ', definition name asString application: application ] ] ] ])
 		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { definition name } ].
 	(bound notNil and: [ newVersion not ]) ifTrue: [
-		^ self updateClass: bound header: text definition: definition package: package comment: comment methods: methods id: id ].
+		^ base isNil
+			ifTrue: [ self updateClass: bound header: text definition: definition package: package comment: comment methods: methods id: id ]
+			ifFalse: [ self expecting: (self classBaseOf: base class: bound) during: [
+				self updateClass: bound header: text definition: definition package: package comment: comment methods: methods id: id ] ] ].
 	categories := (sourcesWriter isNil or: [ bound isNil ]) ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: bound ].
 	oldPackage := bound isNil ifTrue: [ nil ] ifFalse: [ bound package ].
-	outcome := [ self applyExpectingAbsent: absent change: (ClassSave package: package definition: text comment: comment newVersion: newVersion methods: methods) ]
+	outcome := [ base isNil
+		ifTrue: [ self applyExpectingAbsent: absent change: (ClassSave package: package definition: text comment: comment newVersion: newVersion methods: methods) ]
+		ifFalse: [ self expecting: (self classBaseOf: base class: bound) during: [
+			self applyCodeChange: (ClassSave package: package definition: text comment: comment newVersion: newVersion methods: methods) ] ] ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
 	(absent and: [ outcome isRefusal and: [ outcome tag == #stale ] ]) ifTrue: [ ^ self replyClassExists: id name: definition name ].
+	(base notNil and: [ outcome isRefusal and: [ outcome tag == #stale ] ]) ifTrue: [ ^ self replyClassStale: id class: (self boundClassNamed: definition name) ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := self describeClassChange: outcome.
 	self writeSourcesOfClass: outcome categories: categories movedFrom: oldPackage into: result.
@@ -3725,6 +3738,8 @@ ToolSession >> updateClass: aClass header: aString definition: aDefinition packa
 	outcome := [ self applyCodeChange: (ClassUpdate className: aClass name asSymbol definition: aString comment: aCommentOrNil) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
+	(outcome isRefusal and: [ outcome tag == #stale and: [ expecting isKindOf: Array ] ]) ifTrue: [
+		^ self replyClassStale: id class: (self boundClassNamed: aClass name) ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := self describeClassChange: outcome.
 	outcome kind == #noChange ifFalse: [
@@ -4500,7 +4515,7 @@ ToolSession >> replyExists: id text: aString [
 { #category : #'operations - conflicts' }
 ToolSession >> replyClassExists: id name: aClassName [
 	"replyExists:text: for a New class pane whose class name another writer bound meanwhile."
-	self replyExists: id text: 'a class ', aClassName asString, ' exists: another writer defined it since this new class''s pane opened; nothing changed — compare the two'
+	self replyExists: id text: 'a class ', aClassName asString, ' exists in the image, and a new class''s save expects none: nothing changed — compare the two'
 ]
 
 { #category : #'operations - conflicts' }
@@ -4511,14 +4526,38 @@ ToolSession >> class: aClass isAtBase: aBase [
 ]
 
 { #category : #'operations - conflicts' }
-ToolSession >> replyClassStale: id class: aClass [
-	"stale { definition, comment } (ADR-035 K.3; slice WS-MV2): the class pane's save named the header and the comment it loaded, and another writer changed either since; nothing changed. The error carries theirs, the class's header and comment now, which the page shows beside the base and the pane's text. The comparison is the session's, in its front process before the manager's turn: a change in the moment between the two is not seen (the method's base, an epoch, is compared in the manager's turn)."
+ToolSession >> replyClassStale: id class: aClassOrNil [
+	"stale { definition, comment, state } (ADR-035 K.3; slice WS-MV2): the class pane's save named the header and the comment it loaded, and another writer changed either since — the header as I render it compared before, the deciding parts and the comment in PackageManager's turn (classBaseOf:class:) —; nothing changed. The error carries theirs, the class's header, comment and state now, which the page shows beside the base and the pane's text; a class removed since is stale { removed: true }, its header and comment null."
+	aClassOrNil isNil ifTrue: [
+		^ self replyError: id details: (Dictionary new
+			at: 'tag' put: 'stale';
+			at: 'text' put: 'the class was removed from the image since the class pane loaded it: compare — Keep mine defines it again —; nothing changed';
+			at: 'removed' put: true;
+			at: 'definition' put: nil;
+			at: 'comment' put: nil;
+			yourself) ].
 	self replyError: id details: (Dictionary new
 		at: 'tag' put: 'stale';
-		at: 'text' put: aClass name asString, ' changed in the image since the class pane loaded it: compare the two versions — keep yours, take theirs or merge them —; nothing changed';
-		at: 'definition' put: (self definitionOf: aClass);
-		at: 'comment' put: (aClass comment ifNil: [ '' ]);
+		at: 'text' put: aClassOrNil name asString, ' changed in the image since the class pane loaded it: compare the two versions — keep yours, take theirs or merge them —; nothing changed';
+		at: 'definition' put: (self definitionOf: aClassOrNil);
+		at: 'comment' put: (aClassOrNil comment ifNil: [ '' ]);
+		at: 'state' put: (self classStateOf: aClassOrNil);
 		yourself)
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> classStateOf: aClass [
+	"The class's deciding parts as PackageManager's turn compares them (PackageManager classStateOf:), or nil when the manager cannot be asked (inside a transaction)."
+	^ [ PackageManager classStateOf: aClass name ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> classBaseOf: aBase class: aClass [
+	"What PackageManager's turn expects of the class a pane's save changes (PackageManager >> apply:…expecting:): { state. comment } — the state the pane loaded (base's state, which code.class answered) or, from an older page, the class's now, and the comment the pane loaded —, so that a change between the session's comparison and the turn is refused stale too."
+	| var state |
+	state := aBase at: 'state' ifAbsent: [ nil ].
+	(state isKindOf: String) ifFalse: [ state := self classStateOf: aClass ].
+	^ { state. (aBase at: 'comment' ifAbsent: [ nil ]) ifNil: [ '' ] } asReadOnlyCopy
 ]
 
 { #category : #'operations - views' }
