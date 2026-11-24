@@ -392,7 +392,7 @@ fn a_send_to_a_stand_in_hits_the_protocol_or_forwards_in_every_mode() {
         (format!("({STAND_IN} shallowCopy) first"), "#shallowCopy"),
         (format!("({STAND_IN} instVarAt: 1) first"), "#instVarAt:"),
         (format!("({STAND_IN} perform: #balance) first"), "#perform:"),
-        (format!("({STAND_IN} = 3) first"), "#="),
+        (format!("({STAND_IN} = 3) first"), "#'='"),
         // Inside a transaction's attempt.
         (
             format!("Transaction atomic: [ ({STAND_IN} deposit: 5) first ]"),
@@ -431,6 +431,18 @@ fn a_send_to_a_stand_in_hits_the_protocol_or_forwards_in_every_mode() {
         let mut s = Session::open(form);
         for (source, expected) in &cases {
             assert_eq!(s.eval(source), *expected, "{form:?}: {source}");
+        }
+        // Under Level 0 the loops' sends were attempted: some accepted, some dropped by a guard —
+        // a forward, a stand-in made or read — and re-executed inline, with the same answers.
+        let counts = s.interp.world.level0_counters().snapshot();
+        let (attempts, accepted, by_guard) = (counts[1], counts[2], counts[4]);
+        if form.is_some() {
+            assert!(
+                attempts > 0 && accepted > 0 && by_guard > 0,
+                "{form:?}: {counts:?}"
+            );
+        } else {
+            assert_eq!(attempts, 0);
         }
     }
 }
