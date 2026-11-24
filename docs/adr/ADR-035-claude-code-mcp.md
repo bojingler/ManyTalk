@@ -553,7 +553,8 @@ through `PackageManager`; diagnostics labelled as observations (§31); under a p
 grant and the refusals of B.5, and the read grant of the same files.
 
 **D.5 A read-only profile**, `--mcp-tools read` on both transports: only browsing, the transcript,
-`image_info` and the diagnostics are listed and answered; `open_workspace` and every tool that needs
+`image_info` and the diagnostics are listed and answered (since slice WS-RJ1 `checkpoint` too, the
+plugin's hooks' end intent, which writes the change journal and no code); `open_workspace` and every tool that needs
 a workspace (`evaluate`, `inspect`, `release`, `run_tests`), every code change, the collector's
 request and the cancel are absent. For an agent attached to an image someone else works in, or
 exploring one, that should look and never change. What it is depends on the transport:
@@ -3354,9 +3355,10 @@ skills' recovery units — waits for WS-CC1's merge. Begun 2026-11-24 09:40; the
   or class change, the package's directory for a package change; a replay checks each entry's
   target —; every other reply reports the difference. A file a removal's reply asked the caller to
   delete (F.3) is expected absent (the endpoint's `deletions`). No unit closes while files differ
-  from the image, unless `checkpoint { accept: true }` — on the user's word, never a hook's —
-  takes them as they are: the `unitClosed` line names them under `accepted`, the next reply says
-  the image keeps its own version of them. `rewind_image { unit?, force? }` — by default the unit the files match, else the last
+  from the image; the refusal and the note tell the model to name the files to the user and ask.
+  The endpoint keeps the path by which a unit closes over such files, the `unitClosed` line naming
+  them under `accepted`, but no call reaches it: WS-MV3 puts it behind MCP elicitation, the user's
+  approval (the administrator's decision D140, K4). `rewind_image { unit?, force? }` — by default the unit the files match, else the last
   closed one — answers every other call in flight with `restarted`, ends the serving with a restart
   request (`McpStdio >> serve` answers it); `manytalk mcp`'s body recovers the files, rebuilds and
   serves a new image over the same channel, which carries on the legacy sessions, answers the old
@@ -3407,7 +3409,9 @@ skills' recovery units — waits for WS-CC1's merge. Begun 2026-11-24 09:40; the
     whose comparison finds a difference leaves the unit open and says so, since its snapshot
     would make a hand edit or Claude Code's rewind the unit's state behind the image's back — the
     plugin's `Stop` hook would otherwise bless every rewind. The ways on are `rewind_image` and,
-    under `serve --mcp` too, `checkpoint { accept: true }` on the user's word (the review's M1).
+    under `serve --mcp`, a restart of the server; taking the files as they are needs the user's
+    approval, which WS-MV3 brings by MCP elicitation (D140, K4; the integrator's ruling of
+    2026-11-24 on the re-review).
 11. *J.11's snapshot and detection costs are not read here*: this round's rules allow no timed runs
     on the shared machine. Per call: a directory walk with an `lstat` per file, a read and a hash
     where a size or a time differs, and on a difference every manifest of the session read to
@@ -3431,11 +3435,17 @@ ADR-035 K, every question as recommended).
   refused every code tool and no unit closed again. Fixed by J.7's refusal **per target** (K.6):
   a call is refused only when a file of its target differs; a file a removal's reply asked to
   delete is expected absent (`McpEndpoint >> expectDeletion:`, `withoutDeletions:`), and a class or
-  package defined again has its files expected again. Departure 10's way out under `serve --mcp`:
-  `checkpoint { accept: true }`, on the user's word (the workflow skill asks; the hooks never pass
-  it), closes the unit over the files as they are, `accepted` in its line. `tests/journal.rs`: a
-  class defined, removed, its file deleted, a save and a unit going on; a hand edit refusing its
-  class's save alone, another class's save going on, no unit closing until the accept.
+  package defined again has its files expected again. `tests/journal.rs`: a class defined,
+  removed, its file deleted, a save and a unit going on; a hand edit refusing its class's save
+  alone, another class's save going on, no unit closing until the file is the image's again.
+- **The re-review** (the integrator's ruling, 2026-11-24): a first fix let `checkpoint`'s `accept`
+  close a unit over differing files, which the model could pass on its own — after a `/rewind` the
+  next save would write the image's version over the rewound file, while D140 (K4) says the
+  user's approval reaches the image, never the model. `accept` is out of the schema; the refusal
+  and the note tell the model to name the files to the user and ask; the endpoint keeps the closing
+  path (`closeUnitIfDue`, `accepted` in the line) for **WS-MV3, which puts it behind MCP
+  elicitation (K4)**. Under the read-only profile the hooks' `checkpoint` is listed: it writes the
+  journal, not code (D.5's boundary unchanged: no evaluation, code change or cancel).
 - **m1**: a snapshot lists, and a manifest takes, exactly `read::is_listed_path`'s paths — any
   directory, any `*.st`, no separator or control character —, so one odd directory no longer makes
   every manifest unreadable; a restoration still writes only what `mt_net::sources` admits.

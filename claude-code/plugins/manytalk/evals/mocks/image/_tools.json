@@ -999,10 +999,6 @@
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
-     "accept": {
-      "description": "Optional, only on the user's word: true closes the unit with the project's files as they are although they differ from the image, which keeps its own version of them.",
-      "type": "boolean"
-     },
      "backgroundTasks": {
       "description": "Optional: the background tasks still running, a count, their list or a JSON text of either; any holds the close.",
       "type": [

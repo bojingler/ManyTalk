@@ -138,8 +138,9 @@ The baseline protections, as implemented in milestones M1 to M9:
   output (slice WS-MC1b) and `manytalk serve --mcp` over HTTP at `/mcp` with a token of its own
   (slice WS-MC3, below), and whoever reaches it controls the image as a browser tab does:
   evaluation is remote code execution by design. Its **read-only profile** (`--mcp-tools read`)
-  lists and answers browsing, the transcript, `image_info` and the diagnostics alone — no
-  workspace, no evaluation, no code change, no collection, no cancel —; over standard input it is a
+  lists and answers browsing, the transcript, `image_info`, the diagnostics and `checkpoint` (an
+  end intent, which writes the change journal and no code) alone — no workspace, no evaluation, no
+  code change, no collection, no cancel —; over standard input it is a
   profile, not a boundary, and over HTTP, with the MCP token of its own, a boundary for an agent
   that never sees the page's token (D.5).
   Its **workspaces** are durable tool sessions opened by handle (`w` and 16 hex digits of

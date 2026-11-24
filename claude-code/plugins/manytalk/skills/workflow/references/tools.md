@@ -35,7 +35,7 @@ annotations; none reaches beyond the image (`openWorldHint` false everywhere).
 | `diagnostics` | `view`, `limit`?, `workspace`? | read-only, idempotent | Diagnostics |
 | `cancel_evaluation` | `pid` | idempotent | Cancel an evaluation |
 | `collect_garbage` | `compacting`? | idempotent | Collect garbage |
-| `checkpoint` | `accept`?, `backgroundTasks`?, `intent`?, `label`? | idempotent | Checkpoint |
+| `checkpoint` | `backgroundTasks`?, `intent`?, `label`? | idempotent | Checkpoint |
 | `replay_entry` | `seq`, `workspace`? | destructive | Replay an offered entry |
 | `replay_unit` | `unit`, `workspace`? | destructive | Replay an offered unit |
 | `rewind_image` | `force`?, `unit`? | destructive | Rewind the image |
@@ -275,7 +275,6 @@ Run one collection and answer its pause and the heap before and after.
 
 Mark the end of a piece of work: the image closes its unit at the next moment no call is in flight, with a snapshot of the project's files that recovery and rewind_image go back to. Call it when a task is done. With backgroundTasks (a count, the list or its JSON text) work still running in the background holds the close until a later checkpoint without it. Answers no content.
 
-- `accept` (boolean; optional): Optional, only on the user's word: true closes the unit with the project's files as they are although they differ from the image, which keeps its own version of them.
 - `backgroundTasks` (['integer', 'array', 'string']; optional): Optional: the background tasks still running, a count, their list or a JSON text of either; any holds the close.
 - `intent` (one of `checkpoint`, `stop`, `prompt`; optional): Optional: what calls: checkpoint (a skill, the default), stop or prompt (the plugin's hooks).
 - `label` (string; optional): Optional: a label for the eye; its first line is kept, cut at 80 characters.
