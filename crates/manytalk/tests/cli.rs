@@ -259,12 +259,13 @@ fn usage_and_unimplemented_commands() {
         );
     }
     // ADR-021 G.2 (slice M7.0): the release version with the image format, bytecode and runtime
-    // layout versions beside it, from `version` and from `--version` alike.
+    // layout versions beside it, from `version` and from `--version` alike (runtime layout 11
+    // since slice tessera-hood-standin, ADR-T01 D.1, on the branch TESSERA).
     let version = manytalk(&["version"]);
     assert!(version.status.success());
     assert_eq!(
         stdout(&version),
-        "manytalk 0.5.0 (image format 1, bytecode 2, runtime layout 10)\n"
+        "manytalk 0.5.0 (image format 1, bytecode 2, runtime layout 11)\n"
     );
     let flag = manytalk(&["--version"]);
     assert!(flag.status.success());
