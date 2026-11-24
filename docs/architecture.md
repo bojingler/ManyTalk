@@ -2497,6 +2497,23 @@ registration —, within the bounds of 2 000 registrations a workspace and 500 a
 the class and then dropping the oldest implicit ones. The browser's views (WS-MV2) and the MCP
 workspaces' reads, `watch` and the notices in replies (WS-MV3) build on it.
 
+*Notices, the gate and the user's approval (ADR-035 K.4; the administrator's decision D140; slice
+WS-MV3).* Each MCP workspace is a `CodeDependent` whose queue the endpoint drains into its pending
+notices; a read naming the workspace registers what it read from the stream's `seq` before it, a
+write its target. A reply to a call naming the workspace heads its notices, which delivers them,
+within the size Claude Code passes inline; before a call that changes or runs code the endpoint
+flushes the notifier and refuses the call with `dependenciesChanged` while any is undelivered.
+Every write carries a base — the target's kind, the epoch it was read at and the image's hash of
+its text —, checked against the target now and the endpoint's record of each target's latest
+writer, which the endpoint's change feed keeps; a write whose target's latest writer is another
+asks the user by MCP elicitation — 2026-07-28's `input_required` with a `requestState` naming a
+record of the endpoint's (`McpApproval`, single-use, ten minutes), the legacy era's
+`elicitation/create` request on the call's stream, or an approval task (`McpTask`, the tasks
+extension's `tasks/get`, `tasks/update`, `tasks/cancel`) —, and the same dialog guards a unit
+closed over files that differ. The watch task, an `McpTask` too, completes when the workspace has
+a notice, its result delivering nothing; `notices` counts a client's workspaces' notices for the
+plugin's prompt hook.
+
 *Recovery: snapshots and the change journal (ADR-035 J; the administrator's decision D122; slice
 WS-RJ1).* Under a project the endpoint installs a recorder actor, `McpJournal`, which appends each
 entry of the seam as one line of `build/journal/journal.jsonl` through the host's confined

@@ -4207,3 +4207,147 @@ primitives' count test; clippy and rustdoc for `manytalk`; `tools/docs_check.py`
 Checks of the fixes: the image suite once under the reference executor, the changed packages under
 `--parallel`, `cargo test -p mt-interp`, `manytalk`'s affected tests, clippy and rustdoc for
 `mt-interp` and `manytalk`, `tools/docs_check.py`.
+
+## Implementation notes of slice WS-MV3 (2026-11-24)
+
+K.9's WS-MV3 row (the administrator's decision D140: K1 (b), K2 (a), K3 (a), K4 (a)): Claude Code's
+side of several writers on one image — the registrations, `watch` and `unwatch`, the notices and
+their delivery, the gate, toolset 2's bases, the user's approval by elicitation (with WS-RJ1's held
+`accept`), the watch task with the tasks extension, the hook's `notices`, the skills' rules. Begun
+2026-11-24 12:59 on WS-MV1's branch (merged again at 4986dc34; main e600dd2a merged with WS-RJ1's
+last commit); these notes 13:54. A.4 is amended above as built.
+
+**What was built.**
+
+- **Registrations** (K.2, K3 (a)). A read naming a workspace takes `SystemChangeNotifier latestSeq`
+  before it (`McpEndpoint >> prepare:`) and, once answered, registers what it read implicitly with
+  the workspace's `CodeDependent` (owner `workspace w…`, a queue of `noticeLimit`): `method_source`
+  the method; `describe_class` the definition, the comment and both sides' protocols;
+  `list_classes` the package's classes; `list_packages` the packages; `implementors`, `senders`,
+  `class_references` their lists; `export_tonel` the whole class or package. A write registers its
+  target from the base after it (`registerFor:`, `aspectsOf:`). `watch { workspace, items? }`
+  registers explicitly (`{ class, side?, selector? }`, `{ class }`, `{ package }`), without items
+  answers the registrations by kind; `unwatch { workspace, items | all }` drops them. They end with
+  the workspace (`close:`, WS-MV1's `releaseDependent:`).
+- **Notices** (K.4 item 1). The endpoint drains each workspace's queue at every slice into its
+  pending notices (`McpWorkspace >> takeNotices:`, at most 100, the rest counted), each the target,
+  the change, who (`wordsOfWriter:`: a workspace by its number, the browser by its session, an
+  evaluation), when (the record's time since WS-MV1's review), seq, epoch, the new base and the new
+  source or definition within 2 000 characters; a gap mark, a `{ #dropped. n }` and the feed's own
+  gap (`takeGap:`) are notices too. `answer:structured:text:isError:` heads them before the call's
+  own result, as many as fit 50 000 characters (200 000 for `export_tonel`) less the result and a
+  margin, and delivers those (`deliver:`) once the response is sent; a cancelled call, an
+  `InputRequiredResult`, a task's result and the hook's answer deliver none.
+- **The gate** (K.4 item 2, K2 (a); `gate:` in `callTool:`, after the schema and J.7's files).
+  `save_method`, `remove_method`, `remove_protocol`, `define_class`, `remove_class`,
+  `define_package`, `remove_package`, `evaluate`, `run_tests` — and a replay naming a workspace —
+  flush the notifier, drain the workspace's queue and, with any notice pending, are refused
+  `dependenciesChanged` before any effect, the refusal heading the notices; a workspace whose
+  approval task waits is refused `awaitingApproval` first.
+- **Toolset 2** (K.4 item 3, E.10). Every write requires `workspace` and `base`: `m`, `c` or `p`,
+  the epoch the read was made at, a dot and the image's hash of the target's text (a method's
+  source and category, a class's definition and comment, a package record's requires and
+  comment), or `absent`; `method_source`, `describe_class` and `list_packages` answer it, and a
+  write's reply the new one. `refusesBase:of:for:` refuses `stale` a target whose text differs, that
+  appeared or went, or whose latest change the endpoint recorded after the base's epoch
+  (`lastWriters`, fed by `noteWriterOf:` from the endpoint's feed); `save_method` also hands the
+  epoch to `code.save`, whose manager turn checks it again. `remove_protocol` takes `bases`
+  (selector to base) for `selectors`, a `define_class` method item its `base`. `open_workspace`
+  takes `client` (K.4 item 4).
+- **The approval** (K.4 item 6, K4 (a); `approves:targets:yours:`, `McpApproval`). A write any of
+  whose existing targets' latest change was another writer's asks the user: a form-mode dialog —
+  who asks, each target with who changed it and when, the line difference from theirs to the
+  write's cut to 40 lines (`McpApproval diffFrom:to:`, a longest common subsequence with one line of
+  context), one choice `replace` or `keep`. Modern requests get an `InputRequiredResult`
+  (`resultType: "input_required"`, `inputRequests.approval`, `requestState`); the retry's
+  `inputResponses` and `requestState` (params, never arguments) consume the record and, with
+  `replace` and the targets as shown (`targetsOf:unchangedIn:`), apply the write. The legacy era
+  gets the server's `elicitation/create` request on the call's stream (no `mode` under 2025-06-18),
+  the call in flight until the session's response (`takeClientResponse:session:`; over HTTP a
+  legacy session's POST of a response is taken, 202) or ten minutes (`approvalTimedOut`). Under
+  `--approval task` a request with the tasks extension is answered as an `McpTask` in
+  `input_required`, which `tasks/update` answers, the workspace's gated calls refused
+  `awaitingApproval` meanwhile. `keep`, `decline`, `cancel` or no answer write nothing and answer
+  `declined` with `theirs`; a client that declares no elicitation is refused `approvalUnavailable`.
+  `checkpoint { accept: true }` asks the same way (`approvesAccept:`) before a unit closes over the
+  files that differ (WS-RJ1's held `accept`).
+- **Tasks** (`McpTask`; the tasks extension, modern requests alone). `server/discover` advertises
+  `io.modelcontextprotocol/tasks` when a task can come (`--watch on` or `--approval task`);
+  `tasks/get` answers the DetailedTask (`resultType: "complete"`), `tasks/update` and
+  `tasks/cancel` an empty result; a request without the extension is -32021 with the required
+  capability, an unknown task -32602. Over HTTP `tasks/*` name their task in `Mcp-Name`. A task's
+  times are ISO 8601 in UTC, `ttlMs` its wait and an hour, `pollIntervalMs` 2 000; an ended task is
+  kept an hour.
+- **The watch task** (K.4 item 5, K1 (b); `watchChanges:`). With `--watch on` and the extension,
+  `watch_changes { workspace }` answers a task that completes with the workspace's notices named —
+  `delivered: false`, the text telling Claude to report and ask, never to act unasked — or empty
+  after ten minutes; a new one completes the old; the workspace's close completes it. With notices
+  already pending, the watch off or no extension it answers at once (the notices heading the reply).
+- **The hook** (K.4 item 7). `notices { client }`, in the read-only profile too, answers the hook's
+  JSON output — `hookSpecificOutput.additionalContext` of counts and workspace numbers alone — or
+  `{}`, with no report; the plugin's `UserPromptSubmit` hook calls it with `${session_id}`.
+- **The host** (`crates/manytalk`): `manytalk mcp` and `serve --mcp` take `--watch on|off` and
+  `--approval call|task` (`mcp::NoticeOptions`), handed to the image as `image_info`'s host pairs
+  `watch` and `approval`; `image_info` names them and the write grant's holder (WS-CC2's review, n1:
+  the browser tabs' alone under `--mcp-tools read`). `evaluate`'s description carries WS-K39's
+  proposal as its review corrected it (`OwnershipError`, `Actor current` waiting until the limit).
+- **The plugin**: the option `watch` (`off`) passed as `--watch ${user_config.watch}`; the
+  `notices` hook; the workflow skill's section 10, its errors and its `allowed-tools` (with
+  `watch_changes` and `notices`, read-only); the replies reference and the evals' mock at toolset 2;
+  `tools/plugin_check.py` knows the option, the argument and MCP's words.
+- **Tests.** `McpEndpointTest` (73 in `Mcp-Server` under both executors): toolset 2's bases and
+  reads registering, the gate, `watch` and `unwatch`, the approval by retry (`keep`, a reused and a
+  foreign `requestState`, `replace`, an own version asking nothing, `approvalUnavailable`), the
+  legacy era's request in 2025-11-25 and 2025-06-18, the approval task (`awaitingApproval`,
+  `tasks/update`, `tasks/cancel`, -32021, -32602), the watch task (working, completed undelivered,
+  cancelled, refused without the extension), the hook's `notices`, `writeGrantHolder`, the dialog's
+  difference. `tests/mcp.rs` over real pipes: the notices, the gate, the approval in both eras and
+  the watch task with `tasks/get` and `tasks/cancel`; the project's writes at toolset 2;
+  `tests/journal.rs`' harness writes through a workspace on its base; the parser's tests.
+
+**Departures and readings of K, each with its reason.**
+
+1. *`requestState` names a record, it does not carry the state.* K.4 item 6 has it carry an HMAC
+   over the tool, the arguments' digest, the workspace, the seq, the target's state and an expiry.
+   The image has no HMAC (WS-RJ1: no SHA-256 of its own), and single use needs a record on the
+   server anyway (the multi round-trip page: integrity bounds replay, single use is the server's);
+   so `requestState` is 16 bytes of operating-system entropy naming an `McpApproval` that holds the
+   tool, the arguments' JSON, the workspace, each target's seq and hash and the expiry, consumed by
+   the first retry that names it. Unguessable, unforgeable, bound and single-use as K asks.
+2. *Notices replace `changesElsewhere`* (K.4 item 1's "becomes"): a workspace hears of changes to
+   what it registered, no longer of every change by anyone; the endpoint's feed gap is a gap notice.
+3. *Another writer is the record's session word* (`SystemChange >> sessionWord`): not the
+   workspace's own requests or evaluations, not the endpoint's own (`mcp`: replays without a
+   workspace), a recovery's or an unnamed writer's (the build's load, the boot); another workspace
+   of the same Claude Code session is another writer. Only an existing target asks: a removal left
+   no version. The record is the endpoint's, from its start.
+4. *The base's hash is the image's `String hash`*, deterministic across images, and a method's
+   staleness also the endpoint's record of a change after the base's epoch (A then B then A by
+   others is stale); a class's or package's by the same record, the notifier keeping no class
+   epochs.
+5. *The plain call is the default, the task the host's choice* (`--approval task`), until the
+   administrator's session confirms which shows the dialog (K.11); a request without the extension
+   asks on the call even under `task`.
+6. *A watch task with notices already pending is not made*: the call answers at once and delivers
+   them, which tells Claude sooner than a task completing at once.
+7. *The hook's answer is the hook's JSON*, `{}` when nothing changed — the no-op output of the
+   hooks page — rather than no content, so that the hook never reads an empty answer as a failure.
+8. *`define_package` takes `base: "absent"`*: a package that exists is refused by the manager
+   anyway; `remove_package`'s base comes from `list_packages`.
+9. *The watch option is a string*, `on` or `off`, without `options` (which keeps a plugin from
+   loading before Claude Code v2.1.271); the binary takes `true` and `false` too and a placeholder
+   left unexpanded as `off`, so that the server starts all the same.
+10. *A workspace gets the sources writer only when it is an actor's reference*: a test's
+    `SourcesWriter` cannot cross into the workspace's Task (the endpoint's own session writes).
+
+**What the record does not settle, read by the administrator's Claude Code session** (its steps
+kept outside the repository; no agent ran Claude Code): whether an `InputRequiredResult` on a plain
+`tools/call` shows the dialog and comes back as a retry, else whether the task fallback does; when
+a task's result reaches the model mid-turn and whether an idle Claude woken by one reports and
+asks; whether `${session_id}` reaches an `mcp_tool` hook's input and `${CLAUDE_SESSION_ID}` the
+skill's text, and how `${user_config.watch}` is substituted.
+
+**Left for others.** The browser's views registering, its compare view and the "Load from disk"
+of K.8 (WS-MV2, WS-MV5); `adopt_changes` (WS-MV5); a tab's change heading Claude's notices is
+already delivered by WS-MV1's registry. K.11's costs — memory per registration, a reply's notices,
+the base's states — were not read: no timed runs this round.
