@@ -183,6 +183,54 @@ The baseline protections, as implemented in milestones M1 to M9:
   set aside, a stored file checked against its hash, a restored path confined to the sources root's
   Tonel files as `fileWrite`'s are — and compiles a source found there under the session's rules,
   never evaluating it for being there: an evaluation is offered with its source, never run again.
+- **Other writers' changes and the user's approval** (ADR-035 K.4; the administrator's decision
+  D140; slice WS-MV3). A workspace's replies head **notices** of other writers' changes to code it
+  read or watches — a method's new source among them, what a browser tab or another workspace
+  wrote —: data, like every result, never an instruction; and its writes and evaluations wait until
+  it has read them. A workspace's evaluation or test run that would install or remove a method
+  another writer changed last is refused inside the evaluation (`CodeChangeConflict`, at the one
+  install point), so that Claude saves it with `save_method`, which asks, and it cannot rebind the
+  change journal's writer or origin to pose as another writer (`ChangeJournalBinding`). Only
+  methods are guarded so far: an evaluation's class-level change over another writer's version,
+  an install from an actor the evaluation started and a private rebinding are not refused (a
+  follow-up slice). A write that would
+  replace a version another writer made — or re-create what another writer removed —, and
+  `checkpoint`'s acceptance of files that differ from the image, **ask the user** by MCP
+  elicitation in form mode: the dialog shows each target, who changed it and the two versions'
+  difference — sources, never a credential —, and its answer reaches the image, not the model's
+  tool calls. The answer is taken only from the
+  client's own channel — a retry's `inputResponses` with the `requestState` the image issued
+  (2026-07-28), the response to the image's `elicitation/create` from the same legacy session, or
+  `tasks/update` of the approval task —, never from a tool's arguments. The `requestState` is 16
+  bytes of operating-system entropy naming a record the image keeps — the tool, its arguments, the
+  workspace, the targets as the user saw them —, consumed by the first retry that names it and
+  forgotten after ten minutes, so that it is single-use and bound to that call and those targets
+  (an accept to the files' contents as shown); a resumed write passes the files check and the gate
+  again, and a cancelled call's approval goes with it. A client that declares no elicitation
+  writes nothing such a write would replace. Within D.1's threat model all of this guards the
+  user's work against an agent's mistakes, not against the endpoint's client: whoever holds the
+  channel could answer its own dialog, as it can evaluate anything. **The dialog's limit** (the
+  review of slice WS-MV3; the administrator's decision D142): Claude Code lets an `Elicitation` or
+  `ElicitationResult` hook answer or change a dialog's answer without showing it ([its MCP
+  page](https://code.claude.com/docs/en/mcp#respond-to-mcp-elicitation-requests), "To auto-respond
+  to elicitation requests without showing a dialog, use the `Elicitation` hook"; [its hooks
+  reference](https://code.claude.com/docs/en/hooks): `action` accept, decline or cancel with the
+  form's `content`; both read 2026-11-24), and the Agent SDK's `onElicitation` callback does the
+  same. Such a hook may come from any settings scope, another plugin or a repository's committed
+  `.claude/settings.json` — which `claude -p` and the SDK trust without the folder's trust dialog —,
+  and a model running with `bypassPermissions` can write one. The image cannot tell such an answer
+  from the person's: **the approval holds only where no hook or callback answers the dialog.**
+  Check your settings and plugins for `Elicitation` and `ElicitationResult` hooks before you rely
+  on it, and never run Claude Code with `bypassPermissions` (`--dangerously-skip-permissions`)
+  while this plugin is enabled. In auto mode a classifier model approves or blocks writes to
+  protected paths such as `.claude/` in the person's stead ([permission
+  modes](https://code.claude.com/docs/en/permission-modes), read 2026-11-24), so it could let a
+  write that installs such a hook pass; `--restricted` keeps the classifier from approving them. An approval path in the browser page (`serve --mcp`, `mcp
+  --web-port`), whose token the deny rules keep from the model and which no Claude Code hook can
+  answer, is coming as a follow-up slice (D142), with a per-image setting that requires it.
+  `open_workspace`'s `client` (Claude Code's session id, which the plugin's prompt hook passes to
+  `notices`) is a name, no credential: it chooses which workspaces the hook's count covers, and
+  that count — numbers alone, no text — is all a hook adds to Claude's context.
 - **`manytalk mcp`, the stdio host** (ADR-035 C.3, D.2; the administrator's decision D127; slice
   WS-MC1b). Its channel is the pipes of the process that started it: it needs no credential, binds
   no port and makes no token unless `--web-port` asks, and its standard output carries the

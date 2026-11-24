@@ -26,11 +26,11 @@ Class {
 
 { #category : #'class initialization' }
 ChangeJournal class >> initialize [
-	"Boot phase (ADR-014 §1): no recorder — the seam records nothing until one is installed — and the origin's DynamicBinding, unbound (nil) outside a workspace's extent."
+	"Boot phase (ADR-014 §1): no recorder — the seam records nothing until one is installed — and the origin's DynamicBinding, unbound (nil) outside a workspace's extent. Since the re-review of slice WS-MV3 the three bindings are ChangeJournalBindings, which a workspace's evaluation cannot rebind."
 	Recorder := nil.
-	Origin := DynamicBinding default: nil.
-	Tools := DynamicBinding default: false.
-	Writer := DynamicBinding default: nil
+	Origin := ChangeJournalBinding default: nil.
+	Tools := ChangeJournalBinding default: false.
+	Writer := ChangeJournalBinding default: nil
 ]
 
 { #category : #recording }
@@ -110,7 +110,8 @@ ChangeJournal class >> origin: aHandleOrNil throughTools: aBoolean during: aBloc
 { #category : #origin }
 ChangeJournal class >> origin: aHandleOrNil writer: aWriterOrNil throughTools: aBoolean during: aBlock [
 	"As origin:throughTools:during:, and with writer answering aWriterOrNil meanwhile (slice WS-MV1): PackageManager's turn binds the request's writer, so that the change records it publishes say who asked (SystemChange >> writer)."
-	^ self writer: aWriterOrNil during: [ self origin: aHandleOrNil throughTools: aBoolean during: aBlock ]
+	"The writer bound innermost, so that the turn binding an evaluation's own apply: (its writer 'evaluation in workspace w…') binds the origin and the tools' flag first, which a workspace's evaluation could not rebind (ChangeJournalBinding)."
+	^ self origin: aHandleOrNil throughTools: aBoolean during: [ self writer: aWriterOrNil during: aBlock ]
 ]
 
 { #category : #origin }
@@ -125,6 +126,14 @@ ChangeJournal class >> writer: aWriterOrNil during: aBlock [
 	"Evaluate aBlock with writer answering aWriterOrNil (a String or nil) in this process and the children it creates meanwhile, and answer its value; the previous writer comes back on every exit (slice WS-MV1)."
 	Writer isNil ifTrue: [ ^ aBlock value ].
 	^ Writer value: aWriterOrNil during: aBlock
+]
+
+{ #category : #origin }
+ChangeJournal class >> isWorkspaceEvaluation [
+	"Whether the current process runs an MCP workspace's evaluation or test run: its writer 'evaluation in workspace w…' (ToolSession >> asEvaluationDo:), which it cannot rebind (ChangeJournalBinding) — what the install point's check of another writer's method asks (SystemChangeNotifier class >> conflictOfEvaluationIn:selector:; the review of slice WS-MV3, M1)."
+	| writer |
+	writer := self writer.
+	^ (writer isKindOf: String) and: [ writer beginsWith: 'evaluation in workspace ' ]
 ]
 
 { #category : #origin }

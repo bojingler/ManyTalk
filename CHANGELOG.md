@@ -9,6 +9,49 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- Claude Code told of other writers' changes, and the user asked before their work is replaced
+  (ADR-035 K.4; the administrator's decision D140; slice WS-MV3). A read that names a workspace
+  registers what it read with the dependency registry (`method_source` the method, `describe_class`
+  the class, `list_classes`, `list_packages`, `implementors`, `senders`, `class_references` their
+  lists, `export_tonel` the whole class or package), a write its target, and the new tools `watch`
+  and `unwatch` register and drop what Claude used without reading it. Another writer's change of
+  a registered target — a browser tab's save, another workspace's, an evaluation's — is a
+  **notice** heading the workspace's next reply (who, when, the source and base now), delivered
+  once; the **gate** refuses the workspace's code changes, `evaluate` and `run_tests` with
+  `dependenciesChanged` while it has notices not yet delivered, the refusal delivering them. A write
+  that would replace a version another writer made, and `checkpoint { accept: true }` over files
+  that differ from the image, **ask the user** by MCP elicitation in form mode — the difference
+  and a choice, replace or keep (accept or keep) —, the answer reaching the image, never the
+  model: 2026-07-28's `input_required` with a single-use `requestState`, the legacy era's
+  `elicitation/create` request, or with `--approval task` an MCP task waiting in `input_required`
+  (`tasks/get`, `tasks/update`, `tasks/cancel`), the workspace's other writes refused
+  `awaitingApproval` meanwhile; a client that shows no dialog writes nothing
+  (`approvalUnavailable`), and `keep` answers `declined` with the other version. `watch_changes`,
+  under `manytalk mcp --watch on` (the plugin's new option `watch`, off by default) and for a
+  request with the tasks extension, is an MCP task that completes once another writer changed what
+  the workspace depends on, delivering nothing; `notices { client }` gives the plugin's new
+  `UserPromptSubmit` hook the counts of a Claude Code session's workspaces as its
+  `additionalContext`, and `open_workspace` takes that session as `client`. `image_info` names the
+  write grant's holder (the browser tabs alone under `--mcp-tools read`), the watch and the way of
+  approval; `evaluate`'s description says that an earlier evaluation's owner-bound object is
+  refused with `OwnershipError` and a request to `Actor current` waits until the limit. A legacy
+  session's POST of a JSON-RPC response reaches the endpoint (202). The workflow skill's section 10
+  and the guide's section 12 ([Claude Code](docs/claude-code.md)) say how Claude and the user work
+  with it. After its review: a workspace's evaluation or test run that would install or remove a
+  method another writer changed last is refused with `CodeChangeConflict` at the one install
+  point; notices come in batches that fit Claude Code's limits (an error reply within 9 500
+  characters), only those shown counted delivered; a resumed write passes the files check and the
+  gate again, a cancelled call's approval is dropped, an accept is bound to the files' contents,
+  the dialog shows every target, re-creating what another writer removed asks, replays keep their
+  writer, the record of latest writers survives a restart, tasks answer only their client, and
+  every write's base is compared again in the package manager's turn — in one form with the
+  browser's class pane's base, an expectation list. An evaluation cannot rebind the change
+  journal's writer or origin to pose as another writer; only methods are guarded so far, an
+  evaluation's class-level changes not yet. The approval dialog holds only where no Claude Code
+  `Elicitation` hook or SDK callback answers it, and auto mode's classifier may approve a write
+  that installs one (SECURITY.md); an approval in the browser page is to follow (the
+  administrator's decision D142).
+
 - The image's stream of code changes and its dependency registry (ADR-035 K.2, K.3; the
   administrator's decision D140; slice WS-MV1). `SystemChangeNotifier` numbers every change it
   publishes (`seq`, in acceptance order), names its package and who made it (the change journal's
@@ -278,6 +321,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   built.
 
 ### Changed
+
+- **The MCP endpoint's toolset 2** (ADR-035 E.10, K.4 item 3; slice WS-MV3): every write —
+  `save_method`, `remove_method`, `remove_protocol`, `define_class`, `remove_class`,
+  `define_package`, `remove_package` — requires `workspace` and `base`, the token `method_source`,
+  `describe_class` or `list_packages` now answers (`absent` for a new target); `save_method`'s
+  `epoch` and `remove_protocol`'s `selectors` give way to `base` and `bases`, a `define_class`
+  method item carries its `base`, and a write's reply answers the new base. A target changed since
+  its base is refused `stale`. A reply naming a workspace heads its notices where toolset 1 ended
+  with `changesElsewhere`, every change by anyone else: a workspace now hears of changes to what it
+  read or watches, and of the endpoint's lost records as a gap notice.
 
 - **A method is installed only in the class it was compiled for or a subclass of it** (the
   administrator's decision D141; §28.3, active storage safety; slice WS-K40):

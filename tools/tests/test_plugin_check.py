@@ -26,6 +26,7 @@ import plugin_check
 
 WINDOWS = os.name == "nt"
 PREFIX = "mcp__plugin_manytalk_image__"
+ARGS = ["mcp", "--project", "${CLAUDE_PROJECT_DIR}", "--watch", "${user_config.watch}"]
 
 LISTING = [
     {"name": "image_info", "title": "Image information", "description": "What this image is.",
@@ -128,10 +129,12 @@ class Fixture:
             "name": "manytalk", "version": "0.6.0", "description": "The plugin.",
             "author": {"name": "ManyTalk"},
             "userConfig": {"manytalk": {"type": "string", "title": "The binary",
-                                        "description": "The binary.", "default": "manytalk"}}}))
+                                        "description": "The binary.", "default": "manytalk"},
+                           "watch": {"type": "string", "title": "Watch",
+                                     "description": "on or off.", "default": "off"}}}))
         self.write("claude-code/plugins/manytalk/.mcp.json", json.dumps({"mcpServers": {"image": {
             "command": "${user_config.manytalk}",
-            "args": ["mcp", "--project", "${CLAUDE_PROJECT_DIR}"], "timeout": 1560000}}}))
+            "args": ARGS, "timeout": 1560000}}}))
         read_only = "".join(f"  - {PREFIX}{name}\n" for name in ("image_info", "export_tonel"))
         for name in plugin_check.SKILLS:
             extra = f"allowed-tools:\n{read_only}" if name == "workflow" else ""
@@ -275,15 +278,23 @@ class PluginCheckTest(unittest.TestCase):
         self.fixture.generate()
         self.fixture.write("claude-code/plugins/manytalk/.mcp.json", json.dumps({"mcpServers": {
             "image": {"command": "${user_config.manytalk}",
-                      "args": ["mcp", "--project", "${CLAUDE_PROJECT_DIR}"],
+                      "args": ARGS,
                       "timeout": 1500000}}}))
         self.assertFails("must exceed the image's stdio bound of a call, 1500 s")
+
+    def test_the_server_without_the_watch_argument_fails(self):
+        # Slice WS-MV3: the plugin's watch option reaches the image as --watch.
+        self.fixture.generate()
+        self.fixture.write("claude-code/plugins/manytalk/.mcp.json", json.dumps({"mcpServers": {
+            "image": {"command": "${user_config.manytalk}",
+                      "args": ["mcp", "--project", "${CLAUDE_PROJECT_DIR}"], "timeout": 1560000}}}))
+        self.assertFails("args ['mcp', '--project', '${CLAUDE_PROJECT_DIR}'], not")
 
     def test_an_undeclared_user_config_option_fails(self):
         self.fixture.generate()
         self.fixture.write("claude-code/plugins/manytalk/.mcp.json", json.dumps({"mcpServers": {
             "image": {"command": "${user_config.binary}",
-                      "args": ["mcp", "--project", "${CLAUDE_PROJECT_DIR}"], "timeout": 1560000}}}))
+                      "args": ARGS, "timeout": 1560000}}}))
         self.assertFails("${user_config.binary} names no userConfig option")
 
     def test_a_file_a_guard_entry_names_fails(self):

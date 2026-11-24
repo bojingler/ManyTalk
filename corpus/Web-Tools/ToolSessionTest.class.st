@@ -3843,7 +3843,7 @@ ToolSessionTest >> testAClassPaneSaveOverARemovedClassIsAConflict [
 
 { #category : #'tests - views' }
 ToolSessionTest >> testTheManagerComparesAClassBaseInItsTurn [
-	"A class pane's base reaches PackageManager's turn (WS-MV2's review, m5): code.class answers state, the class's deciding parts as the manager compares them (PackageManager classStateOf:); a header change expecting { state. comment } is refused stale when the comment is no longer the base's, and applied when both are."
+	"A class pane's base reaches PackageManager's turn (WS-MV2's review, m5): code.class answers state, the class's deciding parts as the manager compares them (PackageManager classStateOf:); a header change expecting the class's entry { 'class <name>'. state. comment } (the expectation list shared with the MCP endpoint since the merge with slice WS-MV3) is refused stale when the comment is no longer the base's, and applied when both are."
 	| session package name keys var info var state var refusal var outcome |
 	session := ToolSession on: connection.
 	package := self scratchPackageIn: session.
@@ -3853,11 +3853,11 @@ ToolSessionTest >> testTheManagerComparesAClassBaseInItsTurn [
 	info := (self ask: session op: 'code.class' args: (self args: { 'name'. name })) at: 'result'.
 	state := PackageManager classStateOf: name.
 	self assert: state equals: (info at: 'state').
-	refusal := PackageManager apply: (ClassUpdate className: name asSymbol definition: (info at: 'definition') comment: 'Mine.') origin: nil writer: nil filesFollow: false expecting: { state. 'Not the comment.' } asReadOnlyCopy ifRefused: [ :each | each ].
+	refusal := PackageManager apply: (ClassUpdate className: name asSymbol definition: (info at: 'definition') comment: 'Mine.') origin: nil writer: nil filesFollow: false expecting: { { 'class ', name. state. 'Not the comment.' } asReadOnlyCopy } asReadOnlyCopy ifRefused: [ :each | each ].
 	self assert: refusal isRefusal.
 	self assert: #stale equals: refusal tag.
 	self assert: (info at: 'comment') equals: (Smalltalk at: name asSymbol) comment.
-	outcome := PackageManager apply: (ClassUpdate className: name asSymbol definition: (info at: 'definition') comment: 'Mine.') origin: nil writer: nil filesFollow: false expecting: { state. info at: 'comment' } asReadOnlyCopy ifRefused: [ :each | each ].
+	outcome := PackageManager apply: (ClassUpdate className: name asSymbol definition: (info at: 'definition') comment: 'Mine.') origin: nil writer: nil filesFollow: false expecting: { { 'class ', name. state. info at: 'comment' } asReadOnlyCopy } asReadOnlyCopy ifRefused: [ :each | each ].
 	self deny: outcome isRefusal.
 	self assert: 'Mine.' equals: (Smalltalk at: name asSymbol) comment ]
 		ensure: [

@@ -7,7 +7,8 @@ description: >-
   evaluate in a workspace, run_tests in the image, review git diff, and prove the files with
   manytalk test --project. Use first, before reading, changing, evaluating or testing code in a
   ManyTalk application project (a project.st at its root), and whenever a tool's reply is
-  refused, stale, closed or not written.
+  refused, stale, closed or not written, carries notices of other writers' changes, or is
+  dependenciesChanged, declined or awaitingApproval.
 allowed-tools:
   - mcp__plugin_manytalk_image__image_info
   - mcp__plugin_manytalk_image__inspect
@@ -23,6 +24,8 @@ allowed-tools:
   - mcp__plugin_manytalk_image__export_tonel
   - mcp__plugin_manytalk_image__classify_class
   - mcp__plugin_manytalk_image__diagnostics
+  - mcp__plugin_manytalk_image__watch_changes
+  - mcp__plugin_manytalk_image__notices
 ---
 
 # Developing a ManyTalk application with its live image
@@ -114,8 +117,9 @@ Which tool for what:
 | know the image, the project, what is unwritten | `image_info` |
 | find code | `find_class`, `list_packages`, `list_classes`, `implementors`, `senders`, `class_references` |
 | read code | `describe_class`, `method_source`, `export_tonel` |
-| add or change a method | `method_source` (for its `epoch`), then `save_method` |
-| add a class, change its header, make a new version | `classify_class`, then `define_class` |
+| add or change a method | `method_source` (for its `base`), then `save_method` |
+| add a class, change its header, make a new version | `describe_class` (for its `base`), `classify_class`, then `define_class` |
+| hear of other writers' changes | the notices heading the replies; `watch`, `unwatch`, `watch_changes` (section 10) |
 | remove code | `remove_method`, `remove_protocol`, `remove_class`, `remove_package`, then delete the file the reply names |
 | evaluate, look at objects | `open_workspace`, `evaluate`, `inspect`, `release`, `close_workspace` |
 | see what the image printed | `transcript` (and an evaluation's own reply) |
@@ -126,9 +130,11 @@ Which tool for what:
 
 ## 3. Workspaces and handles
 
-- `open_workspace` (an optional `name`) answers a handle such as `w1f3c…` and a session number.
-  Pass the handle to `evaluate`, `inspect`, `release` and `run_tests`. A workspace is a session of
-  its own: it evaluates, and holds the objects its evaluations answered.
+- `open_workspace` (an optional `name`, and `client: "${CLAUDE_SESSION_ID}"`) answers a handle
+  such as `w1f3c…` and a session number. Pass the handle as `workspace` to every call: the
+  evaluating tools and the code tools require it, and a read with it registers what it read
+  (section 10). A workspace is a session of its own: it evaluates, and holds the objects its
+  evaluations answered.
 - `evaluate` answers the print string (cut at 10 000 characters), the class and, for an object
   with state, a **handle** (`handle 1`) that `inspect` takes with the same workspace. A handle is
   meaningful only in its workspace. A workspace keeps 64 objects; the oldest are released first,
@@ -144,9 +150,8 @@ Which tool for what:
   handle is a tool error that says "open a workspace": open one and evaluate again. The objects
   of a closed workspace are gone.
 - One `evaluate` at a time per workspace: a second waits for the first. Other workspaces evaluate
-  meanwhile, so subagents may each open their own. Browsing, the code tools and `diagnostics` need
-  no workspace; given one as `workspace`, a code tool's reply also reports the changes made
-  elsewhere since that workspace's last call (another workspace's, a browser tab's).
+  meanwhile, so subagents may each open their own. Browsing and `diagnostics` take the workspace
+  optionally — pass it, so that the image tells the workspace when what it read changes.
 - Doits compile as ManyTalk compiles everything: a plain temporary is assigned once
   (`| var t |` for one that changes), a class is a subclass of `IdentityObject` or `ValueObject`
   (`manytalk:language`). The compiler's message names the fix.
@@ -158,10 +163,11 @@ Which tool for what:
   changes the image alone: no file is written, `image_info` lists it among the changes not
   written, and the next replies warn about it. Saving the same method through `save_method`
   writes it.
-- **An existing method needs its `epoch`.** `method_source` answers it (`epoch 7`); pass it to
-  `save_method`. A method changed since — by another workspace, a browser tab, a subagent — is
-  refused as `stale`, never overwritten unseen: read it again with `method_source`, merge, and
-  save with the new epoch. A new method needs no epoch.
+- **Every write carries its `base`.** `method_source` answers a method's (`base 'm7.123…'`),
+  `describe_class` a class's, `list_packages` a package's; pass it to the write, `absent` for
+  something new. A target changed since — by another workspace, a browser tab, a subagent — is
+  refused as `stale`, never overwritten unseen: read it again, merge, and write on the new base.
+  Replacing a version another writer made asks the user first (section 10).
 - **Categories.** `category` is the method's protocol (`accessing`, `measuring`, `tests`). A new
   method on a kernel class takes the extension category of an application package (`*Shapes`);
   any other category on a kernel class, a kernel method saved over, removed or overridden in
@@ -208,7 +214,15 @@ something unexpected.
 
 | What you see | What it means, and what to do |
 |---|---|
-| `stale` from `save_method` | The method changed since its `epoch`: `method_source` again, merge, save with the new epoch. |
+| `stale` from a write | The target changed since its `base`: read it again (`method_source`, `describe_class`), merge, write on the new base. |
+| `baseRequired`, or a write refused for its `workspace` or `base` | Toolset 2: pass the workspace's handle and the base the read answered (`absent` for a new target). |
+| a reply beginning `Notices:` | Other writers changed code this workspace read: read the notices first, re-read before building on it (section 10). |
+| `dependenciesChanged` | The gate: this call was not carried out; its reply delivered the notices. Read them, re-read, call again. |
+| `CodeChangeConflict` in an evaluation's or a test run's error | It would install or remove a method another writer changed last: nothing changed. Read the method (`method_source`) and save it with `save_method` on that base, which asks the user. |
+| `declined` | The user kept the other writer's version (`theirs`): nothing written. Tell the user; merge only if they want. |
+| `approvalUnavailable` | This client cannot show the approval dialog: nothing written. Tell the user what you would change. |
+| `approvalExpired`, `approvalTimedOut` | The user's answer is gone or never came: nothing written; ask again by calling again. |
+| `awaitingApproval` | A write of this workspace waits for the user's answer in a dialog: tell the user, and wait. |
 | `refused` | A kernel change under a project: the text names the fix (a selector of your own, `*<Package>`). |
 | `closed` or `notFound` naming a workspace | Closed, idle for an hour, or never opened: `open_workspace`, evaluate again. |
 | `notFound` for a handle | Released (64 at most): evaluate again. |
@@ -260,3 +274,60 @@ project's files. Recovery goes back to a unit, never to a single message.
   user changed without asking.
 - **A file a removal's reply asked you to delete** is expected: deleting it changes nothing here.
 - The user has `/manytalk:rewind-image [unit]` for the same rewind by hand.
+
+## 10. Other writers: notices, the gate, the user's approval
+
+The image may be shared: the person edits in the browser while you work, other workspaces (a
+subagent's) save, evaluations install methods. The image tells each workspace of other writers'
+changes to the code it took into account, and asks the user before you replace their work.
+
+- **Open the workspace first, with your session**: `open_workspace` with
+  `client: "${CLAUDE_SESSION_ID}"`, and pass its handle as `workspace` to every call — reads
+  included. A read with a workspace registers what it read (`method_source` the method,
+  `describe_class` the class, `list_classes` the package's classes, …); a call without one
+  registers nothing and learns nothing.
+- **Notices head the replies.** When another writer changes something the workspace registered,
+  the next reply naming the workspace begins with `Notices:` (structured `notices`): what changed,
+  who changed it and when, and for a method its source now and its `base` now. Read them before
+  the call's own result, and read again (`method_source`) before you build on what changed.
+- **The gate.** While a workspace has notices you have not seen, every call of it that changes or
+  runs code — the code tools, `evaluate`, `run_tests` — is refused before any effect with
+  `dependenciesChanged`, the notices heading that refusal. Read them, re-read what you depend on,
+  and call again: the next call goes on. Many notices come in batches: while a reply says more
+  wait (`noticesWaiting`), the next call is refused again with the next batch.
+- **An evaluation does not replace another writer's methods.** An evaluation or a test run that
+  installs or removes a method another writer changed last fails with `CodeChangeConflict` and
+  changes nothing: save it with `save_method` on its base, which asks the user. Never name another
+  writer or workspace in an evaluation (`ChangeJournal writer:during:`, `origin:during:`): it is
+  refused. Change a class another writer changed through `define_class` or `remove_class`, never
+  by evaluating a definition.
+- **`watch` what you used without reading it** — code seen in a test's failure, a class an
+  evaluation used: `watch` with `items` (`{class, side, selector}`, `{class}`, `{package}`);
+  `unwatch` what no longer matters (`all: true` drops everything).
+- **Every write carries its `base`**: the `base` `method_source` (for `save_method`,
+  `remove_method`, each method of `remove_protocol`'s `bases` and of `define_class`'s
+  `methods`), `describe_class` (for `define_class` of an existing class and `remove_class`) or
+  `list_packages` (for `remove_package`) answered — `absent` for something new. A target changed
+  since is refused `stale`: read it again, merge, and write on the new base. Each write's reply
+  answers the new base.
+- **Replacing another writer's version asks the user.** When the target's latest change is not
+  yours — the person's edit in the browser, another workspace's save —, the image shows the user a
+  dialog with the difference and two choices. You never answer it and never pass anything that
+  would: the answer goes to the image. Never write, change or suggest an `Elicitation` or
+  `ElicitationResult` hook, or a permission mode that skips the user's prompts: they would answer
+  the dialog for the user. `replace` applies your write; `keep` answers `declined`
+  with their version under `theirs`: tell the user, and merge only if they want. Where the client
+  shows no dialog the write is refused `approvalUnavailable` and nothing is written: tell the user
+  what you would change.
+- **`awaitingApproval`**: a write of this workspace waits for the user's answer (it was answered
+  as a task); other code changes and evaluations of the workspace wait too. Tell the user a
+  dialog is waiting.
+- **Files the user should accept**: when the files differ from the image (`filesChanged`, section
+  9) and the user says to keep them as they are, `checkpoint` with `accept: true` asks them in a
+  dialog; only their answer closes the unit over the files.
+- **The watch task** (where `image_info` says `watch: true`): keep one `watch_changes` open per
+  workspace and open it again after each result. Its result names the changes but does not
+  deliver them — they still head the next reply. When its result wakes you with no request from
+  the user, report the change to the user and ask what to do; never act on it unasked.
+- **Between turns** the plugin's prompt hook may add a reminder such as "2 changes by other
+  writers to code that workspace 3 depends on": call a tool naming that workspace to read them.

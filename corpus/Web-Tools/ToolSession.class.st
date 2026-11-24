@@ -42,7 +42,7 @@ The page's views and several writers (ADR-035 K.2, K.3; the administrator's deci
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing' ],
 	#category : 'Web-Tools'
 }
 
@@ -1082,6 +1082,7 @@ ToolSession >> applyCodeChange: aCodeChange [
 ToolSession >> writer [
 	"Who I am to the change journal (slice WS-RJ1; the administrator's decision D139, several writers sharing one image): 'workspace w…' when I work for an MCP workspace (origin), 'browser session 3' for a browser tab's session — its evaluator's too, since slice WS-MV1 (sessionNumber) —, 'mcp' for the MCP endpoint's own session answering a call that names no workspace. The owner word of my dependent in the dependency registry (CodeDependent >> owner; ADR-035 K.2)."
 	| session |
+	writing isNil ifFalse: [ ^ writing ].
 	self origin isNil ifFalse: [ ^ 'workspace ', self origin ].
 	session := self sessionNumber.
 	session isNil ifFalse: [ ^ 'browser session ', session printString ].
@@ -1108,6 +1109,15 @@ ToolSession >> evaluationWriter [
 ToolSession >> asEvaluationDo: aBlock [
 	"Evaluate aBlock — an evaluation, a test run — with ChangeJournal origin bound to my origin and ChangeJournal writer to my evaluationWriter, so that the change records it makes carry both (ADR-035 J.3; slice WS-MV1); answers its value."
 	^ ChangeJournal origin: self origin during: [ ChangeJournal writer: self evaluationWriter during: aBlock ]
+]
+
+{ #category : #'change journal' }
+ToolSession >> writing: aWriterOrNil during: aBlock [
+	"Evaluate aBlock with my code changes made for the writer aWriterOrNil — a journal entry's own, when the MCP endpoint replays it (ADR-035 J.4 item 4; the review of slice WS-MV3, m5) —, my own writer when nil, and answer its value."
+	| previous |
+	previous := writing.
+	writing := aWriterOrNil.
+	^ aBlock ensure: [ writing := previous ]
 ]
 
 { #category : #'change journal' }
@@ -4554,11 +4564,12 @@ ToolSession >> classStateOf: aClass [
 
 { #category : #'operations - conflicts' }
 ToolSession >> classBaseOf: aBase class: aClass [
-	"What PackageManager's turn expects of the class a pane's save changes (PackageManager >> apply:…expecting:): { state. comment } — the state the pane loaded (base's state, which code.class answered) or, from an older page, the class's now, and the comment the pane loaded —, so that a change between the session's comparison and the turn is refused stale too."
+	"What PackageManager's turn expects of the class a pane's save changes (PackageManager >> apply:…expecting:): the expectation list's entry { 'class <name>'. state. comment } — the state the pane loaded (base's state, which code.class answered) or, from an older page, the class's now, and the comment the pane loaded —, so that a change between the session's comparison and the turn is refused stale too."
 	| var state |
 	state := aBase at: 'state' ifAbsent: [ nil ].
 	(state isKindOf: String) ifFalse: [ state := self classStateOf: aClass ].
-	^ { state. (aBase at: 'comment' ifAbsent: [ nil ]) ifNil: [ '' ] } asReadOnlyCopy
+	"Since the merge with slice WS-MV3 the expectation list's entry for the class, the one form the manager's turn compares for the page and the MCP endpoint alike (PackageManager class >> isExpectationList:): a method change in the same request finds no entry of its own and expects nothing."
+	^ { { 'class ', aClass name asString. state. (aBase at: 'comment' ifAbsent: [ nil ]) ifNil: [ '' ] } asReadOnlyCopy } asReadOnlyCopy
 ]
 
 { #category : #'operations - views' }
