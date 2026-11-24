@@ -7,7 +7,8 @@
 //! detected before the next call, a code change refused, `rewind_image` rebuilds the image in
 //! place and answers in the client's era, and `replay_unit` undoes it; a line that does not
 //! validate stops the reading there and the journal from it on is set aside; the journal is
-//! owner-only. Standard library only (ADR-007): JSON is matched as text.
+//! owner-only; and `serve --project --mcp` keeps the journal from its start unit to its clean
+//! stop. Standard library only (ADR-007): JSON is matched as text.
 
 mod common;
 
@@ -446,5 +447,53 @@ fn a_line_that_does_not_validate_stops_the_reading_and_the_journal_is_owner_only
             assert_eq!(mode(&entry.unwrap().path()), 0o600);
         }
     }
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn serve_with_a_project_and_mcp_keeps_the_journal_too() {
+    let Some(project) = shapes("serve") else {
+        return;
+    };
+    let token = project.join("mcp.token");
+    let mut child = common::manytalk_command()
+        .args(["serve", "--port", "0", "--mcp", "--project"])
+        .arg(&project)
+        .arg("--kernel")
+        .arg(repo_root().join("corpus"))
+        .arg("--mcp-token-file")
+        .arg(&token)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the manytalk binary runs");
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    let deadline = Instant::now() + PATIENCE;
+    while !line.contains("serving http") {
+        line.clear();
+        assert!(
+            stdout.read_line(&mut line).unwrap() > 0 && Instant::now() < deadline,
+            "no serving line"
+        );
+    }
+    child.stdin.take().unwrap().write_all(b"stop\n").unwrap();
+    let status = child.wait().unwrap();
+    assert!(status.success(), "{status:?}");
+    // The start unit closed and the clean stop recorded: the next start begins a new session.
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    let lines: Vec<&str> = journal.lines().collect();
+    assert!(
+        lines
+            .first()
+            .is_some_and(|l| l.contains(r#""kind":"unitClosed""#)),
+        "{journal}"
+    );
+    assert!(
+        lines.last().is_some_and(|l| l.contains(r#""kind":"stop""#)),
+        "{journal}"
+    );
+    assert!(project.join("build/journal/units/0.json").is_file());
     let _ = std::fs::remove_dir_all(&project);
 }

@@ -2863,7 +2863,8 @@ skills' recovery units — waits for WS-CC1's merge. Begun 2026-11-24 09:40; the
   there again, the later save offered and replayed — **and the recovered image byte for byte a
   `build --project` of a copy of the restored files**; a hand rewind of a file detected, a save
   refused, `rewind_image` answering in the legacy era, `replay_unit` undoing it; a tampered line
-  stopping the reading, set aside, the modes 0700 and 0600. `McpJournalTest` (7): every entry's
+  stopping the reading, set aside, the modes 0700 and 0600; `serve --project --mcp` keeping the
+  journal from its start unit to its clean stop. `McpJournalTest` (7): every entry's
   line, the files pairing, the cap, the prior state's text, the replay's expectation, the writer,
   the tools without a journal. `McpEndpointTest>>testTheSeamHasNoSecondPath` names the new turn.
 
