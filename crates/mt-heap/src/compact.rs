@@ -607,19 +607,28 @@ type Storage<T> = Table<T>;
 /// between rounds with a commit first, and decommitted when the heap gives the tables back
 /// (`Reservation::decommit_from`, D94's `VirtualFree`); or, under `--zeroed-semispaces`
 /// (`HeapConfig::zeroed_semispaces`, ADR-027 B.2), a zeroed allocation committed whole when made,
-/// as that switch's semispaces are (C.4), freed when given back.
+/// as that switch's semispaces are (C.4), freed when given back; or, for a table of no elements —
+/// the shadow pool of a heap under 128 buffers' words ([`shadow_buffers`]) —, nothing at all: a
+/// reservation of no bytes is refused (`mt_platform::ReservedTable::new`), and the tables would
+/// never be made (slice WS-K35, found by slice WS-W1).
 #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
 enum Table<T: mt_platform::Atomics> {
     Reserved(mt_platform::ReservedTable<T>),
     Plain(Box<[T]>),
+    /// No elements: nothing reserved, committed or given back.
+    Empty,
 }
 
 #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
 impl<T: mt_platform::Atomics> Table<T> {
     /// `n` elements: reserved, none committed, where `plain` is false — at most `limit` of them
     /// committable in the tests of a refused commit ([`side_commit_limit_here`]) —; a zeroed
-    /// allocation of them where it is true. `None` when the system refuses either.
+    /// allocation of them where it is true; [`Table::Empty`] for none, whatever `plain` says
+    /// (slice WS-K35). `None` when the system refuses a reservation or an allocation.
     fn new(n: usize, plain: bool, limit: Option<usize>) -> Option<Table<T>> {
+        if n == 0 {
+            return Some(Table::Empty);
+        }
         if plain {
             return try_zeroed(n).map(Table::Plain);
         }
@@ -636,6 +645,7 @@ impl<T: mt_platform::Atomics> Table<T> {
         match self {
             Table::Reserved(table) => table.len(),
             Table::Plain(table) => table.len(),
+            Table::Empty => 0,
         }
     }
 
@@ -644,6 +654,7 @@ impl<T: mt_platform::Atomics> Table<T> {
         match self {
             Table::Reserved(table) => table.committed(),
             Table::Plain(table) => table.len(),
+            Table::Empty => 0,
         }
     }
 
@@ -654,6 +665,7 @@ impl<T: mt_platform::Atomics> Table<T> {
         match self {
             Table::Reserved(table) => table.committed_elements(),
             Table::Plain(table) => table,
+            Table::Empty => &[],
         }
     }
 
@@ -662,13 +674,14 @@ impl<T: mt_platform::Atomics> Table<T> {
     fn commit_to(&self, n: usize) -> bool {
         match self {
             Table::Reserved(table) => table.commit_to(n.min(table.len())).is_ok(),
-            Table::Plain(_) => true,
+            Table::Plain(_) | Table::Empty => true,
         }
     }
 
-    /// Decommits every committed element and answers the bytes the system took back; `None`
-    /// where it cannot — an allocation, or a decommit the system refused —, for the caller to
-    /// free the tables (`SharedHeap::give_back_side_tables`).
+    /// Decommits every committed element and answers the bytes the system took back — 0 for
+    /// [`Table::Empty`], which keeps the tables —; `None` where it cannot — an allocation, or a
+    /// decommit the system refused —, for the caller to free the tables
+    /// (`SharedHeap::give_back_side_tables`).
     ///
     /// # Safety
     ///
@@ -680,6 +693,7 @@ impl<T: mt_platform::Atomics> Table<T> {
             // SAFETY: the caller keeps `decommit_from`'s contract over every element.
             Table::Reserved(table) => unsafe { table.decommit_from(0) }.ok(),
             Table::Plain(_) => None,
+            Table::Empty => Some(0),
         }
     }
 }

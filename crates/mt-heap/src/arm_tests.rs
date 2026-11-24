@@ -8,8 +8,9 @@
 //! Since slice WS-RC4 (ADR-034 C.6; D124, D125) also the commit charge held within the ceiling:
 //! m6's shape under each setting, a heap within its ceiling that makes no give-back call, the
 //! copy's commit ahead capped at the room, and a refusal past the room, which ends the process
-//! inside the copy. Compiled where the arm is: `cfg(all(windows, not(feature =
-//! "zeroed-semispaces")))`; run on the administrator's Windows machine.
+//! inside the copy. Since slice WS-K35 a heap without a shadow pool, whose tables reserve none.
+//! Compiled where the arm is: `cfg(all(windows, not(feature = "zeroed-semispaces")))`; run on the
+//! administrator's Windows machine.
 
 use mt_core::{AttemptId, Branch, ClassIndex, Format, Oop};
 
@@ -135,6 +136,68 @@ fn the_side_tables_are_reserved_committed_ahead_of_the_mark_and_decommitted() {
     let compactor = &heap.shared.rule.compactor;
     assert_eq!(compactor.side_tables_made(), 1);
     assert_eq!(compactor.side_table_committed(), committed_for(top, pool));
+    for (i, &o) in roots.iter().enumerate() {
+        assert_eq!(heap.len(o), 30, "survivor {i}");
+    }
+}
+
+/// A heap without a shadow pool on the arm (slice WS-K35, found by slice WS-W1 on the
+/// administrator's Windows machine): below 128 buffers' words — a ceiling, fixed size or
+/// reservation under 4 MiB — the heap has no pool ([`crate::compact::shadow_buffers`]), and its
+/// side tables reserve nothing for one. Before the fix the pool's table of no elements was a
+/// reservation of no bytes, which the system refuses (`mt_platform::ReservedTable::new`), so no
+/// tables were made and every collection under `always` copied (C.4). Now the tables are made at
+/// the first compaction over the semispace's share alone, committed ahead of the mark as any
+/// heap's, decommitted and kept when a requested compaction gives them back (B.4), and the next
+/// compaction compacts again with no tables made.
+#[test]
+fn a_heap_without_a_shadow_pool_makes_its_tables_and_compacts() {
+    let words = 1 << 18;
+    let (mut heap, class) = heap_of(HeapConfig {
+        initial_words: 1 << 16,
+        max_words: words,
+        compaction: Compaction::Always,
+        ..HeapConfig::default()
+    });
+    assert_eq!(
+        heap.shared.config.shadow_pool_words(),
+        0,
+        "no pool below 128 buffers' words"
+    );
+    let mut roots = RootSet::new();
+    for i in 0..1_000 {
+        alloc(&mut heap, class, &mut roots, 30, i % 2 == 0);
+    }
+    let before = heap.stats();
+    let top = heap.shared.active_space().top();
+    heap.collect(&mut [&mut roots]);
+    let after = heap.stats();
+    assert_eq!(
+        (after.collections, after.compactions),
+        (before.collections + 1, before.compactions + 1),
+        "compacted: {after:?}"
+    );
+    let compactor = &heap.shared.rule.compactor;
+    assert_eq!(compactor.side_tables_made(), 1);
+    assert_eq!(
+        compactor.side_table_bytes(),
+        side_table_bytes(words),
+        "the semispace's share, no pool"
+    );
+    if before.compactions == 0 {
+        assert_eq!(compactor.side_table_committed(), committed_for(top, 0));
+    }
+    heap.collect_compacting(&mut [&mut roots]);
+    let compactor = &heap.shared.rule.compactor;
+    assert_eq!(compactor.side_tables_made(), 1, "kept");
+    assert_eq!(compactor.side_table_committed(), 0, "decommitted");
+    for _ in 0..500 {
+        alloc(&mut heap, class, &mut roots, 30, false);
+    }
+    let before = heap.stats();
+    heap.collect(&mut [&mut roots]);
+    assert_eq!(heap.stats().compactions, before.compactions + 1);
+    assert_eq!(heap.shared.rule.compactor.side_tables_made(), 1);
     for (i, &o) in roots.iter().enumerate() {
         assert_eq!(heap.len(o), 30, "survivor {i}");
     }

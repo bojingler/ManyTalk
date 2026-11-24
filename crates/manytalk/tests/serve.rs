@@ -50,6 +50,16 @@ fn manytalk() -> Command {
     common::manytalk_command()
 }
 
+/// [`manytalk`] with its home at `home`, so that what the command writes under the user's home —
+/// the MCP tokens' default files (ADR-035 D.3) — stays in the test's directory on every system:
+/// `std::env::home_dir` reads `HOME` on POSIX and `USERPROFILE` on Windows, where a test that set
+/// `HOME` alone had the server write into the real profile (slice WS-K35, found by slice WS-W1).
+fn manytalk_at_home(home: &Path) -> Command {
+    let mut command = manytalk();
+    command.env("HOME", home).env("USERPROFILE", home);
+    command
+}
+
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -3674,8 +3684,7 @@ fn the_token_files_and_the_header_helper() {
     let page_file = dir.join("page.token");
     let notes = dir.join("notes.txt");
     std::fs::write(&notes, "my notes\n").unwrap();
-    let refused = manytalk()
-        .env("HOME", &home)
+    let refused = manytalk_at_home(&home)
         .args([
             "serve",
             "--port",
@@ -3693,8 +3702,7 @@ fn the_token_files_and_the_header_helper() {
     assert!(String::from_utf8_lossy(&refused.stderr).contains("did not write"));
     assert_eq!(std::fs::read_to_string(&notes).unwrap(), "my notes\n");
 
-    let mut child = manytalk()
-        .env("HOME", &home)
+    let mut child = manytalk_at_home(&home)
         .args([
             "serve",
             "--port",
@@ -3746,8 +3754,7 @@ fn the_token_files_and_the_header_helper() {
         assert_eq!(mode(token_file.parent().unwrap()), 0o700);
         assert_eq!(mode(&page_file), 0o600);
     }
-    let helper = manytalk()
-        .env("HOME", &home)
+    let helper = manytalk_at_home(&home)
         .args(["mcp", "header", "--port", &port.to_string()])
         .output()
         .unwrap();

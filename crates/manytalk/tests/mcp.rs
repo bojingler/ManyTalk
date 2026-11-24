@@ -710,6 +710,73 @@ fn a_lock_a_gone_process_left_is_taken_over() {
     assert!(status.success(), "{errors}");
 }
 
+/// Slice WS-K35 (the review's n4): a real holder killed — the operating system releases its lock,
+/// on Windows the one on `mcp.held` — leaves its pid in `mcp.lock`, and the next start takes the
+/// lock over, naming it. On every system; on Windows the take-over over a faked pid
+/// (`a_lock_a_gone_process_left_is_taken_over`) passed before the slice's fix. The system may
+/// release a killed process's lock a little after its end (`LockFileEx`'s documentation), so the
+/// test waits until it can take the lock itself, then lets it go, before the next start.
+#[test]
+fn a_killed_holders_lock_is_taken_over_naming_it() {
+    let Some(project) = shapes("killed") else {
+        return;
+    };
+    let kernel = repo_root().join("corpus");
+    let args = [
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ];
+    let lock = project.join("build/mcp.lock");
+    let mut holder = Mcp::start(&args);
+    let info = holder.ask(1, &modern_call(1, "image_info", "{}"));
+    assert!(info.contains("\"project\":\"Shapes\""), "{info}");
+    let pid = holder.pid();
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap().trim(),
+        pid.to_string()
+    );
+    holder.child.kill().unwrap();
+    holder.child.wait().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap().trim(),
+        pid.to_string(),
+        "a killed holder clears nothing"
+    );
+    let locked = project.join(if cfg!(windows) {
+        "build/mcp.held"
+    } else {
+        "build/mcp.lock"
+    });
+    let deadline = Instant::now() + PATIENCE;
+    let probe = std::fs::File::open(&locked).unwrap();
+    while probe.try_lock().is_err() {
+        assert!(
+            Instant::now() < deadline,
+            "the system never released the killed holder's lock"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    probe.unlock().unwrap();
+    drop(probe);
+    let mut next = Mcp::start(&args);
+    let info = next.ask(1, &modern_call(1, "image_info", "{}"));
+    assert!(info.contains("\"project\":\"Shapes\""), "{info}");
+    let errors = next.stderr_until("took over");
+    assert!(
+        errors.contains(&format!("which process {pid} left")),
+        "{errors}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap().trim(),
+        next.pid().to_string()
+    );
+    next.close();
+    let (status, _, errors) = next.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+}
+
 #[test]
 fn a_directory_without_a_project_file_is_served_as_the_kernel_image_without_a_lock() {
     let Some(image) = kernel("plain") else { return };

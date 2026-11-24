@@ -178,7 +178,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   project, since an agent reads files under its working directory. `--trace-file <file>` copies
   every message in and out — sources, print strings and transcript text among them — to a file
   created the same way; it holds no token, since stdio has none. Under `--project` the command takes
-  the project's lock (`build/mcp.lock`, the operating system's lock on the file, its pid inside) and
+  the project's lock (`build/mcp.lock`, the operating system's lock on the file, its pid inside; on
+  Windows the lock is held on `build/mcp.held` beside it, so that the pid stays readable) and
   removes only the temporary files of writes whose process is gone. `SIGINT` and `SIGTERM` are
   caught by a handler that stores the signal's number and one flag (`signal`, behind
   `mt-platform`'s `on_termination`; ADR-007's notes of 2026-11-20 and 2026-11-21).

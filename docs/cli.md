@@ -754,7 +754,9 @@ is in <file>`.
   before it builds, as `manytalk mcp --project` does, so that one MCP endpoint writes the project's
   sources: a second Claude Code session in the project attaches to this server, and a `manytalk mcp
   --project` or a second `serve --project --mcp` for it is refused at once, exit 1, naming the
-  holder's pid. The clean stop releases it. `serve --project` without `--mcp` takes none.
+  holder's pid. The clean stop releases it. On Windows the system's lock is held on
+  `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock
+  holds (slice WS-K35). `serve --project` without `--mcp` takes none.
 
 ### `mcp`
 
@@ -771,7 +773,7 @@ or printed unless `--web-port` asks (D.2).
 
 | Option | What it does |
 |---|---|
-| `--project <dir>`, `--kernel <dir>` | With a `project.st` in the directory: takes the project's lock, `<dir>/build/mcp.lock` — a second `manytalk mcp` for the project, or one while `manytalk serve --project --mcp` holds the lock, is refused at once, exit 1, naming the holder's pid on standard error; a lock whose holder is gone is taken over, since the operating system releases it with its process —, removes the temporary files an interrupted write left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone, each named on standard error), builds the project's image afresh from both roots ([application projects](#application-projects)) and grants the endpoint's code tools the project's sources root, confined as `serve --project` confines the browser's ([serving a project](#serving-a-project)). Without a `project.st` there, the kernel image with no write grant and no lock, which `image_info`'s `note` says; never a failure for want of a project. Not with `--image` |
+| `--project <dir>`, `--kernel <dir>` | With a `project.st` in the directory: takes the project's lock, `<dir>/build/mcp.lock` — a second `manytalk mcp` for the project, or one while `manytalk serve --project --mcp` holds the lock, is refused at once, exit 1, naming the holder's pid on standard error; a lock whose holder is gone is taken over, since the operating system releases it with its process (on Windows the system's lock is held on `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock holds; slice WS-K35) —, removes the temporary files an interrupted write left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone, each named on standard error), builds the project's image afresh from both roots ([application projects](#application-projects)) and grants the endpoint's code tools the project's sources root, confined as `serve --project` confines the browser's ([serving a project](#serving-a-project)). Without a `project.st` there, the kernel image with no write grant and no lock, which `image_info`'s `note` says; never a failure for want of a project. Not with `--image` |
 | `--image <image>` | Without `--project`: the image to serve, found otherwise as `run` finds it ([where the image comes from](#where-the-image-comes-from)) |
 | `--web-port <n>` | Also serves the browser tools on 127.0.0.1 at the port (0 picks a free one) on the same image, sharing its sources writer, so that the developer watches the agent's work; a tab's **Cancel…** of a workspace's evaluation reaches the endpoint. Needs `--token-file` |
 | `--token-file <file>` | With `--web-port`: the file the browser tools' URL, with the page's token, is written to — created afresh, readable by its user alone (mode 0600 on POSIX), removed at a clean stop; standard error names the file, never the token ([SECURITY.md](../SECURITY.md)). It replaces only an empty file or one it wrote; a link, a directory or another file at the path is a usage error |

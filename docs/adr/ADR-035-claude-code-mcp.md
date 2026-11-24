@@ -327,14 +327,15 @@ cancellation rule.
   (`<dir>/build/mcp.lock`, holding its pid: a second `manytalk mcp` for the same project — a second
   Claude Code session in it — is refused at once with a message on standard error naming the holder,
   and a lock whose holder is gone is taken over; as built by WS-MC1b, the operating system's lock on
-  the file, which a holder's death releases, killed or not), removes the temporary files an interrupted write
-  left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone, each named on
-  standard error), builds the image afresh from both roots into `<dir>/build/` (B.3; the kernel's
-  build takes under a second on the release machine, the application's adds its own), loads it,
-  grants the project's sources root (B.5) and starts the endpoint. The build's messages go to
-  standard error: standard output carries MCP messages alone, one per line. Without a `project.st`
-  the command serves the kernel image with no write grant and takes no lock, and `image_info` says
-  so; it never fails for want of a project.
+  the file, which a holder's death releases, killed or not — on Windows, since slice WS-K35, on
+  `<dir>/build/mcp.held` beside it, so that the pid stays readable), removes the temporary files an
+  interrupted write left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone,
+  each named on standard error), builds the image afresh from both roots into `<dir>/build/` (B.3;
+  the kernel's build takes under a second on the release machine, the application's adds its own),
+  loads it, grants the project's sources root (B.5) and starts the endpoint. The build's messages go
+  to standard error: standard output carries MCP messages alone, one per line. Without a
+  `project.st` the command serves the kernel image with no write grant and takes no lock, and
+  `image_info` says so; it never fails for want of a project.
 - *The channel* (amended as built by WS-MC1b). The host reads standard input in its watcher thread
   and queues each line; the endpoint's carrier (`McpStdio`) takes them one at a time between its
   slices through a read primitive, and writes each outgoing message through a write primitive,
@@ -1939,7 +1940,9 @@ built.
   words for `image_info` (release, formats, transport, project, sources root, and a `note` when
   `--project` named a directory without `project.st`) are a literal of the setup.
 - **The lock** (C.3): `File::try_lock` on `<dir>/build/mcp.lock` — `flock` on POSIX, `LockFileEx`
-  on Windows —, held for the process's life, the file holding the pid. A second start is refused,
+  on Windows —, held for the process's life, the file holding the pid. (Since slice WS-K35 the
+  Windows lock is held on `mcp.held` beside it, so that the pid stays readable: see that slice's
+  notes.) A second start is refused,
   exit 1, naming the holder; a lock whose holder is gone is free, since the system released it with
   the process, and taken over, the gone pid named. A clean stop clears the pid and unlocks; the file
   stays, since removing it while another start opens it could leave two holders of two files.
@@ -2037,7 +2040,9 @@ ran Claude Code (H.5).
 **Findings.**
 
 - On Windows `LockFileEx` keeps another process from reading the locked file, so a refusal there
-  names "another process" rather than the pid (WS-MC4).
+  names "another process" rather than the pid (WS-MC4). Settled by slice WS-K35 (2026-11-22): the
+  Windows lock is held on `mcp.held` beside `mcp.lock`, which holds the pid unlocked; a refusal
+  names the pid there as on POSIX.
 - MCP's stdio binding gives standard error to logging, and a client may keep it in its logs: the
   Transcript, and so whatever an evaluation prints, may reach them (SECURITY.md says so).
 
@@ -2704,3 +2709,67 @@ application project's code is in the image `build` makes, so `mcp --project`'s l
 its recompiles leave the replaced methods in the region as floating garbage within the region's
 words (G.6), which slice WS-FC3's re-form reclaims, and WS-RJ1's recovery installs into the
 ordinary heap.
+
+## Implementation notes of slice WS-K35 (ADR-035 C.3, D.3; 2026-11-22)
+
+On branch `ws-k35` from main 5eb7ee1d (the integrator's message of 2026-11-22, 12:00): two of the
+three Windows-only defects slice WS-W1 found on the administrator's Windows machine; the third, the
+sliding compaction's, is in ADR-034's notes of the slice.
+
+**The project's lock on Windows** (C.3; WS-MC1b's lock, WS-MC3b's for `serve --project --mcp`).
+`File::try_lock` is `LockFileEx` on Windows, a mandatory lock over the whole file: while it holds,
+no other open of the file reads it. So the pid in `build/mcp.lock` was hidden: a second start named
+"another process" (WS-MC1b's finding, left to WS-MC4), and three tests failed there with os error
+33 — `mcp::tests::the_lock_is_held_once_and_released`, `mcp.rs`'s
+`a_project_is_locked_its_leftovers_removed_and_its_changes_written` and `serve.rs`'s
+`serve_project_mcp_takes_the_projects_lock`.
+
+- *Chosen*: on Windows the system's lock is held on `build/mcp.held` beside `mcp.lock`
+  (`mcp::HELD_FILE`), and `mcp.lock` holds the pid unlocked, opened and written by the holder alone
+  once the lock is its, through a handle it closes at once and opens again at the clean stop to
+  clear it (the slice review's m1: a holder that kept it open for writing left it readable only to
+  readers that let a writer share the file — `Get-Content`, `type` and std, not .NET's
+  `File.ReadAllText`, which failed "being used by another process"). A refusal reads it and names
+  the pid, a lock a gone process left is taken over naming the gone pid, the clean stop clears the
+  pid and unlocks, and both files stay (removing one while another start opens it could leave two
+  holders). macOS and Linux are unchanged: `flock` on `mcp.lock`, the pid inside. std alone, no
+  foreign function (ADR-007).
+- *Not chosen*: a lock over a byte range past the pid — std's lock covers the whole file, and
+  `LockFileEx` with an offset would be a new foreign function; the pid in a file of its own beside
+  a locked `mcp.lock` — it moves the pid on Windows alone, so the documents and the tests that
+  read `mcp.lock` would need a Windows branch, where keeping the pid in `mcp.lock` on every system
+  keeps them as they are.
+- A refusal that reads `mcp.lock` while the holder rewrites it may read it empty and name "another
+  process", as on POSIX; and one that reads it between a new holder's lock and its write — a few
+  microseconds — names the pid a holder that crashed earlier left there (the review's n2; on
+  POSIX too). WS-MC1b's finding is settled by this slice (marked there).
+- A build before the slice and one after lock different files on Windows (`mcp.lock`, `mcp.held`),
+  so the two do not exclude each other on one project (the review's n3); no release has the lock
+  (0.5.0 predates it), so only builds of main between WS-MC1b and this slice meet the case.
+- *Tests* (the review's n4):
+  `mcp::tests::on_windows_the_lock_is_on_mcp_held_and_the_pid_file_is_closed` (Windows alone: a
+  second open of `mcp.held` cannot lock it; `mcp.lock` opened sharing reading alone, as .NET opens a
+  file, reads the pid, and another handle locks and unlocks it; the clean stop clears it), and
+  `mcp.rs`'s `a_killed_holders_lock_is_taken_over_naming_it` (every system: a real holder killed,
+  its pid left in `mcp.lock`, the next start taking the lock over naming it, after the test could
+  take the system's lock itself — `LockFileEx`'s documentation lets the release of a killed
+  process's lock lag its end).
+
+**The token files' test** (D.3). `serve.rs`'s `the_token_files_and_the_header_helper` set `HOME`
+for its commands, but `std::env::home_dir` reads `USERPROFILE` on Windows: the server wrote
+`~/.manytalk/tokens/<port>.mcp.token` into the real profile, the test failed (os error 3) and the
+file stayed (WS-W1 removed the three its runs left). `manytalk_at_home` sets both for the test's
+three commands. The other tests were checked for the pattern: this is the only one that relies on
+the home; every other `serve --mcp` names its `--mcp-token-file` under the test's directory, and
+`mcp --web-port` its `--token-file`.
+
+**Results** (the administrator's Windows machine, ws-k35 at 15b8b944; data). The three lock tests
+and the token test pass; `cargo test -p manytalk` 217 passed, none failed; no `.manytalk` in the
+profile after the runs. `scripts/check.sh` there passed its four lanes, its binaries run alone, the
+image suite under both executors and LevelZero's legs; in its quiet tail the image suite under
+`barrier-verify` at 15 workers and `MANYTALK_GC_STRESS=10000` failed one test,
+`ToolSessionTest>>testCollectsGarbageOnRequestWithThePauseAndTheHeapBeforeAndAfter` ("Expected
+1396 but was 1397"): its last assertion reads the collection count unchanged after a refused
+request, and under GC stress at 15 workers a collection may fall between — not this slice's code,
+which none of the suite's heaps reaches. The same suite passed on main in WS-W1's run and twice
+more at 15b8b944 (1 828 passed each), so the test's race is left to its own follow-up.

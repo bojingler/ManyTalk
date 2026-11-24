@@ -256,6 +256,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   closure's copy given another context of its own process writes that context's argument slots
   (§6.8.1, §6.8.4); binding a block to its outer code changes a layout (ADR-005), a follow-up.
   WS-K33's fix commit cited §28.1; §28.2, the protected runtime objects, is the section.
+- On Windows a heap whose ceiling, fixed size or reservation is under 4 MiB compacts again
+  (ADR-034 A.9, C.4; slice WS-K35, found by slice WS-W1 on the administrator's Windows machine).
+  Such a heap has no shadow pool (fewer than 128 buffers' words), and on the reservation arm the
+  side tables made the pool's table of no elements as a reservation of no bytes, which the system
+  refuses: no tables were made, and every collection that should have compacted copied (C.4's
+  fallback), twelve of `mt-heap`'s tests failing there. A table of no elements now reserves
+  nothing; macOS and Linux, whose empty table was an empty allocation, are unchanged.
+- On Windows the project's lock names its holder again (ADR-035 C.3; slice WS-K35, found by
+  slice WS-W1; WS-MC4's finding settled). `File::try_lock` is `LockFileEx` there, a mandatory lock
+  that kept every other process from reading `build/mcp.lock`, so a second `manytalk mcp
+  --project` or `serve --project --mcp` named "another process" and nobody could read the pid. The
+  system's lock is now held on `build/mcp.held` beside it, and `mcp.lock` holds the pid unlocked,
+  written by the holder alone; macOS and Linux keep the lock and the pid in `mcp.lock`.
+- `serve`'s test of the MCP token's default file gives the server a scratch home on Windows too
+  (`USERPROFILE` beside `HOME`, which `std::env::home_dir` reads there; slice WS-K35): it wrote the
+  token into the real profile and left it.
 
 ## [0.5.0] - 2026-11-21
 
