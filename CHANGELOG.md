@@ -167,10 +167,25 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   cheaper copy keeps B* under the floor — on one binary 4 against 3 at 512 MiB in 4 of 5 runs, 22 %
   more MiB copied, each pause shorter but the share higher at equal copy threads (2.32 to 2.44 %
   against 2.15 % at 15 threads; at 1 GiB and 8 threads 3.10 to 3.13 % against 1.94 to 1.96 %;
-  WS-Z5r's 512 MiB figure was two runs' mean) —, a known limit of stage C by the administrator's decision D138; the 1 GiB footprint
-  under the reference executor is the touch-ahead after the setup's request, not copying, fixed
-  under Changed. The measuring build `gc-log` writes the heap rule's inputs per collection
+  WS-Z5r's 512 MiB figure was two runs' mean) —, a known limit of stage C by the administrator's
+  decision D138; the 1 GiB footprint under the reference executor is the touch-ahead after the
+  setup's request, not copying, fixed under Changed. The measuring build `gc-log` writes the heap rule's inputs per collection
   (`gc-rule:` lines); the look's two options are retired with D138 (slice WS-FC6).
+- Claude Code and the browser on one image designed, documents only (ADR-035 section K, slice
+  WS-MV0; the administrator's decision D139 and their direction of 2026-11-24; revised after an
+  independent review): a dependency registry — the methods, classes and packages an MCP workspace
+  read or named with `watch`, and what each browser view shows, registered as dependents in the
+  classic form (`addDependent:`, `update:with:from:`) —, so that the user sees Claude's changes as
+  they happen and edits in the browser while Claude works; every code change announces itself, the
+  code-modification primitives included; Claude's next call that changes or runs code waits until
+  it has been told of every change to what it took into account, the notices travelling in the
+  replies and, where Claude Code serves MCP tasks (a public beta), pushed by a watch task; a write
+  that would replace another writer's version asks the user through MCP elicitation; a read-only
+  lock for the browser offered as an alternative; two processes on one project as the secondary
+  case. Its eight questions decided as recommended (the administrator's decision D140): slices
+  WS-MV1, WS-MV2, WS-MV3 and WS-MV5 to build, no read-only mode. Nothing changes yet:
+  `manytalk mcp --project` and `serve --project --mcp` keep the project's lock until the slices are
+  built.
 
 ### Changed
 
