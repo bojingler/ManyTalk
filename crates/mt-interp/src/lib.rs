@@ -301,9 +301,10 @@ pub enum VmError {
     /// signals `OwnershipError` in the evaluating process.
     ForeignEnvironment,
     /// The activation of a closure over a block or an outer context the runtime did not make
-    /// (slice WS-K34; §28.2, §28.3): a `BlockClosure basicNew:`, or a closure's copy given other
-    /// slots, refused before anything is read through them; the block primitives fail into their
-    /// method bodies.
+    /// (slice WS-K34; §28.2, §28.3): a `BlockClosure basicNew:`, refused before anything is read
+    /// through it; the block primitives fail into their method bodies. Since slice WS-K40 also a
+    /// closure without the runtime's three slots, and no program gives a closure or its copy
+    /// other slots any more ([`Interpreter::is_closure`]).
     ForgedClosure,
 }
 

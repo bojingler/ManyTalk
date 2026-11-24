@@ -2825,12 +2825,18 @@ receiver (the census's finding; fixed by WS-K33), and a closure copied by `shall
 outer context of the program's making had `StoreOuterTemporary` write a region method's literal
 slot (`exec.rs`; the review of this branch, confirmed by the region verifier's write guard; fixed
 by WS-K34, which takes a closure's block and outer context only where the runtime made them).
-WS-K34's open m1 — a closure over another runtime context of its own process — writes that
-`Context` alone, and no `Context` is ever frozen: the rule takes no object of that class (not code,
-a value, a Symbol, an `Array` or a manifest). Of the headers only HAS_ID is ever set in the region
-(`objectId`), with its `IdTable` entry. So B's store
-site stays the shipped no-op (D101): stage C adds nothing to a mutator's path but `locate`'s wider
-mask.
+WS-K34's open m1 — a closure over another runtime context of its own process — wrote that `Context`
+alone, and no `Context` is ever frozen: the rule takes no object of that class (not code, a value, a
+Symbol, an `Array` or a manifest). Slice WS-K40 closed it (2026-11-24 11:06; its review's fixes
+12:53): nothing stores into a `BlockClosure` on a program's behalf — `instVarAt:put:` and
+`basicAt:put:` signal `OwnershipError`, the string builder and `exceptionSignal` fail, and since the
+administrator's decision D141 a method is installed only in the class it was compiled for or a
+subclass of it (§28.3), so that no receiver-variable store reaches a closure, at no cost per store
+—, which binds a closure and its copy to the block, context and receiver the runtime made it over;
+the activation refuses a closure without the runtime's three slots (§6.8.1, §28.2; no layout
+changes). Of the headers only HAS_ID is ever set in the region (`objectId`), with its `IdTable`
+entry. So B's store site stays the shipped no-op (D101): stage C adds nothing to a mutator's path
+but `locate`'s wider mask.
 
 **G.5 A full collection, the image's save, a method replaced, `become:`, the class table.** There is
 one kind of collection, and every one skips the region, requested ones too (stage I's stay full,
@@ -3420,7 +3426,13 @@ notes).
   collection points; a fix of size XS recommended, decided separately (D136). *Fixed by WS-FC6*
   (D138 (1); its notes): a requested collection's touch-ahead expects no growth of the live words
   (ADR-032 F item 3 as amended), at both settings; the cell reads 4 484 MiB against `off`'s
-  4 534 on main, no collection point moved.
+  4 534 on main, no collection point moved. *The trade on x86-64* (slice WS-K41; Batch H's
+  review, n2): a live set that grows after its request pays its new pages' first touch in its
+  next full pause, 178 µs per MiB on the Linux machine and 207 on the Windows machine against the
+  release machine's 50 (ADR-032 F item 3). WS-P12.2 reads one such cell on both x86-64 machines,
+  this one at both settings: under counts its collection points are the release machine's, its
+  loop at a steady live set making no collection after the setup's request (WS-FC5's item 3), so
+  it reads the footprint the fix saves there and whether any pause pays the touch.
 - *Two single collections worse within D92*: rung 10 at 128 MiB at 15 workers, one collection of
   31 at 37.32 ms against 9.34 (its scan phase 27 ms against 7; the timed runs' longest pause 7.77
   ms against 28.01), and T4 under the reference executor, one of nine at 10.07 ms against 1.45.
@@ -3431,10 +3443,13 @@ notes).
   classes removed one by one among them). WS-FC3's re-form ends it; `docs/architecture.md` states
   it.
 - *Stage C requires WS-K33's and WS-K34's refusals* (G.4), both on main. WS-K34's open m1, a
-  closure over another runtime context of its own process, writes that `Context` alone, which the
-  rule never freezes. WS-FC1 states G.4's rule for future writers; WS-FC4's gate, the region
-  verifier's write guard in every physical store under the suite and GC stress, fails a writer
-  that breaks it, M10's and the JIT's included.
+  closure over another runtime context of its own process, wrote that `Context` alone, which the
+  rule never freezes; slice WS-K40 closed it (2026-11-24 11:06, its review's fixes 12:53): a
+  closure's slots are written by the runtime alone — the primitives that write a program's object
+  refuse a `BlockClosure`, and a method is installed only in the class it was compiled for or a
+  subclass of it (D141), so no receiver-variable store reaches one (G.4). WS-FC1 states G.4's rule
+  for future writers; WS-FC4's gate, the region verifier's write guard in every physical store
+  under the suite and GC stress, fails a writer that breaks it, M10's and the JIT's included.
 - *The method cache's lookups* fall to 0.33 to 0.93 of the base's on seven programs of rung 11 and
   rise to 1.06 on T1: the cache is indexed by the selector's address, which the region holds
   still. Reported (D75); the index independent of addresses stays one of the roadmap's smaller
@@ -4472,3 +4487,25 @@ re-form (WS-FC3, `reform.rs`) calls it, which this branch, cut before WS-FC3 mer
 have. `tests/frozen.rs`' test is rewritten, not removed (the brief's either). `docs/cli.md` gains
 a paragraph on the pages touched ahead, the behaviour's one effect a user can see (the footprint).
 No full `scripts/check.sh` (D137); the targeted checks are in the hand-back.
+
+## Implementation notes of slice WS-K41 (ADR-033 H.5; 2026-11-24)
+
+Two of Batch H's review's optional findings, on branch `ws-k41` from main b71d1aeb, on the release
+machine (builds and tests only); from 12:09. ADR-032's note of the slice has its other items.
+
+- *n3, the probe's `gc-rule:` lines* (WS-FC5's probe, kept by WS-FC6). The lines were the heap
+  rule's steps, the count-up's copies of its scratch heap among them (`clock=off`), which `gc-log`
+  records nothing of (ADR-032 D.4), so their count was not the records'. They are left out now
+  (`Rule::after_in`'s `logged`, false for `Cause::CountUp`), not marked: in a heap the rule places
+  the k-th line is the k-th record's collection. A fixed heap (`--heap-fixed`) takes no rule step
+  and has no line, as before; under `MANYTALK_GC_NURSERY` a copy's `budget=` stays the rule's own,
+  not the knob's B_Y in force, which the record's `nursery_words=` and `threshold_after_words=`
+  give. Both are said in `docs/cli.md`'s `MANYTALK_GC_LOG` row and in `gc_log::RuleTrace`'s
+  rustdoc. The test `gc_log::tests::the_count_ups_copies_leave_no_rule_trace` (two count-up copies
+  and a requested collection of one heap: one trace and one record) reads three traces without the
+  flag. The lines' format is unchanged.
+- *n2, the touch-ahead's trade* (WS-FC6's paragraph in `docs/cli.md`): it gave the release
+  machine's 50 µs per MiB alone; it gives ADR-032 F item 3's three costs now (50, 178 and 207 µs per
+  MiB) and the trade, a live set that grows after the request paying its first touch in its next
+  full pause (about 5 ms per 100 MiB on the release machine, 18 to 21 on x86-64). H.5's second
+  effect says that WS-P12.2 reads one such cell on x86-64.

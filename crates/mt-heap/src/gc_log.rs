@@ -272,6 +272,18 @@ static RECORDS: Mutex<Vec<GcRecord>> = Mutex::new(Vec::new());
 /// takes), B* (r̂ × ĉL × 39, also for a requested collection, which does not use it), the floor
 /// (with the region's words, G.2), the budget before and after and the threshold's bound. Written
 /// after the records as `gc-rule: k=<k> …` lines; no rule decision reads it.
+///
+/// **Which collections have one** (slice WS-K41; Batch H's review, n3): every recorded collection
+/// of a heap the rule places, in the records' order. The count-up's copies of its scratch heap are
+/// left out (`Rule::after_in`'s `logged`), as the records leave them out (ADR-032 D.4), so that in
+/// a heap the rule places the k-th line is the k-th record's collection (the test builds' layout
+/// oracle aside, `crate::slide_oracle`, whose compactions take a rule step and leave no record);
+/// before the slice their lines were among the others, with `clock=off`. A fixed heap
+/// (`--heap-fixed`, `HeapConfig::fixed_words`) takes no rule step, so it has records and no line.
+/// Under the nursery knob
+/// (`MANYTALK_GC_NURSERY`, `crate::nursery`) a copy's `budget` is the rule's, the one its state
+/// keeps, not the knob's B_Y that replaced it, which the record's `nursery_words` and
+/// `threshold_after_words` give.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RuleTrace {
     pub(crate) clock: &'static str,
@@ -644,6 +656,57 @@ mod tests {
                 && t.cost < 0.0
                 && t.wanted == 0),
             "the rule's trace: {traces:?}"
+        );
+    }
+
+    /// Slice WS-K41 (Batch H's review, n3; ADR-032 D.4): the count-up's copies of its scratch
+    /// heap take a rule step and leave neither a record nor a rule trace, so that a heap the rule
+    /// places has as many `gc-rule:` lines as `gc-log:` records — before the slice each of its
+    /// copies left a `clock=off` trace.
+    #[test]
+    fn the_count_ups_copies_leave_no_rule_trace() {
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 64 * 1024,
+            max_words: 1024 * 1024,
+            ..HeapConfig::default()
+        });
+        let class = heap
+            .classes_mut()
+            .define(ClassRecord {
+                name_symbol: Oop::NULL,
+                class_object: Oop::NULL,
+                format: Format::Bytes,
+                branch: Branch::Identity,
+                instance_size: 0,
+                superclass: None,
+                descriptor: None,
+            })
+            .unwrap();
+        let mut roots = RootSet::new();
+        let worker = heap.worker();
+        // One survivor of a size no other test keeps alone: the lists are the process's, other
+        // tests collecting beside this one, and its live words name this heap's collections.
+        let survivor = heap
+            .alloc(worker, &mut roots, AllocRequest::bytes(class, 8 * 4_793))
+            .unwrap();
+        roots.push(survivor);
+        // Two of the count-up's copies (`Cause::CountUp`), then a program's requested collection.
+        heap.collect_at(&mut roots, 1);
+        heap.collect_at(&mut roots, 1);
+        heap.collect(&mut [&mut roots]);
+        let live = heap.stats().last_live_words;
+        assert!(live > 4_793, "the survivor's words: {live}");
+        let traces = RULES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|t| t.live as u64 == live && t.clock == "off")
+            .count();
+        let logged = records().iter().filter(|r| r.copied_words == live).count();
+        assert_eq!(
+            (traces, logged),
+            (1, 1),
+            "the requested collection's trace and record alone"
         );
     }
 

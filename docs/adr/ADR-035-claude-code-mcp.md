@@ -553,7 +553,8 @@ through `PackageManager`; diagnostics labelled as observations (§31); under a p
 grant and the refusals of B.5, and the read grant of the same files.
 
 **D.5 A read-only profile**, `--mcp-tools read` on both transports: only browsing, the transcript,
-`image_info` and the diagnostics are listed and answered; `open_workspace` and every tool that needs
+`image_info` and the diagnostics are listed and answered (since slice WS-RJ1 `checkpoint` too, the
+plugin's hooks' end intent, which writes the change journal and no code); `open_workspace` and every tool that needs
 a workspace (`evaluate`, `inspect`, `release`, `run_tests`), every code change, the collector's
 request and the cancel are absent. For an agent attached to an image someone else works in, or
 exploring one, that should look and never change. What it is depends on the transport:
@@ -3356,9 +3357,10 @@ skills' recovery units — waits for WS-CC1's merge. Begun 2026-11-24 09:40; the
   or class change, the package's directory for a package change; a replay checks each entry's
   target —; every other reply reports the difference. A file a removal's reply asked the caller to
   delete (F.3) is expected absent (the endpoint's `deletions`). No unit closes while files differ
-  from the image, unless `checkpoint { accept: true }` — on the user's word, never a hook's —
-  takes them as they are: the `unitClosed` line names them under `accepted`, the next reply says
-  the image keeps its own version of them. `rewind_image { unit?, force? }` — by default the unit the files match, else the last
+  from the image; the refusal and the note tell the model to name the files to the user and ask.
+  The endpoint keeps the path by which a unit closes over such files, the `unitClosed` line naming
+  them under `accepted`, but no call reaches it: WS-MV3 puts it behind MCP elicitation, the user's
+  approval (the administrator's decision D140, K4). `rewind_image { unit?, force? }` — by default the unit the files match, else the last
   closed one — answers every other call in flight with `restarted`, ends the serving with a restart
   request (`McpStdio >> serve` answers it); `manytalk mcp`'s body recovers the files, rebuilds and
   serves a new image over the same channel, which carries on the legacy sessions, answers the old
@@ -3409,7 +3411,9 @@ skills' recovery units — waits for WS-CC1's merge. Begun 2026-11-24 09:40; the
     whose comparison finds a difference leaves the unit open and says so, since its snapshot
     would make a hand edit or Claude Code's rewind the unit's state behind the image's back — the
     plugin's `Stop` hook would otherwise bless every rewind. The ways on are `rewind_image` and,
-    under `serve --mcp` too, `checkpoint { accept: true }` on the user's word (the review's M1).
+    under `serve --mcp`, a restart of the server; taking the files as they are needs the user's
+    approval, which WS-MV3 brings by MCP elicitation (D140, K4; the integrator's ruling of
+    2026-11-24 on the re-review).
 11. *J.11's snapshot and detection costs are not read here*: this round's rules allow no timed runs
     on the shared machine. Per call: a directory walk with an `lstat` per file, a read and a hash
     where a size or a time differs, and on a difference every manifest of the session read to
@@ -3433,11 +3437,17 @@ ADR-035 K, every question as recommended).
   refused every code tool and no unit closed again. Fixed by J.7's refusal **per target** (K.6):
   a call is refused only when a file of its target differs; a file a removal's reply asked to
   delete is expected absent (`McpEndpoint >> expectDeletion:`, `withoutDeletions:`), and a class or
-  package defined again has its files expected again. Departure 10's way out under `serve --mcp`:
-  `checkpoint { accept: true }`, on the user's word (the workflow skill asks; the hooks never pass
-  it), closes the unit over the files as they are, `accepted` in its line. `tests/journal.rs`: a
-  class defined, removed, its file deleted, a save and a unit going on; a hand edit refusing its
-  class's save alone, another class's save going on, no unit closing until the accept.
+  package defined again has its files expected again. `tests/journal.rs`: a class defined,
+  removed, its file deleted, a save and a unit going on; a hand edit refusing its class's save
+  alone, another class's save going on, no unit closing until the file is the image's again.
+- **The re-review** (the integrator's ruling, 2026-11-24): a first fix let `checkpoint`'s `accept`
+  close a unit over differing files, which the model could pass on its own — after a `/rewind` the
+  next save would write the image's version over the rewound file, while D140 (K4) says the
+  user's approval reaches the image, never the model. `accept` is out of the schema; the refusal
+  and the note tell the model to name the files to the user and ask; the endpoint keeps the closing
+  path (`closeUnitIfDue`, `accepted` in the line) for **WS-MV3, which puts it behind MCP
+  elicitation (K4)**. Under the read-only profile the hooks' `checkpoint` is listed: it writes the
+  journal, not code (D.5's boundary unchanged: no evaluation, code change or cancel).
 - **m1**: a snapshot lists, and a manifest takes, exactly `read::is_listed_path`'s paths — any
   directory, any `*.st`, no separator or control character —, so one odd directory no longer makes
   every manifest unreadable; a restoration still writes only what `mt_net::sources` admits.
@@ -3709,15 +3719,15 @@ read; ADR-021 G.1 carries the archive's `claude-code/`.
   the mocked tools carry their real schemas. The scratch project: `scratch-project.sh`, rendered from
   `examples/shapes` with a first commit, copied into every case (Claude Code reads a scaffold from
   the case's directory alone) and run under `--scaffold`. The administrator's steps are in
-  `docs/claude-code.md` section 5 (the durable procedure) and, for the first runs and the facts
-  they settle, in steps kept outside the repository. No eval was run.
+  `docs/claude-code.md` section 13 (the durable procedure; section 5 when written) and, for the
+  first runs and the facts they settle, in steps kept outside the repository. No eval was run.
 - **The check** (H.5), `tools/plugin_check.py` with `tools/tests/test_plugin_check.py` (27 tests
   over a fixture plugin, a stand-in binary and a stand-in `claude`), in `scripts/check.sh`'s lane I
   after the corpus lint, against the debug binary and the legs' image: manifests, layout, skills,
   tools, generated files, examples, instructions, the scratch project and the evals, validate
-  (`docs/claude-code.md` section 4 lists what each holds). `--write` regenerates `tools.md`,
-  `_tools.json`, the scaffold with its copies and the agent mock's sources; `--static` runs what
-  needs no binary.
+  (`docs/claude-code.md` section 12 lists what each holds; section 4 when written). `--write`
+  regenerates `tools.md`, `_tools.json`, the scaffold with its copies and the agent mock's
+  sources; `--static` runs what needs no binary.
 - **The archive**: `scripts/package.sh` stages `claude-code/` (tracked files: an eval run's
   `results/`, which `.gitignore` names, stays behind); `tools/tests/test_package.py` checks it. The
   release gate lists no contents and is unchanged.
@@ -3840,6 +3850,173 @@ No Rust changed.
 - **n3**: the wait-chain example of the diagnostics skill looks until both processes wait,
   yielding between looks, instead of sleeping 150 ms against 2 s.
 - **n4**: ADR-021 G.1's amended paragraph within 100 columns.
+
+## Implementation notes of slice WS-CC2 (2026-11-24)
+
+ADR-035 I's row for WS-CC2: the documentation of G, on branch `ws-cc2` from main b71d1aeb (the
+integrator's brief of 2026-11-24, kept outside the repository, on the administrator's word to work
+on the roadmap's next items), started 11:31, paused at 11:40 while the release machine slept and
+resumed; these notes written at 12:19. Documents only, but for the check of the guide's generated
+table.
+
+**What was built.**
+
+- **The guide**, `docs/claude-code.md`, "Developing applications with Claude Code", grown from
+  WS-CC1's page, whose plugin, check and evals sections it keeps: G item 1 its section 1 (A, with
+  today's lock and section K), item 2 section 3, item 3 section 4, item 4 section 5, item 5
+  section 6 (F), item 6 section 7, item 7 section 8 (D), item 8 section 9, item 9 section 10; J's
+  guide section a heading of one line (section 11), to come with WS-RJ1.
+- **The walk-through** on the release machine: an archive of `scripts/package.sh` at b71d1aeb
+  (0.5.0, 882 files, `claude-code/` among them, its smoke test passed), unpacked under a scratch
+  home directory — `HOME` set to a scratch directory, so that `~` was never the administrator's
+  home —, every command of section 3 run as printed but for the version's value (0.5.0) and the
+  git identity of the scratch: the archive checked, unpacked, linked and on `PATH`; the project
+  `Greetings` written, committed, tested (1 passed) and run; `manytalk mcp --project` driven as the
+  plugin's `.mcp.json` starts it by a scripted client of the slice (no Claude Code): a legacy
+  `initialize`, the instructions naming the workflow skill, `image_info` naming the project, its
+  two packages and the write grant, `tools/list` 28 tools; a first session's calls — `save_method`
+  writing `Greetings/Greeter.class.st`, `open_workspace`, `evaluate`, `run_tests` (1 passed),
+  `close_workspace` — and `git diff` showing the method; the attach mode on the throw-away port
+  8796 — the serving line, the MCP token's file 0600 in a directory 0700, `manytalk mcp header
+  --port 8796`, a legacy session over `/mcp`, 401 for a wrong token and for the page's, the page
+  200, `manytalk mcp --project` refused by the lock with the text section 5 quotes, a second server
+  on the port refused (`Unhandled NetError: cannot listen on 127.0.0.1 port 8796`), `stop` exiting
+  0 and removing the token file —; the read-only profile on 8797, 13 tools; a leftover temporary
+  of a gone pid removed at a start and named; and section 10's trace wrapper, a `SIGINT` through
+  its `exec` a clean stop (exit 0), the trace 0600. No token was printed (the slice's client
+  redacted them). The archive and the scratch home were removed afterwards.
+- **The generated table** (G item 6, H.5): `tools/plugin_check.py` renders the region of the
+  guide between `<!-- tools: … -->` and `<!-- /tools -->` from the image — the tool table as
+  `tools.md` has it (name, arguments, hints, title) and the resources —, `--write` writing it and
+  the check failing a stale or missing region; three assertions and one test in
+  `tools/tests/test_plugin_check.py`.
+- **The same change set** (G's last paragraph): the README (its status row, its documents' list,
+  the archive's `claude-code/` from the release after 0.5), `getting-started.md` (a pointer after
+  section 7's project, an entry in section 15), `docs/cli.md` (a pointer in `mcp` and in `/mcp`;
+  its options were complete), `docs/web-tools.md` (a pointer; `test.run`, `/mcp`, the `Host` and
+  `Origin` checks and the `mcp` role were there), `SECURITY.md` (the profile no sandbox, the
+  guide's allow and deny rules), the glossary (MCP endpoint, MCP token, toolset, MCP workspace;
+  the application project was there), the development guide (`plugin_check.py`'s row, the guide's
+  anchor, stream H's files), the architecture's paragraph of the plugin, the roadmap and the
+  CHANGELOG.
+
+**G's points read differently, each with its reason.**
+
+1. *The stable place* is `~/manytalk/current`, a relative link beside the releases unpacked under
+   `~/manytalk`, and `manytalk` is linked into `~/.local/bin`, put on `PATH` in `~/.zshrc`: the
+   README names no directory for its symlink, and a system directory may need an administrator's
+   rights. On Windows a junction plays the link's part, needing none, and `PATH` names it.
+2. *The version is a shell variable* (`version=0.6.0`, the roadmap's next release), so that every
+   command works as printed with the archive's own version.
+3. *The table is in the guide*, rendered as `tools.md` is, rather than linked alone; the tools'
+   descriptions and arguments stay in `tools.md`, which the guide links.
+4. *The attach entry is named `manytalk`*, its tools `mcp__manytalk__<tool>`, so that the allow
+   rules for it are the plugin's twins. With the plugin installed in the project, its stdio server
+   is refused by the lock the attached server holds and shows failed in `/mcp`: the guide states it
+   as expected, says to start the server before `claude`, and to disable the plugin's server for
+   the project in `/mcp` (after the review, m1), until K6 (b)'s read-only second process (WS-MV5).
+5. *The port* of the examples is 8796, a throw-away port of the walk-through, so that the commands
+   ran as printed beside the administrator's servers; any free port, fixed per project since
+   `.mcp.json` names it.
+6. *The deny rules* (D.5, G item 7) are Claude Code's `Bash`, `PowerShell`, `Edit`, `Write`,
+   `Read(~/.manytalk/**)` and the plugin's server `mcp__plugin_manytalk_image`, with the attached
+   server's thirteen read-only tools allowed by name, in the settings the agent runs under; the
+   server under `--mcp-tools read`, its serving line out of the agent's reach and no
+   `--token-file` (after the review, M2 and M3).
+7. *Testing ManyTalk this way* gains a wrapper for `--trace-file`, named as the plugin's option,
+   whose `exec` keeps the signals Claude Code sends the server (WS-MC1b's departure 5 warned of a
+   wrapper that takes them; verified with a `SIGINT`).
+8. *Recovery*, a heading of one line at first, is section 11 since ws-rj1 (7ed640f5) was merged
+   into the branch (after the review, below).
+
+**Left for the administrator's walk-through on macOS** (Claude Code, which no agent runs; H.5):
+section 3.4's `claude plugin marketplace add`; 3.5's `claude plugin install … --scope project`,
+its option's prompt and what it writes to `.claude/settings.json`; 3.7's first session — `/mcp`
+showing `plugin:manytalk:image` connected, a first prompt, `/exit`; section 3.6's allow rules in
+effect once the project is trusted; section 3.1's upgrade by the link swapped and
+`/reload-plugins`; section 5's approval of the project's `.mcp.json`, `manytalk` connected
+through its `headersHelper`, the plugin's server failed with the lock's text and disabled for the
+project in `/mcp`, a second Claude Code session attached to the same server, **Reconnect** after
+a restart; whether `/mcp` shows a stdio server's standard error (Claude Code's documents do not
+say; section 9 hedges it); whether Claude Code's debug logs record a helper's headers (D.3; section
+8 treats them as holding the MCP token); section 7's `@` mention; section 8's deny rules holding;
+section 10's wrapper as the plugin's option; section 11's hooks calling `checkpoint` and
+`/manytalk:rewind-image` after a `/rewind`.
+
+**Left for WS-MC4's Windows visit**: section 4 whole — the PowerShell commands, the junction and
+`PATH`, whether the option's default `manytalk` starts `manytalk.exe`, Tonel files saved by an
+editor (a byte-order mark among them), the 300 ms stop, `mcp.held`, the console's Ctrl-C once
+`SetConsoleCtrlHandler` is built (sections 4, 5 and 9 then change), the token directory's access
+and the shell that runs the helper.
+
+**What other slices change in the guide** (documents only here): WS-RJ1 its section 11, section
+2's "No hooks and no commands yet" and new troubleshooting entries; WS-MV1 to WS-MV5 (K) section
+1's one writer per project, section 5's editing beside Claude, section 6's files on disk, section
+9's lock entry, and with toolset 2 (`base` and `workspace` required) section 7's table, which
+`--write` regenerates, and the skills; WS-K40 (`mt-runtime`) nothing.
+
+**Findings, for the integrator.**
+
+- *The plugin and the attach mode in one project*: each session's plugin server is refused while a
+  `serve --project --mcp` holds the lock and shows failed. A plugin option that skips the stdio
+  server, or K's second process served read-only (WS-MV5), would end it; until then the guide
+  explains it.
+- *The workflow skill* described the server as the plugin's `image` alone; corrected after the
+  review (m2): it names the attached server, its limits and its tools' names, while its
+  `allowed-tools` grant the plugin's names alone.
+- *For WS-MV3*: `image_info` under `--mcp-tools read` names the browser's write grant
+  (`writeGrant`), which the agent cannot use: correct, but an agent may read it as its own; the
+  tool's text could say whose (the review's n1; `Mcp-Server`, not changed here).
+
+**Checks** (targeted, the release machine, 2026-11-24): `tools/plugin_check.py` with the release
+binary over a fresh image, all ten checks (its `generated` check over the guide's region among
+them), and `--write` changing nothing else; `tools/tests/test_plugin_check.py`, 28 tests;
+`scripts/package.sh` once, its smoke test passed; `tools/docs_check.py` and
+`tools/cli_doc_check.py`. No Rust and no corpus changed.
+
+**After the review** (the independent review of the slice and the integrator's rulings,
+received 2026-11-24 at 12:42: merge after M1 to M3; ws-rj1 merged into the branch, and the guide's recovery
+written from J and WS-RJ1's notes).
+
+- **M1**: section 3.6's committed allow rules `Bash(git status*)` and `Bash(git diff*)` are gone —
+  a prefix rule also allowed `git difftool -x <command>` and `git diff --output=<file>` for every
+  cloner, and Claude Code runs its read-only git commands without asking —, the reason stated; the
+  proof's rule is exactly `Bash(manytalk test --project .)`, and `checkpoint`, which the hooks call
+  and which writes the journal alone, is allowed beside the read-only tools.
+- **M2**: section 8's read-only recipe allows the attached server's thirteen read-only tools by
+  name, not `mcp__manytalk__*`, which a full server later on the same entry and port would have
+  turned into `evaluate` and every code change without a prompt.
+- **M3**: its deny set gains `PowerShell` (Claude Code's shell on Windows without Git Bash, which a
+  `Bash` rule does not cover) and the plugin's server `mcp__plugin_manytalk_image`; the guide and
+  `SECURITY.md` say what the rules hold back and that they are no sandbox, where "stays read-only"
+  claimed more.
+- **m1**: section 5 says to disable the plugin's server for the project in `/mcp`, and that by
+  D140's K6 (b) a second process will serve read-only instead of being refused (WS-MV5).
+- **m2**: the workflow skill names both servers, `image_info`'s `transport` telling which, the
+  attached server's 240 s limits and its tools' names `mcp__manytalk__<tool>`; WS-RJ1's section 9
+  of the skill is kept as merged.
+- **m3**: the administrator's list above gains the allow rules after trust, the upgrade, a second
+  attached session, a stdio server's standard error in `/mcp` and the debug logs' headers.
+- **n2**: a missing guide fails the `generated` check (tested). **n3**: WS-CC1's notes name the
+  guide's sections 12 and 13. **n4**: section 5's check of the helper prints the header with its
+  token replaced (`sed`), verified; the guide says never to print the header itself. **n1**: the
+  finding for WS-MV3 above.
+- **The merge**: section 2 takes WS-RJ1's hooks and command; section 12's check list and the
+  check's docstring both slices' points; the guide's tools region regenerated with the four tools
+  WS-RJ1 added (`checkpoint`, `replay_entry`, `replay_unit`, `rewind_image`); the read-only
+  profile lists 14 tools now, `checkpoint` among them (verified attached).
+- **Section 11, recovery**: the journal and its files, units and `checkpoint`, a crash's recovery
+  with its offered entries and `replay_entry` and `replay_unit`, `filesChanged` refused per target
+  after a hand edit, a checkout or `/rewind`, the rewind by `/manytalk:rewind-image` or
+  `rewind_image` on the user's word (refused attached: a restart instead), no way for Claude to
+  take changed files into a unit until WS-MV3's approval dialog, and the journal's privacy
+  (`SECURITY.md`); troubleshooting gains `filesChanged`, `restarted`, a crash's offer and
+  `journalClosed`. Section 9's hint for a failed server is `manytalk build --project .` and the
+  lock file, not a start by hand, which after a crash would recover the session and end it
+  (found while checking the hint).
+- **Checks** after the review, on the merged tree with its release binary: `plugin_check` (all
+  ten), its tests, `docs_check`, `cli_doc_check` and its tests; attached on 8796 and 8797, the
+  redacted check, 32 tools, the read-only profile's 14 and the lock's refusal of a start by hand.
 
 ## Implementation notes of slice WS-MV1 (2026-11-24)
 

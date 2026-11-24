@@ -141,7 +141,8 @@ class Fixture:
             self.write(f"{plugin_check.SKILLS_DIR.as_posix()}/{name}/SKILL.md", text)
             self.write(f"{plugin_check.SKILLS_DIR.as_posix()}/{name}/references/details.md",
                        f"# Details\n\nThe `export_tonel` tool.\n")
-        self.write("docs/claude-code.md", "# The plugin\n\nCall `image_info` first.\n")
+        self.write("docs/claude-code.md", "# The plugin\n\nCall `image_info` first.\n\n"
+                   f"{plugin_check.TOOLS_BEGIN}\n{plugin_check.TOOLS_END}\n\nThe end.\n")
         evals = plugin_check.EVALS_DIR.as_posix()
         self.write(f"{evals}/first-case/prompt.md", "---\ntags: [mock]\nmax_turns: 10\n---\n\n"
                                                     "Add a method.\n")
@@ -237,6 +238,12 @@ class PluginCheckTest(unittest.TestCase):
                       tools_md)
         self.assertIn("- Its result may hold up to 200000 characters", tools_md)
         self.assertIn("| `manytalk://class/{name}` | class | A class's text |", tools_md)
+        guide = (self.tmp / plugin_check.GUIDE).read_text(encoding="utf-8")
+        self.assertIn("| `save_method` | `class`, `source`, `epoch`? | destructive, idempotent | "
+                      "Save a method |", guide)
+        self.assertIn("| `manytalk://class/{name}` | class | A class's text |", guide)
+        self.assertTrue(guide.startswith("# The plugin\n\nCall `image_info` first.\n\n"))
+        self.assertTrue(guide.endswith(f"{plugin_check.TOOLS_END}\n\nThe end.\n"))
         tools = json.loads((self.tmp / plugin_check.TOOLS_JSON).read_text(encoding="utf-8"))
         self.assertEqual([d["name"] for d in tools["tools"]], ["image_info", "save_method",
                                                                 "export_tonel"])
@@ -369,13 +376,25 @@ class PluginCheckTest(unittest.TestCase):
         self.fixture.generate()
         changed = json.loads(json.dumps(LISTING))
         changed[1]["description"] = "Compile a method, install it and write it to the files."
+        changed[1]["title"] = "Save and write a method"
         self.fixture.config["listing"] = changed
         self.fixture.save_config()
         out = self.assertFails("tools.md: not the rendering of the image's table")
         self.assertIn("_tools.json: not the rendering", out)
+        self.assertIn("docs/claude-code.md: its tools region is not the rendering", out)
         self.fixture.generate()
         status, out = self.fixture.check()
         self.assertEqual(status, 0, out)
+
+    def test_a_guide_without_its_tools_region_fails(self):
+        self.fixture.generate()
+        self.fixture.write("docs/claude-code.md", "# The plugin\n\nCall `image_info` first.\n")
+        self.assertFails("docs/claude-code.md: the comments of its tools region are missing")
+        status, out = self.fixture.check("--write")
+        self.assertEqual(status, 1, out)
+        (self.tmp / plugin_check.GUIDE).unlink()
+        out = self.assertFails("docs/claude-code.md: missing: the guide holds the generated table")
+        self.assertNotIn("generated: ok", out)
 
     def test_a_tool_removed_from_the_image_fails_the_skills_that_name_it(self):
         self.fixture.generate()

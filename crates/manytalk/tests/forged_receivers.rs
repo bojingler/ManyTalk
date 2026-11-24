@@ -43,6 +43,20 @@
 //! The last test runs the legitimate paths these refusals sit on: a class defined, sealed, updated
 //! and bound at run time, a method compiled and installed into it, its reflection, a region's
 //! registration and a shared region's allocation.
+//!
+//! WS-K40 (WS-K34's open m1; §6.8.1, §6.8.4, §28.2): WS-K34 took a closure's block and outer
+//! context each as the runtime's, not as the pair the closure was made over, and a closure is its
+//! creator's own object, whose slots the barrier let the process write. A closure's copy given
+//! another context of its own process wrote that context's argument slots, returned from a live
+//! activation it was never given a block of and, given another method's block, ended the run with
+//! a fatal error; a method compiled for another class and installed in `BlockClosure` wrote the
+//! closure's outer context through its receiver-variable store, and one naming `exceptionSignal`
+//! made the signalling context the closure's outer one. The primitives that write a program's
+//! object on its behalf now refuse a closure, and a method is installed only in the class it was
+//! compiled for or a subclass of it (the administrator's decision D141; §28.3), so no
+//! receiver-variable store reaches one: a closure is bound to the block, context and receiver the
+//! runtime made it over, and its copy to the same ones. Each attack is a doit of its own, which
+//! failed before the slice; the doits run under both executors and both Level 0 forms.
 
 mod common;
 
@@ -87,13 +101,21 @@ fn kernel() -> Option<&'static Path> {
 
 /// Runs `doit` on the image and answers its printed result (the last line of standard output).
 fn run(image: &Path, doit: &str) -> String {
+    run_with(image, &[], doit)
+}
+
+/// [`run`] with the runtime options `flags` (an executor, a Level 0 form).
+fn run_with(image: &Path, flags: &[&str], doit: &str) -> String {
+    let mut args = vec!["run"];
+    args.extend_from_slice(flags);
+    args.extend_from_slice(&["--image", image.to_str().unwrap(), "--eval", doit]);
     let out = common::manytalk_command()
-        .args(["run", "--image", image.to_str().unwrap(), "--eval", doit])
+        .args(&args)
         .output()
         .expect("the manytalk binary runs");
     assert!(
         out.status.success(),
-        "the doit ran to its end: {}{}",
+        "{flags:?}: the doit ran to its end: {}{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
@@ -390,7 +412,7 @@ fn a_copied_closure_writes_no_compiled_method() {
     // creator's own object, so a `shallowCopy` of a real one could name any object as its outer
     // context — here an Array whose PROCESS slot is the running process and whose OUTER slot is a
     // `CompiledMethod` —, and the block's store into an outer temporary wrote that method's first
-    // literal slot.
+    // literal slot. Since slice WS-K40 the store into the copy is refused before the activation.
     check(
         "| var pad var t var target outer inner copy fake before r | \
          Base64Test methodDictionary keysAndValuesDo: [ :s :cm | \
@@ -415,17 +437,19 @@ fn a_forged_closure_runs_no_unverified_code() {
     // The sweep (WS-K34; §28.3): a `BlockClosure basicNew: 3` over a `CompiledBlock basicNew:`
     // ran its bytecodes — nothing verified them — until the interpreter met a stack underflow and
     // ended the run with a fatal error. The refusal names itself (the review's n2: the method
-    // body's arity message named a mismatch there was none of).
+    // body's arity message named a mismatch there was none of). Since slice WS-K40 the store of
+    // the forged block is refused too (a closure's slots are the runtime's), so the closure keeps
+    // the `nil` block `basicNew:` gave it, which the activation refuses.
     check(
-        "| fb cb r | fb := BlockClosure basicNew: 3. cb := CompiledBlock basicNew: 12. \
+        "| fb cb r s | fb := BlockClosure basicNew: 3. cb := CompiledBlock basicNew: 12. \
          cb basicAt: 1 put: 0. cb basicAt: 2 put: 0. cb basicAt: 3 put: 4. \
          cb basicAt: 7 put: #[1 2 3 4 5 6 7 8 9 200 201 202]. \
-         fb basicAt: 1 put: cb. \
+         s := [ fb basicAt: 1 put: cb. #stored ] on: OwnershipError do: [ :e | #refused ]. \
          r := [ fb value. #ran ] on: Error do: [ :e | \
              (e messageText includesSubstring: 'the runtime did not make') \
                  ifTrue: [ #refused ] ifFalse: [ e messageText ] ]. \
-         { r. [ 3 + 4 ] value }",
-        "#(#refused 7)",
+         { s. r. [ 3 + 4 ] value }",
+        "#(#refused #refused 7)",
         "a closure over a block the runtime did not make is not activated",
     );
 }
@@ -474,17 +498,19 @@ fn forged_closures_and_contexts_answer_nothing() {
     // The review of slice WS-K34, m3: `blockNumArgs` took its closure's block by the closure's
     // class (a forged closure over a real `RegionControl` answered the control's region id as its
     // arity), and the context rows took their receiver by class (a `Context basicNew: 14` answered
-    // its slots as an activation's). A closure's block and a context are the runtime's alone now.
+    // its slots as an activation's). A closure's block and a context are the runtime's alone now;
+    // since slice WS-K40 the store of the control into the closure is refused first.
     check(
-        "| ctl fb c r1 r2 r3 | ctl := OwnedRegion create control. \
-         fb := BlockClosure basicNew: 3. fb basicAt: 1 put: ctl. \
+        "| ctl fb c r0 r1 r2 r3 | ctl := OwnedRegion create control. \
+         fb := BlockClosure basicNew: 3. \
+         r0 := [ fb basicAt: 1 put: ctl. #stored ] on: OwnershipError do: [ :e | #refused ]. \
          r1 := [ fb numArgs ] on: Error do: [ :e | #refused ]. \
          c := Context basicNew: 14. \
          c basicAt: 1 put: Processor activeProcess. c basicAt: 3 put: ctl. \
          r2 := [ c tempAt: 1 ] on: Error do: [ :e | #refused ]. \
          r3 := [ c method ] on: Error do: [ :e | #refused ]. \
-         { r1. r2. r3. [ :a :b | a ] numArgs. thisContext method notNil }",
-        "#(#refused #refused #refused 2 true)",
+         { r0. r1. r2. r3. [ :a :b | a ] numArgs. thisContext method notNil }",
+        "#(#refused #refused #refused #refused 2 true)",
         "blockNumArgs and the context rows refuse what the runtime did not make, and still \
          answer for what it did",
     );
@@ -506,5 +532,257 @@ fn a_forged_failure_description_reconstructs_nothing() {
          { r. e isNil or: [ e isKindOf: Exception ] }",
         "#(#refused true)",
         "failureReconstruct refuses a description the encoder did not make",
+    );
+}
+
+/// The runtime options the WS-K40 doits run under: both executors, and both Level 0 forms on the
+/// reference executor and on the parallel one.
+const EXECUTORS_AND_LEVEL0: [&[&str]; 6] = [
+    &[],
+    &["--parallel"],
+    &["--level0"],
+    &["--level0=broad"],
+    &["--parallel", "--level0"],
+    &["--parallel", "--level0=broad"],
+];
+
+/// Asserts that `doit` answers `expected` under every option set of [`EXECUTORS_AND_LEVEL0`].
+fn check_everywhere(doit: &str, expected: &str, why: &str) {
+    let Some(image) = kernel() else {
+        return;
+    };
+    for flags in EXECUTORS_AND_LEVEL0 {
+        assert_eq!(run_with(image, flags, doit), expected, "{flags:?}: {why}");
+    }
+}
+
+/// The WS-K40 doits' methods, each installed in the class it was compiled for: `k40ctx:` answers
+/// its activation (an argument and an immutable binding), `k40blk` a closure over another
+/// method's eleven cells, `k40live:` hands its own live activation to a block, `k40mk` answers a
+/// closure made in its activation, and `k40signal`, compiled for `BlockClosure`, names
+/// `exceptionSignal`.
+const K40_METHODS: &str = "Object addSelector: #k40ctx: withMethod: (Compiler compile: \
+         'k40ctx: a | b := (a printString) | ^ thisContext' in: Object classified: #k40). \
+     Object addSelector: #k40blk withMethod: (Compiler compile: 'k40blk | var a var b var c \
+         var d var e var f var g var h var i var j var k | ^ [ :x | k := x ]' \
+         in: Object classified: #k40). \
+     Object addSelector: #k40live: withMethod: (Compiler compile: \
+         'k40live: aBlock ^ aBlock value: thisContext' in: Object classified: #k40). \
+     Object addSelector: #k40mk withMethod: (Compiler compile: 'k40mk ^ [ :x | x ]' \
+         in: Object classified: #k40). \
+     BlockClosure addSelector: #k40signal withMethod: (Compiler compile: \
+         'k40signal <primitive: #exceptionSignal> ^ #failed' in: BlockClosure classified: #k40). ";
+
+/// The prelude of WS-K40's attacks on a closure's copy, with the doit's further temporaries
+/// `temps`: `t` the doit's cell, `blk` a closure writing it and `copy` its copy, `ctx` an
+/// activation of `k40ctx:` whose argument is `#original`.
+fn k40_attack(temps: &str, attack: &str) -> String {
+    format!(
+        "| var t blk copy ctx r {temps} | t := 0. blk := [ :x | t := x ]. {K40_METHODS} \
+         ctx := 3 k40ctx: #original. copy := blk shallowCopy. {attack}"
+    )
+}
+
+#[test]
+fn a_closure_copy_takes_no_other_context_of_its_process() {
+    // WS-K34's open m1 (slice WS-K40; §6.8.1, §6.8.4, §28.2): before the slice `basicAt:put:`
+    // gave a closure's copy another method's activation as its outer context, and the block's
+    // store wrote that context's argument `a`, which `tempAt:put:` refuses with `ImmutableError`
+    // (main answered `#(#stored #forged 7 0)`: the copy wrote `ctx`, never `t`). The store is
+    // refused now, the argument untouched, and the copy still writes its own outer cell.
+    check_everywhere(
+        &k40_attack(
+            "",
+            "r := [ copy basicAt: 2 put: ctx. copy value: #forged. #stored ] \
+                 on: OwnershipError do: [ :e | #refused ]. \
+             { r. ctx tempAt: 1. copy value: 7. t }",
+        ),
+        "#(#refused #original 7 7)",
+        "no store gives a closure's copy another context of its process",
+    );
+}
+
+#[test]
+fn a_closure_copy_takes_no_other_block() {
+    // WS-K40: before the slice a closure's copy given another method's runtime block ran it over
+    // its own outer context, whose eleventh cell the block's store does not have: the run ended
+    // with a fatal error. The store is refused now.
+    check_everywhere(
+        &k40_attack(
+            "",
+            "r := [ copy basicAt: 1 put: 3 k40blk compiledBlock. copy value: #forged. #stored ] \
+                 on: OwnershipError do: [ :e | #refused ]. \
+             { r. copy compiledBlock == blk compiledBlock. copy value: 7. t }",
+        ),
+        "#(#refused true 7 7)",
+        "no store gives a closure's copy another block",
+    );
+}
+
+#[test]
+fn a_closure_copy_returns_from_no_activation_it_was_not_given() {
+    // WS-K40: before the slice a copy of `[ :x | ^ x ]` given `k40live:`'s live activation as its
+    // outer context returned `#forgedReturn` from it, an activation no block of which it was
+    // given (§6.8.8: a context grants no return authority). The store is refused now.
+    check_everywhere(
+        &k40_attack(
+            "ret back",
+            "ret := [ :x | ^ x ]. back := ret shallowCopy. \
+             r := 3 k40live: [ :c | [ back basicAt: 2 put: c. back value: #forgedReturn. \
+                 #stored ] on: OwnershipError do: [ :e | #refused ] ]. \
+             { r }",
+        ),
+        "#(#refused)",
+        "a closure's copy keeps its own home",
+    );
+}
+
+#[test]
+fn a_method_compiled_for_another_class_stores_into_no_closure() {
+    // WS-K40 and the administrator's decision D141 (§28.3): before the slice a method compiled
+    // for `OrderedCollection` (`firstIndex`, a closure's second slot) and installed in
+    // `BlockClosure` gave a closure's copy another activation as its outer context through its
+    // receiver-variable store. The install is refused now, before any effect.
+    check_everywhere(
+        &k40_attack(
+            "",
+            "r := [ BlockClosure addSelector: #k40poke: withMethod: (Compiler compile: \
+                     'k40poke: x firstIndex := x' in: OrderedCollection classified: #k40). \
+                 copy k40poke: ctx. copy value: #forged. #stored ] \
+                 on: InvalidArgument do: [ :e | #refused ]. \
+             { r. BlockClosure includesSelector: #k40poke:. ctx tempAt: 1. copy value: 7. t }",
+        ),
+        "#(#refused false #original 7 7)",
+        "a method compiled for another class is not installed in BlockClosure",
+    );
+}
+
+#[test]
+fn the_signal_primitive_writes_no_closure() {
+    // WS-K40 (the review's m3): before the slice `exceptionSignal`, named by a method compiled
+    // for `BlockClosure`, stored the signalling context — the doit's — into the outer-context
+    // slot of a copy of a closure `k40mk` made over its own activation. The primitive fails into
+    // its method now, and the copy's slots are still the original's.
+    check_everywhere(
+        &k40_attack(
+            "mine mine2",
+            "mine := 3 k40mk. mine2 := mine shallowCopy. r := mine2 k40signal. \
+             { r. (1 to: 3) allSatisfy: [ :i | (mine2 basicAt: i) == (mine basicAt: i) ]. \
+               mine2 value: 7 }",
+        ),
+        "#(#failed true 7)",
+        "exceptionSignal does not record a context into a closure",
+    );
+}
+
+#[test]
+fn a_method_is_installed_only_where_it_was_compiled() {
+    // The administrator's decision D141 (slice WS-K40; §28.3, active storage safety): the install
+    // primitive (`primAddSelector:withMethod:`) and the public `addSelector:withMethod:` refuse a
+    // method unless the class is the one it was compiled for or a subclass of it, with
+    // `InvalidArgument` naming §28.3 and before any effect — the code-modification epoch does not
+    // move, nothing is installed. Refused: a method of another hierarchy, of a subclass into its
+    // superclass, of the instance side into the class side and back, and the super-send path —
+    // a method compiled for `Set` whose `super` send reaches `HashedCollection`'s store of
+    // `tally`, a closure's second slot. Installed as before: into the class itself, a subclass
+    // (the super send then stores into a `Set`), the class side, and a metaclass a method
+    // compiled for `Object`, which every metaclass inherits.
+    check_everywhere(
+        "| refused ok s | \
+         HashedCollection addSelector: #k40base: withMethod: (Compiler compile: \
+             'k40base: x tally := x' in: HashedCollection classified: #k40). \
+         refused := [ :target :source :in | | e0 | \
+             e0 := RuntimeDiagnostics codeModificationEpoch. \
+             [ target addSelector: #k40x: withMethod: (Compiler compile: source in: in \
+                 classified: #k40). #installed ] \
+             on: InvalidArgument do: [ :e | \
+                 ((e messageText includesSubstring: '§28.3') \
+                     and: [ e0 = RuntimeDiagnostics codeModificationEpoch \
+                     and: [ (target includesSelector: #k40x:) not ] ]) ] ]. \
+         ok := { \
+           refused value: BlockClosure value: 'k40x: x firstIndex := x' \
+               value: OrderedCollection. \
+           [ BlockClosure primAddSelector: #k40x: withMethod: (Compiler compile: \
+               'k40x: x firstIndex := x' in: OrderedCollection classified: #k40). #installed ] \
+               on: InvalidArgument do: [ :e | (BlockClosure includesSelector: #k40x:) not ]. \
+           refused value: BlockClosure value: 'k40x: x ^ super k40base: x' value: Set. \
+           refused value: HashedCollection value: 'k40x: x ^ x' value: Set. \
+           refused value: Set class value: 'k40x: x ^ x' value: Set. \
+           refused value: Set value: 'k40x: x ^ x' value: Set class }. \
+         Set addSelector: #k40x: withMethod: (Compiler compile: 'k40x: x ^ super k40base: x' \
+             in: Set classified: #k40). \
+         Set addSelector: #k40y withMethod: (Compiler compile: 'k40y ^ tally' \
+             in: HashedCollection classified: #k40). \
+         Set class addSelector: #k40z withMethod: (Compiler compile: 'k40z ^ #z' \
+             in: HashedCollection class classified: #k40). \
+         Set class addSelector: #k40w withMethod: (Compiler compile: 'k40w ^ #w' \
+             in: Object classified: #k40). \
+         s := Set new. s k40x: 5. \
+         { ok. s k40y. Set k40z. Set k40w }",
+        "#(#(true true true true true true) 5 #z #w)",
+        "a cross-hierarchy install is refused at both install paths, an ordinary one is not",
+    );
+}
+
+#[test]
+fn a_closure_without_the_runtime_slots_is_refused() {
+    // Slice WS-K40: WS-K34's checks read a closure's block with a slot read that ended the run
+    // with a fatal error for a `BlockClosure basicNew` (no slot) and for the copy of a closure
+    // `basicResize:` shrank; the activation and the block rows refuse a closure without the
+    // runtime's three slots. `instVarAt:put:` refuses every index of a closure, and the string
+    // builder primitive, named by a method installed in `BlockClosure`, fails into the method
+    // and writes nothing.
+    check_everywhere(
+        "| var t blk resized r1 r2 r3 r4 r5 r6 | t := 0. blk := [ :x | t := x ]. \
+         BlockClosure addSelector: #k40append: withMethod: (Compiler compile: \
+             'k40append: s <primitive: #stringBuilderNextPutAll> ^ #failed' \
+             in: BlockClosure classified: #k40). \
+         r1 := [ BlockClosure basicNew value. #ran ] on: Error do: [ :e | #refused ]. \
+         r2 := [ BlockClosure basicNew numArgs ] on: Error do: [ :e | #refused ]. \
+         r3 := [ BlockClosure basicNew compiledBlock ] on: Error do: [ :e | #refused ]. \
+         resized := blk shallowCopy. \
+         r4 := [ resized basicResize: 1. resized shallowCopy value: 5. #ran ] \
+             on: Error do: [ :e | #refused ]. \
+         r5 := [ blk instVarAt: 1 put: nil. #stored ] on: OwnershipError do: [ :e | #refused ]. \
+         r6 := blk k40append: 'abc'. \
+         { r1. r2. r3. r4. r5. r6. (blk basicAt: 1) == blk compiledBlock. blk value: 3. t }",
+        "#(#refused #refused #refused #refused #refused #failed true 3 3)",
+        "a closure without the runtime's three slots is refused, and no reflective store or \
+         misapplied primitive writes a closure",
+    );
+}
+
+#[test]
+fn ordinary_closures_their_copies_non_local_return_and_ensure_are_unchanged() {
+    // What WS-K40's refusals sit on, the same before and after the slice: closures over a doit's
+    // cell and nested ones, `copy` and `shallowCopy` of a closure (bound to the same block,
+    // context and receiver: they write the same cell), a non-local return from a closure and from
+    // its copy, `ensure:` and `ifCurtailed:` on a normal and a non-local exit, a handler block,
+    // `valueWithArguments:` and `numArgs`.
+    check_everywhere(
+        "| var t log b c nested r1 r2 r3 r4 r5 | t := 0. log := OrderedCollection new. \
+         b := [ :x | t := t + x ]. c := b copy. \
+         c value: 2. b value: 3. (b shallowCopy) value: 4. \
+         nested := [ :x | [ :y | t := t + x + y ] ]. (nested value: 10) value: 20. \
+         Object addSelector: #k40find: withMethod: (Compiler compile: 'k40find: aCollection \
+             aCollection do: [ :x | x > 2 ifTrue: [ ^ x ] ]. ^ nil' \
+             in: Object classified: #k40). \
+         Object addSelector: #k40copied: withMethod: (Compiler compile: 'k40copied: aCollection \
+             | blk | blk := [ :x | x > 2 ifTrue: [ ^ x * 10 ] ]. aCollection do: blk copy. ^ nil' \
+             in: Object classified: #k40). \
+         Object addSelector: #k40ensure: withMethod: (Compiler compile: \
+             'k40ensure: aLog [ ^ #returned ] ensure: [ aLog add: #ensured ]' \
+             in: Object classified: #k40). \
+         Object addSelector: #k40curtailed: withMethod: (Compiler compile: \
+             'k40curtailed: aLog [ ^ #curtailed ] ifCurtailed: [ aLog add: #unwound ]' \
+             in: Object classified: #k40). \
+         r1 := 3 k40find: #(1 2 5 7). r2 := 3 k40copied: #(1 2 5 7). \
+         r3 := 3 k40ensure: log. r4 := 3 k40curtailed: log. \
+         [ log add: #body ] ensure: [ log add: #after ]. \
+         r5 := [ 1 / 0 ] on: ZeroDivide do: [ :e | #caught ]. \
+         { t. r1. r2. r3. r4. log asArray. r5. ([ :p :q | p + q ] valueWithArguments: #(1 2)). \
+           c numArgs. c compiledBlock == b compiledBlock. [ :p | p ] copy numArgs }",
+        "#(39 5 50 #returned #curtailed #(#ensured #unwound #body #after) #caught 3 1 true 1)",
+        "closures, their copies, non-local returns and unwind blocks behave as before",
     );
 }
