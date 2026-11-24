@@ -63,15 +63,18 @@ one of them:
 Choose a value when the fields never change after construction and two objects with the same
 contents should be equal; choose an identity object when anything about it changes or its identity
 matters. Values cross process boundaries freely; an identity object belongs to the process or
-actor that made it (`manytalk:concurrency`). `isValue` tells them apart.
+actor that made it (`manytalk:concurrency`). `isValue` tells them apart. On the branch TESSERA a
+third root, `RemoteObject`, is the root of TESSERA's remote objects — resident in one home, a
+stand-in outside it (ADR-T01) —, for the extension's classes, not an ordinary application's.
 
 ```smalltalk run
 Object subclasses
-"=> #(IdentityObject ValueObject)"
+"=> #(IdentityObject RemoteObject ValueObject)"
 ```
 
 A header naming `Object` as the superclass is refused everywhere: `manytalk build` reports
-"`Basket` is a direct subclass of `Object`; §1 allows only `ValueObject` and `IdentityObject`",
+"`Basket` is a direct subclass of `Object`; §1 allows only `ValueObject`, `IdentityObject` and
+`RemoteObject`",
 `classify_class` answers `refused`, and `define_class` refuses before any effect. The doit below
 takes the path `define_class` takes, only to show the message; in a project use the tool:
 
