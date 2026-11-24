@@ -543,6 +543,14 @@ pub fn run(args: &McpArgs) -> ExitCode {
 }
 
 fn run_diverted(args: &McpArgs) -> ExitCode {
+    // ADR-035 J.6 (slice WS-RJ2): a supervised child runs the body alone, over its parent's pipe.
+    // It comes first: the files the front checks below are its parent's — `--trace-file` above
+    // all, which the parent has opened and writes while the child starts, so that the child's
+    // reading of it could meet a line half written and refuse it (WS-MV3b's finding) — and the
+    // parent checked them before it started the child.
+    if crate::supervisor::child_role() == Some(crate::supervisor::Role::Mcp) {
+        return child(args);
+    }
     // The review's n4: a file the command would replace is one it wrote, or an empty one.
     for (path, flag, kind) in [
         (&args.token_file, "--token-file", Written::TokenFile),
@@ -563,10 +571,6 @@ fn run_diverted(args: &McpArgs) -> ExitCode {
                 ExitCode::from(1)
             }
         };
-    }
-    // ADR-035 J.6 (slice WS-RJ2): a supervised child runs the body alone, over its parent's pipe.
-    if crate::supervisor::child_role() == Some(crate::supervisor::Role::Mcp) {
-        return child(args);
     }
     match front(args) {
         Ok(code) => code,

@@ -1316,6 +1316,57 @@ fn a_first_start_that_fails_answers_the_call_in_flight() {
     assert!(errors.contains("before it served"), "{errors}");
 }
 
+/// WS-MV3b's finding (about one run in three of `tests/mcp.rs`' scripted client): a supervised
+/// child read its parent's `--trace-file` as the front reads a file it would replace, and refused
+/// it when it met the parent's first line half written. The child leaves its parent's files alone:
+/// here a child is started by hand on a trace file that holds half a line, or no trace at all, and
+/// serves, the file untouched.
+#[test]
+fn a_supervised_child_leaves_its_parents_trace_file_alone() {
+    let Some(image) = kernel("trace") else {
+        return;
+    };
+    for held in ["12 ", "not a trace at all\n"] {
+        let trace = image.with_file_name("parent.trace");
+        std::fs::write(&trace, held).unwrap();
+        let mut command = manytalk();
+        command.env("MANYTALK_SUPERVISED", "mcp");
+        let mut child = Mcp::spawn_with(
+            command,
+            &[
+                "--image".to_string(),
+                image.to_str().unwrap().to_string(),
+                "--trace-file".to_string(),
+                trace.to_str().unwrap().to_string(),
+            ],
+        );
+        child.send("c {\"start\":{\"writes\":true}}");
+        child.send(&format!("m {INITIALIZE}"));
+        let deadline = Instant::now() + PATIENCE;
+        let answer = loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match child.lines.recv_timeout(left) {
+                Ok(line) if line.starts_with("m ") && is_response_to(&line, 0) => break line,
+                Ok(_) => {}
+                Err(_) => panic!(
+                    "the child served nothing over {held:?}; standard error:\n{}",
+                    child.stderr.lock().unwrap()
+                ),
+            }
+        };
+        assert!(answer.contains("\"protocolVersion\""), "{answer}");
+        child.send("c {\"stop\":\"input\"}");
+        child.close();
+        let (status, _, errors) = child.exit_within(Duration::from_secs(60));
+        assert!(status.success(), "{errors}");
+        assert_eq!(
+            std::fs::read_to_string(&trace).unwrap(),
+            held,
+            "the parent's file is untouched"
+        );
+    }
+}
+
 /// The batch's seam with WS-MV5 (ADR-035 K.7, K6 (b); J.6): a second supervised `manytalk mcp` on
 /// a project another supervised one writes serves read-only, and stays so across its child's
 /// restart — the parent's decision reaching every child through the start line, the dead child's

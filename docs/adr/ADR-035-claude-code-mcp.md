@@ -5827,3 +5827,16 @@ refusing the `--trace-file` its parent had begun — WS-RJ2's, which this branch
 `--cancel-evaluation` and `--disk` (10 of 10); clippy for macOS and `x86_64-pc-windows-msvc` with
 the tests, rustdoc, rustfmt, `manytalk lint corpus`, `tools/docs_check.py`, `web/embed.py --check`,
 `tools/plugin_check.py`.
+
+### A race at a child's start (2026-11-24, WS-MV3b's finding)
+
+`tests/mcp.rs`' scripted client failed about one run in three on WS-MV3b's branch: the supervised
+child ran the front's check of the files it would replace (`replaceable`, WS-MC1b's n4) before it
+knew it was a child, read the `--trace-file` its parent had opened and was writing, and, meeting
+the parent's first line half written (the trace wrote a line in three writes), refused it and
+exited 2 — a first start that failed. The child now knows its role first and leaves its parent's
+files alone (the parent checked them before it started it), and the trace writes each line in one
+write, so that no reader meets half of one. `tests/supervisor.rs`'
+`a_supervised_child_leaves_its_parents_trace_file_alone` forces the window: a child started on a
+trace file holding half a line, or no trace at all, serves and leaves it untouched (the binary
+before the fix refused it, exit 2).
