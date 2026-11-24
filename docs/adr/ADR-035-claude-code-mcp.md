@@ -4,8 +4,9 @@ Status: Proposed (2026-11-19; reviewed and revised the same day, the findings an
 at the end; its questions decided by the administrator the same day, D119: as recommended, except a
 separate token for `/mcp`, question 9, and several workspaces by handle, question 10; section J,
 recovery, proposed the same day, its questions decided on 2026-11-20 by D122: every one as
-recommended). Written at the administrator's request of 2026-11-19 (Context); documents only, no
-code changed.
+recommended; section K, several writers of one image and one project without a project lock (the
+administrator's decision D139, 2026-11-24), proposed on 2026-11-24, its questions open). Written at
+the administrator's request of 2026-11-19 (Context); documents only, no code changed.
 Date: 2026-11-19
 Spec: §28.1, §28.2, §28.3, §28.6, §30.1, §31; §9 to §20 for the skills. ADR-005, -007, -008,
 -009, -011, -012, -013, -014, -017, -021, -024; the administrator's decisions D2, D6, D37, D42,
@@ -335,7 +336,8 @@ cancellation rule.
   loads it, grants the project's sources root (B.5) and starts the endpoint. The build's messages go
   to standard error: standard output carries MCP messages alone, one per line. Without a
   `project.st` the command serves the kernel image with no write grant and takes no lock, and
-  `image_info` says so; it never fails for want of a project.
+  `image_info` says so; it never fails for want of a project. (Section K, proposed on 2026-11-24,
+  replaces the lock by change notification, D139; the lock stays until K is decided and built.)
 - *The channel* (amended as built by WS-MC1b). The host reads standard input in its watcher thread
   and queues each line; the endpoint's carrier (`McpStdio`) takes them one at a time between its
   slices through a read primitive, and writes each outgoing message through a write primitive,
@@ -755,7 +757,7 @@ deliberately.
 **F.4 Files edited on disk** while the image runs are not seen by it. The skills say: change a
 loaded package through the tools; after editing its files by hand, **Reconnect** the server (a fresh
 image from the files). A tool that takes edited files into the running image was question 7: not now
-(D119).
+(D119). Section K, proposed on 2026-11-24, notices them and offers to take them in (K.4, K.5).
 
 **F.5 A stop or a crash** loses the in-image state alone (C.3, C.5); the next start is a fresh image
 from the files, and its build reports a change a kill left half renamed (C.3).
@@ -1269,6 +1271,498 @@ health from the host loop, its allowances, `run_tests`' deadline, the child stop
 *m5* the listening socket held; *m6* privacy (J.8); *m7* question J1's snapshot option, WS-RJ2 at L.
 The unconfirmed facts are marked (J.11).
 
+### K. Several writers of one image and one project (Proposed 2026-11-24)
+
+The administrator, 2026-11-24 (D139, item 3), asked whether a browser-only `serve --project` should
+take the project's lock (slice WS-K38), answered: "There should be no "project lock". Browsers
+should have a Model-View-Controller logic that updates views if display information changes.
+Likewise Claude Code needs a mechnism to detect other changes like he detects file changes when
+working on a file directory. And he should ask the user to approve such changes likewise." This
+section designs that (slice WS-MV0) and builds nothing. The decision is the administrator's and is
+not reopened: no process is refused a project for another's sake. Until this section is decided and
+built, C.3's lock of `manytalk mcp --project` and `serve --project --mcp` stays; the lock WS-K38
+built for a browser-only `serve --project` is withdrawn (D139). The facts about MCP and Claude Code
+are their documentation's, read on 2026-11-24 (the sources at the end of the section); no agent ran
+Claude Code (H.5).
+
+**K.1 What the lock guards today, and what replaces each guard.** C.3's lock (WS-MC1b; WS-MC3b for
+`serve --project --mcp`; WS-K35 on Windows) makes one process the writer of a project. What it
+guards, and what replaces it without a lock:
+
+1. *Two images writing one sources root.* The `SourcesWriter` edits a file in place: it reads it,
+   replaces the chunk of the method that changed and renames the whole file over the old one, and
+   `syncClass:` renders every chunk from the image (ADR-021 D.6). Two images lose each other's work
+   three ways: two such edits interleaved, the later rename dropping the earlier change; a class
+   re-rendered by an image that never saw the other's methods; and a later save in one image of a
+   method the other changed — `stale` (C.4) compares epochs of one image and sees nothing on disk.
+   *Replaced by* K.4: every write compares each file with what this image last read or wrote there
+   and, where another writer changed it, compares the change's own targets chunk by chunk with the
+   image's state before the change; a target someone else changed is refused before effect with a
+   conflict report, every other writer's chunk is kept; a pre-check refuses a tool's change before
+   the image applies it; one change's compare and renames are serialised among manytalk processes
+   for milliseconds (question K1).
+2. *The leftover temporaries* (`.<name>.writing-<pid>-<n>`, C.3), removed at a start under the
+   lock. The lock never made the removal safe: each name carries its writer's pid, a live writer's
+   file stays and only a gone writer's is removed (WS-MC1b; WS-AP1's ten minutes for an image's).
+   *Unchanged* without the lock, at every start of a command that writes the sources root; the
+   names are unique by pid and counter, so two live writers never collide.
+3. *The image file* `<dir>/build/<name>.mtimage`. Each build renames its temporary over it whole
+   (B.3), but a start that loads the path after its own rename may load another start's build, made
+   from other files — possible today beside `manytalk test --project`, which builds into the same
+   path without the lock. *Replaced by*: a start loads the bytes it built (its own temporary's
+   handle, never the path again) and records as its base the hashes of the bytes its build read
+   (K.4), so that the image, its base and unit 0's snapshot (J.3) describe the same files.
+4. *The token files* are not the lock's: the page's `--token-file` and the MCP token's file are a
+   process's and a port's (D.3: `~/.manytalk/tokens/<port>.mcp.token`), each removed only while it
+   is still the file its process wrote (WS-MC3's m2). *Unchanged*: two servers of one project listen
+   on two ports, and a project's `.mcp.json` names one (`mcp header --port`).
+5. *The change journal* (J.3; WS-RJ1, in progress on its branch): one `build/journal/journal.jsonl`
+   per project, its sessions rotated by a start that finds the last one ended, its units and
+   sequence numbers one session's — a single writer, by the lock. *Replaced by* one journal per
+   session (K.6).
+6. *The rewind's detection* (J.7) compares the whole sources root with this session's last
+   snapshot and its writes since, and on a mismatch refuses every call that would change code: the
+   other image's first write would stop every code change of this one. *Replaced by* a comparison
+   per file, each difference attributed — this session's rewind, another session's write found in
+   its journal, or unknown — and a refusal only of a call that would write a target another writer
+   changed (K.4, K.6).
+7. *Recovery* (J.4) restores files to a unit's snapshot and could undo a live session's writes.
+   J.4's rule already keeps a file whose current hash this session did not write; K.6 sharpens it
+   for a file both sessions wrote.
+8. *A second Claude Code session in the project*: today a second `manytalk mcp --project` is
+   refused, "attach to the running server". *Replaced by*: it starts an image of its own; both
+   write the sources root under K.4, and each learns of the other's changes (K.3 to K.5). Attaching
+   to a running `serve --mcp` stays the way to share one image.
+9. *Readers*: `build`, `test`, `verify` and `lint --project` read the sources root while a server
+   writes it, and may read a change of several files half renamed (C.3). *Replaced by*: they read
+   under K1's mutex held shared, never between the renames of one change; a kill between two
+   renames stays C.3's case, which the next build reports.
+10. *`serve --sources-dir`* (no project; the kernel's working copy) was never locked, and two
+    servers may share the directory: K.4's compare holds for its writer too, its mutex beside the
+    projects'.
+
+**K.2 Within one image: the views follow the model.**
+
+*Today* (`docs/web-tools.md`, `web/`, `corpus/Web-Tools`, `corpus/System`):
+
+- *Pushed* over `/ws`: `session.attached`, `session.takenOver` and `eval.completed` (D42);
+  `transcript.output` after `transcript.subscribe`; and `code.changed { kind, class, side,
+  selector, epoch }` after `code.subscribe`, which the browser sends on every connection — the
+  eleven kinds of `SystemChange`: a method added, changed or removed, a value class declared, a
+  global bound, a class defined, changed, versioned or removed, a package defined or removed.
+- *Sampled*: the Processes and Regions views (**Refresh**, **Auto-refresh every second**), the
+  System reporter (every 1, 2, 5 or 10 s), the inspector by **Refresh** alone. The workspace shows
+  what its own evaluations answered.
+- *Applied* by the browser's `refreshPlan` (`web/mt-browser.js`): the lists refresh; a shown method
+  or class under an unmodified editor reloads; one under unsaved text is marked "changed elsewhere"
+  and kept, never overwritten; its save is refused `stale` against the epoch it loaded, and a second
+  save overwrites deliberately.
+- *C.4's reports* (WS-MC1a): a reply to a call naming a workspace carries `changesElsewhere` —
+  kind, class, side, selector, epoch, workspace, package — of the changes made since its last
+  reply whose origin is not that workspace, the latest 20 with a gap among them; every reply carries
+  `notWritten`, the changes made by evaluation (F.3).
+
+*What is missing*:
+
+1. A tab's change queue is a plain subscription of 256 (`ToolSession class >> changeQueueCapacity`)
+   and the notifier never waits: a change it has no room for — a long evaluation in that tab, many
+   changes while it was detached — is dropped silently, and the page shows a stale view without
+   knowing it. The endpoint's feed counts its gaps (`subscribeCountingGaps:`, WS-MC1a); a tab's
+   does not.
+2. The events name no origin and no package: the page tells its own change from another's by the
+   method's key alone, and cannot say who changed a method.
+3. No number a page can resume from: a reconnecting tab reloads its lists, and an editor whose
+   method changed meanwhile is not told.
+4. A conflict under unsaved text is a status line: the other version is not shown, and the second
+   save overwrites what the user has not seen.
+5. Nothing reports files changed on disk — by another image, an editor, a checkout — or a write
+   another writer's change refused.
+6. The Processes view learns of a new session, workspace or evaluation at its next sample.
+
+*The design.*
+
+- **One ordered stream per image.** `SystemChangeNotifier` numbers the changes it publishes — `seq`,
+  its `published` count, assigned in its turn, so that the numbers follow acceptance order (§15.3)
+  and the changes of one process keep its order — and keeps the latest 1 024 in a ring for replay.
+  Each change carries its origin — C.4's workspace, and now a tab's session number, bound by a
+  tab's session as `ChangeJournal origin` is by a workspace's; an evaluation; `disk` for a change
+  taken in from the files (K.5) — and its package. Beside the eleven code kinds the stream carries,
+  published through the notifier so that each takes its place in the one order: `filesWritten` (the
+  writer's turn: the change's `seq`, the paths and hashes written, the warnings), `conflict` (a
+  target K.4 refused: the path, the target, who changed it), `filesChanged` (K.4's poll: the files
+  changed on disk by anyone but this image, each target that differs from the image, and who wrote
+  it where a journal says) and `adopted` (K.5).
+- **Granularity.** One event per method (class, side, selector), per class definition, per package,
+  per global binding, per change's files, per target found different on disk. None per object:
+  another process's objects are out of reach (§28.2), and the inspector stays sampled by
+  **Refresh**.
+- **The processes** are observations (§31), sampled as today; the events that change what the
+  Processes view lists — a session or a workspace opened or closed, an evaluation started, ended or
+  cancelled — are pushed as `activity` events by a second notifier of the same form
+  (`ServiceSubscribers`), which the listener and the endpoint feed, so that the view refreshes at
+  once on them and samples otherwise.
+- **How a view subscribes.** `changes.subscribe { topics?: ["code", "files", "activity"], since? }`
+  answers `{ seq }`, the latest number, and pushes `code.changed` (with `seq`, `origin` and
+  `package` added), `files.changed`, `files.written`, `files.conflict` and `activity`; `since` asks
+  for the changes after a number from the ring. The session subscribes with
+  `subscribeCountingGaps:`, and a gap — its queue full, or a `since` older than the ring — is pushed
+  as `changes.gap { from, to }`, after which the page **resyncs**: it reloads its lists and checks
+  every open editor against the image by the rule below. `code.subscribe` stays for an older page. A
+  workspace's session reads the same stream for C.4's reports (K.3).
+- **Unsaved text is never overwritten.** An editor keeps the text it started from, its *base*, with
+  the epoch and the source's hash `code.source` answers. On a change of its method or class:
+  unmodified, it reloads, as today; modified, it becomes a **conflict**: the pane shows the other
+  version beside the user's — the base, theirs and yours; theirs the image's now, or the file's for
+  a difference on disk — with who changed it and when, and offers *Keep mine* (a save on the new
+  base: an overwrite made with the overwritten text in view), *Take theirs* (the user's text kept
+  in the tab's storage, for an undo) and *Merge* (the merged text edited and saved on the new base).
+  The second save that overwrote unseen is retired: a save refused `stale` opens the compare view.
+  A method removed under unsaved text offers *Save it again*. After a gap the rule runs for every
+  open editor, by `code.source`'s epoch and hash. A tab's unsaved text survives a reload in its
+  storage, as the workspace's text does (D42).
+- **Standard Smalltalk first** (D6). The corpus has no dependents: no `addDependent:`, no `changed:`
+  and `update:` on objects, no `Model`. `SystemChangeNotifier`'s turn is named `changed:`, and its
+  subscribers, a `ServiceSubscribers`, are a model's dependents in the form ManyTalk allows — a
+  service actor whose dependents are actor references or shared queues —, never classic Smalltalk's
+  global table of dependents, which would be mutable global state (ADR-014) holding views of other
+  domains. Question K7 offers the classic names on the notifiers' façades: `addDependent:` and
+  `removeDependent:` beside `subscribe:` and `unsubscribe:`, an actor dependent receiving `update:`
+  with the change, as a classic dependent receives `update:` with the argument of `changed:`.
+
+**K.3 Claude Code sees others' changes and asks the user.**
+
+*The model to follow* (Claude Code's tools reference and "How Claude Code works"). "A file that
+changed on disk after Claude last read it can still be edited when `old_string` matches the current
+content exactly and unambiguously", and "the result notes that the file carries other changes so
+Claude re-reads it"; in any other case Claude reads the file again before editing. Claude Code adds
+to the context "a note that a file Claude edited earlier has since changed on disk". And an edit
+asks the user as the permission mode says (manual mode before every edit). So, three parts: a write
+made on a stale read applies only where what it replaces is unchanged; the agent is told of changes
+to what it touched; the user approves.
+
+*The candidates.* MCP's own means, by era, and what Claude Code does with each:
+
+| Means | Revisions 2025-11-25 and 2025-06-18 | Revision 2026-07-28 | Claude Code |
+|---|---|---|---|
+| A resource changed | `resources/subscribe` per URI, then `notifications/resources/updated` | `subscriptions/listen` with `resourceSubscriptions`: a long-lived stream, acknowledged first, its notifications tagged by `subscriptionId`; `resources/subscribe` removed | its MCP page names no resource subscription: taken as not supported |
+| A list changed | `notifications/{tools,prompts,resources}/list_changed` | the same, opted into through `subscriptions/listen` | fetches the server's lists again (interactive; with `-p` the tools alone), on its v2 runtime over a held-open stream; nothing says the model is told |
+| Asking the user | `elicitation/create`, a request of the server's within a call | multi round-trip requests: the call answered with an `InputRequiredResult` (`resultType: "input_required"`) whose `inputRequests` hold an `elicitation/create`, with an opaque `requestState`, and retried with `inputResponses` | a dialog naming the server; declares form and URL modes; an `Elicitation` hook may answer for the user; `elicitation/create` served "only in interactive terminal sessions" |
+| Pushing into the conversation | — | — | channels (`claude/channel`): a research preview, stdio alone, opted in per session (`--channels`; a server of one's own only with `--dangerously-load-development-channels`), not registered for a server on 2026-07-28 |
+
+And the image's own: (b) a report in every reply — C.4's `changesElsewhere`, for every client, both
+eras, stateless, reaching the model with the next result; (c) optimistic concurrency — `save_method`
+names the `epoch` it read (E.2), and a write over a changed method is refused `stale`; (d) the
+plugin's hooks — `PreToolUse` may answer `permissionDecision: "ask"`, whose reason the user reads in
+the permission prompt; `PostToolUse` and `UserPromptSubmit` may add `additionalContext`, which
+Claude reads as a reminder; a hook of type `mcp_tool` calls a configured server's tool (a plugin's
+server as `plugin:<plugin>:<server>`) and its text is read as a command hook's output; `FileChanged`
+watches named files of the working directory, has no decision and shows its `systemMessage` in the
+terminal alone, never to Claude.
+
+*The design: (b) and (c) for every client, elicitation for the approval, a hook for the time
+between turns.*
+
+1. **A workspace's read and write sets.** The code tools take `workspace`, optional as C.4 has it,
+   and the workflow skill passes it on every call. A workspace remembers the methods and classes it
+   read (`method_source`, `describe_class`, `export_tonel` of a class) and wrote, each with the base
+   it was read at. Every reply to a call naming it carries `changedSinceRead`: each change by
+   another writer to a member of those sets since the workspace last saw it — the target, who (a tab
+   and its number, a workspace and its name, an evaluation, another session through the files,
+   unknown for a hand edit), the new base and, for a source of at most 2 000 characters, the source
+   — the analogue of Claude Code's note; `changesElsewhere` keeps the rest, counted beyond 20. A gap
+   (K.2) says what was lost and to read again.
+2. **The write carries its base** (E.2 extended). `method_source` and `describe_class` answer
+   `base`, an opaque token of the epoch and the hash of the source or the definition;
+   `save_method`, `remove_method`, `remove_protocol` (a base per method), `define_class` of an
+   existing class and `remove_class` carry it — required for an existing target, as `epoch` is for
+   `save_method` today: arguments made required, so toolset 2 (E.10). The image compares the
+   target's state with the base by content, as Claude Code's edit compares its old text: unchanged,
+   the write applies, even where the epoch moved (the same text saved again); changed, another
+   writer changed the target since the read, and item 3 applies. Across processes the target's file
+   is compared as well (K.4).
+3. **The approval: elicitation from the image** (question K4). A write whose target another writer
+   changed since its base does not apply, and the image asks the user rather than the model. For a
+   client that declared `elicitation` (form) on the call, it answers with an `InputRequiredResult`
+   holding one `elicitation/create` in form mode: the message names the target, who changed it and
+   when, and shows the two versions' difference cut to 40 lines (it shows sources and asks for no
+   credential, as form mode must not); the schema is one choice, `overwrite` ("Replace the other
+   change with Claude's version") or `keep` ("Keep the other change: Claude reads it and merges");
+   the `requestState` is protected by an HMAC under a key of 16 bytes of operating-system entropy
+   made at the endpoint's start, and holds the tool, a digest of its arguments, the workspace, the
+   conflicting change's `seq`, the target's state and an expiry of ten minutes, and is consumed
+   once (the multi round-trip page's rules for a state that authorises). On the retry: `overwrite`,
+   with the target still as the user saw it — the write applies as a deliberate overwrite, journaled
+   with both states (J.3) and shown to the other writer's views as any change is; `keep`, `decline`
+   or `cancel` — nothing changes, and the tool answers `declined` (a new error tag) with the other
+   version and its base, so that Claude reads it, merges and tells the user. A declined overwrite
+   is remembered for the workspace: a save of the same target with the same text is refused
+   `declined` while the other change stands, so that reading again and saving the old text does not
+   pass round the user. Without the dialog — `-p`, a client that declared no `elicitation` — the
+   write is refused `stale` in the image or `conflict` on disk (K.4) with the other version, and the
+   workflow skill makes Claude ask the user (`AskUserQuestion`) before saving a version that
+   discards it: the weaker path, which rests on the model, and the guide says so. An `Elicitation`
+   hook the user configured to answer for them is the user's own policy. The legacy era's
+   elicitation is a request of the server's within the call, answered by a JSON-RPC response —
+   over HTTP a `POST` that C.5 refuses today —: WS-MV2 builds it if it is cheap, else a legacy
+   client takes the refusal's path.
+4. **The other cases of acting on another's change.** Taking another session's change from the
+   files into the image (K.5), and a recovery that would set another session's write aside (K.6),
+   ask the same way. The browser needs no elicitation: its user is there, and the compare view is
+   the approval (K.2).
+5. **Between turns** (question K5). The plugin's `UserPromptSubmit` hook, of type `mcp_tool`, calls
+   a new tool, `changes_since { client }`, with Claude Code's `${session_id}` as `client` — a cursor
+   per client, so that each Claude Code session hears of a change once (16 clients at most, the
+   least recently used dropped) — whose answer becomes the hook's `additionalContext`: in factual
+   sentences, at most 2 000 characters (Claude Code caps it at 10 000), the changes by other writers
+   since the client's last turn to what this endpoint's workspaces read or wrote. A browser edit
+   made while Claude waited for the user reaches Claude with the next prompt, as Claude Code's note
+   of a changed file does. J.5's rule that a hook adds no context is amended for this hook alone,
+   which stays within J.5's 5 seconds and answers nothing when nothing changed. Over stdio the
+   endpoint's workspaces are the session's and its subagents'; over HTTP the note names each
+   workspace, which may be another session's.
+6. **The skills** (WS-CC1): the workflow skill's rules — the workspace on every code tool; read
+   before writing; on `changedSinceRead`, read again before building on it; on `stale`, `conflict`
+   or `declined`, read, merge and tell the user, and never save over the other change without the
+   user's approval; take another session's changes in only after the user's approval (K.5) — and
+   its troubleshooting rows; the row for "a start refused naming another process" goes with the
+   lock.
+
+*Not chosen.* MCP's subscriptions and list changes are not how Claude learns: Claude Code's
+documentation names no resource subscription and says nothing of a list refresh reaching the model,
+and the image's tool and resource lists do not change with the code (E.10; the resource templates
+name classes by URI). The image may offer `subscriptions/listen` with `resourceSubscriptions` to
+other clients later; E.7's "no subscriptions" stays. Channels are a research preview, need a flag
+per session and the legacy revision, and put text into the conversation that the user did not
+type. A `PreToolUse` hook answering `ask` (question K4 (b)) would use Claude Code's own permission
+prompt, but the image would receive no proof of the answer, a session with hooks off would skip
+it, and whether an `mcp_tool` hook's call passes Claude Code's permission rules is unconfirmed
+(J.11).
+
+**K.4 Across processes: two images on one project.**
+
+- *The base.* The host keeps, for every file of the sources root, the hash of the bytes this
+  process last read or wrote there, or "absent": at the start the bytes its build read (the build
+  hashes what it reads, and unit 0's manifest, J.3, is that list rather than a later reading), then
+  each write of its own (WS-RJ1's `sourcesWritten`), then each reading of an adoption (K.5).
+- *Compare and replace.* For each file a change writes, under K1's mutex: the file's hash equals
+  its base — the write goes on as today; it differs — another writer, an editor or a checkout
+  changed the file since, and the writer cuts the bytes on disk into chunks as the Tonel reader does
+  and compares the change's own targets — a method's chunk (its source and category as the reader
+  reads them) for a method change, the header and comment for a class change, the whole file for a
+  `package.st` — with the image's state *before* the change, which the session hands the writer
+  with its request (PackageManager reads it for the journal, J.3). Equal: the writer replaces the
+  chunks the change altered in the bytes on disk and keeps every other chunk as the other writer
+  left it — the merge its in-place edit already makes —, and reports the chunks that differ from
+  the image as changes not in this image (`filesChanged`, K.5); a whole class's sync replaces only
+  the chunks whose image version the change altered. Different — or absent where the image had the
+  target, or present where it had none —: another writer changed the target; nothing of the change
+  is written, and the write answers `conflict` with the path, the target, the version on disk and,
+  where a journal of the project says so, who wrote it (K.6), the found bytes copied into the
+  journal's content store, where the project keeps one, so that they stay nameable. A change's
+  files are compared together and renamed together under one hold, so that a conflict in one
+  writes none of them.
+- *The pre-check.* A write after the image's change would leave the image changed and the file not
+  (ADR-021 D.6). So before PackageManager applies a tool's change, the session asks the writer which
+  files and targets the change will write, and the host whether each still matches the image — the
+  same test without the write; a conflict refuses the tool's call before any effect (`conflict`;
+  for an overwrite K.3's approval, in the browser the compare view). The write's own compare closes
+  the window between the two; a conflict found there — another writer within those milliseconds —
+  leaves the image's change unwritten, reported in the reply's warnings, in `image_info` and to the
+  views until the user overwrites, adopts or lets it go.
+- *The mutex: what it is and is not* (question K1). A file per sources root under
+  `~/.manytalk/locks/`, named by a hash of the root's canonical path, locked with std's `File::lock`
+  — exclusively by a writer, shared by a reader —, held for one change's compares and renames,
+  milliseconds, and released; never held across a session, never refusing a start; a writer that
+  waits more than 2 seconds gives the write up with a warning, as a failed `fileWrite` does (F.2).
+  The file holds nothing, so that Windows' mandatory lock hides nothing (WS-K35's case), and the
+  system releases it with a process that dies. It lies in the user's home rather than in `build/`,
+  so that a `git clean` of a running project cannot leave two writers locking two files. An editor
+  or `git` takes no such lock; the compare finds what they wrote before it.
+- *Noticing files changed under a running image* (question K2; F.4 says today that it does not). By
+  polling: before every MCP call (J.7's comparison, per file: sizes and times first, hashes where
+  they differ) and, while a browser tab is connected, every 2 seconds in a turn of the writer's —
+  a `stat` per file of the sources root, whose cost WS-MV3 reads for a large root. Each difference
+  is attributed: this session's own write; this session's rewind (the files are one of its earlier
+  units', J.7); another session's write (its hash in that session's journal); or unknown — a hand
+  edit, a checkout, Claude Code's own `Edit` of a Tonel file. A file watcher — FSEvents on macOS,
+  inotify on Linux, `ReadDirectoryChangesW` on Windows — is three new foreign functions for
+  ADR-007's list, or a dependency, each with failure modes of its own (coalesced events, watch
+  limits, an overflow that needs the full rescan anyway): the administrator's decision, not
+  proposed unless the poll's cost shows. Claude Code's `FileChanged` hook watches named files of
+  its working directory and tells Claude nothing (K.3).
+
+**K.5 Taking another writer's changes into the image** (question K3). A difference K.4 attributes to
+anyone but this session's own write is listed: `files.changed` for the views, `image_info`'s
+`diverged` (each target with the image's version, the file's and who wrote it), and
+`changedSinceRead` in the replies of the workspaces that read the target. The image then holds a
+version the files no longer hold; a later write of such a target from the image is a conflict
+(K.4), and every other write goes on. `adopt_changes { paths?, targets? }` — the browser's **Load
+from disk…** — takes them in: it reads the files, compares their chunks with the image and applies
+each difference through PackageManager as a change of origin `disk`, compiled under the session's
+rules (B.5's refusals: a kernel change found on disk is refused and listed; ADR-021 D.2), journaled
+as `adopted` with the file's hash; a target that the image changed since its base while the file
+changed too is a conflict, chosen one by one in the compare view or by elicitation. The agent's
+`adopt_changes` asks the user first (K.3 item 4), listing the changes; declined, nothing changes
+and the difference stays listed. A rewind (J.7: the files are an earlier unit's) keeps its own
+path, `rewind_image`; a difference that is no unit's is adopted or overwritten. This reverses
+question 7's "not now" (D119) and J6's option (b) (D122), as D139's words ask, and F.4's advice
+changes: a hand edit of a loaded package is found and offered, where it asked for **Reconnect**.
+
+**K.6 The journal and recovery with several sessions** (question K6; J, WS-RJ1).
+
+- *One journal per session.* `build/journal/<session>/` holds a session's `journal.jsonl` and its
+  `units/`, the session named by 16 hex digits of operating-system entropy at its start; `store/`
+  stays shared, content-addressed, each of its files written once through a temporary and a rename,
+  so that two sessions storing the same bytes store one file and need no exclusion. A session holds
+  an operating-system lock on its own journal file for its life, by which another process tells a
+  live session from a crashed one (a lock it can take was a dead process's): a liveness mark, which
+  excludes nobody from the project. The rotation keeps the five latest ended sessions (J.8) and
+  never moves a live one's journal. A browser-only `serve --project` records its files entries
+  too, so that its writes are attributed.
+- *Whose change is whose.* Every entry carries its session and its origin — a workspace, a tab, an
+  evaluation, `disk` for an adopted change; a file's hash is attributed to the session whose files
+  entry wrote it, read in every kept journal; an adopted change stays the other writer's and is
+  never replayed as this session's.
+- *Recovery to unit k of session S* restores a file to unit k's content only when every write of it
+  after unit k is S's own and the file still holds S's last write; a file another session wrote
+  after unit k is kept and listed, and restoring it anyway asks the user (K.3 item 4). A supervised
+  restart (J.6) continues its own session, as decided. A fresh start that finds crashed sessions
+  (no `stop`, their lock free) recovers the one crashed session when no other session lives, as
+  J.4 decided for one writer; otherwise it lists them, and `recover_session { session }` recovers
+  one on the user's word. Units stay a session's; J.5's units shared by several clients of one
+  served image are unchanged.
+- *J.7 amended*: the comparison per file and attributed (K.4); a call is refused before effect only
+  for targets another writer changed, never because the root differs elsewhere.
+- *What WS-RJ1 can keep ready*: the session in every entry and in the journal's path, and
+  `sourcesCompare` answering per file with its attribution — whether WS-RJ1 takes them now or
+  WS-MV4 after it merges is the integrator's call.
+
+**K.7 The slices, the order and the machines.**
+
+| Slice | What | Size | After | Machines |
+|---|---|---|---|---|
+| WS-MV1 | The views follow the model (K.2): the notifier's `seq`, origins (a tab's among them) and packages; the ring and `changes.subscribe` with `since`; the counting gaps and the page's resync; the `activity` events; the compare view, the retired second save and unsaved text kept in the tab's storage; the classic names (K7); `docs/web-tools.md`; the browser check's `--edit` leg with a conflict and a gap | M to L | — (can start now) | Release machine |
+| WS-MV2 | Claude Code (K.3): the read and write sets and `changedSinceRead`; `base` on the code tools (toolset 2); elicitation by multi round-trip requests, its `requestState`, `declined` and the remembered decline; `changes_since` and the plugin's `UserPromptSubmit` hook; the skills' rules, with WS-CC1 or after it; the steps of a Claude Code session for the administrator | M to L | WS-MV1 | Release machine; the administrator's Claude Code for one session |
+| WS-MV3 | Across processes (K.1, K.4, K.5): the base from the build's reading and the load of its own bytes; compare and replace with the chunk test, and the pre-check; the mutex and the readers' shared hold; the poll; `adopt_changes` and **Load from disk…**; `conflict`; and last the lock and its refusal removed from `manytalk mcp --project` and `serve --project --mcp`; `docs/cli.md`, `SECURITY.md`, the guide's troubleshooting | L | WS-MV2, WS-MV4 | Release machine |
+| WS-MV4 | The journal per session (K.6): its path, the liveness lock, the rotation, the attribution, recovery's rule, `recover_session`, J.7 per file | M | WS-RJ1 (or within it) | Release machine |
+| WS-MC4 | Grows by about half an hour: two `manytalk mcp` on one project, the mutex and the liveness lock under `LockFileEx`, the poll's times on NTFS, the elicitation dialog of Claude Code on Windows | — | — | The administrator's Windows machine, told a day ahead |
+
+About XL in all (M to L, M to L, L, M). The lock goes in WS-MV3's last commit, once WS-MV1, WS-MV2
+and WS-MV4 have merged: D139 keeps it until its replacement is built. Streams: the corpus and the
+page are stream E's; the host's side — the compare, the mutex, the poll's primitive, the start's
+load — is `crates/manytalk`'s, with stream E; WS-MV4 changes WS-RJ1's files. The slices amend
+ADR-021 C.7 (the stream, its numbers and origins) and D.6 (compare and replace), ADR-008 (the page's
+subscription), `corpus/Web-Server/PRIMITIVES.md` (the compare, the poll), `docs/web-tools.md`,
+`docs/cli.md`, `SECURITY.md` (the mutex's file, the journal per session) and the guide (G).
+
+**K.8 Questions for the administrator.**
+
+K1. **The write's critical section** (K.4): (a) a mutex per sources root, std's `File::lock` on a
+file under `~/.manytalk/locks/`, held for one change's compares and renames — milliseconds — and
+shared by readers, never across a session and never refusing a start; (b) none: compare, then
+rename, a write lost in the milliseconds between found at the losing writer's next compare and
+reported to it as a conflict, its version still in its image and its journal; (c) an atomic exchange
+of the new file with the old and a check of what it replaced (`renameat2` with `RENAME_EXCHANGE`,
+`renamex_np` with `RENAME_SWAP`, `ReplaceFileW`): three new foreign functions for ADR-007's list.
+*Recommended: (a)*: it makes "never overwritten unseen" hold between manytalk processes, adds
+nothing new (std's lock, as C.3's), and keeps no one from the project. It is a lock of
+milliseconds over one write — which is why it is asked here rather than assumed to be within "no
+project lock". If it is not, (b): no change is lost while an image holds it, but a lost write is
+found after the fact.
+
+K2. **Files changed under a running image** (K.4): (a) noticed by polling, before every MCP call and
+every 2 seconds while a tab is connected; (b) a file watcher on each platform — new foreign
+functions for ADR-007's list, or a dependency; (c) not noticed, F.4 as today. *Recommended: (a)*:
+std alone, and enough for both clients; (b) only should (a)'s cost show on a large sources root; (c)
+leaves each image blind to the others, which without a lock is the stale view the administrator's
+words rule out.
+
+K3. **Taking another writer's changes in** (K.5): (a) on approval: listed for every view, adopted by
+`adopt_changes` after the user's approval through elicitation or by the browser's **Load from
+disk…**, conflicts chosen one by one; (b) adopted automatically where they conflict with nothing in
+the image, reported, approval asked for conflicts alone; (c) not taken in: **Reconnect**, as F.4
+says. *Recommended: (a)*: the administrator's "ask the user to approve such changes"; (b) runs
+another writer's code in this image unasked; (c) leaves the image stale. (a) and (b) reverse
+question 7's "not now" (D119) and J6's (b) (D122).
+
+K4. **The user's approval** (K.3): (a) MCP elicitation from the image, the answer reaching the image
+and not the model, single-use and bound to the target as the user saw it; without the dialog the
+write refused and Claude made by the skill to ask; (b) the plugin's `PreToolUse` hook answering
+`ask`, in Claude Code's own permission prompt; (c) the skill alone, Claude asking with
+`AskUserQuestion` before an overwrite. *Recommended: (a)*: the image enforces it for every client
+that can ask, and refuses where none can; (b) is Claude Code's own prompt but proves nothing to the
+image and lets the write through when hooks are off; (c) rests on the model.
+
+K5. **What Claude learns between calls** (K.3): (a) `changedSinceRead` in the replies, for a
+workspace's read and write sets, and the plugin's `UserPromptSubmit` hook adding a short note of
+other writers' changes since the last turn (J.5's no-context rule amended for that hook); (b) the
+replies alone; (c) MCP's subscriptions, or Claude Code's channels. *Recommended: (a)*: the note is
+Claude Code's own behaviour for files; (b) leaves a change made while Claude waited for the user
+unknown until the next call; (c) does not reach the model (subscriptions) or is a research preview
+behind a flag per session (channels).
+
+K6. **The journal with several sessions** (K.6): (a) one journal per session, the store shared,
+liveness by each session's lock on its own journal, recovery restoring a file only where its writes
+after the unit are the session's own, and automatic only when no other session lives; (b) one
+journal for the project, appended by every session, each line naming its session; (c) no journal
+while another session lives. *Recommended: (a)*: each journal stays one writer's append, J.3's
+durability and torn-line rule unchanged; (b) needs the lines of several processes kept whole and in
+order in one file — a promise that depends on the file system, which a network share breaks — and
+every reader to sort the sessions out; (c) leaves a crash unrecoverable exactly where several
+writers make one likelier.
+
+K7. **The classic dependents names** (K.2): (a) `addDependent:` and `removeDependent:` on the
+notifiers' façades beside `subscribe:` and `unsubscribe:`, an actor dependent receiving `update:`;
+(b) the service names alone; (c) a classic `Object >> addDependent:` over a table of dependents.
+*Recommended: (a)*: the standard form where it fits ManyTalk; (c) is mutable global state (ADR-014)
+holding views across domains.
+
+K8. **The slices** (K.7): WS-MV1 to WS-MV4, about XL, WS-MV1 at once, the lock removed last;
+toolset 2; WS-MC4 about half an hour longer. *Recommended: yes.*
+
+**K.9 What this section does not settle.**
+
+- *Claude Code beyond its documents*, read in WS-MV2's session with the administrator's Claude Code:
+  how the dialog of a multi round-trip elicitation shows within a tool call, and what a `-p` run
+  answers; whether `${session_id}` is substituted into an `mcp_tool` hook's input as
+  `${tool_input.…}` is; whether the v1 runtime answers a legacy `elicitation/create` over stdio.
+- *The costs* of the poll and of the chunk test on a large sources root (WS-MV3).
+- *No automatic merge* of two versions of one method: the compare view and the agent merge, the user
+  approves.
+- *An application's own views*: a `Model` for applications' code is not this section's; it covers
+  the tools' views.
+- *What two images' evaluations do to the world outside the sources* — files the application
+  writes, sockets, shared services — is the application's, as for two programs.
+
+**K.10 Sources of this section** (read on 2026-11-24).
+
+The Model Context Protocol:
+
+- resources, revision 2026-07-28:
+  <https://modelcontextprotocol.io/specification/2026-07-28/server/resources>
+- subscriptions:
+  <https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions>
+- multi round-trip requests:
+  <https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr>
+- elicitation:
+  <https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation>
+- the key changes of 2026-07-28:
+  <https://modelcontextprotocol.io/specification/2026-07-28/changelog>
+- resources, revision 2025-11-25:
+  <https://modelcontextprotocol.io/specification/2025-11-25/server/resources>
+
+Claude Code:
+
+- MCP (list changes, elicitation, resources, channels, the runtimes):
+  <https://code.claude.com/docs/en/mcp>
+- hooks (`PreToolUse`'s decisions, `additionalContext`, `mcp_tool`, `FileChanged`, `Elicitation`):
+  <https://code.claude.com/docs/en/hooks>
+- the tools reference (the Edit tool on a file changed since it was read):
+  <https://code.claude.com/docs/en/tools-reference>
+- how Claude Code works (the note of a file changed on disk, the permission modes):
+  <https://code.claude.com/docs/en/how-claude-code-works>
+- channels: <https://code.claude.com/docs/en/channels-reference>
+
 ## Consequences
 
 - An application developer gets Claude Code in a live image of the application: browse, evaluate,
@@ -1300,6 +1794,9 @@ The unconfirmed facts are marked (J.11).
   the writer confined to the application's packages, B.5's refusals; G.1 (WS-CC1): the archive
   carries `claude-code/`.
 - **ADR-007** (WS-MC1a): a note that the endpoint adds no dependency.
+- **ADR-021** C.7 and D.6, **ADR-008** (section K, once decided; WS-MV1 to WS-MV4): the change
+  stream's numbers, origins and gaps, the page's `changes.subscribe`, and write-back as compare and
+  replace (K.2, K.4).
 - `docs/cli.md`, `docs/web-tools.md`, `SECURITY.md`, `docs/development.md`, the glossary, the
   README, `getting-started.md` and the CHANGELOG with each slice (G).
 
