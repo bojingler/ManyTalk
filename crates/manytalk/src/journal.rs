@@ -52,6 +52,30 @@
 //! last snapshot and the writer's writes since. Sizes and modification times first; a file whose
 //! differ is hashed. A root that no longer matches is compared with every unit's manifest, the
 //! latest first, to name the unit the files are.
+//!
+//! # What relies on the lock
+//!
+//! The project's lock (ADR-035 C.3; `crate::mcp::ProjectLock`) makes one process the writer of a
+//! project, and this module relies on it here alone — the list ADR-035 K (the administrator's
+//! decision D139: several writers, no lock; proposed) replaces:
+//!
+//! 1. *One journal per project* ([`Layout::session_dir`]): one process appends, so sequence
+//!    numbers and units are one session's.
+//! 2. *A journal without its `stop` was a crash* ([`Journal::open`]): no other process can be
+//!    appending to it; K.6 would tell a live session by a lock held on its journal.
+//! 3. *The rotation* moves the last session's journal at a start: no live process owns it.
+//! 4. *Recovery restores and removes files* ([`Journal::rewind`], the start's recovery): no other
+//!    process writes the sources root meanwhile, and a hash this process did not write is a hand
+//!    edit, kept — K.6 would ask every kept journal whose write it was.
+//! 5. *The rewind's detection* ([`Journal::compare`]): the host knows this process's writes alone,
+//!    so another writer's write looks like a hand edit, and any difference refuses every code
+//!    change (the endpoint's `refusesForFiles:`), as J.7 decided; each file is attributed already
+//!    (the unit that holds it as it is), K.4's refusal by target would build on it.
+//! 6. *Unit numbers and manifests* (`units/<n>.json`, refused when it exists) are one session's.
+//!
+//! Every line carries the session's id and its writer (a workspace, a browser session, an
+//! evaluation, the recovery) so that whose change is whose stays readable when K.6 lets several
+//! sessions share a project.
 
 mod json;
 mod read;
