@@ -3880,10 +3880,15 @@ region's dead objects and folding surviving new code in (`mt_heap::reform`, `fro
   naming a folded object left out of the copy's roots: the heap verifier, a reference outside the
   active semispace), `fold-outward` (a slot kept in the outward list after its target was folded:
   the region verifier, an outward slot that refers into the region), `fold-symbols` (a folded
-  Symbol dropped from the symbol table: the region verifier's count) — and the reclaim's two,
+  Symbol dropped from the symbol table: the region verifier's count) — and the reclaim's three,
   `reform-map` (the copy's references to the slid objects left at their old addresses: the heap
-  verifier, not an object's first word in the region) and `reform-ids` (the region's IDs carried
-  at their old keys: the heap verifier's `IdTable` check).
+  verifier, not an object's first word in the region), `reform-ids` (the region's IDs carried at
+  their old keys: the heap verifier's `IdTable` check) and `reform-slide` (a slid reference left
+  unmapped by the slide: the slide's layout oracle, below).
+- *The layout oracle for the region's slide* (the test build): the region's live objects copied
+  before the slide, each one's place by a running sum instead of A.3's formula, compared word by
+  word after it, every reference into the region through that sum; and the mark at several
+  threads compared with the mark at one.
 
 **Departures.**
 

@@ -1099,6 +1099,9 @@ pub(crate) mod region {
         /// The reclaim's half: the region's `IdTable` entries carried at their keys before the
         /// slide (`reform-ids`; the heap verifier's `IdTable` check).
         ReformIds,
+        /// The reclaim's half: one moved reference in a region slot left at its old address by
+        /// the slide (`reform-slide`; the slide's layout oracle).
+        ReformSlide,
     }
 
     /// The defect seeded, read once.
@@ -1117,6 +1120,7 @@ pub(crate) mod region {
                 Some("fold-symbols") => Some(Defect::FoldSymbols),
                 Some("reform-map") => Some(Defect::ReformMap),
                 Some("reform-ids") => Some(Defect::ReformIds),
+                Some("reform-slide") => Some(Defect::ReformSlide),
                 _ => None,
             },
         )
@@ -1136,6 +1140,7 @@ pub(crate) mod region {
                 Some(Defect::FoldSymbols) => "fold-symbols",
                 Some(Defect::ReformMap) => "reform-map",
                 Some(Defect::ReformIds) => "reform-ids",
+                Some(Defect::ReformSlide) => "reform-slide",
                 _ => "",
             };
             name == d

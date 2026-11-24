@@ -587,7 +587,26 @@ impl SharedHeap {
         );
         let slid_top = map.live_words();
         debug_assert_eq!(slid_top, marked.live_words);
+        // The test build `frozen-verify`: the slide's layout oracle (H.9's checks; ADR-034 E.4's
+        // for the region) — the region before the slide, each live object's place by a running sum
+        // instead of A.3's formula, compared word by word after it.
+        #[cfg(feature = "frozen-verify")]
+        let oracle: Vec<(usize, usize, Vec<u64>)> = {
+            let mut at = 0;
+            old_starts
+                .iter()
+                .map(|&k| k as usize)
+                .filter(|&k| marked.region.get(k))
+                .map(|k| {
+                    let words = region.shape_at(k).expect("a valid header").total_words();
+                    let place = (k, at, (k..k + words).map(|w| region.load(w)).collect());
+                    at += words;
+                    place
+                })
+                .collect()
+        };
         let mut starts: Vec<u32> = Vec::with_capacity(marked.live_objects + fold.starts.len());
+        let mut skip_one = crate::frozen::region::seeded("reform-slide");
         for &k in old_starts.iter() {
             let k = k as usize;
             if !marked.region.get(k) {
@@ -606,7 +625,46 @@ impl SharedHeap {
             for s in oop_slots(region, new) {
                 let o = Oop::from_raw(region.load(s));
                 if o.is_reference() && region.covers(o.raw()) {
+                    // The test build's seeded defect `reform-slide`: one moved reference left at
+                    // its old address by the slide (the slide's layout oracle).
+                    if skip_one && map.get(o) != Some(o) {
+                        skip_one = false;
+                        continue;
+                    }
                     region.store(s, map.map(o).raw());
+                }
+            }
+        }
+        #[cfg(feature = "frozen-verify")]
+        {
+            let new_of = |o: Oop| -> u64 {
+                let i = ((o.raw() - region.base) >> 3) as usize;
+                let p = oracle.partition_point(|&(k, _, _)| k < i);
+                assert!(
+                    p < oracle.len() && oracle[p].0 == i,
+                    "frozen-verify (ADR-033 H.9): a slid object refers to {o:?}, no live object"
+                );
+                region.base + 8 * oracle[p].1 as u64
+            };
+            for (k, at, words) in &oracle {
+                let shape = region
+                    .shape_at(*at)
+                    .expect("a slid object has a valid header");
+                let body = shape.body_offset..shape.total_words();
+                for (w, &was) in words.iter().enumerate() {
+                    let o = Oop::from_raw(was);
+                    let holds = shape.format.holds_oops() && body.contains(&w);
+                    let want = if holds && o.is_reference() && region.covers(was) {
+                        new_of(o)
+                    } else {
+                        was
+                    };
+                    assert_eq!(
+                        region.load(at + w),
+                        want,
+                        "frozen-verify (ADR-033 H.9): the slide's layout oracle: word {w} of the \
+                         object at {k}, slid to {at}"
+                    );
                 }
             }
         }

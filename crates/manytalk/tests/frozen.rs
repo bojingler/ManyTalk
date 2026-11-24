@@ -685,9 +685,9 @@ fn the_verifiers_pass_re_forms_under_gc_stress() {
 /// it: a binding folded whatever its tag (the write guard at its next store), a folded object's
 /// forwarding header not followed (the heap verifier), an outward slot kept after its target was
 /// folded (the outward list's exactness), a folded Symbol dropped from the symbol table (the region
-/// verifier's count); and the reclaim's two: the copy's references to the slid objects left at
-/// their old addresses (the heap verifier) and the region's IDs carried at their old keys (its
-/// IdTable check).
+/// verifier's count); and the reclaim's three: the copy's references to the slid objects left at
+/// their old addresses (the heap verifier), the region's IDs carried at their old keys (its
+/// IdTable check) and a slid reference left unmapped by the slide (the slide's layout oracle).
 #[cfg(feature = "frozen-verify")]
 #[test]
 fn every_seeded_defect_of_the_re_form_is_caught_by_its_verifier() {
@@ -704,6 +704,7 @@ fn every_seeded_defect_of_the_re_form_is_caught_by_its_verifier() {
             "not an object's first word in the frozen region",
         ),
         ("reform-ids", "the IdTable"),
+        ("reform-slide", "the slide's layout oracle"),
     ] {
         let (ok, out, err) = run(
             &image,

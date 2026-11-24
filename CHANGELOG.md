@@ -115,9 +115,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   declined. reclaimedWords. foldedWords. lastReform` (the last one's pause by phase); `gc-log`
   records a re-form's phases (`cause=code-garbage`, `reform=1`); the measuring build
   `frozen-knobs` re-forms every n-th collection under `MANYTALK_FROZEN_REFORM=<n>`, and
-  `frozen-verify` seeds six defects of the re-form (`MANYTALK_FROZEN_DEFECT=fold-tag`,
-  `fold-forward`, `fold-outward`, `fold-symbols`, `reform-map`, `reform-ids`), each caught by its
-  verifier. The region is reserved beyond its load's words, four times them and at least 64 MiB of
+  `frozen-verify` seeds seven defects of the re-form (`MANYTALK_FROZEN_DEFECT=fold-tag`,
+  `fold-forward`, `fold-outward`, `fold-symbols`, `reform-map`, `reform-ids`, `reform-slide`),
+  each caught by its verifier, checks the mark at several threads against one and the region's
+  slide against a layout oracle. The region is reserved beyond its load's words, four times them and at least 64 MiB of
   address space.
 
 ### Changed
