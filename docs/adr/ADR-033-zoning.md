@@ -3404,12 +3404,19 @@ notes).
   its notes)*: the 512 MiB figure was two runs' mean, but on one binary (the hold FC5H2) both
   heaps make one loop collection more at `on` in some runs (512 MiB in 4 of 5, 1 GiB in 2 of 5),
   B* at the floor's edge, the copy 16 to 18 % cheaper per word at equal threads; a known limit,
-  no fix (the administrator, 2026-11-24).
+  no fix (the administrator, 2026-11-24). **A known limit of stage C** (the administrator's
+  decision D138 (1), 2026-11-24, confirmed after FC5H2 with the limit widened): B* stays as
+  built, on the semispace's own L; rung 10 at 512 MiB and at 1 GiB at 15 workers may make one
+  loop collection more than at `off` (about 0.5 or 1 GiB more copied, 19 to 50 ms more in
+  pauses), its share and pause number lower all the same. The release states it (WS-FCH).
 - *Rung 10 at 1 GiB under the reference executor*: the peak footprint 5 015 MiB against 4 537
   (+10.5 %), its setup copying 550 MiB more before its request, outside the counted loop; the same
   cause. WS-FC5's look. *Read by WS-FC5*: the setup copies less (656 against 1 248 MiB); the
   footprint is the touch-ahead after the setup's request (ADR-032 F item 3) at the setup's moved
-  collection points; a fix of size XS recommended, decided separately (D136).
+  collection points; a fix of size XS recommended, decided separately (D136). *Fixed by WS-FC6*
+  (D138 (1); its notes): a requested collection's touch-ahead expects no growth of the live words
+  (ADR-032 F item 3 as amended), at both settings; the cell reads 4 484 MiB against `off`'s
+  4 534 on main, no collection point moved.
 - *Two single collections worse within D92*: rung 10 at 128 MiB at 15 workers, one collection of
   31 at 37.32 ms against 9.34 (its scan phase 27 ms against 7; the timed runs' longest pause 7.77
   ms against 28.01), and T4 under the reference executor, one of nine at 10.07 ms against 1.45.
@@ -3436,6 +3443,12 @@ notes).
   release's step 5 measures the release's baseline; no slice's criterion (D100).
 - *Under `--zeroed-semispaces` on Windows* the region's words, about 13 MiB, lie above the
   ceiling's commit, as D126's side tables do; WS-FC2 documents it.
+- *No automatic fold-in trigger* (the administrator's decision D138 (2), 2026-11-24: "Not now,
+  revisit later"): new code is folded in at H.9's triggers alone — a build or a save,
+  `RuntimeDiagnostics collectCodeGarbage`, a ceiling's pressure —, so a session that installs code
+  and never meets one copies that code at every collection, as without the region (about 1.6 KiB a
+  method, G.6). A known limit, revisited when readings show it matters (D102); WS-P12.1 reads what
+  a session's new code adds to each collection.
 
 **H.6 Questions for the administrator (decided on 2026-11-22 by D136).**
 
@@ -3654,8 +3667,9 @@ has the paths, and it reclaims what an earlier re-form folded once that code is 
   with re-forms.
 
 **What this amendment does not settle.** Whether a fix WS-FC5 proposes ships (D136: decided
-separately); a trigger of the fold-in by the volume of new code, which no reading yet supports (no
-threshold before readings, D102; WS-P12.1 reads what a session's new code adds to each collection);
+separately; decided by D138: option (B), built by WS-FC6); a trigger of the fold-in by the volume
+of new code, which no reading yet supports (no threshold before readings, D102; WS-P12.1 reads what
+a session's new code adds to each collection; not now, D138 (2), a known limit in H.5);
 the bound of the region's reservation, WS-FC3's (H.9); this record's status at the release, the
 administrator's at the acceptance; stages I and T, designed and prototyped (D.4, the Outcome) and
 not built for now (D135), a later decision on readings of their own, with which stage C composes
@@ -3963,3 +3977,91 @@ against a program's phases. Rung 11 is the floor's at both settings: under count
   cell's loop count and pauses as much as the setting does). `MANYTALK_FROZEN_FLOOR=own` is not used
   by this proposal: H.2 retires it; the probe's `gc-rule:` lines can stay in `gc-log`,
   `MANYTALK_FC5_BSTAR` retires with the decision.
+
+## Implementation notes of slice WS-FC6 (ADR-033 H.5; ADR-032 F item 3; D138; 2026-11-24)
+
+The fix the administrator's decision D138 (1) chose from WS-FC5's options, option (B), with the
+retirements it names; size XS. On ws-fc5's head (2d04bc34, main 5f8e04a9's code with WS-FC5's
+probe), the release machine alone, nothing timed.
+
+**What was built.**
+
+- *A requested collection's touch-ahead expects no growth* (ADR-032 F item 3 as amended, both
+  settings). `SharedHeap::rule_after` passes `plan_pages` the growth term: the live words' growth
+  since the last collection after a full-space collection (`Kind::Full`), none after a requested
+  one (`Kind::Requested`: a program's `collectGarbage`, a save's, the count-up's on its scratch
+  heap, a requested compaction's copy under `never`), so that the idle semispace is touched to the
+  live words and the copy's tails. The probe's way, overwriting `RuleState::last_live` before the
+  plan, is not used: `last_live` is read by the growth term alone and written at the rule step's
+  end, so the probe's trick was the same behaviour, but passing the term keeps `last_live` the last
+  copy's L and `plan_pages` a function of its arguments. A full-space collection's plan is
+  unchanged.
+- *The compacting path* (the brief's question): `plan_compacting_pages` estimates no growth —
+  nothing is touched ahead of the idle semispace while the heap compacts (ADR-034 C.5), the side
+  tables are touched to the threshold's index, and its give-backs keep the threshold's index with
+  its tails and the leading request's words —, so nothing applies there and it is unchanged. No
+  other place estimates growth after a request: E.4's budget after one (B raised to the floor) is
+  the threshold's, not the pages', and Windows' charge plan (ADR-034 C.6) reads the planned marks
+  `plan_pages` sets.
+- *The probe's options removed*: `MANYTALK_FC5_TOUCH` (now the behaviour) and `MANYTALK_FC5_BSTAR`
+  (declined, D138 (1)); the `gc-rule:` lines stay in `gc-log`. B*'s rustdoc says its pause term is
+  the semispace's own L by decision.
+- *`MANYTALK_FROZEN_FLOOR=own` retired* (H.2): `frozen::region::floor_extra` answers the region's
+  words and is kept as the one place that names the floor's extra (main's re-form, WS-FC3, calls
+  it with the new top); the comments of `rule.rs` and `image.rs`, both `Cargo.toml`s' feature
+  comments, the bench's `:own` key and its condition field, `docs/cli.md`, `docs/development.md`,
+  `docs/architecture.md`; RESULTS.md's `:own` rows keep their readings with a line that the key is
+  retired. `tests/frozen.rs`' first-collection test is rewritten: under `frozen-knobs` the variable
+  now moves nothing (the same count as without it), where it asserted an earlier collection.
+- *The test* (`gc::touch_ahead_tests`): the rule step over readings made for the test, 2 M words
+  live at the collection before and 4 M at this one, carved to them: a full collection plans the
+  idle semispace to the live words, their growth and the tails (4 M + 2 M + 131 072 words at the
+  default heap's tails); a requested one, a save's and a requested compaction's copy plan the live
+  words and the tails. With the growth kept for requests it fails (6 422 528 planned against
+  4 325 376).
+- *The documents*: ADR-032 F item 3's amendment; H.5's first effect a known limit as D138 (1)
+  widened it, its second marked fixed, the fold-in trigger a known limit (D138 (2)), the open points
+  of the amendment answered; the CHANGELOG's WS-FC5 line corrected after FC5H2 (one loop collection
+  more at 512 MiB too) and a line under Changed; `docs/cli.md`'s pages touched ahead.
+
+**The readings** (untimed, beside the slice's checks; one `gc-log` run a cell under the reference
+executor, whose counts are exact; binaries from `git archive`s of 5f8e04a9, main's code here, and
+of this slice's first commit 302bd875, both `--features gc-log` (`a3b45130…`, `4ba4c368…`), one
+image (`a2614115…`, WS-FC5's); MiB copied over the run, rung 10's loop over its loop and the
+request after it; the process's peak footprint by `/usr/bin/time -l`):
+
+| sample | setting | collections (requested): main; WS-FC6 | MiB copied: main; WS-FC6 | footprint MiB: main → WS-FC6 |
+|---|---|---|---|---|
+| rung 10, 1024 MiB | `off` | 5 (2); 5 (2) | 3 437.5 (loop 1 095.0); the same | 4 534 → 4 481 |
+| rung 10, 1024 MiB | `on` | 5 (2); 5 (2) | 2 819.8 (loop 1 081.9); the same | **5 006 → 4 484** |
+| rung 10, 512 MiB | `off` | 5 (2); 5 (2) | 1 862.1 (loop 1 109.1); the same | 3 398 → 3 398 |
+| rung 10, 512 MiB | `on` | 5 (2); 5 (2) | 1 728.5 (loop 1 082.7); the same | 3 387 → 3 388 |
+| rung 10, 128 MiB | `off` | 6 (2); 6 (2) | 773.7 (loop 596.7); the same | 2 240 → 2 241 |
+| rung 10, 128 MiB | `on` | 6 (2); 6 (2) | 648.3 (loop 408.0); the same | 2 114 → 2 113 |
+| rung 3, 1 MiB | `off` | 14 (1); 14 (1) | 207.9; the same | 376 → 377 |
+| rung 3, 1 MiB | `on` | 105 (1); 105 (1) | 181.5; the same | 78 → 80 |
+| rung 3, 8 MiB | `off` | 10 (1); 10 (1) | 211.7; the same | 544 → 544 |
+| rung 3, 8 MiB | `on` | 22 (1); 22 (1) | 185.4; the same | 248 → 246 |
+| S (rung 11) | `off` | 203 (141); 203 (141) | 2 885.0; 2 885.2 | 120 → 119 |
+| S (rung 11) | `on` | 204 (141); 204 (141) | 210.3; 210.4 | 101 → 103 |
+| F (rung 11) | `off` | 125 (0); 125 (0) | 2 048.8; the same | 171 → 166 |
+| F (rung 11) | `on` | 125 (0); 125 (0) | 402.5; the same | 157 → 155 |
+
+- *The cell H.5 names reads below the base*: rung 10 at 1 GiB at `on` peaks at 4 484 MiB where
+  main peaks at 5 006 (−10.4 %), against main's 4 534 at `off`, as WS-FC5's `flat` read it (4 468);
+  no collection point moves and the MiB copied are main's to the tenth.
+- *The base's own overshoot goes too*: at `off` 4 534 → 4 481 MiB, its last setup collection's
+  growth (about 6 M words, WS-FC5's item 3) no longer touched ahead after the setup's request.
+- *Everything else is main's*: the same collections, requested ones and MiB copied in every cell
+  (S's 0.1 to 0.2 MiB the suite's own spread, its collections the same), the footprints within 5
+  MiB — the run-to-run spread: F makes no requested collection, so its plans are main's by
+  construction, and it reads 2 and 5 MiB apart. The suite passes at both settings on both binaries
+  (1 828 passed, 0 failed, 130 skipped, seed 1) and the fixpoint reads 0 differences.
+- *Not read here*: rung 10 at 15 workers, WS-P12.1's on one binary (WS-FC5's recommendation); the
+  change moves no collection point there either, a request's plan being pages, not the rule's.
+
+**Departures and notes for the merge.** `floor_extra` is kept as a function, not inlined: main's
+re-form (WS-FC3, `reform.rs`) calls it, which this branch, cut before WS-FC3 merged, does not
+have. `tests/frozen.rs`' test is rewritten, not removed (the brief's either). `docs/cli.md` gains
+a paragraph on the pages touched ahead, the behaviour's one effect a user can see (the footprint).
+No full `scripts/check.sh` (D137); the targeted checks are in the hand-back.
