@@ -4785,8 +4785,9 @@ fulfilled". The browser's answer is such an out-of-band interaction.
    fresh `tools/call` with the same tool, arguments and workspace and no `requestState`, after the
    client gave up on the dialog or where it shows none — finds the pending approval that matches
    (`McpApproval >> matches:`): the page's yes applies it when its targets are as the page showed
-   them, the page's no declines it, and no answer yet is refused `approvalPending`, the approval
-   kept. A client that declares no elicitation is asked through the page alone where one serves
+   them, the page's no declines it, and no answer yet asks again — by the dialog, for the same
+   approval, where the client can show one, else refused `approvalPending`, the approval kept. A
+   client that declares no elicitation is asked through the page alone where one serves
    (`approvalPending`), and refused `approvalUnavailable`, nothing asked, where none does.
 4. **How it expires.** Ten minutes after it was asked (`McpApproval lifetimeMillis`), as before:
    the endpoint forgets it and withdraws it from the page, a held call is answered
@@ -4800,12 +4801,14 @@ fulfilled". The browser's answer is such an out-of-band interaction.
 6. **The per-image setting** (`--approve-in any|browser` on `manytalk mcp`, which needs
    `--web-port`, and on `serve`, which needs `--mcp`; `any` by default; `image_info`'s `approveIn`).
    Under `browser` the page's answer is the only yes: the dialog's text names the approval in the
-   page and offers `continue` and `keep`; `keep`, decline and cancel write nothing and withdraw the
-   approval; `continue` — or a `replace` some client sends anyway — holds the retry up to
-   `browserHoldMillis` (60 s), answered as soon as the page answers, after which the retry is
-   answered with another `InputRequiredResult` for the same approval, as the multi round-trip page
-   allows; a legacy call and an approval task stay held for the page's answer. The hold bounds a
-   hook that answers the dialog over and over to one round a minute.
+   page and offers `continue` and `keep`; `keep`, decline, cancel and any other answer write nothing
+   and withdraw the approval; `continue` holds the retry up to `browserHoldMillis` (60 s), answered
+   as soon as the page answers, after which the retry is answered with another
+   `InputRequiredResult` for the same approval, as the multi round-trip page allows; a legacy call
+   and an approval task stay held for the page's answer. The hold bounds a hook that answers the
+   dialog over and over to one round a minute. Under `any` the model's repeated call without a
+   `requestState` is asked again by the dialog, for the same approval, when the page has not
+   answered it.
 7. **The model can never answer.** No tool takes a decision — the tool table is unchanged —; the
    page's answer needs the page's token, which the plugin's deny rules keep from the model, and a
    live tab's session id, 128 bits a tab holds, which the listener checks; an evaluation reaches
