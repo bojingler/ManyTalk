@@ -293,11 +293,15 @@ under `--heap-fixed`, which has no ceiling.
 administrator's decision D138; slice WS-FC6): between collections a copying heap touches its idle
 semispace ahead of the next copy, up to the live words, their growth since the last collection and
 the copy's tails, so that the copy does not pay the first touch of its pages. After a requested
-collection (`RuntimeDiagnostics collectGarbage` or `collectCodeGarbage`, a save's) no growth is expected: a program that
-asks for a collection after its setup is not given pages its next copy may never use (rung 10 at
-1 GiB under the reference executor with the frozen code region: a footprint of about 4 480 MiB
-where it was 5 000; ADR-033 H.5). A live set that grows after the request pays its new pages'
-first touch in its next full collection, about 50 µs per MiB on the release machine.
+collection (`RuntimeDiagnostics collectGarbage` or `collectCodeGarbage`, a save's) no growth is
+expected: a program that asks for a collection after its setup is not given pages its next copy
+may never use (rung 10 at 1 GiB under the reference executor with the frozen code region: a
+footprint of about 4 480 MiB where it was 5 000; ADR-033 H.5). The trade: a live set that grows
+after the request pays its new pages' first touch inside its next full collection's pause, at the
+first-touch cost per MiB ADR-032 F item 3 gives — about 50 µs on the release machine (Apple
+Silicon), 178 µs on the Linux machine and 207 µs on the Windows machine (both x86-64) —, so
+100 MiB of growth adds about 5 ms to that pause on the release machine and 18 to 21 ms on the
+x86-64 machines, once.
 
 **`--heap-fixed SIZE`** (E.8; ADR-031 J.2's hold of slice WS-K15, spelt `--heap-limit` until
 slice WS-R1P.3) holds the heap at SIZE instead, below `2048G` (`HeapConfig::fixed_words`): the rule

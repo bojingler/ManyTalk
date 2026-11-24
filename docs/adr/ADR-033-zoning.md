@@ -3420,7 +3420,13 @@ notes).
   collection points; a fix of size XS recommended, decided separately (D136). *Fixed by WS-FC6*
   (D138 (1); its notes): a requested collection's touch-ahead expects no growth of the live words
   (ADR-032 F item 3 as amended), at both settings; the cell reads 4 484 MiB against `off`'s
-  4 534 on main, no collection point moved.
+  4 534 on main, no collection point moved. *The trade on x86-64* (slice WS-K41; Batch H's
+  review, n2): a live set that grows after its request pays its new pages' first touch in its
+  next full pause, 178 µs per MiB on the Linux machine and 207 on the Windows machine against the
+  release machine's 50 (ADR-032 F item 3). WS-P12.2 reads one such cell on both x86-64 machines,
+  this one at both settings: under counts its collection points are the release machine's, its
+  loop at a steady live set making no collection after the setup's request (WS-FC5's item 3), so
+  it reads the footprint the fix saves there and whether any pause pays the touch.
 - *Two single collections worse within D92*: rung 10 at 128 MiB at 15 workers, one collection of
   31 at 37.32 ms against 9.34 (its scan phase 27 ms against 7; the timed runs' longest pause 7.77
   ms against 28.01), and T4 under the reference executor, one of nine at 10.07 ms against 1.45.
@@ -4472,3 +4478,25 @@ re-form (WS-FC3, `reform.rs`) calls it, which this branch, cut before WS-FC3 mer
 have. `tests/frozen.rs`' test is rewritten, not removed (the brief's either). `docs/cli.md` gains
 a paragraph on the pages touched ahead, the behaviour's one effect a user can see (the footprint).
 No full `scripts/check.sh` (D137); the targeted checks are in the hand-back.
+
+## Implementation notes of slice WS-K41 (ADR-033 H.5; 2026-11-24)
+
+Two of Batch H's review's optional findings, on branch `ws-k41` from main b71d1aeb, on the release
+machine (builds and tests only); from 12:09. ADR-032's note of the slice has its other items.
+
+- *n3, the probe's `gc-rule:` lines* (WS-FC5's probe, kept by WS-FC6). The lines were the heap
+  rule's steps, the count-up's copies of its scratch heap among them (`clock=off`), which `gc-log`
+  records nothing of (ADR-032 D.4), so their count was not the records'. They are left out now
+  (`Rule::after_in`'s `logged`, false for `Cause::CountUp`), not marked: in a heap the rule places
+  the k-th line is the k-th record's collection. A fixed heap (`--heap-fixed`) takes no rule step
+  and has no line, as before; under `MANYTALK_GC_NURSERY` a copy's `budget=` stays the rule's own,
+  not the knob's B_Y in force, which the record's `nursery_words=` and `threshold_after_words=`
+  give. Both are said in `docs/cli.md`'s `MANYTALK_GC_LOG` row and in `gc_log::RuleTrace`'s
+  rustdoc. The test `gc_log::tests::the_count_ups_copies_leave_no_rule_trace` (two count-up copies
+  and a requested collection of one heap: one trace and one record) reads three traces without the
+  flag. The lines' format is unchanged.
+- *n2, the touch-ahead's trade* (WS-FC6's paragraph in `docs/cli.md`): it gave the release
+  machine's 50 µs per MiB alone; it gives ADR-032 F item 3's three costs now (50, 178 and 207 µs per
+  MiB) and the trade, a live set that grows after the request paying its first touch in its next
+  full pause (about 5 ms per 100 MiB on the release machine, 18 to 21 on x86-64). H.5's second
+  effect says that WS-P12.2 reads one such cell on x86-64.
