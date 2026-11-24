@@ -14,7 +14,7 @@ Since slice WS-MV3b (ADR-035 K.4 item 6, WS-MV3's follow-ups) I also remember th
 Class {
 	#name : #SystemChangeNotifier,
 	#superclass : #IdentityObject,
-	#instVars : [ 'subscribers', 'published', 'methodChanges', 'methodWriters', 'ring', 'ringCapacity', 'registry', 'base', 'covered', 'life', 'checkEpoch', 'lastEpoch', 'gapped' ],
+	#instVars : [ 'subscribers', 'published', 'methodChanges', 'methodWriters', 'ring', 'ringCapacity', 'registry', 'base', 'covered', 'life', 'checkEpoch', 'lastEpoch', 'gapped', 'applicationPackages' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -222,8 +222,39 @@ SystemChangeNotifier class >> conflictOfEvaluationIn: aBehavior selector: aSymbo
 	side := aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ].
 	className := aBehavior instanceSide name.
 	last := self lastWriterOf: className side: side selector: aSymbol.
+	(last isNil and: [ self isImageMethod: className side: side selector: aSymbol ]) ifTrue: [
+		^ className asString, (side == #class ifTrue: [ ' class' ] ifFalse: [ '' ]), ' >> ', aSymbol asString, ' is the image''s own code, as the build loaded it: an evaluation does not replace or remove it (the administrator''s decision D143). Read it (method_source) and save it with save_method on that base, which asks the user' ].
 	(self isAnotherWriter: last than: session) ifFalse: [ ^ nil ].
 	^ className asString, (side == #class ifTrue: [ ' class' ] ifFalse: [ '' ]), ' >> ', aSymbol asString, ' was changed last by ', last, ': an evaluation does not replace another writer''s version. Read it (method_source) and save it with save_method on that base, which asks the user'
+]
+
+{ #category : #'image code' }
+SystemChangeNotifier class >> imageWriter [
+	"The writer the image's own code counts as (the administrator's decision D143): what the build loaded — the kernel's and the system packages' methods, classes and globals, and without a project every package the image was built with — is another writer's to a workspace's evaluation, as a user's work is."
+	^ 'image'
+]
+
+{ #category : #'image code' }
+SystemChangeNotifier class >> isImageMethod: aClassName side: aSide selector: aSelector [
+	"Whether the method is the image's own code (D143): it exists, no change of it — nor of its class — was published, and it belongs to a package the image was built with that is not the application's (isImagePackage:); a request, false while the service is not active."
+	self isActive ifFalse: [ ^ false ].
+	^ (Service request: #isImageMethod:side:selector: withArguments: (Array with: aClassName asSymbol with: aSide with: aSelector asSymbol)) value
+]
+
+{ #category : #'image code' }
+SystemChangeNotifier class >> isImageName: aName [
+	"Whether the name is bound to the image's own code (D143): no class-level or global change of it was published, and it names a class of a package the image was built with that is not the application's, or a global the build bound; a request, false while the service is not active."
+	self isActive ifFalse: [ ^ false ].
+	^ (Service request: #isImageName: with: aName asSymbol) value
+]
+
+{ #category : #'image code' }
+SystemChangeNotifier class >> applicationPackages: someNamesOrNil [
+	"Name the application's packages (manytalk serve --project, manytalk mcp --project; ADR-035 B.4): the packages the build loaded that are not the image's own code (D143), nil without a project. The host's setup sends it, in its own process; a workspace's evaluation is refused with CodeChangeConflict."
+	ChangeJournal isWorkspaceEvaluation ifTrue: [ ^ CodeChangeConflict signal: 'an evaluation does not name the application''s packages' ].
+	self isActive ifFalse: [ ^ someNamesOrNil ].
+	(Service request: #applicationPackages: with: (someNamesOrNil isNil ifTrue: [ nil ] ifFalse: [ (someNamesOrNil collect: [ :each | each asSymbol ]) asArray asReadOnlyCopy ])) value.
+	^ someNamesOrNil
 ]
 
 { #category : #querying }
@@ -250,6 +281,8 @@ SystemChangeNotifier class >> conflictOfEvaluationForName: aName methods: aBoole
 	Transaction isActive ifTrue: [ ^ nil ].
 	ChangeJournal isWorkspaceEvaluation ifFalse: [ ^ nil ].
 	session := self sessionOfEvaluation.
+	(self isImageName: aName) ifTrue: [
+		^ aName asString, ' is the image''s own code, as the build loaded it: an evaluation does not change, rebind or remove it (the administrator''s decision D143). Read it (describe_class) and change it with the tools — define_class, remove_class — on that base, which ask the user' ].
 	(self lastWritersOfName: aName methods: aBoolean) do: [ :pair |
 		(self isAnotherWriter: (pair at: 2) than: session) ifTrue: [
 			^ (pair at: 1), ' was changed last by ', (pair at: 2), ': an evaluation does not replace another writer''s version of a class, a global or a method. Read it (describe_class, method_source) and change it with the tools — define_class, remove_class, save_method — on that base, which ask the user' ] ].
@@ -519,6 +552,47 @@ SystemChangeNotifier >> ring [
 SystemChangeNotifier >> lastWriterOf: aClassName side: aSide selector: aSelector [
 	"A request: the writer word of the last change published for the method, or nil (none, or no writer named)."
 	^ methodWriters at: { aClassName. aSide. aSelector } ifAbsent: [ nil ]
+]
+
+{ #category : #'image code' }
+SystemChangeNotifier >> applicationPackages: someSymbolsOrNil [
+	"A request (the class side's): remember the application's package names, nil for none."
+	applicationPackages := someSymbolsOrNil
+]
+
+{ #category : #'image code' }
+SystemChangeNotifier >> isImagePackage: aPackageName [
+	"Whether aPackageName names a package the image was built with (Smalltalk packages, the records of the manifests) that is not one of the application's (ADR-035 B.5's kernel test; D143). A package defined at run time is the application's."
+	| name |
+	aPackageName isNil ifTrue: [ ^ false ].
+	name := aPackageName asSymbol.
+	(applicationPackages notNil and: [ applicationPackages includes: name ]) ifTrue: [ ^ false ].
+	^ Smalltalk packages anySatisfy: [ :each | each name asSymbol == name ]
+]
+
+{ #category : #'image code' }
+SystemChangeNotifier >> isImageMethod: aClassName side: aSide selector: aSelector [
+	"A request (the class side's): whether the method exists, no writer of it or of its class is recorded, and its package — the one its extension category names, else its class's — is an image package."
+	| class behavior method |
+	(methodWriters includesKey: { aClassName. aSide. aSelector }) ifTrue: [ ^ false ].
+	(methodWriters includesKey: { aClassName. nil. nil }) ifTrue: [ ^ false ].
+	class := Smalltalk at: aClassName ifAbsent: [ nil ].
+	(class notNil and: [ class isClass ]) ifFalse: [ ^ false ].
+	behavior := aSide == #class ifTrue: [ class class ] ifFalse: [ class ].
+	method := behavior compiledMethodAt: aSelector ifAbsent: [ nil ].
+	method isNil ifTrue: [ ^ false ].
+	^ self isImagePackage: ((registry packageOfCategory: method category) ifNil: [ class package ])
+]
+
+{ #category : #'image code' }
+SystemChangeNotifier >> isImageName: aName [
+	"A request (the class side's): whether the name is bound, no class-level or global writer of it is recorded, and it names a class of an image package or a global that is no class."
+	| bound |
+	(methodWriters includesKey: { aName. nil. nil }) ifTrue: [ ^ false ].
+	(Smalltalk includesKey: aName) ifFalse: [ ^ false ].
+	bound := Smalltalk at: aName.
+	bound isClass ifFalse: [ ^ true ].
+	^ self isImagePackage: bound package
 ]
 
 { #category : #querying }

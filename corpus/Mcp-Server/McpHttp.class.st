@@ -23,6 +23,7 @@ McpHttp class >> serveOn: aPort assetsDir: anAssetsDirOrNil sourcesDir: aSources
 	"The setup of manytalk serve --mcp, in the process that then serves the endpoint (ADR-035 C.5): with aSourcesPathOrNil the sources writer, confined to someNamesOrNil (B.4, B.5); the listener on 127.0.0.1 at aPort (0 picks a free port), bound here — a port that cannot be bound signals NetError —, serving the browser tools with aPageTokenText and /mcp with aMcpTokenText, each a token of its own (D.3); the image marked served (E.3); and the carrier, its endpoint's profile aProfile (#all or #read, D.5) and somePairs the host's words for image_info. Answers { the carrier. the listener's reference. the page's URL }."
 	| queue var writer server reference carrier |
 	queue := SharedQueue new: self inboxCapacity producers: #many consumers: #one.
+	SystemChangeNotifier applicationPackages: someNamesOrNil.
 	writer := nil.
 	aSourcesPathOrNil isNil ifFalse: [ writer := SourcesWriter spawnOn: aSourcesPathOrNil applicationPackages: someNamesOrNil ].
 	server := HttpServer on: aPort token: (SessionToken withText: aPageTokenText).

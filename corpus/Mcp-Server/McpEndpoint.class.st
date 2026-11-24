@@ -3100,10 +3100,10 @@ McpEndpoint >> wordsOfNoticeTarget: aNotice [
 McpEndpoint >> wordsOfChange: aKind [
 	"A change's kind as a verb."
 	| kinds index |
-	kinds := #('methodAdded' 'methodChanged' 'methodRemoved' 'classDeclared' 'globalBound' 'classDefined' 'classChanged' 'classVersioned' 'classRemoved' 'packageDefined' 'packageRemoved').
+	kinds := #('methodAdded' 'methodChanged' 'methodRemoved' 'classDeclared' 'globalBound' 'classDefined' 'classChanged' 'classVersioned' 'classRemoved' 'packageDefined' 'packageRemoved' 'imageLoaded').
 	index := kinds indexOf: aKind asString.
 	index = 0 ifTrue: [ ^ 'changed' ].
-	^ #('added' 'changed' 'removed' 'declared' 'bound' 'defined' 'changed' 'given a new version' 'removed' 'defined' 'removed') at: index
+	^ #('added' 'changed' 'removed' 'declared' 'bound' 'defined' 'changed' 'given a new version' 'removed' 'defined' 'removed' 'loaded') at: index
 ]
 
 { #category : #notices }
@@ -3496,14 +3496,34 @@ McpEndpoint >> othersOf: someTargets for: aCall [
 	"The targets among someTargets whose latest change another writer made (ADR-035 K.4 item 6: whatever base the write names), each { target. its latest writer's entry }: not the calling workspace's own — its tool requests, its evaluations (the change's session word) —, not the endpoint's own (mcp, tools), a recovery's or an unnamed writer's (the build's load, the boot); a target that exists, or — since the review of slice WS-MV3 (m5) — one another writer removed, which a write would re-create."
 	| owner |
 	owner := aCall workspace isNil ifTrue: [ nil ] ifFalse: [ aCall workspace ownerWord ].
-	^ ((someTargets select: [ :each | | entry |
-		entry := lastWriters at: (each at: 'key') ifAbsent: [ nil ].
+	^ ((someTargets collect: [ :each | { each. self writerEntryOf: each } ]) select: [ :pair | | entry |
+		entry := pair at: 2.
 		entry notNil
 			and: [ (entry at: 'session') notNil
 				and: [ (entry at: 'session') ~= owner
 					and: [ (#('mcp' 'tools') includes: (entry at: 'session')) not
-						and: [ ((self stateOf: each) at: 'exists') or: [ #('methodRemoved' 'classRemoved' 'packageRemoved') includes: (entry at: 'kind') ] ] ] ] ] ])
-		collect: [ :each | { each. lastWriters at: (each at: 'key') } ]) asArray
+						and: [ ((self stateOf: (pair at: 1)) at: 'exists') or: [ #('methodRemoved' 'classRemoved' 'packageRemoved') includes: (entry at: 'kind') ] ] ] ] ] ]) asArray
+]
+
+{ #category : #approval }
+McpEndpoint >> writerEntryOf: aTarget [
+	"The entry of aTarget's latest writer: the one I recorded, or — for a method or a class of the image's own code that nobody changed since the build loaded it (SystemChangeNotifier isImageMethod:side:selector:, isImageName:) — the image's (the administrator's decision D143), so that a write of it asks the user as a write of another writer's version does; nil otherwise."
+	| kind image |
+	(lastWriters at: (aTarget at: 'key') ifAbsent: [ nil ]) ifNotNil: [ :entry | ^ entry ].
+	kind := aTarget at: 'kind'.
+	image := kind == #method
+		ifTrue: [ SystemChangeNotifier isImageMethod: (aTarget at: 'class') side: (aTarget at: 'side') asSymbol selector: (aTarget at: 'selector') ]
+		ifFalse: [ kind == #class and: [ SystemChangeNotifier isImageName: (aTarget at: 'class') ] ].
+	image ifFalse: [ ^ nil ].
+	^ Dictionary new
+		at: 'writer' put: SystemChangeNotifier imageWriter;
+		at: 'session' put: SystemChangeNotifier imageWriter;
+		at: 'seq' put: nil;
+		at: 'epoch' put: 0;
+		at: 'at' put: nil;
+		at: 'by' put: 'the build (the image''s own code)';
+		at: 'kind' put: 'imageLoaded';
+		yourself
 ]
 
 { #category : #approval }
@@ -3628,7 +3648,8 @@ McpEndpoint >> approvalOf: aCall others: someOthers yours: aTextOrNil [
 	message nextPutAll: 'Claude, in ', (self wordsOfWriter: 'workspace ', (aCall argument: 'workspace') asString), ', would ', (self verbOf: aCall), ' code another writer changed last:'.
 	someOthers do: [ :pair |
 		message nextPutAll: '
-  '; nextPutAll: (self wordsOfTarget: (pair at: 1)); nextPutAll: ' — '; nextPutAll: (self wordsOfChange: ((pair at: 2) at: 'kind')); nextPutAll: ' by '; nextPutAll: ((pair at: 2) at: 'by'); nextPutAll: ' at '; nextPutAll: (McpTask clockOf: ((pair at: 2) at: 'at')) ].
+  '; nextPutAll: (self wordsOfTarget: (pair at: 1)); nextPutAll: ' — '; nextPutAll: (self wordsOfChange: ((pair at: 2) at: 'kind')); nextPutAll: ' by '; nextPutAll: ((pair at: 2) at: 'by').
+		((pair at: 2) at: 'at') ifNotNil: [ :when | message nextPutAll: ' at '; nextPutAll: (McpTask clockOf: when) ] ].
 	(someOthers copyFrom: 1 to: (someOthers size min: 8)) do: [ :pair |
 		message nextPutAll: '
 Their version of '; nextPutAll: (self wordsOfTarget: (pair at: 1)); nextPutAll: ' (-) against Claude''s (+):'.

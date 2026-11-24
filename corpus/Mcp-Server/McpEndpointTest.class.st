@@ -1414,6 +1414,45 @@ McpEndpointTest >> testReplacingAnotherWritersVersionAsksTheUserByRetry [
 			self removeFixtureSelector: #mcpAsked ]
 ]
 
+{ #category : #'tests - writers' }
+McpEndpointTest >> testTheImagesOwnCodeIsAnotherWritersToAnEvaluation [
+	"The administrator's decision D143 (slice WS-MV3b's second review; its phase X): the image's own code — what the build loaded, here every package the image was built with, since the test names no application — is another writer's to a workspace's evaluation. An evaluation that would replace a method of it — the endpoint's own gate, McpEndpoint >> othersOf:for: (here with its own source, so that nothing would change if it were not refused), and McpEndpointFixture >> fixed —, remove it, or rebind a class's name is refused with CodeChangeConflict naming the image's own code, nothing changed; a new method on such a class is not refused (the control); and save_method of the fixture's method asks the user, the dialog naming the build."
+	| b gate fixed |
+	b := self open: 'mine'.
+	gate := McpEndpoint >> #othersOf:for:.
+	fixed := McpEndpointFixture >> #fixed.
+	self removeFixtureSelector: #mcpImageAdded.
+	[ | replaced again removed rebound added base id result dialog kept |
+	replaced := self evaluate: '[ McpEndpoint addSelector: #othersOf:for: withMethod: (Compiler compile: ', gate sourceCode printString, ' in: McpEndpoint classified: ', gate category printString, '). #replaced ] on: CodeChangeConflict do: [ :error | error return: error messageText asString ]' in: b.
+	self assert: ((self text: replaced) includesSubstring: 'McpEndpoint >> othersOf:for: is the image').
+	self assert: (McpEndpoint >> #othersOf:for:) == gate.
+	again := self evaluate: '[ McpEndpointFixture addSelector: #fixed withMethod: (Compiler compile: ''fixed ^ 0'' in: McpEndpointFixture classified: nil). #replaced ] on: CodeChangeConflict do: [ :error | error return: error messageText asString ]' in: b.
+	self assert: ((self text: again) includesSubstring: 'McpEndpointFixture >> fixed is the image').
+	removed := self evaluate: '[ McpEndpointFixture removeSelector: #fixed. #removed ] on: CodeChangeConflict do: [ :error | error return: error messageText asString ]' in: b.
+	self assert: ((self text: removed) includesSubstring: 'own code, as the build loaded it').
+	self deny: ((self text: removed) includesSubstring: '#removed').
+	rebound := self evaluate: '[ Smalltalk at: #McpEndpointFixture put: McpEndpointFixture. #rebound ] on: CodeChangeConflict do: [ :error | error return: error messageText asString ]' in: b.
+	self assert: ((self text: rebound) includesSubstring: 'McpEndpointFixture is the image').
+	self assert: (McpEndpointFixture >> #fixed) == fixed.
+	added := self evaluate: 'McpEndpointFixture addSelector: #mcpImageAdded withMethod: (Compiler compile: ''mcpImageAdded ^ 7'' in: McpEndpointFixture classified: nil). McpEndpointFixture new mcpImageAdded' in: b.
+	self assert: false equals: (added at: 'isError').
+	self assert: 7 equals: McpEndpointFixture new mcpImageAdded.
+	base := self baseOf: #fixed in: b.
+	capabilities := self asking.
+	id := self nextId.
+	self callAsync: 'save_method' arguments: (self saveArguments: 'fixed ^ 0' in: b base: base) id: id.
+	result := (self awaitResponse: id) at: 'result'.
+	self assert: 'input_required' equals: (result at: 'resultType').
+	dialog := (result at: 'inputRequests') at: 'approval'.
+	self assert: (((dialog at: 'params') at: 'message') includesSubstring: 'McpEndpointFixture >> fixed — loaded by the build (the image''s own code)').
+	kept := self retry: (self saveArguments: 'fixed ^ 0' in: b base: base) state: (result at: 'requestState') decision: 'keep'.
+	self assert: 'declined' equals: (self tagOf: kept).
+	self assert: (McpEndpointFixture >> #fixed) == fixed ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpImageAdded ]
+]
+
 { #category : #'tests - approval' }
 McpEndpointTest >> testTheLegacyEraAsksByARequestOfTheServers [
 	"K.4 item 6 under 2025-11-25 and 2025-06-18: the save that replaces another writer's version stays in flight while the endpoint sends elicitation/create on the session's stream — form mode under 2025-11-25, no mode under 2025-06-18 —; the client's response with replace saves it, one with keep declines it, a response from another session is ignored."

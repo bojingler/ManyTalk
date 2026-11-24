@@ -21,6 +21,7 @@ McpStdio class >> sourcesDir: aPathOrNil applicationPackages: someNamesOrNil web
 McpStdio class >> sourcesDir: aPathOrNil applicationPackages: someNamesOrNil webPort: aPortOrNil host: somePairs [
 	"The setup of manytalk mcp, in the process that then serves: the sources writer over aPathOrNil — the project's sources root, absolute as the host resolved it, confined to someNamesOrNil, the application's packages (ADR-035 B.4, B.5) —, with aPortOrNil the browser tools' listener on 127.0.0.1 (0 picks a free port) sharing that writer, and a carrier over them; somePairs are the host's words for image_info, { key. value } each. Answers { the carrier. the URL or nil. the listener's reference or nil }."
 	| writer var server var reference carrier |
+	SystemChangeNotifier applicationPackages: someNamesOrNil.
 	writer := aPathOrNil isNil ifTrue: [ nil ] ifFalse: [ SourcesWriter spawnOn: aPathOrNil applicationPackages: someNamesOrNil ].
 	server := nil.
 	reference := nil.
