@@ -1,4 +1,10 @@
-"I am signalled by Object>>doesNotUnderstand: when message lookup fails. I carry the Message and the receiver; both are working objects and are omitted from my escape schema, with the reconstruction default nil (§19.11.6). The selector, a Symbol, is a field of my own that message: sets and the schema declares, so a reconstruction beyond an abort boundary or from a future's failure description (§19.11.8), which has no message, still names it: my description reads the selector, never the message (slice WS-K39). I am resumable: the value a handler resumes with becomes the value of the failed send."
+"I am signalled by Object>>doesNotUnderstand: when message lookup fails. I carry the Message and
+the receiver; both are working objects and are omitted from my escape schema, with the
+reconstruction default nil (§19.11.6). The selector, a Symbol, is a field of my own that message:
+sets and the schema declares, so a reconstruction beyond an abort boundary or from a future's
+failure description (§19.11.8), which has no message, still names it: my description reads the
+selector, never the message (slice WS-K39). I am resumable: the value a handler resumes with
+becomes the value of the failed send."
 Class {
 	#name : #MessageNotUnderstood,
 	#superclass : #Error,

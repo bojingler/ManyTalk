@@ -135,7 +135,8 @@ directory given beside it (`build`, `lint`).
   fresh identity object into a class-side binding fails the build with the violation's text — a
   facility made by hand among them, `DynamicBinding default:`, `ProcessLocal fresh:` or `WriteOnce
   rule:`: an application declares its forms in the header ([getting started, section
-  4](getting-started.md#4-change-the-corpus)) —, and its class sides are sealed. `build` reports the step's line, `load: …`.
+  4](getting-started.md#4-change-the-corpus)) —, and its class sides are sealed. `build` reports
+  the step's line, `load: …`.
 - **The corpus hash** of a project image is the one definition over the packages of both roots in
   their load order, the kernel's first; over the kernel's root alone it is the kernel image's hash,
   unchanged. `verify --project` therefore proves the kernel's sources and the application's: an

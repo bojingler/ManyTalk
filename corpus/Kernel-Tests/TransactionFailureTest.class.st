@@ -111,7 +111,8 @@ TransactionFailureTest >> testAReconstructedMessageNotUnderstoodNamesItsSelector
 	self assert: crossed receiver isNil.
 	self assert: #k39NotUnderstood: equals: crossed selector.
 	self assert: 'Message not understood: k39NotUnderstood:' equals: crossed messageText.
-	future := [ [ nil k39NotUnderstood ] future value ] on: MessageNotUnderstood do: [ :e | e return: e ].
+	future := [ [ nil k39NotUnderstood ] future value ]
+		on: MessageNotUnderstood do: [ :e | e return: e ].
 	self assert: MessageNotUnderstood equals: future class.
 	self assert: future message isNil.
 	self assert: 'Message not understood: k39NotUnderstood' equals: future messageText.

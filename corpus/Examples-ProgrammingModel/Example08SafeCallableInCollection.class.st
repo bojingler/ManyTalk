@@ -31,7 +31,7 @@ Class {
 { #category : #examples }
 Example08SafeCallableInCollection >> testASafeCallableIsCapturedDataOfTheCallbacks [
 	<conforms: 'E-33.6-08'>
-	| factor transformation answers var counter tally tallies var current snapshot block |
+	| factor transformation answers var counter tally tallies fresh var current snapshot block |
 	"§6.9.1: construct the callable, then let every callback import its handle."
 	factor := 3.
 	transformation := [ :item | item * factor ] asSafeCallable.
@@ -46,7 +46,8 @@ Example08SafeCallableInCollection >> testASafeCallableIsCapturedDataOfTheCallbac
 	tallies := #(1 2 3) parallelCollect: [ :amount | (tally value: amount) -> (tally value: amount) ].
 	self assert: { 101 -> 101. 102 -> 102. 103 -> 103 } equals: tallies.
 	self assert: 100 equals: counter.
-	self assert: #(#(101 101) #(102 102)) equals: (#(1 2) parallelCollect: [ :amount | Array with: (tally value: amount) with: (tally value: amount) ]).
+	fresh := #(1 2) parallelCollect: [ :amount | Array with: amount with: (tally value: amount) ].
+	self assert: #(#(1 101) #(2 102)) equals: fresh.
 	"The handle in a mutable cell: the collection's plan snapshots the cell at admission; the
 	callbacks invoke the callable the cell held then."
 	current := transformation.
