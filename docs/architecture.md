@@ -2574,7 +2574,9 @@ requests in flight, per workspace); a crash or a hang is a kill and a new child,
 recovers the session (WS-RJ1), the requests in flight answered by the parent, three restarts within
 ten minutes the limit. Under `serve` the parent forwards each connection on the held port to the
 child's private listener, which the host binds and `mt-net` adopts (`ServicePool::adopt_listener`)
-with a greeting it sends first, the secret the parent checks before it forwards a byte; the image
+with a `Handshake` — the parent's secret read first, the child's greeting sent then, which the
+parent checks before it forwards a byte —; a passed deadline makes the parent ping the endpoint,
+and only one that does not answer is hung; the image
 serves the adopted handle (`McpHttp serveOn:listenerHandle:…`). A child whose parent vanished ends
 at once.
 

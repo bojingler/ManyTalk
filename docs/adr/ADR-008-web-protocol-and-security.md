@@ -1439,19 +1439,27 @@ through the pipe pair to it, never on a command line or in the environment.
   and `Origin` rules and its URL name the held port, which is the one a browser or Claude Code
   connects to, so they read as before; a request a client sends straight to the private port is
   refused by the same rules, and its tokens are the same.
-- **The greeting.** `mt-net` writes a secret of the child's — 16 bytes of operating-system entropy
-  as hex, a fresh one for each child, handed to it through the pipe — on every connection the
-  adopted listener accepts, before the image reads anything, and the parent forwards **nothing**
-  until it has read it and compared it in constant time. So a local process that binds a dead
-  child's private port — or, on Windows, takes it with `SO_REUSEADDR` — never receives a client's
-  request or its tokens: the window J.6 closes with the held port stays closed on the hop.
+- **The handshake** (as fixed after the slice's review, M1). Each child has two secrets of 16 bytes
+  of operating-system entropy as hex, fresh for each child and handed to it through the pipe: the
+  parent's and the child's greeting. On every connection the adopted listener accepts, `mt-net`
+  first reads the parent's secret (within a second, compared in constant time) and only then
+  writes the greeting, before the image reads anything; a connection that sends anything else is
+  closed unanswered. The parent forwards **nothing** until it has read the greeting and compared
+  it in constant time. So no local process that connects to the private port learns the greeting,
+  and one that binds a dead child's private port — or, on Windows, takes it with `SO_REUSEADDR` —
+  receives at most that dead child's parent secret, which opens nothing, and never a client's
+  request or its tokens; the parent also stops routing to a child before it kills it and when it
+  stops it. The first version wrote the greeting to every connection, so that any local process
+  could learn it and replay it from a port it took after a child's death.
 - **What a restart keeps and what it does not.** The URL, the page's token and the MCP token stay:
   a tab reconnects to the same URL (a new session, D42), and Claude Code's next request reaches the
   new image with the same `Authorization`. A legacy MCP session (`Mcp-Session-Id`) is the image's
   and ends with it: its next request is `404`, after which a client starts a new session, as the
   2025-11-25 revision has it. A `POST /mcp` whose child died before a byte of its response came back
   is answered by the parent with JSON-RPC's own shapes (a tool error, tag `restarted`), its status
-  `200`; nothing else is answered by the parent, and no page is served by it.
+  `200` — or, when its event stream had begun, as the stream's last event —, and only when the
+  request carries the MCP token and names the held port in `Host` (and `Origin`, if any), as the
+  image would check it (D.3); nothing else is answered by the parent, and no page is served by it.
 - **Signals and stops** as before: a `stop` line, the end of a watched standard input and the
   page's **Stop server…** stop the image cleanly and then the parent, which removes both files;
   `SIGHUP`, `SIGINT` and `SIGTERM` remove them and end the parent as D134 has it, and the child

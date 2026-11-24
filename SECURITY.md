@@ -305,12 +305,15 @@ The baseline protections, as implemented in milestones M1 to M9:
   for the server's whole life and copies each connection's bytes to the child's private listener
   on 127.0.0.1 at a free port, which takes the same `Host`, `Origin` and token checks: no moment
   of a restart leaves the port to another local process, and the tokens stay, so a tab and Claude
-  Code reconnect without new ones. The hop is authenticated: every connection to the child's port
-  first carries a secret of that child's (16 bytes of operating-system entropy, fresh for each
-  child, sent by `mt-net` before the image reads anything), compared in constant time, and the
-  parent forwards nothing before it — a process that took a dead child's private port receives no
-  request and no token. A request the parent answers itself (one a dead child left unanswered)
-  carries the restart's text alone, never a token. A crash or a hang is answered by killing the
+  Code reconnect without new ones. The hop is authenticated both ways, with two secrets of 16
+  bytes of operating-system entropy per child: the parent sends its secret first, which the
+  child's listener (`mt-net`) reads before it answers anything, and the child answers with its
+  greeting, which the parent compares in constant time before it forwards a byte — so no process
+  that connects to the private port learns the greeting, and one that took a dead child's private
+  port receives at most that dead child's parent secret, which opens nothing, never a request or a
+  token; the parent stops routing to a child before it kills or stops it. A request the parent
+  answers itself (one a dead child left unanswered, and only one the image would take: the MCP
+  token presented, `Host` the held port) carries the restart's text alone, never a token. A crash or a hang is answered by killing the
   child (`SIGKILL`, `TerminateProcess`) and starting another, three times within ten minutes at
   most; the new image recovers from the change journal, which the parent never reads.
   `manytalk mcp --web-port`'s browser listener stays the child's: a restart binds its port again

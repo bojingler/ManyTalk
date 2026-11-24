@@ -16,14 +16,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   browsing call, `evaluate`'s `timeoutSeconds` and 30 s, `run_tests`' cap and 30 s, held while the
   image builds or an approval waits). A child that crashes or hangs is killed and a new one
   started, which recovers the session from the change journal (WS-RJ1); the calls in flight are
-  answered with a tool error, tag `restarted`, naming what happened and the unit recovered to, a
-  legacy client's session goes on, and the old workspaces' handles answer `closed`; `image_info`
+  answered with a tool error, tag `restarted`, naming what happened and the unit recovered to — a
+  cancelled one not at all —, a legacy client's session goes on, and the old workspaces' handles answer `closed`; `image_info`
   names the restart (`restarted`). Three restarts within ten minutes stop the restarting (exit 1).
   Under `serve --project --mcp` the parent binds the port once and forwards every connection to
-  the child's private listener — after a greeting, a secret of the child's that `mt-net` sends
-  first (`ServicePool::adopt_listener`), so that no process that takes the private port receives a
-  request or a token —, so that the tabs and Claude Code reconnect on the same URL with the same
-  tokens; a `POST /mcp` a dead child left is answered by the parent. No foreign function is added;
+  the child's private listener after a handshake of two secrets per child — the parent's sent
+  first, which the child's listener (`mt-net`'s `ServicePool::adopt_listener` with a `Handshake`)
+  reads before it answers with the child's greeting —, so that no process that connects to the
+  private port learns the greeting and none that takes a dead child's port receives a request or a
+  token; the tabs and Claude Code reconnect on the same URL with the same tokens; a `POST /mcp` a
+  dead child left is answered by the parent, as a JSON response or the last event of its stream. A
+  deadline passed asks the endpoint (a ping) before anything is killed, so that a call waiting for
+  its workspace or for an approval — Claude Code's dialog or the browser page — is no hang; the
+  limits are `MANYTALK_SUPERVISOR_LIMITS`'. No foreign function is added;
   the Windows half (the child's process group, `TerminateProcess`, the forwarding) compiles and is
   tested in slice WS-MC4's visit.
 

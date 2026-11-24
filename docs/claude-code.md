@@ -772,8 +772,9 @@ The workflow skill's section 9 tells Claude the same.
   did — a start by hand after a crash, say — keeps it for the next session.
 - **The supervisor** (ADR-035 J.6, slice WS-RJ2). `manytalk mcp` runs the image in a child process
   and watches it: a child that crashes, or hangs — its host loop silent, or a call unanswered past
-  its own limit (30 s for a browsing call, an evaluation's `timeoutSeconds` and 30 s) — is killed
-  and a new image starts, recovering as above, without Claude Code noticing more than the answers:
+  its own limit (30 s for a browsing call, an evaluation's `timeoutSeconds` and 30 s) while the
+  endpoint answers no ping either; a call waiting for its workspace or for your approval, in the
+  dialog or the browser page, is no hang — is killed and a new image starts, recovering as above, without Claude Code noticing more than the answers:
   each call in flight is answered with a tool error, tag `restarted`, naming the crash or the hang
   and the unit recovered to; the next reply carries the recovery's report; the old workspaces'
   handles answer `closed` ("the image restarted"). Three restarts within ten minutes stop the

@@ -1148,8 +1148,9 @@ one to one, and a unit is defined by the image:
 - *As built by WS-RJ2* (its notes below): the parent re-executes its own binary as the child
   (`MANYTALK_SUPERVISED`), and under HTTP it keeps the listening socket by **forwarding**: each
   child binds a private listener on 127.0.0.1, adopted into `mt-net`, and the parent copies every
-  connection's bytes there once it has read the child's greeting, a per-child secret — standard
-  library alone, no foreign function; the inheritance and `WSADuplicateSocket` above were not
+  connection's bytes there after a handshake of two per-child secrets — the parent's first, the
+  child's greeting then (as fixed after the slice's review) — standard library alone, no foreign
+  function; the inheritance and `WSADuplicateSocket` above were not
   needed. The requests in flight are answered by the parent; the recovery's report comes with the
   next reply.
 
@@ -4732,7 +4733,7 @@ restart. Begun 2026-11-24 18:46; the design below 18:58, before the code.
   stops when its standard input ends, so that a parent's death leaves no image behind.
 - *The pipe pair* carries lines with a two-byte prefix: `m ` a message of the client's or for it,
   `c ` a control line (JSON), `h ` a health line (JSON). The first line to a child is `c
-  {"start":…}`: under `serve` the two tokens, the port and the greeting (below) — through the
+  {"start":…}`: under `serve` the two tokens, the port and the hop's two secrets (below) — through the
   pipe, never on a command line. The child answers `c {"ready":…}` once it serves, with the unit
   its journal recovered to, and `c {"stopped":…}` at a clean stop.
 - *The watchdog* (J.6). The child's reporter thread writes a health line every 200 ms from
@@ -4771,10 +4772,11 @@ restart. Begun 2026-11-24 18:46; the design below 18:58, before the code.
   `HttpServer >> adoptListenerHandle:` was there). The parent accepts each connection on the public
   port, connects to the child's private port and copies the bytes both ways (two threads a
   connection; a half-close is passed on, so that a closed stream still cancels its request, C.5).
-  The hop is authenticated: `mt-net` writes a per-child secret of 16 bytes of entropy (the
-  greeting, handed through the pipe) on every connection the adopted listener accepts, and the
-  parent forwards nothing until it has read it, so that a process that bound a dead child's private
-  port — or took it on Windows by `SO_REUSEADDR` — never receives a client's bytes or tokens. While
+  The hop is authenticated (as fixed after the review, M1, below): the parent sends a per-child
+  secret first, which `mt-net` reads before it writes the child's greeting, a second secret, and the
+  parent forwards nothing until it has read that; so that no process that connects to the private
+  port learns the greeting, and one that bound a dead child's private port — or took it on Windows
+  by `SO_REUSEADDR` — never receives a client's bytes or tokens. While
   no child is ready a connection waits at the parent. A `POST /mcp` whose child died before a byte
   of its response came back is answered by the parent as above. The alternatives weighed: the
   child inheriting the public socket at spawn (std puts a socket only on a child's standard input,
@@ -4835,9 +4837,10 @@ restart. Begun 2026-11-24 18:46; the design below 18:58, before the code.
    handle. Forwarding over a private loopback hop is std alone, the same code on both systems, at
    two threads and one copy a connection. Multiplexing the bytes over the pipe pair would need a
    virtual socket in `mt-net` with flow control per connection.
-2. *The greeting*, written by `mt-net` at the accept, authenticates the hop: without it a process
-   that bound a dead child's port — between its death and the parent's noticing — would receive a
-   reconnecting client's request with its token.
+2. *The handshake*, made by `mt-net` at the accept, authenticates the hop both ways (as fixed
+   after the review; the first version's greeting alone was sent to anyone, M1 below): without it a
+   process that bound a dead child's port — between its death and the parent's noticing — would
+   receive a reconnecting client's request with its token.
 3. *The parent composes the answers to the requests in flight* (J.6: "answered with a tool error
    … the report of J.4 follows"): an HTTP request's connection dies with its child, so only the
    parent can answer it, and one composer serves both transports and a server without a journal.
@@ -4910,5 +4913,80 @@ passed, 130 skipped, none failed (60.5 s, not a measurement).
 — a console's Ctrl-C reaching the parent alone once `SetConsoleCtrlHandler` is built (D139) —;
 `TerminateProcess` as the kill and a pipe's end reaching the child when its parent is ended;
 Claude Code's stop (standard input closed, the tree ended 300 ms later) over two processes; the
-forwarding and the greeting on Windows' loopback, and whether another process can bind the private
-port beside the child (`SO_REUSEADDR`), which the greeting answers; `tests/supervisor.rs` there.
+forwarding and the handshake on Windows' loopback, whether another process — the same user's and
+**another user's** — can bind a dead child's private port, or the live one beside the child
+(`SO_REUSEADDR`), and what it then receives (the handshake's answer: at most the dead child's
+parent secret, the review's M1); `tests/supervisor.rs` there.
+
+### After the review (2026-11-24)
+
+The independent review of the slice and the coordinator's rulings: M1 to M4, m5 to m9 and n10, n11
+fixed before the batch; the seam with WS-MV5 prepared for the batch's merge. 20:09 to 21:xx.
+
+- **M1, security: the greeting went to anyone.** `mt-net` wrote the child's greeting to every
+  connection of the private port, so a local process learnt it, bound the port once the child was
+  gone and — with the parent still routing there for a moment — received authorised requests with
+  `Authorization: Bearer`, the token valid after the restart. Now a `mt_net::Handshake`: the
+  parent's secret is read first (within a second, compared in constant time), the greeting written
+  only then, and any other connection closed unanswered; the parent compares the greeting before
+  it forwards a byte, and clears its route before a kill and at a stop. Handing the child a
+  connected channel instead was not open to std: a socket reaches a child only as its standard
+  input, output or error, which the pipe pair holds. `tests/supervisor.rs`'
+  `the_hop_greets_no_stranger_and_a_taken_port_receives_no_request` (a wrong secret and silence
+  answered nothing; a process binding the freed port, greeting with a guess, receives no request
+  and no token while a client keeps sending) and `mt-net`'s
+  `an_adopted_listener_greets_only_a_connection_that_proves_itself_first`.
+- **M2, a cancel**: `notifications/cancelled` takes its request out of the tracker — no deadline,
+  no answer at a crash — and the next call of its workspace starts counting.
+  `a_cancelled_call_is_forgotten`.
+- **M3, a slow start**: the `serve` child's reporter starts at its first moment, as the `mcp`
+  child's, the private port reaching the `ready` line when it is known (`ReadyExtra`).
+  `a_slow_start_is_no_hang` (both commands under `silence=1`).
+- **M4 and m6, the deadlines**: over HTTP the requests in flight share one tracker, a call naming a
+  workspace counted from the moment the workspace begins it; and a passed deadline no longer kills
+  by itself: the parent pings the endpoint — over stdio a `ping`, over HTTP a modern
+  `server/discover` through the hop — and only an endpoint that answers no ping within `probe` is
+  hung; one that answers restarts the overdue deadlines. So an approval held on any channel —
+  Claude Code's dialog, WS-MV3b's browser page (`--approve-in browser` holds a call up to a
+  minute), a legacy call or an approval task up to ten minutes, all of them in the endpoint's call
+  records while its loop serves on — is no hang. `a_queued_call_and_a_slow_one_are_no_hang_over_http`
+  (`call=2`: an `inspect` behind a six-second evaluation, an `export_tonel` slower than its limit)
+  and the tracker's unit tests; a test of the browser page's hold itself lands with WS-MV3b.
+- **m5, a stream**: a `POST /mcp` whose event stream began before its child died, with no final
+  response seen on it, gets the restart as the stream's last event.
+  `an_event_stream_a_dead_child_left_ends_with_the_restart`.
+- **m7, the limits**: `MANYTALK_SUPERVISOR_LIMITS` (`silence`, `slice`, `round`, `call`, `margin`,
+  `probe`, `accept`, `restarts`, `window`; `docs/cli.md` lists the defaults and their reasons). A
+  unit's snapshot and the rewind's comparison are host work (`supervisor::host_work`), which the
+  health line names and the watchdog gives `round`; WS-MV5's poll joins them at the batch (its
+  `sourcesDiverged` primitive, the same wrapper). A collection seen in the last two seconds — a
+  round open, or the collection counter moved since the last slice ended — counts as under way, so
+  that the sampling never reads the gap between two collections as a stuck loop.
+- **m8, the accept**: a connection waits for its greeting as long as its child is the route,
+  connects again when the child closed it unanswered, and moves to the next child when the route
+  changes — no genuine connection is dropped; a connection waiting `accept` while the child accepted
+  none is a hang. `many_connections_at_once_are_all_served` (64 at once).
+- **m9, the gate**: the parent tracks and answers a captured `POST /mcp` only when the image would
+  take it — `Host` the held port, `Origin` absent or the server's own, the MCP token presented
+  (compared in constant time) —, so a request the image refuses 401 or 403 gets no answer of the
+  parent's.
+- **n10**: the kill comes before the child's input is closed, so that a killed child never says
+  its parent vanished; a line over 64 MiB from a child is reported. **n11**: the claims M1 made
+  false are corrected (J.6 as built, these notes, ADR-008's amendment, `SECURITY.md`, the
+  CHANGELOG, `docs/cli.md`), "an approval" names the browser page beside the dialog, and the
+  README's row names recovery as built.
+
+**Found while testing.** A debug build's endpoint takes about 8 s for a `tools/list` (rendering
+the table) and serialises its calls, so 48 `image_info` at once outlast three minutes there; the
+load test reads the hop with `GET /mcp`, which a connection task answers without the endpoint.
+Under such load the endpoint's ping waits behind real calls: `probe` is the bound.
+
+**The seam with WS-MV5** (for the batch; WS-MV5's note to this slice, kept outside the
+repository, gives its API). The parent takes the marker (`ProjectLock::take_or_mark`) where it
+takes the lock now and puts its read-only decision into the start line as `readOnly`; the children
+read it into `Body::read_only` (`mcp`) and `serve_with`'s floor (`serve`). A read-only child's image
+is named by the child's pid (`<name>.readonly-<pid>.mtimage`): the child builds and removes it, and
+the parent removes a dead child's at the restart (`remove_child_leftovers`, by that name). The
+tests that read `build/mcp.lock` read its pid, which WS-MV5 keeps; and
+`a_second_supervised_mcp_stays_read_only_across_a_restart`, ignored until the batch, is the leg
+for a second supervised `mcp`.
