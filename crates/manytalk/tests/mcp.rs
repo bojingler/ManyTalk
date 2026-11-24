@@ -1537,3 +1537,151 @@ fn notices_the_gate_the_approval_and_the_watch_task_over_real_pipes() {
     assert!(status.success(), "{errors}");
     assert_only_messages(&lines);
 }
+
+/// ADR-035 K.7, K.8 over real files and pipes (the administrator's decision D140, K7 (a); slice
+/// WS-MV5): a method a workspace read and then edited on disk is polled before the next call and
+/// heads its reply as a notice (changed on disk); a save of its class is refused before any effect
+/// (`conflict`) and so is a write through an evaluation (the host's compare), the file keeping the
+/// hand edit; `image_info` lists the file under `diverged`; `adopt_changes` asks the user, `keep`
+/// takes nothing in, `adopt` takes the disk's version — the image answering it, nothing listed —;
+/// a later save over the disk's version asks the user, as over any other writer's, and is written.
+#[test]
+fn a_file_changed_on_disk_is_noticed_refuses_writes_and_is_adopted_only_on_the_users_yes() {
+    let Some(project) = shapes("disk") else {
+        return;
+    };
+    let kernel = repo_root().join("corpus");
+    let mut mcp = Mcp::start(&[
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ]);
+    let w = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"disk"}"#)));
+    let square = r#""class":"Square","side":"instance""#;
+    let method_source = |id: u32| {
+        modern_call(
+            id,
+            "method_source",
+            &format!(r#"{{"workspace":"{w}",{square},"selector":"area"}}"#),
+        )
+    };
+    let base = base_of(&mcp.ask(2, &method_source(2)));
+    let file = project.join("src/Shapes/Square.class.st");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("^ side * side\n"), "{text}");
+    std::fs::write(
+        &file,
+        text.replace("^ side * side\n", "^ side * side * 1\n"),
+    )
+    .unwrap();
+    // The next call polls the files: the change on disk heads its reply.
+    let noticed = mcp.ask(
+        3,
+        &modern_call(3, "list_packages", &format!(r#"{{"workspace":"{w}"}}"#)),
+    );
+    assert!(noticed.contains("methodOnDisk"), "{noticed}");
+    assert!(noticed.contains("side * side * 1"), "{noticed}");
+    // A save of Square is refused before any effect — under the change journal by J.7's check,
+    // which names adopt_changes for a file no unit holds —; so is a write through an evaluation.
+    let refused = mcp.ask(
+        4,
+        &modern_call(
+            4,
+            "save_method",
+            &format!(r#"{{"workspace":"{w}",{square},"source":"area ^ 0","base":"{base}"}}"#),
+        ),
+    );
+    assert!(refused.contains("\"tag\":\"filesChanged\""), "{refused}");
+    assert!(refused.contains("adopt_changes"), "{refused}");
+    let root = project.join("src").canonicalize().unwrap();
+    let evaluated = mcp.ask(
+        5,
+        &modern_call(
+            5,
+            "evaluate",
+            &format!(
+                r#"{{"workspace":"{w}","source":"[ SystemFile write: '{}/Shapes/Square.class.st' contents: 'x'. #written ] on: Error do: [ :e | e messageText ]"}}"#,
+                root.display()
+            ),
+        ),
+    );
+    // The host's compare refuses the write (its reason is the poll's, `crate::sources`' tests).
+    assert!(evaluated.contains("cannot write the file"), "{evaluated}");
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("side * side * 1")
+    );
+    let info = mcp.ask(6, &modern_call(6, "image_info", "{}"));
+    assert!(info.contains("\"diverged\":[{"), "{info}");
+    assert!(info.contains("Square >> area"), "{info}");
+    // adopt_changes asks the user: keep takes nothing in, adopt takes the disk's version.
+    let arguments = format!(r#"{{"workspace":"{w}"}}"#);
+    let answer = |state: &str, decision: &str| {
+        format!(
+            r#""requestState":"{state}","inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"{decision}"}}}}}}"#
+        )
+    };
+    let asked = mcp.ask(7, &call_with(7, "adopt_changes", &arguments, ASKING, ""));
+    assert!(
+        asked.contains("\"resultType\":\"input_required\""),
+        "{asked}"
+    );
+    assert!(asked.contains("Square >> area"), "{asked}");
+    let state = json_string(&asked, "requestState").expect("a requestState");
+    let kept = mcp.ask(
+        8,
+        &call_with(
+            8,
+            "adopt_changes",
+            &arguments,
+            ASKING,
+            &answer(&state, "keep"),
+        ),
+    );
+    assert!(kept.contains("declined"), "{kept}");
+    let unchanged = mcp.ask(9, &method_source(9));
+    assert!(!unchanged.contains("side * side * 1"), "{unchanged}");
+    let asked = mcp.ask(10, &call_with(10, "adopt_changes", &arguments, ASKING, ""));
+    let state = json_string(&asked, "requestState").expect("a requestState");
+    let adopted = mcp.ask(
+        11,
+        &call_with(
+            11,
+            "adopt_changes",
+            &arguments,
+            ASKING,
+            &answer(&state, "adopt"),
+        ),
+    );
+    assert!(adopted.contains("\"state\":\"adopted\""), "{adopted}");
+    let reread = mcp.ask(12, &method_source(12));
+    assert!(reread.contains("side * side * 1"), "{reread}");
+    let info = mcp.ask(13, &modern_call(13, "image_info", "{}"));
+    assert!(info.contains("\"diverged\":[]"), "{info}");
+    // A save over the disk's version asks the user, then is written.
+    let save = format!(
+        r#"{{"workspace":"{w}",{square},"source":"area\n\t^ side * side","base":"{}"}}"#,
+        base_of(&reread)
+    );
+    let asked = mcp.ask(14, &call_with(14, "save_method", &save, ASKING, ""));
+    assert!(
+        asked.contains("\"resultType\":\"input_required\""),
+        "{asked}"
+    );
+    let state = json_string(&asked, "requestState").expect("a requestState");
+    let saved = mcp.ask(
+        15,
+        &call_with(15, "save_method", &save, ASKING, &answer(&state, "replace")),
+    );
+    assert!(saved.contains("\"isError\":false"), "{saved}");
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        written.contains("^ side * side\n") && !written.contains("* 1"),
+        "{written}"
+    );
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(20));
+    assert!(status.success(), "{errors}");
+}

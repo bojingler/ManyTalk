@@ -4863,7 +4863,7 @@ ToolSession >> refusesChange: op args: args id: id [
 	"Before a code change, with a sources writer (ADR-035 K.7, K.8; slice WS-MV5): in a process that serves the project read-only every change is refused readOnly, naming the process that writes it; a change of a target whose file changed on disk since the image read or wrote it is refused conflict { files } until the file is taken in (code.loadFromDisk) or is the image's again — both before any effect (SourcesWriter >> refusalForTargets:). Answers whether it replied."
 	| refusal |
 	sourcesWriter isNil ifTrue: [ ^ false ].
-	refusal := [ self askSourcesWriter: #refusalForTargets: with: { self targetsOfOperation: op args: args } ]
+	refusal := [ self askSourcesWriter: #refusalForTargets: with: { ((self targetsOfOperation: op args: args) collect: [ :each | each asReadOnlyCopy ]) asReadOnlyCopy } ]
 		on: Error
 		do: [ :error | error return: nil ].
 	refusal isNil ifTrue: [ ^ false ].
@@ -4928,7 +4928,7 @@ ToolSession >> diskChanges: args id: id [
 	paths := args at: 'paths' ifAbsent: [ nil ].
 	(paths isNil or: [ (paths isKindOf: Array) and: [ paths allSatisfy: [ :each | each isKindOf: String ] ] ])
 		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'paths must be an array of paths relative to the sources root (Shapes/Shape.class.st)' ].
-	entries := self askSourcesWriter: #diskChangesOf: with: { paths }.
+	entries := self askSourcesWriter: #diskChangesOf: with: { paths ifNotNil: [ :each | each asArray asReadOnlyCopy ] }.
 	self reply: id result: (Dictionary new
 		at: 'files' put: (entries collect: [ :entry | self describeDiskEntry: entry ]) asArray;
 		at: 'readOnly' put: self readOnlyWord;
@@ -4988,7 +4988,7 @@ ToolSession >> loadFromDisk: args id: id [
 	readOnly := self readOnlyWord.
 	(readOnly notNil and: [ requested anySatisfy: [ :each | (each at: 3) notEmpty ] ]) ifTrue: [
 		^ self replyError: id tag: 'readOnly' text: 'this process serves the project read-only (', readOnly, ' writes it): it writes no file, so no target can keep the image''s version over the file — take the changes in without keep' ].
-	entries := self askSourcesWriter: #diskChangesOf: with: { (requested collect: [ :each | each at: 1 ]) asArray }.
+	entries := self askSourcesWriter: #diskChangesOf: with: { (requested collect: [ :each | each at: 1 ]) asArray asReadOnlyCopy }.
 	states := Dictionary new.
 	toApply := OrderedCollection new.
 	requested do: [ :each | | entry |
@@ -5015,7 +5015,7 @@ ToolSession >> loadFromDisk: args id: id [
 	remaining := OrderedCollection new.
 	requested do: [ :each |
 		(states includesKey: (each at: 1)) ifFalse: [ | report |
-			report := self askSourcesWriter: #adopted:hash:keep: with: { each at: 1. each at: 2. each at: 3 }.
+			report := self askSourcesWriter: #adopted:hash:keep: with: { each at: 1. each at: 2. (each at: 3) asArray asReadOnlyCopy }.
 			states at: (each at: 1) put: (report at: 1) asString.
 			written addAll: (report at: 2).
 			warnings addAll: (report at: 3).

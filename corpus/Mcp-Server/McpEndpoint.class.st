@@ -2558,7 +2558,7 @@ McpEndpoint >> textOfFiles: aComparison conflicts: someConflicts [
 	someConflicts isEmpty
 		ifTrue: [ text nextPutAll: ' A code change of another target goes on; no unit closes until the files and the image agree: tell the user which files differ and ask how to go on.' ]
 		ifFalse: [
-			text nextPutAll: ' Refused before any effect: this call writes '; nextPutAll: (someConflicts inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]); nextPutAll: ', which differ from the image. Tell the user which files differ and ask how to go on: rewind_image rebuilds the image from the files (under manytalk serve --mcp a restart of the server does); calls of other classes go on meanwhile.' ].
+			text nextPutAll: ' Refused before any effect: this call writes '; nextPutAll: (someConflicts inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]); nextPutAll: ', which differ from the image. Tell the user which files differ and ask how to go on: adopt_changes takes the files'' changes into the image on the user''s yes, rewind_image rebuilds the image from the files (under manytalk serve --mcp a restart of the server does); calls of other classes go on meanwhile.' ].
 	^ text contents
 ]
 

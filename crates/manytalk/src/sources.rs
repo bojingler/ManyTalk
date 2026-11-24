@@ -134,11 +134,6 @@ impl Sources {
         })
     }
 
-    /// The process that writes the project, when this one reads only (K6 (b)).
-    pub fn read_only(&self) -> Option<&str> {
-        self.read_only.as_deref()
-    }
-
     /// `path`, a file under the root, relative to it with `/` between its parts.
     fn rel_of(&self, path: &Path) -> Option<String> {
         let rel = path.strip_prefix(&self.root).ok()?;

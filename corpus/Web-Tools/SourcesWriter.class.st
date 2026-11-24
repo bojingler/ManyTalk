@@ -365,13 +365,26 @@ SourcesWriter >> read: aRelativePath [
 
 { #category : #files }
 SourcesWriter >> write: aString to: aRelativePath [
-	"Replace the file aRelativePath names under the directory with aString's bytes; whether it was written. Since slice WS-MV5 the host's refusal is kept (lastRefusal), so that the warning names a conflict or a read-only process (notWritten:)."
+	"Replace the file aRelativePath names under the directory with aString's bytes; whether it was written. Since slice WS-MV5 the reason of a refusal is kept (lastRefusal; reasonOfRefusal:of:), so that the warning names a conflict or a read-only process (notWritten:)."
 	lastRefusal := nil.
 	^ [ files write: directory, '/', aRelativePath contents: aString. true ]
 		on: Error
 		do: [ :error |
-			lastRefusal := error messageText ifNotNil: [ :text | text asString ].
+			lastRefusal := self reasonOfRefusal: error of: aRelativePath.
 			error return: false ]
+]
+
+{ #category : #files }
+SourcesWriter >> reasonOfRefusal: anError of: aRelativePath [
+	"Why a write of aRelativePath was refused (slice WS-MV5): a host primitive that fails says no more than that (SystemFile's body signals its own text), so the floor and the poll are asked — a process that serves the project read-only, a file that differs from what the image last read or wrote there (the host's compare, ADR-035 K.7) —; else the error's text. A text that says it already (a test's file access) is kept."
+	| text answer |
+	text := anError messageText ifNotNil: [ :each | each asString ].
+	(text notNil and: [ (text beginsWith: 'conflict:') or: [ text beginsWith: 'readOnly:' ] ]) ifTrue: [ ^ text ].
+	self readOnly ifNotNil: [ :writer | ^ 'readOnly: this process reads the project only — ', writer, ' writes it — and writes no file' ].
+	answer := [ Json parse: (self host diverged: { aRelativePath }) ] on: Error do: [ :error | error return: nil ].
+	((answer isKindOf: Dictionary) and: [ (answer at: 'files' ifAbsent: [ #() ]) notEmpty ])
+		ifTrue: [ ^ 'conflict: ', aRelativePath, ' changed on disk since the image read or wrote it' ].
+	^ text
 ]
 
 { #category : #files }

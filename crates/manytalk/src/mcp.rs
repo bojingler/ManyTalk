@@ -422,6 +422,11 @@ pub struct Body {
     pub tools: ToolProfile,
     /// `--watch` and `--approval` (K.4 items 5 and 6).
     pub notices: NoticeOptions,
+    /// The process that writes the project, in words, when this one serves it read-only
+    /// (ADR-035 K.7, K6 (b); slice WS-MV5): no journal is kept, the image is built and loaded
+    /// from a file of its own ([`crate::project::readonly_image`]), every write into the sources
+    /// root is refused, and `image_info`, the page and every refusal of a write say so.
+    pub read_only: Option<String>,
     /// The runtime flags.
     pub runtime: RuntimeOptions,
 }
@@ -590,6 +595,7 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
                 removed.display()
             );
         }
+        remove_readonly_leftovers(&project.project.dir.join("build"), "mcp");
     }
     let trace = match &args.trace_file {
         Some(path) => Some(crate::channel::Trace::into(create_private_file(
@@ -613,6 +619,7 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
         token_file: args.token_file.clone(),
         tools: args.tools,
         notices: args.notices,
+        read_only: None,
         runtime: args.runtime.clone(),
     };
     let code = body(&config, &channel, &progress);
@@ -775,7 +782,7 @@ fn temporary_pid(name: &str) -> Option<u32> {
 /// on macOS; `tasklist` on Windows. `None` when it cannot be told — a reading that fails, is
 /// denied or says something else than "none" (the review's m3) —, which the caller takes for
 /// alive: a temporary file is removed only when its writer is surely gone.
-fn process_is_gone(pid: u32) -> Option<bool> {
+pub(crate) fn process_is_gone(pid: u32) -> Option<bool> {
     if pid == std::process::id() {
         return Some(false);
     }
@@ -812,6 +819,19 @@ fn process_is_gone(pid: u32) -> Option<bool> {
         Some(0) if text.trim() == pid.to_string() => Some(false),
         Some(1) if text.trim().is_empty() && output.stderr.is_empty() => Some(true),
         _ => None,
+    }
+}
+
+/// Removes the images read-only processes that are gone left in the build directory `build`
+/// (ADR-035 K.7; slice WS-MV5: a killed one leaves its own), each named on standard error.
+pub(crate) fn remove_readonly_leftovers(build: &Path, command: &str) {
+    for removed in
+        crate::project::remove_gone_readonly_images(build, |pid| process_is_gone(pid) == Some(true))
+    {
+        errln!(
+            "manytalk {command}: removed {}, the image of a read-only process that is gone",
+            removed.display()
+        );
     }
 }
 
@@ -1057,6 +1077,16 @@ fn setup_answer(
     Ok((carrier, url, (listener != nil).then_some(listener)))
 }
 
+/// A read-only process's own image (ADR-035 K.7; slice WS-MV5), removed when the image it was
+/// built for is done with: at the stop, at a restart, at a start that fails.
+pub(crate) struct OwnImage(pub(crate) PathBuf);
+
+impl Drop for OwnImage {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// How the body's serving loop ended.
 enum Served {
     /// The carrier's `serve` returned: the endpoint stopped.
@@ -1085,9 +1115,11 @@ enum Service {
 /// image over the same channel, which answers the call (J.7). `progress` is updated as the host
 /// loop goes.
 pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> ExitCode {
+    // A read-only process keeps no journal (ADR-035 K.7): the project's is the writer's.
     let journal = config
         .project
         .as_ref()
+        .filter(|_| config.read_only.is_none())
         .and_then(|project| crate::journal::open_for(project, "mcp"));
     let mut config = config.clone();
     let code = loop {
@@ -1175,12 +1207,21 @@ fn serve_body(
     // ADR-035 K.7, K.8 (slice WS-MV5): the files' bases, read right before the build reads them.
     let sources = sources_root
         .as_deref()
-        .map(|root| crate::sources::Sources::take(root, None).map(Arc::new))
+        .map(|root| crate::sources::Sources::take(root, config.read_only.clone()).map(Arc::new))
         .transpose()?;
-    let image = match &config.project {
-        Some(project) => crate::project::build_for(project, "mcp")?,
-        None => ensure_image(config.image.as_deref(), "mcp")?,
+    let image = match (&config.project, &config.read_only) {
+        (Some(project), None) => crate::project::build_for(project, "mcp")?,
+        (Some(project), Some(_)) => {
+            crate::project::build_for_at(project, "mcp", &crate::project::readonly_image(project))?
+        }
+        (None, _) => ensure_image(config.image.as_deref(), "mcp")?,
     };
+    // A read-only process's own image goes with its stop (slice WS-MV5).
+    let _own_image = config
+        .read_only
+        .as_ref()
+        .and(config.project.as_ref())
+        .map(|_| OwnImage(image.clone()));
     if let Some(ended) = channel.input.ended() {
         return Ok(Service::Exit(stopped_before_serving(ended)));
     }
@@ -1219,6 +1260,9 @@ fn serve_body(
     }
     if let Some(note) = &config.note {
         host.push(("note", note.clone()));
+    }
+    if let Some(writer) = &config.read_only {
+        host.push(("readOnly", writer.clone()));
     }
     host.extend(config.notices.host_pairs());
     let source = setup_source(

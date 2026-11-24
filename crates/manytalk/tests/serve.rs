@@ -4605,3 +4605,86 @@ fn a_declared_payload_holds_no_memory_before_it_arrives() {
     let _ = server.finish();
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
+
+/// ADR-035 K.7, K.8 (the administrator's decision D140, K7 (a); slice WS-MV5) under a
+/// browser-only `serve --project`: a class file edited by hand refuses the browser's save of the
+/// class before any effect (`conflict`, the file named and kept), `code.diskChanges` lists the
+/// method with the disk's source, `code.loadFromDisk` with another hash takes nothing
+/// (`changedAgain`) and with the hash it answered takes the disk's version in, writing nothing;
+/// the save after it is written, over the hand edit's other text kept.
+#[test]
+fn a_hand_edit_refuses_the_browsers_save_until_load_from_disk_takes_it_in() {
+    let corpus = repo_root().join("corpus");
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let corpus = corpus.canonicalize().unwrap();
+    let dir = std::env::temp_dir().join(format!("manytalk-serve-disk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let project = dir.join("shapes");
+    copy_tree(&repo_root().join("examples/shapes"), &project);
+    let _ = std::fs::remove_dir_all(project.join("build"));
+    let project = project.canonicalize().unwrap();
+    let (p, k) = (project.to_str().unwrap(), corpus.to_str().unwrap());
+    let server = Server::start_args(&["--project", p, "--kernel", k], false);
+    let mut socket = upgrade(server.port, &server.token);
+    let file = project.join("src/Shapes/Square.class.st");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        text.replace("^ side * side\n", "^ side * side * 1\n"),
+    )
+    .unwrap();
+    send_text(
+        &mut socket,
+        r#"{"id": 1, "op": "code.save", "args": {"class": "Square", "side": "instance", "source": "isSquare\n\t^ false", "category": "testing"}}"#,
+    );
+    let refused = reply_to(&mut socket, 1);
+    assert!(refused.contains("\"tag\":\"conflict\""), "{refused}");
+    assert!(refused.contains("Shapes/Square.class.st"), "{refused}");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("^ true"));
+    send_text(
+        &mut socket,
+        r#"{"id": 2, "op": "code.diskChanges", "args": {}}"#,
+    );
+    let listed = reply_to(&mut socket, 2);
+    assert!(listed.contains("Square >> area"), "{listed}");
+    assert!(listed.contains("side * side * 1"), "{listed}");
+    let hash = json_string(&listed, "hash").expect("a hash");
+    send_text(
+        &mut socket,
+        r#"{"id": 3, "op": "code.loadFromDisk", "args": {"files": [{"path": "Shapes/Square.class.st", "hash": "0000"}]}}"#,
+    );
+    assert!(reply_to(&mut socket, 3).contains("changedAgain"));
+    send_text(
+        &mut socket,
+        &format!(
+            r#"{{"id": 4, "op": "code.loadFromDisk", "args": {{"files": [{{"path": "Shapes/Square.class.st", "hash": "{hash}"}}]}}}}"#
+        ),
+    );
+    let loaded = reply_to(&mut socket, 4);
+    assert!(loaded.contains("\"state\":\"adopted\""), "{loaded}");
+    send_text(
+        &mut socket,
+        r#"{"id": 5, "op": "code.source", "args": {"class": "Square", "side": "instance", "selector": "area"}}"#,
+    );
+    assert!(reply_to(&mut socket, 5).contains("side * side * 1"));
+    send_text(
+        &mut socket,
+        r#"{"id": 6, "op": "code.save", "args": {"class": "Square", "side": "instance", "source": "isSquare\n\t^ false", "category": "testing"}}"#,
+    );
+    let saved = reply_to(&mut socket, 6);
+    assert!(
+        saved.contains("\"written\":[\"Shapes/Square.class.st\"]"),
+        "{saved}"
+    );
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        written.contains("side * side * 1") && written.contains("^ false"),
+        "{written}"
+    );
+    drop(socket);
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
+}

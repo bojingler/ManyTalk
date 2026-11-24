@@ -767,6 +767,9 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
         )?),
         _ => None,
     };
+    if let Some(project) = &project {
+        crate::mcp::remove_readonly_leftovers(&project.project.dir.join("build"), "serve");
+    }
     let mut files = TokenFiles::catching_signals();
     // A reader of standard output or standard error that goes away from here on ends the process
     // only after the token files are removed and the lock released (slice WS-K38, its review's
@@ -782,7 +785,7 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
             release(&lock);
         })));
     }
-    let result = serve_with(args, project.as_ref(), &tokens, &mut files);
+    let result = serve_with(args, project.as_ref(), None, &tokens, &mut files);
     // A start that failed leaves no token file behind; a clean stop removes them too, and so does
     // a serving line whose reader went away (slice WS-K38); each releases the lock when there is
     // one.
@@ -802,10 +805,14 @@ fn release(lock: &Mutex<Option<crate::mcp::ProjectLock>>) {
 }
 
 /// The body: builds or finds the image, loads it, runs the setup doit with `tokens`, writes the
-/// token files into `files` once the port is known, and serves until the listener stops.
+/// token files into `files` once the port is known, and serves until the listener stops. With
+/// `read_only`, the process that writes the project in words (ADR-035 K.7, K6 (b); slice
+/// WS-MV5), it serves the project read-only: no journal, an image of its own, every write into
+/// the sources root refused, and `image_info` and the page say so.
 fn serve_with(
     args: &ServeArgs,
     project: Option<&crate::project::ResolvedProject>,
+    read_only: Option<&str>,
     tokens: &Tokens,
     files: &mut TokenFiles,
 ) -> Result<ExitCode, String> {
@@ -818,8 +825,8 @@ fn serve_with(
     };
     // ADR-035 J.3, J.4 (slice WS-RJ1): under `--project --mcp` the project's change journal,
     // opened — a session a crash left recovered — before the build (`crate::journal`).
-    let journal = match (project, args.mcp) {
-        (Some(project), true) => crate::journal::open_for(project, "serve"),
+    let journal = match (project, args.mcp, read_only) {
+        (Some(project), true, None) => crate::journal::open_for(project, "serve"),
         _ => None,
     };
     // ADR-035 K.7, K.8 (slice WS-MV5): the files' bases, read right before the build reads them
@@ -827,12 +834,23 @@ fn serve_with(
     // with them, and the poll lists the files that differ.
     let sources = sources_root
         .as_deref()
-        .map(|root| crate::sources::Sources::take(root, None).map(Arc::new))
+        .map(|root| {
+            crate::sources::Sources::take(root, read_only.map(str::to_string)).map(Arc::new)
+        })
         .transpose()?;
-    let image = match project {
-        Some(project) => crate::project::build_for(project, "serve")?,
-        None => ensure_image(args.image.as_deref(), "serve")?,
+    let image = match (project, read_only) {
+        (Some(project), None) => crate::project::build_for(project, "serve")?,
+        (Some(project), Some(_)) => crate::project::build_for_at(
+            project,
+            "serve",
+            &crate::project::readonly_image(project),
+        )?,
+        (None, _) => ensure_image(args.image.as_deref(), "serve")?,
     };
+    // A read-only process's own image goes with its stop (slice WS-MV5).
+    let _own_image = read_only
+        .and(project)
+        .map(|_| crate::mcp::OwnImage(image.clone()));
     // Sleeps in real time (ADR-011 notes "WS-K3"): the listener's accept is always pending,
     // and the virtual clock advances only when no service operation is.
     let options = RuntimeOptions {
@@ -866,6 +884,9 @@ fn serve_with(
         }
         if let Some(root) = &sources_root {
             host.push(("sourcesRoot", root.display().to_string()));
+        }
+        if let Some(writer) = read_only {
+            host.push(("readOnly", writer.to_string()));
         }
         host.extend(args.mcp_notices.unwrap_or_default().host_pairs());
         mcp_setup_source(
