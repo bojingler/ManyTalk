@@ -29,7 +29,7 @@
 //! from both roots, so it proves the kernel's sources and the application's: an edit of either,
 //! or another release's kernel, is a mismatch.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use mt_boot::{BootOptions, BootPlan, plan_roots};
 use mt_syntax::tonel::{Project, package_names, read_project};
@@ -165,6 +165,61 @@ pub fn resolve(args: &ProjectArgs) -> Result<Option<ResolvedProject>, String> {
 /// the image built with the load step and written atomically to `<dir>/build/<name>.mtimage`,
 /// every message on standard error. Answers the image's path.
 pub fn build_for(resolved: &ResolvedProject, command: &str) -> Result<PathBuf, String> {
+    build_for_at(resolved, command, &resolved.image())
+}
+
+/// The image a process that serves the project read-only builds and loads (ADR-035 K.7, K6 (b);
+/// slice WS-MV5): `<dir>/build/<name>.readonly-<pid>.mtimage`, its own, so that it neither
+/// replaces the writing process's `<dir>/build/<name>.mtimage` nor loads one another start
+/// replaced; removed at its stop, and by a later start once its process is gone
+/// ([`remove_gone_readonly_images`]).
+pub fn readonly_image(resolved: &ResolvedProject) -> PathBuf {
+    readonly_image_of(resolved, std::process::id())
+}
+
+/// The read-only image of the process `pid` ([`readonly_image`]): what a supervisor removes when
+/// its read-only child died (WS-RJ2).
+pub fn readonly_image_of(resolved: &ResolvedProject, pid: u32) -> PathBuf {
+    let image = resolved.image();
+    let stem = image
+        .file_stem()
+        .map_or_else(|| "image".to_string(), |s| s.to_string_lossy().into_owned());
+    image.with_file_name(format!("{stem}.readonly-{pid}.mtimage"))
+}
+
+/// The pid a read-only process's image names, when `name` is one: `<name>.readonly-<pid>.mtimage`.
+fn readonly_pid(name: &str) -> Option<u32> {
+    let stem = name.strip_suffix(".mtimage")?;
+    let (_, pid) = stem.rsplit_once(".readonly-")?;
+    pid.parse().ok()
+}
+
+/// Removes the images of read-only processes that are gone from the build directory `build` (a
+/// killed one leaves its own; slice WS-MV5), with `is_gone` telling a pid that is surely gone.
+pub fn remove_gone_readonly_images(build: &Path, is_gone: impl Fn(u32) -> bool) -> Vec<PathBuf> {
+    let mut removed = Vec::new();
+    let Ok(entries) = std::fs::read_dir(build) else {
+        return removed;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(pid) = readonly_pid(&name)
+            && pid != std::process::id()
+            && is_gone(pid)
+            && std::fs::remove_file(entry.path()).is_ok()
+        {
+            removed.push(entry.path());
+        }
+    }
+    removed
+}
+
+/// [`build_for`] into the image at `image` (a read-only process's own, [`readonly_image`]).
+pub fn build_for_at(
+    resolved: &ResolvedProject,
+    command: &str,
+    image: &Path,
+) -> Result<PathBuf, String> {
     let options = BootOptions {
         primitive_effects: primitive_effects(),
         ..BootOptions::default()
@@ -184,7 +239,7 @@ pub fn build_for(resolved: &ResolvedProject, command: &str) -> Result<PathBuf, S
             if plan.errors.len() == 1 { "" } else { "s" }
         ));
     }
-    let image = resolved.image();
+    let image = image.to_path_buf();
     if let Some(parent) = image.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
@@ -287,5 +342,28 @@ mod tests {
         assert!(!is_extension_of(Some("*ShapesExtra"), &packages));
         assert!(!is_extension_of(Some("tests"), &packages));
         assert!(!is_extension_of(None, &packages));
+    }
+
+    #[test]
+    fn a_read_only_process_s_image_names_its_pid_and_a_gone_one_s_is_removed() {
+        assert_eq!(readonly_pid("Shapes.readonly-4242.mtimage"), Some(4242));
+        assert_eq!(readonly_pid("Shapes.mtimage"), None);
+        assert_eq!(readonly_pid("Shapes.readonly-x.mtimage"), None);
+        let build = std::env::temp_dir().join(format!("manytalk-ro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&build);
+        std::fs::create_dir_all(&build).unwrap();
+        let gone = build.join("Shapes.readonly-7.mtimage");
+        let live = build.join("Shapes.readonly-8.mtimage");
+        let own = build.join(format!("Shapes.readonly-{}.mtimage", std::process::id()));
+        let writer = build.join("Shapes.mtimage");
+        for file in [&gone, &live, &own, &writer] {
+            std::fs::write(file, b"x").unwrap();
+        }
+        assert_eq!(
+            remove_gone_readonly_images(&build, |pid| pid == 7),
+            vec![gone.clone()]
+        );
+        assert!(!gone.exists() && live.exists() && own.exists() && writer.exists());
+        let _ = std::fs::remove_dir_all(&build);
     }
 }

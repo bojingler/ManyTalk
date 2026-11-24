@@ -68,14 +68,17 @@ SystemChangeNotifier class >> notify: aSystemChange [
 	review of slice WS-MV3b): a SystemChange itself, never an instance of a subclass, its fields
 	plain data — Symbols, fresh Strings, Integers, the vocabulary's kinds — and its writer, origin
 	and tools the notifying process's own (SystemChange class >> plainRecordOf:writer:origin:tools:),
-	which the kernel's records carry already; anything else is refused with InvalidArgument, so
+	which the kernel's records carry already — a record of a file on disk (isOnDisk; slice WS-MV5)
+	named 'disk', which changes no writer's entry; anything else is refused with InvalidArgument, so
 	that no object a program made reaches the service or a subscriber, where its methods would
 	run with that process's authority."
 	| record |
 	self isActive ifFalse: [ ^ aSystemChange ].
 	record := SystemChange
 		plainRecordOf: aSystemChange
-		writer: ChangeJournal writer
+		writer: (((SystemChange classOf: aSystemChange) == SystemChange and: [ aSystemChange isOnDisk ])
+			ifTrue: [ 'disk' ]
+			ifFalse: [ ChangeJournal writer ])
 		origin: ChangeJournal origin
 		tools: ChangeJournal isThroughTools.
 	record isNil ifTrue: [ ^ InvalidArgument signal: 'a change record is a SystemChange of plain data: Symbols, Strings, Integers, the kinds of SystemChange kinds' ].

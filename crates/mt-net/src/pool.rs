@@ -59,6 +59,7 @@ use std::time::{Duration, Instant};
 
 use crate::effect::{PrimitiveEffect, primitive_effect, primitive_may_suspend};
 use crate::error::{NetError, NetErrorKind};
+use crate::handshake::Handshake;
 use crate::{clock, entropy};
 
 /// Longest uninterruptible wait inside a worker for reads, writes and sleeps.
@@ -413,6 +414,9 @@ impl CompletionQueue {
 struct ListenerEntry {
     listener: Arc<TcpListener>,
     closed: Arc<AtomicBool>,
+    /// An adopted listener's handshake ([`ServicePool::adopt_listener`]; ADR-035 J.6, slice
+    /// WS-RJ2), `None` for a listener `netListen` bound.
+    handshake: Option<Arc<Handshake>>,
 }
 
 struct ConnectionEntry {
@@ -433,13 +437,18 @@ impl HandleTable {
         Handle(self.next)
     }
 
-    fn insert_listener(&mut self, listener: TcpListener) -> Handle {
+    fn insert_listener(
+        &mut self,
+        listener: TcpListener,
+        handshake: Option<Arc<Handshake>>,
+    ) -> Handle {
         let handle = self.allocate();
         self.listeners.insert(
             handle.0,
             ListenerEntry {
                 listener: Arc::new(listener),
                 closed: Arc::new(AtomicBool::new(false)),
+                handshake,
             },
         );
         handle
@@ -462,6 +471,12 @@ impl HandleTable {
             .get(&handle.0)
             .map(|entry| (Arc::clone(&entry.listener), Arc::clone(&entry.closed)))
             .ok_or_else(|| NetError::invalid_handle(handle.0))
+    }
+
+    fn handshake(&self, handle: Handle) -> Option<Arc<Handshake>> {
+        self.listeners
+            .get(&handle.0)
+            .and_then(|entry| entry.handshake.clone())
     }
 
     fn connection(&self, handle: Handle) -> Result<(Arc<TcpStream>, Arc<AtomicBool>), NetError> {
@@ -594,6 +609,34 @@ impl ServicePool {
         drop(pending);
         self.shared.available.notify_one();
         Ok(id)
+    }
+
+    /// Adopts a listener the host bound (ADR-035 J.6; slice WS-RJ2): a supervised child's private
+    /// listener, which the image serves through the answered handle as if `netListen` had bound
+    /// it. With a [`Handshake`], every connection it accepts must first send the supervisor's
+    /// secret — read within [`crate::HANDSHAKE_READ`], off the serial accept, and compared in time
+    /// that does not depend on where it differs (`crate::handshake`) — before it is sent the
+    /// child's greeting, and only then is its handle answered; any other connection is closed
+    /// unanswered, so that no
+    /// process but the supervisor learns the greeting, and the supervisor, which forwards nothing
+    /// before the greeting, never forwards to another listener that took the port. Only a loopback
+    /// listener is adopted ([`NetErrorKind::RemoteBindingRefused`] otherwise, ADR-008). Answers the
+    /// handle and the bound port.
+    pub fn adopt_listener(
+        &self,
+        listener: TcpListener,
+        handshake: Option<Handshake>,
+    ) -> Result<(Handle, u16), NetError> {
+        let addr = listener.local_addr()?;
+        if !addr.ip().is_loopback() {
+            return Err(NetError::new(
+                NetErrorKind::RemoteBindingRefused,
+                "adopting a listener on an address other than loopback is refused (ADR-008)",
+            ));
+        }
+        listener.set_nonblocking(true)?;
+        let handle = lock(&self.shared.handles).insert_listener(listener, handshake.map(Arc::new));
+        Ok((handle, addr.port()))
     }
 
     /// The queue completions are delivered to; the scheduler keeps a clone of the `Arc`.
@@ -850,7 +893,7 @@ impl Shared {
         let listener = TcpListener::bind(addr)?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
-        let handle = lock(&self.handles).insert_listener(listener);
+        let handle = lock(&self.handles).insert_listener(listener, None);
         Ok(Outcome::Listening {
             listener: handle,
             port,
@@ -859,6 +902,7 @@ impl Shared {
 
     fn accept(&self, handle: Handle, timeout: Option<Duration>) -> Result<Outcome, NetError> {
         let (listener, closed) = lock(&self.handles).listener(handle)?;
+        let handshake = lock(&self.handles).handshake(handle);
         let deadline = timeout.map(|timeout| Instant::now() + timeout);
         loop {
             if closed.load(Ordering::Acquire) {
@@ -867,22 +911,35 @@ impl Shared {
             if self.stopping.load(Ordering::Acquire) {
                 return Err(pool_shut_down());
             }
-            match listener.accept() {
-                Ok((stream, peer)) => {
-                    // BSD-derived systems hand out accepted sockets that inherit the listener's
-                    // non-blocking mode; reads and writes rely on blocking mode with timeouts.
-                    stream.set_nonblocking(false)?;
-                    let _ = stream.set_nodelay(true);
-                    let connection = lock(&self.handles).insert_connection(stream);
-                    return Ok(Outcome::Accepted { connection, peer });
-                }
+            // An adopted listener's handshake (ADR-035 J.6, slice WS-RJ2) is kept off this loop:
+            // a connection passes at once when its secret is there, else waits among the
+            // pending ones, looked at at every turn (`crate::handshake`).
+            let (accepted, idle) = match listener.accept() {
+                Ok((stream, peer)) => match &handshake {
+                    None => (Some((stream, peer)), false),
+                    Some(handshake) => (
+                        handshake.admit(stream, peer).or_else(|| handshake.ready()),
+                        false,
+                    ),
+                },
                 Err(error) if is_retry(&error) => {
-                    let Some(left) = remaining(deadline) else {
-                        return Ok(Outcome::AcceptTimedOut);
-                    };
-                    thread::sleep(slice(left, ACCEPT_POLL));
+                    (handshake.as_ref().and_then(|h| h.ready()), true)
                 }
                 Err(error) => return Err(error.into()),
+            };
+            if let Some((stream, peer)) = accepted {
+                // BSD-derived systems hand out accepted sockets that inherit the listener's
+                // non-blocking mode; reads and writes rely on blocking mode with timeouts.
+                stream.set_nonblocking(false)?;
+                let _ = stream.set_nodelay(true);
+                let connection = lock(&self.handles).insert_connection(stream);
+                return Ok(Outcome::Accepted { connection, peer });
+            }
+            if idle {
+                let Some(left) = remaining(deadline) else {
+                    return Ok(Outcome::AcceptTimedOut);
+                };
+                thread::sleep(slice(left, ACCEPT_POLL));
             }
         }
     }

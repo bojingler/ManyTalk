@@ -114,6 +114,21 @@ body {
   display: none;
 }
 
+/* A server on a project another process writes serves it read-only (ADR-035 K6 (b); slice
+   WS-MV5): the banner names that process. */
+.mt-floor-notice {
+  display: flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid var(--mt-warn);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.mt-floor-notice[hidden] {
+  display: none;
+}
+
 .mt-token {
   display: flex;
   flex-wrap: wrap;
@@ -1893,4 +1908,52 @@ mt-inspector[data-busy="true"] * {
 .mt-approvals-error {
   margin: 6px 0 0;
   color: var(--mt-warn);
+}
+
+/* Files changed on disk (ADR-035 K.8; slice WS-MV5): the bar above the status line and the Load from
+   disk dialog, each target with its difference. */
+.mt-browser-disk {
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-top: 1px solid var(--mt-border);
+  background: color-mix(in srgb, var(--mt-warn) 12%, var(--mt-bg));
+  font-size: 13px;
+}
+
+.mt-browser-disk[hidden] {
+  display: none;
+}
+
+.mt-browser-load {
+  width: min(52em, calc(100vw - 48px));
+}
+
+.mt-browser-load-list {
+  max-height: 60vh;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.mt-browser-load-path {
+  margin: 8px 0 4px;
+  font-size: 13px;
+}
+
+.mt-browser-load-key {
+  margin: 4px 0;
+  font-size: 13px;
+}
+
+.mt-browser-load-keep {
+  display: block;
+  margin: 2px 0 4px;
+  font-size: 13px;
+}
+
+.mt-browser-load-diff {
+  max-height: 16em;
+  overflow: auto;
 }

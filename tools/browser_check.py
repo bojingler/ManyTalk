@@ -185,6 +185,17 @@ the totals line counting it, while lifecycle.self and lifecycle.regions answer n
 workspace, the owner's doit answering 'answered 500500' and the record gone. Against a server
 without the flag the leg is skipped with its reason and `attempts.complete` is false.
 
+Disk (--disk; ADR-035 K.7, K.8, the administrator's decision D140, K7 (a); slice WS-MV5): a server
+with --sources-dir over a directory holding a copy of ToolSessionEditFixture's file (MT_DISK_DIR,
+which tools/browser_legs.py makes and names): the browser's bar of files changed on disk hidden; the
+file edited on disk (^ #original made ^ #fromDisk); the bar shown within the poll's two seconds and
+the stream's delay, naming the file and ToolSessionEditFixture >> original; Load from disk… (a real
+click on the bar's button) opening the dialog with the target changed on disk and its difference;
+Load (a real click) taking it in — the dialog closed, the status saying it, the bar hidden —; the
+method then browsed through the lists showing ^ #fromDisk; screenshots of the dialog (<name>-dialog.png)
+and of the browser after. Without MT_DISK_DIR the
+leg is skipped with its reason and `disk.complete` is false.
+
 Edit (--edit; ADR-021 D.1, D.2, D.4, D.9, the editing half of the browser — slices WS-E8.1 and
 WS-E8.2): two tabs, every step through real clicks on the page's buttons, menu entries (since slice
 WS-E10.1 New package…, New class…, New method…, Remove method…, Export as Tonel and the removals are
@@ -5985,10 +5996,70 @@ def devtools_port_in_use():
     except OSError:
         return False
 
+DISK_FILE = "Web-Tools/ToolSessionEditFixture.class.st"
+
+def disk_state(cdp):
+    """The browser's bar of files changed on disk and its Load from disk dialog (mt-browser's disk)."""
+    return json.loads(cdp.evaluate("JSON.stringify(document.querySelector('mt-browser').disk)"))
+
+def disk_leg(page_url, shot_path):
+    """--disk (ADR-035 K.7, K.8; slice WS-MV5): a file changed on disk, noticed by the page and taken in
+    with Load from disk… — see the module documentation."""
+    summary = {"disk": {}}
+    result = summary["disk"]
+    root = os.environ.get("MT_DISK_DIR")
+    if not root or not os.path.isfile(os.path.join(root, DISK_FILE)):
+        result.update({"ok": True, "complete": False, "note": "MT_DISK_DIR names no directory with " + DISK_FILE})
+        return summary
+    path = os.path.join(root, DISK_FILE)
+    cdp = open_tab(page_url)
+    result["state"] = wait_connected(cdp)
+    try:
+        show_browser(cdp)
+        wait_until(cdp, "Number(document.querySelector('mt-browser .mt-list[data-list=\"packages\"]').dataset.count) > 0", 15.0)
+        result["before"] = {"ok": not disk_state(cdp)["shown"]}
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        if "^ #original" not in text:
+            raise RuntimeError(f"{DISK_FILE} holds no ^ #original")
+        with open(path, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text.replace("^ #original", "^ #fromDisk", 1))
+        shown = wait_until(cdp, "document.querySelector('mt-browser').disk.shown", 20.0)
+        state = disk_state(cdp)
+        result["noticed"] = {"text": state["text"], "ok": bool(shown) and DISK_FILE in state["text"]
+                             and "ToolSessionEditFixture >> original" in state["text"]}
+        click_element(cdp, "[...document.querySelectorAll('mt-browser .mt-browser-disk button')].find(b => b.textContent === 'Load from disk…')")
+        wait_until(cdp, "(() => { const d = document.querySelector('mt-browser').disk.dialog; return d.open && d.files.length > 0; })()", 15.0)
+        state = disk_state(cdp)
+        targets = [t for f in state["dialog"]["files"] for t in f["targets"]]
+        diff = cdp.evaluate("document.querySelector('mt-browser .mt-browser-load-diff')?.textContent ?? ''")
+        result["dialog"] = {"targets": targets, "ok": any(t["key"] == "ToolSessionEditFixture >> original" and t["state"] == "disk"
+                                                          for t in targets) and "#fromDisk" in diff}
+        stem, ext = os.path.splitext(shot_path)
+        screenshot(cdp, f"{stem}-dialog{ext or '.png'}")
+        click_element(cdp, "[...document.querySelectorAll('mt-browser .mt-browser-load button')].find(b => b.textContent === 'Load')")
+        closed = wait_until(cdp, "(() => { const d = document.querySelector('mt-browser').disk; return !d.dialog.open && !d.shown; })()", 20.0)
+        status = cdp.evaluate("document.querySelector('mt-browser .mt-browser-status').textContent")
+        result["loaded"] = {"status": status, "ok": bool(closed) and "taken in" in status}
+        select_in_browser(cdp, "packages", "Web-Tools")
+        select_in_browser(cdp, "classes", "ToolSessionEditFixture")
+        select_in_browser(cdp, "protocols", "fixture")
+        select_in_browser(cdp, "selectors", "original")
+        pane = browser_pane(cdp)
+        result["browsed"] = {"text": pane["text"], "ok": "#fromDisk" in (pane["text"] or "")}
+        screenshot(cdp, shot_path)
+        result["ok"] = all(result[key]["ok"] for key in ("before", "noticed", "dialog", "loaded", "browsed"))
+        result["complete"] = True
+    except Exception as error:  # a step that never came true: the summary says which
+        result["ok"] = False
+        result["error"] = redact_token(str(error))
+    summary["browser_problems"] = problems_of(cdp)
+    return summary
+
 def main():
     flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect",
              "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers", "--menus",
-             "--system"}
+             "--system", "--disk"}
     args = [a for a in sys.argv[1:] if a not in flags]
     if "--two-tabs" in sys.argv[1:]:
         mode = two_tabs
@@ -6018,6 +6089,8 @@ def main():
         mode = inspect
     elif "--menus" in sys.argv[1:]:
         mode = menus_leg
+    elif "--disk" in sys.argv[1:]:
+        mode = disk_leg
     else:
         mode = single_tab
     page_url, shot_path = args[0], args[1]

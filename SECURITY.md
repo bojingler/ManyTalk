@@ -110,7 +110,18 @@ The baseline protections, as implemented in milestones M1 to M9:
   beside it, never inside a transaction, and deletes nothing. Without the flag the image cannot
   write a file. Whoever holds the session token already controls the image (remote code execution by
   design); with the flag they can also rewrite the sources in that directory, and nothing else:
-  point it at a working copy under version control and read the diff before committing.
+  point it at a working copy under version control and read the diff before committing. Since
+  slice WS-MV5 (ADR-035 K.7, K.8) the host compares every write with what the image last read,
+  wrote or took in there and refuses one over a file changed since — a hand edit, a checkout,
+  another process —, so the image never overwrites work it has not seen. The host writes such a
+  file itself: it compares the file before writing a temporary beside it, compares it again right
+  before the rename — after the temporary is written and synced —, keeps the replaced file open
+  and reads it once more after the rename, putting it back when it changed in place meanwhile. What
+  remains is a file another process replaces by its own rename in the moment between that last
+  compare, a read of the file, and this rename: std has no rename that refuses a changed target. The
+  image reads the files back to show what changed on disk and takes it in only on the user's word
+  (Load from disk…, `adopt_changes` after the user's approval): a file someone changed on disk is
+  code the image compiles and runs once taken in, like any other source of the directory.
 - **An application project's write-back is confined to the application** (ADR-035 B.4, B.5; the
   administrator's decision D119; slice WS-AP1). `manytalk serve --project <dir>` grants the
   project's sources root alone, under the same rules as `--sources-dir`, and refuses
@@ -300,7 +311,15 @@ The baseline protections, as implemented in milestones M1 to M9:
   created the same way; it holds no token, since stdio has none. Under `--project` the command takes
   the project's lock (`build/mcp.lock`, the operating system's lock on the file, its pid inside; on
   Windows the lock is held on `build/mcp.held` beside it, so that the pid stays readable) and
-  removes only the temporary files of writes whose process is gone. `SIGINT`, `SIGTERM` and, since
+  removes only the temporary files of writes whose process is gone. Since slice WS-MV5 (ADR-035
+  K.7, K6 (b)) the lock is a marker that refuses no start: a process that finds it held serves the
+  project read-only — every write into the sources root refused by the host, every code change by
+  the image before effect —, keeps no journal and removes no file but its own image (the writer
+  removes the images of read-only processes that are gone, and the temporaries); it names the holder from
+  `build/mcp.lock` and `build/mcp.writer`, a plain file in which the holder says what it is and its
+  port (no token, no path beyond the project's). The read-only floor protects the writer's files
+  from a second writer, not the image from its user: whoever holds that process's token still
+  evaluates anything in its own image. `SIGINT`, `SIGTERM` and, since
   slice WS-K38, `SIGHUP` are caught by a handler that stores the signal's number and one flag
   (`signal`, behind `mt-platform`'s `on_termination`; ADR-007's notes of 2026-11-20, 2026-11-21
   and 2026-11-24).
@@ -337,14 +356,40 @@ The baseline protections, as implemented in milestones M1 to M9:
   the port could read them. Stop the server with `stop` or its Stop server button, or on macOS and
   Linux with Ctrl-C, each of which removes the file; in a Windows console Ctrl-C does not. Under
   `--project` the server takes the project's lock (`build/mcp.lock`), as `manytalk mcp --project`
-  does, so that one MCP endpoint writes a project's sources (slice WS-MC3b); a browser-only
-  `serve --project` takes none (the administrator's decision D139). A client without a
+  does, so that one process writes a project's sources (slice WS-MC3b); since slice WS-MV5 a
+  browser-only `serve --project` takes it too, as a marker that refuses no start (a second process
+  serves read-only, above). A client without a
   helper may set the header from the file by other means; keep the token out of the project's
   files and the client's configuration. The legacy revision's `Mcp-Session-Id` scopes a client's
   request ids and names no state: it is no credential (the MCP token is), and the image's state is
   held in workspaces named by handles. Claude Code's debug logs may or may not record a helper's
   headers — unconfirmed until the administrator's session reads it (ADR-035 D.3) —: until then
   treat a debug log of a session attached over HTTP as holding the MCP token.
+- **The supervisor and its child** (ADR-035 J.6; the administrator's decision D122, J4 (a), J5 (b);
+  slice WS-RJ2). `manytalk mcp` and `manytalk serve --project --mcp` run the image in a child
+  process of the same binary (`MANYTALK_SUPERVISED` in its environment), joined to the parent by
+  a pipe pair only they hold; the parent keeps the client's channel, the lock, the signals, the
+  token files and, under `serve`, the listening socket. The tokens reach the child through the
+  pipe, never on a command line or in the environment, so no process listing shows them; the
+  child writes no token file and prints no URL. Under `serve` the parent holds 127.0.0.1:`<port>`
+  for the server's whole life and copies each connection's bytes to the child's private listener
+  on 127.0.0.1 at a free port, which takes the same `Host`, `Origin` and token checks: no moment
+  of a restart leaves the port to another local process, and the tokens stay, so a tab and Claude
+  Code reconnect without new ones. The hop is authenticated both ways, with two secrets of 16
+  bytes of operating-system entropy per child: the parent sends its secret first, which the
+  child's listener (`mt-net`) reads before it answers anything, and the child answers with its
+  greeting, which the parent compares in constant time before it forwards a byte — so no process
+  that connects to the private port learns the greeting, and one that took a dead child's private
+  port receives at most that dead child's parent secret, which opens nothing, never a request or a
+  token; a connection that sends nothing holds one of at most 64 pending handshakes for a second
+  and delays no other; the parent stops routing to a child before it kills or stops it. A request the parent
+  answers itself (one a dead child left unanswered, and only one the image would take: the MCP
+  token presented, `Host` the held port) carries the restart's text alone, never a token. A crash or a hang is answered by killing the
+  child (`SIGKILL`, `TerminateProcess`) and starting another, three times within ten minutes at
+  most; the new image recovers from the change journal, which the parent never reads.
+  `manytalk mcp --web-port`'s browser listener stays the child's: a restart binds its port again
+  with a new page token in `--token-file`, and in between a local process could take the port, as
+  at a rewind.
 - **An application's code never runs privileged** (ADR-035 B.7, D119 question 5 (a)). `manytalk
   build --project` boots the kernel alone — the privileged boot process initialises and seals the
   kernel's classes and sends no message to an application class, whose methods are not installed

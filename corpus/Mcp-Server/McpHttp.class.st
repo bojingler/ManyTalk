@@ -1,6 +1,6 @@
 "The MCP endpoint's carrier under manytalk serve --mcp (ADR-035 C.1, C.5, D.3, J.9; slice WS-MC3): Streamable HTTP at /mcp, beside the browser tools' page and /ws on the same listener and image. Each POST is a connection task, as every request is (McpHttpExchange); it puts its message on my inbox — a queue of many producers, the connection tasks and the listener, and one consumer, me — with the reference of a reply queue of its own, whose one producer I am, and waits for its reply there while it polls its socket. I hand each message to the endpoint (receive:exchange:session:, the exchange its id) and put every message the endpoint sends for an exchange on its reply queue, the response last (send:exchange:final:): so the endpoint stays transport-free, and its tools, workspaces, progress and cancellation are the stdio carrier's.
 
-The host evaluates serveOn:assetsDir:sourcesDir:applicationPackages:pageToken:mcpToken:profile:host: first, in a fresh process: the sources writer over the granted sources root, the listener on 127.0.0.1 with the page's token and the route of /mcp (HttpMcpRoute: the MCP token, my inbox, McpHttpExchange) — both tokens made by the host and handed in, so that a supervisor can hold them across children (J.6, J.9) —, the image marked served, and me, answered as { the carrier. the listener's reference. the page's URL }. The host writes the token files and re-arms the same process with my serve, so that the endpoint and its workspaces are that process's.
+The host evaluates serveOn:assetsDir:sourcesDir:applicationPackages:pageToken:mcpToken:profile:host: first — under its supervisor (ADR-035 J.6, slice WS-RJ2) serveOn:listenerHandle:… with the listener the host bound, whose connections the supervisor's held port forwards —, in a fresh process: the sources writer over the granted sources root, the listener on 127.0.0.1 with the page's token and the route of /mcp (HttpMcpRoute: the MCP token, my inbox, McpHttpExchange) — both tokens made by the host and handed in, so that a supervisor can hold them across children (J.6, J.9) —, the image marked served, and me, answered as { the carrier. the listener's reference. the page's URL }. The host writes the token files and re-arms the same process with my serve, so that the endpoint and its workspaces are that process's.
 
 The legacy era (C.2): an initialize opens a session under a key I mint (McpEndpoint >> mintLegacySession), whose id I put on the exchange's reply queue before its response, for the Mcp-Session-Id header; a later legacy message naming a session the endpoint does not hold is answered #unknownSession (404); DELETE ends a session. A modern message is scoped by its exchange. A client's closing of a modern response stream comes as #cancel: the endpoint cancels the exchange's call (cancelExchange:) and nothing more is sent for it; a legacy client's leaving as #gone, which cancels nothing. An exchange the endpoint gives up for its client's cancel is #ended (202), one waiting at the end of serving #stopped (503), one whose message the endpoint failed on #failed (500). Messages for an exchange whose connection task is gone, or whose reply queue is full, are dropped: I never wait on a connection task.
 
@@ -21,6 +21,12 @@ McpHttp class >> inboxCapacity [
 { #category : #'instance creation' }
 McpHttp class >> serveOn: aPort assetsDir: anAssetsDirOrNil sourcesDir: aSourcesPathOrNil applicationPackages: someNamesOrNil pageToken: aPageTokenText mcpToken: aMcpTokenText profile: aProfile host: somePairs [
 	"The setup of manytalk serve --mcp, in the process that then serves the endpoint (ADR-035 C.5): with aSourcesPathOrNil the sources writer, confined to someNamesOrNil (B.4, B.5); the listener on 127.0.0.1 at aPort (0 picks a free port), bound here — a port that cannot be bound signals NetError —, serving the browser tools with aPageTokenText and /mcp with aMcpTokenText, each a token of its own (D.3); the image marked served (E.3); and the carrier, its endpoint's profile aProfile (#all or #read, D.5) and somePairs the host's words for image_info. Answers { the carrier. the listener's reference. the page's URL }."
+	^ self serveOn: aPort listenerHandle: nil assetsDir: anAssetsDirOrNil sourcesDir: aSourcesPathOrNil applicationPackages: someNamesOrNil pageToken: aPageTokenText mcpToken: aMcpTokenText profile: aProfile host: somePairs
+]
+
+{ #category : #'instance creation' }
+McpHttp class >> serveOn: aPort listenerHandle: aHandleOrNil assetsDir: anAssetsDirOrNil sourcesDir: aSourcesPathOrNil applicationPackages: someNamesOrNil pageToken: aPageTokenText mcpToken: aMcpTokenText profile: aProfile host: somePairs [
+	"As serveOn:assetsDir:sourcesDir:applicationPackages:pageToken:mcpToken:profile:host:, and with aHandleOrNil the listener the host bound and handed over as its SmallInteger handle (ADR-035 J.6; slice WS-RJ2): a supervised child's private listener, which its supervisor's held port forwards to; nothing is bound here, and aPort — the supervisor's port — is what the URL and the Host and Origin rules name (HttpServer >> adoptListenerHandle:)."
 	| queue var writer server reference carrier |
 	queue := SharedQueue new: self inboxCapacity producers: #many consumers: #one.
 	SystemChangeNotifier applicationPackages: someNamesOrNil.
@@ -31,6 +37,7 @@ McpHttp class >> serveOn: aPort assetsDir: anAssetsDirOrNil sourcesDir: aSources
 	server sessionClass: ToolSession.
 	server sourcesWriter: writer.
 	server mcpRoute: (HttpMcpRoute token: aMcpTokenText inbox: queue reference exchangeClass: McpHttpExchange).
+	aHandleOrNil isNil ifFalse: [ server adoptListenerHandle: aHandleOrNil ].
 	server start.
 	TestCase beServed.
 	reference := server spawnListener.

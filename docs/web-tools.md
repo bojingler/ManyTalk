@@ -162,7 +162,7 @@ below): on the page or `/ws` it is a wrong token.
 
 | Tool | Element | File | WebSocket operations | Classification |
 |---|---|---|---|---|
-| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event (since WS-MV1 also `changes.subscribe`/`changes.unsubscribe`, the numbered stream, with `changes.changed` and `changes.gap`); classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage`; since M8 the method menu (WS-E9.1): `code.implementors`, `code.senders`; the pane menus (WS-E10.1): `code.findClass`, `code.references`, `code.removeProtocol`; since WS-MV2 `changes.watch` (what the view shows, registered: its notices `changes.changed` and `changes.gap` with `view`), `changes.marks` and the editors' bases (`absent`, `base`) of `code.save` and `code.defineClass` | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
+| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event (since WS-MV1 also `changes.subscribe`/`changes.unsubscribe`, the numbered stream, with `changes.changed` and `changes.gap`); classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage`; since M8 the method menu (WS-E9.1): `code.implementors`, `code.senders`; the pane menus (WS-E10.1): `code.findClass`, `code.references`, `code.removeProtocol`; since WS-MV2 `changes.watch` (what the view shows, registered: its notices `changes.changed` and `changes.gap` with `view`), `changes.marks` and the editors' bases (`absent`, `base`) of `code.save` and `code.defineClass`; since WS-MV5 `code.diskChanges` and `code.loadFromDisk` (Load from disk…) | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
 | Changes (since WS-MV2) | `<mt-changes>` | `web/mt-changes.js` | `changes.subscribe { since, life }` with `changes.changed` and `changes.gap` (the stream, no `view`), `changes.list`, `changes.versions` | logical reflection (§28.1): the records `SystemChangeNotifier` published, kept in its ring — who made a change (the change journal's writer), what and when, and the sources of the method it installed and of the one it replaced —; nothing changed |
 | Approvals (since WS-MV3b) | `<mt-approvals>` | `web/mt-approvals.js` | `approvals.subscribe` with the `approval` events, `approvals.list`, `approvals.answer`; the banner over the tools (`#approvals-banner`) | *lifecycle* of the user's own approvals: the MCP endpoint's questions to the user (ADR-035 K.4 item 6 as amended; the administrator's decision D142), answered by the tab's own session, never by the model |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J); under `serve`, also the report of a callback's unhandled error (ADR-021 D.5; since WS-E8.4) |
@@ -908,7 +908,9 @@ while no connection of the session that asked for it is attached reaches the nex
 ← (in the older tab) { "event": "session.takenOver", "data": { "number": 3 } }
 ```
 
-`session.attached { session, number, resumed, evaluating, evaluator, graceMillis }`: the session's
+`session.attached { session, number, resumed, evaluating, evaluator, graceMillis, role, readOnly }`
+(`readOnly` since slice WS-MV5: the process that writes the project when this server serves it
+read-only, else null; see [files changed on disk](#files-changed-on-disk-and-a-second-process-adr-035-k7-k8-slice-ws-mv5)): the session's
 id — 32 hex digits, which the page keeps in the tab's `sessionStorage` and presents as the
 `session` query parameter beside the token when it connects, never shown —, its number (counted by
 the listener from 1, what the page and the processes view show), whether this connection
@@ -2429,7 +2431,7 @@ by hand.
   to delete by hand, and a class moved to another package (its header's `#package`) is written into
   the new package's directory while its old file stays, with a warning: delete it before the next
   `manytalk build`, which would find the class twice. A file edited on disk while the image runs
-  keeps those edits outside the chunk the writer replaces; inside it the image's version wins. A
+  is never overwritten since slice WS-MV5 (below). A
   package defined in the browser is written with the requirements its definition names, each a
   package `manytalk build` then finds in the directory (the registry accepts only packages it
   holds).
@@ -2453,6 +2455,54 @@ bound global, an extension a kernel superclass already understands (an override 
 method on a kernel class — a selector it does not understand from the kernel — is saved under an
 extension category of an application package (`*Shapes`) and written to that package's
 `<Class>.extension.st`. [cli.md](cli.md#serving-a-project) lists the rules.
+
+### Files changed on disk, and a second process (ADR-035 K.7, K.8; slice WS-MV5)
+
+Under `--sources-dir` and `--project` alike the host keeps each Tonel file's **base** — the bytes
+the image last read there (every file when the server starts, right before the image is built),
+wrote, or took in — and compares the file with it before every write: one that changed, appeared or
+went since — a hand edit, a `git checkout`, Claude Code's own `Edit`, another process — is refused,
+never overwritten, and the writer's warning says so and how to go on.
+
+- **The poll.** While a tab is connected its session has the writer poll the files every two
+  seconds (`SourcesWriter >> pollIfDue`, at most every two seconds per image whatever the tabs; the
+  MCP endpoint polls before each of its calls): a listing of the root and of each package directory
+  and a stamp per file (size, time and on POSIX inode and change time), a file whose stamp differs
+  read and hashed, its base's and its disk's texts cut into chunks and compared with the image —
+  once per file hash, base hash and code-modification epoch, a few files a poll, in time linear in
+  its methods. Each method, class header or package
+  record whose disk version differs from its base and from the image is published once as a change
+  of the writer `disk` — `changes.changed` with the kinds `methodOnDisk`, `classOnDisk`,
+  `packageOnDisk`, `origin` `disk`, the source on disk; the image did not change —, so that the
+  views that show it hear of it; a file whose bytes differ but whose code is the image's is taken
+  as its base.
+- **The refusal.** A code change of a class or package whose file changed on disk is refused before
+  any effect: `{ "tag": "conflict", "text": …, "files": [ "Shapes/Square.class.st" ] }`. It goes on
+  once the file is taken in, or is the image's again.
+- **`code.diskChanges { paths? }`** answers `{ files: [{ path, hash, targets: [{ key, kind, class,
+  side, selector, state, disk, category, image, base }] }], readOnly }`: each file that differs,
+  `hash` its SHA-256 now (null when gone), each target's key (`Square >> area`, `Square class >>
+  new`, `class Square`, `package Shapes`), kind (`method`, `class`, `package`, `file` — a file the
+  poll could not hand over), `state` (`disk`: the image still holds the base's version; `both`: the
+  image changed it too) and its three versions; `unavailable` without a sources root.
+- **`code.loadFromDisk { files: [{ path, hash, keep? }] }`** takes the disk's versions in through
+  `PackageManager` under the session's rules — classes defined or changed first, then methods saved,
+  then methods removed, then classes removed —, under the writer `disk`, writing nothing, for a file
+  still holding the bytes of `hash` (else that file's state is `changedAgain` and nothing of it is
+  taken); `keep` lists the keys of targets changed in both whose image version stays and is then
+  written over the file. Answers `{ files: [{ path, state }], refused: [{ path, target, text }],
+  remaining, written, warnings }`, `state` `adopted`, `inSync`, `changedAgain` or `remaining`. A
+  package's record and a `file` target are refused ("restart from the files").
+- **The page.** A bar above the browser's status line names the files changed on disk and their
+  targets, read again whenever a change of the writer `disk` arrives; **Load from disk…** opens a
+  dialog with each target's difference from the image's version to the disk's, a target changed in
+  both kept as the image's when ticked, and **Load** sends `code.loadFromDisk`.
+- **A second process.** Every `serve --project` takes the project's lock, as `manytalk mcp
+  --project` does; a server that finds it held — another server or a Claude Code session writes the
+  project — serves it read-only: `session.attached` carries `readOnly`, the process that writes and
+  how to reach it, the page shows a banner, and every code change is refused `readOnly` before any
+  effect. It still polls, so the writer's writes reach it as changes on disk, which Load from disk…
+  takes in (never with `keep`: it writes nothing).
 
 ## Adding a tool
 
@@ -2658,6 +2708,14 @@ kill %1
 # under the flag too:
 target/release/manytalk serve --level0 --port 8789 > build/serve-level0.log 2>&1 < /dev/null &
 python3 tools/browser_check.py --attempts 'http://127.0.0.1:8789/?token=…' build/attempts.png
+kill %1
+# the disk leg wants a server granted a scratch sources directory holding a copy of
+# ToolSessionEditFixture's file, named to the check as MT_DISK_DIR (browser_legs.py makes both;
+# slice WS-MV5):
+mkdir -p build/disk-sources/Web-Tools
+cp corpus/Web-Tools/ToolSessionEditFixture.class.st build/disk-sources/Web-Tools/
+target/release/manytalk serve --sources-dir build/disk-sources --port 8789 > build/serve-disk.log 2>&1 < /dev/null &
+MT_DISK_DIR=build/disk-sources python3 tools/browser_check.py --disk 'http://127.0.0.1:8789/?token=…' build/disk.png
 kill %1
 ```
 

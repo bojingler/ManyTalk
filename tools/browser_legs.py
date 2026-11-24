@@ -62,6 +62,11 @@ BROWSER_CHECK = ROOT / "tools" / "browser_check.py"
 # attempts leg restricted Level 0 for its step attempts.level0 (ADR-022 N.3; every other step of
 # it runs under the flag too).
 SERVER_OPTIONS = {"--workers": ("--parallel",), "--attempts": ("--level0",)}
+# The legs whose server is granted a sources directory of their own (slice WS-MV5, ADR-035 K.8):
+# a scratch directory under --out holding a copy of these corpus files, handed to the server as
+# --sources-dir and to the leg as MT_DISK_DIR, so that what the leg edits on disk is never the
+# repository's.
+SOURCES_FILES = {"--disk": ("Web-Tools/ToolSessionEditFixture.class.st",)}
 SERVING = re.compile(r"^serving (http://127\.0\.0\.1:(\d+)/\?token=([0-9a-fA-F]+))\s*$")
 TOKEN = re.compile(r"token=[^\s&\"'<>\\]+")
 
@@ -169,15 +174,34 @@ def read_url(proc: proctree.Tree, out: proctree.LineReader, seconds: float) -> t
     return match.group(1), ""
 
 
+def sources_dir(flag: str, out: Path) -> Path | None:
+    """The scratch sources directory of a leg of SOURCES_FILES, made afresh under ``out`` with copies of
+    its files; None for any other leg."""
+    if flag not in SOURCES_FILES:
+        return None
+    root = out / f"sources-{section_key(flag)}"
+    if root.exists():
+        import shutil
+        shutil.rmtree(root)
+    for rel in SOURCES_FILES[flag]:
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ROOT / "corpus" / rel).read_bytes())
+    return root
+
+
 def run_leg(flag: str, url: str, token: str, out: Path, limit: float, say,
-            browser_check: Path = BROWSER_CHECK) -> list[str]:
+            browser_check: Path = BROWSER_CHECK, sources: Path | None = None) -> list[str]:
     """Runs one leg; answers its problems (empty: passed)."""
     name = section_key(flag) if flag else "default"
     shot = out / f"{name}.png"
     argv = [sys.executable, "-B", str(browser_check)] + ([flag] if flag else []) + [url, str(shot)]
     say(f"browser leg {leg_name(flag)}: python3 tools/browser_check.py {flag + ' ' if flag else ''}<the URL, not shown> {shot}")
     started = time.monotonic()
-    tree = proctree.Tree.start(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    env = None
+    if sources is not None:
+        env = dict(os.environ, MT_DISK_DIR=str(sources))
+    tree = proctree.Tree.start(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     proc = tree.proc
     running.append(tree)
     try:
@@ -263,9 +287,11 @@ def leg_on_its_server(flag: str, args, out: Path, browser_check: Path, say) -> t
     leg's problems and how the server ended."""
     name = section_key(flag) if flag else "default"
     err_path = out / f"serve-{name}.err"
+    sources = sources_dir(flag, out)
+    granted = ("--sources-dir", str(sources)) if sources is not None else ()
     with open(err_path, "wb") as err:
         server = proctree.Tree.start([args.manytalk, "serve", "--image", args.image, "--port", "0",
-                                      *SERVER_OPTIONS.get(flag, ())], cwd=ROOT,
+                                      *SERVER_OPTIONS.get(flag, ()), *granted], cwd=ROOT,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err)
     running.append(server)
     output = proctree.LineReader(server.stdout)
@@ -280,7 +306,7 @@ def leg_on_its_server(flag: str, args, out: Path, browser_check: Path, say) -> t
             options = " ".join(SERVER_OPTIONS.get(flag, ()))
             say(f"browser leg {leg_name(flag)}: a throw-away server{' (' + options + ')' if options else ''}, pid {server.pid}, "
                 f"on 127.0.0.1:{match.group(2)} (the URL and its token are not shown)")
-            problems = run_leg(flag, url, token, out, args.leg_limit, say, browser_check)
+            problems = run_leg(flag, url, token, out, args.leg_limit, say, browser_check, sources)
     finally:
         if server.poll() is None:
             try:

@@ -346,8 +346,18 @@ cancellation rule.
   loads it, grants the project's sources root (B.5) and starts the endpoint. The build's messages go
   to standard error: standard output carries MCP messages alone, one per line. Without a
   `project.st` the command serves the kernel image with no write grant and takes no lock, and
-  `image_info` says so; it never fails for want of a project. (Section K, proposed on 2026-11-24,
-  designs what replaces or changes the lock, D139; the lock stays until K is decided and built.)
+  `image_info` says so; it never fails for want of a project. *Amended as built by WS-MV5 (K.7,
+  K6 (b); the administrator's decisions D139 and D140):* the lock is a **marker that refuses no
+  start**. The process that takes it writes the project and says what it is in
+  `<dir>/build/mcp.writer` (`manytalk mcp` over stdio, `manytalk serve` and its port); a second
+  `manytalk mcp --project` — a second Claude Code session in it — or `serve --project` finds it
+  held and **serves the project read-only**: it names the writer on standard error, in
+  `image_info` (`readOnly`), at the page (a banner) and in the refusal of every write (`readOnly`,
+  before any effect), keeps no journal, removes no temporary, and builds and loads an image of its
+  own (`build/<name>.readonly-<pid>.mtimage`, removed at its stop). It browses, evaluates and tests,
+  and sees the writer's writes as files changed on disk (K.8). When the writer ends — killed or
+  not, the system releases its lock — the next start writes, taking the lock over; a read-only
+  process does not take writing over while it runs (K.7's take-over is not built).
 - *The channel* (amended as built by WS-MC1b). The host reads standard input in its watcher thread
   and queues each line; the endpoint's carrier (`McpStdio`) takes them one at a time between its
   slices through a read primitive, and writes each outgoing message through a write primitive,
@@ -389,6 +399,9 @@ cancellation rule.
 - *A crash* is a stop without the drain: Claude Code marks the server failed, and **Reconnect** in
   `/mcp` starts a fresh image from the files. What lived only in the image — objects, handles,
   changes made by evaluation and not written (F.3) — is gone; every written change is in the files.
+  (As built by WS-RJ2, J.6: `manytalk mcp` is a supervisor, which restarts a crashed or hung image
+  inside and answers the calls in flight; Claude Code marks the server failed only after three
+  restarts within ten minutes.)
 - *The browser on the same image* (optional): `--web-port <n> --token-file <file>` (the two go
   together) also starts the listener, so the developer can open the tools on the agent's image; the
   URL with its token goes to the file alone (D.3), and standard error names the file. A tab's
@@ -453,10 +466,11 @@ it for an authenticated server.
   the listener routes `POST /mcp` beside the page and `/ws`, and the endpoint starts with the
   server, with no workspace open. Under `--project` the command first takes C.3's project lock, as
   `manytalk mcp --project` does (amended as built by WS-MC3b): one endpoint writes a project's
-  sources, and a second Claude Code session in the project attaches to the running server. A
-  `serve --project` without `--mcp` takes none (the administrator's decision D139: "There should be
-  no "project lock""; WS-K38's notes), and the lock itself is to be replaced by a design of its own
-  (slice WS-MV0, an amendment of this record).
+  sources, and a second Claude Code session in the project attaches to the running server.
+  *Amended as built by WS-MV5 (K.7, K6 (b)):* every `serve --project` takes it, `--mcp` or not —
+  the marker D140 re-instated for a browser-only server, which D139 had withdrawn as a refusing
+  lock —, and it refuses no start: a server that finds it held serves the project read-only, as
+  C.3 says, naming the writer and how to attach to it (its port, from `build/mcp.writer`).
 - *An exchange* (amended as built by WS-MC3). Each `POST` is a connection task, as every request is
   today (one request per connection, `Connection: close`). It checks the request (D.3) and, for a
   modern request, the protocol headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` against
@@ -481,7 +495,10 @@ it for an authenticated server.
   administrator's decision D134; as built by WS-MC3b), and so does `SIGHUP` (D139, as built by
   WS-K38; one ignored at the start, under `nohup`, stays ignored). A restart
   makes both tokens afresh, and the client's helper reads the MCP token's new file (D.3).
-- *A crash* loses the image's state, as for the browser; the files keep every written change.
+- *A crash* loses the image's state, as for the browser; the files keep every written change. (As
+  built by WS-RJ2, J.6, J5 (b): under `--project` the server is a supervisor that binds the port
+  once and keeps it and both tokens across its child's restarts — a restart of the server still
+  makes them afresh, a restart of its image does not.)
 - *Windows.* As `serve` today (ADR-024).
 
 ### D. Security (item 4; ADR-008's amendment)
@@ -780,6 +797,15 @@ deliberately.
 loaded package through the tools; after editing its files by hand, **Reconnect** the server (a fresh
 image from the files). A tool that takes edited files into the running image was question 7: not now
 (D119). Section K, proposed on 2026-11-24, notices them and offers to take them in (K.8).
+*Amended as built by WS-MV5 (K.7, K.8; the administrator's decision D140, K7 (a)):* the image now
+sees them. The host keeps each Tonel file's base — what the image last read, wrote or took in
+there — and refuses a write over a file that changed since (`conflict`, never overwritten); the
+image polls the files before every MCP call and every two seconds while a tab is connected, and a
+file that differs is a change of the writer `disk`, target by target, that notifies whoever
+registered the target, `image_info` listing it under `diverged`; a write of its class waits until
+it is taken in — `adopt_changes` on the user's approval by elicitation, **Load from disk…** in the
+browser — or the file is the image's again. Reconnect still works, and is the way for a package's
+record and for a file the poll cannot read.
 
 **F.5 A stop or a crash** loses the in-image state alone (C.3, C.5); the next start is a fresh image
 from the files, and its build reports a change a kill left half renamed (C.3).
@@ -1139,6 +1165,14 @@ one to one, and a unit is defined by the image:
   platform work but sends every tab back to a new URL, and its window still lets a squatter serve a
   page to a tab that reconnects. Without supervision the person restarts the server, which recovers
   at its start the same way.
+- *As built by WS-RJ2* (its notes below): the parent re-executes its own binary as the child
+  (`MANYTALK_SUPERVISED`), and under HTTP it keeps the listening socket by **forwarding**: each
+  child binds a private listener on 127.0.0.1, adopted into `mt-net`, and the parent copies every
+  connection's bytes there after a handshake of two per-child secrets — the parent's first, the
+  child's greeting then (as fixed after the slice's review) — standard library alone, no foreign
+  function; the inheritance and `WSADuplicateSocket` above were not
+  needed. The requests in flight are answered by the parent; the recovery's report comes with the
+  next reply.
 
 **J.7 Claude Code's rewind.** `/rewind` restores the files Claude Code's file-editing tools changed,
 as they were at a prompt's checkpoint; a file changed otherwise is an external change it does not
@@ -1662,7 +1696,8 @@ code-changing call while the sources root differs from the last snapshot (`refus
 WS-RJ1's branch, each file already attributed); it should refuse only a call whose target differs,
 so that a hand edit of another file does not stop Claude — a small change for WS-RJ1 itself.
 
-**K.7 The secondary case: two processes on one project.** Two images writing one sources root lose
+**K.7 The secondary case: two processes on one project.** *(Built by slice WS-MV5 under K6 (b): see
+its notes.)* Two images writing one sources root lose
 each other's work: the `SourcesWriter` reads a file, replaces one chunk and renames the whole file
 over it, `syncClass:` renders every chunk from its image, and `stale` compares one image's epochs.
 C.3's lock prevents it by refusing the second start. Two ways (question K6):
@@ -1696,7 +1731,7 @@ loads the image it built, not the path `<dir>/build/<name>.mtimage`, which anoth
 safe (each name carries its writer's pid; only a gone writer's is removed), and the token files are
 a process's and a port's (D.3, WS-MC3's m2), as today.
 
-**K.8 Files changed under a running image** (question K7). F.4 says the image does not see them, and
+**K.8 Files changed under a running image** (question K7). *(Built by slice WS-MV5: see its notes.)* F.4 says the image does not see them, and
 question 7 of D119 decided "not now" for a tool that takes edited files in; this reverses both, and
 J6's option (b) (D122). By polling: before every MCP call (J.7's comparison per file) and every 2
 seconds while a tab is connected — std alone; a file watcher (FSEvents, inotify,
@@ -4750,6 +4785,565 @@ in this branch since the merge, read the ring's light records' `method` and `pre
 their texts now (`sourceText`, `previousSourceText`). `testTheGateHoldsACodeCall…` asserts the
 source.
 
+## Implementation notes of slice WS-MV5 (2026-11-24)
+
+K.9's WS-MV5 row under K6 (b) and K7 (a) (the administrator's decision D140): the base and the
+compare before every write, the poll that feeds the registry, `adopt_changes` and **Load from
+disk…**, and two processes on one project — C.3's lock a marker, the second process read-only.
+Begun 2026-11-24 18:42 on main 78c41bb6; these notes 19:39. C.3, C.5 and F.4 are amended above
+as built, and ADR-021 D.6.
+
+**What was built.**
+
+- **The bases and the compare** (`crates/manytalk/src/sources.rs`, K.7). Under every sources root
+  a command grants (`--project`, `--sources-dir`) the host keeps each Tonel file's base: its bytes
+  when the grant was made — every file read right before the build reads them —, then each write of
+  the image's and each file the image took in. Before every `fileWrite` into the root, synchronous
+  or submitted, the file is compared with its base: one that changed, appeared or went is refused
+  (`conflict: …`), never overwritten; a read-only process refuses every write (`readOnly: …`). A
+  write in flight is noted and becomes the base once it succeeded, as the journal's follow does.
+- **The poll's host half**: two host primitives, std alone (no file watcher, no foreign function;
+  `corpus/Web-Server/PRIMITIVES.md`, `SystemSources`): `sourcesDiverged` answers the files that
+  differ from their bases with both texts, at most 8 MiB of texts a poll (the rest listed without
+  them; since the review 16 files and 2 MiB, the rest deferred), and the read-only floor's words; `sourcesRebase` makes a file the image took in its base
+  again when it still holds the bytes the image read — and the journal's J.7 expectation with it
+  (`Journal::rebase`).
+- **The poll in the image** (`SourcesWriter`, K.8). In the sources writer's turns, so that a poll
+  never meets the writer's own write: each differing file cut into chunks — its base's and the
+  disk's — and compared with the image target by target: a method (the chunk's source and
+  category), a class's header (its comment and definition), a package's record. A target whose
+  disk version differs from its base and from the image is a change on disk — `disk` when the image
+  still holds the base's version, `both` when the image changed it too —, published once per disk
+  version as a record of the writer `disk` (`SystemChange onDisk:…`, the kinds `methodOnDisk`,
+  `classOnDisk`, `packageOnDisk`: no method change, no epoch, no last writer, no journal entry), so
+  that the registry notifies every workspace and view that registered the target (`CodeAspect
+  class >> aspectsTouchedBy:packageOf:`'s branch for them). A file whose differences are none of
+  the image's is its base again. The MCP endpoint polls before every call (`pollDisk`, waited for,
+  the notices settled when it published any, so that they head that call's reply); a connected
+  tab's session sends the writer `pollIfDue` every two seconds, which polls at most every two
+  seconds per image whatever the tabs.
+- **The refusal before effect.** Every code change of a session — the browser's and the MCP
+  endpoint's own — first asks the writer (`refusalForTargets:`): `readOnly` in a read-only process,
+  `conflict { files }` for a class or package whose file changed on disk, polled now.
+- **Taking files in.** `code.diskChanges { paths? }` lists what differs; `code.loadFromDisk
+  { files: [{ path, hash, keep? }] }` takes the disk's versions in through PackageManager under the
+  session's rules (B.5's refusals) and the writer `disk` — classes defined or changed first, then
+  the methods saved, then those removed (not one the same load saves in another file), then the
+  classes removed — for a file still holding the bytes the caller saw (else `changedAgain`), keeping
+  as the image's the targets changed in both that `keep` names, which are then written over the
+  file; the writer takes the file as its base again (`adopted:hash:keep:`). `adopt_changes
+  { workspace, paths?, keep? }` (a new tool, toolset 2 kept) asks the user first, by elicitation on
+  WS-MV3's path (`McpApproval`, `ask:for:`; answered through `settle:…`), the dialog naming each
+  target, what is taken and the difference from the image's version to the disk's, bound to the
+  files' hashes; it is held by the notice gate (K.4 item 2) and its reply heads the notices the
+  adoption made. `image_info` lists `diverged` and `readOnly`.
+- **The page** (`web/mt-browser.js`): a bar above the browser's status line names the files changed
+  on disk, read again whenever the stream brings a record of the writer `disk`; **Load from disk…**
+  opens a dialog of each target's difference, a target changed in both kept when ticked, Load
+  taking the rest in. A server that serves the project read-only shows a banner naming the writer
+  (`session.attached`'s `readOnly`).
+- **The lock as a marker** (C.3, C.5 as amended; the slice's last commit, as K.9 asks):
+  `ProjectLock::take_or_mark` under every `--project` of `manytalk mcp` and `manytalk serve`, a
+  browser-only server's included; the holder writes; another start serves read-only (`Floor`): no
+  journal, no removal of temporaries, an image of its own, the sources' bases refusing every
+  write. The holder describes itself in `build/mcp.writer` — `manytalk mcp` over stdio, `manytalk
+  serve` and its port —, which a read-only process names.
+- **Tests.** Rust: `sources.rs`' three (the compare after the image's own writes, a hand edit, an
+  appeared and a removed file; the poll's two texts and the rebase; the read-only floor), the lock's
+  (`the_lock_is_held_once_and_marks_a_second_process_read_only`), `project.rs`' read-only image;
+  `tests/mcp.rs`: `a_file_changed_on_disk_is_noticed_refuses_writes_and_is_adopted_only_on_the_users_yes`
+  (the notice, J.7's refusal naming `adopt_changes`, a write through an evaluation refused by the
+  host, `diverged`, `keep` and `adopt`, a later save asking the user and written) and
+  `two_processes_one_writes_one_reads_and_a_killed_writer_frees_the_lock` (`readOnly` in
+  `image_info` and in a save's refusal, an evaluation running, the writer's write seen as
+  `diverged`, the writer killed, the next start writing and taking the lock over naming it, the
+  reader still read-only, its own image removed); the locked project's leg updated (a second start
+  read-only, exit 0); `tests/serve.rs`: `a_hand_edit_refuses_the_browsers_save_until_load_from_disk_takes_it_in`
+  and the lock's leg (a browser-only second server read-only — its session says so, its save
+  refused —, a `manytalk mcp` read-only), the serving line's leg (a browser-only server takes the
+  marker). Corpus: `SourcesWriterTest` (6: the poll target by target and its announcement once, a
+  write refused and the warning's words, a target of both, a file taken in and a kept target
+  written, the read-only floor, the header's and the metadata's reading), `ToolSessionTest` (2: a
+  save refused `conflict` and Load from disk's operations; every change refused `readOnly`),
+  `McpEndpointTest` (1: the notice, the refusal, `diverged`, `adopt_changes`' dialog, keep and
+  adopt). The browser check's leg `--disk` (a scratch sources directory `browser_legs.py` makes).
+
+**Readings of K and departures, each with its reason.**
+
+1. *The compare is per file, the targets per chunk.* Under K6 (b) K.7 compares a file with its base;
+   (a)'s chunk merge is not built. A file changed on disk refuses every write of it — J.7's refusal
+   is per file too —, while its notices, `diverged` and the adoption name targets.
+2. *The base is read at the grant, right before the build*, not from the bytes the build read
+   (which the build does not keep): a file changed between the two shows as a difference whose
+   targets the image holds already, and the first poll takes it as its base.
+3. *Under the change journal the refusal is J.7's* (`filesChanged`, which runs first), whose text
+   now names `adopt_changes` for files no unit holds; without a journal (a browser-only server, a
+   read-only process) it is the session's `conflict`. A rewind's files keep `rewind_image` (K.8).
+4. *A change on disk is no code change*: new record kinds, not `#methodChanged` with the writer
+   `disk`, since the image did not change — an epoch, a last writer or a journal entry would be
+   false. The adoption's own changes are ordinary code changes of the writer `disk`.
+5. *The adoption's writer is `disk`*, so that a later write over an adopted target asks the user as
+   over any other writer's version (K.4 item 6) — the safe side, also when the file was Claude
+   Code's own `Edit`.
+6. *"Chosen one by one" over MCP is `keep`*, the targets changed in both whose image version stays,
+   shown per target in the one dialog the user answers: WS-MV3's approval asks one choice, and its
+   path is WS-MV3b's to change. The page ticks them one by one.
+7. *Not taken in*: a package's record (no PackageManager change for an existing package's record)
+   and a file the poll could not hand over (past 8 MiB, no UTF-8, no Tonel) — refused, "restart from
+   the files".
+8. *A class header's image version is its rendering*: a header the image never wrote may count as
+   changed in both for its formatting alone; the choice shows both.
+9. *A read-only process may take files in* (it writes none), never `keep` there. It does not take
+   writing over when the writer ends — K.7's take-over is not built —: the next start writes.
+10. *`mcp.lock` keeps the pid alone*; what the holder is goes to `mcp.writer` beside it, so that the
+    lock's readers, WS-K35's Windows arm and the documents stay as they were.
+11. *A host primitive's failure carries no reason into the image*: the sources writer asks the floor
+    and the poll why a write failed, for its warning.
+12. *The writer's image path is unchanged*; a read-only process builds and loads
+    `build/<name>.readonly-<pid>.mtimage`, removed at its stop and, after a kill, by a later start.
+13. *`adopt_changes` joins the notice gate's tools* (K.4 item 2 names it): one word in
+    `McpEndpoint class >> gatedTools`, WS-MV3b's.
+14. *The browser has no menu entry*: the bar shows Load from disk… whenever something differs.
+
+**The poll's cost, untimed** (no timed runs this round). A poll lists the root and each package
+directory and `lstat`s every Tonel file; a file whose size or modification time differs from its
+base is read and hashed (SHA-256); a differing file's two texts, at most 8 MiB a poll, cross into
+the image, which cuts both into chunks and compares each changed chunk with the image's method. It
+runs before every MCP call — under the journal beside J.7's own walk, two walks a call — and every
+two seconds per image while a tab is connected. A code change's check polls the class's file and
+its extension file in every known package directory, two paths a package, a missing one a failed
+`lstat`. The bases hold the sources root's bytes in memory. A large root's reading on a quiet
+machine is left to WS-MC4's Windows visit and a later round.
+
+**Checks** (the release machine, 2026-11-24 19:50, shared with other slices; no timed runs):
+`cargo test -p manytalk` — the binary's 109 unit tests, `tests/mcp.rs` 18, `tests/serve.rs` 37,
+`tests/journal.rs` 5, `tests/project.rs` 5, `tests/cli.rs` 4 —, `mt-interp`'s primitive table and
+`mt-tx`'s effect classes; the image suite once on a fresh image under the reference executor
+(2 035 tests, 1 905 passed, 130 skipped, none failed), `Web-Tools`, `Mcp-Server`, `Web-Server` and
+the notifier's, registry's and manager's tests under `--parallel` (376 passed); `manytalk lint
+corpus`; the browser legs default, `--edit`, `--menus` and `--disk` on the release binary; clippy
+(`-D warnings`, all targets) of `manytalk`, `mt-interp` and `mt-tx` for macOS and of `manytalk` for
+`x86_64-pc-windows-msvc`, rustdoc (`-D warnings`) of `manytalk` for both, rustfmt;
+`tools/docs_check.py`, `tools/cli_doc_check.py`, `tools/plugin_check.py` (all ten checks) and the
+tools' tests of the browser check, the release gate, the plugin check and the documents' checks.
+
+**For the others.** WS-RJ2's supervisor wraps the body as it is: `Body` gains `read_only`, which the
+front sets from the lock's floor; a read-only child opens no journal. WS-MV3b's browser approval
+answers `adopt_changes`' approval through `settle:…` as it answers a write's.
+
+### After the review (2026-11-24)
+
+The review asked for M1 and M2 before the merge, strongly advised m1 and m2, and noted n1 to n4 and
+m3, the seam with WS-RJ2. What changed (these lines 20:2x):
+
+- **M1, an adoption the journal did not follow.** `adopted:hash:keep:` polled first, and the poll's
+  own rebase of a file whose code the image now held — which leaves the journal where it was, since
+  42b174e8 — answered `adopted`, so that under the change journal the next save of the class was
+  refused `filesChanged`, pointing back to `adopt_changes`. The adoption now always takes the file
+  in as an adoption (`adopt:hash:`, `sourcesRebase` with its journal flag), whether the poll found
+  something left or not; `tests/mcp.rs`' disk leg passes at HEAD again, and `SourcesWriterTest`
+  checks the adoption is recorded.
+- **M2, the compare's cost.** The per-file compare files every chunk once — dictionaries keyed by a
+  method's side and selector, the image's methods too — and compares each key once: linear in the
+  file's methods, where a `detect:` per key and an `includes:` per chunk made it quadratic. A poll
+  asks the host for hashes first (`sourcesDiverged` without texts) and for texts only of the files
+  not compared at the same file hash, base hash and code-modification epoch, which it keeps; the
+  host hands over at most 16 files' and 2 MiB of texts a call beyond its first file, the rest
+  `deferred` — listed, their writes refused, compared at a later poll. An unadopted edit then costs
+  a poll a read and a hash on the host's side and no comparison until something changes.
+  `SourcesWriterTest` bounds it by operation counts (`compareSteps`): a 50-method file with one
+  edit compared in at most 4n + 20 steps, a second and a third poll in none; a poll of two files
+  under a one-file bound compares one, the next poll the other. The file had 300 methods first,
+  which overflowed barrier-verify's log under `MANYTALK_GC_STRESS=10000` (ADR-033 B.8; batch E3's
+  full check): not the compare's scan, but its 300 selectors new to the image, each interned by
+  `asSymbol` with the sorted symbol table's later entries shifted by one (ADR-023 D.3) — up to the
+  whole table a Symbol, recorded stores with no allocation between them, so all in one interval
+  (with the selectors interned before, two cuts of the 300-method file and their compare stayed
+  under the test's own set-up interval). A real file's selectors are mostly the image's already (a
+  lookup, no store) and its new ones few; the test's size was the cause, so it shrank and its bound
+  stays.
+- **m1, the compare's window.** Under a sources root's bases the host writes the file itself
+  (`Sources::write_checked`; a submitted `fileWrite` falls back to the synchronous path for it):
+  compared, the temporary written and synced, compared **again right before the rename** with the
+  replaced file kept open, renamed, and the replaced bytes read again through that handle — put
+  back, and the write refused, when they changed in place. The review's editor probe, which saves
+  the moment the image's temporary appears, keeps its edit now. What remains is a rename by another
+  process in the moment between the last compare (a read of the file) and this rename; SECURITY.md
+  and ADR-021 D.6's amendment say so instead of "microseconds".
+- **m2, a class file moved.** A class file moved to another package directory (`git mv`) and taken
+  in is one change: the class's removal and the removals of the methods its file holds where it went
+  are kept (`ToolSession >> movesIn:`, the writer's `classFileOf:except:` after a full poll and
+  `methodKeysIn:`) and count as taken in (`adopted:hash:keep:taken:`); a method saved from another
+  file of the same load is no longer removed after it (the keys were Arrays, which a Set did not
+  match; they are Strings now). `ToolSessionTest >>
+  testAClassFileMovedToAnotherPackageDirectoryIsOneChange`.
+- **n1**: on a file system that ignores case (probed at the grant) a path is its base's whatever
+  its case, so a case-only rename leaves no phantom. **n2**: a file's stamp is its size, its time
+  and on POSIX its inode and change time, which `cp -p`, `rsync -t` and `touch -r` cannot set back;
+  on Windows std gives the size and the time alone, a stated limit; a write's stamp is read through
+  the temporary's own handle after the rename, never from the path. **n3**: only the writer removes
+  the images of gone read-only processes, and the temporaries; a read-only process removes no file
+  but its own image, as SECURITY.md now says. **n4**: `adopt_changes`' `approvalUnavailable` says
+  "to take what changed on disk into the image" (one clause in `ask:for:`, WS-MV3b's).
+- **m3, WS-RJ2's seam**: a note for WS-RJ2's author, kept outside the repository — `take_or_mark`
+  and `Floor` for the supervisor's parent, the read-only word on the child's start line into
+  `Body.read_only` and `serve_with`'s `read_only`, the child's own image named by its pid and removed
+  at its stop, a dead child's removed by the parent at the restart (`project::readonly_image_of`).
+
+Checks after the review (the release machine, 2026-11-24 20:39; no timed runs): `cargo test -p
+manytalk`, every binary (the unit tests 111, `tests/mcp.rs` 18, `tests/serve.rs` 37,
+`tests/journal.rs` 5 among them); `Web-Tools`, `Mcp-Server`, `Web-Server` and the notifier's,
+registry's and manager's tests under both executors (379 each); the image suite once on a fresh
+image (2 038 tests, 1 908 passed, 130 skipped, none failed); `manytalk lint corpus`; the browser
+legs `--disk` and `--edit`; clippy (`-D warnings`, all targets) of `manytalk` for macOS and
+`x86_64-pc-windows-msvc`, rustdoc for both, rustfmt; `tools/docs_check.py`, `tools/cli_doc_check.py`.
+
+## Implementation notes of slice WS-RJ2 (2026-11-24)
+
+J.9's row for WS-RJ2 (J.6; the administrator's decision D122: J4 (a), J5 (b)): `manytalk mcp` as a
+supervisor and `serve --project --mcp` supervised, the listener and both tokens held across a
+restart. Begun 2026-11-24 18:46; the design below 18:58, before the code.
+
+**The design.**
+
+- *Two processes of one binary.* The process the client or the person starts is the **parent**;
+  it re-executes its own binary (`std::env::current_exe`) with the same arguments and
+  `MANYTALK_SUPERVISED=mcp` or `serve` in the environment, and that **child** runs the body
+  (WS-MC1b's seam, `mcp::body`; `serve`'s body likewise). The parent holds what outlives an image:
+  the client's channel (standard input and output), the project's lock (WS-MV5's marker), the
+  signals, `--trace-file`, and under `serve` the listening socket, both tokens and their files.
+  The child takes none of them; it ignores `SIGHUP`, `SIGINT` and `SIGTERM` (D127's handler, its
+  flag unread: a terminal's Ctrl-C reaches the whole process group, and the parent decides) and
+  stops when its standard input ends, so that a parent's death leaves no image behind.
+- *The pipe pair* carries lines with a two-byte prefix: `m ` a message of the client's or for it,
+  `c ` a control line (JSON), `h ` a health line (JSON). The first line to a child is `c
+  {"start":…}`: under `serve` the two tokens, the port and the hop's two secrets (below) — through the
+  pipe, never on a command line. The child answers `c {"ready":…}` once it serves, with the unit
+  its journal recovered to, and `c {"stopped":…}` at a clean stop.
+- *The watchdog* (J.6). The child's reporter thread writes a health line every 200 ms from
+  `HostProgress` — the phase, the slices, how long since the last slice ended — and whether a
+  safepoint round is open (`SharedHeap::in_progress`, a collection's; no flag of `mt-heap`'s is
+  needed: J.9's "a flag of `mt-heap`'s" is the handshake's round, readable from any thread). The
+  child is hung when no line comes for 5 s, or while it serves when no slice ended for 10 s with
+  no round open (a round extends it to 120 s), or when a request gets no answer within its own
+  deadline: 30 s for a browsing call, `evaluate`'s `timeoutSeconds` and 30 s, `run_tests`' cap and
+  30 s; a call naming a workspace counts from the moment the call before it in that workspace was
+  answered (one call at a time is in a workspace's session, C.4); every deadline is held while
+  the child builds or loads and while a request of the server's to the client (an elicitation) is
+  unanswered, and a progress notification for a call extends its deadline. Debug builds, which
+  the tests run and Claude Code does not, have three times as long. The numbers are judgements
+  (J.11).
+- *A crash or a hang*: the child is killed (`Child::kill`: `SIGKILL`, `TerminateProcess` on
+  Windows) and waited for, and a new child starts; its body opens the journal, which recovers the
+  session to the last closed unit (J.4, WS-RJ1), and serves. Every request in flight is answered by
+  the parent once the new child is ready: a `tools/call` with a tool error (`isError`, tag
+  `restarted`) saying that the image crashed or hung and was recovered to unit *n*, that the next
+  reply carries the recovery's report and that the workspaces are closed; any other request with
+  JSON-RPC's internal error. The parent composes them — the request's id and era are all it needs
+  — so that a request whose connection the dead child held (HTTP) is answered too. Lines the client
+  sends meanwhile wait in the new child's input. A legacy client's `initialize` and
+  `notifications/initialized` are sent to the new child first, the response to the parent's copy
+  swallowed, so that its session goes on with the capabilities it declared. The new image's
+  endpoint answers an unknown handle "closed: the image restarted" (the host's word `restarted`,
+  which `image_info` shows). Three restarts within ten minutes stop the restarting: the requests in
+  flight are answered so, and the parent exits 1. A first start that never got ready is no
+  restart: the command fails as before.
+- *The listening socket across a restart* (J5 (b)) — **std alone, no foreign function**. The
+  parent binds 127.0.0.1:`<port>` once and keeps it; each child binds a private listener on
+  127.0.0.1:0 in the host (Rust), adopted into `mt-net`'s handle table
+  (`ServicePool::adopt_listener`, new) and handed to the setup doit as a handle beside the public
+  port, which the image's `Host` and `Origin` rules and URL name (`McpHttp serveOn:listenerHandle:…`;
+  `HttpServer >> adoptListenerHandle:` was there). The parent accepts each connection on the public
+  port, connects to the child's private port and copies the bytes both ways (two threads a
+  connection; a half-close is passed on, so that a closed stream still cancels its request, C.5).
+  The hop is authenticated (as fixed after the review, M1, below): the parent sends a per-child
+  secret first, which `mt-net` reads before it writes the child's greeting, a second secret, and the
+  parent forwards nothing until it has read that; so that no process that connects to the private
+  port learns the greeting, and one that bound a dead child's private port — or took it on Windows
+  by `SO_REUSEADDR` — never receives a client's bytes or tokens. While
+  no child is ready a connection waits at the parent. A `POST /mcp` whose child died before a byte
+  of its response came back is answered by the parent as above. The alternatives weighed: the
+  child inheriting the public socket at spawn (std puts a socket only on a child's standard input,
+  output or error, which the pipe pair needs, and on Windows needs `WSADuplicateSocket` or an
+  `unsafe` conversion of a socket to a handle: a foreign function, the administrator's decision)
+  and the bytes multiplexed over the pipe pair (a virtual socket kind in `mt-net`, its flow control
+  per connection: larger, and the kernel's loopback does it).
+- *The crash edge WS-CC2 found* (a start by hand after a crash recovers the session, then ends it,
+  and the offer is lost): a clean stop whose start recovered with entries offered, whose report no
+  reply carried and after which nothing was journaled, writes no `stop` line, so that the next
+  start continues the session; and a start that finds the journal ending with such a recovery's
+  start unit recovers to the unit that recovery recovered to, so that the same entries are offered
+  again — until a session's reply carries the report.
+- *The writer's marker* (D140 K6 (b), WS-MV5): the parent takes it and holds it across every
+  restart, so that no other process takes writing over meanwhile; the child takes none and is
+  told by the start line whether it writes.
+
+**What was built** (19:36).
+
+- **The supervisor** (`crates/manytalk/src/supervisor.rs`, new). The roles and `MANYTALK_SUPERVISED`; the frames
+  of the pipe pair; the child's side — the demultiplexer of its standard input (messages fed to the
+  channel, `t` lines' lengths, the start line, `stop`), the reporter thread (health lines, `ready`
+  with the recovered unit and, under `serve`, the private port), the `mcp` child over a fed channel;
+  the parent's side — the children started and their pipes' threads, the watchdog (`Watch`), the
+  requests in flight and their deadlines per workspace (`Tracker`), the answers it composes, the
+  restarts and their limit, the `mcp` parent's loop over the client's channel and the signals, and
+  `serve`'s held port (`serve_http`: the acceptor, one thread pair a connection, the greeting read
+  and compared in constant time, a half-close passed on, a `POST /mcp` kept to be answered should
+  its child die, a request's deadline read there too).
+- **`manytalk mcp`** (`mcp.rs`): the front is the parent — its lock, signals, leftovers and trace
+  as before, then `supervisor::mcp` —, and `child` runs `body` unchanged over the channel its pipe
+  feeds; `HostProgress` reads the shared heap's open round and the unit the journal recovered to;
+  `Body::restarted` is the host's word `restarted`.
+- **`manytalk serve`** (`serve.rs`): `--project --mcp` is supervised (`supervised`), the port bound
+  by the parent, the token files and the serving line written once the first child is ready
+  (`announce`, factored out of the body); the child (`child`) takes the tokens, the port and its
+  greeting from the start line, and `serve_with` binds its private listener, has the session adopt
+  it and hands the doit its handle (`McpHttp serveOn:listenerHandle:…`), its stop the parent's
+  word, its progress reported.
+- **`mt-net`**: `ServicePool::adopt_listener` (and `SyncNet`'s), a loopback listener the host bound
+  adopted into the handle table with an optional greeting, which the accept writes on every
+  connection before it answers the handle; `Session::adopt_listener` reaches it (`host.rs`'s
+  `NetPool`, `session.rs`: small changes, noted).
+- **`channel.rs`**: `Channel::fed` and its `Feeder` (the child's input, the parent's output);
+  `Channel::over` is the tests' now.
+- **The crash edge** (`journal/read.rs`'s `Reading::recovery_target`, `McpEndpoint >> keepsOffer`
+  and `stopJournal`), and `Journal::recovered_unit`.
+- **The corpus** (`Mcp-Server`, small and marked): `McpHttp class >> serveOn:listenerHandle:…`,
+  `McpEndpoint >> failUnknown:for:` and `restarted` (an unknown handle after a restart answers
+  `closed`, "the image restarted"), `image_info`'s `restarted`, `keepsOffer`; their class
+  comments.
+
+**Departures and decisions of the slice, each with its reason.**
+
+1. *Forwarding, not inheritance* (J.6 named inheritance on POSIX and `WSADuplicateSocket` on
+   Windows): std passes a socket to a child only as its standard input, output or error, which the
+   pipe pair needs; Windows needs a foreign function or an `unsafe` conversion of a socket to a
+   handle. Forwarding over a private loopback hop is std alone, the same code on both systems, at
+   two threads and one copy a connection. Multiplexing the bytes over the pipe pair would need a
+   virtual socket in `mt-net` with flow control per connection.
+2. *The handshake*, made by `mt-net` at the accept, authenticates the hop both ways (as fixed
+   after the review; the first version's greeting alone was sent to anyone, M1 below): without it a
+   process that bound a dead child's port — between its death and the parent's noticing — would
+   receive a reconnecting client's request with its token.
+3. *The parent composes the answers to the requests in flight* (J.6: "answered with a tool error
+   … the report of J.4 follows"): an HTTP request's connection dies with its child, so only the
+   parent can answer it, and one composer serves both transports and a server without a journal.
+   The answer names the unit recovered to; the recovery's report comes with the next reply.
+4. *A legacy stdio session goes on* by sending the client's `initialize` — under an id of the
+   parent's, its response swallowed — and `notifications/initialized` to each new child: it keeps
+   the capabilities the client declared (elicitation) and needs no journal. A legacy HTTP session
+   ends with its image (`404`, after which a client starts a new one).
+5. *Every unknown handle answers `closed` after a restart* (J.6: "a workspace's handle answers
+   'closed: the image restarted'"): the new image does not know the old handles; a handle that
+   never existed reads the same then.
+6. *A child whose parent vanished without a word ends at once* (`std::process::exit`), with no
+   clean stop: a child left stopping would write the journal and the files while the next start
+   takes the project — a killed `manytalk mcp` or `serve` always ended so, and the next start
+   recovers. Every orderly stop is a control line (`stop`: `signal` or `input`).
+7. *The end of the input's stop counts from the child's own input end* (its phase `stopping`), so
+   that what the client sent before closing its input is answered, as in one process.
+8. *A first start that never served is no restart*: a build that fails is the command's failure,
+   as before.
+9. *No `mt-heap` flag*: a collection leads a safepoint round, and `SharedHeap::in_progress`, the
+   handshake's, is readable from any thread (J.9's "a flag of `mt-heap`'s").
+10. *The deadlines simplified*: a progress notification restarts its call's count; `run_tests`'
+    whole cap rather than per-test extensions; a client message the strict JSON reader of the
+    journal does not read (a number with a fraction, say) is forwarded untracked — no deadline, no
+    answer at a crash.
+11. *On Windows the child is a process group of its own* (`CREATE_NEW_PROCESS_GROUP`, std's
+    `creation_flags`), so that a console's Ctrl-C reaches the parent alone.
+12. *The watchdog's numbers* (J.11) are judgements: 5 s of silence, 10 s without a slice (120 s
+    in a round), 30 s for a browsing call; debug builds three times as long. A body's file work
+    outside its slices — a rewind's restoration, `serve`'s stop grace — is a phase with no slice
+    deadline.
+13. *A body that ends unclean is a crash*: an endpoint that stopped serving on its own, a
+    listener whose serving chain ended, is restarted as a crashed image would be; only a clean
+    stop (`stopped`, `clean`) — the stop line, **Stop server…** — ends the command.
+
+**Not built, recorded.** `manytalk mcp --web-port`'s listener is the child's: a restart binds the
+port again with a new page token (as WS-RJ1's rewind), since the page's token is made in the image
+there; holding it needs the front to make it, as `serve` does. `rewind_image` under `serve --mcp`
+stays refused: the rewind's record lives in the process that recovered, and a new child would need
+it through the start line. The writer's marker (WS-MV5): the parent keeps the lock across every
+restart, the child takes none, and the start line has room for the parent's word on whether the
+child writes (the coordination note to WS-MV5, kept outside the repository).
+
+**Tests.** `tests/supervisor.rs`, five legs over real processes: a child killed by `SIGKILL` in
+the middle of an `evaluate` (the call answered `restarted`, "crashed", "recovered to unit 0"; the
+old handle `closed`, the image restarted; a new workspace evaluates; the legacy session goes on;
+`image_info`'s `restarted`; the lock the parent's; a clean stop after); a child stopped by
+`SIGSTOP` (no line for the silence's limit, the kill, the call answered "hung"); three restarts and
+a fourth kill (the call answered "was not restarted", exit 1); the crash edge (a crash, a session
+that ends with no reply, a start by hand with `/dev/null` for input — no `stop` line after either
+—, then a session whose `image_info` carries the offered evaluation, whose stop ends the session);
+`serve --project --mcp` killed while a `POST /mcp` evaluates (answered `restarted` by the parent,
+in the modern era's form; the next requests on the same port with the same MCP token and page
+token, the files unchanged, the lock the parent's, a `stop` line stopping it, the files removed).
+All but the `SIGSTOP` leg compile for Windows and kill with `taskkill /F`. Unit tests: the frames,
+the frame writer, the tracker (deadlines, workspaces, an elicitation's hold, the replay), the
+answers in both eras, the watchdog, the restart limit, the capture of a `POST /mcp`, the greeting's
+compare; `read.rs`' recovery target; `mt-net`'s adopted listener (greeted connections, a plain
+listener's none, loopback alone); the setup doit with a handle.
+
+**Checks** (the release machine, shared with other slices; debug builds but the suite):
+`manytalk`'s unit tests 113, `tests/cli.rs` 4, `tests/journal.rs` 5, `tests/mcp.rs` 16,
+`tests/serve.rs` 36, `tests/supervisor.rs` 5 pass; `mt-net`'s pool tests; clippy (`-D warnings`,
+all targets) of `manytalk` and `mt-net` for macOS and `x86_64-pc-windows-msvc`; rustdoc (`-D
+warnings`) of both for both; rustfmt; `tools/docs_check.py`, `tools/cli_doc_check.py`; the image
+suite once on the release binary over a fresh image, the reference executor: 2026 tests, 1896
+passed, 130 skipped, none failed (60.5 s, not a measurement).
+
+**For WS-MC4's Windows visit** (untested there): the child started with `CREATE_NEW_PROCESS_GROUP`
+— a console's Ctrl-C reaching the parent alone once `SetConsoleCtrlHandler` is built (D139) —;
+`TerminateProcess` as the kill and a pipe's end reaching the child when its parent is ended;
+Claude Code's stop (standard input closed, the tree ended 300 ms later) over two processes; the
+forwarding and the handshake on Windows' loopback, whether another process — the same user's and
+**another user's** — can bind a dead child's private port, or the live one beside the child
+(`SO_REUSEADDR`), and what it then receives (the handshake's answer: at most the dead child's
+parent secret, the review's M1); `tests/supervisor.rs` there.
+
+### After the review (2026-11-24)
+
+The independent review of the slice and the coordinator's rulings: M1 to M4, m5 to m9 and n10, n11
+fixed before the batch; the seam with WS-MV5 prepared for the batch's merge. Begun 20:09.
+
+- **M1, security: the greeting went to anyone.** `mt-net` wrote the child's greeting to every
+  connection of the private port, so a local process learnt it, bound the port once the child was
+  gone and — with the parent still routing there for a moment — received authorised requests with
+  `Authorization: Bearer`, the token valid after the restart. Now a `mt_net::Handshake`: the
+  parent's secret is read first (within a second, compared in constant time), the greeting written
+  only then, and any other connection closed unanswered; the parent compares the greeting before
+  it forwards a byte, and clears its route before a kill and at a stop. Handing the child a
+  connected channel instead was not open to std: a socket reaches a child only as its standard
+  input, output or error, which the pipe pair holds. `tests/supervisor.rs`'
+  `the_hop_greets_no_stranger_and_a_taken_port_receives_no_request` (a wrong secret and silence
+  answered nothing; a process binding the freed port, greeting with a guess, receives no request
+  and no token while a client keeps sending) and `mt-net`'s
+  `an_adopted_listener_greets_only_a_connection_that_proves_itself_first`.
+- **M2, a cancel**: `notifications/cancelled` takes its request out of the tracker — no deadline,
+  no answer at a crash — and the next call of its workspace starts counting.
+  `a_cancelled_call_is_forgotten`.
+- **M3, a slow start**: the `serve` child's reporter starts at its first moment, as the `mcp`
+  child's, the private port reaching the `ready` line when it is known (`ReadyExtra`).
+  `a_slow_start_is_no_hang` (both commands under `silence=1`).
+- **M4 and m6, the deadlines**: over HTTP the requests in flight share one tracker, a call naming a
+  workspace counted from the moment the workspace begins it; and a passed deadline no longer kills
+  by itself: the parent pings the endpoint — over stdio a `ping`, over HTTP a modern
+  `server/discover` through the hop — and only an endpoint that answers no ping within `probe` is
+  hung; one that answers restarts the overdue deadlines. So an approval held on any channel —
+  Claude Code's dialog, WS-MV3b's browser page (`--approve-in browser` holds a call up to a
+  minute), a legacy call or an approval task up to ten minutes, all of them in the endpoint's call
+  records while its loop serves on — is no hang. `a_queued_call_and_a_slow_one_are_no_hang_over_http`
+  (`call=2`: an `inspect` behind a six-second evaluation, an `export_tonel` slower than its limit)
+  and the tracker's unit tests; a test of the browser page's hold itself lands with WS-MV3b.
+- **m5, a stream**: a `POST /mcp` whose event stream began before its child died, with no final
+  response seen on it, gets the restart as the stream's last event.
+  `an_event_stream_a_dead_child_left_ends_with_the_restart`.
+- **m7, the limits**: `MANYTALK_SUPERVISOR_LIMITS` (`silence`, `slice`, `round`, `call`, `margin`,
+  `probe`, `accept`, `restarts`, `window`; `docs/cli.md` lists the defaults and their reasons). A
+  unit's snapshot and the rewind's comparison are host work (`supervisor::host_work`), which the
+  health line names and the watchdog gives `round`; WS-MV5's poll joins them at the batch (its
+  `sourcesDiverged` primitive, the same wrapper). A collection seen in the last two seconds — a
+  round open, or the collection counter moved since the last slice ended — counts as under way, so
+  that the sampling never reads the gap between two collections as a stuck loop.
+- **m8, the accept**: a connection waits for its greeting as long as its child is the route,
+  connects again when the child closed it unanswered, and moves to the next child when the route
+  changes — no genuine connection is dropped; a connection waiting `accept` while the child accepted
+  none is a hang. `many_connections_at_once_are_all_served` (64 at once).
+- **m9, the gate**: the parent tracks and answers a captured `POST /mcp` only when the image would
+  take it — `Host` the held port, `Origin` absent or the server's own, the MCP token presented
+  (compared in constant time) —, so a request the image refuses 401 or 403 gets no answer of the
+  parent's.
+- **n10**: the kill comes before the child's input is closed, so that a killed child never says
+  its parent vanished; a line over 64 MiB from a child is reported. **n11**: the claims M1 made
+  false are corrected (J.6 as built, these notes, ADR-008's amendment, `SECURITY.md`, the
+  CHANGELOG, `docs/cli.md`), "an approval" names the browser page beside the dialog, and the
+  README's row names recovery as built.
+
+**Found while testing.** A debug build's endpoint takes about 8 s for a `tools/list` (rendering
+the table) and serialises its calls, so 48 `image_info` at once outlast three minutes there; the
+load test reads the hop with `GET /mcp`, which a connection task answers without the endpoint.
+Under such load the endpoint's ping waits behind real calls: `probe` is the bound.
+
+**The seam with WS-MV5** (for the batch; WS-MV5's note to this slice, kept outside the
+repository, gives its API). The parent takes the marker (`ProjectLock::take_or_mark`) where it
+takes the lock now and puts its read-only decision into the start line as `readOnly`; the children
+read it into `Body::read_only` (`mcp`) and `serve_with`'s floor (`serve`). A read-only child's image
+is named by the child's pid (`<name>.readonly-<pid>.mtimage`): the child builds and removes it, and
+the parent removes a dead child's at the restart (`remove_child_leftovers`, by that name). The
+tests that read `build/mcp.lock` read its pid, which WS-MV5 keeps; and
+`a_second_supervised_mcp_stays_read_only_across_a_restart`, ignored until the batch, is the leg
+for a second supervised `mcp`.
+
+**Checks after the review** (the release machine, shared; debug builds but the suite):
+`tests/supervisor.rs` 11 legs (one ignored) three times in a row and twice more beside the `serve`
+and `mcp` suites running at once; `tests/mcp.rs` 16 beside them; `tests/serve.rs` 36,
+`tests/journal.rs` 5, `tests/cli.rs` 4, `manytalk`'s unit tests 117 and `mt-net`'s pass (beside
+the load, `serve`'s `SIGINT` leg met its own environment's ignored `SIGINT`, a background job's,
+and took that branch; alone it passes); clippy (`-D warnings`, all targets) of `manytalk` and
+`mt-net` for macOS and `x86_64-pc-windows-msvc`, rustdoc (`-D warnings`) of both for both,
+rustfmt, `tools/docs_check.py`, `tools/cli_doc_check.py`; the image suite once on the release
+binary: 2026 tests, 1896 passed, 130 skipped, none failed.
+
+### The batch's seam with WS-MV5 (2026-11-24, ws-be3)
+
+Merged after WS-MV5 (the integrator's batch; WS-MV5's note to this slice, kept outside the
+repository). The parent of `manytalk mcp` and of `serve --project --mcp` takes WS-MV5's marker
+(`ProjectLock::take_or_mark`) and decides; its start line carries the decision
+(`supervisor::floor_fields`): `"writes": true` for the holder, else `"writes": false` and
+`"readOnly"`, the writer in words. **Fail-safe** (the re-check's point): a child writes only when
+its line says, explicitly, `"writes": true` and names no writer (`supervisor::read_only_word`); a
+line without the field, with another value or with a writer beside it serves read-only, naming
+that writer or saying that the line named none. A read-only child builds, loads and at its stop
+removes its own image, `<name>.readonly-<pid>.mtimage` by the child's pid; a dead child's is
+removed by the parent at the restart. The writer's description for a second process
+(`build/mcp.writer`, the port to attach to) comes from the parent once it has bound the port; the
+child describes nothing. WS-MV5's poll (`sourcesDiverged`) is host work for the watchdog. Tests:
+`tests/supervisor.rs`' `a_second_supervised_mcp_stays_read_only_across_restarts` (a second
+supervised `mcp` read-only across its child's restart, the dead child's image removed; the
+writer's restart keeping the marker, its new child writing, the second still reading only) and
+`a_child_without_the_word_that_it_writes_serves_read_only` (a child started with an empty start
+line); `tests/mcp.rs`' two-process leg reads the read-only image by the child's pid. Checks on the
+merged tree (the release machine; debug builds but the corpus): `manytalk`'s unit tests 124,
+`tests/mcp.rs` 18, `tests/serve.rs` 37, `tests/journal.rs` 5, `tests/project.rs` 5, `tests/cli.rs`
+4, `tests/supervisor.rs` 13 three times; `Mcp-Server` 83, `Web-Tools` 143 and `Web-Server` 101
+under both executors (release); clippy of `manytalk` and `mt-net` for macOS and
+`x86_64-pc-windows-msvc`, rustdoc; the image suite once: 2038 tests, 1908 passed, 130 skipped,
+none failed.
+
+### After the re-check (2026-11-24)
+
+The re-check passed M1 to M4 and the rest, with one new major and one note, both fixed:
+
+- **M, a stall by silent connections** (confirmed by the re-check: two silent connections a
+  second to the private port took a genuine request from 0.1 s to 22–32 s, and at 81 s the parent
+  killed the healthy image, "accepted no connection for 30 s"): `mt-net` checked the parent's
+  secret inside the serial accept, a second a connection. The handshake is its own module now
+  (`mt_net::handshake`, `pool.rs`' accept calling it at two points): a connection whose secret is
+  there when it is accepted — the parent writes it as soon as it connects — passes at once; any
+  other waits among at most `PENDING_HANDSHAKES` (64), looked at without blocking at every turn
+  of the accept (every `ACCEPT_POLL`, 5 ms), dropped when its secret is wrong, when it closes,
+  after `HANDSHAKE_READ` (a second), or as the oldest when the set is full; none reaches the image.
+  The parent's "accepted no connection" counts its own connections alone, which are
+  authenticated, so a stranger's never counts. `mt-net`'s `silent_connections_delay_no_genuine_one`
+  (eight silent connections, a genuine one accepted within half a second, the silent ones dropped
+  unanswered) and `tests/supervisor.rs`' `silent_connections_to_the_private_port_neither_slow_nor_restart_the_server`
+  (four silent connections a second for twelve seconds under `accept=5`: every genuine request
+  under two seconds — the bound in turns: a genuine connection waits for no silent one, and a
+  silent one holds a pending slot a second at most —, no hang, no restart).
+- **n, a first start that fails**: a child that crashed or hung before it served is no restart,
+  as before, but the calls the client made meanwhile are answered (a tool error or JSON-RPC's
+  internal error, "the image did not start: …") and standard error says why (`… before it served;
+  a first start is not restarted`); an image that answered any message of its client serves, ready
+  line or not, so its death after that is a crash, restarted. `serve` says the same before it
+  ends. `a_first_start_that_fails_answers_the_call_in_flight` (a project that does not build: the
+  client's `initialize` answered, exit 1, the reason on standard error).
+
+Checks after the re-check (the release machine): `tests/supervisor.rs` 13 legs (one ignored until
+the batch) three times, and twice more beside `tests/serve.rs` (36) and `tests/mcp.rs` (16) run at
+once; `mt-net`'s tests; clippy of `manytalk` and `mt-net` for macOS and `x86_64-pc-windows-msvc`,
+rustdoc, rustfmt, `tools/docs_check.py`, `tools/cli_doc_check.py`.
+
 ## Implementation notes of slice WS-MV3b (2026-11-24)
 
 WS-MV3's follow-ups ("Merged with WS-MV2, and the re-review", above) and the administrator's
@@ -5191,3 +5785,30 @@ the parallel executor (327 each, 0 failed); the image suite once on a fresh imag
 failed); `Conformance-LevelZero` under `--level0` and `--level0=broad` (48 and 82 passed; no
 primitive changed); `manytalk`'s `--test serve` (38) and `--test mcp` (16); `tools/plugin_check.py`
 (10 of 10), `manytalk lint corpus`, `tools/docs_check.py`; phase X refused, its control unchanged.
+
+### Merged with WS-MV5 and WS-RJ2 (2026-11-24 23:50)
+
+Main at `c7afe80e` (batch E3) merged into the branch, both sides' notes and tests kept.
+
+- *The supervisor's listener.* Under WS-RJ2 the child's host binds its private listener and adopts
+  it (`ServicePool::adopt_listener`, with the hop's handshake in `mt-net`); the handle reaches the
+  image's setup (`McpHttp class >> serveOn:listenerHandle:…`, `HttpServer >> adoptListenerHandle:`),
+  whose process is its first caller and so its holder (`NetOwners`' rule for a handle the table
+  never saw), and hands it to the listener actor by a key (`spawnListener`), whose turns accept —
+  and hold — every connection, as before the merge. `mt-net`'s pool needed nothing.
+- *The page's approval under the supervisor*: `supervisor.rs`'
+  `a_page_approval_reaches_the_current_child_and_a_restart_fails_it_closed` — a tab through the held
+  port answers an `approvalPending` write and the retry applies it; an approval pending when the
+  child is killed fails closed: the new child knows no such number (its prefix is its own,
+  `approvalBase`), the page's answer to it is refused and the old call is refused with the restart.
+- *WS-MV5's records of files on disk* (`#methodOnDisk`, `#classOnDisk`, `#packageOnDisk`, the
+  writer `disk`) pass the notifier's copy: `diskKinds` are of the vocabulary, and a record that is
+  on disk keeps the writer `disk` (it changes no writer's entry). What `adopt_changes` takes in is
+  written by `disk`, another writer's to a workspace's evaluation as the image's own code is
+  (`testAChangeOnDiskIsANoticeRefusesAWriteAndIsTakenInOnTheUsersYes` asserts the refusal). An
+  `#adopt` approval is listed in the page like the others (its choices `adopt` and `keep`), and its
+  refusals' texts name what it would take in (`whyOf:`).
+- The conflicts: the primitive table's count (WS-MV5's two in the middle, this slice's three last),
+  `host.rs`' helpers, `ToolSession`'s instance variables (`approvalQueue`, `diskPolled`) and
+  appended methods, the page's banner beside the floor notice, the styles, the regenerated
+  `WebAssets`, and the documents.

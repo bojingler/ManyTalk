@@ -463,8 +463,9 @@ Options:
                              when empty or written by manytalk
   --mcp                      also serve the MCP endpoint at /mcp (ADR-035 C.5), with a token of
                              its own; under --project its code tools write the project's sources
-                             root, as the browser does, and the command takes the project's lock
-                             (<dir>/build/mcp.lock), as manytalk mcp --project does
+                             root, as the browser does (every --project takes the project's lock,
+                             <dir>/build/mcp.lock, as manytalk mcp --project does: a second
+                             process for the project serves it read-only)
   --mcp-token-file <file>    with --mcp: the file the MCP token is written to, alone (default
                              ~/.manytalk/tokens/<port>.mcp.token, outside every project): created
                              afresh, readable by its user alone, removed at a clean stop and at
@@ -532,11 +533,13 @@ command's own notes — goes to standard error. Both eras of MCP are served: the
 or printed unless --web-port asks.
 
 With --project <dir> and a project.st there, the command takes the project's lock
-(<dir>/build/mcp.lock: a second manytalk mcp for the project, or one while manytalk serve
---project --mcp serves it, is refused, naming the holder; a lock whose holder is gone is taken
-over), removes the temporary files an interrupted write left in the sources root, builds the
-project's image afresh from the kernel's corpus and the project's sources root, and lets the
-endpoint's code tools write the project's sources root alone (ADR-035 B.5).
+(<dir>/build/mcp.lock; a lock whose holder is gone is taken over), removes the temporary files an
+interrupted write left in the sources root, builds the project's image afresh from the kernel's
+corpus and the project's sources root, and lets the endpoint's code tools write the project's
+sources root alone (ADR-035 B.5). The lock refuses no start (ADR-035 K.7): while another manytalk
+mcp or a manytalk serve --project holds it, this one serves the project read-only, naming that
+process, and keeps no change journal. A file changed on disk is never overwritten: the image
+notices it and adopt_changes takes it in on the user's approval (K.8).
 Without a project.st it serves the kernel image with no write grant and takes no lock.
 
 The end of standard input, SIGHUP (the terminal closed), SIGINT and SIGTERM stop it cleanly:

@@ -62,17 +62,16 @@ the project's change journal, from which a crashed or rewound image is recovered
 is no debugger (no stepping, no other process's context), one application per image, no loading
 of an application into a running kernel (parcels, M10), and no binding beyond 127.0.0.1.
 
-**One writer per project, today.** A project's sources are written by one MCP endpoint at a time:
-a second `manytalk mcp --project` or `serve --project --mcp` for the same project is refused at
-its start by the project's lock (section 9). That will change: the administrator decided that
-there will be no refusing project lock (D139) and designed its replacement — views and agents
-told of each other's changes, the user asked to approve a write over another's work, a second
-process served read-only instead of refused ([ADR-035 K](adr/ADR-035-claude-code-mcp.md); D140) —;
-on one image Claude's side is built (section 12), the second process not yet. Until then the lock
-stays as section 9 describes it. A browser-only
-`serve --project` takes no lock (D139), so it and an MCP endpoint may both write one project, each
-from its own image, and lose each other's changes: serve the browser and Claude from one image
-instead (section 5).
+**One writer per project, a second one read-only.** A project's sources are written by one process
+at a time: the first `manytalk mcp --project` or `manytalk serve --project` takes the project's lock,
+and since slice WS-MV5 a second one for the same project — a second Claude Code session, a server
+started beside it — is not refused but **serves the project read-only** (the administrator's
+decisions D139 and D140; [ADR-035 K.7](adr/ADR-035-claude-code-mcp.md)): it browses, evaluates and
+tests, says so in `image_info`, at the page and in the refusal of every write, and names the writer
+and how to attach to it. When the writer ends, the next start writes. To work together, serve the
+browser and Claude from one image (section 5); on one image Claude and you are told of each
+other's changes (section 12). Files changed on disk while the image runs are noticed and taken in on
+your word (section 12).
 
 ## 2. The plugin
 
@@ -376,7 +375,7 @@ New-Item -ItemType Junction -Path $HOME\manytalk\current -Target $HOME\manytalk\
   system releases the project's lock with the process: the next start takes it over, naming the
   gone pid, and removes the temporaries left behind.
 - **The project's lock** is held on `build\mcp.held` beside `build\mcp.lock`, which holds the pid
-  unlocked, so that a refusal names the holder as on macOS (slice WS-K35).
+  unlocked, so that a read-only second process names the holder as on macOS (slice WS-K35).
 - **A console's Ctrl-C** ends `manytalk serve` and a `manytalk mcp` run by hand at once, without
   their clean stop, and leaves the token files (catching it needs `SetConsoleCtrlHandler`,
   approved by the administrator's decision D139 and built in WS-MC4's visit). Stop a server with
@@ -432,19 +431,18 @@ that port, so `.mcp.json` names no home path and may be committed. **(Claude Cod
 of section 3.6 need their `mcp__manytalk__` twins (`mcp__manytalk__image_info` and so on) for this
 server.
 
-- **The plugin's own server is refused meanwhile.** With the plugin installed in the project,
-  Claude Code also starts `plugin:manytalk:image`, whose `manytalk mcp --project` meets the lock
-  the server holds and exits at once: `/mcp` shows it failed, and its standard error says
-  `manytalk mcp: the project's lock …/build/mcp.lock is held by process <pid>, another manytalk
-  serving this project's MCP endpoint (…); refused`. That is expected while you attach: Claude
-  works through `manytalk`, and the skills, which name the tools by their short names, hold for
-  both servers (the workflow skill's grant of the read-only tools names the plugin's alone).
-  Start the server before `claude`: a session started first holds the lock through the plugin's
-  server, and `serve --project . --mcp` is refused. To keep `/mcp` free of the failed server,
-  disable `plugin:manytalk:image` for the project in `/mcp`, which Claude Code remembers per
-  project, and enable it again when you go back to the plugin's own image. By the administrator's
-  decision D140 (K6 (b)) the second process will start read-only instead of being refused
-  (slice WS-MV5).
+- **The plugin's own server reads only meanwhile.** With the plugin installed in the project,
+  Claude Code also starts `plugin:manytalk:image`, whose `manytalk mcp --project` finds the lock
+  the server holds and, since slice WS-MV5, serves the project read-only instead of failing (which
+  resolves slice WS-CC2's finding that `/mcp` showed it failed): its `image_info` names the server
+  (`readOnly`: `process <pid> — manytalk serve --mcp on port <n>: attach to its server to write`),
+  and every write through it is refused `readOnly`. Claude works through `manytalk`; the skills,
+  which name the tools by their short names, hold for both servers (the workflow skill's grant of
+  the read-only tools names the plugin's alone). Start the server before `claude`: a session
+  started first holds the lock through the plugin's server, and `serve --project . --mcp` then
+  serves read-only itself. To keep `/mcp` to one server, disable `plugin:manytalk:image` for the
+  project in `/mcp`, which Claude Code remembers per project, and enable it again when you go
+  back to the plugin's own image.
 - **A second Claude Code session** in the project attaches to the same server through the same
   `.mcp.json`: one image, one lock, each session in workspaces of its own.
 - **The browser beside.** Each workspace is a session row of the Processes view
@@ -561,6 +559,7 @@ Toolset 2. `?` marks an optional argument; the hints are the tools' own annotati
 | `watch` | `workspace`, `items`? | idempotent | Watch code |
 | `unwatch` | `workspace`, `all`?, `items`? | idempotent | Stop watching code |
 | `watch_changes` | `workspace` | read-only, idempotent | Watch for changes |
+| `adopt_changes` | `workspace`, `keep`?, `paths`? | destructive | Take in files changed on disk |
 | `notices` | `client` | read-only, idempotent | Count notices |
 
 The resources, read-only, for a person's `@` mention:
@@ -692,11 +691,12 @@ headers is unconfirmed: treat a debug log of an attached session as holding the 
 
 | What you see | What it means, and what to do |
 |---|---|
-| `/mcp` shows the server failed | Its standard error says why: the build's errors with file and line, a usage error, the lock. Whether `/mcp` shows a stdio server's standard error is not documented: `manytalk build --project .` in the project prints the build's errors, and while a server holds the project's lock, `build/mcp.lock` holds its pid. Do not start `manytalk mcp --project .` by hand after a crash: its start would recover the session and end it, and the next session would not offer what came after the unit. Fix the cause and **Reconnect**; a fresh image is built from the files. |
-| A start refused: `the project's lock …/build/mcp.lock is held by process <pid>` | Today one MCP endpoint serves a project: another `manytalk mcp` (a second Claude Code session in the project) or a `manytalk serve --project --mcp` holds the lock. Attach to that server (section 5), or end the other session or server. A lock whose holder is gone is taken over at the next start, naming the gone pid. This refusal goes away with ADR-035 K's design (D139, D140), not built yet. |
+| `/mcp` shows the server failed | Its standard error says why: the build's errors with file and line, a usage error, the lock. Whether `/mcp` shows a stdio server's standard error is not documented: `manytalk build --project .` in the project prints the build's errors, and while a server holds the project's lock, `build/mcp.lock` holds its pid. A start by hand after a crash (`manytalk mcp --project . < /dev/null`) recovers the session and keeps its offer for the next session (slice WS-RJ2). Fix the cause and **Reconnect**; a fresh image is built from the files. After three restarts within ten minutes (section 11) the supervisor stopped restarting: its standard error names each crash or hang. |
+| A second session reads only: `image_info`'s `readOnly`, writes refused `readOnly`, standard error saying `process <pid> — … writes this project; this process serves it read-only` | Another process holds the project's lock: a `manytalk mcp` (another Claude Code session in the project) or a `manytalk serve --project`. Since slice WS-MV5 the second start is not refused but browses, evaluates and tests read-only, and sees the writer's writes as files changed on disk. To write, attach to that server when it serves HTTP (section 5; the refusal names its port), or work in that session, or end it: the next start writes. A lock whose holder is gone is taken over at the next start, naming the gone pid. |
+| A save refused `conflict`, or notices `changed on disk by a file on disk` | A file of the class changed on disk since the image read or wrote it — a hand edit, a checkout, your own `Edit` of a Tonel file, another process — and is never overwritten. `adopt_changes` takes the files' changes in on your yes (section 12), **Load from disk…** in the browser; or make the file the image's again. |
 | `manytalk mcp: removed …/.<name>.writing-<pid>-<n>, a temporary file an interrupted write left` | A write of a process that ended mid-write (a kill, a crash, Windows' stop) left its temporary; the start removed it. Check `git status`: the change it belonged to may be half written. |
-| The image disagrees with the files, or a call is refused `filesChanged` | Files were changed on disk while it ran — a hand edit, a checkout, `/rewind` (section 6): the refusal names them and the unit they match. Rebuild the image from them with `/manytalk:rewind-image` (section 11), or restart `serve` when attached. |
-| A call answered `restarted`, a workspace's handle `closed` | A rewind rebuilt the image: open a new workspace; the reply of the rewind lists what is offered. |
+| The image disagrees with the files, or a call is refused `filesChanged` | Files were changed on disk while it ran — a hand edit, a checkout, `/rewind` (section 6): the refusal names them and the unit they match. A change of code the image takes in with `adopt_changes` on your yes (section 12); a rewind's files the image is rebuilt from with `/manytalk:rewind-image` (section 11), or a restart of `serve` when attached; bytes alone (blank lines) a unit closes over with `checkpoint`'s accept on your yes. |
+| A call answered `restarted`, a workspace's handle `closed` | A rewind rebuilt the image, or the image crashed or hung and the supervisor restarted it (the answer says which, and the unit it recovered to; `image_info`'s `restarted` too): open a new workspace; the next reply lists what is offered. |
 | After a crash, entries offered | The start recovered to the last closed unit (section 11): replay what you still want with `replay_entry` or `replay_unit`; evaluate again what is still needed. |
 | `journalClosed`, recovery down to the snapshots | The journal reached its cap of 256 MiB; the session goes on without it. The next start after a clean stop begins a new journal. |
 | A reply's warning that a file was not written, or a change listed as not written in `image_info` | A write failed — save again —, or the change was made by evaluation: save it through the code tools, or let it go with the image. A removal's warning names a file to delete by hand. |
@@ -708,6 +708,7 @@ headers is unconfirmed: treat a debug log of an attached session as holding the 
 | `manytalk mcp header` prints a token, yet `/mcp` refuses it | A server ended without its clean stop (`SIGKILL`, a crash, a Windows console's Ctrl-C) left its token file; the next start on that port replaces it. Meanwhile whatever listens on the port would receive the client's requests. |
 | A call moves to the background, or ends naming a limit | Claude Code moves a call still running after two minutes to a background task; the image ends an evaluation at its `timeoutSeconds` (60 s by default) and a test at its limit, with a reply naming the limit. Give a longer limit for known long work; a `cancel_evaluation` or **Cancel…** in the browser ends one at once. |
 | A result saved to a file | Claude Code keeps a result over 50 000 characters in a file the model reads on demand: ask for less (a class rather than a package), or let Claude read the file. |
+| Standard error: `the image runs in process <pid> (supervised by process <pid>)` | The two processes of one server (section 11): the first holds the channel, the lock and, attached, the port and the tokens; the second serves the image. End the first to stop both; ending the second alone is a crash, which the first recovers from. |
 | Windows: the last Transcript lines missing, a lock taken over at the next start | Claude Code's stop ends the process 300 ms after closing its input (section 4); nothing written is lost. |
 
 ## 10. Testing ManyTalk this way
@@ -767,8 +768,19 @@ The workflow skill's section 9 tells Claude the same.
   `replay_entry` (`seq`) and `replay_unit` (`unit`) apply a code change again, each only if its
   target is still as the entry found it, else `stale`; an evaluation is offered with its source and
   never run again by itself — it had effects outside the image —, so Claude evaluates again what is
-  still needed. Over stdio, **Reconnect** in `/mcp` starts the recovering image; attached, restart
-  `serve`. A restart from inside one `manytalk mcp`, supervised, comes with slice WS-RJ2.
+  still needed. The offer survives until a reply carries it: a session that ends before any reply
+  did — a start by hand after a crash, say — keeps it for the next session.
+- **The supervisor** (ADR-035 J.6, slice WS-RJ2). `manytalk mcp` runs the image in a child process
+  and watches it: a child that crashes, or hangs — its host loop silent, or a call unanswered past
+  its own limit (30 s for a browsing call, an evaluation's `timeoutSeconds` and 30 s) while the
+  endpoint answers no ping either; a call waiting for its workspace or for your approval, in the
+  dialog or the browser page, is no hang — is killed and a new image starts, recovering as above, without Claude Code noticing more than the answers:
+  each call in flight is answered with a tool error, tag `restarted`, naming the crash or the hang
+  and the unit recovered to; the next reply carries the recovery's report; the old workspaces'
+  handles answer `closed` ("the image restarted"). Three restarts within ten minutes stop the
+  restarting: then `/mcp` shows the server failed, and **Reconnect** starts it afresh. Attached,
+  `serve --project --mcp` does the same and keeps its port and both tokens: the tabs reconnect on
+  the same URL and Claude Code's next request reaches the new image with the same token.
 - **Files changed under the image** — Claude Code's `/rewind`, which restores the files Claude's
   own file tools changed and not the image's writes, a checkout, a hand edit. Before every call the
   image compares the sources root with its last snapshot and its own writes. A call whose target's
@@ -784,7 +796,8 @@ The workflow skill's section 9 tells Claude the same.
   rewind that went too far is undone with `replay_unit`. The old workspaces' handles answer
   `closed`, and calls in flight `restarted`: open a new workspace. Attached, the image cannot
   restart in place: `rewind_image` is refused with the fix, and a restart of the server recovers
-  the same way. Claude has no way to take the changed files as they are into a unit: that waits
+  the same way (the supervisor holds the port across its child's restarts, but a rewind there is a
+  follow-up of slice WS-RJ2's). Claude has no way to take the changed files as they are into a unit: that waits
   for the user's approval by MCP elicitation (ADR-035 K.4 item 6, slice WS-MV3); until then the
   user rewinds or restarts.
 - **Privacy** (J.8; [SECURITY.md](../SECURITY.md)). The journal keeps the sources of evaluations
@@ -969,8 +982,26 @@ model passes, not a credential: it chooses which workspaces are counted, nothing
 an answer to you — on what it read before a change it has not been told of yet; the watch task
 narrows that window where Claude Code serves it. A subagent's calls get no MCP task. A call that
 names no workspace registers and learns nothing, which is why the workflow skill names it on every
-call. Two processes on one project are still kept apart by the lock (section 1); files changed on
-disk are section 11's.
+call. A second process on the project reads only (section 1).
+
+**Files changed on disk** ([ADR-035 K.7, K.8](adr/ADR-035-claude-code-mcp.md); the administrator's
+decision D140, K7 (a); slice WS-MV5). The image knows each Tonel file as it last read, wrote or took
+it in, and before every call — and every two seconds while a browser tab is connected — it looks at
+the files (a directory listing and a size and time per file; a file that differs is read). A file
+changed since — your hand edit, a `git checkout`, Claude Code's own `Edit` of a Tonel file, another
+process — is a change of the writer **disk**, method by method: a workspace that read or watched a
+changed method is told by a notice (`changed on disk by a file on disk`, with its source on disk;
+the image's version is unchanged), `image_info` lists the file under `diverged`, and a write of the
+class is refused (`conflict`, or under the change journal `filesChanged`) before any effect — the
+file is never overwritten. **`adopt_changes`** takes the files' changes into the image: the image
+asks you in the dialog of section 12, with each change's difference; on **adopt** the methods and
+headers on disk are applied through the package manager, nothing written; on **keep** nothing.
+A method changed both on disk and in the image takes the file's version unless Claude names it in
+`keep`, which keeps the image's version and writes it over the file — the dialog shows which. After
+it, Claude's next write over what came from disk asks you again, as over any other writer's work.
+In the browser, a bar names the files and **Load from disk…** does the same on your click. Not taken
+in: a package's record (`package.st`) and a file too large for a poll — **Reconnect** or restart the
+server for those. Claude Code's `/rewind` of files is still section 11's `rewind_image`.
 
 ## 13. Kept true to the release: the check
 

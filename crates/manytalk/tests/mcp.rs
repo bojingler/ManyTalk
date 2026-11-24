@@ -213,6 +213,29 @@ impl Mcp {
         self.child.id()
     }
 
+    /// The pid of the `n`-th child of this supervised `manytalk mcp` (from 1), once standard error
+    /// names it (ADR-035 J.6; slice WS-RJ2).
+    fn child_pid(&self, n: usize) -> u32 {
+        let marker = "the image runs in process ";
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let errors = self.stderr.lock().unwrap().clone();
+            if let Some(pid) = errors.match_indices(marker).nth(n - 1).and_then(|(at, _)| {
+                errors[at + marker.len()..]
+                    .split(|c: char| !c.is_ascii_digit())
+                    .next()
+                    .and_then(|digits| digits.parse().ok())
+            }) {
+                return pid;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "child {n} was never started:\n{errors}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn send(&mut self, message: &str) {
         let stdin = self.stdin.as_mut().expect("standard input is open");
         stdin.write_all(message.as_bytes()).unwrap();
@@ -677,8 +700,8 @@ fn a_project_is_locked_its_leftovers_removed_and_its_changes_written() {
     );
     assert!(!leftover.exists());
     assert!(live.exists());
-    // The lock holds this process's pid; a second manytalk mcp for the project is refused at
-    // once, naming it.
+    // The lock holds this process's pid. Since slice WS-MV5 (ADR-035 K.7, K6 (b)) it refuses no
+    // start: a second manytalk mcp for the project serves it read-only, naming it.
     let lock = project.join("build/mcp.lock");
     assert_eq!(
         std::fs::read_to_string(&lock).unwrap().trim(),
@@ -690,13 +713,12 @@ fn a_project_is_locked_its_leftovers_removed_and_its_changes_written() {
         .stdin(Stdio::null())
         .output()
         .unwrap();
-    let refusal = String::from_utf8_lossy(&second.stderr);
-    assert_eq!(second.status.code(), Some(1), "{refusal}");
+    let note = String::from_utf8_lossy(&second.stderr);
+    assert_eq!(second.status.code(), Some(0), "{note}");
     assert!(
-        refusal.contains(&format!("held by process {}", mcp.pid())),
-        "{refusal}"
+        note.contains(&format!("process {} ", mcp.pid())) && note.contains("serves it read-only"),
+        "{note}"
     );
-    assert!(second.stdout.is_empty());
     // A code change through the tools is written to the project's sources root: since toolset 2
     // (ADR-035 K.4 item 3) a write names its workspace and its base, absent for a new method.
     let workspace = handle_of(&mcp.ask(20, &modern_call(20, "open_workspace", "{}")));
@@ -1536,4 +1558,245 @@ fn notices_the_gate_the_approval_and_the_watch_task_over_real_pipes() {
     let (status, lines, errors) = mcp.exit_within(Duration::from_secs(30));
     assert!(status.success(), "{errors}");
     assert_only_messages(&lines);
+}
+
+/// ADR-035 K.7, K.8 over real files and pipes (the administrator's decision D140, K7 (a); slice
+/// WS-MV5): a method a workspace read and then edited on disk is polled before the next call and
+/// heads its reply as a notice (changed on disk); a save of its class is refused before any effect
+/// (`conflict`) and so is a write through an evaluation (the host's compare), the file keeping the
+/// hand edit; `image_info` lists the file under `diverged`; `adopt_changes` asks the user, `keep`
+/// takes nothing in, `adopt` takes the disk's version — the image answering it, nothing listed —;
+/// a later save over the disk's version asks the user, as over any other writer's, and is written.
+#[test]
+fn a_file_changed_on_disk_is_noticed_refuses_writes_and_is_adopted_only_on_the_users_yes() {
+    let Some(project) = shapes("disk") else {
+        return;
+    };
+    let kernel = repo_root().join("corpus");
+    let mut mcp = Mcp::start(&[
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ]);
+    let w = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"disk"}"#)));
+    let square = r#""class":"Square","side":"instance""#;
+    let method_source = |id: u32| {
+        modern_call(
+            id,
+            "method_source",
+            &format!(r#"{{"workspace":"{w}",{square},"selector":"area"}}"#),
+        )
+    };
+    let base = base_of(&mcp.ask(2, &method_source(2)));
+    let file = project.join("src/Shapes/Square.class.st");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("^ side * side\n"), "{text}");
+    std::fs::write(
+        &file,
+        text.replace("^ side * side\n", "^ side * side * 1\n"),
+    )
+    .unwrap();
+    // The next call polls the files: the change on disk heads its reply.
+    let noticed = mcp.ask(
+        3,
+        &modern_call(3, "list_packages", &format!(r#"{{"workspace":"{w}"}}"#)),
+    );
+    assert!(noticed.contains("methodOnDisk"), "{noticed}");
+    assert!(noticed.contains("side * side * 1"), "{noticed}");
+    // A save of Square is refused before any effect — under the change journal by J.7's check,
+    // which names adopt_changes for a file no unit holds —; so is a write through an evaluation.
+    let refused = mcp.ask(
+        4,
+        &modern_call(
+            4,
+            "save_method",
+            &format!(r#"{{"workspace":"{w}",{square},"source":"area ^ 0","base":"{base}"}}"#),
+        ),
+    );
+    assert!(refused.contains("\"tag\":\"filesChanged\""), "{refused}");
+    assert!(refused.contains("adopt_changes"), "{refused}");
+    let root = project.join("src").canonicalize().unwrap();
+    let evaluated = mcp.ask(
+        5,
+        &modern_call(
+            5,
+            "evaluate",
+            &format!(
+                r#"{{"workspace":"{w}","source":"[ SystemFile write: '{}/Shapes/Square.class.st' contents: 'x'. #written ] on: Error do: [ :e | e messageText ]"}}"#,
+                root.display()
+            ),
+        ),
+    );
+    // The host's compare refuses the write (its reason is the poll's, `crate::sources`' tests).
+    assert!(evaluated.contains("cannot write the file"), "{evaluated}");
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("side * side * 1")
+    );
+    let info = mcp.ask(6, &modern_call(6, "image_info", "{}"));
+    assert!(info.contains("\"diverged\":[{"), "{info}");
+    assert!(info.contains("Square >> area"), "{info}");
+    // adopt_changes asks the user: keep takes nothing in, adopt takes the disk's version.
+    let arguments = format!(r#"{{"workspace":"{w}"}}"#);
+    let answer = |state: &str, decision: &str| {
+        format!(
+            r#""requestState":"{state}","inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"{decision}"}}}}}}"#
+        )
+    };
+    let asked = mcp.ask(7, &call_with(7, "adopt_changes", &arguments, ASKING, ""));
+    assert!(
+        asked.contains("\"resultType\":\"input_required\""),
+        "{asked}"
+    );
+    assert!(asked.contains("Square >> area"), "{asked}");
+    let state = json_string(&asked, "requestState").expect("a requestState");
+    let kept = mcp.ask(
+        8,
+        &call_with(
+            8,
+            "adopt_changes",
+            &arguments,
+            ASKING,
+            &answer(&state, "keep"),
+        ),
+    );
+    assert!(kept.contains("declined"), "{kept}");
+    let unchanged = mcp.ask(9, &method_source(9));
+    assert!(!unchanged.contains("side * side * 1"), "{unchanged}");
+    let asked = mcp.ask(10, &call_with(10, "adopt_changes", &arguments, ASKING, ""));
+    let state = json_string(&asked, "requestState").expect("a requestState");
+    let adopted = mcp.ask(
+        11,
+        &call_with(
+            11,
+            "adopt_changes",
+            &arguments,
+            ASKING,
+            &answer(&state, "adopt"),
+        ),
+    );
+    assert!(adopted.contains("\"state\":\"adopted\""), "{adopted}");
+    let reread = mcp.ask(12, &method_source(12));
+    assert!(reread.contains("side * side * 1"), "{reread}");
+    let info = mcp.ask(13, &modern_call(13, "image_info", "{}"));
+    assert!(info.contains("\"diverged\":[]"), "{info}");
+    // A save over the disk's version asks the user, then is written.
+    let save = format!(
+        r#"{{"workspace":"{w}",{square},"source":"area\n\t^ side * side","base":"{}"}}"#,
+        base_of(&reread)
+    );
+    let asked = mcp.ask(14, &call_with(14, "save_method", &save, ASKING, ""));
+    assert!(
+        asked.contains("\"resultType\":\"input_required\""),
+        "{asked}"
+    );
+    let state = json_string(&asked, "requestState").expect("a requestState");
+    let saved = mcp.ask(
+        15,
+        &call_with(15, "save_method", &save, ASKING, &answer(&state, "replace")),
+    );
+    assert!(saved.contains("\"isError\":false"), "{saved}");
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        written.contains("^ side * side\n") && !written.contains("* 1"),
+        "{written}"
+    );
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(20));
+    assert!(status.success(), "{errors}");
+}
+
+/// ADR-035 K.7, K6 (b) over real processes (the administrator's decisions D139 and D140; slice
+/// WS-MV5): two `manytalk mcp` on one project — the first writes; the second, which finds the
+/// lock held, serves read-only: `image_info` names the writer, a save is refused `readOnly` before
+/// any effect while an evaluation runs, the writer's own write reaches it as a file changed on disk
+/// (`diverged`), and its image is a file of its own. The writer killed, the operating system
+/// releases its lock: the marker is free, and the next start writes, taking it over naming the
+/// gone pid; the read-only process goes on reading only.
+#[test]
+fn two_processes_one_writes_one_reads_and_a_killed_writer_frees_the_lock() {
+    let Some(project) = shapes("two") else {
+        return;
+    };
+    let kernel = repo_root().join("corpus");
+    let args = [
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ];
+    let mut writer = Mcp::start(&args);
+    let w = handle_of(&writer.ask(1, &modern_call(1, "open_workspace", "{}")));
+    let mut reader = Mcp::start(&args);
+    let info = reader.ask(1, &modern_call(1, "image_info", "{}"));
+    assert!(
+        info.contains(&format!("\"readOnly\":\"process {}", writer.pid())),
+        "{info}"
+    );
+    assert!(info.contains("manytalk mcp, over stdio"), "{info}");
+    reader.stderr_until("serves it read-only");
+    // The read-only image is named by the process that builds it: since the batch with WS-RJ2,
+    // the supervised child (ADR-035 J.6), whose pid the parent names on standard error.
+    let own = project.join(format!(
+        "build/Shapes.readonly-{}.mtimage",
+        reader.child_pid(1)
+    ));
+    assert!(
+        own.is_file(),
+        "the read-only process loads an image of its own"
+    );
+    let r = handle_of(&reader.ask(2, &modern_call(2, "open_workspace", "{}")));
+    let save = |id: u32, handle: &str, source: &str| {
+        modern_call(
+            id,
+            "save_method",
+            &format!(
+                r#"{{"workspace":"{handle}","class":"Integer","side":"instance","source":"{source}","category":"*Shapes","base":"absent"}}"#
+            ),
+        )
+    };
+    let refused = reader.ask(3, &save(3, &r, "mcpReadOnly ^ 1"));
+    assert!(refused.contains("\"tag\":\"readOnly\""), "{refused}");
+    assert!(
+        refused.contains(&format!("process {}", writer.pid())),
+        "{refused}"
+    );
+    let evaluated = reader.ask(
+        4,
+        &modern_call(
+            4,
+            "evaluate",
+            &format!(r#"{{"workspace":"{r}","source":"3 + 4"}}"#),
+        ),
+    );
+    assert!(evaluated.contains("\"printString\":\"7\""), "{evaluated}");
+    // The writer writes; the reader sees its write as a file changed on disk.
+    let saved = writer.ask(2, &save(2, &w, "mcpWritten ^ 2"));
+    assert!(saved.contains("\"isError\":false"), "{saved}");
+    let seen = reader.ask(5, &modern_call(5, "image_info", "{}"));
+    assert!(seen.contains("Shapes/Integer.extension.st"), "{seen}");
+    // The writer killed: the lock is the system's, freed with the process; the next start writes.
+    let gone = writer.pid();
+    writer.child.kill().unwrap();
+    writer.child.wait().unwrap();
+    let mut third = Mcp::start(&args);
+    let info = third.ask(1, &modern_call(1, "image_info", "{}"));
+    assert!(info.contains("\"readOnly\":null"), "{info}");
+    let errors = third.stderr_until("took over");
+    assert!(errors.contains(&format!("process {gone}")), "{errors}");
+    let t = handle_of(&third.ask(2, &modern_call(2, "open_workspace", "{}")));
+    let written = third.ask(3, &save(3, &t, "mcpThird ^ 3"));
+    assert!(written.contains("\"isError\":false"), "{written}");
+    // The reader still reads only.
+    let still = reader.ask(6, &save(6, &r, "mcpReadOnly ^ 1"));
+    assert!(still.contains("\"tag\":\"readOnly\""), "{still}");
+    reader.close();
+    let (status, _, errors) = reader.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+    assert!(!own.exists(), "the read-only image goes with its stop");
+    third.close();
+    let (status, _, errors) = third.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
 }

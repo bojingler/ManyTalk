@@ -40,8 +40,9 @@ The image's MCP server is a running ManyTalk image of this project, reached one 
 - **A server the user started**, `manytalk serve --project . --mcp`, attached through the
   project's `.mcp.json` (by convention `manytalk` in `/mcp`; `transport` `http`). The user starts
   and stops it, a browser may share its image and edit beside you, and its limits are shorter
-  (section 5). While it runs, the plugin's own server is refused by the project's lock and shows
-  failed in `/mcp`: that is expected; work through the attached server.
+  (section 5). While it runs, the plugin's own server finds the project's lock held and serves
+  the project read-only (`image_info`'s `readOnly` names the server): work through the attached
+  server.
 
 Either way its tools browse, change, evaluate, inspect and test that image, and every code change
 made through a code tool is written back to the project's Tonel files.
@@ -183,10 +184,14 @@ Which tool for what:
   (`git rm`). A class moved to another package leaves its old file, named the same way.
 - **A write that failed** leaves the image's change in place, with a warning naming the file:
   saving again closes the gap. Check `git status` after a batch of changes.
-- **Files edited by hand while the server runs** are not taken into the image. Change a loaded
-  package through the tools. The image notices such an edit — a merge, a checkout, Claude Code's
-  `/rewind` — before the next call (`filesChanged`, section 9); after an edit of `project.st`,
-  reconnect the server in `/mcp` (an attached server: ask the user to restart it).
+- **Files edited on disk while the server runs** — a hand edit, a checkout, your own `Edit` of a
+  Tonel file, another process — are noticed before your next call, never overwritten: a notice
+  `changed on disk by a file on disk` names each method or header that differs, `image_info`
+  lists the files under `diverged`, and a write of such a class is refused (`conflict`, or
+  `filesChanged` under the change journal). Change a loaded package through the tools; to take
+  what changed on disk into the image call `adopt_changes`, which asks the user (section 10).
+  After an edit of `project.st` or a package's `package.st`, reconnect the server in `/mcp` (an
+  attached server: ask the user to restart it).
 
 ## 5. Limits, cancelling and long work
 
@@ -232,7 +237,8 @@ something unexpected.
 | a warning that a file was not written or not deleted | Save again, or delete the named file by hand. |
 | a change listed as not written in `image_info` | Made by evaluation: save it through the tools, or let it go with the image. |
 | the server marked failed in `/mcp` | Its standard error says why; **Reconnect** builds a fresh image from the files (an attached server: the user restarts it). Everything written is in the files; objects and handles are gone. The plugin's server failed while an attached server runs is expected: use the attached server. |
-| a start refused naming another process | Another `manytalk mcp` or `manytalk serve --project --mcp` serves this project (`build/mcp.lock`), and a second server for the same project is currently refused: stop the other one, or attach to it. |
+| `readOnly` refusing a write; `image_info`'s `readOnly` names a process | Another process writes this project (a `manytalk serve --project`, another Claude Code session): this server reads only. Tell the user; attach to that server when its text names a port, or work in that session; nothing here writes. |
+| `conflict` refusing a code tool, or a notice `changed on disk` | A file of that class changed on disk since the image read or wrote it: read the notice, tell the user, and take it in with `adopt_changes` (section 10) or let the user restore the file. |
 | the image disagrees with the files | Files were edited on disk or rewound: `filesChanged` names them; section 9. |
 | `filesChanged` refusing a code tool | The files of that call's class or package differ from the image: `rewind_image` (section 9). |
 | `restarted` | The image restarted for `rewind_image` while this call ran: ask again. |
@@ -269,10 +275,11 @@ project's files. Recovery goes back to a unit, never to a single message.
   — by default the unit they match (the reply names it), else the last closed unit — and offers
   what came after; `replay_unit` undoes a rewind that went too far. The workspaces close; open a
   new one. Under `manytalk serve --mcp`, restart the server instead.
-- **When files differ, ask the user**: name the files `filesChanged` lists and ask whether to
-  rebuild the image from them (`rewind_image`; under `manytalk serve --mcp` a restart of the
-  server). Calls of other classes go on meanwhile; never write the image's version over a file the
-  user changed without asking.
+- **When files differ, ask the user**: name the files `filesChanged` lists and ask whether to take
+  their changes into the image (`adopt_changes`, section 10) or rebuild the image from them
+  (`rewind_image` — for a file a unit holds, after a `/rewind` —; under `manytalk serve --mcp` a
+  restart of the server). Calls of other classes go on meanwhile; never write the image's version
+  over a file the user changed without asking.
 - **A file a removal's reply asked you to delete** is expected: deleting it changes nothing here.
 - The user has `/manytalk:rewind-image [unit]` for the same rewind by hand.
 
@@ -334,6 +341,13 @@ sandbox, and never something to get around: if one stops you, tell the user why.
 - **Files the user should accept**: when the files differ from the image (`filesChanged`, section
   9) and the user says to keep them as they are, `checkpoint` with `accept: true` asks them in a
   dialog; only their answer closes the unit over the files.
+- **Changes on disk to take in** (`adopt_changes { workspace, paths?, keep? }`): after a notice
+  `changed on disk` or a `conflict`, and with the user's word, call it; the image asks the user in
+  a dialog with each change's difference, and only their yes takes the files' versions into the
+  image (nothing is written). A method changed both on disk and by you takes the file's version
+  unless you name its key in `keep`, which keeps yours and writes it over the file — say which you
+  propose, the dialog shows it. Read again what you build on afterwards: what came from disk is
+  another writer's version, so your next write over it asks the user.
 - **The watch task** (where `image_info` says `watch: true`): keep one `watch_changes` open per
   workspace and open it again after each result. Its result names the changes but does not
   deliver them — they still head the next reply. When its result wakes you with no request from

@@ -38,11 +38,14 @@ Errors. Unknown operations get the error tag unknownOperation, unreadable reques
 
 The stream of code changes and the dependency registry (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV1). changes.subscribe { since?, life? } (life since the review's n3: the stream's run, answered beside seq, a since of another run replayed as a gap) subscribes this session's stream queue (changeQueueCapacity items) with SystemChangeNotifier, counting what it misses — with since, replaying from the notifier's ring in the same turn (subscribeCountingGaps:since:) — and answers { seq }, the seq published last; run pushes each record as changes.changed { kind, class, side, selector, epoch, seq, package, origin, workspace, time } (describeStreamChange:; origin the record's writer, time when it was made) and each gap mark as changes.gap { lost }, flushing the notifier every streamFlushMillis meanwhile so that the backstop's gaps reach the tab (flushStreamIfDue; the review's m1); changes.unsubscribe and the end of the session withdraw it. Until the browser's views register what they show (WS-MV2: CodeAspect >> addDependent: with CodeDependent tab: number view: aViewId notifying: …), a subscribed tab is a dependent of every aspect. My writer — 'workspace w…', 'browser session 3' (an evaluator's its session's, sessionNumber), 'mcp' — is the owner word of my dependent; an evaluation and a test run of mine run under ChangeJournal writer bound to 'evaluation in ' and it (asEvaluationDo:), so that the records they make name them, and the end of the session releases my registrations (releaseRegistrations).
 
-The page's views and several writers (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV2). changes.watch { view, items } registers what one view of the page shows — the browser's lists and panes are the view 'browser' — as CodeAspects (aspectOf:), replacing what it registered before (watchView:id:): each view is a dependent of its own, my writer and the view (dependentOfView:queue:, CodeDependent tab:view:notifying:'s form), with a queue of its own (a ToolView), which run drains into changes.changed { view, aspect, … } and changes.gap { view, lost, dropped? } (viewOutput:of:); my tab's own changes reach none of its views (the registry re-bases them), and the page applies its own evaluations' from the stream. The editor's base: code.save { absent: true } of a New method pane and code.defineClass { absent: true } of a New class pane are applied expecting the target's absence in PackageManager's turn (applyExpectingAbsent:change:, the replay's check of WS-RJ1) and refused stale { exists: true } once another writer made it (replyExists:text:); code.defineClass { base: { definition, comment, state } } of the class pane over an existing class is refused stale { definition, comment, state } — theirs — when the class's header or comment is no longer what the pane loaded (replyClassStale:class:; the header compared in my process, the deciding parts and the comment again in PackageManager's turn, classBaseOf:class:), and stale { removed: true } when the class was removed since; code.class answers state for it, and code.source answers retired, which the page takes for a method gone with its class; since the slice's review a new version of a class, its removal and its definition under the name stale every method's epoch (SystemChangeNotifier class >> replacesMethods:); a method's stale refusal no longer invites a second save: the page compares. changes.list { limit? } answers the ring's latest records newest first and changes.versions { seq } a record's two sources (the Changes view); changes.marks answers what the MCP workspaces' registrations name (SystemChangeNotifier aspectsWithOwnersBeginning:), the browser's marks. activity.subscribe subscribes my activity queue with the listener actor (HttpServer >> subscribeActivity:), whose records of sessions and workspaces opened and closed and of evaluations started, ended and cancelled (noteActivity:, from forward:op:args:id: and deliver:) run pushes as activity events; activity.unsubscribe and the end of the session withdraw it. The end of the session releases every view's registrations with mine."
+The page's views and several writers (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV2). changes.watch { view, items } registers what one view of the page shows — the browser's lists and panes are the view 'browser' — as CodeAspects (aspectOf:), replacing what it registered before (watchView:id:): each view is a dependent of its own, my writer and the view (dependentOfView:queue:, CodeDependent tab:view:notifying:'s form), with a queue of its own (a ToolView), which run drains into changes.changed { view, aspect, … } and changes.gap { view, lost, dropped? } (viewOutput:of:); my tab's own changes reach none of its views (the registry re-bases them), and the page applies its own evaluations' from the stream. The editor's base: code.save { absent: true } of a New method pane and code.defineClass { absent: true } of a New class pane are applied expecting the target's absence in PackageManager's turn (applyExpectingAbsent:change:, the replay's check of WS-RJ1) and refused stale { exists: true } once another writer made it (replyExists:text:); code.defineClass { base: { definition, comment, state } } of the class pane over an existing class is refused stale { definition, comment, state } — theirs — when the class's header or comment is no longer what the pane loaded (replyClassStale:class:; the header compared in my process, the deciding parts and the comment again in PackageManager's turn, classBaseOf:class:), and stale { removed: true } when the class was removed since; code.class answers state for it, and code.source answers retired, which the page takes for a method gone with its class; since the slice's review a new version of a class, its removal and its definition under the name stale every method's epoch (SystemChangeNotifier class >> replacesMethods:); a method's stale refusal no longer invites a second save: the page compares. changes.list { limit? } answers the ring's latest records newest first and changes.versions { seq } a record's two sources (the Changes view); changes.marks answers what the MCP workspaces' registrations name (SystemChangeNotifier aspectsWithOwnersBeginning:), the browser's marks. activity.subscribe subscribes my activity queue with the listener actor (HttpServer >> subscribeActivity:), whose records of sessions and workspaces opened and closed and of evaluations started, ended and cancelled (noteActivity:, from forward:op:args:id: and deliver:) run pushes as activity events; activity.unsubscribe and the end of the session withdraw it. The end of the session releases every view's registrations with mine.
+
+Files changed on disk, and a second process (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5). With a sources writer, every code change (codeChangingOperations: code.save, code.removeMethod, code.removeProtocol, code.defineClass, code.removeClass, code.definePackage, code.removePackage) first asks it (refusesChange:args:id:, SourcesWriter >> refusalForTargets:): in a process that serves the project read-only — another process holds the project's lock — it is refused readOnly, naming the writing process; a change of a target whose file changed on disk since the image read or wrote it is refused conflict { files } until the file is taken in or is the image's again, before any effect. While a tab is connected its pump has the writer poll the files every two seconds (pollDiskIfDue; a one-way message), so that a change on disk reaches the views that registered it, as a change of the writer disk (changes.changed's kinds methodOnDisk, classOnDisk, packageOnDisk). code.diskChanges { paths? } answers what differs — { files: [{ path, hash, targets: [{ key, kind, class, side, selector, state, disk, category, image, base }] }], readOnly } —, and code.loadFromDisk { files: [{ path, hash, keep? }] } — the page's Load from disk…, the MCP endpoint's adopt_changes after the user's approval — takes the disk's versions in through PackageManager under my rules (B.5's refusals) and the writer disk, the files as the caller saw them (hash) or not at all (changedAgain), a target changed in both kept as the image's where keep names it (and then written over the file); classes first, then the methods saved, then those removed, then the classes removed; a package's record and a file past the poll's limit are not taken in (refused: restart from the files). session.attached carries readOnly."
+
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled' ],
 	#category : 'Web-Tools'
 }
 
@@ -462,7 +465,8 @@ ToolSession >> stepIfInput [
 
 { #category : #running }
 ToolSession >> pump [
-	"Push every piece of transcript text the Transcript service queued since the last pump as a transcript.output event and every SystemChange the notifier queued as a code.changed event (ADR-021 C.7), dropping what arrived while unsubscribed; false once the connection is gone."
+	"Push every piece of transcript text the Transcript service queued since the last pump as a transcript.output event and every SystemChange the notifier queued as a code.changed event (ADR-021 C.7), dropping what arrived while unsubscribed; false once the connection is gone. Since slice WS-MV5 a tab's pump has the sources writer poll the files every two seconds (pollDiskIfDue)."
+	self pollDiskIfDue.
 	queue isNil ifFalse: [
 		[ queue isEmpty or: [ connection isNil ] ] whileFalse: [ | text |
 			text := queue next.
@@ -691,7 +695,7 @@ ToolSession >> detach [
 
 { #category : #'durable sessions' }
 ToolSession >> announce: resumed [
-	"The first push on a connection I adopt: session.attached { session, number, resumed, evaluating, evaluator, graceMillis, role } — role tab, or mcp for an MCP workspace's session (slice WS-MC1a) —, my id, which the page keeps in the tab's sessionStorage and never shows; resumed false for a new session, true for a reattach or a takeover; whether an evaluation runs, which the page's workspace then shows busy until eval.completed."
+	"The first push on a connection I adopt: session.attached { session, number, resumed, evaluating, evaluator, graceMillis, role, readOnly } — readOnly since slice WS-MV5, the process that writes the project when this one serves it read-only (ADR-035 K6 (b)), else null — role tab, or mcp for an MCP workspace's session (slice WS-MC1a) —, my id, which the page keeps in the tab's sessionStorage and never shows; resumed false for a new session, true for a reattach or a takeover; whether an evaluation runs, which the page's workspace then shows busy until eval.completed."
 	self pushEvent: 'session.attached' data: (Dictionary new
 		at: 'session' put: sessionToken text;
 		at: 'number' put: number;
@@ -700,6 +704,7 @@ ToolSession >> announce: resumed [
 		at: 'evaluator' put: self evaluatorName;
 		at: 'graceMillis' put: graceMillis;
 		at: 'role' put: self role asString;
+		at: 'readOnly' put: self readOnlyWord;
 		yourself)
 ]
 
@@ -915,6 +920,8 @@ ToolSession >> handleText: aString [
 
 { #category : #dispatching }
 ToolSession >> dispatch: op args: args id: id [
+	"Since slice WS-MV5 (ADR-035 K.7, K.8) a code change passes refusesChange:args:id: first."
+	((self class codeChangingOperations includes: op) and: [ self refusesChange: op args: args id: id ]) ifTrue: [ ^ self ].
 	op = 'eval.evaluate' ifTrue: [ ^ self evaluate: args id: id ].
 	op = 'test.run' ifTrue: [ ^ self runTests: args id: id ].
 	op = 'code.packages' ifTrue: [ ^ self reply: id result: self packages ].
@@ -935,6 +942,8 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'code.removeClass' ifTrue: [ ^ self removeClass: args id: id ].
 	op = 'code.definePackage' ifTrue: [ ^ self definePackage: args id: id ].
 	op = 'code.removePackage' ifTrue: [ ^ self removePackage: args id: id ].
+	op = 'code.diskChanges' ifTrue: [ ^ self diskChanges: args id: id ].
+	op = 'code.loadFromDisk' ifTrue: [ ^ self loadFromDisk: args id: id ].
 	op = 'code.subscribe' ifTrue: [
 		self subscribeChanges.
 		^ self reply: id result: true ].
@@ -4968,4 +4977,299 @@ ToolSession >> approvalOutput: anItem [
 				data at: 'approval' put: (anItem at: 2); at: 'how' put: (anItem at: 3) asString ] ].
 	[ self pushEvent: 'approval' data: data ] on: NetError do: [ :ex | ^ false ].
 	^ true
+]
+
+{ #category : #'operations - disk' }
+ToolSession class >> codeChangingOperations [
+	"The operations that change code, which a sources writer checks first (refusesChange:args:id:; ADR-035 K.7, K.8; slice WS-MV5)."
+	^ #('code.save' 'code.removeMethod' 'code.removeProtocol' 'code.defineClass' 'code.removeClass' 'code.definePackage' 'code.removePackage')
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> refusesChange: op args: args id: id [
+	"Before a code change, with a sources writer (ADR-035 K.7, K.8; slice WS-MV5): in a process that serves the project read-only every change is refused readOnly, naming the process that writes it; a change of a target whose file changed on disk since the image read or wrote it is refused conflict { files } until the file is taken in (code.loadFromDisk) or is the image's again — both before any effect (SourcesWriter >> refusalForTargets:). Answers whether it replied."
+	| refusal |
+	sourcesWriter isNil ifTrue: [ ^ false ].
+	refusal := [ self askSourcesWriter: #refusalForTargets: with: { ((self targetsOfOperation: op args: args) collect: [ :each | each asReadOnlyCopy ]) asReadOnlyCopy } ]
+		on: Error
+		do: [ :error | error return: nil ].
+	refusal isNil ifTrue: [ ^ false ].
+	(refusal at: 1) == #readOnly ifTrue: [
+		self replyError: id tag: 'readOnly' text: (refusal at: 2).
+		^ true ].
+	self replyError: id details: (Dictionary new
+		at: 'tag' put: 'conflict';
+		at: 'text' put: (refusal at: 3);
+		at: 'files' put: (refusal at: 2) asArray;
+		yourself).
+	^ true
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> targetsOfOperation: op args: args [
+	"What a code change writes, as the sources writer checks it: { #class. name } — its class file and its extension files — or { #package. name }; none where the arguments do not say (the operation then answers badRequest itself)."
+	| var name |
+	(#('code.save' 'code.removeMethod' 'code.removeProtocol') includes: op) ifTrue: [
+		name := self stringArgument: 'class' of: args.
+		^ name isNil ifTrue: [ #() ] ifFalse: [ { { #class. (self classNameOfAddress: name) } } ] ].
+	op = 'code.defineClass' ifTrue: [
+		name := [ (ClassDefinitionReader read: (self stringArgument: 'definition' of: args)) name ] on: Error do: [ :error | error return: nil ].
+		^ name isNil ifTrue: [ #() ] ifFalse: [ { { #class. name asString } } ] ].
+	op = 'code.removeClass' ifTrue: [
+		name := self stringArgument: 'name' of: args.
+		^ name isNil ifTrue: [ #() ] ifFalse: [ { { #class. name } } ] ].
+	name := self stringArgument: 'name' of: args.
+	^ name isNil ifTrue: [ #() ] ifFalse: [ { { #package. name } } ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> classNameOfAddress: aString [
+	"The class name a code operation's class argument names: 'Shape', or 'Shape class' for its class side."
+	^ (aString endsWith: ' class') ifTrue: [ aString copyFrom: 1 to: aString size - 6 ] ifFalse: [ aString ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> readOnlyWord [
+	"The process that writes the project when this one serves it read-only (ADR-035 K6 (b); slice WS-MV5), as the sources writer has it from the host; nil when this process may write, or without a writer."
+	sourcesWriter isNil ifTrue: [ ^ nil ].
+	^ [ self askSourcesWriter: #readOnly with: #() ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> pollDiskIfDue [
+	"While a tab is connected (ADR-035 K.8: every two seconds; slice WS-MV5): have the sources writer poll the files — a one-way message, which it skips when it polled within its interval —, so that a file changed on disk reaches the views that registered what it holds, as a change of the writer disk. An MCP workspace's session and a writer object of the tests are not asked: the endpoint polls before each call."
+	| now |
+	(sourcesWriter isKindOf: ActorReference) ifFalse: [ ^ self ].
+	self role == #tab ifFalse: [ ^ self ].
+	now := SystemClock monotonicMillis.
+	(diskPolled notNil and: [ now - diskPolled < SourcesWriter pollIntervalMillis ]) ifTrue: [ ^ self ].
+	diskPolled := now.
+	[ sourcesWriter send: #pollIfDue ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> diskChanges: args id: id [
+	"code.diskChanges { paths? } (ADR-035 K.8; slice WS-MV5): the files of the sources root that differ from what the image last read or wrote there — those paths names, relative to the root, or every one —, polled now, each { path, hash, targets } with its targets { key, kind, class, side, selector, state, disk, category, image, base } (SourcesWriter >> targetsOfFile:base:disk:), and readOnly. unavailable without a sources writer."
+	| paths entries |
+	sourcesWriter isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'code.diskChanges reads a sources root (manytalk serve --project or --sources-dir, manytalk mcp --project)' ].
+	paths := args at: 'paths' ifAbsent: [ nil ].
+	(paths isNil or: [ (paths isKindOf: Array) and: [ paths allSatisfy: [ :each | each isKindOf: String ] ] ])
+		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'paths must be an array of paths relative to the sources root (Shapes/Shape.class.st)' ].
+	entries := self askSourcesWriter: #diskChangesOf: with: { paths ifNotNil: [ :each | each asArray asReadOnlyCopy ] }.
+	self reply: id result: (Dictionary new
+		at: 'files' put: (entries collect: [ :entry | self describeDiskEntry: entry ]) asArray;
+		at: 'readOnly' put: self readOnlyWord;
+		yourself)
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> describeDiskEntry: anEntry [
+	"A file that differs on disk as code.diskChanges answers it."
+	^ Dictionary new
+		at: 'path' put: (anEntry at: 1);
+		at: 'hash' put: (anEntry at: 2);
+		at: 'targets' put: ((anEntry at: 3) collect: [ :target | self describeDiskTarget: target ]) asArray;
+		yourself
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> describeDiskTarget: aTarget [
+	"One target of a file that differs on disk (SourcesWriter >> targetsOfFile:base:disk:) as JSON's object: key, kind (method, class, package, file), class, side, selector, state (disk, both), and the three versions disk, image and base with the disk's category."
+	^ Dictionary new
+		at: 'key' put: (aTarget at: 1);
+		at: 'kind' put: (aTarget at: 2) asString;
+		at: 'class' put: (aTarget at: 3);
+		at: 'side' put: ((aTarget at: 4) ifNotNil: [ :each | each asString ]);
+		at: 'selector' put: ((aTarget at: 5) ifNotNil: [ :each | each asString ]);
+		at: 'state' put: (aTarget at: 6) asString;
+		at: 'disk' put: (aTarget at: 7);
+		at: 'category' put: ((aTarget at: 8) ifNotNil: [ :each | each asString ]);
+		at: 'image' put: (aTarget at: 9);
+		at: 'base' put: ((aTarget at: 2) == #file ifTrue: [ nil ] ifFalse: [ aTarget at: 10 ]);
+		yourself
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> loadRequestsOf: args id: id [
+	"code.loadFromDisk's files as { path. hash or nil. keep } triples, or nil after replying badRequest."
+	| files |
+	files := args at: 'files' ifAbsent: [ nil ].
+	((files isKindOf: Array) and: [ files notEmpty and: [ files allSatisfy: [ :each |
+		(each isKindOf: Dictionary)
+			and: [ ((each at: 'path' ifAbsent: [ nil ]) isKindOf: String)
+			and: [ ((each at: 'hash' ifAbsent: [ nil ]) isNil or: [ (each at: 'hash') isKindOf: String ])
+			and: [ | keep | keep := each at: 'keep' ifAbsent: [ #() ]. (keep isKindOf: Array) and: [ keep allSatisfy: [ :key | key isKindOf: String ] ] ] ] ] ] ] ])
+		ifFalse: [
+			self replyError: id tag: 'badRequest' text: 'code.loadFromDisk needs files: [{ path, hash, keep? }], each a file code.diskChanges answered — hash as it answered it (null for a file gone), keep the keys of targets changed in both whose image version stays'.
+			^ nil ].
+	^ files collect: [ :each | { each at: 'path'. each at: 'hash' ifAbsent: [ nil ]. (each at: 'keep' ifAbsent: [ #() ]) asArray } ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> loadFromDisk: args id: id [
+	"code.loadFromDisk { files: [{ path, hash, keep? }] } (ADR-035 K.8; slice WS-MV5): take into the image what changed on disk in those files, as the caller saw them — the page's Load from disk…, the MCP endpoint's adopt_changes once the user approved —: each file polled again, one whose hash is no longer the one named answered changedAgain with nothing taken, one that differs no more inSync; every other target's disk version applied through PackageManager under the writer disk and my rules (B.5's refusals) — classes defined or changed first, then the methods saved, then those removed (not one this load saves in another file), then the classes removed — a class file moved to another package directory one change, its class and the methods its file holds where it went kept (movesIn:) —, but those keep names, changed in both, whose image versions stay and are written over the file; nothing is written for what is taken in, since the files hold it. Then the writer takes each file as its base again (SourcesWriter >> adopted:hash:keep:). Answers { files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings }; state adopted, inSync, changedAgain or remaining. In a process that serves the project read-only nothing can be written, so keep is refused there."
+	| requested readOnly entries states toApply refused saved moved taken written warnings remaining |
+	sourcesWriter isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'code.loadFromDisk takes files in from a sources root (manytalk serve --project or --sources-dir, manytalk mcp --project)' ].
+	requested := self loadRequestsOf: args id: id.
+	requested isNil ifTrue: [ ^ self ].
+	readOnly := self readOnlyWord.
+	(readOnly notNil and: [ requested anySatisfy: [ :each | (each at: 3) notEmpty ] ]) ifTrue: [
+		^ self replyError: id tag: 'readOnly' text: 'this process serves the project read-only (', readOnly, ' writes it): it writes no file, so no target can keep the image''s version over the file — take the changes in without keep' ].
+	entries := self askSourcesWriter: #diskChangesOf: with: { (requested collect: [ :each | each at: 1 ]) asArray asReadOnlyCopy }.
+	states := Dictionary new.
+	toApply := OrderedCollection new.
+	requested do: [ :each | | entry |
+		entry := entries detect: [ :candidate | (candidate at: 1) = (each at: 1) ] ifNone: [ nil ].
+		entry isNil
+			ifTrue: [ states at: (each at: 1) put: 'inSync' ]
+			ifFalse: [
+				(entry at: 2) = (each at: 2)
+					ifFalse: [ states at: (each at: 1) put: 'changedAgain' ]
+					ifTrue: [
+						(entry at: 3) do: [ :target |
+							((each at: 3) includes: (target at: 1)) ifFalse: [ toApply add: { each at: 1. target } ] ] ] ] ].
+	refused := OrderedCollection new.
+	saved := Set new.
+	moved := self movesIn: toApply.
+	taken := Dictionary new.
+	(self orderedForLoad: toApply) do: [ :pair | | target var text |
+		target := pair at: 2.
+		(self isRemovalKeptBy: moved of: target in: (pair at: 1)) ifTrue: [
+			(taken at: (pair at: 1) ifAbsentPut: [ OrderedCollection new ]) add: (target at: 1) ].
+		((self isRemovalKeptBy: moved of: target in: (pair at: 1))
+			or: [ (target at: 2) == #method and: [ (target at: 7) isNil and: [ saved includes: (self methodKeyOf: target) ] ] ]) ifFalse: [
+			text := self writing: 'disk' during: [ self adoptTarget: target path: (pair at: 1) ].
+			text isNil
+				ifTrue: [ ((target at: 2) == #method and: [ (target at: 7) notNil ]) ifTrue: [ saved add: (self methodKeyOf: target) ] ]
+				ifFalse: [ refused add: (Dictionary new at: 'path' put: (pair at: 1); at: 'target' put: (target at: 1); at: 'text' put: text; yourself) ] ] ].
+	written := OrderedCollection new.
+	warnings := OrderedCollection new.
+	remaining := OrderedCollection new.
+	requested do: [ :each |
+		(states includesKey: (each at: 1)) ifFalse: [ | report |
+			report := self askSourcesWriter: #adopted:hash:keep:taken: with: {
+				each at: 1.
+				each at: 2.
+				(each at: 3) asArray asReadOnlyCopy.
+				(taken at: (each at: 1) ifAbsent: [ #() ]) asArray asReadOnlyCopy }.
+			states at: (each at: 1) put: (report at: 1) asString.
+			written addAll: (report at: 2).
+			warnings addAll: (report at: 3).
+			(report at: 4) isEmpty ifFalse: [
+				remaining add: (Dictionary new at: 'path' put: (each at: 1); at: 'targets' put: (report at: 4) asArray; yourself) ] ] ].
+	self reply: id result: (Dictionary new
+		at: 'files' put: (requested collect: [ :each | Dictionary new at: 'path' put: (each at: 1); at: 'state' put: (states at: (each at: 1)); yourself ]) asArray;
+		at: 'refused' put: refused asArray;
+		at: 'remaining' put: remaining asArray;
+		at: 'written' put: written asArray;
+		at: 'warnings' put: warnings asArray;
+		yourself)
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> orderedForLoad: somePairs [
+	"{ path. target } pairs in the order code.loadFromDisk applies them: classes defined or changed, methods saved, methods removed, classes removed, then the rest (refused)."
+	| rank |
+	rank := [ :target | | kind |
+		kind := target at: 2.
+		(kind == #class and: [ (target at: 7) notNil ]) ifTrue: [ 1 ] ifFalse: [
+			(kind == #method and: [ (target at: 7) notNil ]) ifTrue: [ 2 ] ifFalse: [
+				kind == #method ifTrue: [ 3 ] ifFalse: [
+					kind == #class ifTrue: [ 4 ] ifFalse: [ 5 ] ] ] ] ].
+	^ (1 to: 5) inject: OrderedCollection new into: [ :all :each |
+		all addAll: (somePairs select: [ :pair | (rank value: (pair at: 2)) = each ]); yourself ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> methodKeyOf: aTarget [
+	"A method target's class, side and selector as one String, a Set's element: 'Shape instance area'."
+	^ (aTarget at: 3) asString, ' ', (aTarget at: 4) asString, ' ', (aTarget at: 5) asString
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> movesIn: somePairs [
+	"The classes whose file went from one path and is on disk at another — a class file moved to another package directory (git mv; the review of slice WS-MV5, m2) —, a Dictionary from the class's name to { the path it left. the keys of the methods its file holds now }: a move is one change, the class and those methods kept rather than removed with the file it left."
+	| moves |
+	moves := Dictionary new.
+	somePairs do: [ :pair | | target |
+		target := pair at: 2.
+		((target at: 2) == #class and: [ (target at: 7) isNil ]) ifTrue: [
+			([ self askSourcesWriter: #classFileOf:except: with: { target at: 3. pair at: 1 } ] on: Error do: [ :error | error return: nil ])
+				ifNotNil: [ :elsewhere |
+					moves at: (target at: 3) put: {
+						pair at: 1.
+						([ self askSourcesWriter: #methodKeysIn: with: { elsewhere } ] on: Error do: [ :error | error return: #() ]) asSet } ] ] ].
+	^ moves
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> isRemovalKeptBy: someMoves of: aTarget in: aPath [
+	"Whether a removal on disk of aTarget, found in aPath, is no removal but a move (movesIn:): the class's removal, and the removal of a method its file holds where it went."
+	| move |
+	(aTarget at: 7) isNil ifFalse: [ ^ false ].
+	move := someMoves at: (aTarget at: 3) ifAbsent: [ ^ false ].
+	(move at: 1) = aPath ifFalse: [ ^ false ].
+	(aTarget at: 2) == #class ifTrue: [ ^ true ].
+	^ (aTarget at: 2) == #method and: [ (move at: 2) includes: (aTarget at: 4) asString, ' ', (aTarget at: 5) asString ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> adoptTarget: aTarget path: aPath [
+	"Apply one target's disk version (code.loadFromDisk): nil when it was taken in, else the sentence why not. A package's record and a file the poll could not read are not taken in."
+	| kind application outcome |
+	kind := aTarget at: 2.
+	kind == #file ifTrue: [ ^ 'the file is past a poll''s limit or does not read as Tonel text: restart from the files (Reconnect, or start the server again) to take it in' ].
+	kind == #package ifTrue: [ ^ 'a package''s record is not taken in from disk: restart from the files (Reconnect, or start the server again) to take it in' ].
+	application := self applicationPackages.
+	outcome := kind == #class
+		ifTrue: [ self adoptClass: aTarget path: aPath application: application ]
+		ifFalse: [ self adoptMethod: aTarget application: application ].
+	outcome isNil ifTrue: [ ^ nil ].
+	outcome isString ifTrue: [ ^ outcome ].
+	outcome isRefusal ifTrue: [ ^ outcome tag asString, ': ', (outcome text ifNil: [ 'refused' ]) asString ].
+	outcome kind == #noChange ifFalse: [ self journalFilesOf: #() change: outcome ].
+	^ nil
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> adoptMethod: aTarget application: someApplicationPackagesOrNil [
+	"A method's disk version applied: saved with its source and category on disk, or removed when the disk has none; nil when there is nothing to do, a sentence when it is refused before the manager, else the manager's outcome."
+	| class behavior selector source |
+	class := self boundClassNamed: (aTarget at: 3).
+	source := aTarget at: 7.
+	class isNil ifTrue: [
+		^ source isNil ifTrue: [ nil ] ifFalse: [ 'no class named ', (aTarget at: 3), ' in the image: take its class file in first' ] ].
+	behavior := (aTarget at: 4) == #class ifTrue: [ class class ] ifFalse: [ class ].
+	selector := (aTarget at: 5) asSymbol.
+	source isNil ifTrue: [
+		(behavior compiledMethodAt: selector ifAbsent: [ nil ]) isNil ifTrue: [ ^ nil ].
+		someApplicationPackagesOrNil ifNotNil: [ :application |
+			(self kernelRefusalOfRemoving: { selector asString } from: behavior application: application) ifNotNil: [ :text | ^ text ] ].
+		^ [ self applyCodeChange: (MethodRemoval behavior: behavior selector: selector) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
+	someApplicationPackagesOrNil ifNotNil: [ :application |
+		(self kernelRefusalOfMethod: selector in: behavior category: (aTarget at: 8) application: application) ifNotNil: [ :text | ^ text ] ].
+	^ [ self applyCodeChange: (MethodSave behavior: behavior source: source category: (aTarget at: 8) epoch: nil) ] on: Error do: [ :e | e return: (self failureText: e) ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> adoptClass: aTarget path: aPath application: someApplicationPackagesOrNil [
+	"A class header's disk version applied: a class removed on disk removed, a new one defined into the file's package with no method (its methods are targets of their own), an existing one's header changed in place (a ClassUpdate, refused when it needs a new version); nil when there is nothing to do, a sentence when it is refused before the manager, else the manager's outcome."
+	| name header bound package parts |
+	name := aTarget at: 3.
+	header := aTarget at: 7.
+	bound := self boundClassNamed: name.
+	package := aPath copyFrom: 1 to: (aPath indexOf: $/) - 1.
+	header isNil ifTrue: [
+		bound isNil ifTrue: [ ^ nil ].
+		someApplicationPackagesOrNil ifNotNil: [ :application |
+			(self kernelRefusalOfPackage: bound package change: 'removing ', name application: application) ifNotNil: [ :text | ^ text ] ].
+		^ [ self applyCodeChange: (ClassRemoval className: name) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
+	parts := SourcesWriter commentAndDefinitionOf: header.
+	bound isNil ifTrue: [
+		someApplicationPackagesOrNil ifNotNil: [ :application |
+			(self kernelRefusalOfPackage: package change: 'defining ', name application: application) ifNotNil: [ :text | ^ text ] ].
+		^ [ self applyCodeChange: (ClassSave package: package definition: (parts at: 2) comment: (parts at: 1)) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
+	someApplicationPackagesOrNil ifNotNil: [ :application |
+		(self kernelRefusalOfPackage: bound package change: 'changing the header of ', name application: application) ifNotNil: [ :text | ^ text ] ].
+	^ [ self applyCodeChange: (ClassUpdate className: name asSymbol definition: (parts at: 2) comment: (parts at: 1)) ] on: Error do: [ :e | e return: (self failureText: e) ]
 ]

@@ -1,0 +1,847 @@
+//! The sources root's bases, the checked write, the poll's host half and the read-only floor
+//! (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5).
+//!
+//! # The base and the checked write (K.7)
+//!
+//! Wherever a command grants the image a sources root (`--project`, `--sources-dir`), the host
+//! keeps, for every Tonel file of it, its **base**: the bytes the image last took in or wrote
+//! there — every file as it was when the grant was made, right before the image was built from
+//! the files; afterwards each write of the image's and each file the image took in from disk
+//! ([`Sources::rebase`], `adopt_changes` and the browser's **Load from disk…**). Every `fileWrite`
+//! into the root is the host's own here ([`Sources::write_checked`]; `crate::host` sends it no
+//! further): the file compared with its base, the new bytes written to a temporary file beside it
+//! and synced, the file compared **again right before the rename**, the replaced file kept open,
+//! and after the rename its bytes read through that handle once more. A file that changed since —
+//! a hand edit, a checkout, Claude Code's own `Edit`, another process — is refused with a
+//! conflict, never overwritten; one changed in place during the rename itself is put back and the
+//! write refused. What remains: a file another process replaces by its own rename in the moment
+//! between the last compare — a read of the file — and this rename is overwritten (std has no
+//! rename that refuses a changed target).
+//!
+//! # The poll's host half (K.8)
+//!
+//! `sourcesDiverged` ([`Sources::diverged`]) answers the files whose bytes differ from their
+//! bases: a listing of the root and of each package directory, a stamp per file — its size, its
+//! modification time and, on POSIX, its inode and its change time, which `cp -p`, `rsync -t` and
+//! `touch -r` cannot set back —, a file whose stamp differs read and hashed. On Windows std gives
+//! the size and the modification time alone: a file rewritten to the same size with its time set
+//! back is not seen there until its next change. Asked without texts it answers each differing
+//! file's hash and its base's; asked with them, at most [`POLL_TEXT_FILES`] files and
+//! [`POLL_TEXT_LIMIT`] bytes of texts a poll — the first file whole, whatever its size up to the
+//! read limit —, the rest `deferred` to a later poll, so that a poll's work is bounded: the image
+//! asks for texts only for files it has not compared at those hashes (`SourcesWriter`). Std alone:
+//! no file watcher (FSEvents, inotify, `ReadDirectoryChangesW` would be foreign functions for
+//! ADR-007's list). The bases hold the root's bytes in memory. On a file system that ignores case
+//! (macOS's and Windows' defaults, probed at the grant) a path is the base's whatever its case, so
+//! that a case-only rename is no new file.
+//!
+//! # The floor (K6 (b))
+//!
+//! A process that found the project's lock held by another (`crate::mcp::ProjectLock`, a marker
+//! that refuses no start) serves read-only: every write into the root is refused with the words of
+//! the process that writes — the image's own refusals come before any effect; this one is the
+//! host's, the last line.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::SystemTime;
+
+use mt_boot::sha256::{hex, sha256};
+
+use crate::journal::json::{self, Value};
+use crate::journal::{MAX_FILE, is_listed_path, read_limited};
+
+/// How many bytes of texts — bases and files on disk — one poll hands to the image, beyond its
+/// first file; a differing file past it is answered `deferred`, its texts left to a later poll.
+pub const POLL_TEXT_LIMIT: usize = 2 << 20;
+
+/// How many files' texts one poll hands to the image at most; the others are `deferred`.
+pub const POLL_TEXT_FILES: usize = 16;
+
+/// The word a hash of a file that is not there takes, in the image's requests.
+pub const ABSENT: &str = "absent";
+
+/// The serial of this process's temporary files (`.<name>.writing-<pid>-<n>`, as `mt_net`'s).
+static WRITE_SERIAL: AtomicU64 = AtomicU64::new(0);
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a file's metadata says of it without reading it: equal stamps are taken for equal bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Stamp {
+    size: u64,
+    modified: Option<SystemTime>,
+    /// The inode and the change time on POSIX (`(0, 0, 0)` elsewhere): a rename replaces the
+    /// inode, a write moves the change time, and neither can be set back.
+    identity: (u64, i64, i64),
+}
+
+impl Stamp {
+    fn of(meta: &fs::Metadata) -> Stamp {
+        #[cfg(unix)]
+        let identity = {
+            use std::os::unix::fs::MetadataExt;
+            (meta.ino(), meta.ctime(), meta.ctime_nsec())
+        };
+        #[cfg(not(unix))]
+        let identity = (0, 0, 0);
+        Stamp {
+            size: meta.len(),
+            modified: meta.modified().ok(),
+            identity,
+        }
+    }
+
+    /// Whether this stamp may stand for its bytes: a file system that tells no time cannot.
+    fn trusted(&self) -> bool {
+        self.modified.is_some()
+    }
+}
+
+/// A file as the image last took it in or wrote it.
+#[derive(Clone, Debug)]
+struct Base {
+    hash: String,
+    bytes: Arc<Vec<u8>>,
+    stamp: Stamp,
+}
+
+#[derive(Default)]
+struct State {
+    bases: BTreeMap<String, Base>,
+    /// The writes in progress: a path and the hash of the bytes being written there.
+    writing: BTreeMap<String, String>,
+}
+
+/// A granted sources root's bases (the module documentation), shared by the hosts of every worker
+/// ([`crate::host::HostSettings::sources`]).
+pub struct Sources {
+    root: PathBuf,
+    read_only: Option<String>,
+    case_insensitive: bool,
+    state: Mutex<State>,
+}
+
+impl std::fmt::Debug for Sources {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sources")
+            .field("root", &self.root)
+            .field("read_only", &self.read_only)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A file's state now: its bytes, hash and stamp, or none when it is not there.
+struct Now {
+    bytes: Option<Vec<u8>>,
+    hash: Option<String>,
+    stamp: Option<Stamp>,
+}
+
+/// A Tonel file a listing found, with its stamp.
+struct Stamped {
+    rel: String,
+    stamp: Stamp,
+}
+
+/// The Tonel files of the root as the build reads them — every regular `*.st` file in a directory
+/// one level below it, no link followed —, each with its stamp.
+fn list_stamped(root: &Path) -> Result<Vec<Stamped>, String> {
+    let mut listed = Vec::new();
+    let entries =
+        fs::read_dir(root).map_err(|error| format!("cannot read the sources root: {error}"))?;
+    for entry in entries.flatten() {
+        let (Ok(kind), Some(package)) = (
+            entry.file_type(),
+            entry.file_name().to_str().map(str::to_string),
+        ) else {
+            continue;
+        };
+        if !kind.is_dir() {
+            continue;
+        }
+        let Ok(files) = fs::read_dir(entry.path()) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let Some(name) = file.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            let Ok(meta) = fs::symlink_metadata(file.path()) else {
+                continue;
+            };
+            let rel = format!("{package}/{name}");
+            if meta.file_type().is_file() && is_listed_path(&rel) {
+                listed.push(Stamped {
+                    rel,
+                    stamp: Stamp::of(&meta),
+                });
+            }
+        }
+    }
+    listed.sort_by(|a, b| a.rel.cmp(&b.rel));
+    Ok(listed)
+}
+
+/// Whether the file system of `root` ignores case: the root under its name with every ASCII
+/// letter's case flipped is the same directory. A name without a letter falls back to the
+/// platform's default (macOS and Windows ignore case).
+fn ignores_case(root: &Path) -> bool {
+    let Some(name) = root.file_name().and_then(|name| name.to_str()) else {
+        return cfg!(any(target_os = "macos", windows));
+    };
+    let flipped: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_lowercase() {
+                c.to_ascii_uppercase()
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect();
+    if flipped == name {
+        return cfg!(any(target_os = "macos", windows));
+    }
+    let (Ok(own), Ok(other)) = (
+        fs::metadata(root),
+        fs::metadata(root.with_file_name(&flipped)),
+    ) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        own.dev() == other.dev() && own.ino() == other.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (own, other);
+        true
+    }
+}
+
+impl Sources {
+    /// The bases of the root at `root` — every Tonel file read now (the grant, before the image's
+    /// build) —, read-only when `read_only` names the process that writes the project.
+    pub fn take(root: &Path, read_only: Option<String>) -> Result<Sources, String> {
+        let root = root
+            .canonicalize()
+            .map_err(|error| format!("cannot use the sources root: {error}"))?;
+        let mut bases = BTreeMap::new();
+        for file in list_stamped(&root)? {
+            let path = path_under(&root, &file.rel);
+            let bytes = read_limited(&path).map_err(|reason| format!("{}: {reason}", file.rel))?;
+            bases.insert(
+                file.rel.clone(),
+                Base {
+                    hash: hex(&sha256(&bytes)),
+                    bytes: Arc::new(bytes),
+                    stamp: file.stamp,
+                },
+            );
+        }
+        Ok(Sources {
+            case_insensitive: ignores_case(&root),
+            root,
+            read_only,
+            state: Mutex::new(State {
+                bases,
+                ..State::default()
+            }),
+        })
+    }
+
+    /// `path`, a file under the root, relative to it with `/` between its parts.
+    fn rel_of(&self, path: &Path) -> Option<String> {
+        let rel = path.strip_prefix(&self.root).ok()?;
+        Some(
+            rel.components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/"),
+        )
+    }
+
+    /// The name a path goes by among the bases: itself, or on a file system that ignores case the
+    /// base's that differs from it in case alone (the review of slice WS-MV5, n1).
+    fn key(&self, state: &State, rel: &str) -> String {
+        if !self.case_insensitive || state.bases.contains_key(rel) {
+            return rel.to_string();
+        }
+        state
+            .bases
+            .keys()
+            .find(|key| key.eq_ignore_ascii_case(rel))
+            .cloned()
+            .unwrap_or_else(|| rel.to_string())
+    }
+
+    /// The file `rel` as it is now.
+    fn now(&self, rel: &str) -> Result<Now, String> {
+        let path = path_under(&self.root, rel);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) => {
+                let bytes = read_limited(&path)?;
+                Ok(Now {
+                    hash: Some(hex(&sha256(&bytes))),
+                    bytes: Some(bytes),
+                    stamp: Some(Stamp::of(&meta)),
+                })
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Now {
+                bytes: None,
+                hash: None,
+                stamp: None,
+            }),
+            Err(error) => Err(format!("cannot read: {error}")),
+        }
+    }
+
+    /// The refusal of a write of `key`, whose bytes now hash to `now`, unless they are its base's.
+    fn conflict(&self, key: &str, now: Option<&String>) -> Result<(), String> {
+        let state = lock(&self.state);
+        let base = state.bases.get(key).map(|base| &base.hash);
+        if now == base {
+            return Ok(());
+        }
+        let what = match (base, now) {
+            (None, _) => "appeared on disk, which the image never read",
+            (Some(_), None) => "was removed on disk",
+            (Some(_), Some(_)) => "changed on disk",
+        };
+        Err(format!(
+            "conflict: {key} {what} since the image read or wrote it (a hand edit, a checkout, another process); not overwritten — take the file's version in first (Load from disk… in the browser, adopt_changes over MCP) (ADR-035 K.7)"
+        ))
+    }
+
+    /// A `fileWrite` of `bytes` to `path`, a Tonel file under the root (the module
+    /// documentation): refused in a read-only process; refused with a conflict when the file
+    /// differs from its base, compared before the write and again right before the rename; put
+    /// back and refused when it changed in place during the rename; else written — a temporary
+    /// file beside it, synced and renamed over it — and its bytes the file's base. Answers the
+    /// count written.
+    pub fn write_checked(&self, path: &Path, bytes: &[u8]) -> Result<usize, String> {
+        if let Some(writer) = &self.read_only {
+            return Err(format!(
+                "readOnly: this process reads the project only — {writer} — and writes no file (ADR-035 K.7)"
+            ));
+        }
+        let rel = self
+            .rel_of(path)
+            .ok_or_else(|| "the file is outside the sources root".to_string())?;
+        let key = self.key(&lock(&self.state), &rel);
+        let now = self.now(&key).map_err(|reason| {
+            format!("conflict: {key} cannot be compared with its base ({reason}); not written")
+        })?;
+        self.conflict(&key, now.hash.as_ref())?;
+        if bytes.len() as u64 > MAX_FILE {
+            return Err(format!(
+                "the contents are larger than the {MAX_FILE}-byte limit of fileWrite"
+            ));
+        }
+        let target = path_under(&self.root, &key);
+        let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
+            return Err("fileWrite needs the path of a file".to_string());
+        };
+        if !parent.is_dir() {
+            match fs::create_dir(parent) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        let hash = hex(&sha256(bytes));
+        lock(&self.state).writing.insert(key.clone(), hash.clone());
+        let written = self.write_and_rename(&key, &target, parent, name, bytes);
+        let mut state = lock(&self.state);
+        state.writing.remove(&key);
+        let stamp = written?;
+        state.bases.insert(
+            key,
+            Base {
+                hash,
+                bytes: Arc::new(bytes.to_vec()),
+                stamp,
+            },
+        );
+        Ok(bytes.len())
+    }
+
+    /// The write itself (write_checked): the temporary written and synced, the target compared
+    /// again with its base and kept open, the rename, the replaced bytes read again through the
+    /// kept handle — put back over the file when they changed meanwhile. Answers the new file's
+    /// stamp, read through the temporary's own handle.
+    fn write_and_rename(
+        &self,
+        key: &str,
+        target: &Path,
+        parent: &Path,
+        name: &std::ffi::OsStr,
+        bytes: &[u8],
+    ) -> Result<Stamp, String> {
+        let temporary = temporary_beside(parent, name);
+        let mut file = File::options()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .map_err(|error| error.to_string())?;
+        let removed = |error: String| {
+            let _ = fs::remove_file(&temporary);
+            error
+        };
+        file.write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|error| removed(error.to_string()))?;
+        // Again, right before the rename (the review of slice WS-MV5, m1): what a hand edit made
+        // during the write and the sync is seen here, and the replaced file is kept open.
+        let mut replaced = match File::open(target) {
+            Ok(old) => Some(old),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(removed(error.to_string())),
+        };
+        let before = match &mut replaced {
+            Some(old) => {
+                let mut seen = Vec::new();
+                old.read_to_end(&mut seen)
+                    .map_err(|error| removed(error.to_string()))?;
+                Some(seen)
+            }
+            None => None,
+        };
+        self.conflict(key, before.as_ref().map(|seen| hex(&sha256(seen))).as_ref())
+            .map_err(removed)?;
+        fs::rename(&temporary, target).map_err(|error| removed(error.to_string()))?;
+        let stamp = file
+            .metadata()
+            .map(|meta| Stamp::of(&meta))
+            .map_err(|error| error.to_string())?;
+        // The replaced bytes once more: a change made in place between the compare and the rename
+        // is put back, and the write refused.
+        if let (Some(mut old), Some(before)) = (replaced, before) {
+            let mut after = Vec::new();
+            let read = old
+                .seek(SeekFrom::Start(0))
+                .and_then(|_| old.read_to_end(&mut after));
+            if read.is_ok() && after != before {
+                let back = temporary_beside(parent, name);
+                let restored = File::options()
+                    .write(true)
+                    .create_new(true)
+                    .open(&back)
+                    .and_then(|mut file| file.write_all(&after).and_then(|()| file.sync_all()))
+                    .and_then(|()| fs::rename(&back, target));
+                if restored.is_err() {
+                    let _ = fs::remove_file(&back);
+                }
+                return Err(format!(
+                    "conflict: {key} changed on disk while it was being written; its version is put back and the image's not written (ADR-035 K.7)"
+                ));
+            }
+        }
+        Ok(stamp)
+    }
+
+    /// `sourcesDiverged` (K.8): the files that differ from their bases — every file of the root
+    /// and every base whose file is gone, or the files `paths` names — as JSON: `readOnly` (the
+    /// writing process, or null), `files` and `more`. Each file is `{ path, hash, baseHash }` —
+    /// the SHA-256 of its bytes now and of its base, null for no file —; with `texts`, also
+    /// `base` and `disk`, the two texts (null for no file), for at most [`POLL_TEXT_FILES`] files
+    /// and [`POLL_TEXT_LIMIT`] bytes beyond the first file — the others `deferred` true, counted
+    /// in `more` —, and `unread` true for a file that is no UTF-8 text or cannot be read. A write
+    /// in progress whose bytes the file holds already is no difference.
+    pub fn diverged(&self, paths: Option<&[String]>, texts: bool) -> Result<String, String> {
+        let mut candidates: Vec<String> = match paths {
+            Some(paths) => {
+                let state = lock(&self.state);
+                paths
+                    .iter()
+                    .filter(|rel| is_listed_path(rel))
+                    .map(|rel| self.key(&state, rel))
+                    .collect()
+            }
+            None => {
+                let listed = list_stamped(&self.root)?;
+                let state = lock(&self.state);
+                let mut present = BTreeSet::new();
+                let mut all = Vec::new();
+                for file in &listed {
+                    let key = self.key(&state, &file.rel);
+                    let same = state
+                        .bases
+                        .get(&key)
+                        .is_some_and(|base| base.stamp.trusted() && base.stamp == file.stamp);
+                    if !same {
+                        all.push(key.clone());
+                    }
+                    present.insert(key);
+                }
+                all.extend(
+                    state
+                        .bases
+                        .keys()
+                        .filter(|key| !present.contains(key.as_str()))
+                        .cloned(),
+                );
+                all
+            }
+        };
+        candidates.sort();
+        candidates.dedup();
+        let mut files = Vec::new();
+        let (mut budget, mut handed, mut more) = (POLL_TEXT_LIMIT, 0usize, 0usize);
+        for key in candidates {
+            let now = match self.now(&key) {
+                Ok(now) => now,
+                Err(_) => {
+                    files.push(Value::object([
+                        ("path", Value::str(&key)),
+                        ("hash", Value::Null),
+                        ("unread", Value::Bool(true)),
+                    ]));
+                    continue;
+                }
+            };
+            let mut state = lock(&self.state);
+            if state
+                .writing
+                .get(&key)
+                .is_some_and(|hash| Some(hash) == now.hash.as_ref())
+            {
+                continue;
+            }
+            let base = state.bases.get(&key).cloned();
+            if base.as_ref().map(|base| &base.hash) == now.hash.as_ref() {
+                // The same bytes under a new stamp: the fast path's stamp is renewed.
+                if let (Some(base), Some(stamp)) = (state.bases.get_mut(&key), now.stamp) {
+                    base.stamp = stamp;
+                }
+                continue;
+            }
+            drop(state);
+            let hash = now.hash.clone().map_or(Value::Null, Value::Str);
+            let base_hash = base
+                .as_ref()
+                .map_or(Value::Null, |base| Value::str(&base.hash));
+            let mut members = vec![
+                ("path".to_string(), Value::str(&key)),
+                ("hash".to_string(), hash),
+                ("baseHash".to_string(), base_hash),
+            ];
+            if texts {
+                let size = base.as_ref().map_or(0, |base| base.bytes.len())
+                    + now.bytes.as_ref().map_or(0, Vec::len);
+                let text = |bytes: Option<&[u8]>| match bytes {
+                    None => Some(Value::Null),
+                    Some(bytes) => std::str::from_utf8(bytes).ok().map(Value::str),
+                };
+                if handed > 0 && (handed >= POLL_TEXT_FILES || size > budget) {
+                    more += 1;
+                    members.push(("deferred".to_string(), Value::Bool(true)));
+                } else {
+                    match (
+                        text(base.as_ref().map(|base| base.bytes.as_slice())),
+                        text(now.bytes.as_deref()),
+                    ) {
+                        (Some(base_text), Some(disk_text)) => {
+                            handed += 1;
+                            budget = budget.saturating_sub(size);
+                            members.push(("base".to_string(), base_text));
+                            members.push(("disk".to_string(), disk_text));
+                        }
+                        _ => members.push(("unread".to_string(), Value::Bool(true))),
+                    }
+                }
+            }
+            files.push(Value::Object(members));
+        }
+        Ok(json::render(&Value::object([
+            (
+                "readOnly",
+                self.read_only.as_deref().map_or(Value::Null, Value::str),
+            ),
+            ("files", Value::Array(files)),
+            ("more", Value::count(more)),
+        ])))
+    }
+
+    /// `sourcesRebase` (K.8): the image took in the file `rel` as it holds the bytes of `hash`
+    /// (`absent` for no file): when the file holds them still, they are its base — and `true` is
+    /// answered —; when it changed again meanwhile nothing is done and `false` answered, so that
+    /// the next poll shows it.
+    pub fn rebase(&self, rel: &str, hash: &str) -> Result<bool, String> {
+        if !is_listed_path(rel) {
+            return Err(format!("{rel:?} is no Tonel file of a package"));
+        }
+        let key = self.key(&lock(&self.state), rel);
+        let now = self.now(&key)?;
+        let mut state = lock(&self.state);
+        match (now.bytes, now.hash, now.stamp) {
+            (None, None, _) if hash == ABSENT => {
+                state.bases.remove(&key);
+                Ok(true)
+            }
+            (Some(bytes), Some(now_hash), Some(stamp)) if now_hash == hash => {
+                state.bases.insert(
+                    key,
+                    Base {
+                        hash: now_hash,
+                        bytes: Arc::new(bytes),
+                        stamp,
+                    },
+                );
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// The file `rel` names under `root`.
+fn path_under(root: &Path, rel: &str) -> PathBuf {
+    let mut path = root.to_path_buf();
+    for part in rel.split('/') {
+        path.push(part);
+    }
+    path
+}
+
+/// A fresh temporary file's path beside `name` in `parent`: `.<name>.writing-<pid>-<n>`, as
+/// `mt_net`'s writes name theirs, so that a start removes it once this process is gone.
+fn temporary_beside(parent: &Path, name: &std::ffi::OsStr) -> PathBuf {
+    let serial = WRITE_SERIAL.fetch_add(1, Ordering::Relaxed);
+    let mut temporary = std::ffi::OsString::from(".");
+    temporary.push(name);
+    temporary.push(format!(".writing-{}-{serial}", std::process::id()));
+    parent.join(temporary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let dir = std::env::temp_dir()
+                .join(format!("manytalk-sources-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(dir.join("Shapes")).unwrap();
+            Scratch(dir)
+        }
+
+        fn file(&self, rel: &str) -> PathBuf {
+            self.0.canonicalize().unwrap().join(rel)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write(sources: &Sources, path: &Path, text: &str) -> Result<usize, String> {
+        sources.write_checked(path, text.as_bytes())
+    }
+
+    fn parse(text: &str) -> Value {
+        json::parse(text.as_bytes()).unwrap()
+    }
+
+    fn files_of(answer: &Value) -> Vec<Value> {
+        answer
+            .get("files")
+            .and_then(Value::as_array)
+            .unwrap()
+            .to_vec()
+    }
+
+    #[test]
+    fn a_write_over_a_file_changed_on_disk_is_refused_and_its_own_writes_go_on() {
+        let scratch = Scratch::new("compare");
+        let shape = scratch.file("Shapes/Shape.class.st");
+        fs::write(&shape, "Class { #name : #Shape }\n").unwrap();
+        let sources = Sources::take(&scratch.0, None).unwrap();
+        // The image's own writes: the base follows them, and no temporary stays.
+        write(
+            &sources,
+            &shape,
+            "Class { #name : #Shape }\n\nShape >> a [ ^ 1 ]\n",
+        )
+        .unwrap();
+        write(
+            &sources,
+            &shape,
+            "Class { #name : #Shape }\n\nShape >> a [ ^ 2 ]\n",
+        )
+        .unwrap();
+        assert!(fs::read_to_string(&shape).unwrap().contains("^ 2"));
+        assert_eq!(fs::read_dir(scratch.file("Shapes")).unwrap().count(), 1);
+        // A hand edit: the next write is refused, the file kept.
+        fs::write(&shape, "Class { #name : #Shape }\n\nShape >> a [ ^ 3 ]\n").unwrap();
+        let error = write(&sources, &shape, "x").unwrap_err();
+        assert!(
+            error.starts_with("conflict: Shapes/Shape.class.st changed on disk"),
+            "{error}"
+        );
+        assert!(fs::read_to_string(&shape).unwrap().contains("^ 3"));
+        // A file that appeared, and one removed, are conflicts too.
+        let circle = scratch.file("Shapes/Circle.class.st");
+        fs::write(&circle, "Class { #name : #Circle }\n").unwrap();
+        let error = write(&sources, &circle, "y").unwrap_err();
+        assert!(error.contains("appeared on disk"), "{error}");
+        let new = scratch.file("Shapes/Square.class.st");
+        write(&sources, &new, "Class { #name : #Square }\n").unwrap();
+        fs::remove_file(&new).unwrap();
+        let error = write(&sources, &new, "z").unwrap_err();
+        assert!(error.contains("was removed on disk"), "{error}");
+        // A new package directory is made, one level deep.
+        let other = scratch
+            .file("Shapes")
+            .parent()
+            .unwrap()
+            .join("Other/Thing.class.st");
+        write(&sources, &other, "Class { #name : #Thing }\n").unwrap();
+        assert!(other.is_file());
+    }
+
+    #[test]
+    fn the_poll_hands_texts_within_its_bounds_and_a_rebase_takes_the_file_in() {
+        let scratch = Scratch::new("poll");
+        let shape = scratch.file("Shapes/Shape.class.st");
+        let package = scratch.file("Shapes/package.st");
+        fs::write(&shape, "one\n").unwrap();
+        fs::write(&package, "Package { #name : #Shapes }\n").unwrap();
+        let sources = Sources::take(&scratch.0, None).unwrap();
+        let quiet = parse(&sources.diverged(None, true).unwrap());
+        assert!(files_of(&quiet).is_empty());
+        assert_eq!(quiet.get("readOnly"), Some(&Value::Null));
+        fs::write(&shape, "two\n").unwrap();
+        let circle = scratch.file("Shapes/Circle.class.st");
+        fs::write(&circle, "circle\n").unwrap();
+        // Without texts: the hashes alone.
+        let light = files_of(&parse(&sources.diverged(None, false).unwrap()));
+        assert_eq!(light.len(), 2);
+        assert!(
+            light
+                .iter()
+                .all(|file| file.get("disk").is_none() && file.get("hash").is_some())
+        );
+        let answer = parse(&sources.diverged(None, true).unwrap());
+        let files = files_of(&answer);
+        let by_path = |path: &str| {
+            files
+                .iter()
+                .find(|file| file.get("path").and_then(Value::as_str) == Some(path))
+                .unwrap()
+                .clone()
+        };
+        let changed = by_path("Shapes/Shape.class.st");
+        assert_eq!(changed.get("base").and_then(Value::as_str), Some("one\n"));
+        assert_eq!(changed.get("disk").and_then(Value::as_str), Some("two\n"));
+        assert!(changed.get("baseHash").and_then(Value::as_str).is_some());
+        let added = by_path("Shapes/Circle.class.st");
+        assert_eq!(added.get("base"), Some(&Value::Null));
+        assert_eq!(added.get("baseHash"), Some(&Value::Null));
+        // A rebase to the hash the image read takes the file in; a stale hash does nothing.
+        let hash = changed
+            .get("hash")
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string();
+        assert!(!sources.rebase("Shapes/Shape.class.st", ABSENT).unwrap());
+        assert!(sources.rebase("Shapes/Shape.class.st", &hash).unwrap());
+        write(&sources, &shape, "three\n").unwrap();
+        // The named files alone; a gone file listed with no hash.
+        fs::remove_file(&package).unwrap();
+        let named = files_of(&parse(
+            &sources
+                .diverged(Some(&["Shapes/package.st".to_string()]), true)
+                .unwrap(),
+        ));
+        assert_eq!(named.len(), 1);
+        assert_eq!(named[0].get("hash"), Some(&Value::Null));
+        assert_eq!(named[0].get("disk"), Some(&Value::Null));
+        assert!(sources.rebase("Shapes/package.st", ABSENT).unwrap());
+        assert!(sources.rebase("../x.st", ABSENT).is_err());
+        // The bound: past POLL_TEXT_FILES files a poll defers the texts, the first file always
+        // handed over.
+        for i in 0..POLL_TEXT_FILES + 3 {
+            fs::write(scratch.file(&format!("Shapes/C{i}.class.st")), "c\n").unwrap();
+        }
+        let bounded = parse(&sources.diverged(None, true).unwrap());
+        let files = files_of(&bounded);
+        let deferred = files
+            .iter()
+            .filter(|file| file.get("deferred") == Some(&Value::Bool(true)))
+            .count();
+        assert_eq!(files.len() - deferred, POLL_TEXT_FILES);
+        assert_eq!(
+            bounded.get("more").and_then(Value::as_int),
+            Some(deferred as i64)
+        );
+    }
+
+    #[test]
+    fn the_stamp_sees_a_rewrite_whose_time_is_set_back() {
+        let scratch = Scratch::new("stamp");
+        let shape = scratch.file("Shapes/Shape.class.st");
+        fs::write(&shape, "Shape >> a [ ^ 1 ]\n").unwrap();
+        let sources = Sources::take(&scratch.0, None).unwrap();
+        let modified = fs::metadata(&shape).unwrap().modified().unwrap();
+        fs::write(&shape, "Shape >> a [ ^ 2 ]\n").unwrap();
+        File::options()
+            .write(true)
+            .open(&shape)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        let files = files_of(&parse(&sources.diverged(None, false).unwrap()));
+        if cfg!(unix) {
+            assert_eq!(files.len(), 1, "the change time tells it (the review's n2)");
+        }
+    }
+
+    #[test]
+    fn a_case_only_rename_is_no_new_file_where_case_is_ignored() {
+        let scratch = Scratch::new("case");
+        let shape = scratch.file("Shapes/Shape.class.st");
+        fs::write(&shape, "one\n").unwrap();
+        let sources = Sources::take(&scratch.0, None).unwrap();
+        fs::rename(&shape, scratch.file("Shapes/shape.class.st")).unwrap();
+        let files = files_of(&parse(&sources.diverged(None, true).unwrap()));
+        if sources.case_insensitive {
+            assert!(files.is_empty(), "{files:?}");
+        } else {
+            assert_eq!(files.len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_read_only_process_writes_nothing_and_says_who_writes() {
+        let scratch = Scratch::new("floor");
+        let shape = scratch.file("Shapes/Shape.class.st");
+        fs::write(&shape, "one\n").unwrap();
+        let sources =
+            Sources::take(&scratch.0, Some("process 7 (manytalk mcp)".to_string())).unwrap();
+        let error = write(&sources, &shape, "two\n").unwrap_err();
+        assert!(
+            error.starts_with("readOnly:") && error.contains("process 7"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&shape).unwrap(), "one\n");
+        let answer = parse(&sources.diverged(Some(&[]), false).unwrap());
+        assert_eq!(
+            answer.get("readOnly").and_then(Value::as_str),
+            Some("process 7 (manytalk mcp)")
+        );
+    }
+}

@@ -31,6 +31,8 @@
 //! | `sourcesWritten` | path relative to the sources root (String) | [`crate::journal::Journal::written`] | `ByteArray` of the hash, or `nil` |
 //! | `journalRecovery` | — | [`crate::journal::Journal::recovery`] | `ByteArray` of JSON, or `nil` without a journal |
 //! | `journalEntry` | seq (SmallInteger) | [`crate::journal::Journal::entry`] | `ByteArray` of JSON, or `nil` |
+//! | `sourcesDiverged` | `nil`, or an Array of paths relative to the sources root; texts (0 or 1) | [`crate::sources::Sources::diverged`] (every sources root; ADR-035 K.8) | `ByteArray` of JSON |
+//! | `sourcesRebase` | path relative to the sources root (String), hash (String, or `absent`), journal (0 or 1) | [`crate::sources::Sources::rebase`], and with journal 1 — a file taken in, not one the poll found the image's — the journal's expectation ([`crate::journal::Journal::rebase`]) | SmallInteger 1 when taken in, 0 when the file changed again |
 //! | `stdioReadLine` | — | the line channel's input ([`crate::channel::Inbox::take`]; `manytalk mcp` alone) | `ByteArray` of the next line, `nil` when none waits, a SmallInteger for a line too long that was dropped (its length), an empty `ByteArray` at the end of the input |
 //! | `stdioWriteLine` | message (String or ByteArray, no line end) | the line channel's output ([`crate::channel::Outbox::write_line`]; `manytalk mcp` alone) | `nil` |
 //!
@@ -271,6 +273,12 @@ pub struct HostSettings {
     /// and the journal's reads. While one is granted, every `fileWrite` into the sources root is
     /// followed, so that the rewind's detection knows what the root should hold (J.7).
     pub journal: Shared<Option<Arc<crate::journal::Journal>>>,
+    /// The sources root's bases (ADR-035 K.7, K.8; slice WS-MV5; [`crate::sources`]): set with
+    /// [`sources_root`](Self::sources_root) by `serve` and `mcp`, so that every `fileWrite` into
+    /// the root is compared with what the image last read or wrote there — refused with a
+    /// conflict when the file changed since —, and refused in a process that reads the project
+    /// only; `None` (the default) compares nothing.
+    pub sources: Shared<Option<Arc<crate::sources::Sources>>>,
     /// The one process the channel is granted to: `manytalk mcp`'s serving process, whose
     /// endpoint reads and writes the lines (the slice review's m1). Every other process — an
     /// evaluation, a browser tab's session, a test — is refused both primitives before effect
@@ -419,6 +427,18 @@ fn image_path(path: &str) -> PathBuf {
 pub struct NetPool(OnceLock<SyncNet>);
 
 impl NetPool {
+    /// Adopts a listener the host bound (ADR-035 J.6, slice WS-RJ2; [`SyncNet::adopt_listener`]):
+    /// its handle and port.
+    pub fn adopt_listener(
+        &self,
+        sched: &Arc<Scheduler>,
+        listener: std::net::TcpListener,
+        handshake: Option<mt_net::Handshake>,
+    ) -> Result<(u32, u16), mt_net::NetError> {
+        let (handle, port) = self.get(sched).adopt_listener(listener, handshake)?;
+        Ok((handle.0, port))
+    }
+
     fn get(&self, sched: &Arc<Scheduler>) -> &SyncNet {
         self.0.get_or_init(|| {
             let sched = Arc::clone(sched);
@@ -495,6 +515,16 @@ impl CliHost {
         self.settings.journal.borrow().clone().ok_or_else(|| {
             HostError::Io(
                 "the change journal is not granted to this image (manytalk mcp --project and serve --project --mcp grant it)"
+                    .to_string(),
+            )
+        })
+    }
+
+    /// The sources root's bases (ADR-035 K.8), or the refusal of a command that granted none.
+    fn sources(&self) -> Result<Arc<crate::sources::Sources>, HostError> {
+        self.settings.sources.borrow().clone().ok_or_else(|| {
+            HostError::Io(
+                "no sources root is granted to this image (--project and --sources-dir grant one)"
                     .to_string(),
             )
         })
@@ -687,6 +717,23 @@ fn bytes_of(heap: &Heap, oop: Oop) -> Result<Vec<u8>, HostError> {
 /// Lowercase hexadecimal digits of `bytes`.
 fn hex_of(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `nil`, or an Array of Strings: the paths `sourcesDiverged` is asked about.
+fn optional_paths(heap: &Heap, oop: Oop) -> Result<Option<Vec<String>>, HostError> {
+    if oop == heap.nil() {
+        return Ok(None);
+    }
+    if !oop.is_reference() || heap.format(oop) != Format::Pointers {
+        return Err(HostError::Unsupported);
+    }
+    (0..heap.len(oop))
+        .map(|i| {
+            String::from_utf8(bytes_of(heap, heap.slot(oop, i))?)
+                .map_err(|_| HostError::Unsupported)
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
 fn small(value: u64) -> Result<Oop, HostError> {
@@ -1196,6 +1243,10 @@ impl Host for CliHost {
                     .map_err(|_| HostError::Unsupported)?;
                 let file = self.settings.writable_file(&path)?;
                 let bytes = bytes_of(heap, arg(2)?)?;
+                // ADR-035 K.7 (slice WS-MV5): under a sources root's bases the host writes the file
+                // itself, compared with its base before the write and again right before the
+                // rename (`crate::sources::Sources::write_checked`); a submitted write comes here.
+                let sources = self.settings.sources.borrow().clone();
                 // ADR-035 J.7 (slice WS-RJ1): a write into the sources root is followed.
                 let journal = self.settings.journal.borrow().clone();
                 let token = journal.as_ref().map(|journal| {
@@ -1203,11 +1254,14 @@ impl Host for CliHost {
                     journal.write_starting(token, &file, &bytes);
                     token
                 });
-                let written = self.net().write_file(&file, &bytes);
+                let written = match &sources {
+                    Some(sources) => sources.write_checked(&file, &bytes).map_err(HostError::Io),
+                    None => self.net().write_file(&file, &bytes).map_err(io),
+                };
                 if let (Some(journal), Some(token)) = (&journal, token) {
                     journal.write_ended(token, written.is_ok());
                 }
-                small(written.map_err(io)? as u64)
+                small(written? as u64)
             }
             // ADR-035 J.3, J.4, J.7 (slice WS-RJ1): the change journal's primitives, served by
             // `crate::journal` under `manytalk mcp --project` and `serve --project --mcp`.
@@ -1221,13 +1275,19 @@ impl Host for CliHost {
                     .map_err(HostError::Io)?;
                 small(size)
             }
+            // A unit's snapshot and the rewind's comparison are the host's work, which a
+            // supervised child's watchdog does not take for a stuck slice (slice WS-RJ2).
             "sourcesSnapshot" => {
                 let unit = u64::try_from(integer(arg(1)?)?).map_err(|_| HostError::Unsupported)?;
-                let answer = self.journal()?.snapshot(unit).map_err(HostError::Io)?;
+                let journal = self.journal()?;
+                let answer = crate::supervisor::host_work(|| journal.snapshot(unit))
+                    .map_err(HostError::Io)?;
                 self.byte_array(heap, roots, answer.as_bytes())
             }
             "sourcesCompare" => {
-                let answer = self.journal()?.compare().map_err(HostError::Io)?;
+                let journal = self.journal()?;
+                let answer =
+                    crate::supervisor::host_work(|| journal.compare()).map_err(HostError::Io)?;
                 self.byte_array(heap, roots, answer.as_bytes())
             }
             "sourcesWritten" => {
@@ -1247,6 +1307,39 @@ impl Host for CliHost {
                     Some(text) => self.byte_array(heap, roots, text.as_bytes()),
                     None => Ok(nil),
                 }
+            }
+            // ADR-035 K.8 (slice WS-MV5): the poll's host half and the image's taking a file in,
+            // under every sources root.
+            "sourcesDiverged" => {
+                let paths = optional_paths(heap, arg(1)?)?;
+                let texts = integer(arg(2)?)? != 0;
+                // The poll of the sources root is the host's work, which a supervised child's
+                // watchdog does not take for a stuck slice (the batch's seam with WS-RJ2, m7).
+                let sources = self.sources()?;
+                let answer =
+                    crate::supervisor::host_work(|| sources.diverged(paths.as_deref(), texts))
+                        .map_err(HostError::Io)?;
+                self.byte_array(heap, roots, answer.as_bytes())
+            }
+            "sourcesRebase" => {
+                let path = Self::text_of(heap, arg(1)?)?;
+                let hash = Self::text_of(heap, arg(2)?)?;
+                let adopted = integer(arg(3)?)? != 0;
+                let taken = self
+                    .sources()?
+                    .rebase(&path, &hash)
+                    .map_err(HostError::Io)?;
+                // A file the image took in is what the rewind's detection expects too (J.7); one
+                // the poll found to hold the image's code in other bytes (blank lines, comments
+                // outside methods) stays the journal's difference, which `checkpoint`'s accept
+                // takes on the user's word.
+                if taken
+                    && adopted
+                    && let Some(journal) = self.settings.journal.borrow().as_ref()
+                {
+                    journal.rebase(&path, &hash);
+                }
+                small(u64::from(taken))
             }
             // ADR-035 C.3 (slice WS-MC1b): `manytalk mcp`'s line channel, refused elsewhere.
             "stdioReadLine" => match self.channel()?.input.take() {
@@ -1276,6 +1369,14 @@ impl Host for CliHost {
         args: &[Oop],
     ) -> Result<ServiceId, HostError> {
         let operation = self.operation(heap, op, args)?;
+        // ADR-035 K.7 (slice WS-MV5; the review's m1): under a sources root's bases a write is the
+        // host's own, compared again right before its rename, which the pool's write cannot be:
+        // the primitive falls back to the synchronous path (`net_operation`'s `fileWrite`).
+        if matches!(operation, Operation::WriteFile { .. })
+            && self.settings.sources.borrow().is_some()
+        {
+            return Err(HostError::Unsupported);
+        }
         // ADR-035 J.7 (slice WS-RJ1): a write into the sources root is noted before it starts,
         // so that a comparison meanwhile takes its new contents for the image's.
         let journal = self.settings.journal.borrow().clone();

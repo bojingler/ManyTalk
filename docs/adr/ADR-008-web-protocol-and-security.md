@@ -1422,3 +1422,54 @@ opened and closed, evaluations and test runs started, ended and cancelled — or
 token, who has full control of the image already; the marks name a workspace's handle and what its
 registrations name, never the model's text, and the activity a session's number, its role and a
 workspace's name, never an evaluation's source or result. The shapes are in `docs/web-tools.md`.
+
+## Amendment (ADR-035 J.6, J.9; D122 J5 (b); slice WS-RJ2, 2026-11-24): the listener and tokens a supervisor holds
+
+`manytalk serve --project --mcp` is a **supervisor** with a child process of the same binary that
+serves the image (ADR-035 J.6). The parent **binds 127.0.0.1:`<port>` once and keeps it**, makes
+both tokens once, writes their files once — before the serving line, once the first child serves —
+and keeps them across every restart of its child; it hands the tokens and the port to each child
+through the pipe pair to it, never on a command line or in the environment.
+
+- **The private hop.** Each child binds a listener of its own on 127.0.0.1 at a free port — bound
+  by the host, adopted into `mt-net`'s handle table (`ServicePool::adopt_listener`) and served by
+  the image through its handle (`McpHttp serveOn:listenerHandle:…`, `HttpServer >>
+  adoptListenerHandle:`) —; the parent accepts every connection on the held port and copies its
+  bytes to and from a connection to the child's port, a half-close passed on. The image's `Host`
+  and `Origin` rules and its URL name the held port, which is the one a browser or Claude Code
+  connects to, so they read as before; a request a client sends straight to the private port is
+  refused by the same rules, and its tokens are the same.
+- **The handshake** (as fixed after the slice's review, M1). Each child has two secrets of 16 bytes
+  of operating-system entropy as hex, fresh for each child and handed to it through the pipe: the
+  parent's and the child's greeting. On every connection the adopted listener accepts, `mt-net`
+  first reads the parent's secret (within a second, compared in constant time) and only then
+  writes the greeting, before the image reads anything; a connection that sends anything else is
+  closed unanswered. The check is off the serial accept (as fixed after the re-check): a
+  connection whose secret is there passes at once, any other waits among at most 64 pending ones,
+  looked at without blocking and dropped after its second, the oldest first when the set is full,
+  so that a process that connects and sends nothing delays no genuine connection. The parent forwards **nothing** until it has read the greeting and compared
+  it in constant time. So no local process that connects to the private port learns the greeting,
+  and one that binds a dead child's private port — or, on Windows, takes it with `SO_REUSEADDR` —
+  receives at most that dead child's parent secret, which opens nothing, and never a client's
+  request or its tokens; the parent also stops routing to a child before it kills it and when it
+  stops it. The first version wrote the greeting to every connection, so that any local process
+  could learn it and replay it from a port it took after a child's death.
+- **What a restart keeps and what it does not.** The URL, the page's token and the MCP token stay:
+  a tab reconnects to the same URL (a new session, D42), and Claude Code's next request reaches the
+  new image with the same `Authorization`. A legacy MCP session (`Mcp-Session-Id`) is the image's
+  and ends with it: its next request is `404`, after which a client starts a new session, as the
+  2025-11-25 revision has it. A `POST /mcp` whose child died before a byte of its response came back
+  is answered by the parent with JSON-RPC's own shapes (a tool error, tag `restarted`), its status
+  `200` — or, when its event stream had begun, as the stream's last event —, and only when the
+  request carries the MCP token and names the held port in `Host` (and `Origin`, if any), as the
+  image would check it (D.3); nothing else is answered by the parent, and no page is served by it.
+- **Signals and stops** as before: a `stop` line, the end of a watched standard input and the
+  page's **Stop server…** stop the image cleanly and then the parent, which removes both files;
+  `SIGHUP`, `SIGINT` and `SIGTERM` remove them and end the parent as D134 has it, and the child
+  ends at once with it.
+
+`manytalk mcp --web-port` is not supervised this way: its listener is the child's, and a restart
+binds the port again with a new page token in `--token-file`, as WS-RJ1's rewind does (its
+amendment above); the MCP session over stdio has no token. Unchanged: the loopback binding of every
+listener, the tokens' making and checking, `Host` and `Origin`, the bound of a body. The process
+model, the watchdog and the tests are ADR-035's implementation notes of slice WS-RJ2.

@@ -58,6 +58,49 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   prefix of its endpoint's own. Keeping the page's token from Claude is the user's settings' part
   (a plugin has no permissions): SECURITY.md, the guide's section 12, the workflow skill,
   `docs/web-tools.md` and `docs/cli.md` describe it, with the deny rules to add.
+- Files changed on disk under a running image, and a second process on a project read-only
+  (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5). Under
+  every sources root (`--project`, `--sources-dir`) the host keeps each Tonel file as the image last
+  read, wrote or took it in, and **refuses a write over a file changed since** — a hand edit, a
+  checkout, Claude Code's own `Edit`, another process —, never overwriting it: the host writes such
+  a file itself, compared before the write and again right before the rename. The image **polls**
+  the files (std alone, no file watcher: a listing and a stamp per file — size, time and on POSIX
+  inode and change time —, a file that differs read and hashed; the texts of a few files a poll,
+  each file compared once at its hashes, in time linear in its methods; two host primitives,
+  `sourcesDiverged` and `sourcesRebase`) before every MCP call and every two seconds while a browser tab is connected, and
+  publishes what differs, method by method and header by header, as changes of the writer `disk`
+  (`methodOnDisk`, `classOnDisk`, `packageOnDisk`), which the dependency registry turns into
+  notices and views' events; `image_info` lists `diverged`. A code change of a class whose file
+  changed on disk is refused before any effect (`conflict`; under the change journal J.7's
+  `filesChanged`, whose text now names the new tool). **`adopt_changes`** takes the files' changes
+  into the image after the user's approval by elicitation — the dialog showing each change's
+  difference —, a target changed in both kept as the image's where `keep` names it; the browser's
+  bar names the files and **Load from disk…** does the same on a click (`code.diskChanges`,
+  `code.loadFromDisk`). The writer of what is taken in is `disk`, so a later write over it asks the
+  user. A package's record and a file past a poll's limit are not taken in (restart from the
+  files). The browser check gains the leg `--disk`.
+- `manytalk mcp` as a supervisor, and `manytalk serve --project --mcp` supervised with its port and
+  both tokens held (ADR-035 J.6; the administrator's decision D122, J4 (a), J5 (b); slice WS-RJ2).
+  The command runs its image in a child process of the same binary and watches it: a health line
+  five times a second from the child's host loop, a deadline for every request (30 s for a
+  browsing call, `evaluate`'s `timeoutSeconds` and 30 s, `run_tests`' cap and 30 s, held while the
+  image builds or an approval waits). A child that crashes or hangs is killed and a new one
+  started, which recovers the session from the change journal (WS-RJ1); the calls in flight are
+  answered with a tool error, tag `restarted`, naming what happened and the unit recovered to — a
+  cancelled one not at all —, a legacy client's session goes on, and the old workspaces' handles answer `closed`; `image_info`
+  names the restart (`restarted`). Three restarts within ten minutes stop the restarting (exit 1).
+  Under `serve --project --mcp` the parent binds the port once and forwards every connection to
+  the child's private listener after a handshake of two secrets per child — the parent's sent
+  first, which the child's listener (`mt-net`'s `ServicePool::adopt_listener` with a `Handshake`)
+  reads before it answers with the child's greeting —, so that no process that connects to the
+  private port learns the greeting and none that takes a dead child's port receives a request or a
+  token; the tabs and Claude Code reconnect on the same URL with the same tokens; a `POST /mcp` a
+  dead child left is answered by the parent, as a JSON response or the last event of its stream. A
+  deadline passed asks the endpoint (a ping) before anything is killed, so that a call waiting for
+  its workspace or for an approval — Claude Code's dialog or the browser page — is no hang; the
+  limits are `MANYTALK_SUPERVISOR_LIMITS`'. No foreign function is added;
+  the Windows half (the child's process group, `TerminateProcess`, the forwarding) compiles and is
+  tested in slice WS-MC4's visit.
 
 - Claude Code told of other writers' changes, and the user asked before their work is replaced
   (ADR-035 K.4; the administrator's decision D140; slice WS-MV3). A read that names a workspace
@@ -381,6 +424,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- The project's lock is a marker that refuses no start (ADR-035 C.3, C.5 and K.7 as amended; the
+  administrator's decisions D139 and D140, K6 (b); slice WS-MV5). Every `--project` of `manytalk
+  mcp` and `manytalk serve` takes it, a browser-only server's included; a second process for the
+  project — a second Claude Code session, the plugin's own server beside an attached one — is no
+  longer refused but serves the project read-only: it names the writer and how to attach to it
+  (`build/mcp.writer`) on standard error, in `image_info`'s `readOnly`, in a banner of the page and
+  in the refusal of every write (`readOnly`), keeps no change journal, and builds and loads an image
+  of its own (`build/<name>.readonly-<pid>.mtimage`). When the writer ends, the next start writes.
+
 - **The MCP endpoint's toolset 2** (ADR-035 E.10, K.4 item 3; slice WS-MV3): every write —
   `save_method`, `remove_method`, `remove_protocol`, `define_class`, `remove_class`,
   `define_package`, `remove_package` — requires `workspace` and `base`, the token `method_source`,
@@ -480,6 +532,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   key) and the probe's `MANYTALK_FC5_TOUCH` and `MANYTALK_FC5_BSTAR` (`gc-log`) are retired.
 
 ### Fixed
+
+- A start by hand after a crash (`manytalk mcp --project . < /dev/null`) no longer ends the
+  recovered session before a reply carried its offer (slice WS-RJ2; WS-CC2's finding): such a stop
+  keeps the session, and the next start recovers to the same unit and offers the same entries.
 
 - A `manytalk serve` whose standard output's or standard error's reader went away still exits 141
   quietly (slice WS-K7), but only after the token files it had written are removed and, under

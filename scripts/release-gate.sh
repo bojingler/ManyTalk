@@ -115,7 +115,8 @@
 #      tools/browser_check.py — (none), --two-tabs, --actor-cycle, --regions, --attempts, --edit,
 #      --inspect, WS-E9.0's durable sessions' --reload, --busy, --cancel-evaluation and
 #      --takeover, WS-E9.2's --cancel (D37, question 6) and --workers (D43), WS-E10.1's
-#      --menus (the browser's pane menus) and WS-E10.2's --system (the System reporter) — each
+#      --menus (the browser's pane menus), WS-E10.2's --system (the System reporter) and WS-MV5's
+#      --disk (a file changed on disk, Load from disk…; a scratch sources directory) — each
 #      against a
 #      throw-away manytalk serve --port 0 of its own (the release binary over DIR's image), with
 #      MT_DEVTOOLS_PORT passed through, the URL read from the serving line and never printed,
@@ -318,11 +319,12 @@ gc_soak_seeds=$(( seeds < 100 ? seeds : 100 ))
 # until WS-E8.3 merged), the durable sessions' four legs of slice WS-E9.0 (the administrator's
 # decision D42): a reload, a busy workspace, an evaluation cancelled from the Processes view, a
 # takeover; since slice WS-E10.1 the browser's pane menus (--menus); and since slice WS-E10.2 the
-# System reporter's leg (its GC buttons and its tunables, --system).
+# System reporter's leg (its GC buttons and its tunables, --system); and since slice WS-MV5 a file
+# changed on disk and Load from disk… (--disk, ADR-035 K.8).
 browser_flags=(
     '' --two-tabs --actor-cycle --regions --attempts --edit --inspect
     --reload --busy --cancel-evaluation --takeover
-    --cancel --workers --menus --system
+    --cancel --workers --menus --system --disk
 )
 # Every step's log has its session tokens redacted once the step has ended (step 4 prints none).
 redact_pl='s/token=[^\s&"\x27<>\\]+/token=\xe2\x80\xa6/g'

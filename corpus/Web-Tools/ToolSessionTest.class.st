@@ -3912,3 +3912,107 @@ ToolSessionTest >> testApprovalsAreListedAndAnsweredFromTheTab [
 			session isNil ifFalse: [ session finish ].
 			listener close ]
 ]
+
+{ #category : #support }
+ToolSessionTest >> replace: anOldString with: aNewString in: aText [
+	"aText with its first anOldString made aNewString."
+	| at |
+	at := aText indexOfSubstring: anOldString.
+	self assert: at > 0.
+	^ (aText copyFrom: 1 to: at - 1), aNewString, (aText copyFrom: at + anOldString size to: aText size)
+]
+
+{ #category : #support }
+ToolSessionTest >> request: id op: anOperation args: someArguments [
+	"The JSON text of one request."
+	^ Json render: (Dictionary new at: 'id' put: id; at: 'op' put: anOperation; at: 'args' put: someArguments; yourself)
+]
+
+{ #category : #tests }
+ToolSessionTest >> testAChangeOnDiskRefusesASaveAndLoadFromDiskTakesItIn [
+	"ADR-035 K.7, K.8 (slice WS-MV5): with a sources writer whose bases are taken, a method edited on disk refuses a save of its class before any effect (conflict, the file named) and is listed by code.diskChanges with the disk's source; code.loadFromDisk with the hash code.diskChanges answered takes the disk's version in — under the writer disk —, writing nothing; one with another hash takes nothing (changedAgain); after it a save goes through and is written."
+	| files path |
+	files := RecordingFiles new.
+	path := '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
+	[ | session reply error listed file target loaded |
+	self install: 'toolOnDisk
+	^ #image' in: ToolSessionEditFixture.
+	files at: path put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
+	files takeBases.
+	files at: path put: (self replace: '^ #image' with: '^ #disk' in: (files textAt: path)).
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolOnDisk ^ #mine' category: 'checks' epoch: nil).
+	connection queue: (self request: 2 op: 'code.diskChanges' args: Dictionary new).
+	session step; step.
+	error := self errorOf: (connection sentObjects at: 1).
+	self assert: 'conflict' equals: (error at: 'tag').
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (error at: 'files').
+	self assert: #image equals: ToolSessionEditFixture new toolOnDisk.
+	listed := ((connection sentObjects at: 2) at: 'result') at: 'files'.
+	self assert: 1 equals: listed size.
+	file := listed at: 1.
+	target := (file at: 'targets') at: 1.
+	self assert: 'ToolSessionEditFixture >> toolOnDisk' equals: (target at: 'key').
+	self assert: 'disk' equals: (target at: 'state').
+	self assert: ((target at: 'disk') includesSubstring: '^ #disk').
+	connection queue: (self request: 3 op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: { Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: 'h-stale'; yourself }; yourself)).
+	connection queue: (self request: 4 op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: { Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself }; yourself)).
+	session step; step.
+	self assert: 'changedAgain' equals: (((((connection sentObjects at: 3) at: 'result') at: 'files') at: 1) at: 'state').
+	loaded := (connection sentObjects at: 4) at: 'result'.
+	self assert: 'adopted' equals: (((loaded at: 'files') at: 1) at: 'state').
+	self assert: #() equals: (loaded at: 'refused').
+	self assert: #() equals: (loaded at: 'written').
+	self assert: #disk equals: ToolSessionEditFixture new toolOnDisk.
+	self assert: 'disk' equals: (SystemChangeNotifier lastWriterOf: #ToolSessionEditFixture side: #instance selector: #toolOnDisk).
+	connection queue: (self saveRequest: 5 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolOnDisk ^ #mine' category: 'checks' epoch: nil).
+	session step.
+	reply := (connection sentObjects at: 5) at: 'result'.
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (reply at: 'written').
+	self assert: ((files textAt: path) includesSubstring: '^ #mine') ]
+		ensure: [ self removeSelector: #toolOnDisk from: ToolSessionEditFixture ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testAReadOnlyProcessRefusesEveryCodeChangeAndSaysSo [
+	"ADR-035 K6 (b) (slice WS-MV5): where another process writes the project, every code change is refused readOnly before any effect, naming that process, and session.attached says it."
+	| files session error |
+	files := RecordingFiles new.
+	files takeBases.
+	files readOnly: 'process 7 (manytalk mcp, over stdio)'.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	self assert: 'process 7 (manytalk mcp, over stdio)' equals: session readOnlyWord.
+	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolNever ^ 1' category: 'checks' epoch: nil).
+	connection queue: (self request: 2 op: 'code.definePackage' args: (Dictionary new at: 'name' put: 'Tool-Never'; yourself)).
+	session step; step.
+	error := self errorOf: (connection sentObjects at: 1).
+	self assert: 'readOnly' equals: (error at: 'tag').
+	self assert: ((error at: 'text') includesSubstring: 'process 7').
+	self assert: 'readOnly' equals: ((self errorOf: (connection sentObjects at: 2)) at: 'tag').
+	self deny: (ToolSessionEditFixture includesSelector: #toolNever).
+	self assert: (PackageManager packageNamed: #'Tool-Never') isNil
+]
+
+{ #category : #tests }
+ToolSessionTest >> testAClassFileMovedToAnotherPackageDirectoryIsOneChange [
+	"The review of slice WS-MV5, m2: a class's file moved to another package directory (git mv) and taken in with code.loadFromDisk keeps the class and its methods — the file it left is no removal of them —, and the file it left is taken in as gone."
+	| files from to session reply |
+	files := RecordingFiles new.
+	from := '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
+	to := '/sources/Web-Moved/ToolSessionEditFixture.class.st'.
+	files at: from put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
+	files takeBases.
+	files at: to put: (files textAt: from).
+	files remove: from.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	connection queue: (self request: 1 op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: { Dictionary new at: 'path' put: 'Web-Tools/ToolSessionEditFixture.class.st'; at: 'hash' put: nil; yourself }; yourself)).
+	session step.
+	reply := (connection sentObjects at: 1) at: 'result'.
+	self assert: 'adopted' equals: (((reply at: 'files') at: 1) at: 'state').
+	self assert: (Smalltalk at: #ToolSessionEditFixture ifAbsent: [ nil ]) notNil.
+	self assert: #original equals: ToolSessionEditFixture new original.
+	self assert: #classOriginal equals: ToolSessionEditFixture classOriginal
+]
