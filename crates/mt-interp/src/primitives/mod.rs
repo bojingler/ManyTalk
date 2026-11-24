@@ -1248,6 +1248,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Diagnostics,
         crate::level0::prim_level0_reset_predictor,
     ),
+    // Slice WS-MV3b (its review's M1): a socket handle passed on as a capability — its holder's
+    // key (`netHandOver`) and the claim that makes the presenting process its holder (`netClaim`),
+    // which the host checks with every other net primitive (`Host::caller`). Last, so that no
+    // other primitive's index moves.
+    entry("netHandOver", E::External, system::host_operation),
+    entry("netClaim", E::External, system::host_operation),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1684,10 +1690,11 @@ mod tests {
         // slice WS-FC1's `frozenCodeStats`, the frozen code region's record (ADR-033 H.1); slice
         // WS-FC3's `collectCodeGarbage`, the region's re-form on request (ADR-033 G.7, H.9); slice
         // WS-RJ1's six of the change journal (ADR-035 J.3, J.4, J.7): `fileAppend`,
-        // `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`.
+        // `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`;
+        // slice WS-MV3b's two of the socket handles' holders, `netHandOver` and `netClaim`.
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

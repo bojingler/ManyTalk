@@ -3742,6 +3742,46 @@ fn an_approval_is_answered_in_the_browser_page() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
+/// Slice WS-MV3b, its review's M1: a socket handle is held by the process that opened, accepted
+/// or claimed it, so an MCP workspace's evaluation — the model's own `evaluate` — uses none of the
+/// web server's: on every handle of the first 32 its `netLocalPort`, `netAccept`, `netRead` and
+/// `netWrite` fail (the review's probes took a page request from the listener and wrote a forged
+/// frame into a tab), the tab gets nothing, and the server, the tab and the endpoint go on.
+#[test]
+fn an_evaluation_uses_none_of_the_web_servers_sockets() {
+    let Some(image) = kernel("mcp-own-sockets") else {
+        return;
+    };
+    let mcp = McpServer::start(&image, &[]);
+    let (port, token) = (mcp.server.port, mcp.token.clone());
+    let page = mcp.server.token.clone();
+    let mut tab = upgrade(port, &page);
+    let open = modern_call(port, &token, 1, "open_workspace", r#"{"name":"probe"}"#);
+    let workspace = workspace_of(&open);
+    let source = "| var used | used := 0. 1 to: 32 do: [ :h | { [ NetListener primLocalPort: h ]. [ NetListener primAccept: h timeout: 10 ]. [ NetSocket primRead: h max: 16 timeout: 10 ]. [ NetSocket primWrite: h bytes: #[129 1 120] timeout: 10 ] } do: [ :each | ([ each value. true ] on: Error do: [ :e | e return: false ]) ifTrue: [ used := used + 1 ] ] ]. used";
+    let probed = modern_call(
+        port,
+        &token,
+        2,
+        "evaluate",
+        &format!(r#"{{"workspace":"{workspace}","source":"{source}"}}"#),
+    );
+    assert!(probed.body.contains(r#""printString":"0""#), "{probed:?}");
+    send_text(&mut tab, r#"{"id": 3, "op": "session.ping", "args": {}}"#);
+    let pong = reply_to(&mut tab, 3);
+    assert!(pong.contains("pong"), "{pong}");
+    assert!(
+        !pong.contains("\"x\""),
+        "a forged frame reached the tab: {pong}"
+    );
+    let info = modern_call(port, &token, 4, "image_info", "{}");
+    assert!(info.body.contains("\"release\""), "{info:?}");
+    let (status, rest, err) = mcp.stop();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert_no_token(&[&rest, &err], &[&token, &page]);
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
 /// ADR-035 D.3: without `--mcp-token-file` the MCP token goes to `~/.manytalk/tokens/<port>.mcp.token`
 /// (here under a scratch home), its directory made for its user alone, and `manytalk mcp header
 /// --port` reads it; `--token-file` writes the page's URL with its token beside the serving line;

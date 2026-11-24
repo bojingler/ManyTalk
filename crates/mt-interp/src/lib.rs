@@ -218,7 +218,8 @@ pub use send::MethodCache;
 pub use traits::{
     AllocContext, BigIntegerOps, BindingForm, ClassDefinitionSpec, ClassSideBinding, CompareOp,
     CompileRequest, CompletionFailure, DeclaredBindingsUpdate, DefinedKind, DefinedShape,
-    EscapeSchemaSpec, ExportProjectionSpec, Host, HostError, IntegerOp, NullHost, SchemaDefault,
+    EscapeSchemaSpec, ExportProjectionSpec, Host, HostCaller, HostError, IntegerOp, NullHost,
+    SchemaDefault,
     StubBigIntegers, StubValues, ValueSemantics,
 };
 pub use transactions::{Arming, Export, ReservationSite, TxHooks};

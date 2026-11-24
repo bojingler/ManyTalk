@@ -910,13 +910,26 @@ pub fn host_operation(
     }
     let args = host_arguments(interp, heap, process, call)?;
     let name = call.name;
+    let caller = host_caller(interp, process);
     let result = with_host(interp, heap, process, |host, heap, roots| {
+        host.caller(caller);
         host.net_operation(heap, roots, name, &args)
     });
     Ok(match result {
         Ok(v) => PrimResult::Return(v),
         Err(_) => PrimResult::Fail,
     })
+}
+
+/// Who runs a host primitive (`Host::caller`; slice WS-MV3b, its review's M1): the actor of an
+/// actor's turn — one caller for every turn of the actor —, else the process.
+fn host_caller(interp: &Interpreter, process: &Process) -> crate::traits::HostCaller {
+    match interp.turn_actor(process) {
+        Some(actor) => crate::traits::HostCaller::Actor(
+            (u64::from(actor.generation) << 32) | u64::from(actor.slot),
+        ),
+        None => crate::traits::HostCaller::Process(process.pid),
+    }
 }
 
 /// The blocking-service primitives (`netAccept`, `netRead`, `netWrite`, `fileRead`, `fileWrite`; ADR-011
@@ -934,9 +947,11 @@ pub fn host_service(
     call: &PrimCall,
 ) -> Out {
     let pid = Pid(process.pid);
+    let caller = host_caller(interp, process);
     if let Some(WaitReason::Service(id)) = process.last_wait {
         process.last_wait = None;
         let completion = with_host(interp, heap, process, |host, heap, roots| {
+            host.caller(caller);
             host.completion(heap, roots, id)
         });
         return Ok(match completion {
@@ -957,6 +972,7 @@ pub fn host_service(
     let name = call.name;
     if interp.sched.slot(pid).is_some() {
         let submitted = with_host(interp, heap, process, |host, heap, roots| {
+            host.caller(caller);
             host.submit(heap, roots, name, &args)
         });
         match submitted {

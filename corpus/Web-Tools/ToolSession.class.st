@@ -712,7 +712,10 @@ ToolSession >> takeRequests [
 { #category : #'durable sessions' }
 ToolSession >> take: aSessionRequest [
 	"One SessionRequest of the listener."
-	aSessionRequest isAttach ifTrue: [ ^ self attachHandle: aSessionRequest argument ].
+	aSessionRequest isAttach ifTrue: [
+		"Slice WS-MV3b: the socket claimed first with the key its connection task handed it over with; a test's factory builds its own connection."
+		connections == self ifTrue: [ NetSocket claim: aSessionRequest argument key: aSessionRequest key ].
+		^ self attachHandle: aSessionRequest argument ].
 	aSessionRequest isCancelEvaluation ifTrue: [ ^ self cancelEvaluationIn: aSessionRequest argument ]
 ]
 
