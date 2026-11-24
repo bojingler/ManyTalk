@@ -417,9 +417,10 @@ regions and inspector tools until it is stopped. A clean stop (exit status 0) co
             $background,
             " keeps running), or
 from the page's Stop server button (the `server.stop` operation); Ctrl-C ends the process at once
-(SIGINT and SIGTERM remove the token files the server wrote first, D134). The server never binds
-any other address, and it answers only a request whose Host header names it, 127.0.0.1:<port> or
-localhost:<port> (ADR-035 D.3). Transcript output is shown in the browser, not on the terminal.
+(SIGHUP, SIGINT and SIGTERM remove the token files the server wrote first, D134). The server
+never binds any other address, and it answers only a request whose Host header names it,
+127.0.0.1:<port> or localhost:<port> (ADR-035 D.3). Transcript output is shown in the browser, not
+on the terminal.
 
 With --mcp the same server also serves the image's MCP endpoint (corpus/Mcp-Server, ADR-035) at
 http://127.0.0.1:<port>/mcp over Streamable HTTP, for Claude Code or another MCP client attached
@@ -446,8 +447,10 @@ Options:
   --project <dir>            build the application project at <dir> afresh, over the kernel's
                              corpus (--kernel <dir>, else the one this command finds), and serve
                              it: the browser may write the project's sources root alone, and every
-                             change of the kernel's code is refused (ADR-035 B.5); not with
-                             --image or --sources-dir
+                             change of the kernel's code is refused (ADR-035 B.5); the command
+                             takes the project's lock (<dir>/build/mcp.lock), refused while
+                             another manytalk serve --project or manytalk mcp --project holds it;
+                             not with --image or --sources-dir
   --open                     launch the default browser on the printed URL (",
             $open,
             "),
@@ -455,16 +458,16 @@ Options:
                              session token (SECURITY.md), so opening it is opt-in
   --token-file <file>        also write the URL with the page's token to <file>, for a script:
                              created afresh, readable by its user alone, removed at a clean stop
-                             and at SIGINT and SIGTERM; a file there is replaced only when empty
-                             or written by manytalk
+                             and at SIGHUP, SIGINT and SIGTERM; a file there is replaced only
+                             when empty or written by manytalk
   --mcp                      also serve the MCP endpoint at /mcp (ADR-035 C.5), with a token of
                              its own; under --project its code tools write the project's sources
-                             root, as the browser does, and the command takes the project's lock
-                             (<dir>/build/mcp.lock), as manytalk mcp --project does
+                             root, as the browser does, under the same project's lock
   --mcp-token-file <file>    with --mcp: the file the MCP token is written to, alone (default
                              ~/.manytalk/tokens/<port>.mcp.token, outside every project): created
                              afresh, readable by its user alone, removed at a clean stop and at
-                             SIGINT and SIGTERM; standard error names the file, never the token
+                             SIGHUP, SIGINT and SIGTERM; standard error names the file, never
+                             the token
   --mcp-tools all|read       with --mcp: the endpoint's tools — all (the default), or read, the
                              read-only profile (ADR-035 D.5): browsing, the transcript, image_info
                              and the diagnostics alone; with the MCP token of its own a boundary:
@@ -518,14 +521,14 @@ or printed unless --web-port asks.
 
 With --project <dir> and a project.st there, the command takes the project's lock
 (<dir>/build/mcp.lock: a second manytalk mcp for the project, or one while manytalk serve
---project --mcp serves it, is refused, naming the holder; a lock whose holder is gone is taken
-over), removes the temporary files an interrupted write left in the sources root, builds the
+--project serves it, is refused, naming the holder; a lock whose holder is gone is taken over), removes the temporary files an interrupted write left in the sources root, builds the
 project's image afresh from the kernel's corpus and the project's sources root, and lets the
 endpoint's code tools write the project's sources root alone (ADR-035 B.5).
 Without a project.st it serves the kernel image with no write grant and takes no lock.
 
-The end of standard input, SIGINT and SIGTERM stop it cleanly: every workspace's evaluation
-cancelled and every workspace closed, the Transcript drained, the lock released, exit status 0.
+The end of standard input, SIGHUP (the terminal closed), SIGINT and SIGTERM stop it cleanly:
+every workspace's evaluation cancelled and every workspace closed, the Transcript drained, the
+lock released, exit status 0.
 
 Options:
   --project <dir>            the application project to build and serve (the plugin passes

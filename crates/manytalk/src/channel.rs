@@ -16,7 +16,8 @@
 //!   takes them one at a time through the host primitive `stdioReadLine` between its slices
 //!   ([`Inbox::take`]). The input **ends** at the end of the reader (the client closed standard
 //!   input: Windows' stop, and a supervisor's), when the termination flag is set (`SIGINT` or
-//!   `SIGTERM`, [`mt_platform::on_termination`], the administrator's decision D127: the queued
+//!   `SIGTERM`, [`mt_platform::on_termination`], the administrator's decision D127, and since
+//!   slice WS-K38 `SIGHUP`: the queued
 //!   lines are dropped then, since the client has gone), or when the output broke (the reader of
 //!   standard output went away); [`Inbox::ended`] says which.
 //! - **The output** ([`Outbox`]): the host primitive `stdioWriteLine` hands each message to a
@@ -67,7 +68,7 @@ pub enum Line {
 pub enum Ended {
     /// The reader reached its end: the client closed standard input.
     Input,
-    /// The termination flag was set: `SIGINT` or `SIGTERM`.
+    /// The termination flag was set: `SIGINT` or `SIGTERM`, or `SIGHUP` (slice WS-K38).
     Signal,
     /// The output broke: its reader went away.
     Output,
@@ -281,8 +282,8 @@ impl std::fmt::Debug for Channel {
 
 impl Channel {
     /// A channel over `reader` and `writer`, its two threads started; `termination`, when given,
-    /// is the flag whose setting ends the input at once (`SIGINT` and `SIGTERM`); `traced`, when
-    /// given, the trace every line in and out is copied to.
+    /// is the flag whose setting ends the input at once (`SIGHUP`, `SIGINT` and `SIGTERM`);
+    /// `traced`, when given, the trace every line in and out is copied to.
     pub fn over<R, W>(
         reader: R,
         writer: W,

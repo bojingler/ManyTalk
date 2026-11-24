@@ -5,10 +5,10 @@
 //! the project's lock — a second `manytalk mcp` refused naming the holder, a lock a gone process
 //! left taken over —, the leftover temporaries of a gone writer removed, a project's code change
 //! written to its sources root; the clean stop on the end of standard input and, on macOS and
-//! Linux, on `SIGINT` and `SIGTERM` while an evaluation runs: exit 0, the lock released, the
-//! Transcript drained; a directory without `project.st` served as the kernel image with no lock;
-//! `--list-tools`; and `--web-port` with `--token-file`: the URL with its token in the file
-//! alone, a browser tab's `server.cancelEvaluation` of a workspace's evaluation reaching the
+//! Linux, on `SIGINT`, `SIGTERM` and (slice WS-K38) `SIGHUP` while an evaluation runs: exit 0, the
+//! lock released, the Transcript drained; a directory without `project.st` served as the kernel
+//! image with no lock; `--list-tools`; and `--web-port` with `--token-file`: the URL with its
+//! token in the file alone, a browser tab's `server.cancelEvaluation` of a workspace's evaluation reaching the
 //! endpoint (m5 of WS-MC1a's review), the file removed at the stop. Standard library only
 //! (ADR-007): JSON is matched as text, the WebSocket client is hand-rolled as in `serve.rs`.
 
@@ -798,10 +798,10 @@ fn a_directory_without_a_project_file_is_served_as_the_kernel_image_without_a_lo
     assert!(errors.contains("has no project.st"), "{errors}");
 }
 
-/// `SIGINT` or `SIGTERM` while a workspace's evaluation runs (C.3; D127): the evaluation
-/// cancelled and the workspace closed, the Transcript drained to standard error, the lock
-/// released, exit 0 — within the half second Claude Code allows before `SIGKILL`, plus the
-/// test's margin.
+/// `SIGINT` or `SIGTERM` — or `SIGHUP`, since slice WS-K38 — while a workspace's evaluation runs
+/// (C.3; D127): the evaluation cancelled and the workspace closed, the Transcript drained to
+/// standard error, the lock released, exit 0 — within the half second Claude Code allows before
+/// `SIGKILL`, plus the test's margin.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn a_signal_stops_cleanly(signal: &str, name: &str) {
     let Some(project) = shapes(name) else { return };
@@ -904,6 +904,13 @@ fn sigint_stops_cleanly_while_an_evaluation_runs() {
 #[test]
 fn sigterm_stops_cleanly_while_an_evaluation_runs() {
     a_signal_stops_cleanly("-TERM", "sigterm");
+}
+
+/// Slice WS-K38: `SIGHUP`, what a closed terminal sends, is the same clean stop.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn sighup_stops_cleanly_while_an_evaluation_runs() {
+    a_signal_stops_cleanly("-HUP", "sighup");
 }
 
 /// A signal during the start (the slice review's m4): the build runs to its end, then the
