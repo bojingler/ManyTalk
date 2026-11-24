@@ -17,12 +17,17 @@ Since slice WS-MV1 (ADR-035 K.2, K.3; the administrator's decision D140) the str
 - previous: for #methodChanged and #methodRemoved the CompiledMethod replaced or removed, nil otherwise — so that the dependency registry matches the senders and references lists that listed it and the protocol it left;
 - since and advances: the code-modification epoch read before the change's first primitive (nil when not read) and how many times the change advanced the epoch — 1 for one primitive, a class definition's or new version's primDefine:, installations and primBind together, 0 for a package change —, which the notifier counts against the epoch so that a change through a private primitive method, which announces nothing, shows as a gap (the backstop of ADR-035 K.2).
 
+Since the review of slice WS-MV1 (m2, m3):
+- classes: for a class's definition, declaration, new version or removal a read-only Array of the classes whose methods the change added, replaced or removed — the new class, and a new version's replaced one after it, a removal's removed class —, so that the registry notifies the implementors, senders and references lists their methods are in; nil otherwise, which classes answers as an empty Array, so that a method's or a global's record stays reference-free;
+- time: when the change was made, the wall clock's milliseconds read as the record is built (SystemChange clockMillis, the clockWallMillis primitive SystemClock wraps in Web-Server), nil where the host serves no clock — K.4's when. It is no part of my equality (#equalityKey), nor of any output the reference executor's runs compare.
+
 { className. side. selector } is the browser's addressing of a method (code.source), so a tool that subscribes can refresh exactly what changed. The code-modification methods (System's extensions of Behavior and ValueClass, SystemDictionary >> at:put:) build me after their primitive succeeded and hand me to SystemChangeNotifier notify:. Holding a CompiledMethod (a protocol object, admissible at every boundary) I am no longer reference-free when method is set, so a subscriber's queue validates that one slot as I cross."
 Class {
 	#name : #SystemChange,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #kind, #className, #side, #selector, #epoch, #method, #origin, #tools, #seq, #package, #writer, #previous, #since, #advances ],
+	#fields : [ #kind, #className, #side, #selector, #epoch, #method, #origin, #tools, #seq, #package, #writer, #previous, #since, #advances, #classes, #time ],
+	#equalityKey : [ #kind, #className, #side, #selector, #epoch, #method, #origin, #tools, #seq, #package, #writer, #previous, #since, #advances, #classes ],
 	#category : 'System'
 }
 
@@ -45,7 +50,41 @@ SystemChange class >> kind: aKind className: aName side: aSide selector: aSelect
 		setKind: aKind className: aName side: aSide selector: aSelector epoch: anEpoch;
 		setMethod: aCompiledMethodOrNil origin: ChangeJournal origin tools: ChangeJournal isThroughTools;
 		setSeq: nil package: aPackageOrNil writer: ChangeJournal writer previous: aPreviousOrNil since: anEpochOrNil advances: anInteger;
+		setClasses: nil time: self clockMillis;
 		complete
+]
+
+{ #category : #'instance creation' }
+SystemChange class >> kind: aKind ofClass: aClass replacing: anOldClassOrNil since: anEpochOrNil advances: anInteger [
+	"A change of the whole class aClass named after it, its package the class's, its classes the class — and anOldClassOrNil after it, the version a new version replaced — for the kinds that add, replace or remove methods (#classDeclared, #classDefined, #classVersioned, #classRemoved; the review of slice WS-MV1, m2); the epoch is read now."
+	^ self kind: aKind ofClass: aClass named: aClass name asSymbol replacing: anOldClassOrNil since: anEpochOrNil advances: anInteger
+]
+
+{ #category : #'instance creation' }
+SystemChange class >> kind: aKind ofClass: aClass named: aSymbol replacing: anOldClassOrNil since: anEpochOrNil advances: anInteger [
+	"As kind:ofClass:replacing:since:advances:, under the name aSymbol (a removal names the name the class had)."
+	| change classes |
+	change := self
+		kind: aKind
+		className: aSymbol
+		side: nil
+		selector: nil
+		epoch: RuntimeDiagnostics codeModificationEpoch
+		method: nil
+		previous: nil
+		package: aClass package
+		since: anEpochOrNil
+		advances: anInteger.
+	(#(#classDeclared #classDefined #classVersioned #classRemoved) includes: aKind) ifFalse: [ ^ change ].
+	classes := anOldClassOrNil isNil ifTrue: [ { aClass } ] ifFalse: [ { aClass. anOldClassOrNil } ].
+	^ change withClasses: classes asReadOnlyCopy
+]
+
+{ #category : #constants }
+SystemChange class >> clockMillis [
+	"The wall clock's milliseconds since 1970, a record's time (the review of slice WS-MV1, m3): the clockWallMillis primitive SystemClock wraps in Web-Server, which loads after me; nil where the host serves no clock."
+	<primitive: #clockWallMillis>
+	^ nil
 ]
 
 { #category : #'instance creation' }
@@ -83,23 +122,13 @@ SystemChange class >> removed: aPreviousOrNil from: aBehavior selector: aSymbol 
 { #category : #'instance creation' }
 SystemChange class >> kind: aKind ofClass: aClass since: anEpochOrNil advances: anInteger [
 	"A change of the whole class aClass — #classDeclared, #classDefined, #classChanged, #classVersioned — named after it, its package the class's (slice WS-MV1); the epoch is read now."
-	^ self kind: aKind ofClass: aClass named: aClass name asSymbol since: anEpochOrNil advances: anInteger
+	^ self kind: aKind ofClass: aClass named: aClass name asSymbol replacing: nil since: anEpochOrNil advances: anInteger
 ]
 
 { #category : #'instance creation' }
 SystemChange class >> kind: aKind ofClass: aClass named: aSymbol since: anEpochOrNil advances: anInteger [
 	"A change of the class aClass under the name aSymbol (a removal names the name it had), its package the class's; the epoch is read now."
-	^ self
-		kind: aKind
-		className: aSymbol
-		side: nil
-		selector: nil
-		epoch: RuntimeDiagnostics codeModificationEpoch
-		method: nil
-		previous: nil
-		package: aClass package
-		since: anEpochOrNil
-		advances: anInteger
+	^ self kind: aKind ofClass: aClass named: aSymbol replacing: nil since: anEpochOrNil advances: anInteger
 ]
 
 { #category : #'instance creation' }
@@ -212,6 +241,12 @@ SystemChange >> setSeq: aSeqOrNil package: aPackageOrNil writer: aWriterOrNil pr
 	advances := anInteger
 ]
 
+{ #category : #initialization }
+SystemChange >> setClasses: someClasses time: aTimeOrNil [
+	classes := someClasses.
+	time := aTimeOrNil
+]
+
 { #category : #copying }
 SystemChange >> published: aSeq package: aPackageOrNil [
 	"A copy of me numbered aSeq, concerning aPackageOrNil: what SystemChangeNotifier hands its subscribers and dependents as it publishes me (slice WS-MV1; ADR-035 K.3)."
@@ -219,7 +254,31 @@ SystemChange >> published: aSeq package: aPackageOrNil [
 		setKind: kind className: className side: side selector: selector epoch: epoch;
 		setMethod: method origin: origin tools: tools;
 		setSeq: aSeq package: aPackageOrNil writer: writer previous: previous since: since advances: advances;
+		setClasses: classes time: time;
 		complete
+]
+
+{ #category : #copying }
+SystemChange >> withClasses: someClasses [
+	"A copy of me naming someClasses, the classes whose methods I added, replaced or removed."
+	^ self class basicNew
+		setKind: kind className: className side: side selector: selector epoch: epoch;
+		setMethod: method origin: origin tools: tools;
+		setSeq: seq package: package writer: writer previous: previous since: since advances: advances;
+		setClasses: someClasses time: time;
+		complete
+]
+
+{ #category : #accessing }
+SystemChange >> classes [
+	"The classes whose methods a class's definition, declaration, new version or removal added, replaced or removed, a read-only Array (the class comment)."
+	^ classes ifNil: [ #() ]
+]
+
+{ #category : #accessing }
+SystemChange >> time [
+	"When the change was made, the wall clock's milliseconds since 1970, or nil (the class comment)."
+	^ time
 ]
 
 { #category : #accessing }

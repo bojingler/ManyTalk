@@ -1,6 +1,6 @@
 "I am one owner's part of the dependency registry (CodeRegistry; ADR-035 K.2; slice WS-MV1): the owner's CodeDependent, its registrations — each CodeAspect with { base. implicit. stamp }, the stream's seq it was read at, whether a read made it rather than a watch, and when it was registered or refreshed —, and how its target is told. Only the notifier's turns use me (CodeRegistry's class comment).
 
-A queue target is told by puts that never wait: a change as the triple { aKind. aSystemChange. aCodeAspect }, a drop as { #dropped. n. nil }, both read-only Arrays; what does not fit is counted (gaps) and told by an Integer gap mark put before the next item, or at the next flush, as soon as there is room — ServiceSubscribers' counting queues' rule. An actor target is sent update:with:from: one way; an actor no longer accepting ends the owner's registrations (deliver:aspect: and its kin answer false), one whose mailbox rejects misses that notice."
+A queue target is told by puts that never wait: a change as the triple { aKind. aSystemChange. aCodeAspect }, a drop as { #dropped. n. nil }, both read-only Arrays, a view's with its view after them (the review of slice WS-MV1, m4); it keeps its last place for a gap mark, so that a notice it has no room for is marked at once; what does not fit is counted (gaps) and told by an Integer gap mark put before the next item, or at the next flush, as soon as there is room — ServiceSubscribers' counting queues' rule. An actor target is sent update:with:from: one way; an actor no longer accepting ends the owner's registrations (deliver:aspect: and its kin answer false), one whose mailbox rejects misses that notice."
 Class {
 	#name : #CodeRegistryEntry,
 	#superclass : #IdentityObject,
@@ -34,6 +34,12 @@ CodeRegistryEntry >> retarget: aCodeDependent [
 { #category : #accessing }
 CodeRegistryEntry >> owner [
 	^ dependent owner
+]
+
+{ #category : #accessing }
+CodeRegistryEntry >> key [
+	"The dependent's key: its owner, and its view when it has one."
+	^ dependent key
 ]
 
 { #category : #accessing }
@@ -127,14 +133,16 @@ CodeRegistryEntry >> oldest [
 CodeRegistryEntry >> deliver: aSystemChange aspect: anAspect [
 	"Tell the target of aSystemChange, from anAspect; false when the target's actor is gone."
 	queue isNil ifTrue: [ ^ self send: anAspect kind with: aSystemChange from: anAspect ].
-	^ self put: { anAspect kind. aSystemChange. anAspect } asReadOnlyCopy
+	dependent view isNil ifTrue: [ ^ self put: { anAspect kind. aSystemChange. anAspect } asReadOnlyCopy ].
+	^ self put: { anAspect kind. aSystemChange. anAspect. dependent view } asReadOnlyCopy
 ]
 
 { #category : #telling }
 CodeRegistryEntry >> tellDropped: anInteger [
 	"Tell the target that the bounded registry dropped anInteger of the owner's registrations."
 	queue isNil ifTrue: [ ^ self send: #dropped with: anInteger from: nil ].
-	^ self put: { #dropped. anInteger. nil } asReadOnlyCopy
+	dependent view isNil ifTrue: [ ^ self put: { #dropped. anInteger. nil } asReadOnlyCopy ].
+	^ self put: { #dropped. anInteger. nil. dependent view } asReadOnlyCopy
 ]
 
 { #category : #telling }
@@ -157,11 +165,19 @@ CodeRegistryEntry >> putGap [
 CodeRegistryEntry >> put: anItem [
 	"Put anItem on the target queue without waiting, after its pending gap mark; a full queue misses it and counts it."
 	self putGap.
-	(gaps > 0 or: [ queue isFull ]) ifTrue: [
+	(gaps > 0 or: [ self hasNoRoom ]) ifTrue: [
 		gaps := gaps + 1.
+		self putGap.
 		^ true ].
 	[ queue nextPut: anItem ] on: Error do: [ :error | error return: (gaps := gaps + 1) ].
 	^ true
+]
+
+{ #category : #telling }
+CodeRegistryEntry >> hasNoRoom [
+	"Whether a notice does not fit: the queue keeps its last place for a gap mark (ServiceSubscribers' counting queues' rule), so that the notice it has no room for is marked at once."
+	queue capacity <= 1 ifTrue: [ ^ queue isFull ].
+	^ queue size >= (queue capacity - 1)
 ]
 
 { #category : #telling }

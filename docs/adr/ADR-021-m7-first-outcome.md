@@ -692,10 +692,15 @@ exactly what changed (the list, the source pane when the shown method changed un
   (`#classChanged`), `ValueClass primNamed:…`, `Smalltalk primAt:put:`, `primRemoveKey:` — are
   System's announcing methods, and the `<primitive:>` methods are renamed `private…`, sent by
   them, by `PackageManager`'s compound sequences (one record each, covering their advances) and
-  by the build's load step (ADR-035 B.7), which announces nothing before anything subscribes.
+  by the build's load step (ADR-035 B.7), which announces nothing before anything subscribes; the
+  primitives change code for a `private…` method only there, by a flag only the host sets, or for
+  a sender of those classes, and a `private…` method sent from elsewhere announces as its `prim…`
+  selector does (the review's M1).
 - **The backstop.** The notifier counts the epoch's advances against what its records cover;
-  a shortfall a flush finds and no record makes up by the next flush — a private method's
-  change — is published as a gap to every counting subscriber and dependent.
+  the advances no record covers when a flush looks — a primitive method a program compiled under
+  its own name — are published at that flush as a gap to every counting subscriber and dependent.
+  A record carries its time (the wall clock as it is built), the stream a life (the run it
+  belongs to), which `changes.subscribe { since, life }` checks.
 - **The registry.** `CodeAspect` (a method, a class's definition, comment or protocols, a
   package's classes or record, the packages, the implementors, senders and references lists, a
   whole class or package) with `addDependent:` and `removeDependent:`; the notifier's service

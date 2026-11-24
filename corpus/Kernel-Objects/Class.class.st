@@ -139,8 +139,10 @@ Class >> privateBind [
 	bound to something that is not a class, is refused. The primitive, without the announcement:
 	primBind (System) calls me and announces #classDefined, or #classVersioned for a name a class
 	held (slice WS-MV1; ADR-035 K.2); PackageManager's sequences call me alone and announce their
-	own record (WS-C8.2). TransactionEffectError inside a transaction."
+	own record (WS-C8.2). TransactionEffectError inside a transaction. Sent from elsewhere outside
+	the build's load step, I announce as primBind does (the review's M1)."
 	<primitive: #classBind>
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primBind ].
 	^ self error: 'cannot bind ', self name, ': a class is bound once, after privateSealDefined, under a name that is free or names a class (ADR-021 C.3)'
 ]
 
@@ -173,7 +175,9 @@ Class >> privateUpdate: aClassUpdate [
 	that is not a literal or a block; BoundaryViolation for a value that may not be shared.
 	TransactionEffectError inside a transaction. The primitive, without the announcement:
 	primUpdate: (System) calls me and announces #classChanged (slice WS-MV1); PackageManager's
-	ordinary header change calls me alone and announces its own record."
+	ordinary header change calls me alone and announces its own record. Sent from elsewhere outside
+	the build's load step, I announce as primUpdate: does (the review's M1)."
 	<primitive: #classUpdate>
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primUpdate: aClassUpdate ].
 	^ InvalidDeclaration signal: 'invalid class update for ', self name, ': ', aClassUpdate printString
 ]

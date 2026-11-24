@@ -194,7 +194,7 @@ pub mod transactions;
 pub mod unwind;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use mt_authority::SharedTables;
@@ -463,6 +463,11 @@ pub struct World {
     /// The code-modification epoch (§28.3); bumped by method installation and removal, read at
     /// every method-cache probe.
     code_epoch: AtomicU64,
+    /// Whether an application build's load step runs (ADR-035 B.7, K.2; slice WS-MV1, the
+    /// review's M1): the one extent in which the code-modification primitives change code for
+    /// any caller without the change record their announcing methods make
+    /// ([`Interpreter::set_load_step`], [`primitives::code_change_permitted`]).
+    load_step: AtomicBool,
     /// The raw outcome of every settled host process by pid (`Run`). A host process
     /// (`Executor::admit`/`readmit`, `Process::hosted`) stays in its slot with its raw outcome
     /// for the host to read and re-arm; every other process — a child, whose handle carries its
@@ -708,6 +713,7 @@ impl World {
     pub fn new() -> World {
         let world = World {
             code_epoch: AtomicU64::new(0),
+            load_step: AtomicBool::new(false),
             outcomes: Mutex::new(HashMap::new()),
             pending_settlements: Mutex::new(HashMap::new()),
             pending_count: AtomicUsize::new(0),
@@ -2224,6 +2230,19 @@ impl Interpreter {
     /// The parked processes.
     pub fn parked(&self) -> &[Process] {
         &self.parked
+    }
+
+    /// Marks the extent of an application build's load step (ADR-035 B.7; slice WS-MV1): only
+    /// the host sets it, around the step that installs the application's methods before anything
+    /// subscribes, so that the code-modification primitives' private methods change code there
+    /// for the host's own sends ([`primitives::code_change_permitted`]).
+    pub fn set_load_step(&self, on: bool) {
+        self.world.load_step.store(on, Ordering::Release);
+    }
+
+    /// Whether the load step's extent is marked ([`set_load_step`](Self::set_load_step)).
+    pub fn load_step(&self) -> bool {
+        self.world.load_step.load(Ordering::Acquire)
     }
 
     /// Bumps the code-modification epoch (§28.3), invalidating every method-cache entry.

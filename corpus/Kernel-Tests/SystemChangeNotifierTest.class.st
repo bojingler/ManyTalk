@@ -255,27 +255,92 @@ SystemChangeNotifierTest >> testThePrimitivesOwnSelectorsAnnounce [
 	self deny: (SystemChangeFixture includesSelector: #primAnnounced)
 ]
 
+{ #category : #support }
+SystemChangeNotifierTest >> sneakInstall: aSelector [
+	"Install SystemChangeFixture >> #original under aSelector with no record: through a primitive method a program compiled under a name of its own, sneakInstall:with: on the fixture's class side — the residue the backstop is for (the review of slice WS-MV1, M1: the private methods announce when a program sends them). The helper's own installation is announced."
+	(SystemChangeFixture class includesSelector: #sneakInstall:with:) ifFalse: [
+		SystemChangeFixture class
+			addSelector: #sneakInstall:with:
+			withMethod: (Compiler compile: 'sneakInstall: aSelector with: aMethod <primitive: #behaviorInstallMethod> ^ nil' in: SystemChangeFixture class classified: #probes) ].
+	SystemChangeFixture sneakInstall: aSelector with: SystemChangeFixture >> #original
+]
+
+{ #category : #support }
+SystemChangeNotifierTest >> removeSneak [
+	(SystemChangeFixture class includesSelector: #sneakInstall:with:) ifTrue: [ SystemChangeFixture class removeSelector: #sneakInstall:with: ].
+	(SystemChangeFixture includesSelector: #unannounced) ifTrue: [ SystemChangeFixture removeSelector: #unannounced ]
+]
+
 { #category : #'tests - primitives' }
-SystemChangeNotifierTest >> testAChangeNoRecordAnnouncesIsAGap [
-	"The backstop (ADR-035 K.2; slice WS-MV1): the private primitive methods announce nothing, and the notifier counts the epoch's advances against what its records cover — a shortfall the first flush finds and no record makes up is published at the second flush as a gap: a gap mark on a counting queue, no record. Its removal, unannounced too, is a gap the same way."
+SystemChangeNotifierTest >> testAChangeNoRecordAnnouncesIsAGapAtTheFirstFlush [
+	"The backstop (ADR-035 K.2; the review of slice WS-MV1, M1): a primitive method a program compiled under its own name announces nothing, and the notifier counts the epoch's advances against what its records cover — the first flush that sees the shortfall publishes it as a gap: a gap mark on a counting queue, no record."
 	| queue var items |
 	queue := SharedQueue new: 32.
 	SystemChangeNotifier subscribeCountingGaps: queue reference.
-	[ SystemChangeNotifier flush.
+	[ self sneakInstall: #unannounced.
 	  SystemChangeNotifier flush.
 	  self drain: queue.
-	  SystemChangeFixture privateAddSelector: #unannounced withMethod: SystemChangeFixture >> #original.
-	  SystemChangeNotifier flush.
-	  SystemChangeNotifier flush.
-	  items := self drain: queue.
-	  self assert: #(1) equals: items asArray.
-	  SystemChangeFixture privateRemoveSelector: #unannounced.
-	  SystemChangeNotifier flush.
+	  self sneakInstall: #unannounced.
 	  SystemChangeNotifier flush.
 	  items := self drain: queue.
 	  self assert: #(1) equals: items asArray ]
 		ensure: [
 			SystemChangeNotifier unsubscribe: queue reference.
-			(SystemChangeFixture includesSelector: #unannounced) ifTrue: [ SystemChangeFixture privateRemoveSelector: #unannounced ].
+			self removeSneak.
 			SystemChangeNotifier flush ]
+]
+
+{ #category : #'tests - primitives' }
+SystemChangeNotifierTest >> testAProgramsPrivateSendIsAnnounced [
+	"The review of slice WS-MV1, M1: the private primitive methods change code unannounced only inside the build's load step or for the code-modifying classes' methods (Behavior isCodeModifyingCaller:, mt_interp's code_change_permitted); a program's own send — this test's — is announced as the primitive's own selector announces it."
+	| name changes |
+	name := self freshName: 'MV1Private'.
+	changes := self changesDuring: [
+		SystemChangeFixture privateAddSelector: #privatelySent withMethod: SystemChangeFixture >> #original.
+		SystemChangeFixture privateRemoveSelector: #privatelySent.
+		Smalltalk privateAt: #SystemChangeNotifierTestScratch put: 6.
+		Behavior privateDefine: { #name -> name. #superclass -> #IdentityObject. #category -> #'Kernel-Tests'. #package -> #'Kernel-Tests' } ].
+	self assert: #(#methodAdded #methodRemoved #globalBound #classDeclared) equals: (changes collect: [ :each | each kind ]) asArray.
+	self assert: (changes allSatisfy: [ :each | each advances = 1 ]).
+	self deny: (Behavior isCodeModifyingCaller: thisContext).
+	self deny: (SystemChangeFixture includesSelector: #privatelySent)
+]
+
+{ #category : #'tests - stream' }
+SystemChangeNotifierTest >> testAFullCountingQueueIsMarkedAtOnce [
+	"The review of slice WS-MV1, m1: a counting queue keeps its last place for a gap mark, so five records into a queue of three leave two records and a gap mark on it with no flush; what it missed after the mark is told at the next flush."
+	| notifier queue items |
+	notifier := SystemChangeNotifier new.
+	queue := SharedQueue new: 3.
+	notifier subscribeCountingGaps: queue reference.
+	1 to: 5 do: [ :i | notifier changed: (SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: i) ].
+	items := self drain: queue.
+	self assert: 3 equals: items size.
+	self assert: #(1 2) equals: ((items copyFrom: 1 to: 2) collect: [ :each | each seq ]) asArray.
+	self assert: 1 equals: items last.
+	notifier flush.
+	self assert: #(2) equals: (self drain: queue) asArray
+]
+
+{ #category : #'tests - stream' }
+SystemChangeNotifierTest >> testTheStreamHasALifeAndRecordsTheirTime [
+	"The review of slice WS-MV1: n3, the stream's life — the run it belongs to, the same through the run —, which a since must come with: a since of another life replays the ring after a gap mark; and m3, a record's time, the wall clock's when it was made, no part of its equality."
+	| notifier queue life items first other |
+	notifier := SystemChangeNotifier new.
+	notifier changed: (SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: 1).
+	life := notifier life.
+	self assert: life isInteger.
+	queue := SharedQueue new: 8.
+	self assert: { 1. life } equals: (notifier subscribeCountingGaps: queue reference since: 1 life: life) asArray.
+	self assert: #() equals: (self drain: queue) asArray.
+	notifier unsubscribe: queue reference.
+	self assert: life equals: notifier life.
+	notifier subscribeCountingGaps: queue reference since: 1 life: life - 1.
+	items := self drain: queue.
+	self assert: 1 equals: items first.
+	self assert: #(1) equals: ((items copyFrom: 2 to: items size) collect: [ :each | each seq ]) asArray.
+	first := SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: 1.
+	self assert: first time isInteger.
+	other := SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: 1.
+	self assert: first equals: other
 ]

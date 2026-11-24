@@ -229,8 +229,12 @@ Behavior >> privateAddSelector: aSymbol withMethod: aCompiledMethod [
 	primAddSelector:withMethod: and addSelector:withMethod: (System) call me and then announce the
 	change to SystemChangeNotifier (ADR-017 J; ADR-035 K.2, slice WS-MV1); the boot's load step and
 	PackageManager's class definitions, whose own record covers the installation, call me alone.
-	Called by anything else, the change goes unannounced: the notifier reports its epoch as a gap."
+	Since the review of slice WS-MV1 (M1) the primitive installs only inside the build's load step or
+	for a sender in one of those classes (isCodeModifyingCaller:, mt_interp's
+	CODE_MODIFYING_CLASSES); sent by anything else, it fails before effect and I announce the change
+	as primAddSelector:withMethod: does."
 	<primitive: #behaviorInstallMethod>
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primAddSelector: aSymbol withMethod: aCompiledMethod ].
 	^ self error: 'cannot install ', aSymbol printString, ' in ', self name
 ]
 
@@ -238,9 +242,35 @@ Behavior >> privateAddSelector: aSymbol withMethod: aCompiledMethod [
 Behavior >> privateRemoveSelector: aSymbol [
 	"Remove the method installed under aSymbol (§28.3), without the announcement; KeyNotFound
 	when there is none. The announcing primRemoveSelector: and removeSelector: (System) call me and
-	announce the change (slice WS-MV1)."
+	announce the change (slice WS-MV1); sent from elsewhere outside the load step, I announce as
+	primRemoveSelector: does (the review's M1, isCodeModifyingCaller:)."
 	<primitive: #behaviorRemoveSelector>
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primRemoveSelector: aSymbol ].
 	^ KeyNotFound signalFor: aSymbol
+]
+
+{ #category : #'code modification' }
+Behavior class >> isCodeModifyingCaller: aContextOrNil [
+	"Whether aContextOrNil, the sender of a private code-modification method, runs a method — a
+	block's home method — of the classes whose methods may send one outside the build's load step:
+	Behavior, Class, ValueClass, SystemDictionary and PackageManager, either side (ADR-035 K.2;
+	slice WS-MV1, the review's M1; the primitives' own check is mt_interp's code_change_permitted,
+	CODE_MODIFYING_CLASSES). A private method's body asks it when its primitive failed: for any
+	other sender the primitive refused, and the body announces the change instead."
+	| var code class |
+	aContextOrNil isNil ifTrue: [ ^ false ].
+	code := aContextOrNil method.
+	(code isKindOf: CompiledMethod) ifFalse: [ code := [ code method ] on: Error do: [ :error | error return: nil ] ].
+	(code isKindOf: CompiledMethod) ifFalse: [ ^ false ].
+	class := code methodClass.
+	class isNil ifTrue: [ ^ false ].
+	^ self codeModifyingClassNames includes: class instanceSide name asSymbol
+]
+
+{ #category : #'code modification' }
+Behavior class >> codeModifyingClassNames [
+	"The classes whose methods may send a private code-modification method outside the load step."
+	^ #(#Behavior #Class #PackageManager #SystemDictionary #ValueClass)
 ]
 
 { #category : #testing }
@@ -312,7 +342,9 @@ Behavior class >> privateDefine: aClassDefinition [
 	initialize stays under ADR-011 E.3 and keeps only shareable data. The receiver plays no part
 	(Behavior privateDefine: ...). TransactionEffectError inside a transaction. The primitive,
 	without the announcement: Behavior primDefine: (System) calls me and announces the unbound
-	class as #classDeclared (slice WS-MV1); PackageManager's sequences call me alone."
+	class as #classDeclared (slice WS-MV1); PackageManager's sequences call me alone. Sent from
+	elsewhere outside the build's load step, I announce as primDefine: does (the review's M1)."
 	<primitive: #classDefine>
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primDefine: aClassDefinition ].
 	^ InvalidDeclaration signal: 'invalid class definition: ', aClassDefinition printString
 ]

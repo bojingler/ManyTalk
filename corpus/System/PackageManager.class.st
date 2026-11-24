@@ -988,7 +988,7 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 	class privateUpdate: update.
 	self index: [ self enterClass: class ] afterAdvancing: 1 from: before.
 	applied := applied + 1.
-	^ self publishClass: #classChanged of: class since: before advances: 1
+	^ self publishClass: #classChanged of: class replacing: nil since: before advances: 1
 ]
 
 { #category : #applying }
@@ -1097,7 +1097,7 @@ PackageManager >> complete: aClass with: models sources: triples kind: aKind ver
 		from: anEpoch.
 	anInteger = 1 ifFalse: [ versions at: aClass put: anInteger ].
 	applied := applied + 1.
-	^ self publishClass: aKind of: aClass since: anEpoch advances: models size + 2
+	^ self publishClass: aKind of: aClass replacing: anOldClassOrNil since: anEpoch advances: models size + 2
 ]
 
 { #category : #defining }
@@ -1595,13 +1595,15 @@ PackageManager >> publish: aKind for: aName [
 ]
 
 { #category : #private }
-PackageManager >> publishClass: aKind of: aClass since: anEpoch advances: anInteger [
+PackageManager >> publishClass: aKind of: aClass replacing: anOldClassOrNil since: anEpoch advances: anInteger [
 	"Publish the change of the class as aKind — #classDefined, #classChanged or #classVersioned
 	(ADR-021 C.7) — and answer its result with D.1's { name, kind, version, epoch }: the epoch read
 	after the change, the record's. The record covers the anInteger advances of the code-modification
-	epoch my primitives made from anEpoch (slice WS-MV1: the notifier's backstop counts them)."
+	epoch my primitives made from anEpoch (slice WS-MV1: the notifier's backstop counts them) and
+	names the class — and the version anOldClassOrNil it replaced —, whose methods the registry's
+	query lists match (the review of slice WS-MV1, m2)."
 	| change |
-	change := SystemChangeNotifier notify: (SystemChange kind: aKind ofClass: aClass since: anEpoch advances: anInteger).
+	change := SystemChangeNotifier notify: (SystemChange kind: aKind ofClass: aClass replacing: anOldClassOrNil since: anEpoch advances: anInteger).
 	^ CodeChangeResult kind: aKind className: aClass name asSymbol classKind: (self class kindOf: aClass) version: (self versionOf: aClass) package: aClass package epoch: change epoch
 ]
 

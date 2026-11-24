@@ -36,11 +36,11 @@ Tests in the running image (ADR-035 E.3; slice WS-MC2). test.run { package?, cla
 
 Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:) and its logical stack, an unknown package, class or selector notFound, server.stop and server.cancelConnection without a listener unavailable, a cancel of the session's own connection ownConnection, an evaluation cancelled from a Processes view evaluationCancelled, the editing refusals compileFailed, stale and refused (above), the inspector's notReadable, notFound and refused (above) — inspect.elements' among them —, and lifecycle.closeActor's refused (above).
 
-The stream of code changes and the dependency registry (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV1). changes.subscribe { since? } subscribes this session's stream queue (changeQueueCapacity items) with SystemChangeNotifier, counting what it misses — with since, replaying from the notifier's ring in the same turn (subscribeCountingGaps:since:) — and answers { seq }, the seq published last; run pushes each record as changes.changed { kind, class, side, selector, epoch, seq, package, origin, workspace } (describeStreamChange:; origin the record's writer) and each gap mark as changes.gap { lost }; changes.unsubscribe and the end of the session withdraw it. Until the browser's views register what they show (WS-MV2: CodeAspect >> addDependent: with CodeDependent tab: number notifying: …), a subscribed tab is a dependent of every aspect. My writer — 'workspace w…', 'browser session 3' (an evaluator's its session's, sessionNumber), 'mcp' — is the owner word of my dependent; an evaluation and a test run of mine run under ChangeJournal writer bound to 'evaluation in ' and it (asEvaluationDo:), so that the records they make name them, and the end of the session releases my registrations (releaseRegistrations)."
+The stream of code changes and the dependency registry (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV1). changes.subscribe { since?, life? } (life since the review's n3: the stream's run, answered beside seq, a since of another run replayed as a gap) subscribes this session's stream queue (changeQueueCapacity items) with SystemChangeNotifier, counting what it misses — with since, replaying from the notifier's ring in the same turn (subscribeCountingGaps:since:) — and answers { seq }, the seq published last; run pushes each record as changes.changed { kind, class, side, selector, epoch, seq, package, origin, workspace, time } (describeStreamChange:; origin the record's writer, time when it was made) and each gap mark as changes.gap { lost }, flushing the notifier every streamFlushMillis meanwhile so that the backstop's gaps reach the tab (flushStreamIfDue; the review's m1); changes.unsubscribe and the end of the session withdraw it. Until the browser's views register what they show (WS-MV2: CodeAspect >> addDependent: with CodeDependent tab: number view: aViewId notifying: …), a subscribed tab is a dependent of every aspect. My writer — 'workspace w…', 'browser session 3' (an evaluator's its session's, sessionNumber), 'mcp' — is the owner word of my dependent; an evaluation and a test run of mine run under ChangeJournal writer bound to 'evaluation in ' and it (asEvaluationDo:), so that the records they make name them, and the end of the session releases my registrations (releaseRegistrations)."
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed' ],
 	#category : 'Web-Tools'
 }
 
@@ -197,6 +197,12 @@ ToolSession class >> ownerFieldNames [
 ToolSession class >> changeQueueCapacity [
 	"How many SystemChanges this session's change queue holds before SystemChangeNotifier drops further changes for it (it never waits for a subscriber); a session drains its queue at every poll, so only an evaluation in progress lets it fill."
 	^ 256
+]
+
+{ #category : #constants }
+ToolSession class >> streamFlushMillis [
+	"How often a tab's pump flushes SystemChangeNotifier while its stream is subscribed (flushStreamIfDue)."
+	^ 1000
 ]
 
 { #category : #constants }
@@ -464,6 +470,7 @@ ToolSession >> pump [
 			change := changeQueue next.
 			(changesSubscribed and: [ (self changeOutput: change) not ]) ifTrue: [ ^ false ] ] ].
 	stream isNil ifFalse: [
+		self flushStreamIfDue.
 		[ stream isEmpty or: [ connection isNil ] ] whileFalse: [ | item |
 			item := stream next.
 			(streamSubscribed and: [ (self streamOutput: item) not ]) ifTrue: [ ^ false ] ] ].
@@ -3852,16 +3859,30 @@ ToolSession >> describeChange: aSystemChange [
 
 { #category : #'operations - changes' }
 ToolSession >> subscribeStream: args id: id [
-	"changes.subscribe { since? } (ADR-035 K.3; slice WS-MV1): create this session's stream queue (changeQueueCapacity items) once and subscribe it with SystemChangeNotifier, counting what it misses (subscribeCountingGaps:since:) — with since, an Integer, the notifier first replays the records after it from its ring onto the queue, in the same turn, a gap mark first for those older than the ring —; answers { seq }, the seq published last. run pushes each record as a changes.changed event and each gap mark as a changes.gap event (streamOutput:). Until the tab's views register what they show (WS-MV2), a subscribed tab is a dependent of every aspect, as code.subscribe is; a second changes.subscribe subscribes again from its since. badRequest for a since that is not a non-negative Integer."
-	| since latest |
+	"changes.subscribe { since?, life? } (ADR-035 K.3; slice WS-MV1): create this session's stream queue (changeQueueCapacity items) once and subscribe it with SystemChangeNotifier, counting what it misses (subscribeCountingGaps:since:life:) — with since, an Integer, the notifier first replays the records after it from its ring onto the queue, in the same turn, a gap mark first for those older than the ring; a since whose life is not the stream's (a run of the image since, whose seq began again from the saved image's: the review's n3) replays the whole ring after a gap mark —; answers { seq, life }, the seq published last and the stream's life, which the page sends back with its since. run pushes each record as a changes.changed event and each gap mark as a changes.gap event (streamOutput:). Until the tab's views register what they show (WS-MV2), a subscribed tab is a dependent of every aspect, as code.subscribe is; a second changes.subscribe subscribes again from its since. badRequest for a since that is not a non-negative Integer."
+	| since life answer |
 	since := args at: 'since' ifAbsent: [ nil ].
 	(since isNil or: [ since isInteger and: [ since >= 0 ] ]) ifFalse: [
 		^ self replyError: id tag: 'badRequest' text: 'since must be a non-negative Integer: the seq of the last change the page saw' ].
+	life := args at: 'life' ifAbsent: [ nil ].
+	(life isNil or: [ life isInteger ]) ifFalse: [
+		^ self replyError: id tag: 'badRequest' text: 'life must be the Integer changes.subscribe answered with the seq' ].
 	stream isNil ifTrue: [ stream := SharedQueue new: self class changeQueueCapacity ].
-	streamSubscribed ifTrue: [ SystemChangeNotifier unsubscribe: stream reference ].
+	streamSubscribed == true ifTrue: [ SystemChangeNotifier unsubscribe: stream reference ].
 	streamSubscribed := true.
-	latest := SystemChangeNotifier subscribeCountingGaps: stream reference since: since.
-	^ self reply: id result: (Dictionary new at: 'seq' put: latest; yourself)
+	answer := SystemChangeNotifier subscribeCountingGaps: stream reference since: since life: life.
+	^ self reply: id result: (Dictionary new at: 'seq' put: (answer at: 1); at: 'life' put: (answer at: 2); yourself)
+]
+
+{ #category : #'operations - changes' }
+ToolSession >> flushStreamIfDue [
+	"While the stream is subscribed, flush SystemChangeNotifier at most every streamFlushMillis (the review of slice WS-MV1, m1): so that a tab without an MCP endpoint beside it gets the backstop's gap for a change no record announced, and a pending gap mark is put, without waiting for another change."
+	| now |
+	streamSubscribed == true ifFalse: [ ^ self ].
+	now := SystemClock monotonicMillis.
+	(streamFlushed notNil and: [ now - streamFlushed < self class streamFlushMillis ]) ifTrue: [ ^ self ].
+	streamFlushed := now.
+	SystemChangeNotifier flush
 ]
 
 { #category : #'operations - changes' }
@@ -3897,12 +3918,13 @@ ToolSession >> streamOutput: anItem [
 
 { #category : #'operations - changes' }
 ToolSession >> describeStreamChange: aSystemChange [
-	"A record as the changes.changed event's data (ADR-035 K.3; slice WS-MV1): code.changed's { kind, class, side, selector, epoch } with seq, its number in the notifier's stream, package, the package it concerns, origin, who made it in the change journal's words ('workspace w…', 'browser session 3', 'evaluation in browser session 3', 'recovery', null when nobody said), and workspace, the MCP workspace's handle it was made for, or null."
+	"A record as the changes.changed event's data (ADR-035 K.3; slice WS-MV1): code.changed's { kind, class, side, selector, epoch } with seq, its number in the notifier's stream, package, the package it concerns, origin, who made it in the change journal's words ('workspace w…', 'browser session 3', 'evaluation in browser session 3', 'recovery', null when nobody said), workspace, the MCP workspace's handle it was made for, or null, and time, when it was made (wall-clock milliseconds, SystemChange >> time; the review's m3)."
 	^ (self describeChange: aSystemChange)
 		at: 'seq' put: aSystemChange seq;
 		at: 'package' put: (aSystemChange package ifNotNil: [ :each | each asString ]);
 		at: 'origin' put: aSystemChange writer;
 		at: 'workspace' put: aSystemChange origin;
+		at: 'time' put: aSystemChange time;
 		yourself
 ]
 
