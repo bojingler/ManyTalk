@@ -265,13 +265,15 @@ would write ourselves.
   *Note 2026-11-24 (ADR-035 C.3, C.5, D.3; the administrator's decision D139, "Approve SIGHUP
   (Recommended)"; slice WS-K38):* no foreign function and no `unsafe` block joins `mt-platform`.
   D127's `signal` is called for a third signal, `SIGHUP` (1 on macOS and Linux, a closed
-  terminal), beside `SIGINT` and `SIGTERM`, which D127's and D134's rows name:
-  the blocks of `install` and `install_unless_ignored` take the three numbers where they took two,
-  and `restore_default`'s takes `SIGHUP`'s too, their `// SAFETY:` comments unchanged — a signal
-  number and the address of the same handler, or `SIG_IGN` or `SIG_DFL` —, and the handler still
-  makes its two atomic stores.
-  `manytalk mcp` stops cleanly on `SIGHUP`; `manytalk serve` removes its token files and ends by
-  `SIGHUP` (`end_by`, `/bin/kill -HUP`), an ignored one staying ignored (`nohup`). On Windows
+  terminal), beside `SIGINT` and `SIGTERM`, which D127's and D134's rows name. The calls of
+  `install` and `install_unless_ignored` are now one helper's, `catch`, which both share for the
+  three numbers — `signal(sig, SIG_IGN)` first where an ignored signal stays ignored (every signal
+  for `serve`, `SIGHUP` for `mcp` too: D139's "`nohup` keeps it ignored"), then the handler —,
+  two blocks where there were three, their `// SAFETY:` comments as before — a signal number and
+  the address of the same handler, or `SIG_IGN` —; `restore_default`'s block takes `SIGHUP`'s
+  number too, and the handler still makes its two atomic stores. `manytalk mcp` stops cleanly on
+  `SIGHUP`; `manytalk serve` removes its token files and ends by `SIGHUP` (`end_by`, `/bin/kill
+  -HUP`); in both an ignored one stays ignored. On Windows
   nothing changes yet: D139 also approved `SetConsoleCtrlHandler` (`kernel32`) for a console's
   Ctrl-C, Ctrl-Break and closed window, its handler only setting the host loop's flag, to be built
   and tested in slice WS-MC4's Windows visit (its design in ADR-035's notes of slice WS-K38); that

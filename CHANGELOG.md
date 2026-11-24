@@ -169,21 +169,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `serve --project --mcp` for the project is refused naming the holder.
 - `SIGHUP`, what a closed terminal sends, is caught as `SIGINT` and `SIGTERM` are (the
   administrator's decision D139; slice WS-K38; ADR-035 C.3, D.3; ADR-007's note of 2026-11-24, no
-  foreign function added): `manytalk serve`
-  removes its token files and ends as `SIGHUP` ended it before, and `manytalk mcp` stops cleanly,
-  its lock released. `mt-platform`'s `TerminationSignal` gains `Hangup`, and both wrappers install
-  D127's handler for it; `serve` leaves an ignored `SIGHUP` ignored, so `nohup manytalk serve …`
-  keeps serving after its terminal closed. A Windows console's Ctrl-C still leaves the files:
-  catching it needs `SetConsoleCtrlHandler`, which D139 approved, to be built and tested in slice
-  WS-MC4's Windows visit (ADR-035's notes of slice WS-K38 hold its design).
-- No project lock for a browser-only `manytalk serve --project` (the administrator's decision
-  D139): slice WS-K38 had a browser-only server take the project's lock, since the browser writes
-  the project's sources, and the administrator withdrew it before it was merged — "There should be
-  no "project lock". Browsers should have a Model-View-Controller logic that updates views if
-  display information changes. Likewise Claude Code needs a mechnism to detect other changes like
-  he detects file changes when working on a file directory. And he should ask the user to approve
-  such changes likewise." The lock of `manytalk mcp --project` and `serve --project --mcp` stays
-  until its replacement is designed (slice WS-MV0, an amendment of ADR-035).
+  foreign function added): `manytalk serve` removes its token files and ends as `SIGHUP` ended it
+  before, and `manytalk mcp` stops cleanly, its lock released. `mt-platform`'s `TerminationSignal`
+  gains `Hangup`, and both wrappers install D127's handler for it; both commands leave an ignored
+  `SIGHUP` ignored, so `nohup manytalk serve …` keeps serving after its terminal closed. A Windows
+  console's Ctrl-C still leaves the files: catching it needs `SetConsoleCtrlHandler`, which D139
+  approved, to be built and tested in slice WS-MC4's Windows visit (ADR-035's notes of slice WS-K38
+  hold its design).
 - Every route of `manytalk serve` but `/mcp` refuses a request that declares a body before reading
   it — a `GET` 400, any other method 405 — and on `/mcp` a malformed `Content-Length` is 400 (it
   was 413), the 413's message the error's own text, `Parse error: request body larger than
@@ -225,10 +217,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
-- A `manytalk serve` whose standard output's reader went away at the serving line still exits 141
-  quietly (slice WS-K7), now through the command's own return, so that the token files it had
-  written are removed and, under `--project --mcp`, the project's lock released (slice WS-K38);
-  before, it ended the process where it stood and left both.
+- A `manytalk serve` whose standard output's or standard error's reader went away still exits 141
+  quietly (slice WS-K7), but only after the token files it had written are removed and, under
+  `--project --mcp`, the project's lock released (slice WS-K38): at the serving line through the
+  command's own return, and at any write to standard error — the MCP token's note, the `stopped`
+  line — through a hook `output` runs once before such an exit. Before, it ended the process where
+  it stood and left both.
 - The MCP endpoint's `image_info` counts, in `changesLost`, a gap of the change records' feed that
   the same reply's `notWritten` reports — it built its information before the reply's settle and
   read 0 —, and a transcript text longer than the transcript tool's page of 10 000 characters is

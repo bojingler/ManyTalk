@@ -705,7 +705,10 @@ in a script's background job, `SIGHUP` under `nohup` — stays ignored, so such 
 through it, as before. `SIGKILL` and a crash leave the files; so do Ctrl-C in a Windows console and
 the console's window closed, which end the process with status `0xC000013A` and are not caught
 there (catching them needs `SetConsoleCtrlHandler`, approved by the administrator's decision D139
-and to be built in slice WS-MC4's Windows visit; ADR-035's notes of slice WS-K38).
+and to be built in slice WS-MC4's Windows visit; ADR-035's notes of slice WS-K38). A standard
+output or standard error whose reader went away ends the server quietly with status 141 (slice
+WS-K7) at whichever write meets it — the serving line, the MCP token's note, the `stopped` line —,
+since slice WS-K38 only after it has removed its token files and released the project's lock.
 
 #### Serving a project
 
@@ -808,7 +811,8 @@ or printed unless `--web-port` asks (D.2).
 
 **Stopping** ([ADR-035 C.3](adr/ADR-035-claude-code-mcp.md); the administrator's decision D127):
 the end of standard input, `SIGINT`, `SIGTERM` and, since slice WS-K38, `SIGHUP` (the terminal
-closed) are a clean stop — every workspace's evaluation
+closed; one ignored at the start, under `nohup`, stays ignored: D139) are a clean stop — every
+workspace's evaluation
 cancelled and every workspace closed, the Transcript drained to standard error, the messages
 handed to the output written, the lock released, exit 0. After a signal the image has 350 ms for
 its stop (Claude Code sends `SIGTERM` 100 ms after `SIGINT` and `SIGKILL` 400 ms after that), after
