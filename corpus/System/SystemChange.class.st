@@ -14,20 +14,22 @@ Since slice WS-MV1 (ADR-035 K.2, K.3; the administrator's decision D140) the str
 - seq: the notifier's number of the change, its published count in acceptance order (§15.3) — nil until SystemChangeNotifier published the record, which then hands its subscribers and dependents a copy carrying it (published:package:);
 - package: the package the change concerns — an installed or removed method's extension package when its category names one (*Package or *Package-protocol, the longest package name the notifier knows that fits), else its class's; a class change's class's; a package change's package — or nil (a global; a class with none);
 - writer: who made the change, in the change journal's words (ChangeJournal writer, the dynamic binding the parties establish, as origin is): 'workspace w…' for an MCP workspace's tool request, 'browser session 3' for a browser tab's, 'mcp' for the endpoint's own, 'evaluation in workspace w…' or 'evaluation in browser session 3' for what an evaluation or a test run changed, 'evaluation' for one no session ran, 'recovery' for what a recovery installed again, later 'disk' (K.8) — nil where nobody said (the boot, a test) —; sessionWord is its session part, which a dependent's owner is compared with (isMadeBy:);
-- previous: for #methodChanged and #methodRemoved the CompiledMethod replaced or removed, nil otherwise — so that the dependency registry matches the senders and references lists that listed it and the protocol it left;
+- previousSource, previousCategory and previousNames: for #methodChanged and #methodRemoved what the replaced or removed method was — its source, a fresh copy, its category, and the names its literal frame (its blocks' included) holds, { selectors. class names } — read as the record is built, never the method itself, so that the dependency registry matches the senders and references lists that listed it and the protocol it left, and nothing a record holds keeps replaced code alive (the batch check of slice WS-MV1: stage C's re-form, ADR-033, reclaims a replaced method once nothing holds it); nil otherwise;
 - since and advances: the code-modification epoch read before the change's first primitive (nil when not read) and how many times the change advanced the epoch — 1 for one primitive, a class definition's or new version's primDefine:, installations and primBind together, 0 for a package change —, which the notifier counts against the epoch so that a change through a private primitive method, which announces nothing, shows as a gap (the backstop of ADR-035 K.2).
 
 Since the review of slice WS-MV1 (m2, m3):
-- classes: for a class's definition, declaration, new version or removal a read-only Array of the classes whose methods the change added, replaced or removed — the new class, and a new version's replaced one after it, a removal's removed class —, so that the registry notifies the implementors, senders and references lists their methods are in; nil otherwise, which classes answers as an empty Array, so that a method's or a global's record stays reference-free;
+- lists: for a class's definition, declaration, new version or removal the implementors, senders and references lists (CodeAspects) of the methods it added, replaced or removed — the new class's, a new version's replaced one's, a removal's removed one's —, read as the record is built (CodeAspect class >> listsOfMethodsOf:do:), never the classes themselves; nil otherwise, which lists answers as an empty Array (the review of slice WS-MV1, m2);
 - time: when the change was made, the wall clock's milliseconds read as the record is built (SystemChange clockMillis, the clockWallMillis primitive SystemClock wraps in Web-Server), nil where the host serves no clock — K.4's when. It is no part of my equality (#equalityKey), nor of any output the reference executor's runs compare.
+
+A record the notifier keeps — its ring, a dependent's notice — is lightened (lightened:; the batch check of slice WS-MV1): method nil, and instead source and category, the installed method's, the source a fresh copy — never the method's own String, which the frozen code region holds with it — and touched, the aspects it touched (CodeAspect class >> aspectsTouchedBy:packageOf:), which the registry matches the ring's records by. sourceText and categoryName answer them for a full record and a light one alike. A subscriber's record keeps the installed method (the change journal's #installed entry takes its source from it), and its queue is drained as the change happens.
 
 { className. side. selector } is the browser's addressing of a method (code.source), so a tool that subscribes can refresh exactly what changed. The code-modification methods (System's extensions of Behavior and ValueClass, SystemDictionary >> at:put:) build me after their primitive succeeded and hand me to SystemChangeNotifier notify:. Holding a CompiledMethod (a protocol object, admissible at every boundary) I am no longer reference-free when method is set, so a subscriber's queue validates that one slot as I cross."
 Class {
 	#name : #SystemChange,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #kind, #className, #side, #selector, #epoch, #method, #origin, #tools, #seq, #package, #writer, #previous, #since, #advances, #classes, #time ],
-	#equalityKey : [ #kind, #className, #side, #selector, #epoch, #method, #origin, #tools, #seq, #package, #writer, #previous, #since, #advances, #classes ],
+	#fields : [ #kind, #className, #side, #selector, #epoch, #method, #origin, #tools, #seq, #package, #writer, #since, #advances, #lists, #time, #source, #category, #previousSource, #previousCategory, #previousNames, #touched ],
+	#equalityKey : [ #kind, #className, #side, #selector, #epoch, #method, #origin, #tools, #seq, #package, #writer, #since, #advances, #lists, #source, #category, #previousSource, #previousCategory, #previousNames, #touched ],
 	#category : 'System'
 }
 
@@ -40,30 +42,38 @@ SystemChange class >> kind: aKind className: aName side: aSide selector: aSelect
 { #category : #'instance creation' }
 SystemChange class >> kind: aKind className: aName side: aSide selector: aSelector epoch: anEpoch method: aCompiledMethodOrNil [
 	"The change with the method an installation installed (ADR-035 J.9) — nil for any other change —, its origin the workspace handle ChangeJournal origin answers in the building process and tools whether that process applies a tool's change in PackageManager's turn (ChangeJournal isThroughTools; slice WS-MC1a); its writer ChangeJournal writer (slice WS-MV1), no package, previous method or epoch before, and the advances its kind makes alone (advancesOf:)."
-	^ self kind: aKind className: aName side: aSide selector: aSelector epoch: anEpoch method: aCompiledMethodOrNil previous: nil package: nil since: nil advances: (self advancesOf: aKind)
+	^ self kind: aKind className: aName side: aSide selector: aSelector epoch: anEpoch method: aCompiledMethodOrNil replacing: nil package: nil since: nil advances: (self advancesOf: aKind)
 ]
 
 { #category : #'instance creation' }
-SystemChange class >> kind: aKind className: aName side: aSide selector: aSelector epoch: anEpoch method: aCompiledMethodOrNil previous: aPreviousOrNil package: aPackageOrNil since: anEpochOrNil advances: anInteger [
-	"Every field but seq, which the notifier sets as it publishes (published:package:): the origin, tools and the writer of the building process (ChangeJournal origin, isThroughTools, writer)."
+SystemChange class >> kind: aKind className: aName side: aSide selector: aSelector epoch: anEpoch method: aCompiledMethodOrNil replacing: aPreviousOrNil package: aPackageOrNil since: anEpochOrNil advances: anInteger [
+	"Every field but seq, which the notifier sets as it publishes (published:package:): the origin, tools and the writer of the building process (ChangeJournal origin, isThroughTools, writer), what aPreviousOrNil, the method replaced or removed, was — never the method itself (the class comment) — and the time."
+	| names |
+	names := aPreviousOrNil isNil ifTrue: [ nil ] ifFalse: [
+		{ (CodeAspect selectorsNamedBy: aPreviousOrNil) asArray asReadOnlyCopy. (CodeAspect classesReferredToBy: aPreviousOrNil) asArray asReadOnlyCopy } asReadOnlyCopy ].
 	^ self basicNew
 		setKind: aKind className: aName side: aSide selector: aSelector epoch: anEpoch;
 		setMethod: aCompiledMethodOrNil origin: ChangeJournal origin tools: ChangeJournal isThroughTools;
-		setSeq: nil package: aPackageOrNil writer: ChangeJournal writer previous: aPreviousOrNil since: anEpochOrNil advances: anInteger;
-		setClasses: nil time: self clockMillis;
+		setSeq: nil package: aPackageOrNil writer: ChangeJournal writer since: anEpochOrNil advances: anInteger;
+		setLists: nil time: self clockMillis;
+		setSource: nil category: nil
+			previousSource: (aPreviousOrNil isNil ifTrue: [ nil ] ifFalse: [ self freshText: aPreviousOrNil sourceCode ])
+			previousCategory: (aPreviousOrNil isNil ifTrue: [ nil ] ifFalse: [ aPreviousOrNil category ifNotNil: [ :each | each asSymbol ] ])
+			previousNames: names
+			touched: nil;
 		complete
 ]
 
 { #category : #'instance creation' }
 SystemChange class >> kind: aKind ofClass: aClass replacing: anOldClassOrNil since: anEpochOrNil advances: anInteger [
-	"A change of the whole class aClass named after it, its package the class's, its classes the class — and anOldClassOrNil after it, the version a new version replaced — for the kinds that add, replace or remove methods (#classDeclared, #classDefined, #classVersioned, #classRemoved; the review of slice WS-MV1, m2); the epoch is read now."
+	"A change of the whole class aClass named after it, its package the class's, its lists those of the methods of the class — and of anOldClassOrNil, the version a new version replaced — for the kinds that add, replace or remove methods (#classDeclared, #classDefined, #classVersioned, #classRemoved; the review of slice WS-MV1, m2), read now, never the classes themselves; the epoch is read now."
 	^ self kind: aKind ofClass: aClass named: aClass name asSymbol replacing: anOldClassOrNil since: anEpochOrNil advances: anInteger
 ]
 
 { #category : #'instance creation' }
 SystemChange class >> kind: aKind ofClass: aClass named: aSymbol replacing: anOldClassOrNil since: anEpochOrNil advances: anInteger [
 	"As kind:ofClass:replacing:since:advances:, under the name aSymbol (a removal names the name the class had)."
-	| change classes |
+	| change lists |
 	change := self
 		kind: aKind
 		className: aSymbol
@@ -71,13 +81,16 @@ SystemChange class >> kind: aKind ofClass: aClass named: aSymbol replacing: anOl
 		selector: nil
 		epoch: RuntimeDiagnostics codeModificationEpoch
 		method: nil
-		previous: nil
+		replacing: nil
 		package: aClass package
 		since: anEpochOrNil
 		advances: anInteger.
 	(#(#classDeclared #classDefined #classVersioned #classRemoved) includes: aKind) ifFalse: [ ^ change ].
-	classes := anOldClassOrNil isNil ifTrue: [ { aClass } ] ifFalse: [ { aClass. anOldClassOrNil } ].
-	^ change withClasses: classes asReadOnlyCopy
+	lists := OrderedCollection new.
+	CodeAspect
+		listsOfMethodsOf: (anOldClassOrNil isNil ifTrue: [ { aClass } ] ifFalse: [ { aClass. anOldClassOrNil } ])
+		do: [ :aspect | (lists includes: aspect) ifFalse: [ lists add: aspect ] ].
+	^ change withLists: lists asArray asReadOnlyCopy
 ]
 
 { #category : #constants }
@@ -97,7 +110,7 @@ SystemChange class >> installed: aCompiledMethod in: aBehavior selector: aSymbol
 		selector: aSymbol
 		epoch: RuntimeDiagnostics codeModificationEpoch
 		method: aCompiledMethod
-		previous: aPreviousOrNil
+		replacing: aPreviousOrNil
 		package: aBehavior instanceSide package
 		since: anEpoch
 		advances: 1
@@ -113,7 +126,7 @@ SystemChange class >> removed: aPreviousOrNil from: aBehavior selector: aSymbol 
 		selector: aSymbol
 		epoch: RuntimeDiagnostics codeModificationEpoch
 		method: nil
-		previous: aPreviousOrNil
+		replacing: aPreviousOrNil
 		package: aBehavior instanceSide package
 		since: anEpoch
 		advances: 1
@@ -141,7 +154,7 @@ SystemChange class >> globalBound: aSymbol since: anEpochOrNil [
 		selector: nil
 		epoch: RuntimeDiagnostics codeModificationEpoch
 		method: nil
-		previous: nil
+		replacing: nil
 		package: nil
 		since: anEpochOrNil
 		advances: 1
@@ -157,7 +170,7 @@ SystemChange class >> kind: aKind package: aSymbol [
 		selector: nil
 		epoch: RuntimeDiagnostics codeModificationEpoch
 		method: nil
-		previous: nil
+		replacing: nil
 		package: aSymbol
 		since: nil
 		advances: 0
@@ -232,18 +245,17 @@ SystemChange >> setMethod: aCompiledMethodOrNil origin: anOriginOrNil tools: aBo
 ]
 
 { #category : #initialization }
-SystemChange >> setSeq: aSeqOrNil package: aPackageOrNil writer: aWriterOrNil previous: aPreviousOrNil since: anEpochOrNil advances: anInteger [
+SystemChange >> setSeq: aSeqOrNil package: aPackageOrNil writer: aWriterOrNil since: anEpochOrNil advances: anInteger [
 	seq := aSeqOrNil.
 	package := aPackageOrNil isNil ifTrue: [ nil ] ifFalse: [ aPackageOrNil asSymbol ].
 	writer := aWriterOrNil.
-	previous := aPreviousOrNil.
 	since := anEpochOrNil.
 	advances := anInteger
 ]
 
 { #category : #initialization }
-SystemChange >> setClasses: someClasses time: aTimeOrNil [
-	classes := someClasses.
+SystemChange >> setLists: someAspectsOrNil time: aTimeOrNil [
+	lists := someAspectsOrNil.
 	time := aTimeOrNil
 ]
 
@@ -253,26 +265,117 @@ SystemChange >> published: aSeq package: aPackageOrNil [
 	^ self class basicNew
 		setKind: kind className: className side: side selector: selector epoch: epoch;
 		setMethod: method origin: origin tools: tools;
-		setSeq: aSeq package: aPackageOrNil writer: writer previous: previous since: since advances: advances;
-		setClasses: classes time: time;
+		setSeq: aSeq package: aPackageOrNil writer: writer since: since advances: advances;
+		setLists: lists time: time;
+		setSource: source category: category previousSource: previousSource previousCategory: previousCategory previousNames: previousNames touched: touched;
 		complete
 ]
 
 { #category : #copying }
-SystemChange >> withClasses: someClasses [
-	"A copy of me naming someClasses, the classes whose methods I added, replaced or removed."
+SystemChange >> lightened: someTouchedAspects [
+	"A copy of me holding no code object — no method — but the installed method's source, a fresh copy, and category, and someTouchedAspects, the aspects I touched (the class comment)."
+	| light |
+	light := self class basicNew
+		setKind: kind className: className side: side selector: selector epoch: epoch;
+		setMethod: nil origin: origin tools: tools;
+		setSeq: seq package: package writer: writer since: since advances: advances;
+		setLists: lists time: time.
+	light
+		setSource: (source ifNil: [ self class freshText: self sourceText ])
+		category: self categoryName
+		previousSource: previousSource
+		previousCategory: previousCategory
+		previousNames: previousNames
+		touched: someTouchedAspects asArray asReadOnlyCopy.
+	^ light complete
+]
+
+{ #category : #initialization }
+SystemChange >> setSource: aSourceOrNil category: aCategoryOrNil previousSource: aPreviousSourceOrNil previousCategory: aPreviousCategoryOrNil previousNames: someNamesOrNil touched: someAspectsOrNil [
+	source := aSourceOrNil.
+	category := aCategoryOrNil.
+	previousSource := aPreviousSourceOrNil.
+	previousCategory := aPreviousCategoryOrNil.
+	previousNames := someNamesOrNil.
+	touched := someAspectsOrNil
+]
+
+{ #category : #accessing }
+SystemChange >> sourceText [
+	"The installed method's source: the method's own, or a light record's copy; nil when there is none."
+	source isNil ifFalse: [ ^ source ].
+	^ method isNil ifTrue: [ nil ] ifFalse: [ method sourceCode ]
+]
+
+{ #category : #accessing }
+SystemChange >> categoryName [
+	"The installed method's category as a Symbol, or nil."
+	category isNil ifFalse: [ ^ category ].
+	^ (method isNil or: [ method category isNil ]) ifTrue: [ nil ] ifFalse: [ method category asSymbol ]
+]
+
+{ #category : #accessing }
+SystemChange >> previousSourceText [
+	"The replaced or removed method's source, or nil."
+	^ previousSource
+]
+
+{ #category : #accessing }
+SystemChange >> previousCategoryName [
+	"The replaced or removed method's category as a Symbol, or nil."
+	^ previousCategory
+]
+
+{ #category : #accessing }
+SystemChange >> touched [
+	"A light record's aspects, the ones it touched, or nil for a full record."
+	^ touched
+]
+
+{ #category : #testing }
+SystemChange >> isLight [
+	"Whether I am a light record (lightened:), holding no code object."
+	^ touched notNil
+]
+
+{ #category : #constants }
+SystemChange class >> freshText: aStringOrNil [
+	"A copy of aStringOrNil in a String of its own — a String's copy is itself, a value, and a method's source is held by the frozen code region with the method —, or nil."
+	| builder |
+	aStringOrNil isNil ifTrue: [ ^ nil ].
+	builder := StringBuilder new.
+	builder nextPutAll: aStringOrNil.
+	^ builder contents
+]
+
+{ #category : #copying }
+SystemChange >> withLists: someAspects [
+	"A copy of me naming someAspects, the query lists of the methods I added, replaced or removed."
 	^ self class basicNew
 		setKind: kind className: className side: side selector: selector epoch: epoch;
 		setMethod: method origin: origin tools: tools;
-		setSeq: seq package: package writer: writer previous: previous since: since advances: advances;
-		setClasses: someClasses time: time;
+		setSeq: seq package: package writer: writer since: since advances: advances;
+		setLists: someAspects time: time;
+		setSource: source category: category previousSource: previousSource previousCategory: previousCategory previousNames: previousNames touched: touched;
 		complete
 ]
 
 { #category : #accessing }
-SystemChange >> classes [
-	"The classes whose methods a class's definition, declaration, new version or removal added, replaced or removed, a read-only Array (the class comment)."
-	^ classes ifNil: [ #() ]
+SystemChange >> lists [
+	"The query lists (CodeAspects) of the methods a class's definition, declaration, new version or removal added, replaced or removed, a read-only Array (the class comment)."
+	^ lists ifNil: [ #() ]
+]
+
+{ #category : #accessing }
+SystemChange >> previousCategory [
+	"The replaced or removed method's category as a Symbol, or nil (previousCategoryName's alias)."
+	^ previousCategory
+]
+
+{ #category : #accessing }
+SystemChange >> previousNames [
+	"{ selectors. class names } the replaced or removed method's literal frame held, or nil (the class comment)."
+	^ previousNames
 ]
 
 { #category : #accessing }
@@ -362,9 +465,9 @@ SystemChange >> isMadeBy: anOwnerWord [
 ]
 
 { #category : #accessing }
-SystemChange >> previous [
-	"The CompiledMethod a #methodChanged replaced or a #methodRemoved removed, or nil (slice WS-MV1)."
-	^ previous
+SystemChange >> hasPrevious [
+	"Whether the change replaced or removed a method (#methodChanged, a #methodRemoved of one)."
+	^ previousNames notNil
 ]
 
 { #category : #accessing }

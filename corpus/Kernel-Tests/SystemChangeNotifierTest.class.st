@@ -227,7 +227,7 @@ SystemChangeNotifierTest >> testRecordsNameTheirPackageAndTheirWriter [
 
 { #category : #'tests - primitives' }
 SystemChangeNotifierTest >> testThePrimitivesOwnSelectorsAnnounce [
-	"Every code change announces itself (ADR-035 K.2, J.9's boundary moved; slice WS-MV1): primAddSelector:withMethod: (#methodAdded, then #methodChanged naming the method it replaced), primRemoveSelector: (#methodRemoved naming the method removed), Smalltalk primAt:put: (#globalBound), Behavior primDefine: (#classDeclared, the class unbound), primUpdate: (#classChanged), primBind (#classDefined), ValueClass primNamed:... (#classDeclared) and Smalltalk primRemoveKey: (#classRemoved for a class) — each with the epoch before it and one advance."
+	"Every code change announces itself (ADR-035 K.2, J.9's boundary moved; slice WS-MV1): primAddSelector:withMethod: (#methodAdded, then #methodChanged naming what the method it replaced was — its source, never the method), primRemoveSelector: (#methodRemoved naming what the removed method was), Smalltalk primAt:put: (#globalBound), Behavior primDefine: (#classDeclared, the class unbound), primUpdate: (#classChanged), primBind (#classDefined), ValueClass primNamed:... (#classDeclared) and Smalltalk primRemoveKey: (#classRemoved for a class) — each with the epoch before it and one advance."
 	| name valueName var class changes |
 	name := self freshName: 'MV1Announced'.
 	valueName := self freshName: 'MV1AnnouncedValue'.
@@ -244,9 +244,10 @@ SystemChangeNotifierTest >> testThePrimitivesOwnSelectorsAnnounce [
 		Smalltalk primRemoveKey: name ].
 	self assert: #(#methodAdded #methodChanged #methodRemoved #globalBound #classDeclared #classChanged #classDefined #classDeclared #classRemoved) equals: (changes collect: [ :each | each kind ]) asArray.
 	self assert: (SystemChangeFixture >> #original) == (changes at: 1) method.
-	self assert: (changes at: 1) previous isNil.
-	self assert: (SystemChangeFixture >> #original) == (changes at: 2) previous.
-	self assert: (SystemChangeFixture >> #alternative) == (changes at: 3) previous.
+	self deny: (changes at: 1) hasPrevious.
+	self assert: (SystemChangeFixture >> #original) sourceCode equals: (changes at: 2) previousSourceText.
+	self assert: (SystemChangeFixture >> #alternative) sourceCode equals: (changes at: 3) previousSourceText.
+	self assert: (changes at: 3) hasPrevious.
 	self assert: name equals: (changes at: 5) className.
 	self assert: #'Kernel-Tests' equals: (changes at: 5) package.
 	self assert: valueName equals: (changes at: 8) className.
@@ -304,7 +305,7 @@ SystemChangeNotifierTest >> testALateRecordDoesNotHideALaterSilentChange [
 	  self sneakInstall: #unannounced.
 	  notifier flush.
 	  self assert: #(3) equals: (self drain: queue) asArray.
-	  notifier changed: (SystemChange kind: #classDefined className: #SystemChangeFixture side: nil selector: nil epoch: RuntimeDiagnostics codeModificationEpoch method: nil previous: nil package: nil since: before advances: 3).
+	  notifier changed: (SystemChange kind: #classDefined className: #SystemChangeFixture side: nil selector: nil epoch: RuntimeDiagnostics codeModificationEpoch method: nil replacing: nil package: nil since: before advances: 3).
 	  self drain: queue.
 	  self sneakInstall: #unannounced.
 	  notifier flush.
@@ -387,4 +388,23 @@ SystemChangeNotifierTest >> testTheStreamHasALifeAndRecordsTheirTime [
 	self assert: first time isInteger.
 	other := SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: 1.
 	self assert: first equals: other
+]
+
+{ #category : #'tests - stream' }
+SystemChangeNotifierTest >> testTheStreamHoldsNoCodeObject [
+	"The batch check of slice WS-MV1 (stage C's re-form, ADR-033): a record holds what a replaced or removed method was — its source, a fresh String, its category, the names its literals held —, never the method; the records the notifier keeps (its ring) and a dependent's notices are light, holding no installed method either, their source a copy (a value's == is its representation's, so the test reads the copies' texts, not their identity); a subscriber's record keeps the installed method (the journal's #installed takes its source from it)."
+	| changes replayed light |
+	changes := self changesDuring: [
+		SystemChangeFixture addSelector: #lightProbe withMethod: SystemChangeFixture >> #original.
+		SystemChangeFixture addSelector: #lightProbe withMethod: SystemChangeFixture >> #alternative.
+		SystemChangeFixture removeSelector: #lightProbe ].
+	self assert: (SystemChangeFixture >> #alternative) == (changes at: 2) method.
+	self assert: (SystemChangeFixture >> #original) sourceCode equals: (changes at: 2) previousSourceText.
+	self assert: #(#original) equals: ((changes at: 2) previousNames at: 1) asArray.
+	replayed := ((SystemChangeNotifier changesSince: (changes at: 1) seq - 1) at: 2) select: [ :each | each selector == #lightProbe ].
+	self assert: 3 equals: replayed size.
+	self assert: (replayed allSatisfy: [ :each | each isLight and: [ each method isNil ] ]).
+	light := replayed at: 2.
+	self assert: (SystemChangeFixture >> #alternative) sourceCode equals: light sourceText.
+	self assert: (light touched includes: (CodeAspect method: #lightProbe class: #SystemChangeFixture side: #instance))
 ]
