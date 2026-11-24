@@ -72,11 +72,13 @@ Object
         ...
     IdentityObject
         ...
+    RemoteObject
+        ...
 ```
 
-`Object` is abstract. Its only direct subclasses are `ValueObject` and `IdentityObject`.
+`Object` is abstract. Its only direct subclasses are `ValueObject`, `IdentityObject` and `RemoteObject`. Every application-visible object belongs to exactly one of the three. An instance of a subclass of `RemoteObject` has identity, as an identity object has (§1.1, §2), whose object ID is its home's (TESSERA §1.1.1) rather than the image's; outside its home it is represented by a stand-in.
 
-Ordinary subclass creation and reflective modification must preserve this division. Every application-visible object belongs to exactly one branch.
+Ordinary subclass creation and reflective modification must preserve this division.
 
 ### 1.1 Identity and equality
 
