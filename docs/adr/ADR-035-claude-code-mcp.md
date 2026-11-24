@@ -2825,7 +2825,7 @@ read; ADR-021 G.1 carries the archive's `claude-code/`.
   the case's directory alone) and run under `--scaffold`. The administrator's steps are in
   `docs/claude-code.md` section 5 (the durable procedure) and, for the first runs and the facts
   they settle, in steps kept outside the repository. No eval was run.
-- **The check** (H.5), `tools/plugin_check.py` with `tools/tests/test_plugin_check.py` (25 tests
+- **The check** (H.5), `tools/plugin_check.py` with `tools/tests/test_plugin_check.py` (24 tests
   over a fixture plugin, a stand-in binary and a stand-in `claude`), in `scripts/check.sh`'s lane I
   after the corpus lint, against the debug binary and the legs' image: manifests, layout, skills,
   tools, generated files, examples, instructions, the scratch project and the evals, validate
@@ -2878,3 +2878,56 @@ option's default; whether `${user_config.manytalk}` resolves to its default and
 `${CLAUDE_PROJECT_DIR}` to the run's workspace in an eval's isolated configuration; whether
 `_tools.json` as a saved `tools/list` result is read; the agent mock's fidelity and budget; the
 validator's verdict.
+
+**Findings, for the integrator** (the helper agents' and the slice's; none changed here, each a
+follow-up of the stream named, or a tool's text for the integrator to weigh):
+
+- *Corpus*: after a transaction's abort, a reconstructed `MessageNotUnderstood` fails on
+  `messageText` with a new one (its escape schema omits `#message`, and the text is computed
+  lazily): `[ Transaction atomic: [ nil foo ] ] on: Error do: [ :e | e messageText ]`. The
+  refusal of a captured `ActorControl` lists the owner-bound capabilities without it.
+- *Tools' texts* (the integrator's, E.10 unchanged by them): `evaluate`'s description could say
+  that each evaluation is a turn of the workspace's evaluator actor — an owner-bound object one
+  evaluation made is refused in a later one, and a request to `Actor current` waits until the
+  limit; the workflow and concurrency skills say it.
+- *Documents*: `docs/getting-started.md` section 8 names `IndependentFailure` where the release
+  signals `BoundaryViolation` for a process-owned result (as `Future`'s comment says); the
+  programming-model narrative 08's fresh `Array` from a parallel callback now succeeds under the
+  default allocation leases; the `once` rule `[ self new ]` "for a value class" cannot hold (a
+  value class answers `new` with `shouldNotImplement`, and an identity object in a `once` variable
+  fails with `BoundaryViolation`, checked); the standard forms (`DynamicBinding default: …`,
+  `ProcessLocal`, `WriteOnce`) written by hand in an application's class-side `initialize` fail
+  the load step, where the header's forms work, which the getting-started table does not say; the
+  glossary dates the refusal of a new version of a class with subclasses to 0.1 to 0.3, still so in
+  0.5; ADR-021 C.4 calls a class-side instance variable added an ordinary change, which the
+  classifier answers `descriptorChanging` (the skills follow the classifier).
+- *The command line*: `#(1 2 3) copy` stays read-only (`Array withAll:` gives a mutable one);
+  the compiler's hint for an unparenthesised initialiser always prints `| x := … |`; `lint`'s
+  comment checks cite `CONTRIBUTING.md` under `--project`, which a project lacks; `inspect` takes
+  no `--project`, and `convert` takes `src` or a package, not the project's directory
+  (`docs/cli.md` could say so).
+
+- *More of the runtime and the tools* (the testing and diagnostics skills' author): a
+  `MessageNotUnderstood` in a test is reported as `#MessageNotUnderstood` by `run_tests` and as
+  `Unhandled MessageNotUnderstood` by `manytalk test`, the selector lost (its message text is
+  empty, so the safe description keeps the tag); `evaluate` catches `Error` alone, so a doit that
+  runs a failing test case by hand answers `unavailable` and leaves the stack on the transcript;
+  `manytalk test` runs an abstract `TestCase`'s tests where `run_tests` and `TestRunner` skip it;
+  under `manytalk test`'s reference executor `SystemClock monotonicMillis` does not advance across
+  a sleep; a plain future an evaluation starts outlives the evaluation, its cancel and
+  `close_workspace`; `diagnostics`' description does not say that a `workspace` makes the
+  `regions` and `sessionActors` views that workspace's own, behind its evaluation.
+- *The slice's own*: in a real session `save_method` accepts any `epoch` at or above the
+  method's, refusing as `stale` only a method changed after it; a Tonel array needs its commas
+  (`#fields : [ #side, #colour ]`, else `compileFailed`); the transcript's `cr` arrives as a
+  carriage return. Under `manytalk run --eval` the reference executor sleeps in real time, so an
+  example that sleeps keeps a wide margin (the wait-chain example sleeps 2 s against 150 ms).
+
+**The checks** (targeted, the Mac, 2026-11-24): `tools/plugin_check.py` over a fresh image (the
+debug binary; all ten checks, 117 marked examples — 59 run, 48 refused, 10 Tonel —, the scratch
+project built), and as `scripts/check.sh`'s lane I runs it (`--image` the legs' image), 18 s;
+`tools/tests/test_plugin_check.py` and `test_package.py`, and the whole `tools/tests` suite, 574
+tests; `scripts/package.sh --no-build` once with the release binary: the archive's 178 entries of
+`claude-code/` (no `results/`), its smoke test passed, the archive removed; `tools/docs_check.py`,
+`tools/cli_doc_check.py`. `scripts/check.sh` whole was not run: the integrator's batch runs it.
+No Rust changed.
