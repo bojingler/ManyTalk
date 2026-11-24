@@ -517,7 +517,7 @@ impl Copier<'_> {
     /// meets a hole. Copies nothing. A Symbol is a value with no lifetime of its own: interned
     /// again later, it is `==` to every Symbol of its spelling (§1.1) and hashes alike.
     fn settle_symbols(&mut self, table: SymbolTable, at: usize) {
-        self.symbols_dropped += settle_symbols(self.from, self.to, self.nil, table, at);
+        self.symbols_dropped += settle_symbols(self.from, self.to, self.nil, table, at, None);
     }
 
     /// The weak pass (ADR-023 B.2) over the allocation-weak and application-weak objects: a
@@ -526,7 +526,7 @@ impl Copier<'_> {
     /// chunk (§28.4: a discarded allocation is never exposed). A strong weak object's slots were
     /// forwarded when it was decided.
     fn process_weak(&mut self) {
-        self.weak_cleared += process_weak(self.from, self.to, self.nil, &self.weak_pass);
+        self.weak_cleared += process_weak(self.from, self.to, self.nil, &self.weak_pass, None);
     }
 }
 

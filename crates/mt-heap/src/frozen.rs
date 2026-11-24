@@ -733,6 +733,13 @@ pub(crate) mod region {
         /// The re-forms' record (G.7, H.9; slice WS-FC3): `RuntimeDiagnostics frozenCode`'s and
         /// the report's.
         pub(crate) reforms: Mutex<Reforms>,
+        /// A re-form's map through its slide, held for the stop's copy alone (G.7; slice WS-FC3;
+        /// `crate::reform`): `None` at every other time, so that every other copy leaves a
+        /// reference into the region as it is (the address test).
+        pub(crate) map: Mutex<Option<crate::reform::RegionMap>>,
+        /// The ceiling's trigger's back-off (H.9; slice WS-FC3's judgement): after a declined
+        /// attempt the collection count before which the next is not made.
+        pub(crate) retry_at: std::sync::atomic::AtomicU64,
         /// The collections that traced the outward list, and the nanoseconds it took them (the
         /// measuring build `frozen-knobs`).
         #[cfg(feature = "frozen-knobs")]

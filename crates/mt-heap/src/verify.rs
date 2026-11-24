@@ -453,17 +453,16 @@ impl SharedHeap {
     pub(crate) fn verify_region(&self, what: &str) {
         let region = self.region_space();
         let state = self.region_state();
-        let Some(snapshot) = state.snapshot.get() else {
+        let snapshot = crate::lock(&state.snapshot);
+        let Some(snapshot) = snapshot.as_deref() else {
             return;
         };
         let fault = |text: String| -> ! {
             panic!("frozen-verify (ADR-033 stage C, G.8) after {what}: {text}");
         };
-        let outward: HashSet<u32> = state.outward().iter().copied().collect();
-        let starts: HashSet<u32> = state
-            .starts
-            .get()
-            .map_or_else(HashSet::new, |s| s.iter().copied().collect());
+        let outward: HashSet<u32> = crate::lock(&state.outward).iter().copied().collect();
+        let start_list: Box<[u32]> = crate::lock(&state.starts).clone();
+        let starts: HashSet<u32> = start_list.iter().copied().collect();
         if region.top() != snapshot.len() {
             fault(format!(
                 "{} words, {} at the load",
@@ -473,7 +472,7 @@ impl SharedHeap {
         }
         // The region's oop slots, by its objects' shapes.
         let mut oop_slots = Starts::new(region.top());
-        for &k in state.starts.get().map_or(&[][..], |s| s) {
+        for &k in start_list.iter() {
             let k = k as usize;
             if let Some(shape) = region.shape_at(k)
                 && shape.format.holds_oops()
@@ -531,9 +530,10 @@ impl SharedHeap {
         use std::sync::atomic::Ordering;
         let space = self.active_space();
         let region = self.region_space();
-        let Some(starts) = self.region_state().starts.get() else {
+        let starts: Box<[u32]> = crate::lock(&self.region_state().starts).clone();
+        if starts.is_empty() {
             return;
-        };
+        }
         let symbol_array = crate::gc::SymbolTable::find(space, self.image_root()).map(|t| t.array);
         let mut active = Starts::new(space.top());
         let mut frozen = Starts::new(region.top());

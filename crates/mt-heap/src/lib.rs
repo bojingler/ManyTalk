@@ -146,6 +146,10 @@ mod gc;
 // Windows compiles it off until slice WS-FC2 (ADR-033 H.3).
 #[cfg(not(windows))]
 mod frozen;
+// ADR-033 G.7, H.9 (the administrator's decision D136; slice WS-FC3): the frozen code region's
+// re-form, its dead objects reclaimed and surviving new code folded in; its map compiled on every
+// platform for the copy's signatures, the rest where the region is.
+mod reform;
 // ADR-032 G.4 (slices WS-R1P.1, WS-R1P.2): the parallel copy against the oracle, `Copier`, on every
 // platform.
 #[cfg(test)]
@@ -311,6 +315,53 @@ pub struct FrozenCode {
     /// reservation, the class table, the relocation copy and the region's cost, if any), at either
     /// setting; 0 for a heap no load made, and on Windows until slice WS-FC2.
     pub load_nanos: u64,
+    /// The re-forms of the region so far (ADR-033 G.7, H.9; slice WS-FC3).
+    pub reforms: FrozenReforms,
+}
+
+/// The re-forms of a heap's frozen code region (ADR-033 G.7, H.9; the administrator's decision
+/// D136; slice WS-FC3): what `RuntimeDiagnostics frozenCode` adds to the region's record.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrozenReforms {
+    /// The re-forms done.
+    pub count: u64,
+    /// The re-forms a trigger asked for and the heap declined (ADR-034 B.2's test, the region's
+    /// garbage counted, still failed: the collection compacted or copied as it would have).
+    pub declined: u64,
+    /// The words the re-forms reclaimed: the region's dead objects.
+    pub reclaimed_words: u64,
+    /// The words the re-forms folded: surviving new code moved into the region (H.9).
+    pub folded_words: u64,
+    /// The words the fold-in's rule took but the reservation could not hold, left in the
+    /// semispace behind outward slots (H.9).
+    pub cut_words: u64,
+    /// The last re-form's words reclaimed.
+    pub last_reclaimed_words: u64,
+    /// The last re-form's words folded.
+    pub last_folded_words: u64,
+    /// The last re-form's pause by phase, in nanoseconds (H.9): the mark, the selection, the
+    /// slide, the fold and the copy, the last the semispace's copy and the region's bookkeeping
+    /// after it.
+    pub last_phases_nanos: [u64; 5],
+    /// The last re-form's whole stop, in nanoseconds.
+    pub last_pause_nanos: u64,
+}
+
+#[cfg(not(windows))]
+impl From<&frozen::region::Reforms> for FrozenReforms {
+    fn from(r: &frozen::region::Reforms) -> FrozenReforms {
+        FrozenReforms {
+            count: r.count,
+            declined: r.declined,
+            reclaimed_words: r.reclaimed_words,
+            folded_words: r.folded_words,
+            cut_words: r.cut_words,
+            last_reclaimed_words: r.last_reclaimed_words,
+            last_folded_words: r.last_folded_words,
+            last_phases_nanos: r.last_phases_ns,
+            last_pause_nanos: r.last_pause_ns,
+        }
+    }
 }
 
 /// Construction parameters of a heap.
@@ -1406,6 +1457,29 @@ impl SharedHeap {
         }
     }
 
+    /// The frozen region's words as they stand (ADR-033 G.2): its load's selection, since slice
+    /// WS-FC3 changed by each re-form (H.9); 0 where the load formed no region, and on Windows.
+    #[inline]
+    pub(crate) fn region_words(&self) -> usize {
+        #[cfg(not(windows))]
+        {
+            self.spaces[REGION].top()
+        }
+        #[cfg(windows)]
+        0
+    }
+
+    /// The heap's configuration with the frozen region's words as they stand (ADR-033 G.2, H.9;
+    /// slice WS-FC3): what the bounds that count the region once read — a fixed heap's, a
+    /// ceiling's, B.2's copying bound and C′ —, so that they follow a re-form's reclaim and
+    /// fold-in. [`SharedHeap::config`]'s `region_words` stays the load's.
+    pub(crate) fn held_config(&self) -> HeapConfig {
+        HeapConfig {
+            region_words: self.region_words(),
+            ..self.config
+        }
+    }
+
     /// The frozen region's space (ADR-033 stage C).
     #[cfg(not(windows))]
     pub(crate) fn region_space(&self) -> &Space {
@@ -1431,10 +1505,11 @@ impl SharedHeap {
             FrozenCode {
                 formed: words > 0,
                 words,
-                objects: self.frozen.starts.get().map_or(0, |s| s.len()),
-                outward_slots: self.frozen.outward().len(),
+                objects: self.frozen.objects(),
+                outward_slots: self.frozen.outward_len(),
                 form_nanos: self.frozen.form_ns.load(Ordering::Relaxed),
                 load_nanos: self.frozen.load_ns.load(Ordering::Relaxed),
+                reforms: FrozenReforms::from(&*lock(&self.frozen.reforms)),
             }
         }
         #[cfg(windows)]
@@ -1458,7 +1533,8 @@ impl SharedHeap {
         #[cfg(feature = "frozen-knobs")]
         let started = std::time::Instant::now();
         let region = &self.spaces[REGION];
-        for &k in self.frozen.outward() {
+        let outward = lock(&self.frozen.outward);
+        for &k in outward.iter() {
             let mut o = Oop::from_raw(region.load(k as usize));
             visitor(&mut o);
             if visit.rewrites() {
@@ -2423,6 +2499,21 @@ impl Heap {
     /// copies (C.4).
     pub fn collect_compacting(&mut self, roots: &mut [&mut dyn Roots]) {
         while !self.lead(roots, RoundKind::Collect, Cause::Compacting, 0, |_, _| ()) {}
+    }
+
+    /// A requested collection that **re-forms the frozen code region** first
+    /// (`RuntimeDiagnostics collectCodeGarbage`; ADR-033 G.7, H.9; the administrator's decision
+    /// D136; slice WS-FC3), led by this worker as [`Heap::collect`] is: in one stop a full mark
+    /// from the roots with the region traced and its outward list no root, the region's dead
+    /// objects reclaimed by a slide over its range, the surviving new code — the installed
+    /// methods compiled since the load or the last re-form, with what G.1's rule takes from them
+    /// — folded in above the slid top, then the semispace's copy. Under a ceiling where the copy
+    /// would not fit even with the region's garbage counted (ADR-034 B.2), the re-form is declined
+    /// and the collection runs as a requested one. Without a region (`--gc-frozen-code off`, a
+    /// heap no load made, Windows until slice WS-FC2) a requested collection.
+    /// [`SharedHeap::frozen_code`] reads the re-forms' record.
+    pub fn collect_code_garbage(&mut self, roots: &mut [&mut dyn Roots]) {
+        while !self.lead(roots, RoundKind::Collect, Cause::CodeGarbage, 0, |_, _| ()) {}
     }
 
     /// The safepoint of the dispatch loop (ADR-011 A.2): when [`Heap::attention`] has
