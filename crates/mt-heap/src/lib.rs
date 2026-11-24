@@ -185,6 +185,8 @@ mod settings_tests;
 mod shadow_tests;
 #[cfg(test)]
 mod slide_tests;
+#[cfg(test)]
+mod stand_in_tests;
 // ADR-034 E.4 (slice WS-RC0): the layout oracle, a serial sliding compaction, for the tests and
 // the never-shipped feature `heap-verify` alone.
 #[cfg(any(test, feature = "heap-verify"))]

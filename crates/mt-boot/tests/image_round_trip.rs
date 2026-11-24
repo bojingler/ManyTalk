@@ -1052,7 +1052,8 @@ fn lowering_errors_name_the_cause() {
     )
     .unwrap();
     let loaded = Heap::load(&bytes, 0x4000_0000).unwrap();
-    assert_eq!(RUNTIME_LAYOUT_VERSION, 10);
+    // Layout 11 since slice tessera-hood-standin (ADR-T01 D.1): the weak format unchanged.
+    assert_eq!(RUNTIME_LAYOUT_VERSION, 11);
     assert_eq!(
         image_flags::layout_version(loaded.meta.flags),
         RUNTIME_LAYOUT_VERSION

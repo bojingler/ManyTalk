@@ -1189,6 +1189,67 @@ mod tests {
     }
 
     #[test]
+    fn a_stand_in_passes_and_stops_the_walk_wherever_an_actor_reference_does() {
+        // ADR-T01 D.1 (T10; slice tessera-hood-standin): an object with H0's REMOTE passes for
+        // every recipient as a protocol object, whatever its class and tag, and the walk does not
+        // look behind it; the same object without the bit is judged by its tag.
+        let mut w = World::new();
+        let tag_a = w.tag_a();
+        let make = |w: &mut World, remote: bool| -> Oop {
+            let req = AllocRequest::bytes(class(THING), mt_core::layout::stand_in::SIZE)
+                .with_tag(tag_a);
+            let oop = w.heap.alloc(WorkerId(0), &mut w.roots, req).unwrap();
+            w.heap.set_bytes(oop, &[7; mt_core::layout::stand_in::SIZE]);
+            if remote {
+                w.heap.seal_stand_in(oop, 3);
+            }
+            w.roots.push(oop);
+            oop
+        };
+        let stand_in = make(&mut w, true);
+        let resident = make(&mut w, false);
+        assert!(w.heap.is_remote(stand_in) && !w.heap.is_remote(resident));
+        let recipients = [
+            Recipient::Shared,
+            Recipient::Repeated,
+            Recipient::Child(Pid(2)),
+            Recipient::Actor(ActorId(1)),
+            Recipient::Owner(Domain::Process(2)),
+        ];
+        for recipient in recipients {
+            assert_eq!(
+                w.check(stand_in, recipient, Mode::RepeatedSharing),
+                Ok(()),
+                "{recipient:?}"
+            );
+        }
+        assert_eq!(
+            w.shared(resident),
+            Err(Violation::ProcessOwned { tag: tag_a })
+        );
+        // Inside a value and beside an owned object: the stand-in itself is never refused.
+        let value = w.value(&[stand_in, stand_in]);
+        assert_eq!(w.shared(value), Ok(()));
+        let owned = w.object(THING, tag_a, &[]);
+        let mixed = w.value(&[stand_in, owned]);
+        assert_eq!(w.shared(mixed), Err(Violation::ProcessOwned { tag: tag_a }));
+        // `validate`'s entry: through the shared tables, decided by what the evaluation passes.
+        let shared = crate::shared_tables::SharedTables::new();
+        shared.set_boundary_kinds(w.kinds.clone());
+        let decided = validate(
+            &w.heap,
+            &shared,
+            stand_in,
+            Recipient::Shared,
+            Mode::RepeatedSharing,
+        );
+        assert_eq!(
+            (decided.verdict, decided.decider),
+            (Ok(()), Decider::Own)
+        );
+    }
+
+    #[test]
     fn transfer_mode_admits_references_into_the_unit() {
         let mut w = World::new();
         let tag_a = w.tag_a();
