@@ -291,6 +291,13 @@ fn region_store_fault(oop: Oop) -> ! {
     );
 }
 
+/// The region verifier's exit line on standard error (the test build `frozen-verify`; ADR-033
+/// G.8; WS-FC4's review, m1): `manytalk` writes it as the command returns.
+#[cfg(all(feature = "frozen-verify", not(windows)))]
+pub fn frozen_verify_report_to_stderr() {
+    eprintln!("{}", verify::region_report());
+}
+
 /// The frozen region's report as the command returns (ADR-033 stage C, H.2;
 /// `MANYTALK_FROZEN_REPORT`; the measuring build `frozen-knobs`, never shipped).
 #[cfg(all(feature = "frozen-knobs", not(windows)))]

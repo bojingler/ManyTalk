@@ -425,7 +425,8 @@ fn the_report_names_the_region() {
 }
 
 /// G.8 (the test build `frozen-verify`): the region verifier and the heap verifier pass a run
-/// under GC stress with the region formed, the garbage mark counted at the requested collection.
+/// under GC stress with the region formed, the garbage mark counted at the requested collection;
+/// the verifier's exit line says what it checked (WS-FC4's review, m1).
 #[cfg(feature = "frozen-verify")]
 #[test]
 fn the_region_verifier_passes_a_run_under_gc_stress() {
@@ -451,6 +452,18 @@ fn the_region_verifier_passes_a_run_under_gc_stress() {
         })
         .and_then(|v| v.parse::<u64>().ok());
     assert!(marks.unwrap_or(0) >= 1, "{err}");
+    // WS-FC4's review, m1: the verifier's exit line says what it checked, and at `off` that it
+    // checked nothing.
+    assert!(
+        err.contains("frozen-verify: the region checked after "),
+        "{err}"
+    );
+    let (ok, _, err) = run(&image, "3 + 4", &["--gc-frozen-code", "off"], &[]);
+    assert!(ok, "{err}");
+    assert!(
+        err.contains("frozen-verify: nothing checked: no heap formed the frozen region"),
+        "{err}"
+    );
 }
 
 /// G.8 (the test build `frozen-verify`): each seeded defect is caught by its verifier.
@@ -569,11 +582,11 @@ fn a_request_reforms_the_region_reclaiming_replaced_code_and_folding_new_code() 
     }
 }
 
-/// G.7, H.9: under a ceiling the region's garbage is counted in ADR-034 B.2's test — the ceiling's
-/// pressure tries a re-form where the copy fails the test with the region counted and would pass
-/// without it, and a re-form whose copy still fails it with the garbage counted is declined,
-/// counted, and the collection compacts as it would have; a request is declined so too. The run
-/// completes.
+/// G.7, H.9: under a ceiling the region's garbage is counted in ADR-034 B.2's test — the
+/// ceiling's pressure tries a re-form only where the estimate of the region's garbage (the
+/// replaced methods' words) covers the copy's shortfall, none here, and a request whose copy still
+/// fails the test with the garbage counted is declined, counted, and the collection compacts as it
+/// would have. The run completes.
 #[test]
 fn under_a_ceiling_a_re_form_the_copy_cannot_hold_is_declined() {
     let Some(image) = kernel("ceiling") else {
@@ -595,10 +608,40 @@ fn under_a_ceiling_a_re_form_the_copy_cannot_hold_is_declined() {
     assert!(ok, "{err}");
     let r = record(&out);
     assert_eq!(r.reforms, 0, "{out}");
-    assert!(
-        r.declined >= 2,
-        "the ceiling's tries and the request declined: {out}"
-    );
+    assert!(r.declined >= 1, "the request declined: {out}");
+}
+
+/// The review of the batch of slices WS-FC3 and WS-FC4, m3 (the reviewer's doit): a `WeakArray`
+/// holding region methods and a literal across a re-form whose slide moves them — `Object >>
+/// #yourself` re-saved, so that its old region copy dies early in the region — keeps them, each
+/// slot mapped by the weak pass to the object's new address, under both executors.
+#[test]
+fn a_weak_array_keeps_region_methods_mapped_across_a_re_form() {
+    let Some(image) = kernel("weak") else {
+        return;
+    };
+    let doit = "| w m p lit before after | \
+        m := String >> #size. p := Object >> #printString. lit := #(7 8 9). \
+        w := WeakArray new: 3. w at: 1 put: m. w at: 2 put: p. w at: 3 put: lit. \
+        PackageManager apply: (MethodSave behavior: Object source: (Object >> #yourself) \
+          sourceCode category: (Object >> #yourself) category) ifRefused: [ :a | ^ a ]. \
+        before := RuntimeDiagnostics frozenCode. RuntimeDiagnostics collectCodeGarbage. \
+        after := RuntimeDiagnostics frozenCode. \
+        { (w at: 1) == m. (w at: 2) == p. (w at: 3) == lit. (w at: 1) == (String >> #size). \
+          ((after at: 9) - (before at: 9)) > 0 }";
+    for executor in [&[][..], &["--parallel", "--workers", "4"]] {
+        let (ok, out, err) = run(
+            &image,
+            doit,
+            &[executor, &["--gc-frozen-code", "on"]].concat(),
+            &[],
+        );
+        assert!(ok, "{err}");
+        assert!(
+            out.trim_end().ends_with("#(true true true true true)"),
+            "{out}{err}"
+        );
+    }
 }
 
 /// H.9's checks (the measuring build `frozen-knobs`, `MANYTALK_FROZEN_REFORM`): GC stress with a
@@ -629,6 +672,51 @@ fn a_run_under_gc_stress_with_re_forms_passes() {
             assert!(r.reforms >= 10, "{compact}: {out}");
         }
     }
+}
+
+/// H.9's cut (the batch review's n3; the measuring build `frozen-knobs`, `MANYTALK_FROZEN_ROOM`):
+/// a fold-in that would pass the room folds what fits, in address order, and counts the rest, which
+/// stays in the semispace behind outward slots; the recompiled code runs, and a second re-form
+/// folds more of what was cut.
+#[cfg(feature = "frozen-knobs")]
+#[test]
+fn a_fold_in_past_its_room_folds_what_fits_and_counts_the_rest() {
+    let Some(image) = kernel("cut") else {
+        return;
+    };
+    let doit = recompile(
+        "Kernel-Values",
+        1,
+        "collectCodeGarbage. RuntimeDiagnostics collectCodeGarbage",
+        "(3 -> 4) value printString",
+    );
+    let (ok, out, err) = run(
+        &image,
+        &doit,
+        &["--gc-frozen-code", "on"],
+        &[
+            ("MANYTALK_FROZEN_ROOM", "1000"),
+            ("MANYTALK_FROZEN_REPORT", "stderr"),
+        ],
+    );
+    assert!(ok, "{err}");
+    assert!(out.contains("#('4' #(#(#on "), "{out}");
+    let r = records(&out);
+    assert_eq!(r[1].reforms, 2, "{out}");
+    assert!(
+        r[1].folded > 0 && r[1].folded <= 2_000,
+        "two folds of at most 1 000: {out}"
+    );
+    let cut = err
+        .lines()
+        .find(|l| l.starts_with("frozen: region_words="))
+        .and_then(|l| {
+            l.split_whitespace()
+                .find_map(|w| w.strip_prefix("cut_words="))
+        })
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or_else(|| panic!("no cut_words in {err}"));
+    assert!(cut > 0, "the rest counted: {err}");
 }
 
 /// The doit of H.9's seeded defects: IDs on region methods late in the region, a global, a method

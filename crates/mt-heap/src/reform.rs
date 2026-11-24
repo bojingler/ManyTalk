@@ -599,7 +599,10 @@ impl SharedHeap {
         // Phase 2, the selection (H.9): G.1's rule from the installed methods over the marked
         // semispace, what fits the reservation above the slid top.
         let t = Instant::now();
-        let room = region.max_words().saturating_sub(marked.live_words);
+        let room = region
+            .max_words()
+            .saturating_sub(marked.live_words)
+            .min(crate::frozen::region::room_cap());
         let fold = match state.rule.get() {
             Some(rc) => crate::frozen::fold_select(
                 from,

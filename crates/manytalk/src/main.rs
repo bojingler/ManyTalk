@@ -118,5 +118,9 @@ fn main() -> ExitCode {
     // (a failure aborted the process at the collection that found it).
     #[cfg(feature = "barrier-verify")]
     mt_heap::barrier_verify::report_to_stderr();
+    // ADR-033 G.8 (test build `frozen-verify`; WS-FC4's review, m1): what the region verifier
+    // checked, or that it checked nothing.
+    #[cfg(all(feature = "frozen-verify", not(windows)))]
+    mt_heap::frozen_verify_report_to_stderr();
     code
 }

@@ -277,7 +277,7 @@ fn a_re_form_moves_no_budget() {
 #[test]
 fn under_a_ceiling_a_re_form_runs_where_the_estimate_covers_the_shortfall() {
     let bytes = image(20_000);
-    let (mut free, _) = load(&bytes, config(1)).unwrap();
+    let (free, _) = load(&bytes, config(1)).unwrap();
     let region = free.frozen_code().words;
     let image_words = free.used_words() + region;
     drop(free);

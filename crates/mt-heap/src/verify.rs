@@ -425,6 +425,58 @@ impl SharedHeap {
     }
 }
 
+/// What the region verifier checked in this process (WS-FC4's review, m1): its exit line.
+#[cfg(all(feature = "frozen-verify", not(windows)))]
+struct RegionTotals {
+    /// The collections after which the region was checked, and those of heaps with none.
+    verified: std::sync::atomic::AtomicU64,
+    unformed: std::sync::atomic::AtomicU64,
+    /// The region's words compared with their snapshot, and the outward slots checked.
+    words: std::sync::atomic::AtomicU64,
+    outward: std::sync::atomic::AtomicU64,
+    /// The table's region Symbols at the last check.
+    symbols: std::sync::atomic::AtomicU64,
+}
+
+#[cfg(all(feature = "frozen-verify", not(windows)))]
+static REGION_TOTALS: RegionTotals = RegionTotals {
+    verified: std::sync::atomic::AtomicU64::new(0),
+    unformed: std::sync::atomic::AtomicU64::new(0),
+    words: std::sync::atomic::AtomicU64::new(0),
+    outward: std::sync::atomic::AtomicU64::new(0),
+    symbols: std::sync::atomic::AtomicU64::new(0),
+};
+
+#[cfg(all(feature = "frozen-verify", not(windows)))]
+use std::sync::atomic::Ordering as AtomicOrdering;
+
+/// The region verifier's exit line (the test build `frozen-verify`; WS-FC4's review, m1): the
+/// collections after which it checked the region, the words and outward slots it compared and the
+/// table's region Symbols at the last check — or that it checked nothing, no heap of the process
+/// having formed the region (`--gc-frozen-code off`).
+#[cfg(all(feature = "frozen-verify", not(windows)))]
+pub fn region_report() -> String {
+    let t = &REGION_TOTALS;
+    let get = |a: &std::sync::atomic::AtomicU64| a.load(AtomicOrdering::Relaxed);
+    if get(&t.verified) == 0 {
+        return format!(
+            "frozen-verify: nothing checked: no heap formed the frozen region ({} collections \
+             without one; --gc-frozen-code off?)",
+            get(&t.unformed)
+        );
+    }
+    format!(
+        "frozen-verify: the region checked after {} collections ({} of heaps without one), {} \
+         region words compared with their snapshot, {} outward slots, {} region Symbols in the \
+         table at the last check; no store into the region, every outward slot listed",
+        get(&t.verified),
+        get(&t.unformed),
+        get(&t.words),
+        get(&t.outward),
+        get(&t.symbols),
+    )
+}
+
 /// **The region verifier** (ADR-033 stage C, G.8; the test build `frozen-verify`): after every
 /// collection the frozen region against its load's snapshot — every word the same but the outward
 /// slots and a header's HAS_ID bit —, the outward list exactly the region's slots that refer out
@@ -455,6 +507,7 @@ impl SharedHeap {
         let state = self.region_state();
         let snapshot = crate::lock(&state.snapshot);
         let Some(snapshot) = snapshot.as_deref() else {
+            REGION_TOTALS.unformed.fetch_add(1, AtomicOrdering::Relaxed);
             return;
         };
         let fault = |text: String| -> ! {
@@ -530,6 +583,15 @@ impl SharedHeap {
                  last re-form"
             ));
         }
+        let t = &REGION_TOTALS;
+        t.verified.fetch_add(1, AtomicOrdering::Relaxed);
+        t.words
+            .fetch_add(snapshot.len() as u64, AtomicOrdering::Relaxed);
+        t.outward.fetch_add(
+            crate::lock(&state.outward).len() as u64,
+            AtomicOrdering::Relaxed,
+        );
+        t.symbols.store(symbols, AtomicOrdering::Relaxed);
     }
 
     /// The region verifier's mark before a requested collection (G.6, G.8): the region's objects

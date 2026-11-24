@@ -1158,6 +1158,28 @@ pub(crate) mod region {
         false
     }
 
+    /// The words a re-form's fold may take at most in the measuring build `frozen-knobs` (and the
+    /// test build `frozen-verify`): `MANYTALK_FROZEN_ROOM=<words>`, read once, so that a test
+    /// meets H.9's cut — a fold-in that would pass the reservation folds what fits and counts the
+    /// rest — without filling 64 MiB (the batch review's n3); the reservation's room elsewhere.
+    pub(crate) fn room_cap() -> usize {
+        #[cfg(feature = "frozen-knobs")]
+        {
+            static ROOM: OnceLock<usize> = OnceLock::new();
+            *ROOM.get_or_init(|| {
+                std::env::var("MANYTALK_FROZEN_ROOM")
+                    .ok()
+                    .map_or(usize::MAX, |text| {
+                        text.trim().parse::<usize>().unwrap_or_else(|_| {
+                            panic!("MANYTALK_FROZEN_ROOM is a whole number of words, not {text:?}")
+                        })
+                    })
+            })
+        }
+        #[cfg(not(feature = "frozen-knobs"))]
+        usize::MAX
+    }
+
     /// Every how many collections a re-form runs in the measuring build `frozen-knobs` (and the
     /// test build `frozen-verify`, which has it): `MANYTALK_FROZEN_REFORM=<n>`, read once, so that
     /// GC stress and C.4's determinism meet re-forms under the image suite (ADR-033 H.9's checks;
