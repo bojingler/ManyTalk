@@ -3457,11 +3457,22 @@ ADR-035 K, every question as recommended).
   (`McpEndpoint >> takeChange:`, unchanged), and the reader's epoch comparison
   (`read::untracked`) stays the backstop for a change that still announces nothing.
 
-**For the plugin part and WS-RJ2.** WS-CC1's plugin gains the hooks (`Stop` and
-`UserPromptSubmit`, type `mcp_tool`, calling `checkpoint` with `intent` and, where it can,
-`backgroundTasks`), `/manytalk:rewind-image` and the skills' recovery units after WS-CC1 merges.
-WS-RJ2 adds the supervisor; the child it starts opens the journal as `manytalk mcp` does now and
-continues the session after a crash.
+**The plugin part** (after WS-CC1's merge, main b71d1aeb merged into the branch). `hooks/hooks.json`:
+`Stop` and `UserPromptSubmit`, each a hook of type `mcp_tool` calling `plugin:manytalk:image`'s
+`checkpoint` within 5 seconds — `intent` `stop` with `backgroundTasks` `${background_tasks}`, and
+`intent` `prompt` —, the field names `server`, `tool` and `input` as the review read them on the
+hooks page; no label is passed, so no prompt text reaches the image (J.8: the opt-in would need a
+`userConfig` option the hook's input can test, left to a later slice). `commands/rewind-image.md`:
+`/manytalk:rewind-image [unit]`, `disable-model-invocation: true` (J.7: the user's, never the
+model's), allowed `image_info` and `rewind_image`. The workflow skill's section 9: units and
+`checkpoint`, a crash's recovery and the offered entries, `filesChanged` and `rewind_image`,
+`accept` on the user's word, the expected deletion; its section 4 and table point there.
+`tools/plugin_check.py` reads the commands' files as the skills' and checks every `mcp_tool` hook
+(the server, a tool of the table, its arguments, 5 seconds; `mcp_tool` and `background_tasks` among
+Claude Code's own words), with a test; `references/tools.md` and `_tools.json` regenerated.
+
+**For WS-RJ2.** The supervisor; the child it starts opens the journal as `manytalk mcp` does now
+and continues the session after a crash.
 
 **What the record does not settle, read by the administrator's Claude Code session.** J.11's three
 facts about hooks — whether an `mcp_tool` hook's call passes the permission rules, whether a

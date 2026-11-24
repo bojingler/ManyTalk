@@ -35,6 +35,10 @@ annotations; none reaches beyond the image (`openWorldHint` false everywhere).
 | `diagnostics` | `view`, `limit`?, `workspace`? | read-only, idempotent | Diagnostics |
 | `cancel_evaluation` | `pid` | idempotent | Cancel an evaluation |
 | `collect_garbage` | `compacting`? | idempotent | Collect garbage |
+| `checkpoint` | `accept`?, `backgroundTasks`?, `intent`?, `label`? | idempotent | Checkpoint |
+| `replay_entry` | `seq`, `workspace`? | destructive | Replay an offered entry |
+| `replay_unit` | `unit`, `workspace`? | destructive | Replay an offered unit |
+| `rewind_image` | `force`?, `unit`? | destructive | Rewind the image |
 
 `?` marks an optional argument.
 
@@ -266,6 +270,36 @@ Cancel the evaluation that runs in a process, as the evaluations view lists it: 
 Run one collection and answer its pause and the heap before and after.
 
 - `compacting` (boolean; optional): Optional: true for a compacting collection.
+
+### `checkpoint`
+
+Mark the end of a piece of work: the image closes its unit at the next moment no call is in flight, with a snapshot of the project's files that recovery and rewind_image go back to. Call it when a task is done. With backgroundTasks (a count, the list or its JSON text) work still running in the background holds the close until a later checkpoint without it. Answers no content.
+
+- `accept` (boolean; optional): Optional, only on the user's word: true closes the unit with the project's files as they are although they differ from the image, which keeps its own version of them.
+- `backgroundTasks` (['integer', 'array', 'string']; optional): Optional: the background tasks still running, a count, their list or a JSON text of either; any holds the close.
+- `intent` (one of `checkpoint`, `stop`, `prompt`; optional): Optional: what calls: checkpoint (a skill, the default), stop or prompt (the plugin's hooks).
+- `label` (string; optional): Optional: a label for the eye; its first line is kept, cut at 80 characters.
+
+### `replay_entry`
+
+Apply one entry a recovery offered (image_info lists them under recovery, by seq): a code change through the package manager, written to the files, only if its target is as the entry found it — else refused, naming then and now; a method an evaluation installed, installed again, unwritten; an evaluation is answered with its source and never run again by itself: evaluate it again if it is needed.
+
+- `seq` (integer; required): The entry's seq, as the recovery lists it.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+
+### `replay_unit`
+
+Apply every entry a recovery offered of one unit, in their order, each checked as replay_entry checks it; a refused one does not stop the others. Undoes a rewind_image that went too far.
+
+- `unit` (integer; required): The unit, as the recovery lists its entries.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+
+### `rewind_image`
+
+Rebuild the image from the project's files as they were at a unit's close: by default the unit the files now match (after Claude Code's rewind or a git checkout), else the last closed unit. The image's own writes after the unit are taken back, hand edits kept unless force (kept in the journal's store either way), the methods evaluations installed are installed again, and every change after the unit is offered for replay_entry and replay_unit. Every workspace closes; the image restarts and answers with the report.
+
+- `force` (boolean; optional): Optional: true to restore files edited by hand too.
+- `unit` (integer; optional): Optional: the unit to rebuild from.
 
 ## Resources
 

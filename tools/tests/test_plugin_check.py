@@ -331,6 +331,40 @@ class PluginCheckTest(unittest.TestCase):
         self.assertNotIn("not_a_tool", out)
         self.assertNotIn("'user_config'", out)
 
+    def test_the_hooks_and_commands_name_the_images_tools(self):
+        # Slice WS-RJ1 (ADR-035 J.5, J.7): a hook of type mcp_tool calls the plugin's server, a
+        # tool of the table with its own arguments, within 5 seconds; a command names tools of
+        # the table.
+        self.fixture.generate()
+        hooks = f"{plugin_check.PLUGIN_DIR.as_posix()}/hooks/hooks.json"
+        good = {"hooks": {"Stop": [{"hooks": [{"type": "mcp_tool",
+                                               "server": "plugin:manytalk:image",
+                                               "tool": "save_method",
+                                               "input": {"class": "Object"}, "timeout": 5}]}],
+                          "UserPromptSubmit": [{"hooks": [{"type": "command",
+                                                           "command": "true"}]}]}}
+        self.fixture.write(hooks, json.dumps(good))
+        self.fixture.write(f"{plugin_check.PLUGIN_DIR.as_posix()}/commands/act.md",
+                           "---\ndescription: Act.\n---\n\nCall `image_info`.\n")
+        status, out = self.fixture.check()
+        self.assertEqual(status, 0, out)
+        bad = {"hooks": {"Stop": [{"hooks": [
+            {"type": "mcp_tool", "server": "plugin:other:image", "tool": "checkpoint",
+             "input": {}, "timeout": 5},
+            {"type": "mcp_tool", "server": "plugin:manytalk:image", "tool": "save_method",
+             "input": {"colour": "red"}, "timeout": 30}]}]}}
+        self.fixture.write(hooks, json.dumps(bad))
+        self.fixture.write(f"{plugin_check.PLUGIN_DIR.as_posix()}/commands/act.md",
+                           "---\ndescription: Act.\n---\n\nCall `mcp__plugin_manytalk_image__"
+                           "rewind_all`.\n")
+        out = self.assertFails("calls the server 'plugin:other:image'")
+        self.assertIn("names the tool 'checkpoint'", out)
+        self.assertIn("passes ['colour'] to 'save_method'", out)
+        self.assertIn("its timeout 30 is not within J.5's 5 seconds", out)
+        self.assertIn("commands/act.md:5: names the tool 'rewind_all'", out)
+        self.fixture.write(hooks, "{not json")
+        self.assertFails("hooks.json: does not read as JSON")
+
     def test_a_stale_tools_md_fails_until_it_is_written(self):
         self.fixture.generate()
         changed = json.loads(json.dumps(LISTING))

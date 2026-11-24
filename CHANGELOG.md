@@ -30,7 +30,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   names its session and its writer. Six host primitives (`SystemJournal`: `fileAppend`,
   `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`), four
   tools added to toolset 1 (`checkpoint`, `replay_entry`, `replay_unit`, `rewind_image`); the
-  plugin's hooks and `/manytalk:rewind-image` follow with the plugin.
+  plugin gains `hooks/hooks.json` (`Stop` and `UserPromptSubmit` call `checkpoint`, 5 seconds,
+  no content), the user's command `/manytalk:rewind-image [unit]` and the workflow skill's
+  recovery section, and `tools/plugin_check.py` checks the hooks' and the commands' tools.
 
 - `manytalk mcp`, the stdio host of the MCP endpoint (ADR-035 C.3, J.9; the administrator's
   decisions D119, D122 and D127; slice WS-MC1b): Claude Code — or any MCP client — starts the
