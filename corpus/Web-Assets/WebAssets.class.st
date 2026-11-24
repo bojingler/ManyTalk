@@ -5656,7 +5656,7 @@ customElements.define(''mt-browser'', MtBrowser);
 
 { #category : #assets }
 WebAssets class >> mtChangesJs [
-	"web/mt-changes.js, 23663 bytes, in 3 literals of at most 8192 bytes."
+	"web/mt-changes.js, 23943 bytes, in 3 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-changes>: the Changes view (ADR-035 K.3; the administrator''s decision D140; slice WS-MV2) and
 // the page''s log of the image''s one ordered stream of code changes, which the browser reads too.
@@ -5988,14 +5988,15 @@ class MtChanges extends HTMLElement {
   #selected = null;
   #generation = 0;
   #unsubscribe = [];
+  #renderTimer = 0;
 
   connectedCallback() {
     if (this.#list === null) {
       this.#build();
     }
     this.#unsubscribe.push(
-      changeLog.events.on(''change'', () => this.#render()),
-      changeLog.events.on(''reset'', () => this.#render()),
+      changeLog.events.on(''change'', () => this.#scheduleRender()),
+      changeLog.events.on(''reset'', () => this.#scheduleRender()),
     );
     document.addEventListener(''mt-follow'', this.#onFollow);
     document.addEventListener(''mt-view'', this.#onView);
@@ -6078,11 +6079,11 @@ class MtChanges extends HTMLElement {
       return;
     }
     selectView(''browser'');
-    await browser.browseChange(entry);
+'.
+		'    await browser.browseChange(entry);
   }
 
-'.
-		'  // -------------------------------------------------------------------------------------------
+  // -------------------------------------------------------------------------------------------
 
   #onFollow = () => {
     this.#fillFollow();
@@ -6093,6 +6094,16 @@ class MtChanges extends HTMLElement {
       this.#render();
     }
   };
+
+  /** Renders a moment later, once for a burst of changes. */
+  #scheduleRender() {
+    if (this.#renderTimer === 0) {
+      this.#renderTimer = setTimeout(() => {
+        this.#renderTimer = 0;
+        this.#render();
+      }, 50);
+    }
+  }
 
   #render() {
     if (this.#list === null) {

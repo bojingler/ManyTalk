@@ -3650,7 +3650,7 @@ ToolSessionTest >> testAViewRegistersWhatItShowsAndHearsItsChangesByAnyWriter [
 
 { #category : #'tests - views' }
 ToolSessionTest >> testAViewThatMissesNoticesIsToldByAGap [
-	"A view's queue holds changeQueueCapacity notices (slice WS-MV2): what it has no room for is counted by the registry and pushed as changes.gap { view, lost } once the page drained the queue and the notifier flushed — the page then reloads what the view shows; nothing is lost silently."
+	"A view's queue holds changeQueueCapacity items (slice WS-MV2): what it has no room for is counted by the registry and pushed as changes.gap { view, lost } — marked at once in the queue's last place, the rest once the page drained the queue and the notifier flushed —, after which the page reloads what the view shows; every notice is either delivered or counted, none lost silently."
 	| var session var method var gaps |
 	[ session := ToolSession on: connection.
 	method := Compiler compile: 'toolFlooded ^ 0' in: ToolSessionEditFixture classified: #checks.
@@ -3663,9 +3663,10 @@ ToolSessionTest >> testAViewThatMissesNoticesIsToldByAGap [
 	SystemChangeNotifier flush.
 	self assert: session pump.
 	gaps := self events: 'changes.gap' on: connection.
-	self assert: 1 equals: gaps size.
-	self assert: { 'browser'. 20 } equals: { gaps first at: 'view'. gaps first at: 'lost' }.
-	self assert: ToolSession changeQueueCapacity equals: (self events: 'changes.changed' on: connection) size ]
+	self assert: gaps notEmpty.
+	self assert: (gaps allSatisfy: [ :each | (each at: 'view') = 'browser' and: [ (each at: 'lost') > 0 ] ]).
+	self assert: 2 * (ToolSession changeQueueCapacity // 2 + 10)
+		equals: (self events: 'changes.changed' on: connection) size + (gaps inject: 0 into: [ :sum :each | sum + (each at: 'lost') ]) ]
 		ensure: [
 			session isNil ifFalse: [ session releaseRegistrations ].
 			self removeSelector: #toolFlooded from: ToolSessionEditFixture.

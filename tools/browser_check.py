@@ -3489,7 +3489,7 @@ def client_call(cdp, body):
     """Runs `body` with the page's client in scope (an async function's body)."""
     return cdp.evaluate("(async () => { const { client } = await import('/web/app.js'); %s })()" % body, await_promise=True)
 
-def writers_steps(first, second, package, klass, selector, suffix, shot_path):
+def writers_steps(first, second, package, klass, selector, suffix, shot_path, out=None):
     """--edit's several writers (ADR-035 K.3; slice WS-MV2) on the run's method, which the first
     tab shows unmodified: (a) unsaved text over the second tab's save opens the compare view —
     base, theirs and yours side by side, who changed it named, the editor's text kept, the image
@@ -3502,8 +3502,9 @@ def writers_steps(first, second, package, klass, selector, suffix, shot_path):
     reconnection and its changes.gap resync it — the unsaved text kept and compared with the newer
     version —; (h) the Changes view lists the second tab's save with who made it and its difference;
     (i) Follow opens the method the followed writer saves; (j) a workspace's registration marks the
-    method in the selectors list; (k) the Processes view heard the second tab's evaluation."""
-    out = {}
+    method in the selectors list; (k) the Processes view heard the second tab's evaluation. `out`
+    collects the steps as they pass, so that a failure leaves the steps before it in the summary."""
+    out = {} if out is None else out
     second_number = session_number(second)
     first_number = session_number(first)
     out["sessions"] = {"first": first_number, "second": second_number}
@@ -3628,7 +3629,7 @@ def writers_steps(first, second, package, klass, selector, suffix, shot_path):
     save_through_client(second, klass, f"browserAfterGap{suffix}\n\t^ 0", "flood")
     heard = wait_until(first, f"document.querySelector('mt-browser').gapsHeard > {int(gaps or 0)}", 20.0)
     state = conflict_state(first)
-    out["gap"] = {"flooded": (flooded.get("result") or {}).get("printString"), "gaps_before": gaps, "gaps": state["gaps"],
+    out["gap"] = {"flooded": (flooded.get("result") or {}).get("printString"), "gaps_before": gaps, "gaps": state.get("gaps"),
                   "conflict": state["conflict"],
                   "ok": (flooded.get("result") or {}).get("printString") == str(FLOOD_TIMES) and bool(resynced) and bool(heard)
                         and (state["conflict"] or {}).get("base") == base and (state["conflict"] or {}).get("yours") == mine3
@@ -3813,7 +3814,8 @@ def edit(page_url, shot_path):
 
         # 4c. several writers (slice WS-MV2): the compare view, the bases, a gap, origins, Changes,
         #     Follow, the marks, the activity; the first tab shows the method unmodified afterwards
-        result["writers"] = writers_steps(first, second, package, klass, selector, suffix, shot_path)
+        result["writers"] = {}
+        writers_steps(first, second, package, klass, selector, suffix, shot_path, result["writers"])
         select_in_browser(first, "selectors", selector)
         browser_idle(first, f"document.querySelector('mt-browser').editing?.selector === {json.dumps(selector)}", 10.0)
 
@@ -3963,6 +3965,7 @@ def edit(page_url, shot_path):
             "remove_package")))
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
         result["error"] = str(e)
+        import traceback; result["trace"] = traceback.format_exc()  # MV2-DEBUG
         result["ok"] = False
         try:
             screenshot(first, shot_path)

@@ -1,4 +1,4 @@
-"Fixture of ToolSessionTest (ADR-017 J): an actor behaviour standing in for the listener actor and for an actor whose turn waits. It records into a SharedReference given as its spawn arguments — cell 1 the number of #stop messages received, cell 2 set when a waitOn: turn starts to wait, cell 3 (when the log has one) the pid the last cancelConnection: named, cell 4 (when the log has one) the pid the last cancelEvaluation: named (slice WS-E9.0) —, so a test observes from outside the actor that server.stop sent #stop and what server.cancelConnection and server.cancelEvaluation asked, and its waitOn: turn parks on a Future, so diag.waitChains has a known edge to show."
+"Fixture of ToolSessionTest (ADR-017 J): an actor behaviour standing in for the listener actor and for an actor whose turn waits. It records into a SharedReference given as its spawn arguments — cell 1 the number of #stop messages received, cell 2 set when a waitOn: turn starts to wait, cell 3 (when the log has one) the pid the last cancelConnection: named, cell 4 (when the log has one) the pid the last cancelEvaluation: named (slice WS-E9.0) —, so a test observes from outside the actor that server.stop sent #stop and what server.cancelConnection and server.cancelEvaluation asked — the activity messages of slice WS-MV2 it takes and ignores —, and its waitOn: turn parks on a Future, so diag.waitChains has a known edge to show."
 Class {
 	#name : #ToolSessionActorFixture,
 	#superclass : #IdentityObject,
@@ -34,6 +34,21 @@ ToolSessionActorFixture >> cancelEvaluation: aPid [
 	"What server.cancelEvaluation asks the listener for another session's evaluation (HttpServer >> cancelEvaluation:; slice WS-E9.0): the pid recorded in the log's fourth cell, the answer #notFound for 0 and #cancelled for any other pid."
 	log size >= 4 ifTrue: [ log at: 4 put: aPid ].
 	^ aPid = 0 ifTrue: [ #notFound ] ifFalse: [ #cancelled ]
+]
+
+{ #category : #activity }
+ToolSessionActorFixture >> noteActivity: aRecord [
+	"What a session tells the listener of its evaluations (HttpServer >> noteActivity:; slice WS-MV2): nothing to record here."
+]
+
+{ #category : #activity }
+ToolSessionActorFixture >> subscribeActivity: aQueueReference [
+	"What a session's activity.subscribe sends the listener (HttpServer >> subscribeActivity:; slice WS-MV2): nothing to put on it here."
+]
+
+{ #category : #activity }
+ToolSessionActorFixture >> unsubscribeActivity: aQueueReference [
+	"activity.unsubscribe's message to the listener: nothing to drop here."
 ]
 
 { #category : #waiting }

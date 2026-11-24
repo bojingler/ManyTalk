@@ -327,14 +327,15 @@ class MtChanges extends HTMLElement {
   #selected = null;
   #generation = 0;
   #unsubscribe = [];
+  #renderTimer = 0;
 
   connectedCallback() {
     if (this.#list === null) {
       this.#build();
     }
     this.#unsubscribe.push(
-      changeLog.events.on('change', () => this.#render()),
-      changeLog.events.on('reset', () => this.#render()),
+      changeLog.events.on('change', () => this.#scheduleRender()),
+      changeLog.events.on('reset', () => this.#scheduleRender()),
     );
     document.addEventListener('mt-follow', this.#onFollow);
     document.addEventListener('mt-view', this.#onView);
@@ -431,6 +432,16 @@ class MtChanges extends HTMLElement {
       this.#render();
     }
   };
+
+  /** Renders a moment later, once for a burst of changes. */
+  #scheduleRender() {
+    if (this.#renderTimer === 0) {
+      this.#renderTimer = setTimeout(() => {
+        this.#renderTimer = 0;
+        this.#render();
+      }, 50);
+    }
+  }
 
   #render() {
     if (this.#list === null) {
