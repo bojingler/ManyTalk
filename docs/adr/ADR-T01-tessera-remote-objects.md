@@ -1,12 +1,12 @@
 # ADR-T01: TESSERA on ManyTalk — remote objects: a home as an actor, a request as one turn that evaluates in a transaction it abandons and hands its change to every replica, a third root `RemoteObject`, a reference value that forwards, and TESSERA's canonical encoding with data types for ManyTalk's values
 
-Status: Proposed (2026-11-24), on branch `TESSERA`; its questions decided by the administrator the
-same day (T10 to T12, section "Decided"): the third root directly under `Object` with its form
-outside the home a stand-in marked by a header bit, the write-set primitive, the float type as
-CBOR's binary64 item. Written for milestone TM0 of the branch's plan; documents and the spikes of
-`tessera/src/Tessera-Spikes` only. Its number is the branch's own, as
-the branch's decisions are T1, T2, …: it gets its ADR number, and they their D-numbers, when the
-branch merges into `main`, which is its outcome (T5).
+Status: Accepted (2026-11-24 22:39, the administrator), on branch `TESSERA`; its questions decided
+by the administrator the same day (T10 to T12, section "Decided"): the third root directly under
+`Object` with its form outside the home a stand-in marked by a header bit, the write-set primitive,
+the float type as CBOR's binary64 item. Written for milestone TM0 of the branch's plan; documents
+and the spikes of `tessera/src/Tessera-Spikes` only. Its number is the branch's own, as the branch's
+decisions are T1, T2, …: it gets its ADR number, and they their D-numbers, when the branch merges
+into `main`, which is its outcome (T5).
 Date: 2026-11-24
 Spec: TESSERA v1.5
 ([`spec/TESSERA_foundation_specification.md`](../../spec/TESSERA_foundation_specification.md))
