@@ -46,6 +46,16 @@ SystemChange class >> sessionWordOf: aWriterOrNil [
 	^ aWriterOrNil
 ]
 
+{ #category : #accessing }
+SystemChange class >> workspaceEvaluationSessionOf: aWriterOrNil [
+	"The session of a workspace's evaluation's writer word — 'workspace w…' of 'evaluation in workspace w…' — or nil for any other (the second review of slice WS-MV3b)."
+	| prefix |
+	(self isPlainName: aWriterOrNil) ifFalse: [ ^ nil ].
+	prefix := 'evaluation in workspace '.
+	(aWriterOrNil notNil and: [ aWriterOrNil beginsWith: prefix ]) ifFalse: [ ^ nil ].
+	^ aWriterOrNil copyFrom: 'evaluation in ' size + 1 to: aWriterOrNil size
+]
+
 { #category : #'instance creation' }
 SystemChange class >> kind: aKind className: aName side: aSide selector: aSelector epoch: anEpoch [
 	"The change with the five fields of ADR-014 §5 given, no method, and the origin and the writer of the process that builds it (kind:className:side:selector:epoch:method:)."
@@ -300,8 +310,8 @@ SystemChange >> setLists: someAspectsOrNil time: aTimeOrNil [
 
 { #category : #copying }
 SystemChange >> published: aSeq package: aPackageOrNil [
-	"A copy of me numbered aSeq, concerning aPackageOrNil: what SystemChangeNotifier hands its subscribers and dependents as it publishes me (slice WS-MV1; ADR-035 K.3)."
-	^ self class basicNew
+	"A copy of me numbered aSeq, concerning aPackageOrNil: what SystemChangeNotifier hands its subscribers and dependents as it publishes me (slice WS-MV1; ADR-035 K.3). A SystemChange itself, never my class's basicNew: the notifier copies only records of my own (plainRecordOf:), and no copy it makes is of a subclass, whose methods would run in a subscriber's process (the second review of slice WS-MV3b)."
+	^ SystemChange basicNew
 		setKind: kind className: className side: side selector: selector epoch: epoch;
 		setMethod: method origin: origin tools: tools;
 		setSeq: aSeq package: aPackageOrNil writer: writer since: since advances: advances;
@@ -312,9 +322,9 @@ SystemChange >> published: aSeq package: aPackageOrNil [
 
 { #category : #copying }
 SystemChange >> lightened: someTouchedAspects [
-	"A copy of me holding no code object — no method — but the installed method's source, a fresh copy, and category, and someTouchedAspects, the aspects I touched (the class comment)."
+	"A copy of me holding no code object — no method — but the installed method's source, a fresh copy, and category, and someTouchedAspects, the aspects I touched (the class comment); a SystemChange itself, as published:package:'s."
 	| light |
-	light := self class basicNew
+	light := SystemChange basicNew
 		setKind: kind className: className side: side selector: selector epoch: epoch;
 		setMethod: nil origin: origin tools: tools;
 		setSeq: seq package: package writer: writer since: since advances: advances;
@@ -377,6 +387,77 @@ SystemChange >> isLight [
 	^ touched notNil
 ]
 
+{ #category : #'plain data' }
+SystemChange class >> classOf: anObject [
+	"The class of anObject, read without a message to it (the objectClassOf primitive; the second review of slice WS-MV3b): what a record and its fields are is asked so, never of them, since an object of an evaluation's own class would run its methods in the asking process — the notifier's, a browser tab's session's —, where it could walk thisContext to that process's objects."
+	<primitive: #objectClassOf>
+	self primitiveFailed
+]
+
+{ #category : #'plain data' }
+SystemChange class >> plain: anObject ifNot: aBlock [
+	"anObject as plain, immutable data, or aBlock's value: nil, true, false, an Integer, a Character, a Symbol, a String (a fresh copy, freshText:), a CompiledMethod whose source and category are plain, a read-only Array of plain data and a CodeAspect of plain fields, three levels deep at most — each told by its class, read by classOf:, never by a message to it (the second review of slice WS-MV3b)."
+	^ self plain: anObject depth: 3 ifNot: aBlock
+]
+
+{ #category : #'plain data' }
+SystemChange class >> plain: anObject depth: anInteger ifNot: aBlock [
+	"As plain:ifNot:, an Array's or a CodeAspect's elements at most anInteger levels down."
+	| class |
+	(anObject == nil or: [ anObject == true or: [ anObject == false ] ]) ifTrue: [ ^ anObject ].
+	class := self classOf: anObject.
+	(class == SmallInteger or: [ class == LargeInteger or: [ class == Character or: [ class == Symbol ] ] ]) ifTrue: [ ^ anObject ].
+	class == String ifTrue: [ ^ self freshText: anObject ].
+	class == CompiledMethod ifTrue: [
+		((self isPlainName: anObject sourceCode) and: [ self isPlainName: anObject category ]) ifFalse: [ ^ aBlock value ].
+		^ anObject ].
+	anInteger > 0 ifFalse: [ ^ aBlock value ].
+	class == CodeAspect ifTrue: [
+		({ anObject kind. anObject className. anObject side. anObject selector. anObject package } allSatisfy: [ :each | self isPlainName: each ]) ifFalse: [ ^ aBlock value ].
+		^ anObject ].
+	(class == Array and: [ anObject isReadOnly ]) ifFalse: [ ^ aBlock value ].
+	^ (anObject collect: [ :each | self plain: each depth: anInteger - 1 ifNot: [ ^ aBlock value ] ]) asReadOnlyCopy
+]
+
+{ #category : #'plain data' }
+SystemChange class >> isPlainName: anObject [
+	"Whether anObject is nil, a Symbol or a String, told by its class (classOf:)."
+	| class |
+	anObject == nil ifTrue: [ ^ true ].
+	class := self classOf: anObject.
+	^ class == Symbol or: [ class == String ]
+]
+
+{ #category : #'plain data' }
+SystemChange class >> plainRecordOf: aRecord [
+	"aRecord as a record of my own — a SystemChange itself, never a subclass's instance, each field plain data (plain:ifNot:) — or nil when it is anything else: what SystemChangeNotifier's service takes, in its own turn (the second review of slice WS-MV3b)."
+	(self classOf: aRecord) == SystemChange ifFalse: [ ^ nil ].
+	^ aRecord plainCopyWriter: aRecord writer origin: aRecord origin tools: aRecord isThroughTools ifNot: [ nil ]
+]
+
+{ #category : #'plain data' }
+SystemChange class >> plainRecordOf: aRecord writer: aWriterOrNil origin: anOriginOrNil tools: aBoolean [
+	"As plainRecordOf:, its writer, origin and tools those given — the notifying process's own (SystemChangeNotifier class >> notify:), which a record the kernel built carries already, so that a record a program made names no writer but its maker."
+	(self classOf: aRecord) == SystemChange ifFalse: [ ^ nil ].
+	^ aRecord plainCopyWriter: aWriterOrNil origin: anOriginOrNil tools: aBoolean ifNot: [ nil ]
+]
+
+{ #category : #'plain data' }
+SystemChange >> plainCopyWriter: aWriterOrNil origin: anOriginOrNil tools: aBoolean ifNot: aBlock [
+	"A SystemChange of my fields as plain data (SystemChange class >> plain:ifNot:), its kind and side mine only when they are the vocabulary's own (kinds and diskKinds, #instance, #class, nil; by identity), named aWriterOrNil, anOriginOrNil and tools aBoolean; aBlock's value when any field is anything else. Sent only to a record whose class classOf: told, so that only my own methods run."
+	| plain theKind theSide |
+	plain := [ :value | SystemChange plain: value ifNot: [ ^ aBlock value ] ].
+	theKind := SystemChange kinds, SystemChange diskKinds detect: [ :each | each == kind ] ifNone: [ ^ aBlock value ].
+	theSide := #(#instance #class) detect: [ :each | each == side ] ifNone: [ side == nil ifFalse: [ ^ aBlock value ]. nil ].
+	^ SystemChange basicNew
+		setKind: theKind className: (plain value: className) side: theSide selector: (plain value: selector) epoch: (plain value: epoch);
+		setMethod: (plain value: method) origin: (plain value: anOriginOrNil) tools: aBoolean == true;
+		setSeq: (plain value: seq) package: (plain value: package) writer: (plain value: aWriterOrNil) since: (plain value: since) advances: (plain value: advances);
+		setLists: (plain value: lists) time: (plain value: time);
+		setSource: (plain value: source) category: (plain value: category) previousSource: (plain value: previousSource) previousCategory: (plain value: previousCategory) previousNames: (plain value: previousNames) touched: (plain value: touched);
+		complete
+]
+
 { #category : #constants }
 SystemChange class >> freshText: aStringOrNil [
 	"A copy of aStringOrNil in a String of its own — a String's copy is itself, a value, and a method's source is held by the frozen code region with the method —, or nil."
@@ -390,7 +471,7 @@ SystemChange class >> freshText: aStringOrNil [
 { #category : #copying }
 SystemChange >> withLists: someAspects [
 	"A copy of me naming someAspects, the query lists of the methods I added, replaced or removed."
-	^ self class basicNew
+	^ SystemChange basicNew
 		setKind: kind className: className side: side selector: selector epoch: epoch;
 		setMethod: method origin: origin tools: tools;
 		setSeq: seq package: package writer: writer since: since advances: advances;

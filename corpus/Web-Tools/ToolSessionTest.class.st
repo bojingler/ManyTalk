@@ -3755,12 +3755,14 @@ ToolSessionTest >> testListsTheStreamNewestFirstWithTheVersionsOfAChange [
 
 { #category : #'tests - views' }
 ToolSessionTest >> testMarksWhatTheWorkspacesDependOn [
-	"changes.marks (ADR-035 K.3, the marks; slice WS-MV2): what an MCP workspace's registrations name, by owner — the workspace, the class of a method's registration and its package, the method as 'Class side selector', a whole class's coarse registration —; a tab's view's registrations mark nothing."
-	| var queue var dependent var session var marks |
+	"changes.marks (ADR-035 K.3, the marks; slice WS-MV2): what an MCP workspace's registrations name, by owner — the workspace, the class of a method's registration and its package, the method as 'Class side selector', a whole class's coarse registration —; a tab's view's registrations mark nothing. Since slice WS-MV3b (WS-MV2's review) a whole class's entry names that registration's owners alone: another workspace's registration of one of its methods marks the class, not the whole class."
+	| var queue var dependent var other var session var marks |
 	[ queue := SharedQueue new: 10.
 	dependent := CodeDependent workspace: 'wMarks' notifying: queue reference.
+	other := CodeDependent workspace: 'wMarksOther' notifying: (SharedQueue new: 10) reference.
 	(CodeAspect method: #toolMarked class: #ToolSessionEditFixture side: #instance) addDependent: dependent.
 	(CodeAspect wholeClass: #ToolSessionValueFixture) addDependent: dependent.
+	(CodeAspect method: #toolOther class: #ToolSessionValueFixture side: #instance) addDependent: other.
 	session := ToolSession on: connection.
 	self watch: session view: 'browser' items: { self args: { 'kind'. 'definition'. 'class'. 'ToolSessionInspectFixture' } }.
 	marks := (self ask: session op: 'changes.marks' args: Dictionary new) at: 'result'.
@@ -3768,10 +3770,12 @@ ToolSessionTest >> testMarksWhatTheWorkspacesDependOn [
 	self assert: (((marks at: 'classes') at: 'ToolSessionEditFixture') includes: 'workspace wMarks').
 	self assert: (((marks at: 'methods') at: 'ToolSessionEditFixture instance toolMarked') includes: 'workspace wMarks').
 	self assert: (((marks at: 'packages') at: 'Web-Tools') includes: 'workspace wMarks').
-	self assert: ((marks at: 'wholeClasses') includes: 'ToolSessionValueFixture').
+	self assert: #('workspace wMarks') equals: ((marks at: 'wholeClasses') at: 'ToolSessionValueFixture').
+	self assert: (((marks at: 'classes') at: 'ToolSessionValueFixture') includes: 'workspace wMarksOther').
 	self deny: ((marks at: 'classes') includesKey: 'ToolSessionInspectFixture') ]
 		ensure: [
 			session isNil ifFalse: [ session releaseRegistrations ].
+			SystemChangeNotifier releaseDependent: 'workspace wMarksOther'.
 			SystemChangeNotifier releaseDependent: 'workspace wMarks'.
 			SystemChangeNotifier flush ]
 ]
@@ -3863,6 +3867,50 @@ ToolSessionTest >> testTheManagerComparesAClassBaseInItsTurn [
 		ensure: [
 			self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
 			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'tests - approvals' }
+ToolSessionTest >> testApprovalsAreListedAndAnsweredFromTheTab [
+	"The browser page's approvals (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b), the listener played by ToolSessionListenerFixture: approvals.subscribe answers the pending approvals described — number, tool, the dialog's text, the choices — and pushes each later one as an approval event; approvals.answer with another decision than the approval's choices is a badRequest, with replace it is taken — the endpoint's queue gets { number. #yes. the tab's session number } —, a second answer is refused answered, an unknown approval notFound; a session that is no live tab's is refused; without a listener every approvals operation is unavailable."
+	| listener answers var session var record var list var reply var event |
+	self assert: 'unavailable' equals: ((self errorOf: (self ask: (ToolSession on: connection) op: 'approvals.subscribe' args: Dictionary new)) at: 'tag').
+	self assert: 'unavailable' equals: ((self errorOf: (self ask: (ToolSession on: connection) op: 'approvals.answer' args: Dictionary new)) at: 'tag').
+	listener := Actor spawn: ToolSessionListenerFixture.
+	answers := SharedQueue new: 4.
+	session := nil.
+	[ (listener reference request: #adoptMcpApprovals: with: answers reference) value.
+	record := { 3. #write. 'w00000000000000ab'. 2. 'save_method'. 'Claude, in workspace 2, would replace code another writer changed last'. { 'replace'. 'keep'. 'replaces theirs'. 'theirs stays' } asReadOnlyCopy. 0. 600000. #pending. nil } asReadOnlyCopy.
+	listener reference send: #approvalAsked: with: record.
+	session := ToolSession on: connection.
+	session graceMillis: 200; connections: self.
+	session
+		serveAs: 900000 + (self identityHash \\ 99991)
+		token: (SessionToken withText: ToolSessionListenerFixture liveTabId)
+		queue: (SharedQueue new: 16)
+		control: (SharedStorage size: 3 initial: nil).
+	session listener: listener reference.
+	list := ((self ask: session op: 'approvals.subscribe' args: Dictionary new) at: 'result') at: 'approvals'.
+	self assert: 1 equals: list size.
+	self assert: 3 equals: (list first at: 'approval').
+	self assert: 'save_method' equals: (list first at: 'tool').
+	self assert: 'replace' equals: ((list first at: 'choices') at: 'yes').
+	self assert: 'pending' equals: (list first at: 'state').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'approvals.answer' args: (Dictionary new at: 'approval' put: 3; at: 'decision' put: 'maybe'; yourself))) at: 'tag').
+	reply := (self ask: session op: 'approvals.answer' args: (Dictionary new at: 'approval' put: 3; at: 'decision' put: 'replace'; yourself)) at: 'result'.
+	self assert: 'replace' equals: (reply at: 'decision').
+	self assert: { 3. #yes. ToolSessionListenerFixture liveTabNumber } equals: answers next asArray.
+	self assert: 'answered' equals: ((self errorOf: (self ask: session op: 'approvals.answer' args: (Dictionary new at: 'approval' put: 3; at: 'decision' put: 'keep'; yourself))) at: 'tag').
+	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'approvals.answer' args: (Dictionary new at: 'approval' put: 8; at: 'decision' put: 'keep'; yourself))) at: 'tag').
+	listener reference send: #approvalAsked: with: ({ 4 }, (record copyFrom: 2 to: record size)) asReadOnlyCopy.
+	(listener reference request: #pendingApprovals) value.
+	session pump.
+	event := (connection sentObjects select: [ :each | (each at: 'event' ifAbsent: [ nil ]) = 'approval' ]) last.
+	self assert: 'asked' equals: ((event at: 'data') at: 'kind').
+	self assert: 4 equals: (((event at: 'data') at: 'approval') at: 'approval').
+	self assert: 'refused' equals: ((self errorOf: (self ask: ((ToolSession on: connection) listener: listener reference; yourself) op: 'approvals.answer' args: (Dictionary new at: 'approval' put: 4; at: 'decision' put: 'replace'; yourself))) at: 'tag') ]
+		ensure: [
+			session isNil ifFalse: [ session finish ].
+			listener close ]
 ]
 
 { #category : #support }

@@ -99,7 +99,7 @@
 //! serve` keeps nothing). The commands drain the service before they read the device
 //! (`Session::drain_transcript`).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -116,7 +116,7 @@ use mt_core::{Branch, ClassIndex, Format, Oop, ServiceId};
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_interp::{
     ClassDefinitionSpec, ClassSideBinding, CompileRequest, DeclaredBindingsUpdate, DefinedKind,
-    DefinedShape, Host, HostError, SchemaDefault,
+    DefinedShape, Host, HostCaller, HostError, SchemaDefault,
 };
 use mt_net::{Handle, Operation, OperationId, Outcome, SyncNet};
 use mt_sched::Scheduler;
@@ -285,6 +285,76 @@ pub struct HostSettings {
     /// ([`mt_interp::Host::admits`]), so that none forges a message to the client or takes one of
     /// its requests.
     pub channel_owner: Shared<Option<u64>>,
+    /// Who holds each socket handle the image opened or accepted (slice WS-MV3b, its review's M1;
+    /// [`NetOwners`]): every net primitive on a handle is refused to any other caller.
+    pub net_owners: Shared<NetOwners>,
+}
+
+/// The holders of the image's socket handles (slice WS-MV3b, its review's M1). `mt-net` numbers
+/// its handles 1, 2, 3, … in one namespace, and before this table every process could use any of
+/// them — an evaluation took the web server's page requests from its listener and wrote frames
+/// into a tab's socket. Now a handle is held by the caller ([`mt_interp::HostCaller`]) that opened
+/// (`netListen`) or accepted (`netAccept`) it — an actor's turns as the actor, so that the
+/// listener actor's every turn holds its listener — and every primitive on it from another caller
+/// is refused before effect, as `admits` refuses the stdio channel. A holder passes a handle on as
+/// a capability: `netHandOver` answers a fresh key of 16 bytes of operating-system entropy, and the
+/// caller that presents it with `netClaim` holds the handle from then on, the key spent — the
+/// listener actor's init turn claims the listener its spawner bound, a connection task the
+/// connection the listener accepted, a durable session the socket another connection task hands
+/// it. A handle the table never saw — one the host itself bound and handed to the image — is held
+/// by its first caller.
+#[derive(Debug, Default)]
+pub struct NetOwners {
+    holders: HashMap<u32, HostCaller>,
+    keys: HashMap<u32, Vec<u8>>,
+}
+
+impl NetOwners {
+    /// Whether `caller` may use `handle`: its holder, or the first caller of a handle never seen.
+    fn admits(&mut self, handle: Handle, caller: Option<HostCaller>) -> bool {
+        let Some(caller) = caller else {
+            // A call that no primitive made (the host's own, its tests): nobody to refuse.
+            return true;
+        };
+        *self.holders.entry(handle.0).or_insert(caller) == caller
+    }
+
+    /// `caller` holds `handle` from now on (it opened, accepted or claimed it).
+    fn hold(&mut self, handle: Handle, caller: Option<HostCaller>) {
+        if let Some(caller) = caller {
+            self.holders.insert(handle.0, caller);
+        }
+    }
+
+    /// The handle is gone (`netClose`).
+    fn forget(&mut self, handle: Handle) {
+        self.holders.remove(&handle.0);
+        self.keys.remove(&handle.0);
+    }
+
+    /// `key` offered for `handle`, the one its holder handed out last; spent by a claim.
+    fn offer(&mut self, handle: Handle, key: Vec<u8>) {
+        self.keys.insert(handle.0, key);
+    }
+
+    /// Whether `key` is the one offered for `handle`, compared in constant time; a match spends it
+    /// and makes `caller` the holder.
+    fn claim(&mut self, handle: Handle, key: &[u8], caller: Option<HostCaller>) -> bool {
+        let Some(offered) = self.keys.get(&handle.0) else {
+            return false;
+        };
+        let same = offered.len() == key.len()
+            && offered
+                .iter()
+                .zip(key)
+                .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+                == 0;
+        if same {
+            self.keys.remove(&handle.0);
+            self.hold(handle, caller);
+        }
+        same
+    }
 }
 
 impl HostSettings {
@@ -393,6 +463,8 @@ pub struct CliHost {
     settings: Arc<HostSettings>,
     sched: Arc<Scheduler>,
     net: Arc<NetPool>,
+    /// Who runs the host primitive being served ([`Host::caller`]; slice WS-MV3b).
+    caller: Option<HostCaller>,
 }
 
 impl CliHost {
@@ -417,6 +489,7 @@ impl CliHost {
             settings,
             sched,
             net,
+            caller: None,
         }
     }
 
@@ -467,16 +540,16 @@ impl CliHost {
         let arg = |i: usize| args.get(i).copied().ok_or(HostError::Unsupported);
         Ok(match op {
             "netAccept" => Operation::Accept {
-                listener: handle(arg(1)?)?,
+                listener: self.held(arg(1)?)?,
                 timeout: timeout(heap, arg(2)?)?,
             },
             "netRead" => Operation::Read {
-                connection: handle(arg(1)?)?,
+                connection: self.held(arg(1)?)?,
                 max: usize::try_from(integer(arg(2)?)?).map_err(|_| HostError::Unsupported)?,
                 timeout: timeout(heap, arg(3)?)?,
             },
             "netWrite" => Operation::Write {
-                connection: handle(arg(1)?)?,
+                connection: self.held(arg(1)?)?,
                 bytes: bytes_of(heap, arg(2)?)?,
                 timeout: timeout(heap, arg(3)?)?,
             },
@@ -499,6 +572,24 @@ impl CliHost {
         })
     }
 
+    /// The handle `oop` names, when the caller holds it ([`NetOwners`]; slice WS-MV3b, its
+    /// review's M1); refused before effect otherwise, as every other caller's use is.
+    fn held(&self, oop: Oop) -> Result<Handle, HostError> {
+        let handle = handle(oop)?;
+        if self
+            .settings
+            .net_owners
+            .borrow()
+            .admits(handle, self.caller)
+        {
+            Ok(handle)
+        } else {
+            Err(HostError::Io(
+                "the socket handle is not this process's: it is held by the process that opened, accepted or claimed it".to_string(),
+            ))
+        }
+    }
+
     /// A completion's outcome as the primitive's answer.
     fn answer(
         &self,
@@ -508,7 +599,14 @@ impl CliHost {
     ) -> Result<Oop, HostError> {
         let nil = heap.nil();
         match outcome {
-            Outcome::Accepted { connection, .. } => small(u64::from(connection.0)),
+            Outcome::Accepted { connection, .. } => {
+                // The caller that accepted holds the connection (slice WS-MV3b).
+                self.settings
+                    .net_owners
+                    .borrow()
+                    .hold(connection, self.caller);
+                small(u64::from(connection.0))
+            }
             Outcome::AcceptTimedOut | Outcome::ReadTimedOut => Ok(nil),
             Outcome::Data(bytes) | Outcome::FileContents(bytes) | Outcome::Entropy(bytes) => {
                 self.byte_array(heap, roots, &bytes)
@@ -616,6 +714,11 @@ fn bytes_of(heap: &Heap, oop: Oop) -> Result<Vec<u8>, HostError> {
     }
 }
 
+/// Lowercase hexadecimal digits of `bytes`.
+fn hex_of(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// `nil`, or an Array of Strings: the paths `sourcesDiverged` is asked about.
 fn optional_paths(heap: &Heap, oop: Oop) -> Result<Option<Vec<String>>, HostError> {
     if oop == heap.nil() {
@@ -674,6 +777,10 @@ fn runtime_declarations(list: &[ClassSideBinding]) -> Result<Vec<RuntimeDeclarat
 }
 
 impl Host for CliHost {
+    fn caller(&mut self, caller: HostCaller) {
+        self.caller = Some(caller);
+    }
+
     fn admits(&self, op: &str, pid: u64) -> bool {
         match op {
             "stdioReadLine" | "stdioWriteLine" => {
@@ -1025,16 +1132,31 @@ impl Host for CliHost {
             "netListen" => {
                 let port = u16::try_from(integer(arg(1)?)?).map_err(|_| HostError::Unsupported)?;
                 let (listener, _) = self.net().listen_loopback(port).map_err(io)?;
+                // The caller that bound the listener holds it (slice WS-MV3b).
+                self.settings
+                    .net_owners
+                    .borrow()
+                    .hold(listener, self.caller);
                 small(u64::from(listener.0))
             }
             "netLocalPort" => {
-                let port = self.net().local_port(handle(arg(1)?)?).map_err(io)?;
+                let port = self.net().local_port(self.held(arg(1)?)?).map_err(io)?;
                 small(u64::from(port))
             }
             "netAccept" => {
                 let timeout = timeout(heap, arg(2)?)?;
-                match self.net().accept(handle(arg(1)?)?, timeout).map_err(io)? {
-                    Some((connection, _peer)) => small(u64::from(connection.0)),
+                match self
+                    .net()
+                    .accept(self.held(arg(1)?)?, timeout)
+                    .map_err(io)?
+                {
+                    Some((connection, _peer)) => {
+                        self.settings
+                            .net_owners
+                            .borrow()
+                            .hold(connection, self.caller);
+                        small(u64::from(connection.0))
+                    }
                     None => Ok(nil),
                 }
             }
@@ -1043,7 +1165,7 @@ impl Host for CliHost {
                 let timeout = timeout(heap, arg(3)?)?;
                 match self
                     .net()
-                    .read(handle(arg(1)?)?, max, timeout)
+                    .read(self.held(arg(1)?)?, max, timeout)
                     .map_err(io)?
                 {
                     Some(bytes) => self.byte_array(heap, roots, &bytes),
@@ -1055,17 +1177,46 @@ impl Host for CliHost {
                 let timeout = timeout(heap, arg(3)?)?;
                 let sent = self
                     .net()
-                    .write(handle(arg(1)?)?, &bytes, timeout)
+                    .write(self.held(arg(1)?)?, &bytes, timeout)
                     .map_err(io)?;
                 small(sent as u64)
             }
             "netShutdown" => {
-                self.net().shutdown(handle(arg(1)?)?).map_err(io)?;
+                self.net().shutdown(self.held(arg(1)?)?).map_err(io)?;
                 Ok(nil)
             }
             "netClose" => {
-                self.net().close(handle(arg(1)?)?).map_err(io)?;
+                let handle = self.held(arg(1)?)?;
+                self.net().close(handle).map_err(io)?;
+                self.settings.net_owners.borrow().forget(handle);
                 Ok(nil)
+            }
+            // Slice WS-MV3b (its review's M1): a handle passed on as a capability. The holder
+            // asks for a fresh key; the caller that presents it holds the handle from then on.
+            "netHandOver" => {
+                let handle = self.held(arg(1)?)?;
+                let key = hex_of(&self.net().entropy(16).map_err(io)?);
+                self.settings
+                    .net_owners
+                    .borrow()
+                    .offer(handle, key.clone().into_bytes());
+                self.byte_array(heap, roots, key.as_bytes())
+            }
+            "netClaim" => {
+                let handle = handle(arg(1)?)?;
+                let key = bytes_of(heap, arg(2)?)?;
+                if self
+                    .settings
+                    .net_owners
+                    .borrow()
+                    .claim(handle, &key, self.caller)
+                {
+                    Ok(nil)
+                } else {
+                    Err(HostError::Io(
+                        "the key does not hand this socket handle over".to_string(),
+                    ))
+                }
             }
             "clockMonotonicMillis" => small(self.net().monotonic_millis().map_err(io)?),
             "clockWallMillis" => small(self.net().wall_millis().map_err(io)?),
@@ -1268,6 +1419,47 @@ impl Host for CliHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_socket_handle_is_its_holders_and_passes_on_by_its_key() {
+        // Slice WS-MV3b, its review's M1: the caller that opened or accepted a handle holds it;
+        // another caller is refused, a handle never seen is its first caller's, a claim with the
+        // key its holder handed out moves it and spends the key, a wrong key moves nothing.
+        let mut owners = NetOwners::default();
+        let listener = HostCaller::Actor(7);
+        let task = HostCaller::Process(41);
+        let evaluation = HostCaller::Process(99);
+        owners.hold(Handle(1), Some(listener));
+        assert!(owners.admits(Handle(1), Some(listener)));
+        assert!(!owners.admits(Handle(1), Some(evaluation)));
+        assert!(owners.admits(Handle(5), Some(task)), "a handle never seen");
+        assert!(!owners.admits(Handle(5), Some(evaluation)));
+        assert!(owners.admits(Handle(1), None), "the host's own call");
+        owners.offer(Handle(1), b"00112233445566778899aabbccddeeff".to_vec());
+        assert!(!owners.claim(
+            Handle(1),
+            b"00112233445566778899aabbccddeefe",
+            Some(evaluation)
+        ));
+        assert!(!owners.claim(Handle(1), b"short", Some(evaluation)));
+        assert!(owners.admits(Handle(1), Some(listener)));
+        assert!(owners.claim(Handle(1), b"00112233445566778899aabbccddeeff", Some(task)));
+        assert!(owners.admits(Handle(1), Some(task)));
+        assert!(!owners.admits(Handle(1), Some(listener)));
+        assert!(
+            !owners.claim(
+                Handle(1),
+                b"00112233445566778899aabbccddeeff",
+                Some(evaluation)
+            ),
+            "spent"
+        );
+        owners.forget(Handle(1));
+        assert!(
+            owners.admits(Handle(1), Some(evaluation)),
+            "closed: the pool refuses it then"
+        );
+    }
 
     #[test]
     fn argument_conversions() {

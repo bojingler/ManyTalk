@@ -1425,3 +1425,186 @@ fn a_child_without_the_word_that_it_writes_serves_read_only() {
     let (status, _, errors) = child.exit_within(Duration::from_secs(60));
     assert!(status.success(), "{errors}");
 }
+
+// ------------------------------------------------------------------------------------------------
+// Slice WS-MV3b after the merge with WS-RJ2: the browser page's approval (D142) under the
+// supervisor. A tab's WebSocket through the held port, with the few frame helpers it needs.
+
+/// Opens a tab's WebSocket on `/ws` through `port` with the page's token; answers the stream once
+/// its first frame, `session.attached`, came.
+fn tab(port: u16, page: &str) -> std::net::TcpStream {
+    let mut stream = std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).unwrap();
+    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    write!(
+        stream,
+        "GET /ws?token={page} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    )
+    .unwrap();
+    stream.flush().unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8_lossy(&head).into_owned();
+    assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+    let attached = tab_read(&mut stream);
+    assert!(attached.contains("session.attached"), "{attached}");
+    stream
+}
+
+/// Sends one masked text frame.
+fn tab_send(stream: &mut std::net::TcpStream, text: &str) {
+    let mask = [0x37u8, 0xfa, 0x21, 0x3d];
+    let payload = text.as_bytes();
+    let mut frame = vec![0x81u8];
+    if payload.len() < 126 {
+        frame.push(0x80 | payload.len() as u8);
+    } else {
+        frame.push(0x80 | 126);
+        frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    }
+    frame.extend_from_slice(&mask);
+    frame.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+    stream.write_all(&frame).unwrap();
+    stream.flush().unwrap();
+}
+
+/// Reads one unmasked text frame.
+fn tab_read(stream: &mut std::net::TcpStream) -> String {
+    let mut header = [0u8; 2];
+    stream.read_exact(&mut header).unwrap();
+    let length = match header[1] & 0x7f {
+        126 => {
+            let mut extended = [0u8; 2];
+            stream.read_exact(&mut extended).unwrap();
+            usize::from(u16::from_be_bytes(extended))
+        }
+        127 => {
+            let mut extended = [0u8; 8];
+            stream.read_exact(&mut extended).unwrap();
+            usize::try_from(u64::from_be_bytes(extended)).unwrap()
+        }
+        short => usize::from(short),
+    };
+    let mut payload = vec![0u8; length];
+    stream.read_exact(&mut payload).unwrap();
+    String::from_utf8_lossy(&payload).into_owned()
+}
+
+/// The tab's reply to request `id`, past the events before it.
+fn tab_reply(stream: &mut std::net::TcpStream, id: u32) -> String {
+    let tag = format!("\"id\":{id}");
+    for _ in 0..64 {
+        let frame = tab_read(stream);
+        if frame.contains(&tag) {
+            return frame;
+        }
+    }
+    panic!("no reply to request {id}")
+}
+
+/// The number after `"key":` in `text`.
+fn number_of(text: &str, key: &str) -> Option<u64> {
+    let marker = format!("\"{key}\":");
+    let start = text.find(&marker)? + marker.len();
+    text[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .ok()
+}
+
+/// D142 under WS-RJ2's supervisor (slice WS-MV3b, after the merge): a write over a tab's version,
+/// from a client that shows no dialog, waits in the page as `approvalPending`; the tab's answer,
+/// through the parent's held port, reaches the current child and the retry applies it. An
+/// approval pending when the child is killed fails closed: the new child knows no such number —
+/// the page's answer to it is refused — and the old call is refused with the restart, nothing
+/// applied.
+#[test]
+fn a_page_approval_reaches_the_current_child_and_a_restart_fails_it_closed() {
+    let Some(project) = shapes("page-approval") else {
+        return;
+    };
+    let served = Served::start(&project, None);
+    let mut page = tab(served.port, &served.page);
+    tab_send(
+        &mut page,
+        r#"{"id": 1, "op": "code.save", "args": {"class": "Shape", "side": "instance", "source": "supervised ^ 1", "category": "probes", "absent": true}}"#,
+    );
+    let saved = tab_reply(&mut page, 1);
+    assert!(!saved.contains("\"error\""), "{saved}");
+    let (_, opened) = served.call(2, "open_workspace", r#"{"name":"mine"}"#);
+    let workspace = json_string(&opened, "workspace").expect("a handle");
+    let base_of = |id: u32| {
+        let (_, read) = served.call(
+            id,
+            "method_source",
+            &format!(
+                r#"{{"workspace":"{workspace}","class":"Shape","side":"instance","selector":"supervised"}}"#
+            ),
+        );
+        json_string(&read, "base").unwrap_or_else(|| panic!("no base: {read}"))
+    };
+    let save = |base: &str, value: u32| {
+        format!(
+            r#"{{"workspace":"{workspace}","class":"Shape","side":"instance","source":"supervised ^ {value}","base":"{base}"}}"#
+        )
+    };
+    let base = base_of(3);
+    let (_, pending) = served.call(4, "save_method", &save(&base, 2));
+    assert!(pending.contains("approvalPending"), "{pending}");
+    let number = number_of(&pending, "approval").unwrap_or_else(|| panic!("{pending}"));
+    tab_send(
+        &mut page,
+        &format!(
+            r#"{{"id": 5, "op": "approvals.answer", "args": {{"approval": {number}, "decision": "replace"}}}}"#
+        ),
+    );
+    let answered = tab_reply(&mut page, 5);
+    assert!(answered.contains(r#""decision":"replace""#), "{answered}");
+    // The page's answer travels from the tab's session through the listener to the endpoint: the
+    // retry finds it once it arrived.
+    let deadline = Instant::now() + PATIENCE;
+    let applied = loop {
+        let (_, applied) = served.call(6, "save_method", &save(&base, 2));
+        if !applied.contains("approvalPending") || Instant::now() > deadline {
+            break applied;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(applied.contains(r#""isError":false"#), "{applied}");
+    // Another write over the tab's version, pending when the child dies.
+    tab_send(
+        &mut page,
+        r#"{"id": 7, "op": "code.save", "args": {"class": "Shape", "side": "instance", "source": "supervised ^ 3", "category": "probes"}}"#,
+    );
+    let _ = tab_reply(&mut page, 7);
+    let base = base_of(8);
+    let (_, pending) = served.call(9, "save_method", &save(&base, 4));
+    assert!(pending.contains("approvalPending"), "{pending}");
+    let old = number_of(&pending, "approval").unwrap_or_else(|| panic!("{pending}"));
+    let first = served.child_pid(1);
+    kill(first);
+    assert_ne!(served.child_pid(2), first);
+    let (status, _) = served.call(10, "image_info", "{}");
+    assert_eq!(status, 200);
+    let mut page = tab(served.port, &served.page);
+    tab_send(
+        &mut page,
+        &format!(
+            r#"{{"id": 11, "op": "approvals.answer", "args": {{"approval": {old}, "decision": "replace"}}}}"#
+        ),
+    );
+    let refused = tab_reply(&mut page, 11);
+    assert!(refused.contains("\"error\""), "{refused}");
+    // The old call again: the workspace is the dead child's, the approval with it — refused,
+    // nothing applied.
+    let (_, retried) = served.call(12, "save_method", &save(&base, 4));
+    assert!(!retried.contains(r#""isError":false"#), "{retried}");
+    assert!(retried.contains("restarted"), "{retried}");
+    let (status, errors) = served.stop();
+    assert!(status.success(), "{status:?}\n{errors}");
+}

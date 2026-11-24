@@ -62,8 +62,13 @@ SystemDictionary >> at: aSymbol put: anObject [
 SystemDictionary >> primAt: aSymbol put: anObject [
 	"Bind aSymbol to anObject (privateAt:put:, the binding-modification primitive) and announce
 	the binding to SystemChangeNotifier as #globalBound — since slice WS-MV1 the primitive's own
-	selector announces (ADR-035 K.2, J.9). Answers anObject."
+	selector announces (ADR-035 K.2, J.9). Answers anObject. Since slice WS-MV3b (ADR-035 K.4
+	item 6) a workspace's evaluation or test run is refused with CodeChangeConflict, before any
+	effect, when the name's latest change — or, for a name bound to a class, the latest change of
+	one of its methods — was another writer's (SystemChangeNotifier
+	conflictOfEvaluationForName:methods:)."
 	| before |
+	(SystemChangeNotifier conflictOfEvaluationForName: aSymbol methods: ((self includesKey: aSymbol) and: [ (self primAt: aSymbol) isClass ])) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	before := RuntimeDiagnostics codeModificationEpoch.
 	self privateAt: aSymbol put: anObject.
 	SystemChangeNotifier notify: (SystemChange globalBound: aSymbol since: before).
@@ -292,8 +297,10 @@ SystemDictionary >> primRemoveKey: aSymbol [
 	"Remove the global aSymbol (privateRemoveKey:, the primitive method) and announce the removal
 	to SystemChangeNotifier — #classRemoved when the value was a class, #globalBound otherwise —:
 	since slice WS-MV1 the primitive's own selector announces (ADR-035 K.2, J.9). Answers the
-	value that was bound."
+	value that was bound. Since slice WS-MV3b a workspace's evaluation or test run is refused with
+	CodeChangeConflict, before any effect, as primAt:put: is."
 	| before value |
+	(SystemChangeNotifier conflictOfEvaluationForName: aSymbol methods: ((self includesKey: aSymbol) and: [ (self primAt: aSymbol) isClass ])) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	before := RuntimeDiagnostics codeModificationEpoch.
 	value := self privateRemoveKey: aSymbol.
 	SystemChangeNotifier notify: (value isClass

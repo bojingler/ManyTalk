@@ -260,6 +260,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         actors::MESSAGE_RUN,
     ),
     entry("actorsSnapshot", E::Diagnostics, actors::SNAPSHOT),
+    // Slice WS-MV3b: §13.3's declared initialization environment, from the init turn; a turn
+    // never begins inside an attempt, and its environment is no attempt's to roll back.
+    entry_tx(
+        "actorDeclareEnvironment",
+        E::Authority,
+        TxClass::Forbidden,
+        actors::DECLARE_ENVIRONMENT,
+    ),
     entry("actorCounts", E::Diagnostics, actors::COUNTS),
     entry(
         "actorDefaultMailboxCapacity",
@@ -433,7 +441,7 @@ mod tests {
         // observed per fork (E.7 as amended), `actorDefaultMailboxCapacity` since slice A14, and
         // the four rows of shared storage's waiting forms and shared regions since slice M5.0
         // (ADR-019 O).
-        assert_eq!(PRIMITIVES.len(), 65);
+        assert_eq!(PRIMITIVES.len(), 66);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());

@@ -1419,19 +1419,28 @@ class SeveralWritersTest(unittest.TestCase):
     def test_the_marks_name_who_depends_on_an_item(self):
         marks = {"workspaces": ["workspace w1", "workspace w2"], "packages": {"P": ["workspace w1", "workspace w2"]},
                  "classes": {"Foo": ["workspace w2"]}, "methods": {"Foo instance bar": ["workspace w1"]},
-                 "wholeClasses": ["Baz"], "wholePackages": ["Q"]}
+                 "wholeClasses": {}, "wholePackages": {}}
         self.assertEqual(bc.mark_of(marks, "packages", {"value": "P"}), ["workspace w1", "workspace w2"])
         self.assertEqual(bc.mark_of(marks, "classes", {"value": "Foo", "name": "Foo", "package": "P"}), ["workspace w2"])
         self.assertEqual(bc.mark_of(marks, "classes", {"value": "Foo@12", "name": "Foo", "retired": "true"}), [])
         self.assertEqual(bc.mark_of(marks, "selectors", {"klass": "Foo", "side": "instance", "value": "bar"}), ["workspace w1"])
         self.assertEqual(bc.mark_of(marks, "selectors", {"klass": "Foo", "side": "class", "value": "bar"}), [])
-        marks["classes"]["Baz"] = ["workspace w2"]
+        # Slice WS-MV3b (WS-MV2's review): a whole-class registration marks its methods with its own
+        # owner, not with every owner of the class — w1's registration of Baz >> other is no mark of
+        # Baz >> any —, and the method's own owners and the coarse ones are listed once each.
+        marks["classes"]["Baz"] = ["workspace w1", "workspace w2"]
+        marks["methods"]["Baz instance other"] = ["workspace w1"]
+        marks["wholeClasses"]["Baz"] = ["workspace w2"]
         self.assertEqual(bc.mark_of(marks, "selectors", {"klass": "Baz", "side": "instance", "value": "any"}), ["workspace w2"])
-        marks["packages"]["Q"] = ["workspace w1"]
+        self.assertEqual(bc.mark_of(marks, "selectors", {"klass": "Baz", "side": "instance", "value": "other"}), ["workspace w1", "workspace w2"])
+        marks["packages"]["Q"] = ["workspace w1", "workspace w2"]
+        marks["wholePackages"]["Q"] = ["workspace w1"]
         self.assertEqual(bc.mark_of(marks, "classes", {"value": "Qux", "name": "Qux", "package": "Q"}), ["workspace w1"])
+        self.assertEqual(bc.mark_of(marks, "selectors", {"klass": "Qux", "side": "instance", "value": "x", "package": "Q"}), ["workspace w1"])
         self.assertEqual(bc.mark_of(None, "packages", {"value": "P"}), [])
         self.assertEqual(bc.mark_of(marks, "protocols", {"value": "accessing"}), [])
-        self.assertIn("owners = table('methods')[`${context.klass} ${context.side} ${context.value}`]", BROWSER_JS)
+        self.assertIn("...of('methods', `${context.klass} ${context.side} ${context.value}`),", BROWSER_JS)
+        self.assertIn("...of('wholeClasses', context.klass),", BROWSER_JS)
 
     def test_the_activity_is_worded(self):
         self.assertEqual(bc.activity_text({"kind": "sessionOpened", "session": 3, "role": "tab"}, 3), "session 3 (this tab) opened")

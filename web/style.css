@@ -1844,6 +1844,72 @@ mt-inspector[data-busy="true"] * {
   color: var(--mt-warn);
 }
 
+/* The approvals of ADR-035 K.4 item 6 as amended (the administrator's decision D142; slice
+   WS-MV3b): the banner over the tools while one waits, and the Approvals view. */
+.mt-approvals-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--mt-warn);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.mt-approvals-banner[hidden] {
+  display: none;
+}
+
+.mt-menu-item[data-pending]:not([data-pending="0"]) {
+  color: var(--mt-warn);
+}
+
+.mt-approvals-note {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.mt-approvals-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.mt-approvals-item {
+  display: block;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--mt-warn);
+  border-radius: 6px;
+}
+
+.mt-approvals-item[data-state="answered"] {
+  border-style: dashed;
+}
+
+.mt-approvals-heading {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.mt-approvals-text {
+  margin: 0 0 6px;
+  max-height: 24em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.mt-approvals-status {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.mt-approvals-error {
+  margin: 6px 0 0;
+  color: var(--mt-warn);
+}
+
 /* Files changed on disk (ADR-035 K.8; slice WS-MV5): the bar above the status line and the Load from
    disk dialog, each target with its difference. */
 .mt-browser-disk {

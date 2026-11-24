@@ -1911,6 +1911,36 @@ and the amendment of M4 slice 0). ADR-023 D.4 as built by slice WS-W2.3:
   legs, 4 s the collections between tests —, with at most 22 actor records at once against 7, no
   test near its budget.
 
+## Amendment (ADR-035 slice WS-MV3b: the declared initialization environment, 2026-11-24)
+
+Open question 5 below closed §13.3's declared initialization environment as empty "when a use
+appears". The use appeared: an actor an MCP workspace's evaluation spawns must change code for that
+evaluation in every turn, and in the children those turns create, so that its installs are checked
+as the evaluation's are (ADR-035 K.4 item 6; WS-MV3b's review, m2 and m3). Built:
+
+- `actorDeclareEnvironment` (`Actor class >> declareEnvironment:` over `privateDeclareEnvironment:`;
+  `mt_interp::actors::prim_declare_environment`, registered by `mt-facilities`, authority,
+  forbidden inside a transaction): the running actor's **init turn** declares, once, a flat Array of
+  `DynamicBinding`, value pairs, kept in `ActorRecord.environment` — the field C.3 reserved, traced
+  with the record's other value parts (the ephemeron of the amendment above). It fails outside an
+  init turn and on a second declaration, so that neither a later turn nor another process relabels
+  the actor.
+- C.3's turn start (`Interpreter::materialise_turn`) binds the declared pairs into every later
+  turn's process before its entry send, so that every child the turn creates inherits them as any
+  child inherits its creator's bindings (§6.2). The init turn itself starts without them.
+- The one declarer so far is `System`'s `ChangeJournalCarrier`, which `Actor class >> spawn:with:`
+  spawns for an evaluation's actor (ADR-035's WS-MV3b notes). No layout changed: `ActorSpec` keeps
+  its fields, and an actor that declares nothing runs as before.
+- *Since the slice's second review* an init turn declares only **bindings its spawner had, with the
+  spawner's values** at the spawn, compared by identity: `prim_spawn` keeps the spawner's dynamic
+  bindings in the same field as an *offer* — an Array of `binding, value` pairs and a last nil, its
+  odd length telling it from a declaration —, `prim_declare_environment` fails on a pair the offer
+  does not hold, and `materialise_turn` binds only an even Array and drops an offer at the first
+  later turn. So an actor an evaluation starts — through `Actor class >> privateSpawn:spec:` too,
+  or a `ChangeJournalCarrier` given another writer — cannot name another writer than the
+  evaluation's (ADR-035's WS-MV3b notes, the second review). The cost: one Array per spawn whose
+  spawner has bindings. `ChangeJournal class >> environmentOf:origin:` leaves a nil value out.
+
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,
@@ -1931,7 +1961,8 @@ and the amendment of M4 slice 0). ADR-023 D.4 as built by slice WS-W2.3:
    *Done in M4 slice 0 (amendment "freeing actor records" above).*
 5. **Declared initialization environment** (§13.3)? Default: empty in M3; `ActorSpec bindings:`
    (an Array of `DynamicBinding` → value associations, boundary-validated) when a use appears.
-   *Closed:* empty; `ActorSpec bindings:` when a use appears.
+   *Closed:* empty; `ActorSpec bindings:` when a use appears. *Built differently* by ADR-035's
+   slice WS-MV3b (2026-11-24): the init turn declares it (the amendment above).
 6. **Asynchronous `Transcript`?** Default: yes, with draining at CLI boundaries and `Transcript
    flush` as a request.
    *Closed:* yes, as built by WS-E4.

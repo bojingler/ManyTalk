@@ -1252,6 +1252,16 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Diagnostics,
         crate::level0::prim_level0_reset_predictor,
     ),
+    // Slice WS-MV3b (its review's M1): a socket handle passed on as a capability — its holder's
+    // key (`netHandOver`) and the claim that makes the presenting process its holder (`netClaim`),
+    // which the host checks with every other net primitive (`Host::caller`). Last, so that no
+    // other primitive's index moves.
+    entry("netHandOver", E::External, system::host_operation),
+    entry("netClaim", E::External, system::host_operation),
+    // Slice WS-MV3b (its second review): an object's class read without a message to it, so
+    // that the change notifier tells a record of its own from one of an evaluation's subclass.
+    // Last, as the two above.
+    entry("objectClassOf", E::ImmutableRead, objects::object_class_of),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1690,10 +1700,11 @@ mod tests {
         // WS-RJ1's six of the change journal (ADR-035 J.3, J.4, J.7): `fileAppend`,
         // `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`;
         // slice WS-MV5's two of the sources root's poll (ADR-035 K.8): `sourcesDiverged`,
-        // `sourcesRebase`.
+        // `sourcesRebase`; slice WS-MV3b's two of the socket handles' holders, `netHandOver` and
+        // `netClaim`, and its `objectClassOf`, an object's class read without a message to it.
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

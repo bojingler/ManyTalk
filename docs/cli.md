@@ -703,6 +703,7 @@ not on the terminal.
 | `--mcp-tools all\|read` | With `--mcp`: every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md)) — browsing, the transcript, `image_info`, the diagnostics, `checkpoint` (which writes the journal, not code) and, since slice WS-MV3, `notices` (the hook's count) alone —, a boundary here: no request on `/mcp` evaluates, changes code or cancels, and the MCP token opens nothing else. Without `--mcp` a usage error |
 | `--watch on\|off` | With `--mcp`: as `manytalk mcp --watch` ([below](#mcp)). Without `--mcp` a usage error |
 | `--approval call\|task` | With `--mcp`: as `manytalk mcp --approval` ([below](#mcp)). Without `--mcp` a usage error |
+| `--approve-in any\|browser` | With `--mcp`: as `manytalk mcp --approve-in` ([below](#mcp)); the page is this server's own. Without `--mcp` a usage error |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 Both directories must exist and be directories (else exit 1). Under `--sources-dir` the image may
@@ -849,7 +850,7 @@ is in <file>`. A project's `.mcp.json` entry for Claude Code, with `manytalk mcp
 
 `manytalk mcp [--project <dir> [--kernel <dir>] | --image <image>] [--web-port <n> --token-file
 <file>] [--trace-file <file>] [--mcp-tools all|read] [--watch on|off] [--approval call|task]
-[runtime options]`, or `manytalk mcp --list-tools [--project <dir>
+[--approve-in any|browser] [runtime options]`, or `manytalk mcp --list-tools [--project <dir>
 [--kernel <dir>] | --image <image>]`,
 serves the image's MCP endpoint (`corpus/Mcp-Server`, [ADR-035 C.3](adr/ADR-035-claude-code-mcp.md);
 slice WS-MC1b) over standard input and standard output: the client — Claude Code, or any MCP
@@ -870,6 +871,7 @@ session's project ([Developing applications with Claude Code](claude-code.md)).
 | `--mcp-tools all\|read` | Every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md); slice WS-MC3): browsing, the transcript, `image_info`, the diagnostics and, since slice WS-RJ1, `checkpoint` (it writes the journal, not code), and since slice WS-MV3 `notices` (the hook's count of other writers' changes) alone. Over stdio a profile, not a boundary: the process that starts the image owns it |
 | `--watch on\|off` | Whether `watch_changes` answers with an MCP task — the tasks extension, for a request that carries it — that completes once another writer changed code a workspace depends on, or empty after ten minutes ([ADR-035 K.4 item 5](adr/ADR-035-claude-code-mcp.md), the administrator's decision D140; slice WS-MV3): `off` by default, the plugin's `watch` option. `true` and `false` are taken too, and a value that begins with `${` — a placeholder Claude Code left unexpanded — is `off`. `image_info` names it (`watch`). Leave it off where Claude Code is set to wait for its calls ([Claude Code](claude-code.md#12-claude-the-browser-and-other-writers)) |
 | `--approval call\|task` | How a write that would replace a version another writer made asks the user (K.4 item 6): `call`, the default, on the `tools/call` itself — 2026-07-28's `input_required` and its retry, the legacy era's `elicitation/create` request —; `task`, as an MCP task waiting in `input_required` for the dialog's answer (`tasks/update`), for a request that carries the tasks extension, the workspace's other writes refused `awaitingApproval` meanwhile — K.4's fallback, should the plain call show no dialog. Either way the answer reaches the image, never the model, and a client that shows no dialog writes nothing (`approvalUnavailable`). `image_info` names it (`approval`) |
+| `--approve-in any\|browser` | Where the user's approval of such a write is taken (K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b): `any`, the default — Claude Code's dialog or the browser page's **Approvals**, where a page serves the image, the first answer deciding —; `browser`, the page alone: the dialog then offers `continue`, which holds the call up to a minute for the page's answer, and `keep`, and no answer of the dialog's — nor of a hook that answers it — is a yes ([SECURITY.md](../SECURITY.md)). `browser` needs `--web-port` (else a usage error, exit 2). With a page and a client that shows no dialog, such a write is refused `approvalPending`, the approval waiting in the page for the model's repeated call. `image_info` names it (`approveIn`) |
 | `--list-tools` | Prints the tool table of a fresh image — the `tools/list` definitions, one JSON object a line, in the table's order — and exits 0, serving nothing (ADR-035 H.5); with `--project` it builds the project's image under the project's lock, as a start does; not with `--web-port` or `--trace-file` |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 

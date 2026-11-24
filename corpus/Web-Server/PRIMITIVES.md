@@ -18,6 +18,12 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
 - **Handles** are `SmallInteger`s in one namespace for listeners and connections; `0` is never
   valid. A handle is valid from the primitive that answers it until `netClose` on it; any
   other use fails. Wrappers: `NetListener` (listener handles), `NetSocket` (connection handles).
+- **Holders** (slice WS-MV3b, its review's M1): a handle is held by the caller that opened
+  (`netListen`), accepted (`netAccept`) or claimed (`netClaim`) it — an actor's turns as the
+  actor, every other process by itself —, and every primitive on it from another caller fails
+  before effect, as `stdioReadLine` fails for any process but the channel's. A holder passes a
+  handle on with `netHandOver`, whose key the receiving process presents to `netClaim`; the key
+  is the capability, given to that process alone (`NetSocket class >> handOver:`, `claim:key:`).
 - **Timeouts** are milliseconds (`SmallInteger`) or `nil` for no limit. A timeout that passes is
   a normal outcome where the table says so (a `nil` answer, or a short count), never a failure.
 - **Failure**: a primitive that fails falls through to its Smalltalk method body, which signals
@@ -68,6 +74,8 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
 | `netWrite` | `connection`, `ByteArray`, `ms` or `nil` | Sends the bytes and answers how many were sent; fewer than the size only when the timeout passes. On Windows a send that times out fails instead and shuts the connection down, since Windows does not say how many of its bytes left, and `nil` means 30 s (ADR-024 B.12). Bytes the process may not read signal `OwnershipError` first. | Peer gone, closed handle, on Windows a send timed out → `NetError`. | external effect (suspends) |
 | `netShutdown` | `connection` | Closes the sending direction; the peer reads end of file. | Closed handle → `NetError`. | external effect |
 | `netClose` | `handle` | Releases a listener or connection and wakes any operation blocked on it (which then fails). | Unknown handle → `NetError`. | external effect |
+| `netHandOver` | `handle` | Answers a fresh key — 32 hex digits of 16 bytes of operating-system entropy, a `ByteArray` — that hands the handle over to the caller that claims it; a later key replaces an earlier one (slice WS-MV3b). | Not the caller's handle → `NetError`. | external effect |
+| `netClaim` | `handle`, `ByteArray` (the key) | The caller holds the handle from now on, the key spent; the giver's use fails from then on (slice WS-MV3b). | No such key for the handle → `NetError`. | external effect |
 | `clockMonotonicMillis` | — | Milliseconds on a monotonic clock with an arbitrary origin; never decreases. | Unavailable → `Error`. | external effect |
 | `clockWallMillis` | — | Milliseconds since 1970-01-01T00:00:00Z; may jump. | Unavailable → `Error`. | external effect |
 | `clockSleepMillis` | `ms` | Suspends the calling process for `ms` milliseconds on the scheduler's clock (above); answers `nil`. | Unavailable → `Error`. | suspension |
@@ -90,7 +98,7 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
 | Class | Primitives |
 |---|---|
 | `NetListener` | `netListen`, `netLocalPort`, `netAccept`, `netClose` |
-| `NetSocket` | `netRead`, `netWrite`, `netShutdown`, `netClose` |
+| `NetSocket` | `netRead`, `netWrite`, `netShutdown`, `netClose`, `netHandOver`, `netClaim` |
 | `SystemClock` | `clockMonotonicMillis`, `clockWallMillis`, `clockSleepMillis` |
 | `SystemChange` (`System`, slice WS-MV1) | `clockWallMillis` (a change record's time) |
 | `SystemEntropy` | `entropyBytes` |

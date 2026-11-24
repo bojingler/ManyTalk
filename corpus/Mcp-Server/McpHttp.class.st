@@ -29,6 +29,7 @@ McpHttp class >> serveOn: aPort listenerHandle: aHandleOrNil assetsDir: anAssets
 	"As serveOn:assetsDir:sourcesDir:applicationPackages:pageToken:mcpToken:profile:host:, and with aHandleOrNil the listener the host bound and handed over as its SmallInteger handle (ADR-035 J.6; slice WS-RJ2): a supervised child's private listener, which its supervisor's held port forwards to; nothing is bound here, and aPort — the supervisor's port — is what the URL and the Host and Origin rules name (HttpServer >> adoptListenerHandle:)."
 	| queue var writer server reference carrier |
 	queue := SharedQueue new: self inboxCapacity producers: #many consumers: #one.
+	SystemChangeNotifier applicationPackages: someNamesOrNil.
 	writer := nil.
 	aSourcesPathOrNil isNil ifFalse: [ writer := SourcesWriter spawnOn: aSourcesPathOrNil applicationPackages: someNamesOrNil ].
 	server := HttpServer on: aPort token: (SessionToken withText: aPageTokenText).

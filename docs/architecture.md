@@ -2530,8 +2530,13 @@ record of the endpoint's (`McpApproval`, single-use, ten minutes), the legacy er
 `elicitation/create` request on the call's stream, or an approval task (`McpTask`, the tasks
 extension's `tasks/get`, `tasks/update`, `tasks/cancel`) —, every answer settled by one path, and
 the same dialog guards a unit closed over files that differ, bound to their digest. The dialog
-holds only where no Claude Code hook answers it; an approval in the browser page is to follow
-(D142). The watch task, an `McpTask` too, completes when the workspace has
+holds only where no Claude Code hook answers it; since slice WS-MV3b (D142) every approval is also
+published to the listener serving the tabs (`ApprovalBoard`), answered from a live tab's session
+(`approvals.answer`) and settled by the same path, a 2026-07-28 retry and the model's repeated call
+finding the page's answer, and `--approve-in browser` makes it the only yes. The class-level and
+global changes of a workspace's evaluation are checked as its method installs are (the notifier
+keeps each name's last writer), and an actor it spawns carries its writer into every turn
+(`ChangeJournalCarrier`). The watch task, an `McpTask` too, completes when the workspace has
 a notice, its result delivering nothing; `notices` counts a client's workspaces' notices for the
 plugin's prompt hook.
 
