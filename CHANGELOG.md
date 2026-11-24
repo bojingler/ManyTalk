@@ -46,8 +46,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   checkout, a hand edit — refuses the code tools that write its class or package (per target,
   ADR-035 K.6; a file a removal asked to delete is expected), naming the unit the files match, and
   `rewind_image` rebuilds the image from that unit in the same process, the channel kept (under
-  `serve --mcp` it asks for a restart); `checkpoint { accept: true }`, on the user's word, closes a
-  unit over files the image does not hold. The journal is read as untrusted data (every line validated, a line that fails set
+  `serve --mcp` it asks for a restart); no unit closes over files the image does not hold, and
+  the refusal asks the model to tell the user (accepting them waits for WS-MV3's approval).
+  `checkpoint` is in the read-only profile too: it writes the journal, not code. The journal is read as untrusted data (every line validated, a line that fails set
   aside), owner-only (0700 and 0600 on POSIX), capped at 256 MiB, five sessions kept; every line
   names its session and its writer. Six host primitives (`SystemJournal`: `fileAppend`,
   `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`), four

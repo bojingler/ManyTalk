@@ -242,8 +242,9 @@ project's files. Recovery goes back to a unit, never to a single message.
   — by default the unit they match (the reply names it), else the last closed unit — and offers
   what came after; `replay_unit` undoes a rewind that went too far. The workspaces close; open a
   new one. Under `manytalk serve --mcp`, restart the server instead.
-- **Keeping hand edits without a rebuild**: only when the user says so, `checkpoint` with
-  `accept: true` closes the unit with the files as they are; the image keeps its own version of
-  those classes until it is rebuilt.
+- **When files differ, ask the user**: name the files `filesChanged` lists and ask whether to
+  rebuild the image from them (`rewind_image`; under `manytalk serve --mcp` a restart of the
+  server). Calls of other classes go on meanwhile; never write the image's version over a file the
+  user changed without asking.
 - **A file a removal's reply asked you to delete** is expected: deleting it changes nothing here.
 - The user has `/manytalk:rewind-image [unit]` for the same rewind by hand.

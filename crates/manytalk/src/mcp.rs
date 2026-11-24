@@ -168,7 +168,8 @@ pub enum ToolProfile {
     /// Every tool of the table (the default).
     #[default]
     All,
-    /// The read-only profile: browsing, the transcript, `image_info` and the diagnostics.
+    /// The read-only profile: browsing, the transcript, `image_info`, the diagnostics and
+    /// `checkpoint` (it writes the change journal, not code; slice WS-RJ1).
     Read,
 }
 
