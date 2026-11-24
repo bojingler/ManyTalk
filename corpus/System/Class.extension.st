@@ -34,3 +34,33 @@ Class >> visibleClassVariableNamed: aString [
 			ifFalse: [ ^ KeyNotFound signalFor: aString ].
 	^ name asString
 ]
+
+{ #category : #'*System' }
+Class >> primBind [
+	"Publish the receiver, a class Behavior primDefine: answered, under its name (Class >>
+	privateBind, the primitive method, says how and what it refuses; ADR-021 C.3, C.5) and announce
+	it to SystemChangeNotifier (slice WS-MV1; ADR-035 K.2): #classVersioned when the name was bound
+	to another class, whose new version the receiver is (§28.6.6), #classDefined otherwise.
+	PackageManager's sequences call privateBind and announce their own record."
+	| before bound |
+	before := RuntimeDiagnostics codeModificationEpoch.
+	bound := Smalltalk at: self name asSymbol ifAbsent: [ nil ].
+	self privateBind.
+	SystemChangeNotifier notify: (SystemChange
+		kind: ((bound notNil and: [ bound isClass and: [ bound ~~ self ] ]) ifTrue: [ #classVersioned ] ifFalse: [ #classDefined ])
+		ofClass: self
+		since: before
+		advances: 1)
+]
+
+{ #category : #'*System' }
+Class >> primUpdate: aClassUpdate [
+	"Apply the ordinary header changes of ADR-021 C.4 in place (Class >> privateUpdate:, the
+	primitive method, says which and what it refuses) and announce them to SystemChangeNotifier
+	as #classChanged (slice WS-MV1; ADR-035 K.2). PackageManager's ordinary header change calls
+	privateUpdate: and announces its own record."
+	| before |
+	before := RuntimeDiagnostics codeModificationEpoch.
+	self privateUpdate: aClassUpdate.
+	SystemChangeNotifier notify: (SystemChange kind: #classChanged ofClass: self since: before advances: 1)
+]

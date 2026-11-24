@@ -31,8 +31,11 @@
 //!    processes and from the host, never in the boot process: every method of the application's
 //!    packages — its classes' and its extensions of kernel classes — is assembled from the plan's
 //!    compiled method (`mt_boot::assemble_method_into_image`) and installed by an ordinary process
-//!    through `Behavior >> primAddSelector:withMethod:` (the code-modification primitive, as
-//!    `PackageManager` installs one, without the change record); the facilities of the classes'
+//!    through `Behavior >> privateAddSelector:withMethod:` (the code-modification primitive's
+//!    method, as `PackageManager`'s class definitions install one, without the change record: the
+//!    build announces nothing, since nothing subscribes before the image is saved, and the stream
+//!    of ADR-035 K.3 starts with the image's first run; `primAddSelector:withMethod:` announces
+//!    since slice WS-MV1); the facilities of the classes'
 //!    `local`, `dynamic` and `once` bindings are built into region 0 as `classDefine` builds a
 //!    run-time class's (`mt_boot::bind_facilities`, ADR-021 C.8 (a′)); every class whose class
 //!    side defines `initialize` is sent it in an ordinary process of its own, in the packages'
@@ -305,7 +308,7 @@ fn load_application(
     let started = Instant::now();
     // Every oop below is read again after an allocation, a GC point that may move it, Symbols
     // included (`Session::boot` reads its selector again for the same reason).
-    const INSTALL: &str = "primAddSelector:withMethod:";
+    const INSTALL: &str = "privateAddSelector:withMethod:";
     if session.symbol(INSTALL).is_none() {
         return Err(format!("the kernel defines no Behavior >> {INSTALL}"));
     }

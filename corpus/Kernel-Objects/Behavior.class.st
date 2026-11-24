@@ -5,10 +5,14 @@ rejects reflective slot access. Code modification (addSelector:withMethod:, remo
 synchronisation boundary that invalidates dispatch assumptions (§28.3); it is forbidden inside a
 transaction, and an attempt to install =, ==, hash or identityHash on a value class, or to
 change a layout that existing values depend on, is rejected with ProtectedSemanticsError before
-effect. The primitives are primAddSelector:withMethod: and primRemoveSelector:; the public
-selectors are System's extensions, which announce every change that succeeded to
-SystemChangeNotifier (ADR-014 §5, ADR-017 J). A class of any kind is defined at run time by
-Behavior primDefine: aClassDefinition (ADR-021 C.3, C.8; slice WS-A11.1): an Array of key -> value
+effect. The primitive methods are privateAddSelector:withMethod: and privateRemoveSelector:,
+which announce nothing; every other selector is System's extensions, which announce every change
+that succeeded to SystemChangeNotifier (ADR-014 §5, ADR-017 J) — since slice WS-MV1 (ADR-035 K.2,
+J.9) the primitives' own selectors primAddSelector:withMethod: and primRemoveSelector: too, so
+that only the private ones, which the boot's load step, PackageManager's compound sequences and the
+announcing methods send, change code without a record of their own. A class of any kind is
+defined at run time by Behavior primDefine: aClassDefinition (ADR-021 C.3, C.8; slice WS-A11.1;
+announced as #classDeclared since WS-MV1, Behavior privateDefine: the primitive): an Array of key -> value
 pairs with the keys of the Tonel header, validated completely before effect, answering the class
 unbound and unsealed — its class-side initialize stores into the fresh bindings, Class >>
 privateSealDefined seals them and Class >> primBind publishes the subclasses links and the name
@@ -218,20 +222,23 @@ Behavior >> canUnderstand: aSymbol [
 ]
 
 { #category : #'code modification' }
-Behavior >> primAddSelector: aSymbol withMethod: aCompiledMethod [
+Behavior >> privateAddSelector: aSymbol withMethod: aCompiledMethod [
 	"Install aCompiledMethod under aSymbol (§28.3): the code-modification primitive, without the
 	announcement. Rejected with ProtectedSemanticsError when aSymbol is a protected semantic
-	operation of a value class; TransactionEffectError inside a transaction. The public
-	addSelector:withMethod: (System) calls me and then announces the change to
-	SystemChangeNotifier (ADR-017 J)."
+	operation of a value class; TransactionEffectError inside a transaction. The announcing
+	primAddSelector:withMethod: and addSelector:withMethod: (System) call me and then announce the
+	change to SystemChangeNotifier (ADR-017 J; ADR-035 K.2, slice WS-MV1); the boot's load step and
+	PackageManager's class definitions, whose own record covers the installation, call me alone.
+	Called by anything else, the change goes unannounced: the notifier reports its epoch as a gap."
 	<primitive: #behaviorInstallMethod>
 	^ self error: 'cannot install ', aSymbol printString, ' in ', self name
 ]
 
 { #category : #'code modification' }
-Behavior >> primRemoveSelector: aSymbol [
+Behavior >> privateRemoveSelector: aSymbol [
 	"Remove the method installed under aSymbol (§28.3), without the announcement; KeyNotFound
-	when there is none. The public removeSelector: (System) announces the change."
+	when there is none. The announcing primRemoveSelector: and removeSelector: (System) call me and
+	announce the change (slice WS-MV1)."
 	<primitive: #behaviorRemoveSelector>
 	^ KeyNotFound signalFor: aSymbol
 ]
@@ -281,7 +288,7 @@ Behavior >> printOn: aStream [
 ]
 
 { #category : #'class definition' }
-Behavior class >> primDefine: aClassDefinition [
+Behavior class >> privateDefine: aClassDefinition [
 	"Define a class of any kind from a whole ClassDefinition (ADR-021 C.3, C.8; spec §28.3,
 	§1.7.1, §1.8, §4.9.1): an Array of key -> value Associations (or { key. value } pairs) with the
 	keys of the Tonel header — #name (a Symbol; bound in Smalltalk only to a class whose new
@@ -303,7 +310,9 @@ Behavior class >> primDefine: aClassDefinition [
 	class as self), and stored into the fresh bindings and slots (C.8, the owner's decision D37 question
 	16): the method is never run at run time, an expression rule is refused, and a hand-written
 	initialize stays under ADR-011 E.3 and keeps only shareable data. The receiver plays no part
-	(Behavior primDefine: ...). TransactionEffectError inside a transaction."
+	(Behavior privateDefine: ...). TransactionEffectError inside a transaction. The primitive,
+	without the announcement: Behavior primDefine: (System) calls me and announces the unbound
+	class as #classDeclared (slice WS-MV1); PackageManager's sequences call me alone."
 	<primitive: #classDefine>
 	^ InvalidDeclaration signal: 'invalid class definition: ', aClassDefinition printString
 ]
