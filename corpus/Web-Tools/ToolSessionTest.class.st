@@ -3755,12 +3755,14 @@ ToolSessionTest >> testListsTheStreamNewestFirstWithTheVersionsOfAChange [
 
 { #category : #'tests - views' }
 ToolSessionTest >> testMarksWhatTheWorkspacesDependOn [
-	"changes.marks (ADR-035 K.3, the marks; slice WS-MV2): what an MCP workspace's registrations name, by owner — the workspace, the class of a method's registration and its package, the method as 'Class side selector', a whole class's coarse registration —; a tab's view's registrations mark nothing."
-	| var queue var dependent var session var marks |
+	"changes.marks (ADR-035 K.3, the marks; slice WS-MV2): what an MCP workspace's registrations name, by owner — the workspace, the class of a method's registration and its package, the method as 'Class side selector', a whole class's coarse registration —; a tab's view's registrations mark nothing. Since slice WS-MV3b (WS-MV2's review) a whole class's entry names that registration's owners alone: another workspace's registration of one of its methods marks the class, not the whole class."
+	| var queue var dependent var other var session var marks |
 	[ queue := SharedQueue new: 10.
 	dependent := CodeDependent workspace: 'wMarks' notifying: queue reference.
+	other := CodeDependent workspace: 'wMarksOther' notifying: (SharedQueue new: 10) reference.
 	(CodeAspect method: #toolMarked class: #ToolSessionEditFixture side: #instance) addDependent: dependent.
 	(CodeAspect wholeClass: #ToolSessionValueFixture) addDependent: dependent.
+	(CodeAspect method: #toolOther class: #ToolSessionValueFixture side: #instance) addDependent: other.
 	session := ToolSession on: connection.
 	self watch: session view: 'browser' items: { self args: { 'kind'. 'definition'. 'class'. 'ToolSessionInspectFixture' } }.
 	marks := (self ask: session op: 'changes.marks' args: Dictionary new) at: 'result'.
@@ -3768,10 +3770,12 @@ ToolSessionTest >> testMarksWhatTheWorkspacesDependOn [
 	self assert: (((marks at: 'classes') at: 'ToolSessionEditFixture') includes: 'workspace wMarks').
 	self assert: (((marks at: 'methods') at: 'ToolSessionEditFixture instance toolMarked') includes: 'workspace wMarks').
 	self assert: (((marks at: 'packages') at: 'Web-Tools') includes: 'workspace wMarks').
-	self assert: ((marks at: 'wholeClasses') includes: 'ToolSessionValueFixture').
+	self assert: #('workspace wMarks') equals: ((marks at: 'wholeClasses') at: 'ToolSessionValueFixture').
+	self assert: (((marks at: 'classes') at: 'ToolSessionValueFixture') includes: 'workspace wMarksOther').
 	self deny: ((marks at: 'classes') includesKey: 'ToolSessionInspectFixture') ]
 		ensure: [
 			session isNil ifFalse: [ session releaseRegistrations ].
+			SystemChangeNotifier releaseDependent: 'workspace wMarksOther'.
 			SystemChangeNotifier releaseDependent: 'workspace wMarks'.
 			SystemChangeNotifier flush ]
 ]

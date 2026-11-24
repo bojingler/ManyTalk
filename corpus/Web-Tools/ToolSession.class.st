@@ -4760,15 +4760,15 @@ ToolSession >> changeVersions: args id: id [
 
 { #category : #'operations - views' }
 ToolSession >> marks: args id: id [
-	"changes.marks {} → { workspaces, packages, classes, methods, wholeClasses, wholePackages } (ADR-035 K.3, the marks on what Claude depends on; slice WS-MV2): what the MCP workspaces' registrations name, read from the registry (SystemChangeNotifier aspectsWithOwnersBeginning: 'workspace ') — workspaces the owners, packages and classes objects from a name to the owners whose registrations name it (a class's package counting for the package; the references to a class are not the class), methods an object from 'Class side selector' to the owners of a method's registration, wholeClasses and wholePackages the names a coarse registration covers whole. What the browser marks in its lists, so that the user knows which edit reaches Claude."
+	"changes.marks {} → { workspaces, packages, classes, methods, wholeClasses, wholePackages } (ADR-035 K.3, the marks on what Claude depends on; slice WS-MV2): what the MCP workspaces' registrations name, read from the registry (SystemChangeNotifier aspectsWithOwnersBeginning: 'workspace ') — workspaces the owners, packages and classes objects from a name to the owners whose registrations name it (a class's package counting for the package; the references to a class are not the class), methods an object from 'Class side selector' to the owners of a method's registration, and since slice WS-MV3b (WS-MV2's review) wholeClasses and wholePackages objects from the name a coarse registration covers whole to that registration's owners alone, so that a method's mark under a whole class names who registered the whole class, not every owner of something in it. What the browser marks in its lists, so that the user knows which edit reaches Claude."
 	| pairs owners packages classes methods wholeClasses wholePackages add |
 	pairs := SystemChangeNotifier aspectsWithOwnersBeginning: 'workspace '.
 	owners := Set new.
 	packages := Dictionary new.
 	classes := Dictionary new.
 	methods := Dictionary new.
-	wholeClasses := Set new.
-	wholePackages := Set new.
+	wholeClasses := Dictionary new.
+	wholePackages := Dictionary new.
 	add := [ :table :key :who | (table at: key ifAbsentPut: [ Set new ]) addAll: who ].
 	pairs do: [ :pair | | aspect who |
 		aspect := pair at: 1.
@@ -4781,15 +4781,15 @@ ToolSession >> marks: args id: id [
 			(self boundClassNamed: name) ifNotNil: [ :class | add value: packages value: (self packageNameOf: class) value: who ] ].
 		aspect kind == #method ifTrue: [
 			add value: methods value: aspect className asString, ' ', aspect side asString, ' ', aspect selector asString value: who ].
-		aspect kind == #class ifTrue: [ wholeClasses add: aspect className asString ].
-		aspect kind == #package ifTrue: [ wholePackages add: aspect package asString ] ].
+		aspect kind == #class ifTrue: [ add value: wholeClasses value: aspect className asString value: who ].
+		aspect kind == #package ifTrue: [ add value: wholePackages value: aspect package asString value: who ] ].
 	self reply: id result: (Dictionary new
 		at: 'workspaces' put: owners asArray sorted;
 		at: 'packages' put: (self sortedValuesOf: packages);
 		at: 'classes' put: (self sortedValuesOf: classes);
 		at: 'methods' put: (self sortedValuesOf: methods);
-		at: 'wholeClasses' put: wholeClasses asArray sorted;
-		at: 'wholePackages' put: wholePackages asArray sorted;
+		at: 'wholeClasses' put: (self sortedValuesOf: wholeClasses);
+		at: 'wholePackages' put: (self sortedValuesOf: wholePackages);
 		yourself)
 ]
 
@@ -4810,7 +4810,7 @@ ToolSession class >> activityQueueCapacity [
 
 { #category : #'operations - activity' }
 ToolSession >> subscribeActivity: id [
-	"activity.subscribe → true (ADR-035 K.3; slice WS-MV2): this session's activity queue (activityQueueCapacity records) subscribed with the listener actor (HttpServer >> subscribeActivity:), which puts on it what happens to the server's sessions — a tab's session or an MCP workspace opened or closed, an evaluation or a test run started, ended or cancelled — and counts what it has no room for; run pushes each as an activity event (activityOutput:). What the Processes view hears between its samples. unavailable without a listener."
+	"activity.subscribe → true (ADR-035 K.3; slice WS-MV2): this session's activity queue (activityQueueCapacity records) handed to the listener actor in a one-way message (HttpServer >> subscribeActivity:) and true answered at once — the listener subscribes it in its next turn, so what happens before that turn is not heard (the wording since slice WS-MV3b, WS-MV2's review) —; from then on the listener puts on it what happens to the server's sessions — a tab's session or an MCP workspace opened or closed, an evaluation or a test run started, ended or cancelled — and counts what it has no room for, and run pushes each as an activity event (activityOutput:). What the Processes view hears between its samples. unavailable without a listener."
 	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor: no activity to hear' ].
 	activityQueue isNil ifTrue: [ activityQueue := SharedQueue new: self class activityQueueCapacity ].
 	[ listener send: #subscribeActivity: with: activityQueue reference ]

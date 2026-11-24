@@ -3402,31 +3402,25 @@ def compare_view(subject, mode, who, base_absent=False, theirs_absent=False):
             "titles": titles, "buttons": ["keep", "theirs", "merge", "close"]}
 
 def mark_of(marks, list_name, context):
-    """Who among the MCP workspaces depends on a list's item (mt-browser.js's markOf)."""
+    """Who among the MCP workspaces depends on a list's item (mt-browser.js's markOf): since slice
+    WS-MV3b a coarse registration names its own owners (wholeClasses, wholePackages: a name to
+    them), each owner once."""
     if not isinstance(marks, dict):
         return []
     table = lambda key: marks.get(key) if isinstance(marks.get(key), dict) else {}
-    whole = lambda key: marks.get(key) if isinstance(marks.get(key), list) else []
+    of = lambda key, name: table(key).get(name) if isinstance(table(key).get(name), list) else []
     owners = []
     if list_name == "packages":
-        owners = table("packages").get(context.get("value"), [])
+        owners = of("packages", context.get("value"))
     elif list_name == "classes":
         if context.get("retired") == "true":
             return []
         name = context.get("name") or context.get("value")
-        owners = table("classes").get(name)
-        if owners is None:
-            owners = table("packages").get(context.get("package"), []) if context.get("package") in whole("wholePackages") else []
+        owners = of("classes", name) + of("wholePackages", context.get("package"))
     elif list_name == "selectors":
-        owners = table("methods").get(f"{context.get('klass')} {context.get('side')} {context.get('value')}")
-        if owners is None:
-            if context.get("klass") in whole("wholeClasses"):
-                owners = table("classes").get(context.get("klass"), [])
-            elif context.get("package") in whole("wholePackages"):
-                owners = table("packages").get(context.get("package"), [])
-            else:
-                owners = []
-    return sorted(owners)
+        owners = (of("methods", f"{context.get('klass')} {context.get('side')} {context.get('value')}")
+                  + of("wholeClasses", context.get("klass")) + of("wholePackages", context.get("package")))
+    return sorted(set(owners))
 
 def activity_text(event, own_session=None):
     """An activity event in words (mt-processes.js's activityText)."""

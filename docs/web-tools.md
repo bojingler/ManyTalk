@@ -1627,11 +1627,15 @@ both; since the review of slice WS-MV2 a new version of the class, its removal a
 under the name count as a change of each of its methods (`SystemChangeNotifier class >>
 replacesMethods:`), so a save on an epoch read before is stale after them too. `code.source`
 answers `retired`, whether its class is a retired version — what a name finds once the class was
-removed —, which the browser takes for a method that is gone. `activity.subscribe` answers `true` once the session's queue (64 records) is subscribed with
-the listener, which pushes `activity { kind, session, role, name, time }` — `sessionOpened`,
-`sessionClosed`, `workspaceOpened`, `workspaceClosed`, `evaluationStarted`, `evaluationEnded`,
-`evaluationCancelled` — and `activity { kind: gap, lost }` for what the queue missed; `unavailable`
-without a listener; `activity.unsubscribe` answers `true`.
+removed —, which the browser takes for a method that is gone. `activity.subscribe` hands the
+listener the session's queue (64 records) in a one-way message and answers `true` at once: the
+listener subscribes it in its next turn, so what happens before that turn is not heard, and from
+then on it puts on the queue a record of what happens to its sessions, which the session pushes as
+`activity { kind, session, role, name, time }` — `sessionOpened`, `sessionClosed`,
+`workspaceOpened`, `workspaceClosed`, and `evaluationStarted`, `evaluationEnded`,
+`evaluationCancelled` for an evaluation or a test run of a session — and as `activity { kind: gap,
+lost }` for what the queue had no room for (since slice WS-MV3b, WS-MV2's review: the wording);
+`unavailable` without a listener; `activity.unsubscribe` answers `true`.
 `code.export { name }` or `{ package }` answers
 `{ tonel, files: [{ path, tonel }] }`: the Tonel text of one class in the corpus's file form (the
 comment, the header, every own method under its category, the class side first) or of every class of

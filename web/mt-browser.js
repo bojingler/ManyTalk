@@ -302,33 +302,36 @@ export function compareView(subject, mode, who, baseAbsent = false, theirsAbsent
 
 /**
  * Who among the MCP workspaces depends on a list's item (changes.marks' answer `marks`; ADR-035
- * K.3): the owners' words, sorted — a package's from the registrations naming it or a class of it,
- * a class's from those naming the class or covering its whole package, a selector's from the
- * method's registration or a coarse one of its class or package; a protocol and a retired class
- * none. `context` is { package, klass, side, value, name, retired } of the list and the item. Pure:
- * mirrored by tools/browser_check.py.
+ * K.3): the owners' words, sorted and each once — a package's from the registrations naming it or
+ * a class of it, a class's from those naming the class and the whole-package registrations of its
+ * package, a selector's from the method's registration and the whole-class and whole-package
+ * registrations that cover it (since slice WS-MV3b, WS-MV2's review: a coarse registration names
+ * its own owners, wholeClasses and wholePackages from a name to them, never every owner of the
+ * class or package); a protocol and a retired class none. `context` is { package, klass, side,
+ * value, name, retired } of the list and the item. Pure: mirrored by tools/browser_check.py.
  */
 export function markOf(marks, list, context) {
   if (marks === null || typeof marks !== 'object') {
     return [];
   }
-  const table = (key) => (marks[key] && typeof marks[key] === 'object' ? marks[key] : {});
-  const whole = (key) => (Array.isArray(marks[key]) ? marks[key] : []);
+  const table = (key) => (marks[key] && typeof marks[key] === 'object' && !Array.isArray(marks[key]) ? marks[key] : {});
+  const of = (key, name) => (Array.isArray(table(key)[name]) ? table(key)[name] : []);
   let owners = [];
   if (list === 'packages') {
-    owners = table('packages')[context.value] ?? [];
+    owners = of('packages', context.value);
   } else if (list === 'classes') {
     if (context.retired === 'true') {
       return [];
     }
-    const name = context.name ?? context.value;
-    owners = table('classes')[name] ?? (whole('wholePackages').includes(context.package) ? table('packages')[context.package] ?? [] : []);
+    owners = [...of('classes', context.name ?? context.value), ...of('wholePackages', context.package)];
   } else if (list === 'selectors') {
-    owners = table('methods')[`${context.klass} ${context.side} ${context.value}`]
-      ?? (whole('wholeClasses').includes(context.klass) ? table('classes')[context.klass] ?? []
-        : whole('wholePackages').includes(context.package) ? table('packages')[context.package] ?? [] : []);
+    owners = [
+      ...of('methods', `${context.klass} ${context.side} ${context.value}`),
+      ...of('wholeClasses', context.klass),
+      ...of('wholePackages', context.package),
+    ];
   }
-  return [...owners].sort();
+  return [...new Set(owners)].sort();
 }
 
 function storedObject(key) {

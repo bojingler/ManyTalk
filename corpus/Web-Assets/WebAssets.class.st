@@ -1291,7 +1291,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 201822 bytes, in 25 literals of at most 8192 bytes."
+	"web/mt-browser.js, 201932 bytes, in 25 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -1599,33 +1599,36 @@ export function compareView(subject, mode, who, baseAbsent = false, theirsAbsent
 
 /**
  * Who among the MCP workspaces depends on a list''s item (changes.marks'' answer `marks`; ADR-035
- * K.3): the owners'' words, sorted — a package''s from the registrations naming it or a class of it,
- * a class''s from those naming the class or covering its whole package, a selector''s from the
- * method''s registration or a coarse one of its class or package; a protocol and a retired class
- * none. `context` is { package, klass, side, value, name, retired } of the list and the item. Pure:
- * mirrored by tools/browser_check.py.
+ * K.3): the owners'' words, sorted and each once — a package''s from the registrations naming it or
+ * a class of it, a class''s from those naming the class and the whole-package registrations of its
+ * package, a selector''s from the method''s registration and the whole-class and whole-package
+ * registrations that cover it (since slice WS-MV3b, WS-MV2''s review: a coarse registration names
+ * its own owners, wholeClasses and wholePackages from a name to them, never every owner of the
+ * class or package); a protocol and a retired class none. `context` is { package, klass, side,
+ * value, name, retired } of the list and the item. Pure: mirrored by tools/browser_check.py.
  */
 export function markOf(marks, list, context) {
   if (marks === null || typeof marks !== ''object'') {
     return [];
   }
-  const table = (key) => (marks[key] && typeof marks[key] === ''object'' ? marks[key] : {});
-  const whole = (key) => (Array.isArray(marks[key]) ? marks[key] : []);
+  const table = (key) => (marks[key] && typeof marks[key] === ''object'' && !Array.isArray(marks[key]) ? marks[key] : {});
+  const of = (key, name) => (Array.isArray(table(key)[name]) ? table(key)[name] : []);
   let owners = [];
   if (list === ''packages'') {
-    owners = table(''packages'')[context.value] ?? [];
+    owners = of(''packages'', context.value);
   } else if (list === ''classes'') {
     if (context.retired === ''true'') {
       return [];
     }
-    const name = context.name ?? context.value;
-    owners = table(''classes'')[name] ?? (whole(''wholePackages'').includes(context.package) ? table(''packages'')[context.package] ?? [] : []);
+    owners = [...of(''classes'', context.name ?? context.value), ...of(''wholePackages'', context.package)];
   } else if (list === ''selectors'') {
-    owners = table(''methods'')[`${context.klass} ${context.side} ${context.value}`]
-      ?? (whole(''wholeClasses'').includes(context.klass) ? table(''classes'')[context.klass] ?? []
-        : whole(''wholePackages'').includes(context.package) ? table(''packages'')[context.package] ?? [] : []);
+    owners = [
+      ...of(''methods'', `${context.klass} ${context.side} ${context.value}`),
+      ...of(''wholeClasses'', context.klass),
+      ...of(''wholePackages'', context.package),
+    ];
   }
-  return [...owners].sort();
+  return [...new Set(owners)].sort();
 }
 
 function storedObject(key) {
@@ -1745,11 +1748,11 @@ export function compileErrorMarker(source, line, column, text) {
  * sends as the header change in place; offer for a descriptor-changing change a new version may
  * apply (Create new version); neither for no change, a descriptor-changing change without a new
  * version — the subclasses named (D37 question 12) — or a refused one; label the sentence the pane
- * shows. Pure: mirrored and tested by tools/tests/test_browser_check.py for every kind.
+'.
+		' * shows. Pure: mirrored and tested by tools/tests/test_browser_check.py for every kind.
  */
 export function classificationView(classification, commentChanged = false) {
-'.
-		'  const kind = String(classification?.kind ?? '''');
+  const kind = String(classification?.kind ?? '''');
   const properties = Array.isArray(classification?.properties) ? classification.properties.map(String) : [];
   const subclasses = Array.isArray(classification?.subclasses) ? classification.subclasses.map(String) : [];
   const possible = classification?.newVersionPossible === true;
@@ -1916,10 +1919,10 @@ export function menuEnabled(action, state) {
  * The classes pane''s hierarchy (slice WS-E10.1): code.classes'' entries (sorted by name) as rows
  * { entry, name, depth, foreign, package } — each class indented under its superclass when the
  * package has that class bound to its name, and the classes whose superclass is of another package
- * under a row of that superclass (foreign, entry null, package its superclassPackage), not
- * selectable, which places them; the superclasses in name order, a class without one first at depth
 '.
-		' * 0, the subclasses in name order. A retired version is listed under its superclass and takes no
+		' * under a row of that superclass (foreign, entry null, package its superclassPackage), not
+ * selectable, which places them; the superclasses in name order, a class without one first at depth
+ * 0, the subclasses in name order. A retired version is listed under its superclass and takes no
  * subclass: the classes name their superclass by name, which finds the class bound to it. Pure:
  * mirrored and tested by tools/tests/test_browser_check.py.
  */
@@ -2166,12 +2169,12 @@ class MtBrowser extends HTMLElement {
 
   /** Whether the method editor holds unsaved text: its source or its protocol differs from what it loaded (ADR-035 K.3: the protocol field counts). */
   get isDirty() {
-    return this.#editing !== null && !this.#editing.readOnly
+'.
+		'    return this.#editing !== null && !this.#editing.readOnly
       && (this.#editor.value !== this.#editing.source || protocolOf(this.#protocolInput.value) !== protocolOf(this.#editing.category));
   }
 
-'.
-		'  /** What the class pane edits: { mode (''edit'' or ''new''), klass, package, definition, comment }, or null. */
+  /** What the class pane edits: { mode (''edit'' or ''new''), klass, package, definition, comment }, or null. */
   get classEditing() {
     return this.#classEditing === null ? null : { ...this.#classEditing };
   }
@@ -2357,13 +2360,13 @@ class MtBrowser extends HTMLElement {
     this.#markSelected(''protocols'', name);
     const selectors = JSON.parse(item.dataset.selectors);
     this.#fillList(''selectors'', selectors.map((selector) => ({ value: selector, label: selector })), null);
-    this.#returnToClass();
+'.
+		'    this.#returnToClass();
     this.#updateTools();
   }
 
   /** Selects a selector and shows the method source in the editor (read-only for a derived method or a retired version''s). */
-'.
-		'  async selectSelector(selector) {
+  async selectSelector(selector) {
     const { klass, side, classHash } = this.#selection;
     if (klass === null) {
       return;
@@ -2551,13 +2554,13 @@ class MtBrowser extends HTMLElement {
 
   /** Create new version: the class pane''s header defined as a new version of the class (code.defineClass newVersion: true; ADR-021 C.5). */
   async createNewVersion() {
-    const editing = this.#classEditing;
+'.
+		'    const editing = this.#classEditing;
     if (editing === null || editing.mode !== ''edit'') {
       return;
     }
     this.#clearMarker();
-'.
-		'    await this.#defineClass(editing, this.#headerEditor.value, this.#commentEditor.value, true);
+    await this.#defineClass(editing, this.#headerEditor.value, this.#commentEditor.value, true);
   }
 
   /** Reloads the class pane from the image (or the template of a new class), dropping the edits. */
@@ -2756,12 +2759,12 @@ class MtBrowser extends HTMLElement {
 
   /** Evaluates the editor''s selection (or current line) as the workspace does; the result in the status line. */
   async doIt() {
-    const selection = this.#editorSelection();
+'.
+		'    const selection = this.#editorSelection();
     if (!selection.text.trim()) {
       return;
     }
-'.
-		'    const result = await this.#evaluate(selection.text);
+    const result = await this.#evaluate(selection.text);
     if (result) {
       this.#setStatus(result.printString, ''result'');
     }
@@ -2949,11 +2952,11 @@ class MtBrowser extends HTMLElement {
       this.#setStatus(''A protocol needs a name.'', ''error'');
       return false;
     }
-    const exists = [...this.#lists.protocols.children].some((item) => item.dataset.value === wanted);
+'.
+		'    const exists = [...this.#lists.protocols.children].some((item) => item.dataset.value === wanted);
     if (!exists) {
       const key = protocolKey(klass, side);
-'.
-		'      this.#keepEmptyProtocols(key, [...(this.#emptyProtocols.get(key) ?? []), wanted]);
+      this.#keepEmptyProtocols(key, [...(this.#emptyProtocols.get(key) ?? []), wanted]);
       this.#fillProtocols(this.#protocolEntries);
     }
     this.selectProtocol(wanted);
@@ -3129,10 +3132,10 @@ class MtBrowser extends HTMLElement {
     this.#notices = [];
     this.#watched = null;
     const what = Number.isInteger(data.dropped) && data.dropped > 0
-      ? `the registry dropped ${data.dropped} of this view''s registrations`
-      : `${data.lost ?? ''some''} change${data.lost === 1 ? '''' : ''s''} went by unheard`;
 '.
-		'    await this.#resync(what);
+		'      ? `the registry dropped ${data.dropped} of this view''s registrations`
+      : `${data.lost ?? ''some''} change${data.lost === 1 ? '''' : ''s''} went by unheard`;
+    await this.#resync(what);
   }
 
   /**
@@ -3301,13 +3304,13 @@ class MtBrowser extends HTMLElement {
    * replacesMethods:), so an open method editor of the class is checked as its method''s own change
    * would be — with unsaved text, compared side by side (theirs read again, absent for a class
    * removed); unmodified, read again, its epoch taken afresh — and the class pane with unsaved text
-   * compared; an unmodified pane reloaded, a removed class shown removed (the review of slice WS-MV2,
+'.
+		'   * compared; an unmodified pane reloaded, a removed class shown removed (the review of slice WS-MV2,
    * M1).
    */
   async #afterClassChange(data, who) {
     const editing = this.#editing;
-'.
-		'    const removed = data.kind === ''classRemoved'';
+    const removed = data.kind === ''classRemoved'';
     if (editing !== null && editing.klass === data.class && !editing.readOnly && editing.selector !== null && this.#selection.classHash === null) {
       if (this.isDirty) {
         this.#setStatus(`${data.class} ${removed ? ''was removed'' : `changed (${data.kind})`} by ${who} while you edited ${methodName(editing)}: compare the two below.`, ''changed'');
@@ -3497,10 +3500,10 @@ class MtBrowser extends HTMLElement {
   /** Opens the pane''s menu at its selected item (or the top of its list): Shift+F10, the context-menu key. */
   #openMenuAtSelection(pane) {
     const list = this.#lists[pane];
-    const area = this.#menus[pane].menu.parentElement.getBoundingClientRect();
-    const selected = list.querySelector(''.mt-list-item[aria-selected="true"]'');
 '.
-		'    const box = (selected ?? list).getBoundingClientRect();
+		'    const area = this.#menus[pane].menu.parentElement.getBoundingClientRect();
+    const selected = list.querySelector(''.mt-list-item[aria-selected="true"]'');
+    const box = (selected ?? list).getBoundingClientRect();
     this.#openMenu(pane, list, box.left + 16 - area.left, (selected ? box.bottom : box.top + 8) - area.top);
   }
 
@@ -3679,10 +3682,10 @@ class MtBrowser extends HTMLElement {
         return;
       }
       this.#fillClasses(classes);
-      const { klass, classHash } = this.#selection;
-      if (klass !== null && classes.some((entry) => this.#keyOf(entry) === classKey(klass, classHash))) {
 '.
-		'        await this.#reloadProtocols(this.#selection.protocol, this.#selection.selector, true);
+		'      const { klass, classHash } = this.#selection;
+      if (klass !== null && classes.some((entry) => this.#keyOf(entry) === classKey(klass, classHash))) {
+        await this.#reloadProtocols(this.#selection.protocol, this.#selection.selector, true);
       }
     } catch (error) {
       this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
@@ -3856,14 +3859,14 @@ class MtBrowser extends HTMLElement {
     }
     if (tag === ''refused'' && details.classification) {
       const view = this.renderClassification(details.classification, false);
-      this.#setStatus(classificationStatus(view), view.offer ? ''changed'' : ''error'');
+'.
+		'      this.#setStatus(classificationStatus(view), view.offer ? ''changed'' : ''error'');
       return;
     }
     this.#setStatus(refusalText(''Not saved'', error), ''error'');
   }
 
-'.
-		'  /** The compile error''s marker under the pane and its position selected in `textarea`. */
+  /** The compile error''s marker under the pane and its position selected in `textarea`. */
   #markCompileError(textarea, source, details, message) {
     this.#marker.textContent = compileErrorMarker(source, details.line, details.column, message);
     this.#marker.hidden = false;
@@ -4029,12 +4032,12 @@ class MtBrowser extends HTMLElement {
       button.hidden = !view.buttons.includes(name);
     }
     const protocols = conflict.kind === ''method''
-      ? { base: conflict.base === null ? null : protocolOf(conflict.baseCategory), theirs: conflict.theirs === null ? null : protocolOf(conflict.theirsCategory), yours: protocolOf(this.#protocolInput.value) }
+'.
+		'      ? { base: conflict.base === null ? null : protocolOf(conflict.baseCategory), theirs: conflict.theirs === null ? null : protocolOf(conflict.theirsCategory), yours: protocolOf(this.#protocolInput.value) }
       : null;
     const column = (name, title, element) => {
       const section = document.createElement(''section'');
-'.
-		'      section.className = ''mt-browser-compare-column'';
+      section.className = ''mt-browser-compare-column'';
       section.dataset.column = name;
       const head = document.createElement(''h4'');
       head.className = ''mt-browser-compare-title'';
@@ -4198,7 +4201,8 @@ class MtBrowser extends HTMLElement {
     } else {
       return;
     }
-    forgetUndo();
+'.
+		'    forgetUndo();
     this.#updateUndo();
     this.#noteUnsaved();
     this.#setStatus(''Your text is back, unsaved, over the image\''s version.'', ''changed'');
@@ -4207,8 +4211,7 @@ class MtBrowser extends HTMLElement {
   /** Shows Put mine back where an undo of Take theirs applies to the shown editor. */
   #updateUndo() {
     const undo = rememberedUndo();
-'.
-		'    const applies = undo !== null && (undo.kind === ''method''
+    const applies = undo !== null && (undo.kind === ''method''
       ? this.#editing !== null && this.#editing.klass === undo.klass && this.#editing.side === undo.side && this.#editing.selector === undo.selector
       : this.#classEditing !== null && this.#classEditing.klass === undo.klass);
     for (const button of this.#undoButtons) {
@@ -4354,14 +4357,14 @@ class MtBrowser extends HTMLElement {
         const still = () => this.#following !== null && writerOf(next.origin) === this.#following && !this.isDirty && !this.isClassDirty;
         if (!still()) {
           if (this.#following !== null && (this.isDirty || this.isClassDirty)) {
-            this.#setStatus(`${originLabel(next.origin, this.#ownSession)} saved ${next.class} >> ${next.selector}; not opened, the editor holds your unsaved text.`, ''changed'');
+'.
+		'            this.#setStatus(`${originLabel(next.origin, this.#ownSession)} saved ${next.class} >> ${next.selector}; not opened, the editor holds your unsaved text.`, ''changed'');
           }
           continue;
         }
         await this.browseChange(next, still);
         if (this.#selection.selector === next.selector && still()) {
-'.
-		'          this.#setStatus(`Following: ${next.class}${next.side === ''class'' ? '' class'' : ''''} >> ${next.selector} saved by ${changedBy(next, this.#ownSession)}.`, ''changed'');
+          this.#setStatus(`Following: ${next.class}${next.side === ''class'' ? '' class'' : ''''} >> ${next.selector} saved by ${changedBy(next, this.#ownSession)}.`, ''changed'');
         }
       }
     } finally {
@@ -4560,15 +4563,15 @@ class MtBrowser extends HTMLElement {
       const still = kept.filter((name) => !protocols.some((entry) => entry.name === name));
       if (still.length !== kept.length) {
         this.#keepEmptyProtocols(key, still);
-      }
+'.
+		'      }
       shown = mergeEmptyProtocols(protocols, still);
     }
     this.#fillList(''protocols'', shown.map((entry) => ({
       value: entry.name,
       label: entry.name,
       detail: String(entry.selectors.length),
-'.
-		'      title: entry.empty ? `${entry.name}: an empty protocol this tab keeps until a method is saved into it (a protocol exists through its methods'' categories, ADR-005)` : undefined,
+      title: entry.empty ? `${entry.name}: an empty protocol this tab keeps until a method is saved into it (a protocol exists through its methods'' categories, ADR-005)` : undefined,
       data: entry.empty ? { selectors: ''[]'', empty: ''true'' } : { selectors: JSON.stringify(entry.selectors) },
     })), this.#selection.protocol);
     return shown;
@@ -4771,7 +4774,8 @@ class MtBrowser extends HTMLElement {
     delete this.#heading.dataset.changed;
     this.#editing = null;
     this.#classEditing = null;
-    this.#showPre(`${message}${tag}`, ''error'');
+'.
+		'    this.#showPre(`${message}${tag}`, ''error'');
   }
 
   #clearMarker() {
@@ -4780,8 +4784,7 @@ class MtBrowser extends HTMLElement {
   }
 
   #setWarnings(warnings) {
-'.
-		'    this.#warnings.replaceChildren(...warnings.map((text) => {
+    this.#warnings.replaceChildren(...warnings.map((text) => {
       const item = document.createElement(''li'');
       item.textContent = `warning: ${text}`;
       return item;
@@ -4997,11 +5000,11 @@ class MtBrowser extends HTMLElement {
   #setSplit(split) {
     this.#classPane.style.setProperty(''--mt-browser-split'', split.toFixed(3));
     this.#classPane.style.setProperty(''--mt-browser-rest'', (100 - split).toFixed(3));
-    this.#updateDivider();
+'.
+		'    this.#updateDivider();
   }
 
-'.
-		'  /** The divider''s ARIA values (the window splitter): the class definition''s per cent of the two panes'' height, now and at either pane''s minimum. */
+  /** The divider''s ARIA values (the window splitter): the class definition''s per cent of the two panes'' height, now and at either pane''s minimum. */
   #updateDivider() {
     const panes = this.#dividerPanes();
     if (panes === null) {
