@@ -139,7 +139,13 @@ CodeRegistry >> aspectsWithOwnersBeginning: aPrefix [
 
 { #category : #delivering }
 CodeRegistry >> deliver: aSystemChange [
-	"A published change: delivered once to every dependent of an aspect it touches, but its maker, whose registrations it re-bases; then the registrations of a removed target end (the class comment)."
+	"deliver:light: with the record itself."
+	^ self deliver: aSystemChange light: aSystemChange
+]
+
+{ #category : #delivering }
+CodeRegistry >> deliver: aSystemChange light: aLightChange [
+	"A published change: delivered — its light copy, aLightChange, which holds no code object (SystemChange >> lightened:) — once to every dependent of an aspect it touches, but its maker, whose registrations it re-bases; then the registrations of a removed target end (the class comment)."
 	| touched found order |
 	entries isEmpty ifTrue: [ ^ self ].
 	touched := self aspectsTouchedBy: aSystemChange.
@@ -155,7 +161,7 @@ CodeRegistry >> deliver: aSystemChange [
 		entry isNil ifFalse: [
 			(aSystemChange isMadeBy: entry owner)
 				ifTrue: [ entry rebase: touched to: aSystemChange seq ]
-				ifFalse: [ (entry deliver: aSystemChange aspect: (found at: key)) ifFalse: [ self releaseKey: key ] ] ] ].
+				ifFalse: [ (entry deliver: aLightChange aspect: (found at: key)) ifFalse: [ self releaseKey: key ] ] ] ].
 	self endRegistrationsRemovedBy: aSystemChange
 ]
 
@@ -163,7 +169,7 @@ CodeRegistry >> deliver: aSystemChange [
 CodeRegistry >> aspectsTouchedBy: aSystemChange [
 	"The aspects aSystemChange touches (CodeAspect aspectsTouchedBy:packageOf:) and, for a class's removal or new version, every registered aspect naming the class, for a package's removal every one naming the package."
 	| touched name |
-	touched := (CodeAspect aspectsTouchedBy: aSystemChange packageOf: [ :method | self packageOfMethod: method ]) asOrderedCollection.
+	touched := (CodeAspect aspectsTouchedBy: aSystemChange packageOf: [ :category | self packageOfCategory: category ]) asOrderedCollection.
 	(#(#classRemoved #classVersioned #packageRemoved) includes: aSystemChange kind) ifFalse: [ ^ touched ].
 	name := aSystemChange className.
 	index keysDo: [ :aspect |
@@ -178,7 +184,8 @@ CodeRegistry >> change: aSystemChange touches: anAspect [
 	"Whether aSystemChange touches anAspect (aspectsTouchedBy:), the removals' wider reach included."
 	(aSystemChange kind == #packageRemoved and: [ anAspect package == aSystemChange className ]) ifTrue: [ ^ true ].
 	((aSystemChange kind == #classRemoved or: [ aSystemChange kind == #classVersioned ]) and: [ anAspect className == aSystemChange className ]) ifTrue: [ ^ true ].
-	^ (CodeAspect aspectsTouchedBy: aSystemChange packageOf: [ :method | self packageOfMethod: method ]) includes: anAspect
+	aSystemChange touched isNil ifFalse: [ ^ aSystemChange touched includes: anAspect ].
+	^ (CodeAspect aspectsTouchedBy: aSystemChange packageOf: [ :category | self packageOfCategory: category ]) includes: anAspect
 ]
 
 { #category : #delivering }
@@ -353,7 +360,9 @@ CodeRegistry >> packageOfMethod: aCompiledMethodOrNil [
 CodeRegistry >> packageOfChange: aSystemChange [
 	"The package aSystemChange concerns, as the published record names it (SystemChange >> package): an installed method's extension package, a removed one's, else what its maker named."
 	aSystemChange isMethodChange ifFalse: [ ^ aSystemChange package ].
-	(self packageOfCategory: (CodeAspect categoryOf: (aSystemChange method ifNil: [ aSystemChange previous ])))
+	(self packageOfCategory: (aSystemChange method isNil
+			ifTrue: [ aSystemChange previousCategory ]
+			ifFalse: [ CodeAspect categoryOf: aSystemChange method ]))
 		ifNotNil: [ :package | ^ package ].
 	^ aSystemChange package
 ]
