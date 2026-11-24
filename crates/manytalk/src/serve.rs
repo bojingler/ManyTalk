@@ -1293,6 +1293,8 @@ fn serve_with(
         deliver_reports(&mut session, &mut deliveries);
     };
 
+    // The stop's grace from here on: no slice deadline for a supervised child's watchdog.
+    phase(crate::mcp::Phase::Stopping);
     // Under --mcp the listener's stop put the end of serving on the endpoint's inbox: the endpoint
     // closes every workspace and its process ends (C.5), within the grace.
     let endpoint_failed = match (endpoint, &ended) {

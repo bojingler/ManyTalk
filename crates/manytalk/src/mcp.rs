@@ -1166,6 +1166,8 @@ pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> E
                     errln!("manytalk mcp: a restart was asked without a change journal; stopping");
                     break ExitCode::from(1);
                 };
+                // The rewind's file work is a start's step: no slice deadline (slice WS-RJ2).
+                progress.enter(Phase::Building);
                 errln!("manytalk mcp: {}", restart(journal, &request));
                 if let Some(project) = &mut config.project
                     && let Ok(names) =

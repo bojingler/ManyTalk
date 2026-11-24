@@ -1294,8 +1294,10 @@ impl Parent {
                                             client.output.write_line(&answer_line(&request, &text));
                                     }
                                 }
-                            } else if control.get("stopped").is_some() {
-                                running.stopped_cleanly = true;
+                            } else if let Some(stopped) = control.get("stopped") {
+                                // A body that failed (its endpoint stopped serving) is a crash.
+                                running.stopped_cleanly =
+                                    matches!(stopped.get("clean"), Some(Value::Bool(true)));
                             }
                         }
                         Frame::TooLong(_) => {}
@@ -1596,8 +1598,11 @@ pub(crate) fn serve_http(
                                     }
                                 }
                             }
-                        } else if control.get("stopped").is_some() {
-                            running.stopped_cleanly = true;
+                        } else if let Some(stopped) = control.get("stopped") {
+                            // A server that failed (its listener's serving chain ended) is a
+                            // crash; a clean stop — the stop line, Stop server… — ends the command.
+                            running.stopped_cleanly =
+                                matches!(stopped.get("clean"), Some(Value::Bool(true)));
                         }
                     }
                     Frame::Message(_) | Frame::TooLong(_) => {}
@@ -1628,9 +1633,11 @@ pub(crate) fn serve_http(
             Ok(_) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break Ok(ExitCode::from(1)),
         }
-        if !stop_sent && let Some(why) = parent.watch.verdict(Instant::now()) {
-            if !parent.ever_ready {
+        if let Some(why) = parent.watch.verdict(Instant::now()) {
+            if !parent.ever_ready || stop_sent {
+                // Hung at its start or in its stop: the command ends.
                 running.kill();
+                errln!("manytalk serve: the image hung ({why})");
                 break Ok(ExitCode::from(1));
             }
             let what = format!("hung ({why})");
