@@ -4931,3 +4931,21 @@ subscription taking effect in the listener's next turn.
 7. *The record of class writers lives in the notifier's `methodWriters` under the name with nil
    side and selector*, beside the method writers, rather than in a table of its own: one request
    answers both.
+
+**Checks** (the Mac, no timed runs; 2026-11-24 19:52). The image suite once on a fresh image under
+the reference executor (2 036 tests, 0 failed); `Mcp-Server`, `Web-Tools`, `Web-Server` and
+`Kernel-Tests`' `SystemChangeNotifierTest`, `PackageManagerTest`, `CodeRegistryTest` and the actor
+tests under the parallel executor (470, 0 failed); `cargo test -p manytalk` for the unit tests
+(105), `--test mcp` (16), `--test serve` (37, with `an_approval_is_answered_in_the_browser_page`,
+end to end over `serve --mcp --approve-in browser`, and
+`an_evaluations_idle_actors_are_reclaimed_by_a_collection`, which found the carried table holding
+actors strongly), `--test journal` (5) and `--test frozen --features frozen-knobs` (11: no record
+keeps code alive); clippy and rustdoc for `manytalk`, rustfmt; `tools/plugin_check.py` (10 of 10);
+the browser legs `''`, `--edit` and `--menus` on throw-away servers (3 of 3; the default leg's new
+`approvals.ok`); `tools/tests` (587); `manytalk lint corpus`; `web/embed.py --check`;
+`tools/docs_check.py`; `cli_doc_check`.
+
+**The administrator's Claude Code steps** (outside the repository, as WS-MV3's): B1, the page
+beside the dialog — the page lists the approval, its answer decides when the dialog is answered
+afterwards —, and B2, `--approve-in browser` — the dialog's `continue` and `keep`, `continue`
+waiting up to a minute for the page —, after WS-MV3's C0 (no hook answers the dialog) and C1.
