@@ -22,7 +22,7 @@ Stopping (stop): every workspace closed — its evaluation cancelled —, the su
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold' ],
 	#category : 'Mcp-Server'
 }
 
@@ -273,6 +273,18 @@ McpEndpoint >> approveIn: aSymbol [
 	"#any — the dialog's answer or the browser page's, the first deciding — or #browser — the page's alone says yes (the administrator's decision D142; slice WS-MV3b) —; the host's approveIn, the tests' setting."
 	(aSymbol == #any or: [ aSymbol == #browser ]) ifFalse: [ ^ InvalidArgument signal: 'approveIn is #any or #browser' ].
 	approveIn := aSymbol
+]
+
+{ #category : #configuring }
+McpEndpoint >> browserHoldMillis: anInteger [
+	"How long a retry is held for the page's answer (browserHoldMillis by default); the tests shorten it."
+	browserHold := anInteger
+]
+
+{ #category : #testing }
+McpEndpoint >> approvalNumbered: anInteger [
+	"The approval I keep under the page's number anInteger, or nil (for the tests)."
+	^ approvals values detect: [ :each | each number = anInteger ] ifNone: [ nil ]
 ]
 
 { #category : #configuring }
@@ -3545,7 +3557,7 @@ McpEndpoint >> matchingApprovalOf: aCall [
 McpEndpoint >> holdFor: aCall approval: anApproval [
 	"A 2026-07-28 retry whose dialog said continue (--approve-in browser; slice WS-MV3b): held in flight for the browser page's answer, which settles it at once (takeBrowserAnswer:), up to browserHoldMillis, after which it is answered with another InputRequiredResult for the same approval (serveTasks). Answers #refused: nothing more is done for the call now."
 	anApproval call: aCall.
-	anApproval holdUntil: SystemClock monotonicMillis + self class browserHoldMillis.
+	anApproval holdUntil: SystemClock monotonicMillis + (browserHold ifNil: [ self class browserHoldMillis ]).
 	^ #refused
 ]
 

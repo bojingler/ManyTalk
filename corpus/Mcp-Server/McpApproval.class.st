@@ -308,6 +308,12 @@ McpApproval >> isExpired [
 ]
 
 { #category : #testing }
+McpApproval >> expireNow [
+	"Expire at once (for the tests: ten minutes are not waited for)."
+	expires := SystemClock monotonicMillis
+]
+
+{ #category : #testing }
 McpApproval >> matches: anMcpCall [
 	"Whether anMcpCall is the retry of the call I was made for: the same tool, the same arguments (their JSON text) and the same workspace."
 	^ anMcpCall toolName = tool

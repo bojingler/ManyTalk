@@ -4,7 +4,7 @@ Covered: server/discover — every revision served, the capabilities, the identi
 Class {
 	#name : #McpEndpointTest,
 	#superclass : #TestCase,
-	#instVars : [ 'transport', 'endpoint', 'lastId', 'recorder', 'capabilities', 'clientName' ],
+	#instVars : [ 'transport', 'endpoint', 'lastId', 'recorder', 'capabilities', 'clientName', 'listener' ],
 	#category : 'Mcp-Server'
 }
 
@@ -21,6 +21,7 @@ McpEndpointTest >> setUp [
 McpEndpointTest >> tearDown [
 	"The endpoint stopped, and the change journal's recorder the test found put back, whichever the test installed meanwhile."
 	endpoint stop.
+	listener isNil ifFalse: [ [ listener close ] on: Error do: [ :error | error return: nil ] ].
 	ChangeJournal install: recorder
 ]
 
@@ -2053,4 +2054,193 @@ McpEndpointTest >> testAnEvaluationsApplyDoesNotReplaceAnotherWritersClass [
 		ensure: [
 			{ theirs. own } do: [ :each | PackageManager apply: (ClassRemoval className: each) ifRefused: [ :refusal | nil ] ].
 			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #'support - page' }
+McpEndpointTest >> withPage [
+	"The endpoint started again with a listener serving browser tabs (ToolSessionListenerFixture, a stand-in that takes answers from its one live tab), so that its approvals are listed in the page (slice WS-MV3b; D142)."
+	endpoint stop.
+	listener := Actor spawn: ToolSessionListenerFixture.
+	endpoint := (McpEndpoint on: transport) listener: listener reference; yourself.
+	endpoint start
+]
+
+{ #category : #'support - page' }
+McpEndpointTest >> board [
+	"The approvals the page lists now: the listener's records, once the endpoint's messages before were taken."
+	^ (listener reference request: #pendingApprovals) value
+]
+
+{ #category : #'support - page' }
+McpEndpointTest >> pageAnswers: aNumber decision: aDecision [
+	"The page's answer, #yes or #no, from the listener's live tab, then served until the endpoint took it; the listener's answer."
+	^ self pageAnswers: aNumber decision: aDecision presenting: ToolSessionListenerFixture liveTabId
+]
+
+{ #category : #'support - page' }
+McpEndpointTest >> pageAnswers: aNumber decision: aDecision presenting: aSessionId [
+	| taken |
+	taken := (listener reference request: #answerApproval:decision:presenting: withArguments: { aNumber. aDecision. aSessionId }) value.
+	1 to: 5 do: [ :i | endpoint serveSlice ].
+	^ taken
+]
+
+{ #category : #'support - page' }
+McpEndpointTest >> retry: someArguments state: aState answer: anElicitResult [
+	"As retry:state:decision:, with the whole ElicitResult — decline, cancel — or nil for none; not waited for: its id."
+	| id params |
+	id := self nextId.
+	params := Dictionary new
+		at: 'name' put: 'save_method';
+		at: 'arguments' put: someArguments;
+		at: 'requestState' put: aState;
+		yourself.
+	anElicitResult isNil ifFalse: [ params at: 'inputResponses' put: (Dictionary new at: 'approval' put: anElicitResult; yourself) ].
+	self request: 'tools/call' params: params id: id.
+	^ id
+]
+
+{ #category : #'tests - browser approval' }
+McpEndpointTest >> testABrowserAnswerApprovesTheRetry [
+	"The administrator's decision D142 (slice WS-MV3b; ADR-035 K.4 item 6 as amended): where a page serves the image, the approval a write asks is listed there too — its number, the tool, the dialog's text naming who changed the target — and the dialog's text says so; the page's yes, taken from a live tab, is kept for the 2026-07-28 retry, which it decides whatever the dialog answered — the first answer decides — and the write is applied; the approval goes from the page. A presenter that is no live tab is refused, nothing taken."
+	| a b |
+	self withPage.
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpPaged.
+	[ | base asked record params applied |
+	self browserChange: 'mcpPaged ^ 1'.
+	base := self baseOf: #mcpPaged in: b.
+	capabilities := self asking.
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpPaged ^ 2' in: b base: base).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	params := ((asked at: 'inputRequests') at: 'approval') at: 'params'.
+	self assert: ((params at: 'message') includesSubstring: 'browser page, under Approvals (approval ') description: (params at: 'message').
+	self assert: 1 equals: self board size.
+	record := self board first.
+	self assert: 'save_method' equals: (record at: 5).
+	self assert: ((record at: 6) includesSubstring: 'session 99') description: (record at: 6).
+	self assert: #pending equals: (record at: 10).
+	self assert: #refused equals: (self pageAnswers: (record at: 1) decision: #yes presenting: 'not a live tab').
+	self assert: #pending equals: (self board first at: 10).
+	self assert: #taken equals: (self pageAnswers: (record at: 1) decision: #yes).
+	self assert: #answered equals: (self board first at: 10).
+	self assert: #answered equals: (self pageAnswers: (record at: 1) decision: #no).
+	self assert: 1 equals: McpEndpointFixture new mcpPaged.
+	applied := self retry: (self saveArguments: 'mcpPaged ^ 2' in: b base: base) state: (asked at: 'requestState') decision: 'keep'.
+	self assert: false equals: (applied at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpPaged.
+	self assert: self board isEmpty ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpPaged ]
+]
+
+{ #category : #'tests - browser approval' }
+McpEndpointTest >> testTheModelsRetryFindsTheBrowsersAnswer [
+	"D142 (slice WS-MV3b): a client that shows no dialog (it declares no elicitation) is answered approvalPending while a page serves — the approval's number in it, nothing written, the approval listed in the page —, where it was refused approvalUnavailable; the model's repeated call, the same tool, arguments and workspace and no requestState, finds the page's answer: unanswered it is pending again, the same approval; the page's yes applies it; another write the page answers no is declined with theirs."
+	| a b |
+	self withPage.
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpModelRetried.
+	[ | base var arguments var pending again applied refused number |
+	self browserChange: 'mcpModelRetried ^ 1'.
+	base := self baseOf: #mcpModelRetried in: b.
+	arguments := self saveArguments: 'mcpModelRetried ^ 2' in: b base: base.
+	pending := self call: 'save_method' arguments: arguments.
+	self assert: 'approvalPending' equals: (self tagOf: pending).
+	number := ((self structured: pending) at: 'error') at: 'approval'.
+	self assert: number equals: (self board first at: 1).
+	self assert: ((self text: pending) includesSubstring: 'Approvals (approval ', number printString).
+	again := self call: 'save_method' arguments: arguments.
+	self assert: 'approvalPending' equals: (self tagOf: again).
+	self assert: number equals: (((self structured: again) at: 'error') at: 'approval').
+	self assert: 1 equals: self board size.
+	self assert: 1 equals: McpEndpointFixture new mcpModelRetried.
+	self assert: #taken equals: (self pageAnswers: number decision: #yes).
+	applied := self call: 'save_method' arguments: arguments.
+	self assert: false equals: (applied at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpModelRetried.
+	self assert: self board isEmpty.
+	self browserChange: 'mcpModelRetried ^ 3'.
+	arguments := self saveArguments: 'mcpModelRetried ^ 4' in: b base: (self baseOf: #mcpModelRetried in: b).
+	pending := self call: 'save_method' arguments: arguments.
+	self assert: #taken equals: (self pageAnswers: (((self structured: pending) at: 'error') at: 'approval') decision: #no).
+	refused := self call: 'save_method' arguments: arguments.
+	self assert: 'declined' equals: (self tagOf: refused).
+	self assert: ((self text: refused) includesSubstring: 'in the browser page, browser session 7').
+	self assert: 3 equals: McpEndpointFixture new mcpModelRetried ]
+		ensure: [ self removeFixtureSelector: #mcpModelRetried ]
+]
+
+{ #category : #'tests - browser approval' }
+McpEndpointTest >> testAnExpiredBrowserApprovalAsksAgain [
+	"D142 (slice WS-MV3b): an approval past its ten minutes is forgotten and withdrawn from the page; the page's late answer is refused (notFound), and the model's next call asks again, a new approval with a new number."
+	| a b |
+	self withPage.
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpExpired.
+	[ | arguments first second number |
+	self browserChange: 'mcpExpired ^ 1'.
+	arguments := self saveArguments: 'mcpExpired ^ 2' in: b base: (self baseOf: #mcpExpired in: b).
+	first := self call: 'save_method' arguments: arguments.
+	number := ((self structured: first) at: 'error') at: 'approval'.
+	(endpoint approvalNumbered: number) expireNow.
+	endpoint serveSlice.
+	self assert: self board isEmpty.
+	self assert: #notFound equals: (self pageAnswers: number decision: #yes).
+	second := self call: 'save_method' arguments: arguments.
+	self assert: 'approvalPending' equals: (self tagOf: second).
+	self assert: number + 1 equals: (((self structured: second) at: 'error') at: 'approval').
+	self assert: 1 equals: McpEndpointFixture new mcpExpired ]
+		ensure: [ self removeFixtureSelector: #mcpExpired ]
+]
+
+{ #category : #'tests - browser approval' }
+McpEndpointTest >> testUnderTheBrowserSettingTheDialogAloneIsRefused [
+	"D142's per-image setting (--approve-in browser; slice WS-MV3b): the dialog offers continue and keep and names the approval in the page; a replace the dialog sends anyway writes nothing — declined —, and so does keep; continue holds the retry for the page's answer, the page's yes then applies it at once; a held retry the page does not answer within the hold is asked again, the same requestState. image_info names the setting."
+	| a b |
+	self withPage.
+	endpoint approveIn: #browser.
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpBrowserOnly.
+	[ | var arguments var asked schema refused var id number reasked |
+	self browserChange: 'mcpBrowserOnly ^ 1'.
+	capabilities := self asking.
+	self assert: 'browser' equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'approveIn').
+	arguments := self saveArguments: 'mcpBrowserOnly ^ 2' in: b base: (self baseOf: #mcpBrowserOnly in: b).
+	asked := self call: 'save_method' arguments: arguments.
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	schema := ((((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'requestedSchema').
+	self assert: #('continue' 'keep') equals: (((schema at: 'properties') at: 'decision') at: 'enum').
+	self assert: (((((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'message') includesSubstring: 'in its browser page alone').
+	refused := self retry: arguments state: (asked at: 'requestState') decision: 'replace'.
+	self assert: 'declined' equals: (self tagOf: refused).
+	self assert: 1 equals: McpEndpointFixture new mcpBrowserOnly.
+	self assert: self board isEmpty.
+	asked := self call: 'save_method' arguments: arguments.
+	number := self board first at: 1.
+	id := self retry: arguments state: (asked at: 'requestState') answer: (self answer: 'continue').
+	1 to: 20 do: [ :i | endpoint serveSlice ].
+	self assert: (transport responseTo: id) isNil.
+	self assert: 1 equals: McpEndpointFixture new mcpBrowserOnly.
+	self assert: #taken equals: (self pageAnswers: number decision: #yes).
+	self assert: false equals: (((self awaitResponse: id) at: 'result') at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpBrowserOnly.
+	self browserChange: 'mcpBrowserOnly ^ 3'.
+	arguments := self saveArguments: 'mcpBrowserOnly ^ 4' in: b base: (self baseOf: #mcpBrowserOnly in: b).
+	asked := self call: 'save_method' arguments: arguments.
+	endpoint browserHoldMillis: 50.
+	id := self retry: arguments state: (asked at: 'requestState') answer: (self answer: 'continue').
+	reasked := (self serveSleepingUntil: [ (transport responseTo: id) notNil ]; awaitResponse: id) at: 'result'.
+	self assert: 'input_required' equals: (reasked at: 'resultType').
+	self assert: (asked at: 'requestState') equals: (reasked at: 'requestState').
+	self assert: 'declined' equals: (self tagOf: (self retry: arguments state: (asked at: 'requestState') decision: 'keep')).
+	self assert: 3 equals: McpEndpointFixture new mcpBrowserOnly ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpBrowserOnly ]
 ]
