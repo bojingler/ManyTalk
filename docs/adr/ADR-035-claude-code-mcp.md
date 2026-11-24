@@ -5786,7 +5786,7 @@ failed); `Conformance-LevelZero` under `--level0` and `--level0=broad` (48 and 8
 primitive changed); `manytalk`'s `--test serve` (38) and `--test mcp` (16); `tools/plugin_check.py`
 (10 of 10), `manytalk lint corpus`, `tools/docs_check.py`; phase X refused, its control unchanged.
 
-### Merged with WS-MV5 and WS-RJ2 (2026-11-24 23:50)
+### Merged with WS-MV5 and WS-RJ2 (2026-11-24 23:15)
 
 Main at `c7afe80e` (batch E3) merged into the branch, both sides' notes and tests kept.
 
@@ -5812,3 +5812,14 @@ Main at `c7afe80e` (batch E3) merged into the branch, both sides' notes and test
   `host.rs`' helpers, `ToolSession`'s instance variables (`approvalQueue`, `diskPolled`) and
   appended methods, the page's banner beside the floor notice, the styles, the regenerated
   `WebAssets`, and the documents.
+
+Checks of the merge (2026-11-24 23:31): `Mcp-Server`, `Web-Server` and `Web-Tools` under the
+reference and the parallel executor (339 each, 0 failed); the image suite once on a fresh image
+(2 051, 0 failed); `manytalk`'s `--test serve` (39), `--test journal` (5), `--test supervisor`
+(16) and `--test mcp` (18; about one run in three failed in
+`a_scripted_client_in_both_eras_over_real_pipes_and_the_end_of_input_stop`, the supervised child
+refusing the `--trace-file` its parent had begun — WS-RJ2's, which this branch does not touch); the browser legs
+`''`, `--edit`, `--menus`, `--reload`, `--two-tabs`, `--takeover`, `--cancel`, `--busy`,
+`--cancel-evaluation` and `--disk` (10 of 10); clippy for macOS and `x86_64-pc-windows-msvc` with
+the tests, rustdoc, rustfmt, `manytalk lint corpus`, `tools/docs_check.py`, `web/embed.py --check`,
+`tools/plugin_check.py`.
