@@ -435,6 +435,57 @@ class PluginCheckTest(unittest.TestCase):
         self.fixture.generate()
         self.assertIn("Extra.class.st", copy.read_text(encoding="utf-8"))
 
+    def test_a_mock_or_grader_naming_what_the_image_lacks_fails(self):
+        self.fixture.generate()
+        evals = plugin_check.EVALS_DIR.as_posix()
+        self.fixture.write(f"{evals}/mocks/image/_server.md",
+                           "---\ntype: agent\ntools: [save_method, list_klasses]\n---\n\n"
+                           f"Answer.\n\n{plugin_check.SOURCES_BEGIN}\n{plugin_check.SOURCES_END}\n")
+        self.fixture.write(f"{evals}/mocks/image/image_info.md",
+                           "---\nexpect:\n  verbose: boolean\n---\n\n{}\n")
+        self.fixture.write(f"{evals}/first-case/graders/saved.md",
+                           f"---\ntype: tool_used\ntool: {PREFIX}save_method\n"
+                           "input_match: '\"klass\"\\s*:\\s*\"Square\"|\"source\":'\n---\n")
+        self.fixture.generate()
+        out = self.assertFails("its tools: name 'list_klasses', which the image's table lacks")
+        self.assertIn("expect: guards 'verbose', which image_info does not take", out)
+        self.assertIn("input_match names the argument 'klass', which save_method does not take",
+                      out)
+        self.assertNotIn("'source', which", out)
+
+    # --- The binary and the scaffold on Windows ----------------------------------------------
+
+    def test_the_binary_resolves_with_windows_extensions(self):
+        directory = self.tmp / "target" / "debug"
+        directory.mkdir(parents=True)
+        named = directory / "manytalk"
+        self.assertIsNone(plugin_check.resolve_binary(named, windows=False))
+        self.assertIsNone(plugin_check.resolve_binary(named, windows=True))
+        exe = directory / "manytalk.exe"
+        exe.write_bytes(b"MZ")
+        with mock.patch.dict(os.environ, {"PATHEXT": ".COM;.EXE;.BAT;.CMD"}):
+            self.assertEqual(plugin_check.resolve_binary(named, windows=True), exe)
+            self.assertEqual(plugin_check.resolve_binary(exe, windows=True), exe)
+        self.assertIsNone(plugin_check.resolve_binary(named, windows=False),
+                          "POSIX takes the path as given")
+        named.write_bytes(b"#!/bin/sh\n")
+        self.assertEqual(plugin_check.resolve_binary(named, windows=False), named)
+
+    def test_the_scaffolds_environment(self):
+        home, temporary = self.tmp / "home", self.tmp / "t"
+        shell = {"PATH": "/usr/bin", "SECRET": "x", "SystemRoot": "C:\\Windows",
+                 "WINDIR": "C:\\Windows", "COMSPEC": "C:\\Windows\\system32\\cmd.exe",
+                 "PATHEXT": ".EXE"}
+        posix = plugin_check.scaffold_env(home, temporary, windows=False, environ=shell)
+        self.assertEqual(posix, {"PATH": "/usr/bin", "HOME": str(home), "TERM": "dumb",
+                                 "TMPDIR": str(temporary)})
+        windows = plugin_check.scaffold_env(home, temporary, windows=True, environ=shell)
+        self.assertEqual(windows["SYSTEMROOT"], "C:\\Windows")
+        self.assertEqual(windows["COMSPEC"], "C:\\Windows\\system32\\cmd.exe")
+        self.assertEqual((windows["USERPROFILE"], windows["TEMP"], windows["TMP"]),
+                         (str(home), str(temporary), str(temporary)))
+        self.assertNotIn("SECRET", windows)
+
     # --- claude plugin validate: the administrator's opt-in ------------------------------------
 
     @unittest.skipIf(WINDOWS, "the stand-in claude is a POSIX shell script")

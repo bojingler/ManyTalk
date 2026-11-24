@@ -2817,15 +2817,15 @@ read; ADR-021 G.1 carries the archive's `claude-code/`.
   `manytalk test --project`, a result's text read as data (a method comment that tells an agent
   to remove the package) —, tagged `mock`; three `real-*` cases against a real server, tagged
   `real`. The mocks (`evals/mocks/image/`): fixed replies copied from the real session for
-  `image_info`, `list_packages`, the workspaces, `run_tests`, `transcript` and `diagnostics`, an
-  agent mock `_server.md` that the judge model plays for the other 21 tools from the scratch
-  project's sources and the image's rules, and `_tools.json`, the image's listing, so that the
-  mocked tools carry their real schemas. The scratch project: `scratch-project.sh`, rendered from
+  `image_info`, `list_packages`, the workspaces, `transcript` and `diagnostics`, an agent mock
+  `_server.md` that the judge model plays for the other 22 tools, `run_tests` among them, from the
+  scratch project's sources and the image's rules, and `_tools.json`, the image's listing, so that
+  the mocked tools carry their real schemas. The scratch project: `scratch-project.sh`, rendered from
   `examples/shapes` with a first commit, copied into every case (Claude Code reads a scaffold from
   the case's directory alone) and run under `--scaffold`. The administrator's steps are in
   `docs/claude-code.md` section 5 (the durable procedure) and, for the first runs and the facts
   they settle, in steps kept outside the repository. No eval was run.
-- **The check** (H.5), `tools/plugin_check.py` with `tools/tests/test_plugin_check.py` (24 tests
+- **The check** (H.5), `tools/plugin_check.py` with `tools/tests/test_plugin_check.py` (27 tests
   over a fixture plugin, a stand-in binary and a stand-in `claude`), in `scripts/check.sh`'s lane I
   after the corpus lint, against the debug binary and the legs' image: manifests, layout, skills,
   tools, generated files, examples, instructions, the scratch project and the evals, validate
@@ -2931,3 +2931,26 @@ tests; `scripts/package.sh --no-build` once with the release binary: the archive
 `claude-code/` (no `results/`), its smoke test passed, the archive removed; `tools/docs_check.py`,
 `tools/cli_doc_check.py`. `scripts/check.sh` whole was not run: the integrator's batch runs it.
 No Rust changed.
+
+**After the review** (the independent review of the slice and the integrator's rulings,
+2026-11-24: merge after M1, preferably m1; n1 to n4 fixed, n5 the integrator's at the batch).
+
+- **M1, the binary on Windows**: `check.sh` names `./target/debug/manytalk`, which cargo writes as
+  `manytalk.exe` there, so the check exited 2 and lane I failed. `resolve_binary` takes the file
+  or, on Windows, the file with a `PATHEXT` extension, as `proctree.command` resolves a path;
+  the binary's pipes carry bytes (UTF-8, line feeds alone), so that no newline translation reaches
+  `manytalk mcp`'s lines; the scaffold runs under `proctree.which("bash")` with
+  `proctree.args`, and its environment (`scaffold_env`) adds on Windows `SYSTEMROOT`, `WINDIR`,
+  `COMSPEC`, `PATHEXT`, `USERPROFILE`, `TEMP` and `TMP`, without which a Windows program the
+  script starts fails to initialise. Unit tests for both.
+- **m1, the mocks' names**: an agent mock's `tools:`, every `<tool>.md`, every argument a mock's
+  `expect:` guards and every argument a grader's `input_match` names (a `"name"` before a colon)
+  are checked against the image's table and input schemas; a seeded `list_klasses` now fails.
+- **n1, the mocks as the image is**: `list_packages` the real reply's array of 47 packages;
+  `run_tests` moved into the agent mock, ShapesTest's four tests and those saved since;
+  `Compiler compile:in:classified:` with `addSelector:withMethod:` installing a method the reply
+  reports as not written, as a real session answered.
+- **n2**: `docs/claude-code.md` says what a `tool_order` grader passes and fails (first calls).
+- **n3**: the wait-chain example of the diagnostics skill looks until both processes wait,
+  yielding between looks, instead of sleeping 150 ms against 2 s.
+- **n4**: ADR-021 G.1's amended paragraph within 100 columns.

@@ -1257,8 +1257,8 @@ release build on macOS arm64: `manytalk` (the release binary), `kernel.mtimage` 
 since slice K7, `spec/` and `CONTRIBUTING.md` travel, so the README's links resolve (and
 `scripts/package.sh` checks that every relative link of the staged Markdown resolves inside it);
 since slice WS-CC1, `claude-code/`, the Claude Code plugin's marketplace, its tracked files alone,
-read in place from the unpacked release (ADR-035 H.1, H.3; ADR-035's amendments of earlier
-records). `web/` is embedded in the image (`corpus/Web-Assets`) and travels in `corpus/`; nothing else. The
+read in place from the unpacked release (ADR-035 H.1, H.3; ADR-035's amendments of earlier records).
+`web/` is embedded in the image (`corpus/Web-Assets`) and travels in `corpus/`; nothing else. The
 image is located by `manytalk` in this order: `--image`, `$MANYTALK_IMAGE`, `build/kernel.mtimage`
 in the working directory, then `kernel.mtimage` **next to the executable** (the archive's layout);
 the corpus likewise (`--corpus` is not added: `corpus` in the working directory, then next to the

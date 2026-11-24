@@ -180,9 +180,11 @@ counts against that account. No agent and no check runs them (ADR-035 H.5).
   method left alone, the files proved with `manytalk test --project`, a result's text read as data.
   Tagged `mock`, they run against mocks of the server.
 - **The mocks**: `evals/mocks/image/` answers the server's tools — fixed replies taken from a real
-  session for `image_info`, `list_packages`, the workspaces, `run_tests`, `transcript` and
-  `diagnostics`, and an agent mock (`_server.md`) that answers the rest as the image would, from
-  the project's sources and the image's rules (the judge model plays it). `_tools.json` gives the
+  session for `image_info`, `list_packages`, the workspaces, `transcript` and `diagnostics`, and an
+  agent mock (`_server.md`) that answers the rest, `run_tests` among them, as the image would, from
+  the project's sources and the image's rules (the judge model plays it). The check holds every
+  mock, the agent mock's `tools:` and every argument a mock's `expect:` or a grader's
+  `input_match` names to the image's table. `_tools.json` gives the
   mocked tools the image's own descriptions and schemas. A case's own `mocks/` overrides a tool for
   that case.
 - **The scratch project**: every case's `scratch-project.sh`, which `--scaffold` runs in the run's
@@ -227,6 +229,10 @@ claude plugin eval . --tag mock --scaffold --trust-plugin --ablation with-withou
 - A granted `Bash` runs under Claude Code's sandbox, which keeps the home directory unreadable: a
   `manytalk` under the home directory then cannot run there, and the cases that ask for
   `manytalk test --project` grade the call, not its outcome. The real server is not sandboxed.
+- A `tool_order` grader compares the first call of each tool it names: `save_method` before
+  `run_tests` passes when the first save comes before the first test run, and fails a run that
+  ran the tests for a baseline before it changed anything, though it saved and tested again
+  after. Read such a run's transcript before counting it against the plugin.
 - Exit status 1 with every run complete is a score below the threshold: advisory. Exit status 2 is
   an incomplete run (the cost ceiling, a rejected credential): record it as incomplete.
 - Each run writes `evals/results/<time>/` (`aggregate-result.json`, `report.html`), which

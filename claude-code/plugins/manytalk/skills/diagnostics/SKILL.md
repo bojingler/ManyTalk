@@ -215,14 +215,17 @@ defaults, as under the plugin's server):
 
 Two processes waiting on each other's work, seen through `processes` and `waitChains`: the waiter
 waits on a future (a known edge to the sleeper's pid), the sleeper on a sleep (an edge the runtime
-cannot follow, `known` false, which ends the chain):
+cannot follow, `known` false, which ends the chain). The doit looks until both wait, yielding
+between looks, so that nothing depends on how long a step takes:
 
 ```smalltalk run
-| sleeper waiter rows chain |
+| sleeper waiter var rows chain |
 sleeper := [ Processor activeProcess name: 'sleeper'. SystemClock sleepMillis: 2000. 1 ] future.
 waiter := [ Processor activeProcess name: 'waiter'. sleeper value + 1 ] future.
-SystemClock sleepMillis: 150.
-rows := RuntimeDiagnostics processes select: [ :row | #('sleeper' 'waiter') includes: (row at: 2) ].
+rows := #().
+[ rows := RuntimeDiagnostics processes
+      select: [ :row | #('sleeper' 'waiter') includes: (row at: 2) ].
+  (rows count: [ :row | (row at: 4) = #waiting ]) < 2 ] whileTrue: [ Processor yield ].
 chain := RuntimeDiagnostics waitChains first.
 { rows collect: [ :row | { row at: 2. row at: 4. row at: 5 } ].
   chain first collect: [ :edge | { edge at: 3. edge at: 7 } ].

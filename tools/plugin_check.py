@@ -75,6 +75,10 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import proctree
+
+WINDOWS = os.name == "nt"
+
 ROOT = Path(__file__).resolve().parent.parent
 MARKETPLACE_DIR = Path("claude-code")
 MARKETPLACE = MARKETPLACE_DIR / ".claude-plugin" / "marketplace.json"
@@ -355,11 +359,32 @@ class Binary:
 
     def run(self, *args: str, timeout: float = 120, cwd: Path | None = None,
             stdin: str | None = None) -> subprocess.CompletedProcess:
+        """The command's run, its input and outputs as bytes on the pipes — UTF-8, line feeds
+        alone, so that no platform's newline translation reaches ``manytalk mcp``'s lines — and
+        handed back as text with the carriage returns of a ``\\r\\n`` dropped."""
         env = dict(os.environ)
         env.pop("MANYTALK_IMAGE", None)
-        return subprocess.run(self.command(*args), capture_output=True, text=True,
-                              timeout=timeout, cwd=cwd, env=env, input=stdin,
-                              encoding="utf-8", errors="replace")
+        done = subprocess.run(self.command(*args), capture_output=True, timeout=timeout, cwd=cwd,
+                              env=env, input=None if stdin is None else stdin.encode("utf-8"))
+        def text(data: bytes) -> str:
+            return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+        return subprocess.CompletedProcess(done.args, done.returncode, text(done.stdout),
+                                           text(done.stderr))
+
+
+def resolve_binary(path: Path, *, windows: bool = WINDOWS) -> Path | None:
+    """The binary a ``--manytalk`` path names: the file itself, or on Windows the file with one of
+    ``PATHEXT``'s extensions — cargo writes ``target/debug/manytalk.exe``, which
+    ``scripts/check.sh`` names ``./target/debug/manytalk`` as Git Bash runs it —, as
+    ``proctree.command`` resolves a path; None when there is none."""
+    if path.is_file():
+        return path
+    if windows:
+        for ext in proctree.pathext():
+            candidate = path.with_name(path.name + ext)
+            if candidate.is_file():
+                return candidate
+    return None
 
 
 def tool_listing(binary: Binary, image: Path) -> list[dict]:
@@ -813,17 +838,91 @@ def check_tools(root: Path, listing: list[dict]) -> tuple[list[str], str]:
             if name not in table:
                 problems.append(f"{rel}:{line}: names the tool {name!r}, which the image's table "
                                 "lacks (manytalk mcp --list-tools)")
-    for mocks in sorted((root / EVALS_DIR).rglob("mocks")) if (root / EVALS_DIR).is_dir() else []:
+    arguments = {d["name"]: set(d.get("inputSchema", {}).get("properties", {})) for d in listing}
+    problems += check_mock_tools(root, table, arguments)
+    problems += check_grader_arguments(root, arguments)
+    return problems, f"ok ({len(table)} tools in the image, {len(seen & table)} named)"
+
+
+def check_mock_tools(root: Path, table: set[str], arguments: dict[str, set[str]]) -> list[str]:
+    """Every mock of the server mocks a tool of the image's table — a ``<tool>.md`` by its name,
+    an agent mock ``_server.md`` by its ``tools:`` list —, and every argument a mock's ``expect:``
+    guards is one of its tool's (the first segment of a dotted path)."""
+    problems: list[str] = []
+    base = root / EVALS_DIR
+    for mocks in sorted(base.rglob("mocks")) if base.is_dir() else []:
         server = mocks / SERVER
-        if not server.is_dir():
+        if not server.is_dir() or _is_results(mocks.relative_to(root)):
             continue
         for mock in sorted(server.glob("*.md")):
-            if mock.name.startswith("_"):
+            rel = mock.relative_to(root).as_posix()
+            try:
+                front, _ = parse_front_matter(mock.read_text(encoding="utf-8"))
+            except ValueError:
+                continue  # check_evals reports it
+            front = front or {}
+            if mock.name == "_server.md":
+                names = front.get("tools")
+                names = names if isinstance(names, list) else []
+                if not names:
+                    problems.append(f"{rel}: an agent mock lists no tools:")
+                for name in names:
+                    if name not in table:
+                        problems.append(f"{rel}: its tools: name {name!r}, which the image's table "
+                                        "lacks")
+                guarded = [names[0]] if len(names) == 1 else []
+            elif mock.name.startswith("_"):
                 continue
-            if mock.stem not in table:
-                problems.append(f"{mock.relative_to(root).as_posix()}: mocks {mock.stem!r}, which "
-                                "the image's table lacks")
-    return problems, f"ok ({len(table)} tools in the image, {len(seen & table)} named)"
+            elif mock.stem not in table:
+                problems.append(f"{rel}: mocks {mock.stem!r}, which the image's table lacks")
+                continue
+            else:
+                guarded = [mock.stem]
+            expect = front.get("expect")
+            if isinstance(expect, dict):
+                for tool in guarded:
+                    for key in expect:
+                        if str(key).split(".")[0] not in arguments.get(tool, set()):
+                            problems.append(f"{rel}: expect: guards {key!r}, which {tool} does "
+                                            f"not take ({', '.join(sorted(arguments[tool]))})")
+    return problems
+
+
+INPUT_KEY_RE = re.compile(r'"([A-Za-z_][A-Za-z0-9_]*)"\\s\*:|"([A-Za-z_][A-Za-z0-9_]*)":')
+
+
+def check_grader_arguments(root: Path, arguments: dict[str, set[str]]) -> list[str]:
+    """Every argument a grader's ``input_match`` names — a ``"name"`` followed by a colon in the
+    pattern — is one of the image tool's it grades."""
+    problems: list[str] = []
+    base = root / EVALS_DIR
+    for grader in sorted(base.rglob("graders/*.md")) if base.is_dir() else []:
+        rel = grader.relative_to(root)
+        if _is_results(rel):
+            continue
+        try:
+            front, _ = parse_front_matter(grader.read_text(encoding="utf-8"))
+        except ValueError:
+            continue  # check_evals reports it
+        front = front or {}
+        specs = [(front.get("tool"), front.get("input_match"))]
+        for key in ("before", "after"):
+            value = front.get(key)
+            if isinstance(value, dict):
+                specs.append((value.get("tool"), value.get("input_match")))
+        for tool, pattern in specs:
+            if not isinstance(tool, str) or not tool.startswith(TOOL_PREFIX):
+                continue
+            name = tool[len(TOOL_PREFIX):]
+            if name not in arguments or not isinstance(pattern, str):
+                continue  # an unknown tool is check_tools' problem
+            for match in INPUT_KEY_RE.finditer(pattern):
+                key = match.group(1) or match.group(2)
+                if key not in arguments[name]:
+                    problems.append(f"{rel.as_posix()}: input_match names the argument {key!r}, "
+                                    f"which {name} does not take "
+                                    f"({', '.join(sorted(arguments[name]))})")
+    return problems
 
 
 def check_generated(root: Path, listing: list[dict], facts: ServerFacts, toolset: int,
@@ -1085,15 +1184,15 @@ def run_scaffold(binary: Binary, kernel: Path, script: Path, workspace: Path) ->
     runs it, and build the project it makes."""
     shutil.rmtree(workspace, ignore_errors=True)
     workspace.mkdir(parents=True)
-    bash = shutil.which("bash")
-    if bash is None:
+    bash = proctree.which("bash")
+    if shutil.which(bash) is None:
         return "no bash to run it"
     home = workspace.parent / f"{workspace.name}-home"
     home.mkdir(exist_ok=True)
-    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(home), "TERM": "dumb",
-           "TMPDIR": str(workspace.parent)}
-    done = subprocess.run([bash, str(script)], cwd=workspace, env=env, capture_output=True,
-                          text=True, timeout=120)
+    env = scaffold_env(home, workspace.parent)
+    done = subprocess.run(proctree.args([bash, script.as_posix()], workspace), cwd=workspace,
+                          env=env, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=120)
     if done.returncode != 0:
         return f"exit status {done.returncode}: {done.stderr.strip()[-300:]}"
     if not (workspace / "project.st").is_file():
@@ -1102,6 +1201,26 @@ def run_scaffold(binary: Binary, kernel: Path, script: Path, workspace: Path) ->
     if built.returncode != 0:
         return f"manytalk build --project failed: {built.stderr.strip()[-400:]}"
     return None
+
+
+def scaffold_env(home: Path, temporary: Path, *, windows: bool = WINDOWS,
+                 environ: dict | None = None) -> dict:
+    """A scaffold script's environment, as ``claude plugin eval`` gives one: the shell's ``PATH``,
+    ``HOME`` the run's home directory, ``TMPDIR`` and ``TERM=dumb``, nothing else of the shell's.
+    On Windows also what a Windows program needs to start and what Git Bash's ``git`` reads for
+    the home — ``SYSTEMROOT``, ``WINDIR``, ``COMSPEC`` and ``PATHEXT`` passed on, ``USERPROFILE``
+    the home, ``TEMP`` and ``TMP`` the temporary directory —, without which Winsock and the C
+    runtime of the programs the script starts fail to initialise."""
+    environ = os.environ if environ is None else environ
+    env = {"PATH": environ.get("PATH", ""), "HOME": str(home), "TERM": "dumb",
+           "TMPDIR": str(temporary)}
+    if windows:
+        upper = {key.upper(): value for key, value in environ.items()}  # Windows ignores case
+        for name in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT"):
+            if upper.get(name):
+                env[name] = upper[name]
+        env.update(USERPROFILE=str(home), TEMP=str(temporary), TMP=str(temporary))
+    return env
 
 
 def check_validate(root: Path) -> tuple[list[str], str]:
@@ -1148,9 +1267,10 @@ def main(argv: list[str] | None = None) -> int:
         report.print()
         return 1 if report.failed else 0
 
-    binary_path = (args.manytalk or root / "target" / "debug" / "manytalk").resolve()
-    if not binary_path.is_file():
-        print(f"plugin_check: no manytalk binary at {binary_path} (build it, or give --manytalk; "
+    named = (args.manytalk or root / "target" / "debug" / "manytalk").resolve()
+    binary_path = resolve_binary(named)
+    if binary_path is None:
+        print(f"plugin_check: no manytalk binary at {named} (build it, or give --manytalk; "
               "--static checks without it)", file=sys.stderr)
         return 2
     binary = Binary(binary_path)
