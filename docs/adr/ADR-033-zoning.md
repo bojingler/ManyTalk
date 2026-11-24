@@ -3932,6 +3932,22 @@ region's dead objects and folding surviving new code in (`mt_heap::reform`, `fro
   5 ms with it; at 1 GiB, four threads joining, 69 ms, the selection 41 ms before its iteration
   over the selection's bits skipped empty words.
 
+**The checks** (D137: targeted, no full `scripts/check.sh` on the branch; the release machine,
+untimed). The image is the branch's corpus's kernel image (one method more than main's,
+`collectCodeGarbage`; 7 900 methods, 8 683 blocks).
+
+| Check | Result |
+|---|---|
+| The image suite under `frozen-verify` (the heap and region verifiers after every collection, the mark checked against one thread, the slide's layout oracle), `--gc-frozen-code on`, `MANYTALK_GC_STRESS=10000`, a re-form every fifth collection (`MANYTALK_FROZEN_REFORM=5`): the reference executor, 15 workers, 15 workers under `--gc-compact always` | 1 958 tests, 1 828 passed, 0 failed, 130 skipped in each; the reference leg made 315 re-forms, which folded 4 233 words of the tests' installed code and reclaimed 333 |
+| The image suite, the default build: `off` and `on`, the reference executor and the parallel one | the same counts in each of the four |
+| The fixpoint (`verify corpus <image> --fixpoint --gc-frozen-code on`, a re-form every fifth collection) | 7 900 methods, 8 683 blocks, 0 differences |
+| C.4's determinism (`tools/gc_checks.py determinism`, the release gate's interleaving rows, seeds 1..300, `MANYTALK_GC_STRESS=1000`, one copy thread twice, 15 and the count-up; `gc-log,frozen-knobs`), `on` with a re-form every fifth collection | passed: 300 seeds ran, repeated at one copy thread, alike at 15 threads and under the count-up; 13 972 collections and 18 900 checkpoint traces at one thread each time, 10 800 of the four runs' records re-forms, their marks at the collections' threads |
+| `crates/manytalk/tests/frozen.rs` | the default build's seven pass (two new: a request re-forms the region — `Kernel-Values` re-saved twice under both executors, the replaced methods reclaimed, the new ones folded, the second re-form reclaiming what the first folded, the region at its load's words and the recompiled code running; at `off` a requested collection —, and under a 20 MiB ceiling the re-forms the copy cannot hold declined); under `frozen-verify` thirteen, adding GC stress with re-forms under both executors and `always`, the verifiers under re-forms, and the seven seeded defects of the re-form, each caught by its verifier |
+| `mt-heap`'s tests | 212 unit tests (three new: A.3's formula over the region) and the integration tests pass |
+| `mt-interp`'s and `mt-tx`'s tests (the registry: 268 primitives, 42 diagnostics) | pass: 211 tests in 15 test binaries, the registry's two tests and `mt-tx`'s classification among them |
+| Lints | clippy `-D warnings` over `mt-heap`, `manytalk`, `mt-interp` and `mt-tx` with all targets, at the default features and with `frozen-knobs`, `frozen-verify`, `frozen-verify` with `gc-log`, `frozen-census` with `frozen-verify`, `barrier-verify` with `heap-verify`, `mt-heap` with all features; both Windows targets at the default and all features; rustdoc `-D warnings` on macOS and Windows: green |
+| `tools/docs_check.py`, `tools/cli_doc_check.py` | 0 unresolved; 37 variables, 0 missing, 0 stale |
+
 **The readings** (untimed, the release machine shared with other slices' builds; the
 measuring build `gc-log,frozen-knobs` of the branch, the kernel image of its corpus).
 
