@@ -1,4 +1,4 @@
-"The HTTP carrier of the MCP endpoint without a network (ADR-035 C.2, C.5; slice WS-MC3): McpHttpExchange's refusals before anything is handed on, over a MemorySocket — a body that is no JSON or a batch (400, -32700 and -32600), a modern request whose protocol headers do not match its body (400, HeaderMismatch -32020), a legacy request without its session's id (400) —, the Mcp-Name header's Base64 sentinel form decoded, and McpHttp's handling of its inbox over a real endpoint and reply queues of the test's: an initialize's session id before its response, a later legacy message under its session, one naming a session the endpoint does not hold (#unknownSession), a notification #accepted, a modern request answered under its exchange, DELETE ending a session, a call its legacy client cancelled ended (#ended), and the end of serving; and how an exchange answers one that ends without a reply (202 for a cancelled call, 503 at the end of serving, 500 for an endpoint's failure, a stream begun just ended). The legs over real sockets, the event stream and the modern cancel among them, are crates/manytalk/tests/serve.rs's."
+"The HTTP carrier of the MCP endpoint without a network (ADR-035 C.2, C.5; slice WS-MC3): McpHttpExchange's refusals before anything is handed on, over a MemorySocket — a body that is no JSON or a batch (400, -32700 and -32600), a modern request whose protocol headers do not match its body (400, HeaderMismatch -32020), a legacy request without its session's id (400) —, the Mcp-Name header's Base64 sentinel form decoded, and McpHttp's handling of its inbox over a real endpoint and reply queues of the test's: an initialize's session id before its response, a later legacy message under its session, one naming a session the endpoint does not hold (#unknownSession), a notification #accepted, a modern request answered under its exchange, DELETE ending a session, a call its legacy client cancelled ended (#ended), and the end of serving; and how an exchange answers one that ends without a reply (202 for a cancelled call, 503 at the end of serving, 500 for an endpoint's failure, a stream begun just ended). Since slice WS-MV3: a legacy session's answer to the endpoint's elicitation/create, POSTed as a response, resuming the call on its own exchange. The legs over real sockets, the event stream and the modern cancel among them, are crates/manytalk/tests/serve.rs's."
 Class {
 	#name : #McpHttpTest,
 	#superclass : #TestCase,
@@ -187,4 +187,62 @@ McpHttpTest >> testAnExchangeEndedWithoutAReplyIsAnswered [
 		(case at: 3) isNil
 			ifTrue: [ self assert: (written includesSubstring: 'Content-Length: 0') ]
 			ifFalse: [ self assert: (written includesSubstring: (case at: 3)) ] ]
+]
+
+{ #category : #tests }
+McpHttpTest >> testALegacySessionAnswersTheEndpointsElicitationByAPost [
+	"Slice WS-MV3 (ADR-035 K.4 item 6): in a legacy session that declared elicitation, a save over another workspace's version stays in flight while the endpoint's elicitation/create goes out on the call's exchange as an event, before any response; the client's response, POSTed in the session — a notification to the carrier —, is #accepted and resumes the call, whose response follows on its own exchange."
+	| session a b |
+	session := self openSessionWith: '{"elicitation":{}}'.
+	a := self workspaceIn: session id: 2.
+	b := self workspaceIn: session id: 3.
+	(McpEndpointFixture includesSelector: #mcpHttpAsked) ifTrue: [ McpEndpointFixture removeSelector: #mcpHttpAsked ].
+	[ | first read saving event request accepted response |
+	first := self call: 'save_method' arguments: '{"workspace":"', a, '","class":"McpEndpointFixture","side":"instance","source":"mcpHttpAsked ^ 1","base":"absent"}' id: 4 in: session.
+	self assert: (first includesSubstring: '"isError":false').
+	read := Json parse: (self call: 'method_source' arguments: '{"workspace":"', b, '","class":"McpEndpointFixture","side":"instance","selector":"mcpHttpAsked"}' id: 5 in: session).
+	saving := SharedQueue new: 8.
+	carrier take: (self item: #request exchange: 'e-save' text: '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"save_method","arguments":{"workspace":"', b, '","class":"McpEndpointFixture","side":"instance","source":"mcpHttpAsked ^ 2","base":"', (((read at: 'result') at: 'structuredContent') at: 'base'), '"}}}' session: session reply: saving modern: false).
+	event := saving next.
+	self assert: #event equals: event kind.
+	request := Json parse: event text.
+	self assert: 'elicitation/create' equals: (request at: 'method').
+	self assert: saving isEmpty.
+	accepted := SharedQueue new: 8.
+	carrier take: (self item: #notification exchange: 'e-answer' text: '{"jsonrpc":"2.0","id":"', (request at: 'id'), '","result":{"action":"accept","content":{"decision":"replace"}}}' session: session reply: accepted modern: false).
+	self assert: #accepted equals: accepted next kind.
+	response := saving next.
+	self assert: #response equals: response kind.
+	self assert: (response text includesSubstring: '"isError":false').
+	self assert: 2 equals: McpEndpointFixture new mcpHttpAsked ]
+		ensure: [ (McpEndpointFixture includesSelector: #mcpHttpAsked) ifTrue: [ McpEndpointFixture removeSelector: #mcpHttpAsked ] ]
+]
+
+{ #category : #support }
+McpHttpTest >> openSessionWith: someCapabilities [
+	"A legacy initialize through the carrier declaring someCapabilities (a JSON object's text); the session id."
+	| queue session |
+	queue := SharedQueue new: 8.
+	carrier take: (self item: #initialize exchange: 'e-init' text: '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":', someCapabilities, ',"clientInfo":{"name":"McpHttpTest","version":"1"}}}' session: nil reply: queue modern: false).
+	session := queue next.
+	self assert: session kind equals: #session.
+	queue next.
+	^ session text
+]
+
+{ #category : #support }
+McpHttpTest >> call: aTool arguments: someArguments id: anId in: aSession [
+	"A legacy tools/call the endpoint answers at once (no workspace's session): its response's text."
+	| queue item |
+	queue := SharedQueue new: 8.
+	carrier take: (self item: #request exchange: 'e-', anId printString text: '{"jsonrpc":"2.0","id":', anId printString, ',"method":"tools/call","params":{"name":"', aTool, '","arguments":', someArguments, '}}' session: aSession reply: queue modern: false).
+	item := queue next.
+	self assert: item kind equals: #response.
+	^ item text
+]
+
+{ #category : #support }
+McpHttpTest >> workspaceIn: aSession id: anId [
+	"A workspace opened in the legacy session aSession: its handle."
+	^ (((Json parse: (self call: 'open_workspace' arguments: '{}' id: anId in: aSession)) at: 'result') at: 'structuredContent') at: 'workspace'
 ]
