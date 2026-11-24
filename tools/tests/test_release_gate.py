@@ -656,7 +656,7 @@ CHECK = textwrap.dedent('''\
         summary = {"connection_state": "connected", "connection_state_after": "connected",
                    "initial_view": "browser", "doIt": {"result": "7", "kind": "result", "transcript": "hi from the browser"},
                    "click": {"result": "42", "kind": "result"}, "error_case": {"result": "ZeroDivide", "kind": "error"},
-                   "actors": {"ok": True}, "browser": {"definition_ok": True, "heading_ok": True, "source_ok": True},
+                   "actors": {"ok": True}, "browser": {"definition_ok": True, "heading_ok": True, "source_ok": True}, "approvals": {"ok": True},
                    "page": url, "browser_problems": []}
         if "--two-tabs" in sys.argv:
             summary["two_tabs"] = {"ok": True}
@@ -714,7 +714,7 @@ class BrowserStepTests(unittest.TestCase):
         good = {"connection_state": "connected", "connection_state_after": "connected", "initial_view": "browser",
                 "doIt": {"result": "7", "kind": "result", "transcript": "hi from the browser\n"},
                 "click": {"result": "42", "kind": "result"}, "error_case": {"result": "ZeroDivide", "kind": "error"},
-                "actors": {"ok": True}, "browser": {"definition_ok": True, "heading_ok": True, "source_ok": True},
+                "actors": {"ok": True}, "browser": {"definition_ok": True, "heading_ok": True, "source_ok": True}, "approvals": {"ok": True},
                 "browser_problems": []}
         self.assertEqual(browser_legs.verdict("", good), [])
         broken = dict(good, click={"result": "", "kind": "busy"}, browser_problems=["log.error: 404"])

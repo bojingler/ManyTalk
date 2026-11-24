@@ -109,6 +109,7 @@ def verdict(flag: str, summary: dict) -> list[str]:
             "the Actors section (actors.ok)": bool((summary.get("actors") or {}).get("ok")),
             "the system browser's definition, heading and source": all(
                 (summary.get("browser") or {}).get(key) for key in ("definition_ok", "heading_ok", "source_ok")),
+            "the Approvals view, nothing waiting (approvals.ok)": bool((summary.get("approvals") or {}).get("ok")),
         }
         problems += [f"not: {name}" for name, held in expect.items() if not held]
         return problems

@@ -2668,8 +2668,10 @@ section (the `Transcript`, `SystemChangeNotifier` and `web server` actors are li
 chains list is there, and the totals line counts the reclaimed actors and names the capacity, M4
 slice 0; `actors.ok`), clicks the Browser menu item, selects `Kernel-Numbers`, `Integer`,
 `arithmetic` and `+` through clicks on the list items and checks that the source pane shows the
-class definition and then the method source, collects console errors, exceptions and log entries,
-and saves a screenshot. The two-tab check opens two tabs on the same server, starts a busy loop of a
+class definition and then the method source, since slice WS-MV3b opens the Approvals view with a
+real click on its menu item and checks that nothing waits — the list says so, the banner is hidden
+and the menu item has no count (`approvals.ok`; a plain `serve` asks no approval) —, collects
+console errors, exceptions and log entries, and saves a screenshot. The two-tab check opens two tabs on the same server, starts a busy loop of a
 few seconds in the first through the workspace without waiting for it, evaluates `6 * 7` in the
 second while the first is still busy, opens the Processes view in the second with real clicks on the
 menu item and on **Refresh**, and checks that both sessions' front processes (`session <n>`, one

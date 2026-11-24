@@ -720,6 +720,25 @@ def run_steps(cdp, summary):
     run_actor_steps(cdp, summary)
     # 5. the system browser: menu, lists and the source pane
     run_browser_steps(cdp, summary)
+    # 6. the Approvals view (slice WS-MV3b; D142): a server without an MCP endpoint asks nothing
+    run_approvals_steps(cdp, summary)
+
+def run_approvals_steps(cdp, summary):
+    """The Approvals view through a real click on its menu item (slice WS-MV3b; ADR-035 K.4 item 6
+    as amended, D142): shown, its list saying that nothing waits, the banner over the tools hidden
+    and the menu item without a count — a plain serve asks no approval."""
+    click_element(cdp, "document.querySelector('.mt-menu [data-view=\"approvals\"]')")
+    wait_until(cdp, "!document.getElementById('view-approvals').hidden && document.querySelector('mt-approvals .mt-approvals-empty') !== null")
+    result = json.loads(cdp.evaluate("""
+      (() => JSON.stringify({ shown: !document.getElementById('view-approvals').hidden,
+                              empty: (document.querySelector('mt-approvals .mt-approvals-empty') || {}).textContent || null,
+                              banner_hidden: document.getElementById('approvals-banner').hidden,
+                              menu: document.getElementById('menu-approvals').textContent,
+                              pending: document.querySelector('mt-approvals').shown.length }))()
+    """))
+    result["ok"] = (result["shown"] and result["empty"] == "Nothing waits for your approval."
+                    and result["banner_hidden"] is True and result["menu"] == "Approvals" and result["pending"] == 0)
+    summary["approvals"] = result
 
 def wait_for_devtools():
     deadline = time.time() + 20
@@ -746,7 +765,7 @@ def open_tab(page_url):
     return cdp
 
 ELEMENTS = ["mt-transcript", "mt-workspace", "mt-browser", "mt-changes", "mt-processes", "mt-regions", "mt-inspector",
-            "mt-system"]
+            "mt-system", "mt-approvals"]
 
 def wait_connected(cdp, seconds=15):
     """Polls the page's status element until it reports connected, then waits until every tool
