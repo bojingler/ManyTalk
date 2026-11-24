@@ -1600,13 +1600,15 @@ fn parse_definition(
     if spec.superclass.is_null() {
         return Err("superclass: a class definition names its superclass".into());
     }
-    // §1, F.7: `Object` has exactly two direct subclasses, `ValueObject` and `IdentityObject`.
+    // §1, F.7: `Object` has exactly two direct subclasses, `ValueObject` and `IdentityObject` —
+    // three since ADR-T01's decision T10, `RemoteObject` the third, a kernel class (B.1) —; no
+    // class is defined under it at run time.
     let object = interp
         .well_known_class(well_known_classes::OBJECT)
         .and_then(|index| interp.class_object(heap, index).ok());
     if object == Some(spec.superclass) {
         return Err(
-            "superclass: Object has exactly two direct subclasses, ValueObject and IdentityObject (§1; ADR-021 F.7): define the class under one of them".into(),
+            "superclass: Object has exactly three direct subclasses, ValueObject, IdentityObject and RemoteObject (§1; ADR-021 F.7; ADR-T01 B.1, T10): define the class under one of them".into(),
         );
     }
     // ADR-023 A.6 (slice WS-W1.1): `WeakArray` and `Ephemeron` take no subclass in M8. They are

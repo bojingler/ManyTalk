@@ -29,7 +29,11 @@ fn is_completed_value(heap: &Heap, oop: Oop) -> bool {
 /// `Object >> ==`: identity for identity objects, representation identity for value receivers
 /// (§1.1–1.2): the same class with identical completed representations, so `1 == 1.0` and
 /// `0.0 == -0.0` are false while separately built `(1/2)`s are identical
-/// (`mt_values::representation_identical`).
+/// (`mt_values::representation_identical`). Two stand-ins of remote objects (H0's `REMOTE`;
+/// ADR-T01 D.4, the decision T10) are identical when their bodies, the OID and the timeline, are
+/// equal (`mt_values::stand_ins_identical`, inside `representation_identical`), and a stand-in
+/// is identical to nothing else; `RemoteStandIn >> ==` and `Object >> ==` share this primitive,
+/// and the `sendSpecial` fast path still answers two equal words identical without it.
 pub fn identity_equal(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -647,6 +651,13 @@ pub fn basic_new_size(
     }
 }
 
+/// Whether the class of `index` is `RemoteObject` or `RemoteStandIn` (well-known classes 76–77;
+/// ADR-T01 B.1, D.2): abstract both, never instantiated by `basicNew`.
+fn is_remote_root(interp: &Interpreter, index: mt_core::ClassIndex) -> bool {
+    interp.well_known_class(well_known_classes::REMOTE_OBJECT) == Some(index)
+        || interp.well_known_class(well_known_classes::REMOTE_STAND_IN) == Some(index)
+}
+
 fn new_instance(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -662,7 +673,12 @@ fn new_instance(
         return Ok(PrimResult::Fail);
     };
     let abstract_root = interp.well_known_class(well_known_classes::OBJECT) == Some(index);
-    if abstract_root || class_kind(heap, class)? == class_object::KIND_ABSTRACT {
+    // ADR-T01 B.1, D.2 (slice tessera-hood-standin): the third root is abstract, and the stand-ins'
+    // protocol is never instantiated — a stand-in is `standInNew`'s alone.
+    if abstract_root
+        || is_remote_root(interp, index)
+        || class_kind(heap, class)? == class_object::KIND_ABSTRACT
+    {
         return Ok(PrimResult::Fail);
     }
     let tag = interp.instance_tag(heap, process, class)?;
@@ -1249,7 +1265,9 @@ pub fn behavior_remove_selector(
 }
 
 /// `Behavior >> isAbstract`: `Object`, the branch roots, `#kind : #abstract` classes (a recorded
-/// behavior only, slice WS-K34).
+/// behavior only, slice WS-K34) — since slice tessera-hood-standin the third root `RemoteObject`
+/// and the stand-ins' protocol `RemoteStandIn` too (ADR-T01 B.1, D.2; well-known classes 76–77),
+/// which `basicNew` refuses.
 pub fn behavior_is_abstract(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1261,6 +1279,7 @@ pub fn behavior_is_abstract(
     let name = rt_slot(heap, class, class_object::NAME)?;
     let is_abstract = class_kind(heap, class)? == class_object::KIND_ABSTRACT
         || index.is_some() && index == interp.well_known_class(well_known_classes::OBJECT)
+        || index.is_some_and(|index| is_remote_root(interp, index))
         || symbol_is(heap, name, b"IdentityObject")
         || symbol_is(heap, name, b"ValueObject");
     ret(interp.boolean(is_abstract))

@@ -245,9 +245,11 @@ pub enum BootErrorKind {
     Projection,
     /// A method that does not compile.
     Compile(CompileErrorKind),
-    /// A class outside the two roots of `Object` (Foundation §1: "Its only direct subclasses are
-    /// `ValueObject` and `IdentityObject`"; ADR-021 F.7): every class but `Object` is a subclass
-    /// of one of the two roots. So a third direct subclass of `Object` is refused, and since
+    /// A class outside the roots of `Object` (Foundation §1: "Its only direct subclasses are
+    /// `ValueObject` and `IdentityObject`"; ADR-021 F.7; and `RemoteObject` since ADR-T01's
+    /// decision T10, B.1, whose wording of §1 is the administrator's to give): every class but
+    /// `Object` is a subclass of one of the roots. So a fourth direct subclass of `Object` is
+    /// refused, and since
     /// slice WS-K10, in a corpus that defines `Object`, a second class without a superclass: a
     /// root beside `Object`, which no walk from `Object` reaches (ADR-022's notes of slice C9.1,
     /// "A row for WS-B (B8)").
@@ -821,8 +823,10 @@ impl<'a> Planner<'a> {
     }
 
     /// Validates the superclass chain of `name`, recording its depth or marking it invalid, and
-    /// refuses a class outside the two roots of `Object` ([`BootErrorKind::Branch`]; Foundation
-    /// §1, ADR-021 F.7): a third direct subclass of `Object`, and since slice WS-K10 a second
+    /// refuses a class outside the roots of `Object` ([`BootErrorKind::Branch`]; Foundation
+    /// §1, ADR-021 F.7) — `ValueObject`, `IdentityObject` and, since slice tessera-hood-standin,
+    /// `RemoteObject` (ADR-T01 B.1, the decision T10) —: a fourth direct subclass of `Object`, and
+    /// since slice WS-K10 a second
     /// class without a superclass — `#superclass : nil` on any class but `Object` — in a corpus
     /// that defines `Object`. A corpus without `Object` has no roots to be under, so its roots
     /// are not refused (the unit tests' small corpora). The class stays planned — at depth 0 for
@@ -837,10 +841,10 @@ impl<'a> Planner<'a> {
         self.visits.insert(name, Visit::Visiting);
         let def = self.def(name);
         if def.superclass.as_deref() == Some("Object")
-            && !matches!(name, "ValueObject" | "IdentityObject")
+            && !matches!(name, "ValueObject" | "IdentityObject" | "RemoteObject")
         {
             let message = format!(
-                "`{name}` is a direct subclass of `Object`; §1 allows only `ValueObject` and `IdentityObject` (ADR-021 F.7: declare `#superclass : #IdentityObject`, or `#superclass : #ValueObject` with `#kind : #value` or `#kind : #abstract`)"
+                "`{name}` is a direct subclass of `Object`; §1 allows only `ValueObject`, `IdentityObject` and `RemoteObject` (ADR-021 F.7, ADR-T01 B.1: declare `#superclass : #IdentityObject`, or `#superclass : #ValueObject` with `#kind : #value` or `#kind : #abstract`)"
             );
             self.error(BootErrorKind::Branch, &def.path, message);
         }
@@ -849,7 +853,7 @@ impl<'a> Planner<'a> {
         // withAllSubclasses`) would never list it.
         if def.superclass.is_none() && name != "Object" && self.defs.contains_key("Object") {
             let message = format!(
-                "`{name}` has no superclass (`#superclass : nil`), a second root beside `Object`; §1 has `Object` as the one root, every other class under `ValueObject` or `IdentityObject` (ADR-021 F.7: declare `#superclass : #IdentityObject`, or `#superclass : #ValueObject` with `#kind : #value` or `#kind : #abstract`)"
+                "`{name}` has no superclass (`#superclass : nil`), a second root beside `Object`; §1 has `Object` as the one root, every other class under `ValueObject`, `IdentityObject` or `RemoteObject` (ADR-021 F.7: declare `#superclass : #IdentityObject`, or `#superclass : #ValueObject` with `#kind : #value` or `#kind : #abstract`)"
             );
             self.error(BootErrorKind::Branch, &def.path, message);
         }
@@ -2349,14 +2353,16 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
     }
 
     #[test]
-    fn a_third_direct_subclass_of_object_is_refused() {
+    fn a_fourth_direct_subclass_of_object_is_refused() {
         // Foundation §1, ADR-021 F.7: `Object`'s only direct subclasses are `ValueObject` and
-        // `IdentityObject`; a third one is a Branch error, the class still planned (its other
-        // problems are reported too), the plan not ok. The reader's default kind stays Identity.
+        // `IdentityObject`, and since ADR-T01's decision T10 `RemoteObject` (B.1); a fourth one is
+        // a Branch error, the class still planned (its other problems are reported too), the plan
+        // not ok. The reader's default kind stays Identity.
         let roots = [
             "Class { #name : #Object, #superclass : nil }",
             "Class { #name : #IdentityObject, #superclass : #Object }",
             "Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract }",
+            "Class { #name : #RemoteObject, #superclass : #Object }",
         ];
         let mut classes = roots.to_vec();
         classes.push("Class { #name : #Foo, #superclass : #Object }\nFoo >> bar [ ^ 1 ]");
@@ -2369,7 +2375,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         assert_eq!(error.kind, BootErrorKind::Branch);
         assert!(
             error.message.contains(
-                "`Foo` is a direct subclass of `Object`; §1 allows only `ValueObject` and `IdentityObject`"
+                "`Foo` is a direct subclass of `Object`; §1 allows only `ValueObject`, `IdentityObject` and `RemoteObject`"
             ),
             "{error}"
         );
@@ -2435,7 +2441,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         let error = branch[0];
         for fragment in [
             "`Root` has no superclass (`#superclass : nil`), a second root beside `Object`",
-            "§1 has `Object` as the one root, every other class under `ValueObject` or `IdentityObject`",
+            "§1 has `Object` as the one root, every other class under `ValueObject`, `IdentityObject` or `RemoteObject`",
             "(ADR-021 F.7: declare `#superclass : #IdentityObject`, or `#superclass : #ValueObject` with `#kind : #value` or `#kind : #abstract`)",
         ] {
             assert!(error.message.contains(fragment), "{fragment}\n{error}");

@@ -73,7 +73,7 @@ mod numeric;
 pub use bigint::Integer;
 pub use descriptor::{Declaration, DeclaredDomain, Descriptor};
 pub use domain::{Constraint, DomainGenerator, DomainId, DomainsExhausted, PrivilegedDomain};
-pub use equality::representation_identical;
+pub use equality::{representation_identical, stand_ins_identical};
 pub use error::{ByteValueError, CompletionError, DeclarationError, DeclarationPart, StateError};
 pub use numeric::{
     ArithmeticError, Exact, IntegerOp, Number, Rational, canonical_float_bits, float_exact,

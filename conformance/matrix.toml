@@ -2576,7 +2576,7 @@ group = "object-model"
 text = "`Object`'s only direct subclasses are `ValueObject` and `IdentityObject`; ordinary subclass creation and reflective modification preserve the division"
 source = "spec/foundation_specification.md:64"
 stage = 1
-tests = ["Conformance-Execution.ObjectBranchesTest>>testDefiningAClassUnderObjectIsRefusedBeforeEffect", "Conformance-Execution.ObjectBranchesTest>>testObjectHasExactlyTheTwoRoots"]
+tests = ["Conformance-Execution.ObjectBranchesTest>>testDefiningAClassUnderObjectIsRefusedBeforeEffect", "Conformance-Execution.ObjectBranchesTest>>testObjectHasExactlyTheThreeRoots"]
 status = "passing"
 notes = "Hand-selected row of ADR-021 F.7 (slice C8.0, 2026-10-23). The first leg, testObjectHasExactlyTheTwoRoots, passes under both executors since C8.0 re-parented the 42 direct subclasses of Object (Appendix A); the second leg, testDefiningAClassUnderObjectIsRefusedBeforeEffect, passes since slice WS-A11.1 built classDefine (Behavior primDefine:, C.3): a definition naming Object as the superclass — by name or by the class object, as an identity, a value or an abstract value class — is refused before effect with InvalidDeclaration naming the rule, no class listed, the name unbound, Object subclasses unchanged. Flipped to passing by WS-A11.1's run under both executors (2026-10-24)."
 

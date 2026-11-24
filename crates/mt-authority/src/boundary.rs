@@ -13,7 +13,9 @@
 //!    without being visited, pushed or counted. The bounds therefore apply only to values that
 //!    embed identity references.
 //! 1. **Class rules that hold whatever the tag says** ([`BoundaryKinds`], the table of ADR-011
-//!    C.5): a protocol object (`Future`, `CancellationCapability`, `Process`,
+//!    C.5) — and before them **a stand-in** of a remote object, an object with H0's `REMOTE`
+//!    (ADR-T01 D.1; the decision T10; slice tessera-hood-standin), which passes and stops the
+//!    walk as an `ActorReference` does, whatever its class: a protocol object (`Future`, `CancellationCapability`, `Process`,
 //!    `TransferReceiver`, `SharedReference`, `SafeCallable`, compiled code, descriptors,
 //!    manifests, metaclasses) passes and **stops the walk** — a protocol object is a boundary
 //!    of its own (§7.2) and the engine never looks behind it, so it never needs another
@@ -552,7 +554,15 @@ fn classify(
             Err(Violation::DiscardedAllocation)
         };
     }
-    let class = heap.class_index_of(oop);
+    // `classify` sees references only (`walk` passes no immediate), so H0 is read once here.
+    let h0 = heap.header0(oop);
+    // 1a. A stand-in of a remote object (ADR-T01 D.1; the decision T10): passes and stops the
+    // walk wherever a protocol object such as an `ActorReference` does — its body is its OID and
+    // its timeline, immutable bytes that grant nothing (TESSERA §6.3: an OID is no capability).
+    if h0.remote() {
+        return Ok(Next::Stop);
+    }
+    let class = Some(h0.class_index());
     // 1. Class rules independent of the tag.
     if let Some(class) = class {
         if kinds.pass.contains(&class) {
@@ -1176,6 +1186,64 @@ mod tests {
         assert_eq!(w.shared(thing_class), Ok(()), "a class object passes");
         let thing_metaclass = w.class_objects[META_OF_THING];
         assert_eq!(w.shared(thing_metaclass), Ok(()), "a metaclass passes");
+    }
+
+    #[test]
+    fn a_stand_in_passes_and_stops_the_walk_wherever_an_actor_reference_does() {
+        // ADR-T01 D.1 (T10; slice tessera-hood-standin): an object with H0's REMOTE passes for
+        // every recipient as a protocol object, whatever its class and tag, and the walk does not
+        // look behind it; the same object without the bit is judged by its tag.
+        let mut w = World::new();
+        let tag_a = w.tag_a();
+        let make = |w: &mut World, remote: bool| -> Oop {
+            let req =
+                AllocRequest::bytes(class(THING), mt_core::layout::stand_in::SIZE).with_tag(tag_a);
+            let oop = w.heap.alloc(WorkerId(0), &mut w.roots, req).unwrap();
+            w.heap.set_bytes(oop, &[7; mt_core::layout::stand_in::SIZE]);
+            if remote {
+                w.heap.seal_stand_in(oop, 3);
+            }
+            w.roots.push(oop);
+            oop
+        };
+        let stand_in = make(&mut w, true);
+        let resident = make(&mut w, false);
+        assert!(w.heap.is_remote(stand_in) && !w.heap.is_remote(resident));
+        let recipients = [
+            Recipient::Shared,
+            Recipient::Repeated,
+            Recipient::Child(Pid(2)),
+            Recipient::Actor(ActorId::new(1, 0)),
+            Recipient::Owner(Domain::Process(2)),
+        ];
+        for recipient in recipients {
+            assert_eq!(
+                w.check(stand_in, recipient, Mode::RepeatedSharing),
+                Ok(()),
+                "{recipient:?}"
+            );
+        }
+        assert_eq!(
+            w.shared(resident),
+            Err(Violation::ProcessOwned { tag: tag_a })
+        );
+        // Inside a value and beside an owned object: the stand-in itself is never refused.
+        let value = w.value(&[stand_in, stand_in]);
+        assert_eq!(w.shared(value), Ok(()));
+        let owned = w.object(THING, tag_a, &[]);
+        let mixed = w.value(&[stand_in, owned]);
+        assert_eq!(w.shared(mixed), Err(Violation::ProcessOwned { tag: tag_a }));
+        // `validate`'s entry: through the shared tables, decided by what the evaluation passes.
+        let shared = crate::shared_tables::SharedTables::new();
+        shared.set_boundary_kinds(w.kinds.clone());
+        let decided = validate(
+            &w.heap,
+            &shared,
+            stand_in,
+            Recipient::Shared,
+            Mode::RepeatedSharing,
+        );
+        assert_eq!((decided.verdict, decided.decider), (Ok(()), Decider::Own));
     }
 
     #[test]

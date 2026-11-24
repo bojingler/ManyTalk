@@ -7,5 +7,6 @@ class headers (#escapeSchema); built-in exceptions declare trusted schemas with 
 Any class may declare an export projection (#exportProjection), which a schema field of kind
 #projection uses; the kernel collections and streams have built-in ones. AccessSuspended (stage
 5, ADR-019 I.1; slice M5.0, signalled since WS-A9.1) is the OwnershipError of authority suspended
-by a live ordinary grant."
+by a live ordinary grant. RemoteRouteMissing (branch TESSERA, ADR-T01 D.2) is signalled when a
+stand-in's forwarded message finds no route for its class."
 Package { #name : #'Kernel-Exceptions', #requires : [ #'Kernel-Closures' ] }

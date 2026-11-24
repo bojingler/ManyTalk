@@ -176,9 +176,12 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    dictionary of one kernel behaviour, the **stand-ins' protocol** (working name `RemoteStandIn`),
    with no walk to any superclass; the method cache keys it by that behaviour's class index as any
    class (the lookup-class argument that super sends use). A hit runs the method with the stand-in
-   as its receiver; a miss activates the protocol's `forward:arguments:`, a Smalltalk method of the
-   extension, with the selector and the arguments: no `Message` built for `doesNotUnderstand:`, no
-   exception. A receiver without the bit costs one bit test on a word already loaded.
+   as its receiver; a miss sends `remoteForward: aSelector arguments: anArray to: aStandIn` to the
+   stand-in's own class, an ordinary send of the class object, which `RemoteObject`'s class side
+   refuses by default (`RemoteRouteMissing`) and a remote class overrides with its route: no
+   `Message` built for `doesNotUnderstand:`, no exception. A receiver without the bit costs one bit
+   test on a word already loaded. (Amended 2026-11-24 as built by slice tessera-hood-standin; the
+   proposal named a protocol method `forward:arguments:`.)
 3. **What a stand-in answers itself** is that protocol's, declared explicitly and kept small:
    `==` and `~~`, `hash` and `identityHash` (from the OID), `class` (the real class, from its
    header, so that `isKindOf: Stock` and `respondsTo: #reserve` answer truthfully), `isNil` and
@@ -448,3 +451,93 @@ kernel table's third column has 72 rows. Tests: `mt-values`' round trips and NaN
 20,000 random patterns; `mt-interp`'s `a_floats_ieee_bytes_round_trip_through_the_kernel_image`;
 `Kernel-Tests`' `FloatIeeeBytesTest` (0.0, -0.0, 1.5, the largest and the smallest normal, the
 smallest subnormal, both infinities, the canonical NaN built from five NaN patterns, the refusals).
+
+## Implementation notes of slice tessera-hood-standin (H1, part A: the mechanism; 2026-11-24 22:50 to 23:31)
+
+Built on the slice's branch from `TESSERA` 664f1543; ADR-001's amendment and ADR-005's notes of
+runtime layout version 11 record the header and the layout.
+
+- **The header** (`mt_core::Header0`): bit 6 is `REMOTE`, bit 7 the one reserved bit left
+  (`RESERVED_MASK`, `reserved_bits()` in `0..2`). `mt_core::layout::stand_in` is the body: the
+  OID (bytes 0–15), the timeline (16–23, big-endian), `oid_hash` the identity hash (TESSERA
+  edition 16 R5.4: the OID's last four bytes, big-endian, modulo 2^30). Runtime layout version 11;
+  the well-known classes 76–77 are `RemoteObject` and `RemoteStandIn`.
+- **How the VM finds the protocol**: as `MessageNotUnderstood` is, by its position among the
+  well-known classes (77), filled by name when the image is built; `RemoteObject` is 76.
+- **The maker** `standInNew` (`RemoteStandIn class >> for:oid:timeline:`;
+  `mt_interp::primitives::remote`): refuses — into the body, which signals `InvalidArgument` — a
+  receiver other than `RemoteStandIn`, a class the table does not record or that is not a strict
+  subclass of `RemoteObject` (`RemoteObject` and `RemoteStandIn` themselves refused, and every
+  metaclass), an OID that is not a `ByteArray` of 16 bytes, a timeline that is not an Integer
+  `0 ≤ t < 2^64`. It allocates an identity byte object of 24 bytes in the home region (ADR-018 C.2)
+  and `mt_heap::SharedHeap::seal_stand_in` writes the bit, the hash and tag 1. `standInOid`
+  answers a fresh `ByteArray`, `standInTimeline` an Integer (a LargeInteger from 2^62 on). None
+  has a speculative column: inside a speculative attempt each is a guard.
+- **The send path** (`send_at`): with no lookup class the receiver's H0 is read once
+  (`receiver_class`): `REMOTE` set, the lookup class is `RemoteStandIn`, otherwise the class of
+  the header's index, as `class_of` read it. A lookup whose cache key is `RemoteStandIn`'s index
+  fills from that class's own method dictionary alone (`lookup_for_fill`) — a property of the key,
+  not of the path, so that neither a super send to `RemoteStandIn` from a subclass nor anything
+  else can cache an inherited method under the protocol's key. A miss on a stand-in calls
+  `remote_forward`, modelled on `does_not_understand`: the arguments into a fresh runtime `Array`
+  (the home region), the stack's receiver and arguments replaced by the stand-in's class, the
+  selector, the Array and the stand-in, and `remoteForward:arguments:to:` sent to the class in the
+  send's own mode — ordinary execution, a transaction's attempt, the `Level0` continuation, the
+  chain. A speculative attempt is dropped at the forward (`DropCause::Guard`), its inline send
+  forwarding in the continuation. **A departure from D.2's text**, as the slice's brief settled
+  it: the miss goes to the class side's `remoteForward:arguments:to:` with the stand-in, not to a
+  protocol method `forward:arguments:`; so the protocol holds only what a stand-in answers itself,
+  and the route is the remote class's, which TESSERA's classes and the tests' fixture define.
+- **Identity** (`mt_values`): `representation_identical`, behind `identityEqual`, answers two
+  stand-ins identical when their 24-byte bodies are equal and a stand-in identical to nothing else;
+  `semantic_equal` answers the same for two identity components of a value's key, so that `==`
+  implies `=` for a value holding a stand-in too (`stand_ins_identical`). The `sendSpecial` fast
+  path is unchanged: equal words are identical, anything else involving a heap object sends `==`.
+- **The boundary engine** (`mt_authority::boundary`, `classify`): a stand-in passes and stops the
+  walk before the class rules, wherever an `ActorReference` does; a stand-in the aborted attempt
+  allocated is refused at the abort boundary as every protocol object is (rule 0), which an
+  evaluation that encodes its change as bytes (C.1) never meets.
+- **Shapes not from the class** (brief item 7): the collector, the compaction, the image's save and
+  load and the frozen region's rule read every object's shape from its own header, so a stand-in
+  needed no change there; the loader and the heap verifier now refuse `REMOTE` on any other shape.
+  The one reader of an instance's shape from its class on a primitive's path is
+  `primitives::objects::instance_size` (the class record's named-slot count, for `instVarAt:`,
+  `instVarAt:put:`, `basicAt:`'s indexed size): a stand-in never reaches it by a send — `instVarAt:`
+  is forwarded —, and the barrier's `slot_ok` bounds every access by the object's own format and
+  length, so a forged path would fail (`NoSuchSlot`), never read bytes as an oop. Left as it is.
+- **D141 and the protocol**: `RemoteStandIn`'s methods run on stand-ins, instances of other
+  classes, where D141 has every method run on its compiled class's instances. Sound because
+  neither `RemoteStandIn` nor `RemoteObject` declares an instance variable, so no protocol method
+  has a receiver-variable instruction, and the barrier refuses a byte object's slot whatever
+  reads it.
+- **The third root as far as part A needs it**: the boot planner admits `RemoteObject` as a direct
+  subclass of `Object` (a fourth is refused); `isAbstract` answers true for `RemoteObject` and
+  `RemoteStandIn`, and `basicNew` refuses both by their well-known indices (a `RemoteStandIn`
+  without the bit would be looked up under the protocol's key; a subclass's `basicNew` makes an
+  ordinary resident); `Behavior primDefine:`'s refusal of a class under `Object` names the three
+  roots; R-1-01's test asserts them (`testObjectHasExactlyTheThreeRoots`). The texts that now
+  differ from the Foundation's §1 as it stands are listed in the slice's hand-back; §1 is the
+  administrator's to revise ("Decided", T10).
+- **The corpus**: `RemoteObject` (no `#kind`, `isValue`, `copy`, the class side's
+  `remoteForward:arguments:to:` signalling `RemoteRouteMissing`) and `RemoteStandIn` in
+  Kernel-Objects, `RemoteRouteMissing` (an `Error` with a typed escape schema: `messageText`,
+  `className`, `selector`) in Kernel-Exceptions; `RemoteStandInTest` with the fixtures
+  `RemoteStandInFixture` (whose class side keeps a stand-in the boot made, so that the image
+  carries one) and `RemoteStandInUnroutedFixture` in Kernel-Tests.
+- **Tests**: `mt-core` (the bit, the reserved bit, layout 11), `mt-heap`'s `stand_in_tests` (a
+  stand-in through copies, compactions, the verifier and an image; the loader's and the verifier's
+  refusals), `mt-authority` (the admission), `mt-interp`'s `tests/stand_in.rs` over the booted
+  kernel image (the header and body, the hits and the forwards in ordinary execution, inside
+  `Transaction atomic:` and under both Level 0 forms, whose attempts are accepted and dropped by
+  guards with the same answers, the maker's refusals), the corpus's `RemoteStandInTest`.
+- **Checks** (targeted, D137; 23:00 to 23:30): the tests of `mt-core`, `mt-values`,
+  `mt-authority`, `mt-heap`, `mt-boot`, `mt-interp`, `manytalk`'s `cli` and `fixpoint`; clippy and
+  rustdoc with `-D warnings` for those crates; `docs_check`, `corpus_syntax`,
+  `conformance_sync --check`, `spec_matrix --check`; Kernel-Tests (1,048 tests, 17 skipped for
+  `fault-injection`) and Conformance-Execution (19) under the reference executor, `--parallel`,
+  `--level0` and `--level0=broad`, Kernel-Tests under `--gc-frozen-code on`, and
+  `RemoteStandInTest` on a `frozen-verify` build under `--gc-frozen-code on` and
+  `MANYTALK_GC_STRESS=200` on both executors — all green.
+- **Not in part A** (the brief's part B): the receiver kind of both compilers below
+  `RemoteObject`, `PackageManager`'s texts, R-1-01's documents beyond the matrix's renamed leg,
+  the architecture, glossary and conventions texts on two roots, the CHANGELOG line.

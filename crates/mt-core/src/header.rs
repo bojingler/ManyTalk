@@ -55,7 +55,8 @@ pub enum Format {
     /// region 0, a shared region, lent storage and for an owner inside a transaction attempt) and
     /// runs the indexed fixpoint over the others (`mt_heap`'s copier: deferred by its key,
     /// released when the key is copied). Never a value's — completion refuses it — and never
-    /// reference-free; no header bit marks it (bits 6–7 stay reserved, ADR-006 hook 2).
+    /// reference-free; no header bit marks it (ADR-006 hook 2's bits: bit 6 became `REMOTE` with
+    /// ADR-T01 D.1, bit 7 stays reserved).
     Ephemeron = 5,
 }
 
@@ -206,7 +207,8 @@ impl Tag {
 /// | 3 | BRANCH (0 identity, 1 value) |
 /// | 4 | COMPLETED |
 /// | 5 | HAS_ID |
-/// | 6–7 | reserved for transaction and Level 0 barriers (ADR-006 hook 2) |
+/// | 6 | REMOTE — a stand-in of a remote object (ADR-T01 D.1; T10) |
+/// | 7 | reserved (ADR-006 hook 2) |
 /// | 8–15 | FORMAT (8–13 the kind, read as a [`Format`]; 14 REFERENCE_FREE; 15 OVERFLOW_LENGTH) |
 /// | 16–39 | CLASS_INDEX |
 /// | 40–63 | SIZE (element count; zero with OVERFLOW_LENGTH) |
@@ -229,6 +231,18 @@ impl Tag {
 /// completed before the kind existed —, so the kind is a conservative cache as the mark is, read
 /// by `String >> at:` and `size` only.
 ///
+/// **REMOTE** (bit 6; ADR-T01 B.1, D.1, the decision T10, the ADR-001 amendment of slice
+/// tessera-hood-standin; runtime layout version 11) marks a **stand-in**: the form a remote
+/// object has outside its home. Its CLASS_INDEX names the remote object's own class (a subclass
+/// of `RemoteObject`), its branch is identity, its format `Bytes` and its body its own 24 bytes,
+/// the OID (16) and the timeline (8, big-endian; `crate::layout::stand_in`); its H1 holds the
+/// OID's hash (TESSERA edition 16 R5.4) and tag 1, immutable contents. The `standInNew`
+/// primitive alone sets it (`mt_heap::SharedHeap::seal_stand_in`), the collector and the image
+/// copy it with the header, and the image loader refuses it on any other shape. A send whose
+/// receiver has it looks its selector up in the stand-ins' protocol, `RemoteStandIn`'s own
+/// method dictionary, and forwards a miss (`mt_interp`'s `send_at`); `identityEqual` compares
+/// two stand-ins by their bodies and the boundary engine admits one without a walk.
+///
 /// [`format`]: Header0::format
 /// [`live_format`]: Header0::live_format
 /// [`ascii`]: Header0::ascii
@@ -249,8 +263,11 @@ impl Header0 {
     pub const COMPLETED: u64 = 1 << 4;
     /// Bit 5.
     pub const HAS_ID: u64 = 1 << 5;
-    /// Bits 6–7 (two reserved barrier bits).
-    pub const RESERVED_MASK: u64 = 0b11 << 6;
+    /// Bit 6: a stand-in of a remote object (ADR-T01 D.1; T10).
+    pub const REMOTE: u64 = 1 << 6;
+    /// Bit 7, the one reserved bit left of ADR-006 hook 2's two (bit 6 is [`Header0::REMOTE`]
+    /// since ADR-T01; a later use only on evidence, D.7).
+    pub const RESERVED_MASK: u64 = 1 << 7;
     /// Bit 14: a completed value without identity references at any depth (ADR-016 §2).
     pub const REFERENCE_FREE: u64 = 1 << 14;
     /// Bit 15: the element count lives in a length word after the header.
@@ -359,9 +376,15 @@ impl Header0 {
         self.0 & Self::HAS_ID != 0
     }
 
-    /// The two reserved barrier bits (6–7) as a value in `0..4`.
+    /// The reserved bit (7) as a value in `0..2`.
     pub const fn reserved_bits(self) -> u8 {
-        ((self.0 & Self::RESERVED_MASK) >> 6) as u8
+        ((self.0 & Self::RESERVED_MASK) >> 7) as u8
+    }
+
+    /// REMOTE bit (ADR-T01 D.1): the object is a stand-in of a remote object.
+    #[inline]
+    pub const fn remote(self) -> bool {
+        self.0 & Self::REMOTE != 0
     }
 
     /// REFERENCE_FREE bit (ADR-016 §2): a completed value without identity references.
@@ -481,14 +504,20 @@ impl Header0 {
         Header0((self.0 & !Self::FORMAT_MASK) | ((kind as u64) << Self::FORMAT_SHIFT))
     }
 
-    /// Copy with the reserved barrier bits set to `bits` (`0..4`).
+    /// Copy with the reserved bit set to `bits` (`0..2`).
     ///
     /// # Panics
     ///
-    /// Panics when `bits > 3`.
+    /// Panics when `bits > 1`.
     pub const fn with_reserved_bits(self, bits: u8) -> Header0 {
-        assert!(bits < 4, "two reserved bits");
-        Header0((self.0 & !Self::RESERVED_MASK) | ((bits as u64) << 6))
+        assert!(bits < 2, "one reserved bit");
+        Header0((self.0 & !Self::RESERVED_MASK) | ((bits as u64) << 7))
+    }
+
+    /// Copy with REMOTE set or cleared (ADR-T01 D.1: only `standInNew` sets it, through
+    /// `mt_heap::SharedHeap::seal_stand_in`).
+    pub const fn with_remote(self, on: bool) -> Header0 {
+        self.with_flag(Self::REMOTE, on)
     }
 
     /// Copy with OVERFLOW_LENGTH set and SIZE cleared: the element count is in the length word.
@@ -524,7 +553,7 @@ impl std::fmt::Debug for Header0 {
         }
         write!(
             f,
-            "Header0(class {}, {:?}, {:?}, size {}{}{}{}{}{}{}{}, reserved {})",
+            "Header0(class {}, {:?}, {:?}, size {}{}{}{}{}{}{}{}{}, reserved {})",
             self.class_index().get(),
             self.format(),
             self.branch(),
@@ -544,6 +573,7 @@ impl std::fmt::Debug for Header0 {
             if self.has_id() { ", has-id" } else { "" },
             if self.pinned() { ", pinned" } else { "" },
             if self.gc_mark() { ", marked" } else { "" },
+            if self.remote() { ", remote" } else { "" },
             self.reserved_bits()
         )
     }
@@ -624,7 +654,7 @@ mod tests {
                 assert!(
                     !h.gc_mark() && !h.forwarded() && !h.pinned() && !h.completed() && !h.has_id()
                 );
-                assert!(!h.overflow_length() && h.reserved_bits() == 0);
+                assert!(!h.overflow_length() && !h.remote() && h.reserved_bits() == 0);
             }
         }
         // Each field alone touches only its own bits.
@@ -654,13 +684,15 @@ mod tests {
             .with_pinned(true)
             .with_completed(true)
             .with_has_id(true)
-            .with_reserved_bits(3)
+            .with_remote(true)
+            .with_reserved_bits(1)
             .with_overflow_length();
         assert_eq!(flags.raw(), 0b1111_0101 | (1 << 15));
         assert!(flags.gc_mark() && flags.pinned() && flags.completed() && flags.has_id());
+        assert!(flags.remote());
         assert_eq!(
             (flags.reserved_bits(), flags.overflow_length(), flags.size()),
-            (3, true, 0)
+            (1, true, 0)
         );
         assert_eq!(
             flags
@@ -668,6 +700,7 @@ mod tests {
                 .with_pinned(false)
                 .with_completed(false)
                 .with_has_id(false)
+                .with_remote(false)
                 .with_reserved_bits(0)
                 .raw(),
             1 << 15
@@ -699,6 +732,45 @@ mod tests {
                 && Format::Ephemeron.holds_oops()
         );
         assert!(!Format::Bytes.holds_oops() && !Format::Words.holds_oops());
+    }
+
+    #[test]
+    fn bit_6_is_remote_and_bit_7_stays_reserved() {
+        // ADR-T01 D.1 (T10; the ADR-001 amendment of slice tessera-hood-standin): bit 6 marks a
+        // stand-in, bit 7 is the one reserved bit left; neither touches another field, and the
+        // collector's copy (`without_gc_bits`) keeps both.
+        assert_eq!(Header0::REMOTE, 1 << 6);
+        assert_eq!(Header0::RESERVED_MASK, 1 << 7);
+        assert_eq!(Header0::REMOTE & Header0::GC_BITS, 0);
+        let class = ClassIndex::new(0xAB_CDEF).unwrap();
+        let plain = Header0::new(class, Format::Bytes, Branch::Identity, 24);
+        assert!(!plain.remote(), "a fresh header is never a stand-in's");
+        let stand_in = plain.with_remote(true);
+        assert_eq!(stand_in.raw(), plain.raw() | (1 << 6));
+        assert!(stand_in.remote() && stand_in.reserved_bits() == 0);
+        assert_eq!(
+            (
+                stand_in.class_index(),
+                stand_in.format(),
+                stand_in.branch(),
+                stand_in.size()
+            ),
+            (class, Some(Format::Bytes), Branch::Identity, 24)
+        );
+        assert_eq!(stand_in.with_gc_mark(true).without_gc_bits(), stand_in);
+        assert_eq!(stand_in.with_remote(false), plain);
+        let reserved = stand_in.with_reserved_bits(1);
+        assert_eq!(reserved.raw(), stand_in.raw() | (1 << 7));
+        assert!(reserved.remote() && reserved.reserved_bits() == 1);
+        assert_eq!(reserved.with_reserved_bits(0), stand_in);
+        assert!(format!("{stand_in:?}").contains(", remote"));
+        assert!(!format!("{plain:?}").contains("remote"));
+    }
+
+    #[test]
+    #[should_panic(expected = "one reserved bit")]
+    fn the_reserved_bits_take_one_bit() {
+        let _ = Header0::from_raw(0).with_reserved_bits(2);
     }
 
     #[test]

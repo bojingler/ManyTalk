@@ -34,6 +34,7 @@ mod numbers;
 mod objects;
 mod ownership;
 mod processes;
+mod remote;
 mod speculative;
 mod system;
 mod text;
@@ -606,6 +607,16 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // lazy numeric object ID of §2.1 (D.3; ADR-001's side table), built by WS-A11.1.
     // ADR-021 D.3 (slice WS-A11.1): the lazy ID observed, reserved on first observation (§2.5).
     entry("objectId", E::ImmutableRead, system::object_id),
+    // ADR-T01 D.1–D.3 (the decision T10; slice tessera-hood-standin, branch TESSERA): the
+    // stand-in of a remote object, made by its one maker and read by the stand-ins' protocol.
+    // No third column: inside a speculative attempt each is a guard (ADR-022 C.4).
+    entry("standInNew", E::ManagedReadWrite, remote::stand_in_new),
+    entry("standInOid", E::ImmutableRead, remote::stand_in_oid),
+    entry(
+        "standInTimeline",
+        E::ImmutableRead,
+        remote::stand_in_timeline,
+    ),
     // Values
     // Inside an attempt only the attempt's own construction storage completes (ADR-019 C.11).
     entry(
@@ -1697,12 +1708,16 @@ mod tests {
         // slice WS-FC1's `frozenCodeStats`, the frozen code region's record (ADR-033 H.1); slice
         // WS-FC3's `collectCodeGarbage`, the region's re-form on request (ADR-033 G.7, H.9); slice
         // WS-RJ1's six of the change journal (ADR-035 J.3, J.4, J.7): `fileAppend`,
-        // `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`;
-        // TESSERA's slice tessera-hood-tx-float the two of a Float's IEEE bytes (ADR-T01 F row
-        // H9): `floatIeeeBytes`, `floatFromIeeeBytes`.
+        // `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`.
+        // On the branch TESSERA: slice tessera-hood-tx-float's two of a Float's IEEE bytes
+        // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
+        // tessera-hood-standin's three of the stand-in (ADR-T01 D.1-D.3), `standInNew`,
+        // `standInOid` and `standInTimeline`.
+        const FLOAT_BYTES_ROWS: usize = 2;
+        const STAND_IN_ROWS: usize = 3;
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + FLOAT_BYTES_ROWS + STAND_IN_ROWS
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

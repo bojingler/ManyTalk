@@ -86,12 +86,14 @@ fn build_inspect_verify_the_corpus() {
     // Layout version 7 (ADR-019 A.2): TransactionFailure, AccessSuspended and SharedRegion;
     // version 8 (ADR-021 F.1, slice M7.0): the declarations record's `{ name. form }` pairs;
     // version 9 (ADR-021 E.4 b, slice WS-A11.3): the ASCII kind, which most byte values carry;
-    // version 10 (ADR-023 B.2, D.2, slice WS-W2.1): the weak format under the weak policy.
+    // version 10 (ADR-023 B.2, D.2, slice WS-W2.1): the weak format under the weak policy;
+    // version 11 (branch TESSERA, ADR-T01 D.1, slice tessera-hood-standin): H0.6 marks a
+    // stand-in, and the well-known classes 76-77 are RemoteObject and RemoteStandIn.
     assert!(
-        out.contains("well-known classes: 76 of 76 present"),
+        out.contains("well-known classes: 78 of 78 present"),
         "{out}"
     );
-    assert!(out.contains("layout version:   10"), "{out}");
+    assert!(out.contains("layout version:   11"), "{out}");
     assert!(out.contains("of the ASCII kind (ADR-021 E.4 b)"), "{out}");
     assert!(out.contains("segment 2 (heap)"), "{out}");
     assert!(out.contains("descriptors:      "), "{out}");
@@ -136,19 +138,20 @@ fn build_inspect_verify_the_corpus() {
 
     // ADR-023 D.2, G.8 (slice WS-W2.1): an image of runtime layout 9 — the same image with the
     // flags' low sixteen bits saying 9 — is refused by `verify` with the mismatch, which names
-    // both versions, while `inspect` still reads it and notes the version this build expects.
+    // both versions, while `inspect` still reads it and notes the version this build expects
+    // (layout 11 since slice tessera-hood-standin, ADR-T01 D.1, on the branch TESSERA).
     let old = dir.join("layout9.mtimage");
     let mut bytes = std::fs::read(&image).unwrap();
     let flags_at = 8 + 8 + 8 + 8 + 32;
     let flags = u64::from_le_bytes(bytes[flags_at..flags_at + 8].try_into().unwrap());
-    assert_eq!(flags & 0xFFFF, 10, "the image records runtime layout 10");
+    assert_eq!(flags & 0xFFFF, 11, "the image records runtime layout 11");
     bytes[flags_at..flags_at + 8].copy_from_slice(&((flags & !0xFFFF) | 9).to_le_bytes());
     std::fs::write(&old, &bytes).unwrap();
     let verified = manytalk(&["verify", corpus_text, old.to_str().unwrap()]);
     assert_eq!(verified.status.code(), Some(1));
     let out = stdout(&verified);
     assert!(
-        out.contains("layout version:   image 9, this build 10"),
+        out.contains("layout version:   image 9, this build 11"),
         "{out}"
     );
     assert!(out.contains("mismatch: runtime layout version"), "{out}");
@@ -158,7 +161,7 @@ fn build_inspect_verify_the_corpus() {
     let out = stdout(&inspected);
     assert!(out.contains("layout version:   9"), "{out}");
     assert!(
-        out.contains("note: this build expects bytecode version 2 and layout version 10"),
+        out.contains("note: this build expects bytecode version 2 and layout version 11"),
         "{out}"
     );
     std::fs::remove_file(&old).unwrap();
@@ -256,12 +259,13 @@ fn usage_and_unimplemented_commands() {
         );
     }
     // ADR-021 G.2 (slice M7.0): the release version with the image format, bytecode and runtime
-    // layout versions beside it, from `version` and from `--version` alike.
+    // layout versions beside it, from `version` and from `--version` alike (runtime layout 11
+    // since slice tessera-hood-standin, ADR-T01 D.1, on the branch TESSERA).
     let version = manytalk(&["version"]);
     assert!(version.status.success());
     assert_eq!(
         stdout(&version),
-        "manytalk 0.5.0 (image format 1, bytecode 2, runtime layout 10)\n"
+        "manytalk 0.5.0 (image format 1, bytecode 2, runtime layout 11)\n"
     );
     let flag = manytalk(&["--version"]);
     assert!(flag.status.success());
