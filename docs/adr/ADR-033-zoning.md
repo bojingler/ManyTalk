@@ -3880,14 +3880,18 @@ the machine at 75 to 97 % CPU, its readings no measurement).
 | Step 1d's parts at `on`, by hand on this branch's oracle build (`tools/gc_checks.py`, the gate's commands and counts 1, 4, 8, 15) | `aligned --program fixpoint`: equal to the oracle over 3 261 collections at every count (1 559 756 832 words copied); C.4's determinism under the rule (300 seeds), under `--heap-fixed 16M --gc-compact always` (300 seeds) and under `--level0=broad --gc-compact always` (seeds 1..100): passed; `aligned --program fixpoint --gc-compact always`: failed at 4, 8 and 15 threads before the shadow's fix (Findings); after it equal to the oracle over 3 261 collections at every count, each a compaction; `aligned --program suite`, copying and compacting: equal to the oracle over 1 012 collections at every count (111 067 182 words copied), 1 640 passed of the 1 770 selected; C.4's determinism under the rule and `--gc-compact always` (300 seeds, 13 975 collections at one thread, every seed alike at 15 threads, under the count-up and to the copy): passed; the verifier's `gc-verify-compact` form (`MANYTALK_GC_EAGER=1`, 15 copy threads and workers): 1 827 passed, 130 skipped and one failure, `ToolSessionTest>>testCollectsGarbageOnRequestWithThePauseAndTheHeapBeforeAndAfter` ("Expected 1398 but was 1399": WS-FC1's observation, the test's race under GC stress), 142 s, the verifiers silent |
 | The verifier before and after its bitmaps, side by side (the reference executor's suite, `MANYTALK_GC_STRESS=10000`, about 1 620 collections) | 125.5 s at `on` before, 71.8 s at `on` after, 79.5 s at `off` (barrier-verify compares 942 million slots at `off`, 160 million at `on`: the region is not in its snapshot) |
 | Lints | clippy `-D warnings` over `frozen-knobs`, `frozen-verify`, `frozen-census` and the verifying binary's three features (`mt-heap`, `manytalk`), both Windows targets with default and all features; `tools/docs_check.py`, `tools/cli_doc_check.py`; the tool tests (550, 3 skipped) |
+| `scripts/check.sh` under the measuring lock (copied, a 4-hour alarm counting the wait) | green on fce5043c, 03:44:33 to 04:05:31 (it waited from 03:35 for the integrator's run); the image suite 1 828 passed, 0 failed, 130 skipped under both executors and in each of the verifying binary's four runs (barrier-verify 1 538 to 1 624 intervals each, no store bypassing the site; 150 to 160 million slots compared at `on`, 905 million at `off`), `tests/frozen.rs` under `frozen-verify` 8 passed |
 
 **What the gates add.**
 
-- *`scripts/check.sh`*: three clippy runs more in lane L, beside the test binaries; in the quiet
-  tail the region verifier in its three runs — at `on` no dearer than a run at `off` since the
-  bitmaps (71.8 against 79.5 s side by side; barrier-verify compares a sixth of the slots there, the
-  region outside its snapshot) —, the fourth run (`--gc-compact always` at `off`) and `cargo test
-  --features frozen-verify`. The run under the lock reads them (below).
+- *`scripts/check.sh`*, read in its run under the lock on fce5043c (below) against main's
+  check of c6d68b45: lane L's three clippy runs more took 7 s, beside the test binaries, and the
+  lanes' wall time is lane T's; the quiet tail gained the fourth run (68 s), `cargo test --features
+  frozen-verify` (109 s) and the region verifier in three runs, which took 58, 63 and 61 s where
+  main's took 39, 39 and 43 s — in a run whose unchanged steps took 1.3 to 1.4 times main's (the
+  image suites 42 and 48 s against 31 and 34, the timed binaries 235 against 192 s), the machine
+  under the system's media analysis at about three cores. About 3 to 4 minutes more, the most of
+  it the fourth run and the cargo test; the whole run 20 min 58 s, main's 14 min 28 s.
 - *The release gate*: step 0 one build more, beside the four (check.sh's verifying binary, which
   step 7 then finds built). Step 1d gains the ten `-off` parts, whose twins took 1 769 s at
   0.5.0's gate on the release machine (two of them failing early there), and the four verifier
