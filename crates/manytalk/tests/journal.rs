@@ -1,0 +1,428 @@
+//! Recovery on the built binary (ADR-035 J.3 to J.8; the administrator's decision D122; slice
+//! WS-RJ1): `manytalk mcp --project` over real pipes keeps the project's change journal and its
+//! snapshots under `build/journal/`; a process killed mid-unit is recovered at the next start —
+//! the image's own writes after the last closed unit taken back, the methods evaluations
+//! installed installed again, what followed offered — and the recovered image is byte for byte a
+//! build of the restored files; a rewind of the files (Claude Code's, played here by hand) is
+//! detected before the next call, a code change refused, `rewind_image` rebuilds the image in
+//! place and answers in the client's era, and `replay_unit` undoes it; a line that does not
+//! validate stops the reading there and the journal from it on is set aside; the journal is
+//! owner-only. Standard library only (ADR-007): JSON is matched as text.
+
+mod common;
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const PATIENCE: Duration = Duration::from_secs(180);
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A scratch copy of `examples/shapes`, `build/` left out; `None` without the example.
+fn shapes(name: &str) -> Option<PathBuf> {
+    let example = repo_root().join("examples/shapes");
+    if !example.join("project.st").is_file() || !repo_root().join("corpus").is_dir() {
+        println!("skipped: no examples/shapes or corpus");
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!("manytalk-journal-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    copy_tree(&example, &dir);
+    Some(dir)
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            if entry.file_name() != "build" {
+                copy_tree(&entry.path(), &target);
+            }
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+const META: &str = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"journal.rs","version":"1"}}"#;
+
+/// A JSON string literal of `text`.
+fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A running `manytalk mcp --project`.
+struct Mcp {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: Receiver<String>,
+    stderr: Arc<Mutex<String>>,
+    next: u32,
+    legacy: bool,
+}
+
+impl Mcp {
+    fn start(project: &Path) -> Mcp {
+        let mut child = common::manytalk_command()
+            .args(["mcp", "--project"])
+            .arg(project)
+            .arg("--kernel")
+            .arg(repo_root().join("corpus"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the manytalk binary runs");
+        let stdin = child.stdin.take();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut stderr = child.stderr.take().unwrap();
+        let (send, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in stdout.lines() {
+                let Ok(line) = line else { break };
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let errors = Arc::new(Mutex::new(String::new()));
+        let collected = Arc::clone(&errors);
+        std::thread::spawn(move || {
+            let mut buffer = [0u8; 4096];
+            loop {
+                match stderr.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => collected
+                        .lock()
+                        .unwrap()
+                        .push_str(&String::from_utf8_lossy(&buffer[..n])),
+                }
+            }
+        });
+        Mcp {
+            child,
+            stdin,
+            lines,
+            stderr: errors,
+            next: 0,
+            legacy: false,
+        }
+    }
+
+    fn send(&mut self, message: &str) {
+        let stdin = self.stdin.as_mut().expect("standard input is open");
+        stdin.write_all(message.as_bytes()).unwrap();
+        stdin.write_all(b"\n").unwrap();
+        stdin.flush().unwrap();
+    }
+
+    fn response(&mut self, id: u32) -> String {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line)
+                    if line.contains(&format!("\"id\":{id},"))
+                        || line.contains(&format!("\"id\":{id}}}")) =>
+                {
+                    return line;
+                }
+                Ok(_) => {}
+                Err(_) => panic!(
+                    "no response to {id}; standard error:\n{}",
+                    self.stderr.lock().unwrap()
+                ),
+            }
+        }
+    }
+
+    /// Opens a legacy session (2025-11-25): later calls carry no `_meta`.
+    fn initialize_legacy(&mut self) {
+        self.next += 1;
+        let id = self.next;
+        self.send(&format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"initialize","params":{{"protocolVersion":"2025-11-25","capabilities":{{}},"clientInfo":{{"name":"journal.rs","version":"1"}}}}}}"#
+        ));
+        self.response(id);
+        self.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+        self.legacy = true;
+    }
+
+    /// A `tools/call` and its response.
+    fn call(&mut self, tool: &str, arguments: &str) -> String {
+        self.next += 1;
+        let id = self.next;
+        let message = if self.legacy {
+            format!(
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"{tool}","arguments":{arguments}}}}}"#
+            )
+        } else {
+            format!(
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"{tool}","arguments":{arguments},{META}}}}}"#
+            )
+        };
+        self.send(&message);
+        self.response(id)
+    }
+
+    /// `checkpoint`, then a call that waits for the unit's close (the close follows the reply).
+    fn checkpoint(&mut self) {
+        let answer = self.call("checkpoint", "{}");
+        assert!(answer.contains(r#""content":[]"#), "{answer}");
+        assert!(answer.contains(r#""recording":true"#), "{answer}");
+        self.call("image_info", "{}");
+    }
+
+    fn save(&mut self, source: &str, epoch: Option<u64>) -> String {
+        let epoch = epoch.map_or_else(String::new, |e| format!(r#","epoch":{e}"#));
+        self.call(
+            "save_method",
+            &format!(
+                r#"{{"class":"Integer","side":"instance","source":{},"category":"*Shapes"{epoch}}}"#,
+                quoted(source)
+            ),
+        )
+    }
+
+    fn stderr(&self) -> String {
+        self.stderr.lock().unwrap().clone()
+    }
+
+    /// The end of the input, a clean stop, its exit status 0.
+    fn stop(mut self) -> String {
+        drop(self.stdin.take());
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                assert!(status.success(), "{status:?}: {}", self.stderr());
+                return self.stderr();
+            }
+            assert!(Instant::now() < deadline, "no stop: {}", self.stderr());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// `SIGKILL` (`TerminateProcess` on Windows): the crash.
+    fn kill(mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+    }
+}
+
+impl Drop for Mcp {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// The number value of the first `"key":N` in `text`.
+fn number(text: &str, key: &str) -> Option<u64> {
+    let start = text.find(&format!("\"{key}\":"))? + key.len() + 3;
+    let digits: String = text[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn a_crash_is_recovered_at_the_next_start_and_the_image_is_a_build_of_its_files() {
+    let Some(project) = shapes("crash") else { return };
+    let extension = project.join("src/Shapes/Integer.extension.st");
+    let mut mcp = Mcp::start(&project);
+    // Unit 1: a method saved through the tools, one an evaluation installed.
+    let saved = mcp.save("isTiny ^ self < 3", None);
+    assert!(saved.contains(r#""isError":false"#), "{saved}");
+    let workspace = mcp.call("open_workspace", "{}");
+    let handle = workspace
+        .split("\"workspace\":\"")
+        .nth(1)
+        .and_then(|rest| rest.get(..17))
+        .unwrap()
+        .to_string();
+    let installed = mcp.call(
+        "evaluate",
+        &format!(
+            r#"{{"workspace":"{handle}","source":"Integer addSelector: #isHuge withMethod: (Compiler compile: 'isHuge ^ self > 1000' in: Integer classified: #'*Shapes'). 2000 isHuge"}}"#
+        ),
+    );
+    assert!(installed.contains("true"), "{installed}");
+    mcp.checkpoint();
+    let at_unit = read(&extension);
+    // Unit 2, never closed: another save, then the crash.
+    let epoch = number(&saved, "epoch").unwrap();
+    let again = mcp.save("isTiny ^ self < 4", Some(epoch));
+    assert!(again.contains(r#""isError":false"#), "{again}");
+    assert_ne!(read(&extension), at_unit);
+    mcp.kill();
+
+    let mut mcp = Mcp::start(&project);
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains(r#""recovery":{"#), "{info}");
+    assert!(info.contains(r#""reason":"crash""#), "{info}");
+    assert_eq!(number(&info, "unit"), Some(1), "{info}");
+    // The image's own write after unit 1 taken back; the method the evaluation installed in it is
+    // there again, unwritten; the later save offered.
+    assert_eq!(read(&extension), at_unit);
+    assert!(info.contains(r#""selector":"isHuge""#), "{info}");
+    let source = mcp.call(
+        "method_source",
+        r#"{"class":"Integer","side":"instance","selector":"isTiny"}"#,
+    );
+    assert!(source.contains("self < 3"), "{source}");
+    let workspace = mcp.call("open_workspace", "{}");
+    let handle = workspace
+        .split("\"workspace\":\"")
+        .nth(1)
+        .and_then(|rest| rest.get(..17))
+        .unwrap()
+        .to_string();
+    let huge = mcp.call(
+        "evaluate",
+        &format!(r#"{{"workspace":"{handle}","source":"2000 isHuge"}}"#),
+    );
+    assert!(huge.contains(r#""printString":"true""#), "{huge}");
+    let offered = info
+        .split(r#""offered":["#)
+        .nth(1)
+        .expect("offered entries");
+    let seq = number(offered, "seq").expect("an offered seq");
+    assert!(offered.contains("isTiny"), "{offered}");
+
+    // The recovered image is a build of the files it was recovered to.
+    let copy = std::env::temp_dir().join(format!("manytalk-journal-copy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&copy);
+    copy_tree(&project, &copy);
+    let built = common::manytalk_command()
+        .args(["build", "--project"])
+        .arg(&copy)
+        .arg("--kernel")
+        .arg(repo_root().join("corpus"))
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    assert_eq!(
+        std::fs::read(project.join("build/Shapes.mtimage")).unwrap(),
+        std::fs::read(copy.join("build/Shapes.mtimage")).unwrap(),
+        "the recovered image and a build of the same files differ"
+    );
+    let _ = std::fs::remove_dir_all(&copy);
+
+    // The offered save made again, checked against its target.
+    let replayed = mcp.call("replay_entry", &format!(r#"{{"seq":{seq}}}"#));
+    assert!(replayed.contains(r#""outcome":"applied""#), "{replayed}");
+    assert!(read(&extension).contains("self < 4"));
+    let twice = mcp.call("replay_entry", &format!(r#"{{"seq":{seq}}}"#));
+    assert!(twice.contains(r#""outcome":"skipped""#), "{twice}");
+    let errors = mcp.stop();
+    assert!(errors.contains("recovered to unit 1 (crash)"), "{errors}");
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    let last = journal.lines().last().unwrap_or("");
+    assert!(last.contains(r#""kind":"stop""#), "{journal}");
+    assert!(journal.contains(r#""writer":"workspace w"#), "{journal}");
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn a_rewind_of_the_files_is_detected_refused_and_undone_in_the_legacy_era() {
+    let Some(project) = shapes("rewind") else { return };
+    let extension = project.join("src/Shapes/Integer.extension.st");
+    let mut mcp = Mcp::start(&project);
+    mcp.initialize_legacy();
+    let first = mcp.save("isTiny ^ self < 3", None);
+    mcp.checkpoint();
+    let unit1 = read(&extension);
+    let epoch = number(&first, "epoch").expect("the save's epoch");
+    mcp.save("isTiny ^ self < 4", Some(epoch));
+    mcp.checkpoint();
+    let unit2 = read(&extension);
+    // Claude Code's rewind, by hand: the file as it was at unit 1.
+    std::fs::write(&extension, &unit1).unwrap();
+    let listed = mcp.call("list_packages", "{}");
+    assert!(listed.contains("filesChanged"), "{listed}");
+    let refused = mcp.save("isTiny ^ self < 5", None);
+    assert!(refused.contains(r#""isError":true"#), "{refused}");
+    assert!(refused.contains("unit 1"), "{refused}");
+    // rewind_image rebuilds the image in place, its answer in the legacy era from the new image.
+    let rewound = mcp.call("rewind_image", "{}");
+    assert!(rewound.contains("recovered to unit 1 (rewind)"), "{rewound}");
+    assert!(!rewound.contains("resultType"), "a legacy answer: {rewound}");
+    let source = mcp.call(
+        "method_source",
+        r#"{"class":"Integer","side":"instance","selector":"isTiny"}"#,
+    );
+    assert!(source.contains("self < 3"), "{source}");
+    // replay_unit takes the rewound unit's change again.
+    let replayed = mcp.call("replay_unit", r#"{"unit":2}"#);
+    assert!(replayed.contains("applied"), "{replayed}");
+    assert_eq!(read(&extension), unit2);
+    let errors = mcp.stop();
+    assert!(errors.contains("rewind_image: recovered to unit 1"), "{errors}");
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn a_line_that_does_not_validate_stops_the_reading_and_the_journal_is_owner_only() {
+    let Some(project) = shapes("tamper") else { return };
+    let mut mcp = Mcp::start(&project);
+    mcp.save("isTiny ^ self < 3", None);
+    mcp.checkpoint();
+    mcp.kill();
+    let journal = project.join("build/journal/journal.jsonl");
+    let mut file = std::fs::OpenOptions::new().append(true).open(&journal).unwrap();
+    // Valid JSON, not a line the journal writes: a code change of a class whose name holds a
+    // control character, then a line after it.
+    writeln!(
+        file,
+        r#"{{"seq":99,"time":1,"unit":2,"kind":"codeChange","workspace":null,"epoch":1,"change":{{"kind":"methodRemoval","className":"A\u0000","side":"instance","selector":"x"}},"prior":"absent","sequence":1,"files":[]}}"#
+    )
+    .unwrap();
+    writeln!(file, r#"{{"seq":100,"time":1,"unit":2,"kind":"stop"}}"#).unwrap();
+    drop(file);
+    let mut mcp = Mcp::start(&project);
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains(r#""reason":"crash""#), "{info}");
+    let errors = mcp.stop();
+    assert!(errors.contains("did not read"), "{errors}");
+    assert!(errors.contains("set aside"), "{errors}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = project.join("build/journal");
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&dir.join("journal.jsonl")), 0o600);
+        assert_eq!(mode(&dir.join("units")), 0o700);
+        for entry in std::fs::read_dir(dir.join("store")).unwrap() {
+            assert_eq!(mode(&entry.unwrap().path()), 0o600);
+        }
+        for entry in std::fs::read_dir(dir.join("units")).unwrap() {
+            assert_eq!(mode(&entry.unwrap().path()), 0o600);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&project);
+}
