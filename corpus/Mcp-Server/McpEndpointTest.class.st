@@ -1974,7 +1974,7 @@ McpEndpointTest >> testAnActorOrAProcessAnEvaluationStartsCarriesItsWriter [
 	self assert: ((self text: inTurn) includesSubstring: '#refused').
 	self assert: 1 equals: McpEndpointFixture new mcpActed.
 	"The second review of slice WS-MV3b: an init turn declares only bindings its spawner had, with its values — an actor started through privateSpawn:spec: cannot name the tools as its writer, nor can a carrier given another writer than the evaluation's."
-	claimed := self evaluate: '| actor | actor := (Actor privateSpawn: McpActorFixture spec: (ActorSpec withArguments: #claimTools)) reference. { (actor request: #initWriter) value. [ ((Actor privateSpawn: ChangeJournalCarrier spec: (ActorSpec withArguments: { McpActorFixture. nil. ''tools''. nil } asReadOnlyCopy)) reference request: #writer) value ] on: Error do: [ :error | error return: #carrierRefused ] }' in: b.
+	claimed := self evaluate: '| actor | actor := (Actor privateSpawn: McpActorFixture spec: ((ActorSpec named: nil) withArguments: #claimTools)) reference. { (actor request: #initWriter) value. [ ((Actor privateSpawn: ChangeJournalCarrier spec: ((ActorSpec named: nil) withArguments: { McpActorFixture. nil. ''tools''. nil } asReadOnlyCopy)) reference request: #writer) value ] on: Error do: [ :error | error return: #carrierRefused ] }' in: b.
 	self assert: false equals: (claimed at: 'isError').
 	self assert: ((self text: claimed) includesSubstring: '#refused').
 	self assert: ((self text: claimed) includesSubstring: '#carrierRefused').
