@@ -275,6 +275,17 @@ PackageManager class >> apply: aCodeChange origin: anOriginOrNil filesFollow: aB
 	^ self reply: reply ifRefused: aBlock
 ]
 
+{ #category : #applying }
+PackageManager class >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil filesFollow: aBoolean expecting: aPriorStateTextOrNil ifRefused: aBlock [
+	"As apply:origin:filesFollow:ifRefused:, a tool's request, naming its writer and, for a replay, the prior state it expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). aWriterOrNil names who asks, as the change journal's entry keeps it — 'workspace w…' for an MCP workspace's call, 'browser session 3' for a browser tab's, 'mcp' for an MCP call naming no workspace (ToolSession >> writer) —, so that recovery tells whose change is whose. aPriorStateTextOrNil, the state an offered entry found as ChangeJournal textOfState: wrote it: in the manager's turn, before anything is applied, a target in another state refuses the change as stale, naming both; nil expects nothing."
+	(aCodeChange isKindOf: CodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval' ].
+	(anOriginOrNil isNil or: [ anOriginOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the origin of a change is a workspace handle, a String, or nil' ].
+	(aWriterOrNil isNil or: [ aWriterOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the writer of a change is a String or nil' ].
+	(aBoolean == true or: [ aBoolean == false ]) ifFalse: [ ^ InvalidArgument signal: 'filesFollow: takes true or false' ].
+	(aPriorStateTextOrNil isNil or: [ aPriorStateTextOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'expecting: takes a prior state''s text or nil' ].
+	^ self reply: (self request: #apply:origin:writer:filesFollow:throughTools:expecting: withArguments: { aCodeChange. anOriginOrNil. aWriterOrNil. aBoolean. true. aPriorStateTextOrNil }) ifRefused: aBlock
+]
+
 { #category : #testing }
 PackageManager class >> isApplying [
 	"Whether the caller is a turn of the service — the one writer applying a change (slice WS-MC1a); a change record says whether it was a tool's request (SystemChange >> isThroughTools). False before the boot phase spawned it."
@@ -740,9 +751,20 @@ PackageManager >> apply: aCodeChange origin: anOriginOrNil filesFollow: aBoolean
 	of its target read before the apply (only while a recorder is installed), a sequence number of
 	mine, which the answered result carries, the epoch after it, the workspace handle and whether a
 	files entry follows."
-	| prior result |
+	^ self apply: aCodeChange origin: anOriginOrNil writer: nil filesFollow: aBoolean throughTools: aToolBoolean expecting: nil
+]
+
+{ #category : #applying }
+PackageManager >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil filesFollow: aBoolean throughTools: aToolBoolean expecting: aPriorStateTextOrNil [
+	"apply:origin:filesFollow:throughTools:, the seam's turn, with the change's writer and the prior state a replay expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). The journal's entry names aWriterOrNil — or, without one, the workspace a tool's request came for, else 'tools', and for a change no tool asked for (an evaluation's own apply:) 'evaluation', with its workspace. With aPriorStateTextOrNil the target's state now — priorStateOf:, as ChangeJournal textOfState: writes it — is compared with it before anything is applied, and another state refuses the change as stale, naming both, so that a replay never overwrites a target that changed since its entry was made."
+	| prior writer result |
 	Checkpoint reach: #packageManagerApplying.
-	prior := ChangeJournal isRecording ifTrue: [ self priorStateOf: aCodeChange ] ifFalse: [ nil ].
+	prior := (ChangeJournal isRecording or: [ aPriorStateTextOrNil notNil ]) ifTrue: [ self priorStateOf: aCodeChange ] ifFalse: [ nil ].
+	aPriorStateTextOrNil isNil ifFalse: [ | now |
+		now := ChangeJournal textOfState: prior.
+		now = aPriorStateTextOrNil ifFalse: [
+			^ CodeChangeRefusal tag: #stale text: 'the target of ', aCodeChange printString, ' is no longer as the change journal''s entry found it — then: ', (self briefState: aPriorStateTextOrNil), '; now: ', (self briefState: now) ] ].
+	writer := aWriterOrNil ifNil: [ ChangeJournal writerFor: anOriginOrNil throughTools: aToolBoolean ].
 	result := ChangeJournal origin: anOriginOrNil throughTools: aToolBoolean during: [
 		[ aCodeChange applyIn: self ]
 			on: CompilationError, CompileError do: [ :e | e return: (CodeChangeRefusal tag: #compileFailed text: e messageText asString) ]
@@ -755,6 +777,7 @@ PackageManager >> apply: aCodeChange origin: anOriginOrNil filesFollow: aBoolean
 		sequence: journalSequence
 		epoch: result epoch
 		workspace: anOriginOrNil
+		writer: writer
 		filesFollow: aBoolean).
 	^ result withSequence: journalSequence
 ]
@@ -785,6 +808,18 @@ PackageManager >> priorStateOf: aCodeChange [
 			ifNil: [ #absent ]
 			ifNotNil: [ :record | { #package. record name. record requires asArray } asReadOnlyCopy ] ].
 	^ #absent
+]
+
+{ #category : #journal }
+PackageManager >> briefState: aStateText [
+	"A prior state's text for a refusal: its first line, cut at 120 characters."
+	| head var end |
+	head := aStateText copyFrom: 1 to: (aStateText size min: 121).
+	end := head indexOf: Character lf.
+	end = 0 ifTrue: [ end := head indexOf: Character cr ].
+	end > 0 ifTrue: [ ^ head copyFrom: 1 to: end - 1 ].
+	head size <= 120 ifTrue: [ ^ head ].
+	^ (head copyFrom: 1 to: 120), '…'
 ]
 
 { #category : #journal }

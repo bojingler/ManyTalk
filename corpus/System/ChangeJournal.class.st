@@ -109,6 +109,48 @@ ChangeJournal class >> isThroughTools [
 	^ Tools value == true
 ]
 
+{ #category : #recording }
+ChangeJournal class >> writerFor: anOriginOrNil throughTools: aBoolean [
+	"The writer a journal entry names when its maker named none (slice WS-RJ1; ADR-035 J.3): for a tool's request the workspace it came for, else 'tools'; for a change no tool asked for — an evaluation's own PackageManager apply:, a method an evaluation installed — 'evaluation', with the workspace it ran in."
+	aBoolean == true ifTrue: [ ^ anOriginOrNil isNil ifTrue: [ 'tools' ] ifFalse: [ 'workspace ', anOriginOrNil ] ].
+	^ anOriginOrNil isNil ifTrue: [ 'evaluation' ] ifFalse: [ 'evaluation in workspace ', anOriginOrNil ]
+]
+
+{ #category : #reading }
+ChangeJournal class >> textOfState: aPriorState [
+	"A code change's prior state (PackageManager >> priorStateOf:: #absent, #noSource, a method's source, a class's or a package's parts — Symbols, Strings, Integers and Arrays of them —, or nil when it was not read) as the text the journal keeps (slice WS-RJ1; ADR-035 J.3) and a replay compares (J.4 item 4): 'absent', 'unknown', 'noSource', 'source:' and the method's source, or 'state:' and the parts written one way only — a Symbol #name, a String quoted with its quotes doubled, an Integer, nil, an Array in parentheses, separated by spaces —, so that two states have one text exactly when they are equal."
+	aPriorState isNil ifTrue: [ ^ 'unknown' ].
+	aPriorState == #absent ifTrue: [ ^ 'absent' ].
+	aPriorState == #noSource ifTrue: [ ^ 'noSource' ].
+	((aPriorState isKindOf: String) and: [ (aPriorState isKindOf: Symbol) not ]) ifTrue: [ ^ 'source:', aPriorState ].
+	^ 'state:', (self partsText: aPriorState)
+]
+
+{ #category : #reading }
+ChangeJournal class >> partsText: anObject [
+	"The parts of a prior state written one way only (textOfState:)."
+	| out |
+	anObject isNil ifTrue: [ ^ 'nil' ].
+	(anObject isKindOf: Symbol) ifTrue: [ ^ '#', anObject asString ].
+	(anObject isKindOf: String) ifTrue: [ | quoted |
+		quoted := StringBuilder new.
+		quoted nextPut: $'.
+		anObject do: [ :each |
+			each = $' ifTrue: [ quoted nextPut: $' ].
+			quoted nextPut: each ].
+		quoted nextPut: $'.
+		^ quoted contents ].
+	anObject isInteger ifTrue: [ ^ anObject printString ].
+	(anObject isKindOf: Array) ifFalse: [ ^ anObject printString ].
+	out := StringBuilder new.
+	out nextPutAll: '('.
+	anObject doWithIndex: [ :each :index |
+		index > 1 ifTrue: [ out nextPutAll: ' ' ].
+		out nextPutAll: (self partsText: each) ].
+	out nextPutAll: ')'.
+	^ out contents
+]
+
 { #category : #reading }
 ChangeJournal class >> attributionIn: someEntries [
 	"J.4's attribution over someEntries in journal order — the stub of WS-RJ1's reader, pairing a code change and its files entry by the change's sequence number, which the manager's turn assigns, one per change (a package change advances no code-modification epoch, so the epoch is no key): a Dictionary with 'attributed', the paths of the files entries that follow their code change (the image's own work, which recovery restores), 'unattributed', the sequence numbers of the code changes whose entry says files #follow and whose files entry is missing (the crash between the two: the files they wrote are not known, so recovery keeps and lists whatever differs rather than restoring it), and 'unmatched', the sequence numbers of files entries no code change announced."

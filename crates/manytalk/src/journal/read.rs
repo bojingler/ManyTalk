@@ -241,6 +241,9 @@ impl Checker {
             Some(Value::Str(handle)) if is_handle(handle) => {}
             Some(_) => return Err("workspace is not a workspace handle".to_string()),
         }
+        // Who made the entry (the administrator's decision D139): `workspace w…`, `browser
+        // session 3`, `mcp`, `evaluation …`, `recovery` — a word for the eye, never trusted.
+        optional_text(&value, "writer", 128)?;
         let epoch = match value.get("epoch") {
             None | Some(Value::Null) => None,
             Some(Value::Int(n)) if *n >= 0 => Some(*n),
@@ -261,7 +264,7 @@ impl Checker {
         for (key, _) in members {
             let common = matches!(
                 key.as_str(),
-                "kind" | "seq" | "unit" | "time" | "workspace" | "epoch"
+                "kind" | "seq" | "unit" | "time" | "workspace" | "epoch" | "writer"
             );
             if !common && !allowed.contains(&key.as_str()) {
                 return Err(format!("a {} line has no field {key:?}", kind.name()));
@@ -458,22 +461,23 @@ fn side_field(value: &Value) -> Result<(), String> {
     }
 }
 
-fn class_field(value: &Value, key: &str) -> Result<(), String> {
+/// A class's or a package's name in a change: text the image will compile or look up under its
+/// own rules when a replay makes the change again, so here a name without control characters.
+fn name_field(value: &Value, key: &str) -> Result<(), String> {
     let name = text_field(value, key, MAX_NAME)?;
-    if mt_net::sources::is_class_name(name) {
+    if !name.is_empty() && !name.chars().any(char::is_control) {
         Ok(())
     } else {
-        Err(format!("{key} {name:?} is no class name"))
+        Err(format!("{key} {name:?} is no name"))
     }
 }
 
+fn class_field(value: &Value, key: &str) -> Result<(), String> {
+    name_field(value, key)
+}
+
 fn package_field(value: &Value, key: &str) -> Result<(), String> {
-    let name = text_field(value, key, MAX_NAME)?;
-    if mt_net::sources::is_package_name(name) {
-        Ok(())
-    } else {
-        Err(format!("{key} {name:?} is no package name"))
-    }
+    name_field(value, key)
 }
 
 fn allowed_keys(value: &Value, keys: &[&str]) -> Result<(), String> {
@@ -551,9 +555,10 @@ fn check_change(change: &Value) -> Result<(), String> {
                 .as_array()
                 .ok_or("requires is no array")?;
             if requires.len() > 256
-                || !requires
-                    .iter()
-                    .all(|r| r.as_str().is_some_and(mt_net::sources::is_package_name))
+                || !requires.iter().all(|r| {
+                    r.as_str()
+                        .is_some_and(|n| !n.is_empty() && n.len() <= MAX_NAME && !n.chars().any(char::is_control))
+                })
             {
                 return Err("requires are package names".to_string());
             }
@@ -1016,9 +1021,9 @@ pub(crate) mod tests {
                     1,
                     0,
                     "codeChange",
-                    r#""change":{"kind":"methodSave","className":"../etc","side":"instance","source":"x"},"prior":"absent","sequence":1,"files":[]"#,
+                    r#""change":{"kind":"methodSave","className":"a\u0000b","side":"instance","source":"x"},"prior":"absent","sequence":1,"files":[]"#,
                 ),
-                "no class name",
+                "is no name",
             ),
             (
                 line(

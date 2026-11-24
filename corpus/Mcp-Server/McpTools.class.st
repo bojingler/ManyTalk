@@ -2,7 +2,7 @@
 
 A row (rows) is { name. title. kind. hints. profile. handler. description. properties. required }: the tool's name (snake_case, MCP's character set), its title; kind #endpoint (answered by McpEndpoint itself: the workspaces, the transcript, image_info), #session (answered by the endpoint's own ToolSession, which evaluates nothing: browsing, the code changes, the diagnostics) or #workspace (answered by the durable session of the workspace its handle names: evaluate, inspect, release, run_tests); hints, the annotations stated true among #readOnly, #destructive and #idempotent — every tool states all four, openWorldHint false: the image reaches nothing beyond the host's grants (D.6); profile #read when the read-only profile lists the tool (D.5: browsing, the transcript, image_info, the diagnostics), #all otherwise; handler, the McpEndpoint selector that answers a call; the description the model reads; the properties, each { name. type. description } with type #string, #integer, #boolean, #integers, #strings, #methods or an Array of the strings an enum allows; and the names required. Tools are listed in this order, which never depends on anything but the release (E.10: deterministic). toolset is 1: a tool or an optional argument added keeps it; a tool removed or renamed, an argument made required or a result's shape changed increments it, with a CHANGELOG line.
 
-Slice WS-MC2 added run_tests (#workspace: test.run in the workspace's evaluator, ADR-035 E.3), with no hint true — it may change the image, and runs again —, to toolset 1 (a tool added keeps it); WS-RJ1 adds checkpoint, replay_entry, replay_unit and rewind_image."
+Slice WS-MC2 added run_tests (#workspace: test.run in the workspace's evaluator, ADR-035 E.3), with no hint true — it may change the image, and runs again —, to toolset 1 (a tool added keeps it); slice WS-RJ1 adds recovery's four (ADR-035 J.4, J.5, J.7; #endpoint, toolset 1 kept): checkpoint, an end intent that closes the unit at the next quiet point, idempotent, answering no content (J.5: a hook's answer adds nothing to the context), whose backgroundTasks takes a count or a list (type #tasks); replay_entry and replay_unit, which apply what a recovery offered, each checked against its target; and rewind_image, which rebuilds the image from a unit's files and restarts it."
 Class {
 	#name : #McpTools,
 	#superclass : #ValueObject,
@@ -126,7 +126,19 @@ McpTools class >> rows [
 			#(#('pid' #integer 'The pid of the process running the evaluation.')). #('pid') }.
 		{ 'collect_garbage'. 'Collect garbage'. #session. #(#idempotent). #all. #collectGarbage:.
 			'Run one collection and answer its pause and the heap before and after.'.
-			#(#('compacting' #boolean 'Optional: true for a compacting collection.')). #() }
+			#(#('compacting' #boolean 'Optional: true for a compacting collection.')). #() }.
+		{ 'checkpoint'. 'Checkpoint'. #endpoint. #(#idempotent). #all. #checkpoint:.
+			'Mark the end of a piece of work: the image closes its unit at the next moment no call is in flight, with a snapshot of the project''s files that recovery and rewind_image go back to. Call it when a task is done. With backgroundTasks (a count, or the list) work still running in the background holds the close until a later checkpoint without it. Answers no content.'.
+			#(#('backgroundTasks' #tasks 'Optional: the background tasks still running, a count or their list; any holds the close.') #('intent' #('checkpoint' 'stop' 'prompt') 'Optional: what calls: checkpoint (a skill, the default), stop or prompt (the plugin''s hooks).') #('label' #string 'Optional: a label for the eye; its first line is kept, cut at 80 characters.')). #() }.
+		{ 'replay_entry'. 'Replay an offered entry'. #endpoint. #(#destructive). #all. #replayEntry:.
+			'Apply one entry a recovery offered (image_info lists them under recovery, by seq): a code change through the package manager, written to the files, only if its target is as the entry found it — else refused, naming then and now; a method an evaluation installed, installed again, unwritten; an evaluation is answered with its source and never run again by itself: evaluate it again if it is needed.'.
+			{ #('seq' #integer 'The entry''s seq, as the recovery lists it.'). optionalWorkspace }. #('seq') }.
+		{ 'replay_unit'. 'Replay an offered unit'. #endpoint. #(#destructive). #all. #replayUnit:.
+			'Apply every entry a recovery offered of one unit, in their order, each checked as replay_entry checks it; a refused one does not stop the others. Undoes a rewind_image that went too far.'.
+			{ #('unit' #integer 'The unit, as the recovery lists its entries.'). optionalWorkspace }. #('unit') }.
+		{ 'rewind_image'. 'Rewind the image'. #endpoint. #(#destructive). #all. #rewindImage:.
+			'Rebuild the image from the project''s files as they were at a unit''s close: by default the unit the files now match (after Claude Code''s rewind or a git checkout), else the last closed unit. The image''s own writes after the unit are taken back, hand edits kept unless force (kept in the journal''s store either way), the methods evaluations installed are installed again, and every change after the unit is offered for replay_entry and replay_unit. Every workspace closes; the image restarts and answers with the report.'.
+			#(#('unit' #integer 'Optional: the unit to rebuild from.') #('force' #boolean 'Optional: true to restore files edited by hand too.')). #() }
 	}
 ]
 
@@ -191,6 +203,7 @@ McpTools class >> schemaOfType: aType description: aString [
 		ifFalse: [
 			aType == #string ifTrue: [ schema at: 'type' put: 'string' ].
 			aType == #integer ifTrue: [ schema at: 'type' put: 'integer' ].
+			aType == #tasks ifTrue: [ schema at: 'type' put: #('integer' 'array') ].
 			aType == #boolean ifTrue: [ schema at: 'type' put: 'boolean' ].
 			aType == #integers ifTrue: [ schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new at: 'type' put: 'integer'; yourself) ].
 			aType == #strings ifTrue: [ schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new at: 'type' put: 'string'; yourself) ].
@@ -231,6 +244,7 @@ McpTools class >> value: anObject fits: aType [
 	(aType isKindOf: Array) ifTrue: [ ^ aType includes: anObject ].
 	aType == #string ifTrue: [ ^ anObject isKindOf: String ].
 	aType == #integer ifTrue: [ ^ anObject isInteger ].
+	aType == #tasks ifTrue: [ ^ anObject isInteger or: [ anObject isKindOf: Array ] ].
 	aType == #boolean ifTrue: [ ^ anObject == true or: [ anObject == false ] ].
 	aType == #integers ifTrue: [ ^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each | each isInteger ] ] ].
 	aType == #strings ifTrue: [ ^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each | each isKindOf: String ] ] ].
@@ -246,6 +260,7 @@ McpTools class >> wordOf: aType [
 	aType == #strings ifTrue: [ ^ 'an array of strings' ].
 	aType == #methods ifTrue: [ ^ 'an array of { side, source, category } objects' ].
 	aType == #integer ifTrue: [ ^ 'an integer' ].
+	aType == #tasks ifTrue: [ ^ 'a count or an array' ].
 	aType == #boolean ifTrue: [ ^ 'true or false' ].
 	^ 'a string'
 ]

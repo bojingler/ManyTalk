@@ -2,7 +2,7 @@
 Class {
 	#name : #McpCall,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progressCount', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'sent', 'limitMillis', 'testsDone', 'capMillis', 'capDeadline' ],
+	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progressCount', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'sent', 'limitMillis', 'testsDone', 'capMillis', 'capDeadline', 'filesChanged' ],
 	#category : 'Mcp-Server'
 }
 
@@ -27,6 +27,17 @@ McpCall >> setId: anId scope: aScope exchange: anExchange era: anEra version: aV
 	requestIds := OrderedCollection new.
 	replies := Dictionary new.
 	cancelHanded := false
+]
+
+{ #category : #accessing }
+McpCall >> filesChanged [
+	"The comparison of the sources root before this call, when the files no longer match the image's last snapshot and its writes (slice WS-RJ1; ADR-035 J.7), else nil: the reply carries it."
+	^ filesChanged
+]
+
+{ #category : #accessing }
+McpCall >> filesChanged: aDictionaryOrNil [
+	filesChanged := aDictionaryOrNil
 ]
 
 { #category : #accessing }

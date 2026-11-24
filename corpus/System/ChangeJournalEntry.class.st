@@ -5,14 +5,15 @@
 - #evaluation (the session's evaluate, ToolSession >> evaluate:id:): source; handles, how many inspector handles were passed as the block's arguments (never their objects); outcome, #succeeded, #failed or #cancelled; printed, the value's print string or the failure's text cut at printStringLimit characters; epoch, the code-modification epoch when it ended; workspace;
 - #testRun (the session's test runs, ToolSession >> journalTestRun:counts:outcome:, called by WS-MC2's test.run): source, the selection as text; counts, a read-only Array of { passed. failed. errors. skipped }; outcome; workspace;
 - #installed (the MCP endpoint, for a change record the tools did not make): change, the SystemChange record itself — whose method gives an installation's source —; epoch, the record's; workspace, the record's origin;
-- #gap (the MCP endpoint, for change records its feed missed): lost, how many; epoch, the code-modification epoch when the gap was read — the records themselves are not known, so a reader treats everything since the last entry before it as unknown.
+- #gap (the MCP endpoint, for change records its feed missed): lost, how many; epoch, the code-modification epoch when the gap was read — the records themselves are not known, so a reader treats everything since the last entry before it as unknown;
+- since slice WS-RJ1 (ADR-035 J.3, J.4, J.5), the endpoint's own: #unitClosed, a unit's close, note the JSON text of { manifest, files, intents, label } its snapshot and end intents give; #recovered, a recovery, note the JSON text of { to, reason, report }; and #stop, a clean stop. An #evaluation carries since, the code-modification epoch when it began, so that a reader tells an evaluation that changed code through a primitive, which announces nothing (J.9: the epoch advanced from since to epoch with no change entry between). A #codeChange, #filesWritten, #evaluation or #testRun entry names its writer — 'workspace w…' for an MCP workspace's call, 'browser session 3' for a browser tab's, 'mcp' for an MCP call naming no workspace, 'evaluation' (in workspace w…) for a change no tool asked for (ToolSession >> writer, ChangeJournal writerFor:throughTools:) —, so that recovery tells whose change is whose when several writers share one image (the administrator's decision D139); nil where the maker named none, and the recorder derives it from the workspace.
 
 I define no =, hash or new of my own (spec §1.7.4); my factories build me over basicNew and complete."
 Class {
 	#name : #ChangeJournalEntry,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #kind, #workspace, #epoch, #change, #prior, #files, #source, #handles, #outcome, #printed, #counts, #sequence, #lost ],
+	#fields : [ #kind, #workspace, #epoch, #change, #prior, #files, #source, #handles, #outcome, #printed, #counts, #sequence, #lost, #note, #since, #writer ],
 	#category : 'System'
 }
 
@@ -29,6 +30,28 @@ ChangeJournalEntry class >> change: aCodeChange prior: aPriorState sequence: aSe
 		setKind: #codeChange workspace: aHandleOrNil epoch: anEpoch;
 		setChange: aCodeChange prior: aPriorState files: (aBoolean == true ifTrue: [ #follow ] ifFalse: [ #() ]);
 		setSequence: aSequence lost: nil;
+		complete
+]
+
+{ #category : #'instance creation' }
+ChangeJournalEntry class >> change: aCodeChange prior: aPriorState sequence: aSequence epoch: anEpoch workspace: aHandleOrNil writer: aWriterOrNil filesFollow: aBoolean [
+	"A #codeChange entry naming its writer (slice WS-RJ1)."
+	^ self basicNew
+		setKind: #codeChange workspace: aHandleOrNil epoch: anEpoch;
+		setChange: aCodeChange prior: aPriorState files: (aBoolean == true ifTrue: [ #follow ] ifFalse: [ #() ]);
+		setSequence: aSequence lost: nil;
+		setWriter: aWriterOrNil;
+		complete
+]
+
+{ #category : #'instance creation' }
+ChangeJournalEntry class >> filesWritten: somePaths sequence: aSequence epoch: anEpoch workspace: aHandleOrNil writer: aWriterOrNil [
+	"A #filesWritten entry naming its writer (slice WS-RJ1)."
+	^ self basicNew
+		setKind: #filesWritten workspace: aHandleOrNil epoch: anEpoch;
+		setChange: nil prior: nil files: (somePaths collect: [ :each | each asString ]) asArray asReadOnlyCopy;
+		setSequence: aSequence lost: nil;
+		setWriter: aWriterOrNil;
 		complete
 ]
 
@@ -53,10 +76,50 @@ ChangeJournalEntry class >> gap: anInteger epoch: anEpoch [
 
 { #category : #'instance creation' }
 ChangeJournalEntry class >> evaluation: aSourceString handles: anInteger outcome: anOutcomeSymbol printString: aStringOrNil epoch: anEpoch workspace: aHandleOrNil [
-	"An #evaluation entry: its source, the number of handles passed, its outcome (#succeeded, #failed, #cancelled) and its print string or failure text, cut."
+	"An #evaluation entry: its source, the number of handles passed, its outcome (#succeeded, #failed, #cancelled) and its print string or failure text, cut; the epoch it began at unknown."
+	^ self evaluation: aSourceString handles: anInteger outcome: anOutcomeSymbol printString: aStringOrNil since: nil epoch: anEpoch workspace: aHandleOrNil
+]
+
+{ #category : #'instance creation' }
+ChangeJournalEntry class >> evaluation: aSourceString handles: anInteger outcome: anOutcomeSymbol printString: aStringOrNil since: anEpochOrNil epoch: anEpoch workspace: aHandleOrNil [
+	"An #evaluation entry, with since, the code-modification epoch when it began (slice WS-RJ1)."
+	^ self evaluation: aSourceString handles: anInteger outcome: anOutcomeSymbol printString: aStringOrNil since: anEpochOrNil epoch: anEpoch workspace: aHandleOrNil writer: nil
+]
+
+{ #category : #'instance creation' }
+ChangeJournalEntry class >> evaluation: aSourceString handles: anInteger outcome: anOutcomeSymbol printString: aStringOrNil since: anEpochOrNil epoch: anEpoch workspace: aHandleOrNil writer: aWriterOrNil [
+	"An #evaluation entry with since and its writer (slice WS-RJ1)."
 	^ self basicNew
 		setKind: #evaluation workspace: aHandleOrNil epoch: anEpoch;
 		setSource: aSourceString handles: anInteger outcome: anOutcomeSymbol printed: (self cut: aStringOrNil) counts: nil;
+		setNote: nil since: anEpochOrNil;
+		setWriter: aWriterOrNil;
+		complete
+]
+
+{ #category : #'instance creation' }
+ChangeJournalEntry class >> unitClosed: aJsonText [
+	"A #unitClosed entry (slice WS-RJ1; J.3, J.5): aJsonText, the JSON of { manifest, files, intents, label } — the snapshot's manifest hash and file count, the end intents that closed the unit, the label for the eye or null."
+	^ self basicNew
+		setKind: #unitClosed workspace: nil epoch: RuntimeDiagnostics codeModificationEpoch;
+		setNote: aJsonText asString since: nil;
+		complete
+]
+
+{ #category : #'instance creation' }
+ChangeJournalEntry class >> recovered: aJsonText [
+	"A #recovered entry (slice WS-RJ1; J.4): aJsonText, the JSON of { to, reason, report } — the unit recovered to, crash or rewind, and the report."
+	^ self basicNew
+		setKind: #recovered workspace: nil epoch: RuntimeDiagnostics codeModificationEpoch;
+		setNote: aJsonText asString since: nil;
+		complete
+]
+
+{ #category : #'instance creation' }
+ChangeJournalEntry class >> stop [
+	"A #stop entry: the endpoint stopped cleanly, so that the next start begins a new session (slice WS-RJ1)."
+	^ self basicNew
+		setKind: #stop workspace: nil epoch: RuntimeDiagnostics codeModificationEpoch;
 		complete
 ]
 
@@ -66,6 +129,16 @@ ChangeJournalEntry class >> testRun: aSelectionString counts: someCounts outcome
 	^ self basicNew
 		setKind: #testRun workspace: aHandleOrNil epoch: anEpoch;
 		setSource: aSelectionString handles: nil outcome: anOutcomeSymbol printed: nil counts: (someCounts isNil ifTrue: [ nil ] ifFalse: [ someCounts asArray asReadOnlyCopy ]);
+		complete
+]
+
+{ #category : #'instance creation' }
+ChangeJournalEntry class >> testRun: aSelectionString counts: someCounts outcome: anOutcomeSymbol epoch: anEpoch workspace: aHandleOrNil writer: aWriterOrNil [
+	"A #testRun entry naming its writer (slice WS-RJ1)."
+	^ self basicNew
+		setKind: #testRun workspace: aHandleOrNil epoch: anEpoch;
+		setSource: aSelectionString handles: nil outcome: anOutcomeSymbol printed: nil counts: (someCounts isNil ifTrue: [ nil ] ifFalse: [ someCounts asArray asReadOnlyCopy ]);
+		setWriter: aWriterOrNil;
 		complete
 ]
 
@@ -107,6 +180,17 @@ ChangeJournalEntry >> setSequence: aSequence lost: anInteger [
 ]
 
 { #category : #initialization }
+ChangeJournalEntry >> setWriter: aWriterOrNil [
+	writer := aWriterOrNil isNil ifTrue: [ nil ] ifFalse: [ aWriterOrNil asString ]
+]
+
+{ #category : #initialization }
+ChangeJournalEntry >> setNote: aStringOrNil since: anEpochOrNil [
+	note := aStringOrNil.
+	since := anEpochOrNil
+]
+
+{ #category : #initialization }
 ChangeJournalEntry >> setSource: aString handles: anInteger outcome: anOutcome printed: aPrintString counts: someCounts [
 	source := aString.
 	handles := anInteger.
@@ -117,8 +201,26 @@ ChangeJournalEntry >> setSource: aString handles: anInteger outcome: anOutcome p
 
 { #category : #accessing }
 ChangeJournalEntry >> kind [
-	"#codeChange, #filesWritten, #evaluation, #testRun, #installed or #gap."
+	"#codeChange, #filesWritten, #evaluation, #testRun, #installed or #gap; the endpoint's #unitClosed, #recovered or #stop."
 	^ kind
+]
+
+{ #category : #accessing }
+ChangeJournalEntry >> writer [
+	"Who made the change, the evaluation or the test run: 'workspace w…', 'browser session 3', 'mcp', 'evaluation …', or nil where its maker named none."
+	^ writer
+]
+
+{ #category : #accessing }
+ChangeJournalEntry >> note [
+	"A #unitClosed's or #recovered's JSON text, or nil."
+	^ note
+]
+
+{ #category : #accessing }
+ChangeJournalEntry >> since [
+	"An #evaluation's code-modification epoch when it began, or nil."
+	^ since
 ]
 
 { #category : #accessing }
