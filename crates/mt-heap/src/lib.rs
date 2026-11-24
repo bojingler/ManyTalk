@@ -3527,10 +3527,11 @@ mod tests {
     /// loads with acquire stay within an acquire load's immediate offset (`LDAPUR`, at most 255
     /// bytes on AArch64), so that no field added to `SharedHeap` makes `reserve` and `alloc_with`
     /// take an `add` before each load. The rule's state is boxed for it. Checked as the tests
-    /// compile since slice WS-K37 (the test `the_allocation_paths_fields_stay_within_a_loads_offset`
-    /// before it), so that a target no machine here runs is checked too: `cargo clippy
-    /// --all-targets` for Windows' two targets on the Mac, every feature set `scripts/check.sh`
-    /// lints there (`--all-features` among them, where `threshold` lay at 288 before the slice).
+    /// compile since slice WS-K37 (before it the test
+    /// `the_allocation_paths_fields_stay_within_a_loads_offset`), so that a target no machine here
+    /// runs is checked too: `cargo clippy --all-targets` for Windows' two targets on the Mac, every
+    /// feature set `scripts/check.sh` lints there (`--all-features` among them, where `threshold`
+    /// lay at 288 before the slice).
     const _: () = assert!(
         std::mem::offset_of!(SharedHeap, active) <= 248
             && std::mem::offset_of!(SharedHeap, threshold) <= 248,
