@@ -686,7 +686,7 @@ not on the terminal.
 | `--sources-dir <dir>` | Lets the browser's edits rewrite the Tonel files of the directory, a working copy of `corpus/` ([ADR-021 D.6](adr/ADR-021-m7-first-outcome.md); [web-tools.md](web-tools.md)) |
 | `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and serves it, the browser's write-back granted the project's sources root and confined to the application's packages ([below](#serving-a-project)); with `--mcp` it first takes the project's lock, as `manytalk mcp --project` does ([below](#the-mcp-endpoint-at-mcp)); not with `--image` or `--sources-dir` |
 | `--open` | After the serving line, launches the default browser on the URL: `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows (ADR-021 G.4, slice WS-E8.1; ADR-024 B.3). Off by default: the URL carries the session token ([SECURITY.md](../SECURITY.md)), so opening it is opt-in |
-| `--token-file <file>` | Also writes the URL with the page's token to the file, for a script (ADR-035 D.3; slice WS-MC3): created afresh, readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the serving line and removed at a clean stop and at `SIGINT` and `SIGTERM` — only while it is still the file this server wrote, so that a second server given the same path keeps its own. It replaces only an empty file or one manytalk wrote; a link, a directory or another file at the path is refused, exit 1, and so is the path of `--mcp-token-file`: each token has a file of its own |
+| `--token-file <file>` | Also writes the URL with the page's token to the file, for a script (ADR-035 D.3; slice WS-MC3): created afresh, readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the serving line and removed at a clean stop and at `SIGHUP`, `SIGINT` and `SIGTERM` — only while it is still the file this server wrote, so that a second server given the same path keeps its own. It replaces only an empty file or one manytalk wrote; a link, a directory or another file at the path is refused, exit 1, and so is the path of `--mcp-token-file`: each token has a file of its own |
 | `--mcp` | Also serves the image's MCP endpoint at `/mcp` ([below](#the-mcp-endpoint-at-mcp)) |
 | `--mcp-token-file <file>` | With `--mcp`: the file the MCP token is written to, alone — by default `~/.manytalk/tokens/<port>.mcp.token`, in the user's home and outside every project —, under `--token-file`'s rules; standard error names the file, never the token. Without `--mcp` a usage error |
 | `--mcp-tools all\|read` | With `--mcp`: every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md)) — browsing, the transcript, `image_info` and the diagnostics alone —, a boundary here: no request on `/mcp` evaluates, changes code or cancels, and the MCP token opens nothing else. Without `--mcp` a usage error |
@@ -705,16 +705,17 @@ the page's Stop server button (`server.stop`), stops it cleanly, exit 0. Standar
 `/dev/null` (`NUL` on Windows) or a file — a script's background job — stops nothing, so `nohup
 manytalk serve … &` keeps serving; start a background job of an interactive shell with
 `< /dev/null`. Ctrl-C ends the process at once. **Signals** (the administrator's decision D134;
-slice WS-MC3b): with a token file — `--token-file`, or the MCP token's under `--mcp` — `SIGINT`
-(Ctrl-C) and `SIGTERM` remove the files this server wrote and still holds, and the process then
-ends as the signal ended it before, its status the signal's (a shell reports 130 and 143) — the
-signal sent again by `/bin/kill`; where that cannot run (a minimal container without it), the
-process exits at once with 130 or 143 as an exit code, which a parent's `waitpid` tells from a
-signal —; a
-signal the process started ignoring — `SIGINT` in a script's background job — stays ignored, so
-such a job keeps serving through it, as before. `SIGKILL`, a crash and the terminal's closing
-(`SIGHUP`) leave the files; so does Ctrl-C in a Windows console, which ends the process with status
-`0xC000013A` and is not caught there.
+slices WS-MC3b and WS-K38): with a token file — `--token-file`, or the MCP token's under `--mcp` —
+`SIGINT` (Ctrl-C), `SIGTERM` and `SIGHUP` (the terminal closed) remove the files this server wrote
+and still holds, and the process then ends as the signal ended it before, its status the signal's
+(a shell reports 130, 143 and 129) — the signal sent again by `/bin/kill`; where that cannot run (a
+minimal container without it), the process exits at once with 130, 143 or 129 as an exit code,
+which a parent's `waitpid` tells from a signal —; a signal the process started ignoring — `SIGINT`
+in a script's background job, `SIGHUP` under `nohup` — stays ignored, so such a job keeps serving
+through it, as before. `SIGKILL` and a crash leave the files; so do Ctrl-C in a Windows console and
+the console's window closed, which end the process with status `0xC000013A` and are not caught
+there (catching them needs `SetConsoleCtrlHandler`, approved by the administrator's decision D139
+and to be built in slice WS-MC4's Windows visit; ADR-035's notes of slice WS-K38).
 
 #### Serving a project
 
@@ -732,7 +733,9 @@ superclass already defines, an override in effect (only a selector the class doe
 from the kernel may be added); removing a kernel method or a protocol holding one; defining a
 class into a kernel package, moving one into it, changing a kernel class's header or making a new
 version of it, removing a kernel class or a kernel package; a class named like a global the image
-binds (`Transcript`). Without `--project` nothing changes.
+binds (`Transcript`). Without `--project` nothing changes. A browser-only `serve --project` takes no
+project lock (the administrator's decision D139): several may serve one project, each writing its
+sources.
 
 #### The MCP endpoint at `/mcp`
 
@@ -774,17 +777,20 @@ is in <file>`.
   the endpoint failed on 500, both with JSON-RPC's internal error (-32603).
 - **Stopping** the server — a `stop` line, the end of a watched standard input, the page's Stop
   server button — closes every workspace with it and removes both token files (each only while it
-  is still this server's). `SIGINT` (Ctrl-C) and `SIGTERM` end the process at once, as before, and
-  remove both files first (D134; [above](#serve)); what ends it otherwise — `SIGKILL`, a crash,
-  `SIGHUP`, a Windows console's Ctrl-C — leaves them, and until the next start on that port
+  is still this server's). `SIGINT` (Ctrl-C), `SIGTERM` and `SIGHUP` end the process at once, as
+  before, and remove both files first (D134; [above](#serve)); what ends it otherwise — `SIGKILL`,
+  a crash, a Windows console's Ctrl-C — leaves them, and until the next start on that port
   `manytalk mcp header --port` prints a token no server accepts.
 - **The project's lock** (slice WS-MC3b): under `--project` the command takes `<dir>/build/mcp.lock`
   before it builds, as `manytalk mcp --project` does, so that one MCP endpoint writes the project's
   sources: a second Claude Code session in the project attaches to this server, and a `manytalk mcp
   --project` or a second `serve --project --mcp` for it is refused at once, exit 1, naming the
-  holder's pid. The clean stop releases it. On Windows the system's lock is held on
-  `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock
-  holds (slice WS-K35). `serve --project` without `--mcp` takes none.
+  holder's pid. The clean stop releases it, and so do a start that fails and a standard output
+  whose reader went away at the serving line (exit 141, the token files removed; slice WS-K38). On
+  Windows the system's lock is held on `<dir>/build/mcp.held` beside it, so that the pid in
+  `mcp.lock` stays readable while the lock holds (slice WS-K35). `serve --project` without `--mcp`
+  takes none (the administrator's decision D139, which also has the lock replaced by a design of
+  its own, slice WS-MV0).
 
 ### `mcp`
 
@@ -811,13 +817,16 @@ or printed unless `--web-port` asks (D.2).
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 **Stopping** ([ADR-035 C.3](adr/ADR-035-claude-code-mcp.md); the administrator's decision D127):
-the end of standard input, `SIGINT` and `SIGTERM` are a clean stop — every workspace's evaluation
+the end of standard input, `SIGINT`, `SIGTERM` and, since slice WS-K38, `SIGHUP` (the terminal
+closed) are a clean stop — every workspace's evaluation
 cancelled and every workspace closed, the Transcript drained to standard error, the messages
 handed to the output written, the lock released, exit 0. After a signal the image has 350 ms for
 its stop (Claude Code sends `SIGTERM` 100 ms after `SIGINT` and `SIGKILL` 400 ms after that), after
 the end of the input 5 s; a stop the image does not finish in time exits 1, the lock released all
 the same. A standard output whose reader went away is a stop too. On Windows Claude Code closes
-standard input and ends the process tree 300 ms later; nothing catches a signal there. Lines on
+standard input and ends the process tree 300 ms later; nothing catches a signal there, and a
+console's Ctrl-C ends the process at once (catching it needs `SetConsoleCtrlHandler`, approved by
+D139 and to be built in slice WS-MC4's Windows visit; ADR-035's notes of slice WS-K38). Lines on
 standard input longer than 1 MiB are dropped and answered as a parse error; blank lines are
 skipped. A signal during the start is acted on between its steps — the build and the image's load
 run to their end first —, and the command then stops before serving, exit 0.

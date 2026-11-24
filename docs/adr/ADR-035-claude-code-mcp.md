@@ -355,7 +355,9 @@ cancellation rule.
   standard error ends nothing (the review's m2). The token, which stdio does not need, is printed
   nowhere. `--trace-file <file>` (WS-MC1b) copies every line in and out to a file
   readable by its user alone, for reading a client's behaviour.
-- *Stop.* The end of standard input, and `SIGINT` or `SIGTERM`, are a clean stop: every workspace's
+- *Stop.* The end of standard input, and `SIGINT` or `SIGTERM` — or `SIGHUP`, a closed terminal, by
+  the administrator's decision D139, as built by WS-K38 with the same handler and flag —, are a
+  clean stop: every workspace's
   evaluation cancelled and every workspace closed, the `Transcript` service drained, the lock
   released, exit 0. That matters on macOS, where Claude Code does not close standard input but sends
   `SIGINT`, then `SIGTERM` 100 ms later and `SIGKILL` 400 ms after that; on Windows it closes
@@ -439,7 +441,10 @@ it for an authenticated server.
   the listener routes `POST /mcp` beside the page and `/ws`, and the endpoint starts with the
   server, with no workspace open. Under `--project` the command first takes C.3's project lock, as
   `manytalk mcp --project` does (amended as built by WS-MC3b): one endpoint writes a project's
-  sources, and a second Claude Code session in the project attaches to the running server.
+  sources, and a second Claude Code session in the project attaches to the running server. A
+  `serve --project` without `--mcp` takes none (the administrator's decision D139: "There should be
+  no "project lock""; WS-K38's notes), and the lock itself is to be replaced by a design of its own
+  (slice WS-MV0, an amendment of this record).
 - *An exchange* (amended as built by WS-MC3). Each `POST` is a connection task, as every request is
   today (one request per connection, `Connection: close`). It checks the request (D.3) and, for a
   modern request, the protocol headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` against
@@ -461,7 +466,8 @@ it for an authenticated server.
 - *Stop.* A `stop` line, the end of a watched standard input or **Stop server…** closes every
   workspace with the server; Claude Code retries five times, then marks the server failed.
   `SIGINT` and `SIGTERM` end the process at once, as before, after removing the token files (the
-  administrator's decision D134; as built by WS-MC3b). A restart
+  administrator's decision D134; as built by WS-MC3b), and so does `SIGHUP` (D139, as built by
+  WS-K38; one ignored at the start, under `nohup`, stays ignored). A restart
   makes both tokens afresh, and the client's helper reads the MCP token's new file (D.3).
 - *A crash* loses the image's state, as for the browser; the files keep every written change.
 - *Windows.* As `serve` today (ADR-024).
@@ -491,7 +497,8 @@ binds no port unless `--web-port` asks.
 - *The MCP token's file*: `--mcp-token-file <file>`, by default
   `~/.manytalk/tokens/<port>.mcp.token`, holds the MCP token alone — created afresh, readable by its
   user alone, removed at a clean stop and, by the administrator's decision D134 (WS-MC3b), at
-  `SIGINT` and `SIGTERM`. Its place is in the user's home and outside every project,
+  `SIGINT` and `SIGTERM`, and at `SIGHUP` (D139; WS-K38). Its place is in the user's home and
+  outside every project,
   because Claude Code reads files under its working directory without asking: a token in the project
   would be the agent's for the reading. On POSIX the file has mode 0600; on Windows the directory
   under the user's profile inherits the profile's owner-only ACL, which the slice verifies. The
@@ -1299,7 +1306,8 @@ The unconfirmed facts are marked (J.11).
 - **ADR-021** D.6 and D.8 (WS-AP1): under a project the grant is the application's sources root,
   the writer confined to the application's packages, B.5's refusals; G.1 (WS-CC1): the archive
   carries `claude-code/`.
-- **ADR-007** (WS-MC1a): a note that the endpoint adds no dependency.
+- **ADR-007** (WS-MC1a): a note that the endpoint adds no dependency; (WS-K38) a note that D127's
+  `signal` takes a third signal, `SIGHUP` (D139), with no foreign function added.
 - `docs/cli.md`, `docs/web-tools.md`, `SECURITY.md`, `docs/development.md`, the glossary, the
   README, `getting-started.md` and the CHANGELOG with each slice (G).
 
@@ -2773,3 +2781,152 @@ image suite under both executors and LevelZero's legs; in its quiet tail the ima
 request, and under GC stress at 15 workers a collection may fall between — not this slice's code,
 which none of the suite's heaps reaches. The same suite passed on main in WS-W1's run and twice
 more at 15b8b944 (1 828 passed each), so the test's race is left to its own follow-up.
+
+## Implementation notes of slice WS-K38 (ADR-035 C.3, C.5, D.3; 2026-11-24)
+
+On branch `ws-k38` from main 33c61197 (the integrator's brief of 2026-11-24, 09:39, kept outside
+the repository): three follow-ups of the host side that slice WS-MC3b recorded — the project's lock
+for a browser-only `serve --project` (its departure 6), `SIGHUP` (its departure 5) and a Windows
+console's Ctrl-C (its paragraph "Windows"), the last as a proposal for the administrator alone. The
+administrator decided all three on 2026-11-24 (D139, shown the slice's first hand-back): `SIGHUP`
+approved; `SetConsoleCtrlHandler` approved, to be built and tested in WS-MC4's Windows visit; the
+lock for a browser-only server refused, and withdrawn from the branch (10:13). C.3, C.5 and D.3 are
+amended above as built; ADR-007 carries the note of 2026-11-24 for `SIGHUP`.
+
+**1. The project's lock for a browser-only `serve --project`: built, then withdrawn (D139).** The
+slice found that a browser-only server writes back — B.5 binds its rules to "every tool under
+`--project`, the browser's included", and WS-AP1's test in `tests/serve.rs`,
+`a_project_is_served_and_its_write_back_confined_to_the_application`, writes
+`src/Shapes/Integer.extension.st` with no `--mcp` —, so that one beside a `manytalk mcp --project`
+is a second writer of one project, and had it take C.3's lock, refuse a second server and remove the
+leftover temporaries under it (commit 38a999e3). Asked, the administrator answered: "There should be
+no "project lock". Browsers should have a Model-View-Controller logic that updates views if display
+information changes. Likewise Claude Code needs a mechnism to detect other changes like he detects
+file changes when working on a file directory. And he should ask the user to approve such changes
+likewise."
+
+- *Withdrawn*: a browser-only `serve --project` takes no lock again, and no longer removes leftover
+  temporaries: without a lock it could remove another process's files.
+  The refusal's text, widened to name a browser-only holder, is back to WS-MC3b's.
+- *Unchanged*: the lock of `manytalk mcp --project` and `serve --project --mcp` (C.3, C.5; WS-MC1b,
+  WS-MC3b, WS-K35) stays as it is until its replacement — views that follow changes, and an agent
+  that detects other writers' changes and asks the user to approve them — is designed in slice
+  WS-MV0, an amendment of this record.
+- *Kept*: a standard output whose reader went away at the serving line ended `serve` where it stood
+  (`output::ending_on_broken_pipe`'s `exit(141)`), leaving the token files and, under `--project
+  --mcp`, the lock's pid (found by the slice's test of every stop). The command now returns 141
+  itself, so that its token files are removed and a lock it holds is released; with no lock there
+  is nothing to release, and none is assumed.
+
+**2. `SIGHUP`, a closed terminal** (WS-MC3b's departure 5; approved by D139).
+`mt_platform::TerminationSignal` gains `Hangup` (1, `HUP`, the same on macOS and Linux) and `ALL`;
+both wrappers install D127's handler, the same function and the same flag, for `SIGHUP`, `SIGINT`
+and `SIGTERM`; `end_by(Hangup)` ends the process by `SIGHUP` (its fallback 129). No foreign function
+and no `unsafe` block is added: the three signals go through the blocks that took two.
+
+- `manytalk serve`: with a token file, `SIGHUP` removes the files and ends the process as `SIGHUP`
+  ended it before, D134's path; `on_termination_unless_ignored` leaves an ignored `SIGHUP` ignored,
+  so `nohup manytalk serve … &` (`docs/web-tools.md`) keeps serving after its terminal closed, as
+  before. Without a token file nothing is caught, as before. When a terminal closes, the shell sends
+  `SIGHUP` to its jobs and the system to the foreground process group, and the standard input
+  watcher may read the input's end first: whichever comes first removes the files.
+- `manytalk mcp`: `SIGHUP` is C.3's clean stop — the channel's input ends, every workspace is
+  closed, the Transcript drained, `--web-port`'s token file removed and the lock released, exit 0.
+  `on_termination` catches it even when it was ignored, as it does `SIGINT` and `SIGTERM`
+  (WS-MC1b): a client starts the command and holds its pipes, so no `nohup` stands in its way.
+- ADR-007's list names functions, not signals; D127's and D134's rows name `SIGINT` and `SIGTERM`,
+  and D139 adds `SIGHUP`. ADR-007's note of 2026-11-24 cites D139.
+
+**3. A Windows console's Ctrl-C: approved (D139), to be built and tested in WS-MC4's Windows
+visit; nothing is built here.** *The gap*: nothing is caught on Windows (D127, "nothing is added on
+Windows"). Ctrl-C or Ctrl-Break in the console of a `manytalk serve`, and the console's window
+closed, end the process through the console's default handler, which calls `ExitProcess` (status
+`0xC000013A`, `STATUS_CONTROL_C_EXIT`), and leave the token files, as `SIGKILL` does elsewhere; a
+`manytalk mcp` started in a console skips its clean stop the same way, leaving the lock's pid and
+`--web-port`'s token file. Claude Code's own stop of a stdio server — standard input closed, the
+process tree ended 300 ms later — is not affected. The facts below are Microsoft's pages on
+`SetConsoleCtrlHandler`, `HandlerRoutine`, the close signal and the Ctrl-C and Ctrl-Break signals,
+read on 2026-11-24. The design WS-MC4 builds:
+
+- *The function*: `SetConsoleCtrlHandler` (`kernel32`: `BOOL WINAPI SetConsoleCtrlHandler(
+  PHANDLER_ROUTINE HandlerRoutine, BOOL Add)`), declared by hand in an `unsafe extern "system"`
+  block of `mt-platform`'s Windows module and linked `kind = "raw-dylib"`, as the crate's other
+  `kernel32` functions are; called once, `Add` TRUE, in one `unsafe` block with its `// SAFETY:`
+  comment (a function pointer to a handler that lives for the process). No dependency.
+- *The safe wrapper*: the Windows arms of `on_termination` and `on_termination_unless_ignored`
+  install the handler (`extern "system" fn(u32) -> i32`) and answer whether the call succeeded,
+  `true` where they answer `false` today; the console's events are told as the signals' meanings,
+  so that the callers do not change: `CTRL_C_EVENT` (0) and `CTRL_BREAK_EVENT` (1) as `Interrupt`,
+  `CTRL_CLOSE_EVENT` (2) as `Hangup`; `last_termination_signal` answers them. `end_by`'s Windows arm
+  exits with `0xC000013A`, the status the default handler gives, so that a parent reads what it read
+  before (D134's "exits as it does today").
+- *What the handler may do on its thread*: the system runs a handler on a thread it creates in the
+  process for each event, not in a signal's context; it may allocate, lock and wait, but another
+  thread may end the process under it, and console functions "may not work reliably" while a close
+  event is handled. It makes today's two atomic stores — the event's meaning, then the caller's flag
+  (D139: "its handler only setting the host loop's flag") — and then
+  - for `CTRL_C_EVENT` and `CTRL_BREAK_EVENT` answers TRUE at once (handled: no later handler runs,
+    the default `ExitProcess` does not), and the process goes on to the host's own stop, as after a
+    `SIGINT` on POSIX;
+  - for `CTRL_CLOSE_EVENT` — after which the system ends the process when the handler returns, TRUE
+    or FALSE, or after `SPI_GETHUNGAPPTIMEOUT`, 5 s by default — sleeps on the clock until the
+    host's own exit ends the process or 4 s have passed, then answers TRUE. `CTRL_LOGOFF_EVENT` and
+    `CTRL_SHUTDOWN_EVENT` reach services alone, and are answered FALSE.
+  It never panics (an unwinding out of an `extern "system"` function aborts), takes no lock of the
+  host's and writes nothing to the console.
+- *How the host loop sees it*: through the same flag as on POSIX. `manytalk mcp`'s channel ends its
+  input on the flag and C.3's clean stop runs, within 350 ms in a release build, well inside a close
+  event's 4 s; it then exits 0, where a console's Ctrl-C gave `0xC000013A` before — as a `SIGINT`
+  gives 0 on POSIX. `manytalk serve`'s `TokenFiles::catch_signals` starts its watcher on Windows too
+  (it returns at once there today); the watcher removes the files under their lock and calls
+  `end_by`.
+- *An ignored Ctrl-C*: a process whose parent ignores Ctrl-C (`SetConsoleCtrlHandler(NULL, TRUE)`,
+  an attribute its children inherit) has no handler called for it, so the server keeps ignoring it
+  without a call to tell, as `on_termination_unless_ignored` keeps an ignored `SIGINT`; Ctrl-Break
+  is never ignored. `AttachConsole`, `AllocConsole` and `FreeConsole` reset the handlers; manytalk
+  calls none.
+- *What WS-MC4's Windows visit tests*, on the administrator's Windows machine: (a) `serve --mcp
+  --token-file` in a console: Ctrl-C and Ctrl-Break remove both files and end it with `0xC000013A`;
+  (b) its console window closed: both files removed before the system ends the process, checked
+  from another console; (c) `manytalk mcp --project … --web-port 0 --token-file …` in a console:
+  Ctrl-C a clean stop, exit 0, the lock's pid cleared, the file removed; the window closed, the same
+  stop within the 4 s; (d) a server started with Ctrl-C ignored (by hand: `tests/serve.rs` cannot
+  set the attribute without a foreign function of its own) serving on through a Ctrl-C, a
+  Ctrl-Break still removing its files; (e) what Ctrl-C in Git Bash's mintty does to the native
+  program, recorded; (f) whether a Ctrl-C in Claude Code's own console reaches the stdio server it
+  started (a shared console sends `CTRL_C_EVENT` to every process attached to it), recorded — with
+  the handler it is the clean stop; (g) `cargo test -p manytalk` and `-p mt-platform` there, with a
+  unit test of the wrapper that calls the handler directly and reads the flag.
+- *The question* put to the administrator — approve `SetConsoleCtrlHandler`, (a) build it in WS-MC4
+  (recommended) or (b) leave Ctrl-C ending both commands at once — was answered (a) by D139.
+
+**Tests.** `mt-platform`: `a_termination_signal_sets_the_flag_and_ends_nothing` sends `SIGHUP` too
+and reads `Hangup`; the names' test reads `Hangup`'s 1 and `HUP` and `ALL`'s order.
+`tests/serve.rs`: `sighup_removes_the_token_files_and_ends_serve_as_before` (D134's two servers on
+one MCP token file, as for `SIGINT` and `SIGTERM`; the status that of `/bin/sleep` ended by
+`SIGHUP`), and `a_serving_line_without_a_reader_removes_the_token_files_and_releases_the_lock`: a
+browser-only `serve --project --token-file` and a `serve --project --mcp` with both token files,
+each started with its standard output's reader gone, end 141 with their files removed; the first
+creates no lock file (D139), the second leaves `mcp.lock` cleared. It replaces the withdrawn chain
+of starts that tested the browser-only lock after each kind of stop. `tests/mcp.rs`:
+`sighup_stops_cleanly_while_an_evaluation_runs` (exit 0, the Transcript drained, the lock released,
+the next start taking it). None was run on Windows: the Windows machine is back on 2026-11-26.
+
+**Checks** (the release machine, 2026-11-24 10:16, after the withdrawal; debug builds, the machine
+shared with other slices): `tests/serve.rs` 35 legs, `tests/mcp.rs` 14, `tests/cli.rs` 4, the
+binary's 89 unit tests and `mt-platform`'s 35 pass; clippy (`-D warnings`, all targets) of
+`manytalk` and `mt-platform` for macOS and for `x86_64-pc-windows-msvc`, rustdoc (`-D warnings`)
+of both for both, rustfmt, `tools/docs_check.py` and `tools/cli_doc_check.py` are clean.
+Indicative, not measurements: a `SIGHUP` ended the first `serve` of its leg in 21 ms, and `manytalk
+mcp`'s clean stop after one took 120 ms with an evaluation running.
+
+**Departures and decisions of the slice, each with its reason.**
+
+1. *`SIGHUP` respects an inherited `SIG_IGN` in `serve` alone*: `serve` keeps D134's rule (nothing a
+   signal did before changes, `nohup` included); `mcp`'s wrapper catches every signal it is given,
+   as WS-MC1b built it.
+2. *The serving line's broken pipe returns through the command* (found by the test of every exit
+   path): the token files, and the lock's pid where there is a lock, stayed behind it.
+3. *Withdrawn by D139*: the browser-only server's lock and, with it, the removal of leftover
+   temporaries under it (the first version's departures 1 and 3).
+4. *Nothing is built for Windows* (item 3): D139 places the build in WS-MC4's Windows visit.

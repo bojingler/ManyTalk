@@ -49,9 +49,9 @@
 //! manytalk serve … &` keeps serving whatever happens to its input. A background job of an
 //! interactive shell still has the terminal as its input: reading it would suspend the process
 //! (`SIGTTIN`), so such a job is started with `< /dev/null` (`docs/getting-started.md`). Ctrl-C
-//! (or any signal) still ends the process at once, with the status it always had — `SIGINT` and
-//! `SIGTERM` now remove the token files first ([below](#signals-d134-slice-ws-mc3b)) —; the image
-//! on disk is never touched. On Windows
+//! (or any signal) still ends the process at once, with the status it always had — `SIGHUP`,
+//! `SIGINT` and `SIGTERM` now remove the token files first ([below](#signals-d134-slice-ws-mc3b))
+//! —; the image on disk is never touched. On Windows
 //! (ADR-024 B.2) the same rule holds through `GetFileType` (the platform crate's `file_type`): a
 //! console or Git Bash's pseudo-terminal is a terminal, a pipe or a socket is watched, the `NUL`
 //! device — Windows' `/dev/null` — and a file are not; the hint leaves out the end-of-input key,
@@ -111,22 +111,26 @@
 //! `~/.manytalk/tokens/<port>.mcp.token`, outside every project). Each opens its own routes
 //! alone. Both files are created afresh, readable by their user alone (mode 0600 on POSIX; a
 //! directory made for them 0700), written before the serving line, so that a script that read the
-//! line finds them, and removed at a clean stop and at `SIGINT` and `SIGTERM` (below); standard
-//! error names the MCP token's file, never the token. `Host` is checked on every route and `Origin`
-//! on `/ws` and `/mcp` (`HttpRequestHandler`).
+//! line finds them, and removed at a clean stop and at `SIGHUP`, `SIGINT` and `SIGTERM` (below);
+//! standard error names the MCP token's file, never the token. `Host` is checked on every route
+//! and `Origin` on `/ws` and `/mcp` (`HttpRequestHandler`).
 //!
 //! **The project's lock** (C.3; slice WS-MC3b, n6 of WS-MC3's review): under `--project --mcp` the
 //! command takes `<dir>/build/mcp.lock` before it builds, as `manytalk mcp --project` does
 //! ([`crate::mcp::ProjectLock`]), so that one MCP endpoint writes a project's sources: a second
 //! Claude Code session attaches to this server over HTTP, and a `manytalk mcp --project` or a
 //! second `serve --project --mcp` for the project is refused at once, naming the holder. The clean
-//! stop releases it; a process that ends otherwise leaves its pid, and the system's lock goes with
-//! it. `serve --project` without `--mcp`, the browser alone, takes none, as before.
+//! stop releases it, and so do a start that fails and a standard output whose reader went away at
+//! the serving line (slice WS-K38); a process that ends otherwise leaves its pid, and the system's
+//! lock goes with it. `serve --project` without `--mcp`, the browser alone, takes none, as before:
+//! the administrator's decision D139 withdrew slice WS-K38's lock for it ("There should be no
+//! project lock"; the lock's replacement is slice WS-MV0's design).
 //!
 //! # Signals (D134; slice WS-MC3b)
 //!
-//! The administrator's decision D134: once a token file is to be written, `SIGINT` and `SIGTERM`
-//! make the command remove the token files it wrote and still holds — each only while it is still
+//! The administrator's decision D134: once a token file is to be written, `SIGINT` and `SIGTERM` —
+//! and since slice WS-K38 `SIGHUP`, the terminal closed — make the command remove the token files
+//! it wrote and still holds — each only while it is still
 //! this process's file, holding its token (`mcp::OwnFile`) —, and then end as the signal ended it
 //! before: no clean stop, no message, the same status for its parent. Before the first file is
 //! written the command starts a watcher thread and installs, with
@@ -134,14 +138,17 @@
 //! `signal`); the watcher looks at the flag every [`TERMINATION_POLL`], removes the files under
 //! their list's lock, which it holds to the end so that no file is written after, and calls
 //! [`mt_platform::end_by`] — the signal's default disposition put back and the signal sent again by
-//! `/bin/kill`, a process; where that cannot run, an exit with 130 or 143, an exit code a parent
-//! tells from the signal —, so the process ends at once wherever its main thread is. A signal the
-//! process started ignoring stays ignored (a background job of a script has `SIGINT` ignored, and
-//! `serve … &` went on serving through it). Without a token file — no `--mcp`, no `--token-file` —
-//! nothing is caught. `SIGKILL`, a crash, `SIGHUP` (the terminal closed) and, on Windows, a
-//! console's Ctrl-C (exit status `0xC000013A`; catching it would need a foreign function D127 does
-//! not cover) still end the process at once and leave the files: the next start on the port
-//! replaces a default MCP token file.
+//! `/bin/kill`, a process; where that cannot run, an exit with 129, 130 or 143, an exit code a
+//! parent tells from the signal —, so the process ends at once wherever its main thread is. A
+//! signal the process started ignoring stays ignored (a background job of a script has `SIGINT`
+//! ignored, and `serve … &` went on serving through it; `nohup manytalk serve …` has `SIGHUP`
+//! ignored and goes on serving after its terminal closed). Without a token file — no `--mcp`, no
+//! `--token-file` — nothing is caught. `SIGKILL`, a crash and, on Windows, a console's Ctrl-C or
+//! its window closed (exit status `0xC000013A`; catching it needs `SetConsoleCtrlHandler`, not yet
+//! built — ADR-035's notes of slice WS-K38 hold the design) still
+//! end the process at once and leave the files: the next start on the port replaces a default MCP
+//! token file. (D139 approved `SetConsoleCtrlHandler` for them, to be built and tested in slice
+//! WS-MC4's Windows visit.)
 //!
 //! # Output policy (SECURITY.md)
 //!
@@ -502,9 +509,9 @@ impl Tokens {
     }
 }
 
-/// The termination flag `SIGINT` and `SIGTERM` set once the handler of
-/// [`mt_platform::on_termination`] is installed, before the first token file is written (the
-/// administrator's decision D134).
+/// The termination flag `SIGHUP`, `SIGINT` and `SIGTERM` set once the handler of
+/// [`mt_platform::on_termination_unless_ignored`] is installed, before the first token file is
+/// written (the administrator's decision D134; `SIGHUP` since slice WS-K38).
 static TERMINATION: AtomicBool = AtomicBool::new(false);
 
 /// How often the termination watcher looks at [`TERMINATION`] (D134): a signal ends the process
@@ -517,7 +524,8 @@ fn lock_files(files: &Mutex<Vec<crate::mcp::OwnFile>>) -> MutexGuard<'_, Vec<cra
 }
 
 /// The token files of a start (D.3), removed at a clean stop and at a start that fails — and, since
-/// the administrator's decision D134, at `SIGINT` and `SIGTERM` — each only while it is still the
+/// the administrator's decision D134, at `SIGINT` and `SIGTERM`, since slice WS-K38 at `SIGHUP` —
+/// each only while it is still the
 /// file this process wrote, holding its token (the review of slice WS-MC3, m2): a second server
 /// given the same path since keeps its own live file. The list is shared with the termination
 /// watcher ([`watch_termination`]), which removes the files under the list's lock and ends the
@@ -525,15 +533,15 @@ fn lock_files(files: &Mutex<Vec<crate::mcp::OwnFile>>) -> MutexGuard<'_, Vec<cra
 #[derive(Debug, Default)]
 struct TokenFiles {
     files: Arc<Mutex<Vec<crate::mcp::OwnFile>>>,
-    /// Whether the first write catches `SIGINT` and `SIGTERM` (D134): the command's files do; a
-    /// unit test's do not, so that its process keeps the signals' default.
+    /// Whether the first write catches `SIGHUP`, `SIGINT` and `SIGTERM` (D134): the command's files
+    /// do; a unit test's do not, so that its process keeps the signals' default.
     catch_signals: bool,
     /// Whether the signals are caught already.
     caught: bool,
 }
 
 impl TokenFiles {
-    /// The command's files, whose first write catches `SIGINT` and `SIGTERM` (D134).
+    /// The command's files, whose first write catches `SIGHUP`, `SIGINT` and `SIGTERM` (D134).
     fn catching_signals() -> TokenFiles {
         TokenFiles {
             catch_signals: true,
@@ -573,9 +581,10 @@ impl TokenFiles {
     }
 
     /// D134: on macOS and Linux starts the termination watcher and then installs the handler of
-    /// `SIGINT` and `SIGTERM`, which only sets [`TERMINATION`]; the watcher removes the files and
-    /// ends the process. A signal the process ignores stays ignored — `manytalk serve … &` in a
-    /// script starts with `SIGINT` ignored, and it does not end there, as before. The watcher
+    /// `SIGHUP`, `SIGINT` and `SIGTERM`, which only sets [`TERMINATION`]; the watcher removes the
+    /// files and ends the process. A signal the process ignores stays ignored — `manytalk serve …
+    /// &` in a script starts with `SIGINT` ignored, `nohup manytalk serve …` with `SIGHUP`, and it
+    /// does not end there, as before. The watcher
     /// comes first, so that no signal is caught without one to act on it: a watcher that cannot
     /// start leaves the signals' default, as on Windows, where nothing is caught (D127's scope:
     /// Ctrl-C in a console ends the process at once there and leaves the files).
@@ -589,17 +598,17 @@ impl TokenFiles {
             .spawn(move || watch_termination(&files));
         if watcher.is_err() || !mt_platform::on_termination_unless_ignored(&TERMINATION) {
             errln!(
-                "manytalk serve: cannot catch SIGINT and SIGTERM; they end the process at once and leave the token files"
+                "manytalk serve: cannot catch SIGHUP, SIGINT and SIGTERM; they end the process at once and leave the token files"
             );
         }
     }
 }
 
-/// The termination watcher (the administrator's decision D134): once `SIGINT` or `SIGTERM` has set
-/// [`TERMINATION`], removes the token files this process wrote and still holds — under the list's
-/// lock, held to the end, so that no file is written after it — and ends the process as the
-/// signal ends one that does not catch it ([`mt_platform::end_by`]): the status its parent reads is
-/// the one it read before D134, and nothing else is done — no stop, no message.
+/// The termination watcher (the administrator's decision D134): once `SIGHUP`, `SIGINT` or
+/// `SIGTERM` has set [`TERMINATION`], removes the token files this process wrote and still holds —
+/// under the list's lock, held to the end, so that no file is written after it — and ends the
+/// process as the signal ends one that does not catch it ([`mt_platform::end_by`]): the status its
+/// parent reads is the one it read before D134, and nothing else is done — no stop, no message.
 fn watch_termination(files: &Mutex<Vec<crate::mcp::OwnFile>>) {
     while !TERMINATION.load(Ordering::Acquire) {
         std::thread::sleep(TERMINATION_POLL);
@@ -744,7 +753,7 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     // C.3's lock (slice WS-MC3b; n6 of WS-MC3's review): one MCP endpoint writes a project's
     // sources, whether `manytalk mcp` serves it over stdio or this command over HTTP — a second
     // Claude Code session attaches to this server, or is refused by the lock as `manytalk mcp`
-    // refuses it.
+    // refuses it. A browser-only server takes none (the administrator's decision D139).
     let lock = match (&project, args.mcp) {
         (Some(project), true) => Some(crate::mcp::ProjectLock::take(
             &project.project.dir.join("build"),
@@ -754,7 +763,9 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     };
     let mut files = TokenFiles::catching_signals();
     let result = serve_with(args, project.as_ref(), &tokens, &mut files);
-    // A start that failed leaves no token file behind; a clean stop removes them too.
+    // A start that failed leaves no token file behind; a clean stop removes them too, and so does
+    // a serving line whose reader went away (slice WS-K38); each releases the lock when there is
+    // one.
     files.remove();
     if let Some(lock) = lock {
         lock.release();
@@ -916,14 +927,21 @@ fn serve_with(
 
     let stdin = stdin_kind();
     {
-        // A reader of standard output that went away ends the server quietly (slice WS-K7,
-        // `crate::output`); any other failure is the start's error, as before.
+        // A reader of standard output that went away ends the server quietly with the status of
+        // slice WS-K7 (`crate::output`), here through the command's own return, so that the token
+        // files are removed and, under `--project --mcp`, the project's lock released (slice
+        // WS-K38); any other failure is the start's error, as before.
         let mut out = std::io::stdout().lock();
         let written = writeln!(out, "serving {url}")
             .and_then(|()| writeln!(out, "{}", stdin.hint()))
             .and_then(|()| out.flush());
         drop(out);
-        crate::output::ending_on_broken_pipe(written).map_err(|error| error.to_string())?;
+        match written {
+            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+                return Ok(ExitCode::from(crate::output::BROKEN_PIPE_STATUS as u8));
+            }
+            written => written.map_err(|error| error.to_string())?,
+        }
     }
     // `--open` (ADR-021 G.4; off by default): launch the default browser on the printed URL, after
     // the `serving …` line so the token is on standard output first. The URL carries the token and

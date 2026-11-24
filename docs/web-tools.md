@@ -86,8 +86,9 @@ nohup target/release/manytalk serve --port 8790 > build/serve.log 2>&1 < /dev/nu
 
 Ctrl-C (or any signal) still ends the process at once: the operating system closes the listener
 and the connections, and the image file is untouched either way. Since the administrator's
-decision D134 (slice WS-MC3b) `SIGINT` and `SIGTERM` first remove the token files a server with
-`--token-file` or `--mcp` wrote ([the command line](cli.md#serve)).
+decision D134 (slice WS-MC3b) `SIGINT` and `SIGTERM` — since slice WS-K38 `SIGHUP` too, the
+terminal closed — first remove the token files a server with `--token-file` or `--mcp` wrote ([the
+command line](cli.md#serve)). Under `nohup`, as above, `SIGHUP` stays ignored.
 
 ## The main menu
 
