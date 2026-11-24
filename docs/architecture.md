@@ -2554,8 +2554,8 @@ mcp` is a front — the project's lock, the leftover temporaries, `SIGINT` and `
 slice WS-K38 `SIGHUP` too) caught by `mt-platform`'s `on_termination`, the line channel — and a
 body, which builds and loads the image
 and serves until the channel's input ends, knowing nothing of the process that started it, so that
-a supervisor can run it as a child (WS-RJ2, below). The channel's reader and writer threads move lines and
-nothing else; the image takes and puts them through two host primitives, `stdioReadLine` and
+a supervisor can run it as a child (WS-RJ2, below). The channel's reader and writer threads move
+lines and nothing else; the image takes and puts them through two host primitives, `stdioReadLine` and
 `stdioWriteLine`, which the host grants to the process that serves the endpoint alone
 (`Host::admits`). That process first runs the setup — the sources writer and, with `--web-port`,
 the listener — and is then re-armed with the carrier's `serve`, so that the process-owned endpoint

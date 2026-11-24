@@ -389,6 +389,9 @@ cancellation rule.
 - *A crash* is a stop without the drain: Claude Code marks the server failed, and **Reconnect** in
   `/mcp` starts a fresh image from the files. What lived only in the image — objects, handles,
   changes made by evaluation and not written (F.3) — is gone; every written change is in the files.
+  (As built by WS-RJ2, J.6: `manytalk mcp` is a supervisor, which restarts a crashed or hung image
+  inside and answers the calls in flight; Claude Code marks the server failed only after three
+  restarts within ten minutes.)
 - *The browser on the same image* (optional): `--web-port <n> --token-file <file>` (the two go
   together) also starts the listener, so the developer can open the tools on the agent's image; the
   URL with its token goes to the file alone (D.3), and standard error names the file. A tab's
@@ -481,7 +484,10 @@ it for an authenticated server.
   administrator's decision D134; as built by WS-MC3b), and so does `SIGHUP` (D139, as built by
   WS-K38; one ignored at the start, under `nohup`, stays ignored). A restart
   makes both tokens afresh, and the client's helper reads the MCP token's new file (D.3).
-- *A crash* loses the image's state, as for the browser; the files keep every written change.
+- *A crash* loses the image's state, as for the browser; the files keep every written change. (As
+  built by WS-RJ2, J.6, J5 (b): under `--project` the server is a supervisor that binds the port
+  once and keeps it and both tokens across its child's restarts — a restart of the server still
+  makes them afresh, a restart of its image does not.)
 - *Windows.* As `serve` today (ADR-024).
 
 ### D. Security (item 4; ADR-008's amendment)
@@ -1139,6 +1145,13 @@ one to one, and a unit is defined by the image:
   platform work but sends every tab back to a new URL, and its window still lets a squatter serve a
   page to a tab that reconnects. Without supervision the person restarts the server, which recovers
   at its start the same way.
+- *As built by WS-RJ2* (its notes below): the parent re-executes its own binary as the child
+  (`MANYTALK_SUPERVISED`), and under HTTP it keeps the listening socket by **forwarding**: each
+  child binds a private listener on 127.0.0.1, adopted into `mt-net`, and the parent copies every
+  connection's bytes there once it has read the child's greeting, a per-child secret — standard
+  library alone, no foreign function; the inheritance and `WSADuplicateSocket` above were not
+  needed. The requests in flight are answered by the parent; the recovery's report comes with the
+  next reply.
 
 **J.7 Claude Code's rewind.** `/rewind` restores the files Claude Code's file-editing tools changed,
 as they were at a prompt's checkpoint; a file changed otherwise is an external change it does not
@@ -4778,3 +4791,119 @@ restart. Begun 2026-11-24 18:46; the design below 18:58, before the code.
 - *The writer's marker* (D140 K6 (b), WS-MV5): the parent takes it and holds it across every
   restart, so that no other process takes writing over meanwhile; the child takes none and is
   told by the start line whether it writes.
+
+**What was built** (19:36).
+
+- **The supervisor** (`crates/manytalk/src/supervisor.rs`, new). The roles and `MANYTALK_SUPERVISED`; the frames
+  of the pipe pair; the child's side — the demultiplexer of its standard input (messages fed to the
+  channel, `t` lines' lengths, the start line, `stop`), the reporter thread (health lines, `ready`
+  with the recovered unit and, under `serve`, the private port), the `mcp` child over a fed channel;
+  the parent's side — the children started and their pipes' threads, the watchdog (`Watch`), the
+  requests in flight and their deadlines per workspace (`Tracker`), the answers it composes, the
+  restarts and their limit, the `mcp` parent's loop over the client's channel and the signals, and
+  `serve`'s held port (`serve_http`: the acceptor, one thread pair a connection, the greeting read
+  and compared in constant time, a half-close passed on, a `POST /mcp` kept to be answered should
+  its child die, a request's deadline read there too).
+- **`manytalk mcp`** (`mcp.rs`): the front is the parent — its lock, signals, leftovers and trace
+  as before, then `supervisor::mcp` —, and `child` runs `body` unchanged over the channel its pipe
+  feeds; `HostProgress` reads the shared heap's open round and the unit the journal recovered to;
+  `Body::restarted` is the host's word `restarted`.
+- **`manytalk serve`** (`serve.rs`): `--project --mcp` is supervised (`supervised`), the port bound
+  by the parent, the token files and the serving line written once the first child is ready
+  (`announce`, factored out of the body); the child (`child`) takes the tokens, the port and its
+  greeting from the start line, and `serve_with` binds its private listener, has the session adopt
+  it and hands the doit its handle (`McpHttp serveOn:listenerHandle:…`), its stop the parent's
+  word, its progress reported.
+- **`mt-net`**: `ServicePool::adopt_listener` (and `SyncNet`'s), a loopback listener the host bound
+  adopted into the handle table with an optional greeting, which the accept writes on every
+  connection before it answers the handle; `Session::adopt_listener` reaches it (`host.rs`'s
+  `NetPool`, `session.rs`: small changes, noted).
+- **`channel.rs`**: `Channel::fed` and its `Feeder` (the child's input, the parent's output);
+  `Channel::over` is the tests' now.
+- **The crash edge** (`journal/read.rs`'s `Reading::recovery_target`, `McpEndpoint >> keepsOffer`
+  and `stopJournal`), and `Journal::recovered_unit`.
+- **The corpus** (`Mcp-Server`, small and marked): `McpHttp class >> serveOn:listenerHandle:…`,
+  `McpEndpoint >> failUnknown:for:` and `restarted` (an unknown handle after a restart answers
+  `closed`, "the image restarted"), `image_info`'s `restarted`, `keepsOffer`; their class
+  comments.
+
+**Departures and decisions of the slice, each with its reason.**
+
+1. *Forwarding, not inheritance* (J.6 named inheritance on POSIX and `WSADuplicateSocket` on
+   Windows): std passes a socket to a child only as its standard input, output or error, which the
+   pipe pair needs; Windows needs a foreign function or an `unsafe` conversion of a socket to a
+   handle. Forwarding over a private loopback hop is std alone, the same code on both systems, at
+   two threads and one copy a connection. Multiplexing the bytes over the pipe pair would need a
+   virtual socket in `mt-net` with flow control per connection.
+2. *The greeting*, written by `mt-net` at the accept, authenticates the hop: without it a process
+   that bound a dead child's port — between its death and the parent's noticing — would receive a
+   reconnecting client's request with its token.
+3. *The parent composes the answers to the requests in flight* (J.6: "answered with a tool error
+   … the report of J.4 follows"): an HTTP request's connection dies with its child, so only the
+   parent can answer it, and one composer serves both transports and a server without a journal.
+   The answer names the unit recovered to; the recovery's report comes with the next reply.
+4. *A legacy stdio session goes on* by sending the client's `initialize` — under an id of the
+   parent's, its response swallowed — and `notifications/initialized` to each new child: it keeps
+   the capabilities the client declared (elicitation) and needs no journal. A legacy HTTP session
+   ends with its image (`404`, after which a client starts a new one).
+5. *Every unknown handle answers `closed` after a restart* (J.6: "a workspace's handle answers
+   'closed: the image restarted'"): the new image does not know the old handles; a handle that
+   never existed reads the same then.
+6. *A child whose parent vanished without a word ends at once* (`std::process::exit`), with no
+   clean stop: a child left stopping would write the journal and the files while the next start
+   takes the project — a killed `manytalk mcp` or `serve` always ended so, and the next start
+   recovers. Every orderly stop is a control line (`stop`: `signal` or `input`).
+7. *The end of the input's stop counts from the child's own input end* (its phase `stopping`), so
+   that what the client sent before closing its input is answered, as in one process.
+8. *A first start that never served is no restart*: a build that fails is the command's failure,
+   as before.
+9. *No `mt-heap` flag*: a collection leads a safepoint round, and `SharedHeap::in_progress`, the
+   handshake's, is readable from any thread (J.9's "a flag of `mt-heap`'s").
+10. *The deadlines simplified*: a progress notification restarts its call's count; `run_tests`'
+    whole cap rather than per-test extensions; a client message the strict JSON reader of the
+    journal does not read (a number with a fraction, say) is forwarded untracked — no deadline, no
+    answer at a crash.
+11. *On Windows the child is a process group of its own* (`CREATE_NEW_PROCESS_GROUP`, std's
+    `creation_flags`), so that a console's Ctrl-C reaches the parent alone.
+12. *The watchdog's numbers* (J.11) are judgements: 5 s of silence, 10 s without a slice (120 s
+    in a round), 30 s for a browsing call; debug builds three times as long.
+
+**Not built, recorded.** `manytalk mcp --web-port`'s listener is the child's: a restart binds the
+port again with a new page token (as WS-RJ1's rewind), since the page's token is made in the image
+there; holding it needs the front to make it, as `serve` does. `rewind_image` under `serve --mcp`
+stays refused: the rewind's record lives in the process that recovered, and a new child would need
+it through the start line. The writer's marker (WS-MV5): the parent keeps the lock across every
+restart, the child takes none, and the start line has room for the parent's word on whether the
+child writes (the coordination note to WS-MV5, kept outside the repository).
+
+**Tests.** `tests/supervisor.rs`, five legs over real processes: a child killed by `SIGKILL` in
+the middle of an `evaluate` (the call answered `restarted`, "crashed", "recovered to unit 0"; the
+old handle `closed`, the image restarted; a new workspace evaluates; the legacy session goes on;
+`image_info`'s `restarted`; the lock the parent's; a clean stop after); a child stopped by
+`SIGSTOP` (no line for the silence's limit, the kill, the call answered "hung"); three restarts and
+a fourth kill (the call answered "was not restarted", exit 1); the crash edge (a crash, a session
+that ends with no reply, a start by hand with `/dev/null` for input — no `stop` line after either
+—, then a session whose `image_info` carries the offered evaluation, whose stop ends the session);
+`serve --project --mcp` killed while a `POST /mcp` evaluates (answered `restarted` by the parent,
+in the modern era's form; the next requests on the same port with the same MCP token and page
+token, the files unchanged, the lock the parent's, a `stop` line stopping it, the files removed).
+All but the `SIGSTOP` leg compile for Windows and kill with `taskkill /F`. Unit tests: the frames,
+the frame writer, the tracker (deadlines, workspaces, an elicitation's hold, the replay), the
+answers in both eras, the watchdog, the restart limit, the capture of a `POST /mcp`, the greeting's
+compare; `read.rs`' recovery target; `mt-net`'s adopted listener (greeted connections, a plain
+listener's none, loopback alone); the setup doit with a handle.
+
+**Checks** (the release machine, shared with other slices; debug builds but the suite):
+`manytalk`'s unit tests 113, `tests/cli.rs` 4, `tests/journal.rs` 5, `tests/mcp.rs` 16,
+`tests/serve.rs` 36, `tests/supervisor.rs` 5 pass; `mt-net`'s pool tests; clippy (`-D warnings`,
+all targets) of `manytalk` and `mt-net` for macOS and `x86_64-pc-windows-msvc`; rustdoc (`-D
+warnings`) of both for both; rustfmt; `tools/docs_check.py`, `tools/cli_doc_check.py`; the image
+suite once on the release binary over a fresh image, the reference executor: 2026 tests, 1896
+passed, 130 skipped, none failed (60.5 s, not a measurement).
+
+**For WS-MC4's Windows visit** (untested there): the child started with `CREATE_NEW_PROCESS_GROUP`
+— a console's Ctrl-C reaching the parent alone once `SetConsoleCtrlHandler` is built (D139) —;
+`TerminateProcess` as the kill and a pipe's end reaching the child when its parent is ended;
+Claude Code's stop (standard input closed, the tree ended 300 ms later) over two processes; the
+forwarding and the greeting on Windows' loopback, and whether another process can bind the private
+port beside the child (`SO_REUSEADDR`), which the greeting answers; `tests/supervisor.rs` there.

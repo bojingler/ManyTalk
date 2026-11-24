@@ -28,9 +28,9 @@
 //!
 //! The child's reporter thread writes a health line every [`HEALTH_EVERY`]: the body's phase, its
 //! slices, how long ago the last ended ([`crate::mcp::HostProgress`]) and whether a safepoint round
-//! — a collection — is open. The parent takes the child for hung ([`Watch::verdict`]) when no line
-//! came for [`SILENCE_LIMIT`]; while it serves, when no slice ended for [`SLICE_LIMIT`] and no round
-//! is open ([`ROUND_LIMIT`] while one is); and when a request got no answer within its own
+//! — a collection — is open. The parent takes the child for hung ([`Watch::verdict`]) when no
+//! line came for [`SILENCE_LIMIT`]; while it serves, when no slice ended for [`SLICE_LIMIT`] and
+//! no round is open ([`ROUND_LIMIT`] while one is); and when a request got no answer within its own
 //! deadline ([`Tracker`]): [`BROWSING_LIMIT`] for a browsing call, `evaluate`'s `timeoutSeconds`
 //! and [`MARGIN`], `run_tests`' cap and [`MARGIN`], a call naming a workspace counted from the
 //! answer to the call before it in that workspace; every deadline held while the child builds or
@@ -48,7 +48,23 @@
 //! reach the new child first, the response to the parent's copy swallowed, so that its session
 //! goes on. [`RESTARTS`] restarts within [`RESTART_WINDOW`] stop the restarting: the requests in
 //! flight are answered so, and the parent exits 1. A first child that never got ready is no
-//! restart: its status is the command's.
+//! restart: its status is the command's. A child whose parent vanished without a word — killed,
+//! crashed — ends at once, with no clean stop, as a killed `manytalk mcp` always ended; every
+//! orderly stop is a control line.
+//!
+//! # The held port (`serve --project --mcp`, J5 (b))
+//!
+//! The parent binds 127.0.0.1:`<port>` once and keeps it, with both tokens, across every restart
+//! ([`serve_http`]). Each child binds a private listener on 127.0.0.1 at a free port, which its
+//! host adopts into `mt-net` with a **greeting** — a secret of 16 bytes of entropy, fresh for each
+//! child, handed to it in the start line —, written on every connection it accepts before the image
+//! reads anything (`mt_net::ServicePool::adopt_listener`). The parent accepts each connection on
+//! the held port, waits for a child that serves, connects to its private port and forwards nothing
+//! before it read the greeting and compared it in constant time; then it copies the bytes both
+//! ways, a half-close passed on, so that a closed stream still cancels its request. A `POST /mcp`
+//! whose child died before a byte of its response came back is answered by the parent once the next
+//! child serves, or the restarting stopped; its own deadline is watched there. Standard library
+//! alone: no foreign function, the same code on every system.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsString;
@@ -1379,7 +1395,8 @@ impl Parent {
                     self.restarts.count()
                 );
                 *running = next;
-                // Prior restart causes not yet answered stay with their requests; the latest says why.
+                // The held requests are answered once this child is ready, naming the latest
+                // cause.
                 self.restarting = Some(what.to_string());
                 None
             }

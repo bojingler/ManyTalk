@@ -110,10 +110,10 @@ use mt_process::Termination;
 use mt_sched::Clock;
 
 use crate::channel::{Channel, Ended};
-#[cfg(doc)]
-use crate::supervisor;
 use crate::project::{ProjectArgs, ResolvedProject};
 use crate::session::{Outcome, RuntimeOptions, Session, ensure_image};
+#[cfg(doc)]
+use crate::supervisor;
 
 /// How long one slice of the executor runs before the host loop looks at the channel again: short,
 /// since a signal's stop has [`STOP_AFTER_SIGNAL`] in all.
