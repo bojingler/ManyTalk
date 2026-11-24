@@ -5120,3 +5120,13 @@ against a model that acts deliberately, and by what?
 The author's recommendation: (a) first, the smallest change that makes the rest mean something,
 then the follow-up slice for the list; (b) as a question for the specification, since without it
 the list's sites stay to be closed one by one.
+
+Checks of the second review's fixes (21:30): `Mcp-Server`, `Web-Server` and `Web-Tools` under the
+reference and the parallel executor (326 each, 0 failed); the image suite once on a fresh image
+(2 038, 0 failed); `Conformance-LevelZero` under `--level0` (48 passed, 34 broad-only skipped) and
+`--level0=broad` (82 passed), since the kernel's table gained `objectClassOf` (a Level 0 guard,
+`corpus/PRIMITIVES.md`'s none rows); `cargo test -p mt-interp` and `-p mt-facilities`; `manytalk`'s
+`--test serve` (38) and `--test mcp` (16); clippy and rustdoc for `mt-interp` and `manytalk`,
+rustfmt, `manytalk lint corpus`, `tools/docs_check.py`; phase H refused and its control unchanged,
+phase I's `'tools'` refused (its actor started through `privateSpawn:spec:` carries no writer, and
+its install passes: the stated residue).
