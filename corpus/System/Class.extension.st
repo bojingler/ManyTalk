@@ -46,11 +46,9 @@ Class >> primBind [
 	before := RuntimeDiagnostics codeModificationEpoch.
 	bound := Smalltalk at: self name asSymbol ifAbsent: [ nil ].
 	self privateBind.
-	SystemChangeNotifier notify: (SystemChange
-		kind: ((bound notNil and: [ bound isClass and: [ bound ~~ self ] ]) ifTrue: [ #classVersioned ] ifFalse: [ #classDefined ])
-		ofClass: self
-		since: before
-		advances: 1)
+	(bound notNil and: [ bound isClass and: [ bound ~~ self ] ])
+		ifTrue: [ SystemChangeNotifier notify: (SystemChange kind: #classVersioned ofClass: self replacing: bound since: before advances: 1) ]
+		ifFalse: [ SystemChangeNotifier notify: (SystemChange kind: #classDefined ofClass: self replacing: nil since: before advances: 1) ]
 ]
 
 { #category : #'*System' }

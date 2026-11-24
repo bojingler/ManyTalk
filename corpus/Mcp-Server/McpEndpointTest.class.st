@@ -835,6 +835,26 @@ McpEndpointTest >> testAPrimitivesChangeIsAnInstalledEntry [
 ]
 
 { #category : #'tests - journal' }
+McpEndpointTest >> testTheRecoveryTextNamesWhatIsNotRecovered [
+	"The review of slice WS-MV1, m5: now that an evaluation's primDefine:, primBind and kin leave #installed entries, the class and global changes recovery does not make again — the report's notRecovered — are in the text the model reads, not in the structured report alone."
+	| report text |
+	report := Dictionary new
+		at: 'unit' put: 2;
+		at: 'reason' put: 'crash';
+		at: 'files' put: Dictionary new;
+		at: 'installed' put: #();
+		at: 'skipped' put: #();
+		at: 'notRecovered' put: {
+			Dictionary new at: 'seq' put: 7; at: 'kind' put: 'classDefined'; at: 'className' put: 'Probe'; yourself.
+			Dictionary new at: 'seq' put: 8; at: 'kind' put: 'globalBound'; at: 'className' put: 'ProbeGlobal'; yourself };
+		yourself.
+	text := endpoint textOfRecovery: report.
+	self assert: (text includesSubstring: 'Not recovered').
+	self assert: (text includesSubstring: 'seq 7 classDefined Probe').
+	self assert: (text includesSubstring: 'seq 8 globalBound ProbeGlobal')
+]
+
+{ #category : #'tests - journal' }
 McpEndpointTest >> testAFullFeedLeavesAGapEntryAndTheReplySaysSo [
 	"A feed of 16 records and an evaluation that binds a global 100 times: the records the feed missed are a #gap entry through the journal's one seam, in their place, every record accounted for; the reply's notWritten and the workspace's next report say that changes were lost and that the client should re-read."
 	| journal handle other var before var after entries gaps var reply var report |

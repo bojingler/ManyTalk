@@ -4,15 +4,15 @@ subscribeCountingGaps: (since slice WS-MC1a; ADR-035 J.9) subscribes a SharedQue
 
 Since slice WS-MV1 (ADR-035 K.2, K.3; the administrator's decision D140) I am the image's one ordered stream of code changes and the dependency registry:
 - seq: I number what I publish — my published count, in acceptance order (§15.3) — and hand subscribers and dependents a copy of each record carrying its seq and its package (SystemChange >> published:package:; an extension method's package from its category, CodeRegistry >> packageOfChange:). The record's origin, writer and package say who made it and what it concerns.
-- The ring: I keep the latest ringCapacity records (1 024) for replay. changesSince: aSeq answers { latest seq. the records after aSeq } — or { latest. nil. how many were missed } when aSeq is older than the ring —, and subscribeCountingGaps:since: subscribes a counting queue and replays onto it in one turn, the missed ones told by a gap mark, so that nothing published meanwhile is lost or repeated (the browser's changes.subscribe { since }). latestSeq answers the seq published last.
-- The backstop: every change announces itself — the code-modification primitives' own selectors announce since WS-MV1 —, and I count the code-modification epoch's advances the records cover (SystemChange >> advances) against the epoch itself, from the moment something listens (base: a subscriber or a registration after none, or a new life of the image, whose epoch starts again at 0). A shortfall that a flush finds and that no record arriving before the next flush makes up — a record whose since is older than the first flush's epoch counts for it, since a record may arrive after its change by the time its process takes —, is a change through a private primitive method that announced nothing: the next flush publishes it as a gap, a gap mark to every counting queue and every dependent (ServiceSubscribers >> addGap:, CodeRegistry >> addGap:), so that they read again. A late record after a gap so declared is counted, never subtracted: more notices, never fewer.
+- The ring: I keep the latest ringCapacity records (1 024) for replay. changesSince: aSeq answers { latest seq. the records after aSeq } — or { latest. nil. how many were missed } when aSeq is older than the ring —, and subscribeCountingGaps:since: subscribes a counting queue and replays onto it in one turn, the missed ones told by a gap mark, so that nothing published meanwhile is lost or repeated (the browser's changes.subscribe { since }). latestSeq answers the seq published last. Since the review of slice WS-MV1 (n3) the stream has a life, the run of the image it belongs to (life), which subscribeCountingGaps:since:life: compares with a page's: seq goes on from the saved image's in every run, so a since of another life is replayed as a gap and the whole ring. A counting queue keeps its last place for a gap mark (m1).
+- The backstop: every change announces itself — the code-modification primitives' own selectors announce since WS-MV1, and their private methods do too when anything but the build's load step or the code-modifying classes sends them (Behavior isCodeModifyingCaller:, the primitives' own check) —, and I count the code-modification epoch's advances the records cover (SystemChange >> advances) against the epoch itself, from the moment something listens (base: a subscriber or a registration after none, or a new life of the image, whose epoch starts again at 0). The advances no record covers when a flush looks — a primitive method a program compiled under another name, which announces nothing — are published at that flush as a gap, a gap mark to every counting queue and every dependent (ServiceSubscribers >> addGap:, CodeRegistry >> addGap:), so that they read again. A record that arrives after its change by the time its process takes, past a flush, shows as a gap first and is counted when it comes, never subtracted: more notices, never fewer.
 - The registry (CodeRegistry; ADR-035 K.2, K5 (a)): register:for:base:implicit:, unregister:for:, releaseDependent: and registrationsOf: reach my turns, which keep the table of CodeAspect dependents (CodeAspect >> addDependent:), match every record I publish against it and deliver it as update:with:from: — after my subscribers, who stay dependents of every aspect.
 
 Since slice WS-C8.1 I also remember, for every method change I publish, the epoch of the method's last change under { className. side. selector }: lastChangeEpochOf:side:selector: is a request that answers it (or nil) once every change notified before it has been handled — so it reflects every change announced before the request, whoever made it, through PackageManager or the direct path. PackageManager's staleness check of a save is that question (ADR-021 C.2: the method changed since the epoch the requester read it at)."
 Class {
 	#name : #SystemChangeNotifier,
 	#superclass : #IdentityObject,
-	#instVars : [ 'subscribers', 'published', 'methodChanges', 'ring', 'ringCapacity', 'registry', 'base', 'covered', 'pending', 'checkEpoch', 'lastEpoch' ],
+	#instVars : [ 'subscribers', 'published', 'methodChanges', 'ring', 'ringCapacity', 'registry', 'base', 'covered', 'life', 'checkEpoch', 'lastEpoch' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -120,6 +120,21 @@ SystemChangeNotifier class >> subscribeCountingGaps: aQueueReference since: aSeq
 	^ (Service request: #subscribeCountingGaps:since: with: aQueueReference with: aSeqOrNil) value
 ]
 
+{ #category : #stream }
+SystemChangeNotifier class >> subscribeCountingGaps: aQueueReference since: aSeqOrNil life: aLifeOrNil [
+	"A request: as subscribeCountingGaps:since:, a since of another life (life) replayed as a gap and the whole ring; answers { latest seq. life } (the review of slice WS-MV1, n3: seq goes on from the saved image's in every run, so a page's since names its life too)."
+	(ServiceSubscribers isSubscriber: aQueueReference) ifFalse: [ ^ InvalidArgument signal: 'a change subscriber is an ActorReference or the SharedReference of a SharedQueue' ].
+	self isActive ifFalse: [ ^ { 0. nil } asReadOnlyCopy ].
+	^ (Service request: #subscribeCountingGaps:since:life: withArguments: (Array with: aQueueReference with: aSeqOrNil with: aLifeOrNil)) value
+]
+
+{ #category : #stream }
+SystemChangeNotifier class >> life [
+	"A request: the stream's life, a number each run of the image has of its own, which a since must come with (n3); nil while the service is not active."
+	self isActive ifFalse: [ ^ nil ].
+	^ (Service request: #life) value
+]
+
 { #category : #registry }
 SystemChangeNotifier class >> register: aCodeAspect for: aDependent base: aSeqOrNil implicit: aBoolean [
 	"Register aDependent with aCodeAspect from the base aSeqOrNil (CodeRegistry >> register:for:base:implicit:ring:latest:); a one-way message, ordered with the caller's own changes. Answers aDependent (slice WS-MV1)."
@@ -225,7 +240,6 @@ SystemChangeNotifier >> epochNow [
 	(lastEpoch notNil and: [ now < lastEpoch ]) ifTrue: [
 		base := 0.
 		covered := 0.
-		pending := 0.
 		checkEpoch := 0 ].
 	lastEpoch := now.
 	^ now
@@ -237,8 +251,21 @@ SystemChangeNotifier >> rebase [
 	base := RuntimeDiagnostics codeModificationEpoch.
 	lastEpoch := base.
 	covered := 0.
-	pending := 0.
 	checkEpoch := base
+]
+
+{ #category : #stream }
+SystemChangeNotifier >> life [
+	"A request: the stream's life (the review of slice WS-MV1, n3) — the run of the image it belongs to, named by when that run began, the wall clock's milliseconds less the run's own (RuntimeDiagnostics heap's elapsedMillis): the same through a run, another in the next, since seq goes on from the saved image's in every run, so that a page's since names its run too. Kept once read; two readings of one run differ by the time between the two clocks, far below the two seconds within which they are taken for one; 0 where the host serves no clock."
+	| clock elapsed start |
+	clock := SystemChange clockMillis.
+	clock isNil ifTrue: [ ^ life ifNil: [ 0 ] ].
+	elapsed := [ RuntimeDiagnostics heap at: 7 ] on: Error do: [ :error | error return: nil ].
+	elapsed isNumber ifFalse: [ ^ life ifNil: [ life := clock ] ].
+	start := clock - elapsed truncated.
+	(life notNil and: [ (start - life) abs < 2000 ]) ifTrue: [ ^ life ].
+	life := start.
+	^ life
 ]
 
 { #category : #backstop }
@@ -249,29 +276,24 @@ SystemChangeNotifier >> isListened [
 
 { #category : #backstop }
 SystemChangeNotifier >> account: aSystemChange [
-	"Count the advances aSystemChange covers; one whose epoch before is older than the last check's makes up that check's shortfall first."
-	| since |
+	"Count the advances aSystemChange covers."
 	self epochNow.
-	covered := covered + aSystemChange advances.
-	since := aSystemChange since ifNil: [ aSystemChange epoch - aSystemChange advances ].
-	since < checkEpoch ifTrue: [ pending := (pending - aSystemChange advances) max: 0 ]
+	covered := covered + aSystemChange advances
 ]
 
 { #category : #backstop }
 SystemChangeNotifier >> checkUnannounced [
-	"At a flush: a shortfall the last check found and no record made up since was a change that announced nothing — published as a gap —; then the shortfall now is kept for the next check. Answers the gap published, 0 when none."
-	| now gap shortfall |
+	"At a flush: the epoch's advances since the base that no record covers are changes that announced nothing — published as a gap at once, at the first flush that sees them (the review of slice WS-MV1, M1: a gate's one flush must see them) —; a record that arrives later, its process held between its primitive and its record, is counted then, the count clamped, never subtracted. Answers the gap published, 0 when none."
+	| now shortfall |
 	now := self epochNow.
-	gap := pending.
-	gap > 0 ifTrue: [
-		covered := covered + gap.
-		subscribers addGap: gap.
-		registry addGap: gap ].
 	shortfall := now - base - covered.
+	shortfall > 0 ifTrue: [
+		covered := covered + shortfall.
+		subscribers addGap: shortfall.
+		registry addGap: shortfall ].
 	shortfall < 0 ifTrue: [ covered := now - base ].
-	pending := shortfall max: 0.
 	checkEpoch := now.
-	^ gap
+	^ shortfall max: 0
 ]
 
 { #category : #stream }
@@ -289,6 +311,22 @@ SystemChangeNotifier >> changesSince: aSeq [
 	oldest := ring isEmpty ifTrue: [ published + 1 ] ifFalse: [ ring first seq ].
 	since < (oldest - 1) ifTrue: [ ^ { published. nil. oldest - 1 - since } asReadOnlyCopy ].
 	^ { published. (ring select: [ :each | each seq > since ]) asArray asReadOnlyCopy } asReadOnlyCopy
+]
+
+{ #category : #stream }
+SystemChangeNotifier >> subscribeCountingGaps: aQueueReference since: aSeqOrNil life: aLifeOrNil [
+	"A request (the class side's): subscribe and replay in one turn — a since of another life than this one (n3) replays the whole ring after a gap mark of at least one, so that the page reads its views again —; answers { latest seq. life }."
+	| latest |
+	self isListened ifFalse: [ self rebase ].
+	(aSeqOrNil isInteger and: [ aLifeOrNil notNil and: [ aLifeOrNil ~= self life ] ])
+		ifTrue: [
+			subscribers
+				addCounting: aQueueReference
+				replaying: ring asArray
+				missed: (ring isEmpty ifTrue: [ 1 ] ifFalse: [ (ring first seq - 1) max: 1 ]).
+			^ { published. self life } asReadOnlyCopy ].
+	latest := self subscribeCountingGaps: aQueueReference since: aSeqOrNil.
+	^ { latest. self life } asReadOnlyCopy
 ]
 
 { #category : #stream }

@@ -7,7 +7,7 @@ My kinds (kinds), each made by a class-side message:
 - #implementors and #senders — the query lists of a selector (implementorsOf:, sendersOf:), #references — the methods that refer to a class (referencesTo:);
 - #class and #package, coarse — anything of a whole class, either side (wholeClass:), or of a whole package (wholePackage:), the aspects a bounded registry coarsens to (coarse).
 
-aspectsTouchedBy:packageOf: answers, most specific first, the aspects a change touches (K.2's matching): a method change its method; its side's protocols when a selector came or went or its category changed; the implementors of its selector when it came or went; the senders of every selector and the references to every class the replaced or the new method names in its literal frame (blocks' included); its class and its package, the replaced method's package too. A class change its definition, comment, its package's classes, its class and its package; a global's binding the references to it and the class of its name; a package change its record, the packages, its classes and the package. What a class's removal or new version and a package's removal end besides is the registry's (CodeRegistry >> deliver:).
+aspectsTouchedBy:packageOf: answers, most specific first, the aspects a change touches (K.2's matching): a method change its method; its side's protocols when a selector came or went or its category changed; the implementors of its selector when it came or went; the senders of every selector and the references to every class the replaced or the new method names in its literal frame (blocks' included); its class and its package, the replaced method's package too. A class change its definition, comment, its package's classes, its class and its package, and — a definition, a declaration, a new version or a removal — the implementors, senders and references lists of the methods it added, replaced or removed, the classes the record names (SystemChange >> classes; the review of slice WS-MV1, m2); a global's binding the references to it and the class of its name; a package change its record, the packages, its classes and the package. What a class's removal or new version and a package's removal end besides is the registry's (CodeRegistry >> deliver:).
 
 I define no =, hash or new of my own (spec §1.7.4); my factories build me over basicNew and complete."
 Class {
@@ -134,6 +134,7 @@ CodeAspect class >> aspectsTouchedBy: aSystemChange packageOf: aBlock [
 		add value: (self definitionOf: class).
 		add value: (self commentOf: class).
 		aSystemChange package isNil ifFalse: [ add value: (self classesOf: aSystemChange package) ].
+		self listsOfMethodsOf: aSystemChange classes do: add.
 		add value: (self wholeClass: class).
 		aSystemChange package isNil ifFalse: [ add value: (self wholePackage: aSystemChange package) ].
 		^ aspects asArray ].
@@ -147,6 +148,17 @@ CodeAspect class >> aspectsTouchedBy: aSystemChange packageOf: aBlock [
 		add value: (self referencesTo: class).
 		add value: (self wholeClass: class) ].
 	^ aspects asArray
+]
+
+{ #category : #matching }
+CodeAspect class >> listsOfMethodsOf: someClasses do: aBlock [
+	"Evaluate aBlock with the query lists the methods of someClasses, either side, are in — the implementors of their selectors, the senders of what their literal frames name, the references to the classes they name —: what a class's definition, new version or removal changes in those lists (the review of slice WS-MV1, m2)."
+	someClasses do: [ :each |
+		{ each. each class } do: [ :behavior |
+			behavior methodDictionary keysAndValuesDo: [ :selector :method |
+				aBlock value: (self implementorsOf: selector).
+				(self selectorsNamedBy: method) do: [ :sent | aBlock value: (self sendersOf: sent) ].
+				(self classesReferredToBy: method) do: [ :name | aBlock value: (self referencesTo: name) ] ] ] ]
 ]
 
 { #category : #matching }

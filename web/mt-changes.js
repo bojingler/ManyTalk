@@ -277,7 +277,7 @@ class ChangeLog {
     const since = this.#seq;
     let answer;
     try {
-      answer = await client.request('changes.subscribe', since === null ? {} : { since });
+      answer = await client.request('changes.subscribe', since === null ? {} : (this.#life === null ? { since } : { since, life: this.#life }));
     } catch {
       return; // An image without the stream: nothing to log.
     }

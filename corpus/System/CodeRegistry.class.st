@@ -1,6 +1,6 @@
 "I am the dependency registry of ADR-035 K.2 (the administrator's decision D140, K1 (b), K3 (a), K5 (a); slice WS-MV1): the table of classic Smalltalk's dependents, held by SystemChangeNotifier's service as part of its behaviour — only its turns, one at a time in acceptance order (§13.1, §15.3), read or change me, so that the notifications follow the one order of the changes, and the table is no mutable global (ADR-014). A registration is a CodeAspect (the model), a CodeDependent's owner (the dependent), its base — the stream's seq the dependent read the aspect at — and whether it is implicit (a read's) or explicit (a watch's).
 
-- register:for:base:implicit:ring:latest: registers, one dependent per owner (another target retargets it). An aspect a registered whole class already covers is not registered again. A registration whose base is older than a change of its aspect still in the ring — a change that fell between the read and the registration — has the change delivered at once (the latest such); a base older than the ring itself has a gap mark delivered at once, since what it missed cannot be told.
+- register:for:base:implicit:ring:latest: registers, one dependent per owner and view (CodeDependent >> key; another target retargets it; since the review of slice WS-MV1, m4, a tab's views are dependents of their own, one view's removeDependent: never dropping another's). An aspect a registered whole class already covers is not registered again. A registration whose base is older than a change of its aspect still in the ring — a change that fell between the read and the registration — has the change delivered at once (the latest such); a base older than the ring itself has a gap mark delivered at once, since what it missed cannot be told.
 - deliver: matches a published change against the registrations (CodeAspect aspectsTouchedBy:packageOf:, and for a class's removal or new version every registered aspect naming the class, for a package's removal every one naming the package) and delivers it once to each dependent so found, from the most specific aspect it registered (update:with:from:, or the triple on its queue; CodeDependent says what a target receives). The owner's own change (SystemChange >> isMadeBy:) is not delivered to it and re-bases the registrations it touched to its seq. A removed target's registrations end once its removal was delivered: a method's with #methodRemoved, every one naming a class with #classRemoved, naming a package with #packageRemoved.
 - The bounds (K.2): an owner holds at most its dependent's limit (2 000 for a workspace, 500 for a tab); beyond, the class with the most registrations of its parts (methods, definition, comment, protocols) is coarsened to the whole class — less precise: more notices, never fewer —, repeatedly, and then the oldest implicit registrations go first (the oldest of any kind when none is implicit), which a { #dropped. n. nil } notice tells the owner. A queue target holds at most its capacity of undelivered notices — a workspace's noticeLimit, 100 —, beyond which it is told by one gap mark.
 - unregister:for: drops one registration, release: every registration of an owner (a workspace's close, a tab's retirement: the registrations end with their workspace or tab), addGap: tells every dependent that changes went unannounced (the notifier's backstop), flushGaps puts every pending gap mark that now has room, registrationsOf: counts an owner's registrations by kind.
@@ -35,7 +35,7 @@ CodeRegistry >> size [
 
 { #category : #accessing }
 CodeRegistry >> owners [
-	"The owners holding registrations, sorted."
+	"The dependents' keys holding registrations — their owners, a view's with the view —, sorted."
 	^ entries keys asArray sorted
 ]
 
@@ -45,50 +45,72 @@ CodeRegistry >> register: anAspect for: aDependent base: aSeqOrNil implicit: aBo
 	| dependent var entry base |
 	(anAspect isKindOf: CodeAspect) ifFalse: [ ^ self ].
 	dependent := CodeDependent on: aDependent.
-	entry := entries at: dependent owner ifAbsent: [ nil ].
+	entry := entries at: dependent key ifAbsent: [ nil ].
 	entry isNil
 		ifTrue: [
 			entry := CodeRegistryEntry on: dependent.
-			entries at: dependent owner put: entry ]
+			entries at: dependent key put: entry ]
 		ifFalse: [ entry retarget: dependent ].
 	base := (aSeqOrNil isInteger and: [ aSeqOrNil >= 0 ]) ifTrue: [ aSeqOrNil min: aLatestSeq ] ifFalse: [ aLatestSeq ].
 	(entry covers: anAspect) ifTrue: [ ^ self ].
 	stamp := stamp + 1.
 	entry register: anAspect base: base implicit: aBoolean == true stamp: stamp.
-	self index: anAspect owner: entry owner.
+	self index: anAspect owner: entry key.
 	self deliverAtOnce: entry aspect: anAspect base: base ring: someChanges.
 	self bound: entry
 ]
 
 { #category : #registering }
 CodeRegistry >> unregister: anAspect for: aDependentOrOwner [
-	"Drop the registration of anAspect that aDependentOrOwner's owner holds, if any."
-	| owner entry |
-	owner := CodeDependent ownerWordOf: aDependentOrOwner.
-	entry := entries at: owner ifAbsent: [ ^ self ].
+	"Drop the registration of anAspect that aDependentOrOwner holds — that dependent's, a view's alone (the review of slice WS-MV1, m4: one view's removeDependent: never drops another's) —, if any."
+	| key entry |
+	key := CodeDependent keyOf: aDependentOrOwner.
+	entry := entries at: key ifAbsent: [ ^ self ].
 	(entry includes: anAspect) ifFalse: [ ^ self ].
 	entry remove: anAspect.
-	self unindex: anAspect owner: owner.
-	entry size = 0 ifTrue: [ entries removeKey: owner ]
+	self unindex: anAspect owner: key.
+	entry size = 0 ifTrue: [ entries removeKey: key ]
 ]
 
 { #category : #registering }
 CodeRegistry >> release: aDependentOrOwner [
-	"Drop every registration of aDependentOrOwner's owner: its workspace closed, its tab retired (K.2)."
-	| owner entry |
-	owner := CodeDependent ownerWordOf: aDependentOrOwner.
-	entry := entries removeKey: owner ifAbsent: [ ^ self ].
-	entry aspects do: [ :each | self unindex: each owner: owner ]
+	"Drop the registrations of aDependentOrOwner: a dependent with a view, that view's; an owner word or a dependent without one, every view's of the owner — its workspace closed, its tab retired (K.2)."
+	((aDependentOrOwner isKindOf: CodeDependent) and: [ aDependentOrOwner view notNil ])
+		ifTrue: [ ^ self releaseKey: aDependentOrOwner key ].
+	(self entriesOf: (CodeDependent ownerWordOf: aDependentOrOwner)) do: [ :each | self releaseKey: each key ]
+]
+
+{ #category : #registering }
+CodeRegistry >> releaseKey: aKey [
+	"Drop every registration of the dependent aKey names."
+	| entry |
+	entry := entries removeKey: aKey ifAbsent: [ ^ self ].
+	entry aspects do: [ :each | self unindex: each owner: aKey ]
+]
+
+{ #category : #registering }
+CodeRegistry >> entriesOf: anOwnerWord [
+	"The entries of every view of anOwnerWord's."
+	^ entries values select: [ :each | each owner = anOwnerWord ]
+]
+
+{ #category : #registering }
+CodeRegistry >> entriesNamedBy: aDependentOrOwner [
+	"A dependent with a view: its entry; an owner word or a dependent without one: every view's of the owner."
+	((aDependentOrOwner isKindOf: CodeDependent) and: [ aDependentOrOwner view notNil ])
+		ifTrue: [ ^ (entries at: aDependentOrOwner key ifAbsent: [ nil ]) ifNil: [ #() ] ifNotNil: [ :entry | { entry } ] ].
+	^ self entriesOf: (CodeDependent ownerWordOf: aDependentOrOwner)
 ]
 
 { #category : #registering }
 CodeRegistry >> registrationsOf: aDependentOrOwner [
 	"An owner's registrations counted by kind: a read-only Array of read-only { kind. count } pairs in CodeAspect kinds' order, the kinds it holds alone."
-	| entry counts |
-	entry := entries at: (CodeDependent ownerWordOf: aDependentOrOwner) ifAbsent: [ ^ #() ].
+	| named counts |
+	named := self entriesNamedBy: aDependentOrOwner.
+	named isEmpty ifTrue: [ ^ #() ].
 	counts := OrderedCollection new.
 	CodeAspect kinds do: [ :kind | | count |
-		count := (entry aspects select: [ :each | each kind == kind ]) size.
+		count := named inject: 0 into: [ :sum :entry | sum + (entry aspects select: [ :each | each kind == kind ]) size ].
 		count > 0 ifTrue: [ counts add: { kind. count } asReadOnlyCopy ] ].
 	^ counts asArray asReadOnlyCopy
 ]
@@ -97,7 +119,7 @@ CodeRegistry >> registrationsOf: aDependentOrOwner [
 CodeRegistry >> registrationOf: anAspect for: aDependentOrOwner [
 	"{ base. implicit } of the registration, as a read-only Array, or nil (the tests read it)."
 	| entry info |
-	entry := entries at: (CodeDependent ownerWordOf: aDependentOrOwner) ifAbsent: [ ^ nil ].
+	entry := entries at: (CodeDependent keyOf: aDependentOrOwner) ifAbsent: [ ^ nil ].
 	info := entry registrationOf: anAspect.
 	info isNil ifTrue: [ ^ nil ].
 	^ { info at: 1. info at: 2 } asReadOnlyCopy
@@ -124,16 +146,16 @@ CodeRegistry >> deliver: aSystemChange [
 	found := Dictionary new.
 	order := OrderedCollection new.
 	touched do: [ :aspect |
-		(index at: aspect ifAbsent: [ #() ]) do: [ :owner |
-			(found includesKey: owner) ifFalse: [
-				found at: owner put: aspect.
-				order add: owner ] ] ].
-	order do: [ :owner | | entry |
-		entry := entries at: owner ifAbsent: [ nil ].
+		(index at: aspect ifAbsent: [ #() ]) do: [ :key |
+			(found includesKey: key) ifFalse: [
+				found at: key put: aspect.
+				order add: key ] ] ].
+	order do: [ :key | | entry |
+		entry := entries at: key ifAbsent: [ nil ].
 		entry isNil ifFalse: [
-			(aSystemChange isMadeBy: owner)
+			(aSystemChange isMadeBy: entry owner)
 				ifTrue: [ entry rebase: touched to: aSystemChange seq ]
-				ifFalse: [ (entry deliver: aSystemChange aspect: (found at: owner)) ifFalse: [ self release: owner ] ] ] ].
+				ifFalse: [ (entry deliver: aSystemChange aspect: (found at: key)) ifFalse: [ self releaseKey: key ] ] ] ].
 	self endRegistrationsRemovedBy: aSystemChange
 ]
 
@@ -167,7 +189,7 @@ CodeRegistry >> deliverAtOnce: anEntry aspect: anAspect base: aBase ring: someCh
 	someChanges reverseDo: [ :each |
 		each seq <= aBase ifTrue: [ ^ self ].
 		((each isMadeBy: anEntry owner) not and: [ self change: each touches: anAspect ]) ifTrue: [
-			(anEntry deliver: each aspect: anAspect) ifFalse: [ self release: anEntry owner ].
+			(anEntry deliver: each aspect: anAspect) ifFalse: [ self releaseKey: anEntry key ].
 			^ self ] ]
 ]
 
@@ -183,16 +205,26 @@ CodeRegistry >> endRegistrationsRemovedBy: aSystemChange [
 	aSystemChange kind == #packageRemoved ifTrue: [
 		index keysDo: [ :aspect | aspect package == aSystemChange className ifTrue: [ ended add: aspect ] ] ].
 	ended do: [ :aspect |
-		(index at: aspect ifAbsent: [ #() ]) copy do: [ :owner | self unregister: aspect for: owner ] ]
+		(index at: aspect ifAbsent: [ #() ]) copy do: [ :key | self unregisterKey: key aspect: aspect ] ]
+]
+
+{ #category : #delivering }
+CodeRegistry >> unregisterKey: aKey aspect: anAspect [
+	"Drop the registration of anAspect the dependent aKey names holds."
+	| entry |
+	entry := entries at: aKey ifAbsent: [ ^ self ].
+	entry remove: anAspect.
+	self unindex: anAspect owner: aKey.
+	entry size = 0 ifTrue: [ entries removeKey: aKey ]
 ]
 
 { #category : #delivering }
 CodeRegistry >> addGap: anInteger [
 	"Tell every dependent that anInteger changes went unannounced, by a gap mark (the notifier's backstop)."
 	anInteger > 0 ifFalse: [ ^ self ].
-	entries keys do: [ :owner | | entry |
-		entry := entries at: owner ifAbsent: [ nil ].
-		(entry notNil and: [ (entry gap: anInteger) not ]) ifTrue: [ self release: owner ] ]
+	entries keys do: [ :key | | entry |
+		entry := entries at: key ifAbsent: [ nil ].
+		(entry notNil and: [ (entry gap: anInteger) not ]) ifTrue: [ self releaseKey: key ] ]
 ]
 
 { #category : #delivering }
@@ -203,17 +235,43 @@ CodeRegistry >> flushGaps [
 
 { #category : #bounds }
 CodeRegistry >> bound: anEntry [
-	"Keep anEntry within its dependent's limit (K.2's bounds): coarsen the class with the most registrations of its parts while that frees any, then drop the oldest implicit ones — the oldest of any kind when none is — and tell the owner how many."
-	| var dropped |
-	anEntry size <= anEntry limit ifTrue: [ ^ self ].
-	[ anEntry size > anEntry limit and: [ self coarsenIn: anEntry ] ] whileTrue.
-	dropped := 0.
-	[ anEntry size > anEntry limit ] whileTrue: [ | oldest |
-		oldest := anEntry oldest.
-		anEntry remove: oldest.
-		self unindex: oldest owner: anEntry owner.
-		dropped := dropped + 1 ].
-	dropped > 0 ifTrue: [ (anEntry tellDropped: dropped) ifFalse: [ self release: anEntry owner ] ]
+	"Keep anEntry's owner — all its views' registrations together — within its dependent's limit (K.2's bounds): coarsen the class with the most registrations of its parts in anEntry, then in the owner's other views, while that frees any; then drop the oldest implicit registrations of the owner's — the oldest of any kind when none is — and tell each view how many of its own went."
+	| views dropped |
+	views := self entriesOf: anEntry owner.
+	(self sizeOf: views) <= anEntry limit ifTrue: [ ^ self ].
+	[ (self sizeOf: views) > anEntry limit and: [ (self coarsenIn: anEntry) or: [ views anySatisfy: [ :each | each ~~ anEntry and: [ self coarsenIn: each ] ] ] ] ] whileTrue.
+	dropped := Dictionary new.
+	[ (self sizeOf: views) > anEntry limit ] whileTrue: [ | victim oldest |
+		victim := self oldestIn: views.
+		oldest := victim oldest.
+		victim remove: oldest.
+		self unindex: oldest owner: victim key.
+		dropped at: victim key put: (dropped at: victim key ifAbsent: [ 0 ]) + 1 ].
+	dropped keysAndValuesDo: [ :key :count | | victim |
+		victim := entries at: key ifAbsent: [ nil ].
+		victim isNil ifFalse: [
+			victim size = 0 ifTrue: [ entries removeKey: key ].
+			(victim tellDropped: count) ifFalse: [ self releaseKey: key ] ] ]
+]
+
+{ #category : #bounds }
+CodeRegistry >> sizeOf: someEntries [
+	^ someEntries inject: 0 into: [ :sum :each | sum + each size ]
+]
+
+{ #category : #bounds }
+CodeRegistry >> oldestIn: someEntries [
+	"The entry among someEntries whose registration goes first: the one holding the oldest implicit registration, else the oldest of all."
+	| var best var bestImplicit |
+	best := nil.
+	bestImplicit := nil.
+	someEntries do: [ :each | | var info |
+		each size > 0 ifTrue: [
+			info := each registrationOf: each oldest.
+			(info at: 2)
+				ifTrue: [ (bestImplicit isNil or: [ (info at: 3) < ((bestImplicit registrationOf: bestImplicit oldest) at: 3) ]) ifTrue: [ bestImplicit := each ] ]
+				ifFalse: [ (best isNil or: [ (info at: 3) < ((best registrationOf: best oldest) at: 3) ]) ifTrue: [ best := each ] ] ] ].
+	^ bestImplicit ifNil: [ best ]
 ]
 
 { #category : #bounds }
@@ -229,8 +287,8 @@ CodeRegistry >> coarsenIn: anEntry [
 	parts := anEntry aspects select: [ :each | each isOfClass and: [ each className == best ] ].
 	stamp := stamp + 1.
 	anEntry coarsen: parts into: whole stamp: stamp.
-	parts do: [ :each | self unindex: each owner: anEntry owner ].
-	self index: whole owner: anEntry owner.
+	parts do: [ :each | self unindex: each owner: anEntry key ].
+	self index: whole owner: anEntry key.
 	^ true
 ]
 

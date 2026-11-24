@@ -1493,7 +1493,7 @@ ToolSessionTest >> testPushesCodeChangesToSubscribedSessions [
 
 { #category : #tests }
 ToolSessionTest >> testStreamsChangesWithTheirSeqOriginAndPackage [
-	"changes.subscribe { since } (ADR-035 K.3; slice WS-MV1): the reply names the seq published last; a change after since is replayed from the notifier's ring, every later one pushed as changes.changed with code.changed's fields and seq, package, origin (the writer, in the change journal's words) and workspace; a change no record announced is pushed as changes.gap { lost } after the notifier's second flush; a mistyped since is a badRequest; after changes.unsubscribe nothing more arrives."
+	"changes.subscribe { since } (ADR-035 K.3; slice WS-MV1): the reply names the seq published last; a change after since is replayed from the notifier's ring, every later one pushed as changes.changed with code.changed's fields and seq, package, origin (the writer, in the change journal's words) and workspace; a change no record announced — through a primitive method of a program's own name — is pushed as changes.gap { lost } after the notifier's first flush (the review's M1); the reply names the stream's life and every event its time (n3, m3); a mistyped since is a badRequest; after changes.unsubscribe nothing more arrives."
 	| var watcher var base var reply var events var gaps |
 	[ watcher := ToolSession on: connection.
 	base := SystemChangeNotifier latestSeq.
@@ -1507,14 +1507,20 @@ ToolSessionTest >> testStreamsChangesWithTheirSeqOriginAndPackage [
 	SystemChangeNotifier flush.
 	SystemChangeNotifier flush.
 	self assert: watcher pump.
-	ToolSessionEditFixture privateAddSelector: #toolUnannounced withMethod: (Compiler compile: 'toolUnannounced ^ 2' in: ToolSessionEditFixture classified: #checks).
+	ToolSessionEditFixture class
+		addSelector: #sneakInstall:with:
+		withMethod: (Compiler compile: 'sneakInstall: aSelector with: aMethod <primitive: #behaviorInstallMethod> ^ nil' in: ToolSessionEditFixture class classified: #checks).
 	SystemChangeNotifier flush.
+	self assert: watcher pump.
+	ToolSessionEditFixture sneakInstall: #toolUnannounced with: (Compiler compile: 'toolUnannounced ^ 2' in: ToolSessionEditFixture classified: #checks).
 	SystemChangeNotifier flush.
 	self assert: watcher pump.
 	events := (connection sentObjects select: [ :each | (each at: 'event' ifAbsent: [ nil ]) = 'changes.changed' ]) collect: [ :each | each at: 'data' ].
 	events := events select: [ :each | (each at: 'selector') = 'toolStreamed' ].
 	self assert: #('methodAdded' 'methodChanged') equals: (events collect: [ :each | each at: 'kind' ]) asArray.
-	self assert: #('class' 'epoch' 'kind' 'origin' 'package' 'selector' 'seq' 'side' 'workspace') equals: (self keysOf: events first).
+	self assert: #('class' 'epoch' 'kind' 'origin' 'package' 'selector' 'seq' 'side' 'time' 'workspace') equals: (self keysOf: events first).
+	self assert: ((events at: 2) at: 'time') isInteger.
+	self assert: ((reply at: 'result') at: 'life') isInteger.
 	self assert: ((events at: 1) at: 'seq') + 1 <= ((events at: 2) at: 'seq').
 	self assert: ((events at: 1) at: 'seq') > base.
 	self assert: 'Web-Tools' equals: ((events at: 2) at: 'package').
@@ -1535,7 +1541,8 @@ ToolSessionTest >> testStreamsChangesWithTheirSeqOriginAndPackage [
 	self assert: 2 equals: (connection sentObjects count: [ :each | (each at: 'event' ifAbsent: [ nil ]) = 'changes.changed' and: [ ((each at: 'data') at: 'selector') = 'toolStreamed' ] ]) ]
 		ensure: [
 			self removeSelector: #toolStreamed from: ToolSessionEditFixture.
-			(ToolSessionEditFixture includesSelector: #toolUnannounced) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolUnannounced ].
+			(ToolSessionEditFixture includesSelector: #toolUnannounced) ifTrue: [ ToolSessionEditFixture removeSelector: #toolUnannounced ].
+			(ToolSessionEditFixture class includesSelector: #sneakInstall:with:) ifTrue: [ ToolSessionEditFixture class removeSelector: #sneakInstall:with: ].
 			SystemChangeNotifier flush.
 			SystemChangeNotifier flush ]
 ]

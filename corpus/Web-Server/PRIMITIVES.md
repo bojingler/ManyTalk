@@ -82,12 +82,14 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
 | `NetListener` | `netListen`, `netLocalPort`, `netAccept`, `netClose` |
 | `NetSocket` | `netRead`, `netWrite`, `netShutdown`, `netClose` |
 | `SystemClock` | `clockMonotonicMillis`, `clockWallMillis`, `clockSleepMillis` |
+| `SystemChange` (`System`, slice WS-MV1) | `clockWallMillis` (a change record's time) |
 | `SystemEntropy` | `entropyBytes` |
 | `SystemFile` | `fileRead`, `fileWrite` |
 | `SystemStdio` | `stdioReadLine`, `stdioWriteLine` |
 | `SystemJournal` | `fileAppend`, `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry` |
 
-Nothing else in `Web-Server`, `Web-Assets`, `Web-Tools` or `Mcp-Server` touches a primitive;
+Nothing else in `Web-Server`, `Web-Assets`, `Web-Tools` or `Mcp-Server` touches a primitive (their
+tests compile one at run time to change code unannounced, the notifier's backstop's case);
 everything above the seven wrapper classes is ordinary Smalltalk (`Sha1`, `Base64`, `Json`, HTTP
 and WebSocket framing, the MCP endpoint), tested with RFC vectors against `MemorySocket` so that
 the suite runs without a network.
@@ -97,6 +99,7 @@ primitive here: `changes.subscribe`, `changes.changed` and `changes.gap` are `To
 ordinary Smalltalk over `SystemChangeNotifier`'s numbered records, and the changes they report are
 announced by the kernel's code-modification primitives' own selectors (`corpus/PRIMITIVES.md`:
 `primAddSelector:withMethod:` and kin announce since that slice, the `<primitive:>` methods
-renamed `private…`). A record's time is the reader's: `SystemClock` is this package's, and the
-notifier in `System` reads no clock, so the browser and the MCP endpoint stamp a record when they
-take it.
+renamed `private…`). A record's time (the review of slice WS-MV1, m3) is read where the record is
+built, in `System`, which loads before this package: `SystemChange class >> clockMillis` declares
+`clockWallMillis` beside `SystemClock`, no new primitive, and answers `nil` where the host serves
+no clock.

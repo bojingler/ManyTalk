@@ -1,4 +1,4 @@
-"One view of a browser tab's page that registered what it shows with the dependency registry (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV2): its name as the page gave it (changes.watch's view — the browser's lists and panes are 'browser'), its CodeDependent — a dependent of its own, by its session's number and the view (ToolSession >> dependentOfView:queue:) —, the SharedQueue the registry puts its notices on, which the session's front process drains into changes.changed and changes.gap events, and the CodeAspects it registered last, so that the next changes.watch registers what is new and drops what the view no longer shows. Process-owned: it never leaves the session's front process; only the queue's SharedReference reaches the notifier."
+"One view of a browser tab's page that registered what it shows with the dependency registry (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV2): its name as the page gave it (changes.watch's view — the browser's lists and panes are 'browser'), its CodeDependent — a dependent of its own, by its session's number and the view (CodeDependent tab:view:notifying:'s form; ToolSession >> dependentOfView:queue:) —, the SharedQueue the registry puts its notices on, which the session's front process drains into changes.changed and changes.gap events, and the CodeAspects it registered last, so that the next changes.watch registers what is new and drops what the view no longer shows. Process-owned: it never leaves the session's front process; only the queue's SharedReference reaches the notifier."
 Class {
 	#name : #ToolView,
 	#superclass : #IdentityObject,
@@ -33,7 +33,7 @@ ToolView >> dependent [
 
 { #category : #accessing }
 ToolView >> owner [
-	"The owner word of the view's dependent ('browser session 3 view browser')."
+	"The owner word of the view's dependent, its tab's ('browser session 3')."
 	^ dependent owner
 ]
 

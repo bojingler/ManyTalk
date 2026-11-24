@@ -781,7 +781,6 @@ class MtBrowser extends HTMLElement {
   #classification = null;
   #packageEditing = false;
   #exporting = null;
-  #ownChanges = new Set();
   #watched = null;
   #watchFailed = false;
   #comparePane = null;
@@ -1113,7 +1112,6 @@ class MtBrowser extends HTMLElement {
     try {
       const result = await client.request('code.save', args);
       const selector = String(result.selector);
-      this.#ownChanges.add(changeKey(editing.klass, editing.side, selector));
       forgetUnsaved();
       if (this.#conflict !== null && this.#conflict.mode === 'merge') {
         this.closeCompare();
@@ -1160,7 +1158,6 @@ class MtBrowser extends HTMLElement {
     this.#setStatus(`Removing ${name}`, 'busy');
     try {
       const result = await client.request('code.removeMethod', { class: klass, side, selector });
-      this.#ownChanges.add(changeKey(klass, side, selector));
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
       this.#setStatus(`Removed ${name} (epoch ${result.epoch})${writtenNote(result)}`, 'result');
       this.#selection = { ...this.#selection, selector: null };
@@ -1304,7 +1301,6 @@ class MtBrowser extends HTMLElement {
     this.#setStatus(`Removing ${klass}`, 'busy');
     try {
       const result = await client.request('code.removeClass', { name: klass });
-      this.#ownChanges.add(changeKey(klass, null, null));
       this.#selection = { ...this.#selection, klass: null, protocol: null, selector: null, classHash: null };
       this.#classEditing = null;
       await this.refresh();
@@ -1348,7 +1344,6 @@ class MtBrowser extends HTMLElement {
     this.#setStatus(`Defining ${name}`, 'busy');
     try {
       const result = await client.request('code.definePackage', { name, requires, comment: comment.trim() ? comment : null });
-      this.#ownChanges.add(changeKey(result.name, null, null));
       this.#packageEditing = false;
       this.#selection = { package: result.name, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
       await this.refresh();
@@ -1379,7 +1374,6 @@ class MtBrowser extends HTMLElement {
     this.#setStatus(`Removing ${pkg}`, 'busy');
     try {
       const result = await client.request('code.removePackage', { name: pkg });
-      this.#ownChanges.add(changeKey(pkg, null, null));
       this.#selection = { package: null, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
       this.#classEditing = null;
       await this.refresh();
@@ -1684,7 +1678,6 @@ class MtBrowser extends HTMLElement {
       const result = await client.request('code.removeProtocol', { class: klass, side, protocol, selectors });
       const removed = Array.isArray(result.removed) ? result.removed : [];
       for (const selector of removed) {
-        this.#ownChanges.add(changeKey(klass, side, selector));
       }
       this.#selection = { ...this.#selection, protocol: null, selector: null };
       await this.#reloadProtocols(null, null);
@@ -1921,14 +1914,13 @@ class MtBrowser extends HTMLElement {
   /**
    * Applies a notice of this view (refreshPlan; ADR-035 K.3): the lists, and the source pane when it
    * shows what changed — reloaded under an unmodified editor and named with who changed it, compared
-   * side by side under unsaved text (never overwritten). A change this tab made through the browser
-   * itself (ownChanges) refreshes the lists only; one of its evaluations is another writer's.
+   * side by side under unsaved text (never overwritten). This tab's own evaluations come from the
+   * stream (onStreamChange) and are applied as any other writer's.
    */
   async #onChanged(data) {
-    const own = this.#ownChanges.delete(changeKey(data.class, data.side, data.selector));
-    if (this.#ownChanges.size > 100) {
-      this.#ownChanges.clear();
-    }
+    // A change this tab made through the browser reaches no view of it (the registry re-bases the
+    // view's registrations instead): the operation that made it refreshes what it changed.
+    const own = false;
     const who = changedBy(data, this.#ownSession);
     const plan = refreshPlan(this.#selection, data, own, this.isDirty || this.isClassDirty);
     const { protocol, selector } = this.#selection;
@@ -2425,9 +2417,6 @@ class MtBrowser extends HTMLElement {
     if (this.#conflict !== null && this.#conflict.mode === 'merge') {
       this.closeCompare();
     }
-    if (result.change !== 'noChange') {
-      this.#ownChanges.add(changeKey(result.name, null, null));
-    }
     const status = defineStatus(result, view);
     const warnings = Array.isArray(result.warnings) ? result.warnings : [];
     this.#selection = { package: result.package ?? editing.package, klass: result.name, side: this.#selection.side, protocol: null, selector: null, classHash: null };
@@ -2880,8 +2869,16 @@ class MtBrowser extends HTMLElement {
     document.dispatchEvent(new CustomEvent('mt-follow', { detail: this.#following }));
   }
 
-  /** A change of the stream (changeLog): what Follow opens. */
+  /**
+   * A change of the stream (changeLog): one of this tab's own evaluations — which reaches none of
+   * its views, the registry counting it the tab's own (WS-MV1) — applied as a notice, so that the
+   * browser follows what the workspace's evaluation changed; and what Follow opens.
+   */
   async #onStreamChange(data) {
+    const own = this.#ownSession;
+    if (own !== null && typeof data.origin === 'string' && data.origin === `evaluation in browser session ${own}`) {
+      this.#takeNotice({ ...data, view: VIEW_NAME });
+    }
     if (this.#following === null || writerOf(data.origin) !== this.#following) {
       return;
     }
@@ -4263,11 +4260,6 @@ class MtBrowser extends HTMLElement {
     button.addEventListener('click', onClick);
     return button;
   }
-}
-
-/** The key under which a tab remembers a change it made itself, to tell its own events apart. */
-function changeKey(klass, side, selector) {
-  return `${klass ?? ''} ${side ?? ''} ${selector ?? ''}`;
 }
 
 /** The heading of a class: its name (and side), its package, kind, value domain, version and retirement. */

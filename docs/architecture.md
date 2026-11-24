@@ -2464,9 +2464,11 @@ a gap entry for any its feed missed, and every reply waits for its entries. Sinc
 (ADR-035 K.2) what an evaluation changes through a code-modification primitive's own selector
 (`primAt:put:`, `primRemoveKey:`, `primAddSelector:withMethod:`, `primRemoveSelector:`,
 `primDefine:`, `primBind`, `primUpdate:`, `ValueClass primNamed:…`) announces itself and is an
-`#installed` entry; only the private primitive methods those selectors wrap announce nothing — the
-notifier reports their change as a gap, and recovery still lists an evaluation whose epochs no
-entry covers.
+`#installed` entry; the private primitive methods those selectors wrap change code unannounced only
+in the build's load step or for the code-modifying classes' methods, and announce when anything
+else sends them; a primitive method a program compiles under its own name is the notifier's
+backstop's, reported as a gap, and recovery still lists an evaluation whose epochs no entry
+covers.
 
 *The stream and the dependency registry (ADR-035 K.2, K.3; the administrator's decision D140;
 slice WS-MV1).* `SystemChangeNotifier` numbers what it publishes (`seq`, in acceptance order),
