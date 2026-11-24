@@ -744,16 +744,16 @@ pub(crate) struct FaultPoint {
 ///
 /// **Its layout** (ADR-032 A.1; slice WS-R1P.1's finding, kept by WS-R1P.3 and WS-R1P.2): the
 /// fields the allocation path loads with acquire, `active` and `threshold`, stay within an
-/// acquire load's immediate offset (`LDAPUR`, at most 255 bytes on AArch64). Off Windows'
-/// reservation arm the compiler's layout keeps them there (`copiers` and the rule boxed). On the
-/// arm a `Space` holds its reservation's fields, 56 bytes against 32, and the compiler's layout
-/// put `active` at 272 on the owner's Windows machine (2026-11-13), past the reach on Windows'
-/// ARM64 build; there the fields keep their declared order (`repr(C)`): `spaces` first, then
-/// `active` and `threshold`.
-#[cfg_attr(all(windows, not(feature = "zeroed-semispaces")), repr(C))]
-// ADR-033 stage C (G.2; slice WS-FC1): four spaces of 32 bytes would move `active` past an acquire
-// load's reach under the compiler's layout, as WS-Z3a found; the declared order keeps it at 128.
-#[cfg_attr(not(windows), repr(C))]
+/// acquire load's immediate offset (`LDAPUR`, at most 255 bytes on AArch64; `copiers` and the
+/// rule boxed). In every build the fields keep their declared order (`repr(C)`): `spaces` first,
+/// then `active` and `threshold`, at the spaces' size — 128 bytes on macOS and Linux (four
+/// spaces of 32, ADR-033 G.2), 112 on Windows' reservation arm (two of 56), 64 in Windows'
+/// measuring build `zeroed-semispaces`; in the measuring build `placement`, whose `Space` holds
+/// its mapping beside the lent words, 192, 128 and 96. The compiler's layout put `active` at 272
+/// on the administrator's Windows machine (2026-11-13), past the reach with four spaces (WS-Z3a,
+/// WS-FC1), and at 264 in Windows' `zeroed-semispaces` with `placement`, the one build left to it
+/// until slice WS-K37.
+#[repr(C)]
 pub struct SharedHeap {
     spaces: [Space; SPACES],
     active: AtomicUsize,
@@ -3526,12 +3526,16 @@ mod tests {
     /// ADR-032 A.1 (slice WS-R1P.1's finding, kept by WS-R1P.3): the fields the allocation path
     /// loads with acquire stay within an acquire load's immediate offset (`LDAPUR`, at most 255
     /// bytes on AArch64), so that no field added to `SharedHeap` makes `reserve` and `alloc_with`
-    /// take an `add` before each load. The rule's state is boxed for it.
-    #[test]
-    fn the_allocation_paths_fields_stay_within_a_loads_offset() {
-        assert!(std::mem::offset_of!(SharedHeap, active) <= 248);
-        assert!(std::mem::offset_of!(SharedHeap, threshold) <= 248);
-    }
+    /// take an `add` before each load. The rule's state is boxed for it. Checked as the tests
+    /// compile since slice WS-K37 (the test `the_allocation_paths_fields_stay_within_a_loads_offset`
+    /// before it), so that a target no machine here runs is checked too: `cargo clippy
+    /// --all-targets` for Windows' two targets on the Mac, every feature set `scripts/check.sh`
+    /// lints there (`--all-features` among them, where `threshold` lay at 288 before the slice).
+    const _: () = assert!(
+        std::mem::offset_of!(SharedHeap, active) <= 248
+            && std::mem::offset_of!(SharedHeap, threshold) <= 248,
+        "the allocation path's fields past an acquire load's immediate offset (ADR-032 A.1)"
+    );
 
     /// Waits, a millisecond at a time, until `done` answers true; at most ten seconds.
     fn eventually(what: &str, mut done: impl FnMut() -> bool) {
