@@ -1,5 +1,9 @@
 "I am an ordinary closure (spec §6.8.1): code plus the lexical environment of my home activation,
-an owned identity object of the process that created me. value and its arity variants evaluate
+an owned identity object of the process that created me. My slots are written by the runtime
+alone: a store into them (basicAt:put:, instVarAt:put:, an instance-variable store of a method
+installed in me) signals OwnershipError, so I stay bound to the compiled block, the home
+activation and the receiver I was made over, and my copy to the same ones (§6.8.1, §28.2; a
+closure grants no authority over another activation). value and its arity variants evaluate
 me synchronously in the invoking process (one primitive, blockValue, dispatching on the sending
 method's arity). whileTrue: and friends are real methods for non-literal receivers; the compiler
 inlines the literal-block forms, as it inlines a literal block receiver of value:-family messages

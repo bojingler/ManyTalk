@@ -209,10 +209,16 @@ capabilities (controls, shared regions, lease, task, cancellation, transfer-rece
 shared-reference and actor handles, safe callables) only when runtime-protected, as only the
 runtime's constructors allocate them, and a failure description only as the encoder completed it
 (slices WS-K33, WS-K34; §28.2, §28.3). The rule takes a closure's block and outer context each
-as the runtime's, not as the pair the closure was made over: a closure's copy given another
-context of its own process writes that context's argument slots, which `Context >> tempAt:put:`
-refuses (§6.8.1, §6.8.4). Closing that needs the closure's or the block's layout to bind the
-block to its outer code (ADR-005), a follow-up.
+as the runtime's; what binds them as the pair the closure was made over is that **a closure's
+slots are written by the runtime alone** (slice WS-K40; §6.8.1, §6.8.4): `createBlock` fills them
+and `shallowCopy` copies the three as they are, and every writer on a program's behalf refuses a
+`BlockClosure` (`Interpreter::is_closure`) — the receiver-variable store, `instVarAt:put:` and
+`basicAt:put:` signal `OwnershipError` as for runtime-protected storage, the string builder and
+`exceptionSignal` fail into their methods —, since a closure is its creator's own object and the
+barrier alone admits those stores. Before it a closure's copy given another context of its
+own process wrote that context's argument slots, which `Context >> tempAt:put:` refuses, and
+returned from a live activation it was never given a block of; no layout changed (ADR-005's
+closure keeps its three slots). A new writer of program objects keeps the rule.
 **The rule for future writers** (ADR-033 G.4, H.3; slice WS-FC1): a trusted writer refuses an
 object of tag 1 and an object of tag 0 unless the lowering is building it, so that nothing writes
 a compiled method or block, its inner objects, a Symbol or a read-only literal once the method

@@ -2825,9 +2825,14 @@ receiver (the census's finding; fixed by WS-K33), and a closure copied by `shall
 outer context of the program's making had `StoreOuterTemporary` write a region method's literal
 slot (`exec.rs`; the review of this branch, confirmed by the region verifier's write guard; fixed
 by WS-K34, which takes a closure's block and outer context only where the runtime made them).
-WS-K34's open m1 — a closure over another runtime context of its own process — writes that
+WS-K34's open m1 — a closure over another runtime context of its own process — wrote that
 `Context` alone, and no `Context` is ever frozen: the rule takes no object of that class (not code,
-a value, a Symbol, an `Array` or a manifest). Of the headers only HAS_ID is ever set in the region
+a value, a Symbol, an `Array` or a manifest). Slice WS-K40 closed it (2026-11-24 11:06): no writer
+on a program's behalf stores into a `BlockClosure` — the receiver-variable store, `instVarAt:put:`
+and `basicAt:put:` signal `OwnershipError`, the string builder and `exceptionSignal` fail —, so a
+closure and its copy are bound to the block, context and receiver the runtime made it over, and
+the activation refuses a closure without the runtime's three slots (§6.8.1, §28.2; no layout
+changes). Of the headers only HAS_ID is ever set in the region
 (`objectId`), with its `IdTable` entry. So B's store
 site stays the shipped no-op (D101): stage C adds nothing to a mutator's path but `locate`'s wider
 mask.
@@ -3414,8 +3419,10 @@ notes).
   classes removed one by one among them). WS-FC3's re-form ends it; `docs/architecture.md` states
   it.
 - *Stage C requires WS-K33's and WS-K34's refusals* (G.4), both on main. WS-K34's open m1, a
-  closure over another runtime context of its own process, writes that `Context` alone, which the
-  rule never freezes. WS-FC1 states G.4's rule for future writers; WS-FC4's gate, the region
+  closure over another runtime context of its own process, wrote that `Context` alone, which the
+  rule never freezes; slice WS-K40 closed it (2026-11-24 11:06): a closure's slots are written by
+  the runtime alone, every writer on a program's behalf refusing a `BlockClosure` (G.4). WS-FC1
+  states G.4's rule for future writers; WS-FC4's gate, the region
   verifier's write guard in every physical store under the suite and GC stress, fails a writer
   that breaks it, M10's and the JIT's included.
 - *The method cache's lookups* fall to 0.33 to 0.93 of the base's on seven programs of rung 11 and
