@@ -227,7 +227,20 @@ on the button; Enter in the list browses it; a right click on PackageManager >> 
 selectors list opens the menu as the selector's context menu, Implementors answers a page of
 REFERENCES_PAGE methods with More, More the next page, and a click on a method of another package
 browses it there (<name>-references.png); Close closes the list. The leg's two methods are removed
-again, and the first tab shows browserCheck<n> as before. The second tab's derived method (step 6)
+again, and the first tab shows browserCheck<n> as before. (4c) Several writers (ADR-035 K.3; slice WS-MV2;
+`edit.writers`, writers_steps): unsaved text over the second tab's save opens the compare view —
+base, theirs and yours, who changed it named, the editor's text kept, the image theirs
+(<name>-compare.png) —; Take theirs and Put mine back; Keep mine over another change, theirs left
+in view; a save refused stale (the view's registrations dropped, so that it hears nothing) opening
+the compare view, Merge saving the merge, a synthetic changes.gap registering the view again; the
+Protocol field counting as unsaved text; a New method pane's save refused once the second tab made
+the method (the base absent); the gap — the first tab's connection closed while the second floods
+the class's protocols (flood_doit, FLOOD_TIMES added and removed methods, more notices than a view's
+queue holds) and changes the method, its reconnection and its changes.gap resyncing it, the unsaved
+text kept and compared —; the Changes view listing the second tab's save with who made it
+(origin_label) and its difference (line_diff); Follow opening the method the followed writer saves;
+a workspace's registration (marks_doit) marking the method in the selectors list; the Processes
+view's Activity having heard the second tab's evaluation (activity_text). The second tab's derived method (step 6)
 has the menu too, a read-only method's.
 (5) Remove
 method… (the confirmation accepted): both lists lose it. (6) The second tab opens
