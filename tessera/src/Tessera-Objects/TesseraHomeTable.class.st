@@ -1,0 +1,91 @@
+"I am a home's object table (TESSERA §1.1.1; ADR-T01 B.4, T16): every identity object of the home with its OID, both ways, and the allocation block the home's leader allocates OIDs from (grantSerials:to:, a block of serials of the home's reservation). allocateOid answers the next OID or signals TesseraAllocationExhausted. A turn allocates inside the transaction it abandons, which rolls my counter back with everything else; the turn carries the highest serial it took out with its change, and advanceSerialTo: moves the counter past it, never back, so that no OID is given out twice, published or not (§1.1.1: 'Aborted temporaries disappear, but allocated OIDs are not reused'). I belong to the home's actor and live in its region."
+Class {
+	#name : #TesseraHomeTable,
+	#superclass : #IdentityObject,
+	#instVars : [ 'home', 'oids', 'objects', 'nextSerial', 'limit' ],
+	#category : 'Tessera-Objects'
+}
+
+{ #category : #'instance creation' }
+TesseraHomeTable class >> home: aHome [
+	^ self new setHome: aHome
+]
+
+{ #category : #allocating }
+TesseraHomeTable >> advanceSerialTo: aSerial [
+	"Never back (§1.1.1)."
+	nextSerial := nextSerial max: aSerial
+]
+
+{ #category : #allocating }
+TesseraHomeTable >> allocateOid [
+	| oid |
+	nextSerial > limit ifTrue: [ ^ TesseraAllocationExhausted new signal: 'home ' , home printString , ' has no serial left in its block' ].
+	oid := TesseraOids oidOfHome: home serial: nextSerial.
+	nextSerial := nextSerial + 1.
+	^ oid
+]
+
+{ #category : #allocating }
+TesseraHomeTable >> grantSerials: aLow to: aHigh [
+	"A block of the home's reserved serials to allocate from."
+	nextSerial := nextSerial max: aLow.
+	limit := aHigh
+]
+
+{ #category : #accessing }
+TesseraHomeTable >> home [
+	^ home
+]
+
+{ #category : #'looking up' }
+TesseraHomeTable >> includes: anObject [
+	^ oids includesKey: anObject
+]
+
+{ #category : #'looking up' }
+TesseraHomeTable >> isOwnOid: anOid [
+	^ (TesseraOids homeOf: anOid) = home
+]
+
+{ #category : #allocating }
+TesseraHomeTable >> nextSerial [
+	^ nextSerial
+]
+
+{ #category : #'looking up' }
+TesseraHomeTable >> objectAt: anOid [
+	^ objects at: anOid ifAbsent: [ nil ]
+]
+
+{ #category : #'looking up' }
+TesseraHomeTable >> oidOf: anObject [
+	^ oids at: anObject ifAbsent: [ nil ]
+]
+
+{ #category : #registering }
+TesseraHomeTable >> register: anObject as: anOid [
+	(TesseraOids homeOf: anOid) = home ifFalse: [ ^ TesseraEncodingError new signal: 'an OID of home ' , (TesseraOids homeOf: anOid) printString , ' registered in home ' , home printString ].
+	oids at: anObject put: anOid.
+	objects at: anOid put: anObject.
+	^ anOid
+]
+
+{ #category : #allocating }
+TesseraHomeTable >> remainingSerials [
+	^ limit - nextSerial + 1 max: 0
+]
+
+{ #category : #initialization }
+TesseraHomeTable >> setHome: aHome [
+	home := aHome.
+	oids := IdentityDictionary new.
+	objects := Dictionary new.
+	nextSerial := 1.
+	limit := 0
+]
+
+{ #category : #accessing }
+TesseraHomeTable >> size [
+	^ objects size
+]

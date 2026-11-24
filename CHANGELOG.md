@@ -581,6 +581,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the message says what to write and nothing more. `lint <corpus-dir>` keeps the citation, the
   repository's rule for its corpus.
 
+### TESSERA (branch)
+
+- The TESSERA extension's application project `tessera/` (ADR-T01): edition 16's canonical
+  encoding with a float type of the port's own, SHA-384, the values and records of R2 and R6 to
+  R8, the trust seam with its open stub suite, the Phase 0 identity authority as an actor, a
+  one-replica log, and the object codec of R3 with a home's object table, each package with its
+  tests against edition 16's vectors (milestone TM1, in progress).
+
 ## [0.5.0] - 2026-11-21
 
 ManyTalk 0.5 (ADR-034's build, the engine plan's step RC): sliding compaction — a full collection

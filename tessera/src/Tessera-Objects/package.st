@@ -1,0 +1,5 @@
+"TESSERA's persistent objects in a home (§1.1; ADR-T01 B, E.3): TesseraObject, the root of the application's remote objects (under IdentityObject until the kernel's RemoteObject exists, then under it); a home's object table, which gives every identity object reachable from the home's root an OID of the home (decision T16) and allocates OIDs from the serials the authority reserved; the port's class identities and field identifiers (T14, T15); and the codec between objects and the object versions of edition 16, R3 — an application class's instances by their named fields, the kernel's collections by their contents, a reference to an object of the home or of another home as a stored reference [6, oid] — with the trace that finds the objects a turn makes reachable, and the application of versions to a home's table, in two passes so that versions may refer to each other."
+Package {
+	#name : #'Tessera-Objects',
+	#requires : [ #'Kernel-Objects', #'Kernel-Values', #'Kernel-Exceptions', #'Kernel-Collections', #'Kernel-Text', #'Tessera-Encoding' ]
+}

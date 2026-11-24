@@ -234,6 +234,21 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    may answer differently under another leader, while the replicas' states still agree, since they
    apply recorded changes.
 
+5. **As built in TM1** (`Tessera-Objects`; decisions of the TESSERA session within E.3 and B.3,
+   2026-11-24). *T14:* a class's identity in an object version (R3's `classOid`) is `C` of the
+   canonical encoding of `[4, the class's name in UTF-8]`, the same in every image; `TIS-1`'s class
+   records are not reproduced (T1). *T15:* a field's stable identifier is the 1-based index of the
+   instance variable, under shape version 1: the profile `P0-default-22` lets no `CodeControl`
+   change a shape, so the indices cannot move; a profile that allows shape changes brings
+   identifiers kept per version, as E.3 says. *T16:* every persistent object reachable from a
+   home's published objects has an OID of the home — the instances of `RemoteObject`'s subclasses
+   and the kernel's collections they hold (`OrderedCollection`, `Array`, `Set`, `Dictionary`,
+   `ByteBuffer`) —, so that one stored reference `[6, oid]` names each; only the first may leave the
+   home (B.3). A `Set` is encoded by its elements and a `Dictionary` by its keys and values, in the
+   order of their encodings' bytes (E.4). Versions are installed in two passes, every object made
+   or found and then every field filled, so that a change's versions may refer to each other in any
+   order. OBJ-01 to OBJ-03 are reproduced with their checksums.
+
 ### F. Under the hood
 
 Everything not listed is written in ManyTalk in the extension's packages. Each item is a slice of

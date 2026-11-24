@@ -15,11 +15,22 @@ done on branch `TESSERA`, whose outcome is its merge into `main`.
 
 ## Status
 
-Design round (milestone TM0). The design record is
-[ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Proposed; its load-bearing assumptions
-are tested by the spikes of `src/Tessera-Spikes` (a request as one turn that evaluates in a
-transaction it abandons and hands its change out; a reference value that forwards to its home;
-TESSERA's canonical encoding against edition 16's vectors). The extension itself is not built yet.
+Milestone TM1, one home in one image, in progress. The design record is
+[ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package with
+its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
+
+| Package | What it holds |
+|---|---|
+| `Tessera-Encoding` | edition 16's canonical encoding `TCE-1` with the port's float type (T12), SHA-384, the values of R2, the records of R6 to R8 (`KEY`, `BIND`, `QUERY`, `SKEY`, `RES`, `REJ`, `RCPT`, `CMP`, `OBS`, `OBX`, `JREG`), the profile `P0-default-22`, the port's OIDs |
+| `Tessera-Trust` | the trust seam (ADR-T01 H) with the open stub suite `TS-0`: credentials, the floor, signed statements, verification records |
+| `Tessera-Authority` | the Phase 0 identity authority as an actor: homes, OID and effect-ID reservations, sessions |
+| `Tessera-Log` | log entries with their checksums and a one-replica local log |
+| `Tessera-Objects` | `TesseraObject` (under `IdentityObject` until the kernel's `RemoteObject` exists, hood item H1), a home's object table and allocation block, the object codec of R3 |
+| `Tessera-Spikes` | TM0's spikes, which tested the design's load-bearing assumptions |
+
+Edition 16's vectors TCE, VAL, OBJ, KEY, BIND, QRY, SKEY, RES, REJ, RCPT, CMP, OBS, OBX, JREG, CHG
+and the trust suite's records are reproduced byte for byte; the float tests wait for hood item H9.
+Homes and requests come next.
 
 | Milestone | What it brings |
 |---|---|
