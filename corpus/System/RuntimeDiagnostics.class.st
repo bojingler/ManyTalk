@@ -194,10 +194,15 @@ The frozen code region (ADR-033 stage C, H.1; slice WS-FC1): under manytalk --gc
 the session's load lays the image's code — its methods and blocks, their inner objects and
 read-only literals, the Symbols and the completed values — out in a region of its own that no
 collection copies or traces, its slots that refer out of it visited as roots. frozenCode answers
-the read-only { setting. words. objects. outwardSlots. formMillis. loadMillis }: #on or #off, the
-region's words, objects and outward slots, what the region itself cost the load and what the whole
-load took. Nothing changes during a run; collections, heap and compactions count the semispaces
-alone."
+the read-only { setting. words. objects. outwardSlots. formMillis. loadMillis. reforms. declined.
+reclaimedWords. foldedWords. lastReform }: #on or #off, the region's words, objects and outward
+slots, what the region itself cost the load and what the whole load took, and its re-forms
+(ADR-033 G.7, H.9; slice WS-FC3). collectCodeGarbage re-forms it on request: in one stop the
+methods replaced since the load or the last re-form, and what only they reached, are reclaimed,
+and the code installed since is folded into the region, so that later collections copy neither;
+then the collection copies as collectGarbage does. A ceiling's pressure re-forms it too, where
+the region's garbage would make the heap compact. collections, heap and compactions count the
+semispaces alone."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -431,6 +436,23 @@ RuntimeDiagnostics class >> collectGarbageCompacting [
 	self primitiveFailed
 ]
 
+{ #category : #memory }
+RuntimeDiagnostics class >> collectCodeGarbage [
+	"Runs a full collection led by the calling worker that first re-forms the frozen code region,
+	and answers the number of collections so far (ADR-033 G.7, H.9; §29; slice WS-FC3): where the
+	session's load formed the region (manytalk --gc-frozen-code on), in one stop the methods
+	replaced since the load or the last re-form, and what only they reached, are reclaimed, and
+	the methods installed since — with their blocks, literals and the Symbols they name — are
+	folded into the region, so that later collections copy neither; then the collection copies as
+	collectGarbage does. Without a region, or where the copy would not fit a ceiling even with the
+	region's garbage counted, it is a requested collection. frozenCode reports the re-forms. It
+	never fails; inside an open attempt it is a diagnostic, not rolled back, as collectGarbage is,
+	and the attempt's objects are never folded. A long session that recompiles much sends it
+	after its recompiles, as VisualWorks' perm save rebuilds perm space."
+	<primitive: #collectCodeGarbage>
+	self primitiveFailed
+]
+
 { #category : #'code modification' }
 RuntimeDiagnostics class >> codeModificationEpoch [
 	"The code-modification epoch of §28.3 as an Integer: it advances with every method
@@ -642,18 +664,23 @@ RuntimeDiagnostics class >> heap [
 { #category : #memory }
 RuntimeDiagnostics class >> frozenCode [
 	"The frozen code region the session's load formed, a read-only record { setting. words.
-	objects. outwardSlots. formMillis. loadMillis } (ADR-033 stage C, G.1 to G.3, H.1; §29.1, §31;
-	slice WS-FC1): #on where the load laid the image's code out in a region of its own that no
-	collection copies or traces (manytalk --gc-frozen-code on, or MANYTALK_GC_FROZEN_CODE=on, on
-	macOS and Linux), #off otherwise (the option off, the default for now, and on Windows for now);
-	the region's words and objects — the image's methods and blocks, their inner objects and
-	read-only literals, the Symbols and the completed values; the outward slots, the region's slots
-	that refer out of it, which every collection visits as roots; the milliseconds the region
-	itself cost the load — the rule's walk, the layout, the outward list and the region's IDs —;
-	and the milliseconds the whole image load took, its reservation and relocation copy among
-	them, at either setting (both Floats). Under #off every count 0 and formMillis 0.0; on Windows
+	objects. outwardSlots. formMillis. loadMillis. reforms. declined. reclaimedWords. foldedWords.
+	lastReform } (ADR-033 stage C, G.1 to G.3, G.7, H.1, H.9; §29.1, §31; slices WS-FC1, WS-FC3):
+	#on where the load laid the image's code out in a region of its own that no collection copies
+	or traces (manytalk --gc-frozen-code on, or MANYTALK_GC_FROZEN_CODE=on, on macOS and Linux),
+	#off otherwise (the option off, the default for now, and on Windows for now); the region's
+	words and objects as they stand — the image's methods and blocks, their inner objects and
+	read-only literals, the Symbols and the completed values, and the code each re-form folded in;
+	the outward slots, the region's slots that refer out of it, which every collection visits as
+	roots; the milliseconds the region itself cost the load — the rule's walk, the layout, the
+	outward list and the region's IDs —; and the milliseconds the whole image load took, its
+	reservation and relocation copy among them, at either setting (both Floats). Then the
+	re-forms (collectCodeGarbage, a ceiling's pressure): how many ran, how many a trigger asked for
+	and the ceiling's test declined, the words they reclaimed and folded in all, and the last one's
+	read-only { pauseMillis. markMillis. selectMillis. slideMillis. foldMillis. copyMillis }
+	(Floats, 0.0 before the first). Under #off every count 0 and formMillis 0.0; on Windows
 	loadMillis 0.0 too, for now. collections, heap and compactions count the semispaces alone.
-	Nothing here changes while the session runs. Counts only, never an address."
+	Counts only, never an address."
 	<primitive: #frozenCodeStats>
 	self primitiveFailed
 ]

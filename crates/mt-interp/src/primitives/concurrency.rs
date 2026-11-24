@@ -896,6 +896,31 @@ pub fn collect_garbage_compacting(
     ret(small(heap.collections() as i64))
 }
 
+/// `RuntimeDiagnostics class >> collectCodeGarbage` (ADR-033 G.7, H.9; the administrator's
+/// decision D136; slice WS-FC3): a requested collection led by the calling worker that first
+/// **re-forms the frozen code region** where the session's load formed one
+/// (`mt_heap::Heap::collect_code_garbage`): in one stop the region's dead objects — methods
+/// replaced since the load or the last re-form, and what only they reached — reclaimed by a slide
+/// over the region, and the surviving new code — the installed methods compiled since, their
+/// blocks, inner objects, read-only literals and the Symbols and completed values they name —
+/// folded in above it, then the semispace copied. Without a region, or where the copy would not
+/// fit a ceiling even with the region's garbage counted, a requested collection. Answers the
+/// number of collections so far and never fails; `RuntimeDiagnostics frozenCode` reads the
+/// re-forms' record. A GC point, as `collectGarbage`: the primitive holds no oop across it. Inside
+/// an open attempt a diagnostic, never rolled back (its objects are never folded, H.9).
+pub fn collect_code_garbage(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    {
+        let mut roots: [&mut dyn Roots; 2] = [process, interp];
+        heap.collect_code_garbage(&mut roots);
+    }
+    ret(small(heap.collections() as i64))
+}
+
 // --- fault injection (G) ---
 
 /// `RuntimeFaultInjection class >> clearScope` (slice WS-MC2; ADR-035 E.3): removes the governor

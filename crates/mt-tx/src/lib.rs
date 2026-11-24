@@ -263,12 +263,14 @@ mod tests {
         // `stdioWriteLine`, `manytalk mcp`'s line channel, external effects (forbidden). Slice
         // WS-MC2 (ADR-035 E.3): `scheduleInstalled` and `faultClear`, the test runner's hygiene in
         // the image, diagnostics. Slice WS-FC1 (ADR-033 H.1): `frozenCodeStats`, the frozen code
-        // region's record behind `RuntimeDiagnostics frozenCode`, a diagnostic.
+        // region's record behind `RuntimeDiagnostics frozenCode`, a diagnostic. Slice WS-FC3
+        // (ADR-033 G.7, H.9): `collectCodeGarbage`, the region's re-form on request, a diagnostic
+        // as `collectGarbage` is.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 267);
+        assert_eq!(entries.len(), 268);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -276,7 +278,7 @@ mod tests {
         assert_eq!(
             classes,
             BTreeMap::from([
-                ("diagnostic", 41),
+                ("diagnostic", 42),
                 ("forbidden", 76),
                 ("transactional", 150),
             ])
