@@ -386,17 +386,22 @@ than 16 notices waiting is applied as one such reload.
 *The user's contribution, never overwritten.* An editor keeps its **base** — the method's source and
 epoch, the class's header and comment as loaded, or, for **New method…** and **New class…**,
 *absent* — and its unsaved text includes the **Protocol** field and both halves of the class pane.
-When its method or class changes under unsaved text, or its save is refused `stale` (another
-writer's change that the notice had not brought yet), or a New pane's target was made meanwhile
+When its method or class changes under unsaved text — a new version of the class, its removal or
+its definition under the name counting as a change of each of its methods —, or its save is refused
+`stale` (another writer's change that the notice had not brought yet), or a New pane's target exists
 (`stale { exists: true }`), the **compare view** opens between the heading and the editor: who
 changed it and when, and three columns — the base, theirs and yours, theirs and yours as their
-differences to the base, line by line. **Keep mine** saves yours over theirs, theirs as the new base
+differences to the base, line by line, a method's protocol above each (a category moved is a
+change too); a class removed under the pane is theirs *removed*. **Keep mine** saves yours over theirs, theirs as the new base
 (its epoch; *absent* when theirs was removed), and theirs stays in view until **Close**; **Take
 theirs** shows theirs in the editor and keeps yours in the tab's storage, which **Put mine back**
-returns, unsaved, over theirs; **Merge** makes theirs the base and leaves yours in the editor to
-merge by hand, the compare view beside it, and **Save** saves the merge. The second save that
-overwrote unseen is retired. Unsaved text survives a reload in the tab's storage with its base, and
-comes back over the method or class it was typed for — compared, when the image moved on meanwhile.
+returns, unsaved, over theirs — one undo per tab: a later Take theirs replaces it —; **Merge** makes
+theirs the base and leaves yours in the editor to merge by hand, the compare view beside it, and
+**Save** saves the merge. The second save that overwrote unseen is retired. Unsaved text survives a
+reload in the tab's storage with its base, and comes back over the method or class it was typed
+for — compared, when the image moved on meanwhile; a New method or New class pane's text comes back
+in its pane. An editor whose base the image still holds takes the base's epoch afresh after a
+reconnection, a gap or a reload, since a restarted image counts its epochs from 0 again.
 
 *What Claude depends on.* The lists **mark** (◆ after the name, who in the item's title) the
 packages, classes and methods an MCP workspace's registrations name (`changes.marks`, read when the
@@ -551,8 +556,8 @@ the parallel executor a process another worker runs is listed with its name and 
 slice its worker held the process and the row showed neither —: each worker publishes the process
 it runs, and the snapshot is read while the world is stopped for a moment. Under the reference
 executor the one worker runs the asking session's process, so nothing else counts a worker at the
-moment of the snapshot. **Activity** (badge *lifecycle*, since slice WS-MV2; ADR-035 K.3), under
-This connection, lists newest first what the server's listener tells of its sessions as it happens
+moment of the snapshot. **Activity** (badge *diagnostics*, since slice WS-MV2; ADR-035 K.3), the
+last section, lists newest first what the server's listener tells of its sessions as it happens
 (`activity.subscribe`, the `activity` events): a tab's session or an MCP workspace opened or closed,
 an evaluation or a test run started, ended or cancelled — "an evaluation started in session 4" —,
 each arrival refreshing the view while it is shown; the tables are the samples of the rest (§31).
@@ -1394,10 +1399,10 @@ The browser's method editing (`code.*`, since M7; slice WS-E8.1, ADR-021 D.1, C.
 { "event": "changes.gap", "data": { "view": "browser", "lost": 12 } }
 
 { "id": 19, "op": "code.save", "args": { "class": "Integer", "side": "instance", "source": "triple\n\t^ self * 3", "category": "arithmetic", "absent": true } }
-{ "id": 19, "error": { "tag": "stale", "exists": true, "text": "Integer >> triple exists: another writer defined it since this new method's pane opened; nothing changed — compare the two" } }
+{ "id": 19, "error": { "tag": "stale", "exists": true, "text": "Integer >> triple exists in the image, and a new method's save expects none: nothing changed — compare the two" } }
 
-{ "id": 20, "op": "code.defineClass", "args": { "package": "Shapes", "definition": "Class { #name : #Shape, … }", "comment": "Mine.", "base": { "definition": "Class { #name : #Shape, … }", "comment": "As loaded." } } }
-{ "id": 20, "error": { "tag": "stale", "definition": "Class { #name : #Shape, … }", "comment": "Changed by another writer.", "text": "Shape changed in the image since the class pane loaded it: …" } }
+{ "id": 20, "op": "code.defineClass", "args": { "package": "Shapes", "definition": "Class { #name : #Shape, … }", "comment": "Mine.", "base": { "definition": "Class { #name : #Shape, … }", "comment": "As loaded.", "state": "state:(#class #Shape 1 …)" } } }
+{ "id": 20, "error": { "tag": "stale", "definition": "Class { #name : #Shape, … }", "comment": "Changed by another writer.", "state": "state:(#class #Shape 1 …)", "text": "Shape changed in the image since the class pane loaded it: …" } }
 
 { "id": 21, "op": "changes.list", "args": { "limit": 2 } }
 { "id": 21, "result": { "seq": 313, "changes": [ { "seq": 313, "kind": "methodChanged", … }, { "seq": 312, "kind": "methodRemoved", … } ] } }
@@ -1611,12 +1616,18 @@ a coarse registration covers whole —, which the browser marks. The editors' **
 `code.save { …, absent: true }` — a New method pane's — is refused `stale { exists: true }` when the
 method exists by the time the manager applies it, and `code.defineClass { …, absent: true }` — a New
 class pane's — when a class is bound to the header's name (both compared in `PackageManager`'s turn,
-as a journal replay's prior state is); `code.defineClass { …, base: { definition, comment } }` — the
-class pane over a class it loaded — is refused `stale { definition, comment }`, theirs, when the
-class's header or comment is no longer the base (compared by the session just before the manager's
-turn); `absent` with an `epoch`, with `newVersion` or with a `base` is a `badRequest`. A method's
+as a journal replay's prior state is); `code.defineClass { …, base: { definition, comment, state } }`
+— the class pane over a class it loaded, `state` the class's deciding parts `code.class` answers —
+is refused `stale { definition, comment, state }`, theirs, when the class's header or comment is no
+longer the base (the header compared by the session, the state and the comment again in the
+manager's turn), and `stale { removed: true }` when no class is bound to the name any more;
+`absent` with an `epoch`, with `newVersion` or with a `base` is a `badRequest`. A method's
 `stale { epoch }` carries theirs' epoch, which a deliberate replacement names after the page showed
-both. `activity.subscribe` answers `true` once the session's queue (64 records) is subscribed with
+both; since the review of slice WS-MV2 a new version of the class, its removal and its definition
+under the name count as a change of each of its methods (`SystemChangeNotifier class >>
+replacesMethods:`), so a save on an epoch read before is stale after them too. `code.source`
+answers `retired`, whether its class is a retired version — what a name finds once the class was
+removed —, which the browser takes for a method that is gone. `activity.subscribe` answers `true` once the session's queue (64 records) is subscribed with
 the listener, which pushes `activity { kind, session, role, name, time }` — `sessionOpened`,
 `sessionClosed`, `workspaceOpened`, `workspaceClosed`, `evaluationStarted`, `evaluationEnded`,
 `evaluationCancelled` — and `activity { kind: gap, lost }` for what the queue missed; `unavailable`
@@ -2750,14 +2761,17 @@ and yours, who changed it named, the editor's text kept, the image theirs (`buil
 —, Take theirs and Put mine back, Keep mine over another change with theirs left in view, a save
 refused stale (the view's registrations dropped, so that it hears nothing) opening the compare view
 and Merge saving the merge, a synthetic gap registering the view again, the Protocol field counting
-as unsaved text, a New method pane's save refused once the second tab made the method (the base
-absent), the gap — the first tab's connection closed while the second floods the class's protocols
-with 300 added and removed methods and changes the method, its reconnection and its `changes.gap`
-comparing the unsaved text with the newer version —, the Changes view listing the second tab's save
-with who made it and its difference, Follow opening the method the followed writer saves, a
-workspace's registration (made by an evaluation) marking the method in the selectors list, and the
-Processes view's Activity having heard the second tab's evaluation; Remove method… taking the saved
-method from both tabs; the second tab opens
+as unsaved text, a New method pane's text kept across a reload of its page and its save refused once
+the other tab made the method (the base absent), the gap — the first tab's connection closed while
+the second floods the class's protocols with 300 added and removed methods and changes the method,
+its reconnection and its `changes.gap` comparing the unsaved text with the newer version —, the
+Changes view listing the second tab's save with who made it and its difference, Follow opening the
+method the followed writer saves and, of a burst of three saves, the last, a workspace's
+registration (made by an evaluation) marking the method in the selectors list, the Processes view's
+Activity having heard the second tab's evaluation, and, since the slice's review, a new version of a
+class of the run's made by the second tab under unsaved text in a method of it compared and a
+removal of that class under a modified class pane compared, theirs removed; Remove method… taking
+the saved method from both tabs; the second tab opens
 `ClassSideFormsFixture class >> initializeDeclaredBindings`, shown derived and read-only, the method
 menu offered for it too; an instance of the class kept by the workspace's Inspect it; the class pane
 shown again with the divider's split kept (`edit.panes` summarises the panes); the class pane's

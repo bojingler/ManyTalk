@@ -49,8 +49,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `changes.versions`), and **Follow** opens each method a workspace saves as it saves it; the lists
   mark what Claude's workspaces depend on (`changes.marks`); the Processes view hears the sessions'
   activity as it happens (`activity` events from the listener: sessions and workspaces opened and
-  closed, evaluations started, ended and cancelled). The browser check's `--edit` leg covers the
-  compare view, the bases, a gap, the Changes view, Follow, the marks and the activity.
+  closed, evaluations started, ended and cancelled). A new version of a class, its removal and its
+  definition under the name count as a change of each of its methods, so a save on an epoch read
+  before is stale; a class pane's base — its header, its comment and its deciding parts — is
+  compared in `PackageManager`'s turn, and a class removed under it is a conflict. The browser
+  check's `--edit` leg covers the compare view, the bases, a gap, the Changes view, Follow, the
+  marks and the activity.
 
 - Recovery: snapshots and the change journal (ADR-035 J; the administrator's decision D122; slice
   WS-RJ1). Under `manytalk mcp --project` and `serve --project --mcp` the project's

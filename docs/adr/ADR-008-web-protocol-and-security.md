@@ -1409,11 +1409,15 @@ reach none of its views. The stream of WS-MV1's amendment stays whole — the pa
 reads it —, with `changes.list { limit? }` (the ring newest first) and `changes.versions { seq }` (a
 record's two sources). `changes.marks` answers what the MCP workspaces' registrations name, by owner
 word. The editors' **bases**: `code.save` and `code.defineClass` take `absent: true` for a New pane,
-refused `stale { exists: true }` when the target was made meanwhile, and `code.defineClass` takes
-`base: { definition, comment }`, refused `stale { definition, comment }` when the class changed
-since. `activity.subscribe` / `activity.unsubscribe` → `true` subscribe the session to the
-**listener's activity**, pushed as `activity { kind, session, role, name, time }` — sessions and MCP
-workspaces opened and closed, evaluations and test runs started, ended and cancelled — or
+refused `stale { exists: true }` when the target exists, and `code.defineClass` takes
+`base: { definition, comment, state }` — `state` the class's deciding parts `code.class` answers —,
+refused `stale { definition, comment, state }` when the class changed since (the deciding parts and
+the comment compared in `PackageManager`'s turn) and `stale { removed: true }` when it was removed;
+`code.source` answers `retired`. Since the slice's review a new version of a class, its removal and
+its definition under the name make a save of any of its methods on an earlier epoch stale.
+`activity.subscribe` / `activity.unsubscribe` → `true` subscribe the session to the **listener's
+activity**, pushed as `activity { kind, session, role, name, time }` — sessions and MCP workspaces
+opened and closed, evaluations and test runs started, ended and cancelled — or
 `{ kind: gap, lost }`. The security model is unchanged: everything here reaches a holder of the page
 token, who has full control of the image already; the marks name a workspace's handle and what its
 registrations name, never the model's text, and the activity a session's number, its role and a

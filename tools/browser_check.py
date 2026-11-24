@@ -240,7 +240,10 @@ queue holds) and changes the method, its reconnection and its changes.gap resync
 text kept and compared —; the Changes view listing the second tab's save with who made it
 (origin_label) and its difference (line_diff); Follow opening the method the followed writer saves;
 a workspace's registration (marks_doit) marking the method in the selectors list; the Processes
-view's Activity having heard the second tab's evaluation (activity_text). The second tab's derived method (step 6)
+view's Activity having heard the second tab's evaluation (activity_text); since the slice's review
+a New method pane's text kept across a reload (the second tab's, reload_page), Follow's burst of
+three saves opening the last, a new version under unsaved method text and a class removed under a
+modified class pane compared (edit.writers.class_changes). The second tab's derived method (step 6)
 has the menu too, a read-only method's.
 (5) Remove
 method… (the confirmation accepted): both lists lose it. (6) The second tab opens

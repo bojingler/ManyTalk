@@ -1423,6 +1423,17 @@ workspaces, and one registry serves both.
   second save that overwrote unseen is retired: a save refused `stale` opens the compare view.
   Unsaved text survives a reload in the tab's storage, as the workspace's does (D42). The user's
   save then notifies every workspace that depends on it (K.4).
+- *Amended 2026-11-24, as built by slice WS-MV2 and its review* (the notes of WS-MV2 below, its
+  departures 1 to 3). (1) `changes.subscribe` stays the tab's whole stream — the Changes view and
+  Follow read it —, and the views narrow what reaches each of them: `changes.watch { view, items }`
+  registers a view's aspects, whose notices come tagged with the view. (2) A tab's own changes —
+  its browser's and its evaluations' — reach none of its views (the dependent is the view, the
+  owner the tab: WS-MV1's review, m4); the browser refreshes what its own operations change and
+  applies its own evaluations' changes from the stream. (3) A class pane's base is the header, the
+  comment and the class's deciding parts (`state`): the header is compared by the session, the
+  deciding parts and the comment again in `PackageManager`'s turn, as a method's epoch and a New
+  pane's absence are; a class removed since is a conflict. A new version of a class, its removal
+  and its definition under the name count as a change of each of its methods.
 
 **K.4 What Claude learns, and whether MCP can deliver it.**
 
@@ -4298,11 +4309,14 @@ events. Begun 2026-11-24 12:59 on WS-MV1's branch (89e4da3e), WS-MV1's review fi
    saves refresh what they changed themselves, as before; this tab's evaluations' changes, which the
    browser should follow, are applied from the stream (`origin` `evaluation in browser session
    <own>`), through the same plan as a notice.
-3. *The class pane's base is compared by the session, not in the manager's turn.* The manager's
-   prior state of a class (WS-RJ1's journal) holds the deciding parts, not the comment, and changing
-   it is the journal's; the session compares the header and the comment just before the apply, so a
-   change in the moment between is not seen (a method's epoch and the absent base are compared in
-   the manager's turn). WS-MV3's `base` token for Claude's writes is the place to close it.
+3. *The class pane's base is the header, the comment and the deciding parts* (since the review, m5;
+   at first it was compared by the session alone). The manager's prior state of a class (WS-RJ1's
+   journal) holds the deciding parts, not the comment, and changing it is the journal's; so the
+   session compares the header it renders, and `PackageManager`'s turn compares `{ state. comment }`
+   — the state `code.class` answered when the pane loaded and the comment — before it applies
+   anything (`apply:…expecting:` with a class base). A change of a part the state leaves out (a
+   value class's constraint, a class-side variable's form) in the moment between the session's
+   comparison and the turn is not seen.
 4. *The gap's resync is the view's whole reload*, not a replay: a view's queue holds notices, not
    records, and the ring's records are the stream's. A New pane's target registers nothing until it
    is saved; its absent base guards it.
@@ -4335,3 +4349,36 @@ leg, `--edit` with `edit.writers`, `--menus`, `--reload`, `--system`, `--two-tab
 and `--actor-cycle`, all passed; `tools/tests` (586); `manytalk lint corpus`; `web/embed.py
 --check`; `tools/docs_check.py`; `cli_doc_check`; `cargo test -p manytalk --test serve
 serves_the_assets_from_a_directory`.
+
+**The review's fixes** (2026-11-24 15:47; WS-MV1 merged again at 329b9598).
+
+- *M1, a class change replaces its methods.* A new version that brings its own methods, a removal
+  and a definition under the name replaced the method an editor held without a per-method record, so
+  a save on the old epoch overwrote. The notifier keeps such a record's epoch under the class
+  (`SystemChangeNotifier class >> replacesMethods:`, `{ className. nil. nil }`), and
+  `lastChangeEpochOf:side:selector:` answers the later of it and the method's own; the page checks
+  an open method editor of the class on such a notice — with unsaved text, compared, theirs read
+  again (absent for a removed class: `code.source` answers `retired` for a retired version, which a
+  name finds once the class is unbound) —, as it checks one on its method's own notice
+  (`ToolSessionTest >> testASaveOnAnEpochBeforeANewVersionIsStale`,
+  `testASaveOnAnEpochBeforeARemovalAndARedefinitionIsStale`, the reviewer's two doits).
+- *m1*: a class pane's save naming a base over a class removed since is refused `stale { removed:
+  true }`, never a class defined again (`testAClassPaneSaveOverARemovedClassIsAConflict`).
+- *m2*: a gap of the stream, and another run of the image, make the browser resync (lists, open
+  editor), since a tab's own evaluations reach no view (`changeLog`'s `reset { reason }`).
+- *m3*: an editor whose base the image still holds takes the base's epoch afresh on a resync and
+  when its unsaved text comes back after a reload: a restarted image counts its epochs from 0.
+- *m4*: Follow browses one change at a time, the latest save waiting, and asks again after each
+  read whether the editor holds unsaved text before it moves the selection.
+- *m5*: departure 3, rewritten above (`PackageManager class >> classStateOf:`, `isClassBase:`,
+  `commentOfTargetOf:`; `testTheManagerComparesAClassBaseInItsTurn`). **For the integrator**:
+  WS-MV3's `McpEndpoint >> refusesBase:of:for:` compares a write's base in the endpoint's process
+  before the call reaches `PackageManager`'s turn, the same window this slice had for a class's base;
+  where a write passes no epoch or class base on to the turn, a change in that window is not seen.
+  WS-MV3's files are not changed here.
+- *n*: Activity badged *diagnostics* and listed last; the protocol shown in a method's compare view;
+  a New pane's text kept across a reload; the new-pane refusals no longer say another writer made
+  the target; a class removed under a modified class pane compared, theirs removed; K.3 amended
+  above; Take theirs keeps one undo per tab, a later one replacing it.
+
+Checks of the fixes: CHECKSHERE
