@@ -267,7 +267,8 @@ Menus (--menus; slice WS-E10.1, ADR-021 D): one tab, a package BrowserMenus<n> o
 with three classes — BrowserMenuShape<n> and BrowserMenuAlone<n> under IdentityObject, and
 BrowserMenuCircle<n> under the shape — and three methods (menus_methods: two of the circle's in the
 protocol geometry, area naming the shape from its frame, and the class beside's shapes naming it
-from a block), made through the page's client. (1) Each list's ▾ button (Package ▾, Class ▾,
+from a block), made through the page's client — and, since a tab's own changes reach none of its views
+(slice WS-MV2), the browser refreshed —. (1) Each list's ▾ button (Package ▾, Class ▾,
 Protocol ▾, Method ▾), a real click: the menu (role menu, the button's aria-haspopup and
 aria-expanded), its entries in MENU_ENTRIES' order, each enabled exactly as menu_enabled (the page's
 menuEnabled) says for the selection, the focus on the first; a disabled entry clicked leaves the
@@ -5362,6 +5363,9 @@ def menus_leg(page_url, shot_path):
             made.append(request_through_client(cdp, "code.save", {"class": klass, "side": "instance", "source": source, "category": protocol}))
         result["made"] = all("result" in answer for answer in made)
         cdp.evaluate(confirm)
+        # The tab's own changes reach none of its views since slice WS-MV2 (the registry re-bases
+        # them; ADR-035 K.2): the browser reads its lists again, as the operations of its own do.
+        cdp.evaluate("document.querySelector('mt-browser').refresh(); 'refreshing'")
         open_browser_on(cdp, package, names["circle"])
 
         # 1. each pane's menu by a real click on its ▾ button: its entries, enabled for the selection
