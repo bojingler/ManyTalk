@@ -158,7 +158,10 @@ NOT_TOOLS = {"user_config", "allowed_tools", "max_turns", "timeout_seconds", "to
              "tool_order", "file_exists", "input_match", "mock_calls", "last_message",
              "scaffold_script", "add_dirs", "schema_version", "expected_outcome",
              # Claude Code's hooks (slice WS-RJ1): a hook's type and the Stop input's field.
-             "mcp_tool", "background_tasks"}
+             "mcp_tool", "background_tasks",
+             # MCP's own words (slice WS-MV3): the multi round-trip result's and a task's status,
+             # and the hook input's field the notices hook passes.
+             "input_required", "session_id"}
 
 SNAKE_RE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+")
 PREFIXED_RE = re.compile(re.escape(TOOL_PREFIX) + r"([A-Za-z0-9_*]+)")
