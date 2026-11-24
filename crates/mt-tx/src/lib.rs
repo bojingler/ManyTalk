@@ -269,11 +269,15 @@ mod tests {
         // `fileAppend`, `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`
         // and `journalEntry`, external effects (forbidden). Slice WS-MV5 (ADR-035 K.8): the
         // sources root's poll, `sourcesDiverged` and `sourcesRebase`, external effects (forbidden).
+        // Slice WS-MV3b (ADR-035 K.4; D142, D143): `objectClassOf`, an object's class read
+        // without a send (transactional); `netHandOver` and `netClaim`, a socket handed on by a
+        // one-time key, and `actorDeclareEnvironment`, an actor's declared environment in its
+        // init turn (forbidden).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 276);
+        assert_eq!(entries.len(), 280);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -282,8 +286,8 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 42),
-                ("forbidden", 84),
-                ("transactional", 150),
+                ("forbidden", 87),
+                ("transactional", 151),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
