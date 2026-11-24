@@ -256,7 +256,10 @@ Behavior class >> isCodeModifyingCaller: aContextOrNil [
 	Behavior, Class, ValueClass, SystemDictionary and PackageManager, either side (ADR-035 K.2;
 	slice WS-MV1, the review's M1; the primitives' own check is mt_interp's code_change_permitted,
 	CODE_MODIFYING_CLASSES). A private method's body asks it when its primitive failed: for any
-	other sender the primitive refused, and the body announces the change instead."
+	other sender the primitive refused, and the body announces the change instead. It goes by the
+	class's name, the primitives by identity (the kernel's classes' indices): a sender of a class
+	merely named so is refused by the primitive and, passing here, ends in the body's error — the
+	change refused, never made unannounced."
 	| var code class |
 	aContextOrNil isNil ifTrue: [ ^ false ].
 	code := aContextOrNil method.
