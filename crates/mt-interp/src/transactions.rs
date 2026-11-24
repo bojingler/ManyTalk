@@ -238,6 +238,14 @@
 //!   `mt_tx::install` never saw — `atomicRun` fails into its method body. The wait of a retry
 //!   over grants ([`RetryWaitHook`]) is WS-A9's in-attempt form's (I.3), which
 //!   `mt_facilities::install` installs since slice WS-A9.2b.
+//!
+//! # TESSERA's slice tessera-hood-tx-float: the write set (ADR-T01 F row H2, decision T11)
+//!
+//! [`prim_transaction_written_objects`] answers `Transaction writtenObjects`: the distinct objects
+//! the running attempt has written, from its undo log and redo buffer as the rollback keeps them
+//! (`mt_process::Attempt::written_objects`), read only while `Process.txn` is set and the record
+//! is a transaction's — never broader Level 0's chain —, an empty Array otherwise. Nothing of the
+//! modes, the barrier or the logs changes.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -1437,6 +1445,45 @@ pub fn prim_transaction_is_active(
     _: &PrimCall,
 ) -> Result<PrimResult, VmError> {
     Ok(PrimResult::Return(interp.boolean(process.txn.is_some())))
+}
+
+/// `Transaction class >> writtenObjects` (ADR-T01 F row H2, C.1, C.5; the branch's decision T11;
+/// slice tessera-hood-tx-float): a fresh `Array` of the distinct objects the running attempt has
+/// written, read from the logs its rollback keeps (`mt_process::Attempt::written_objects`: the
+/// undo log's targets, then the redo buffer's, each once; no runtime-protected object, no `var`
+/// binding, nothing the attempt allocated). The record is read only while the process runs a
+/// transaction's attempt — `Process.txn` set and the record of kind `AttemptKind::Transaction`
+/// —, so a broader Level 0 chain (`--level0=broad`, ADR-028 B.2: `Process.attempt` with
+/// `Process.txn` `None`) and every process outside a transaction answer an empty Array; a retry
+/// drops the record, so only the live attempt's writes are listed. The Array is allocated in the
+/// process's home region whatever allocation domain is selected — an `allocateDuring:` shared
+/// region must not receive references to owned objects — and tentatively, with the attempt.
+/// Process state (§30.1), transactional, a guard inside a speculative attempt. A corpus choice
+/// for TESSERA's turns: the specification names no such message.
+pub fn prim_transaction_written_objects(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    let mark = interp.scratch.len();
+    if process.txn.is_some()
+        && let Some(attempt) = process.attempt.as_deref_mut()
+        && attempt.kind == mt_process::AttemptKind::Transaction
+    {
+        // Rooted in the scratch holder across the Array's allocation, a collection point.
+        attempt.written_objects(heap, &mut interp.scratch);
+    }
+    let count = interp.scratch.len() - mark;
+    let built = (|| -> Result<Oop, VmError> {
+        let array = interp.new_runtime_array(heap, process, count)?;
+        for i in 0..count {
+            crate::runtime::rt_set_slot(heap, array, i, interp.scratch[mark + i])?;
+        }
+        Ok(array)
+    })();
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(built?))
 }
 
 /// `Transaction class >> afterCommit: aBlock` outside an attempt (ADR-019 H.4; §30.3; WS-T1.3):

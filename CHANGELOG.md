@@ -581,6 +581,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the message says what to write and nothing more. `lint <corpus-dir>` keeps the citation, the
   repository's rule for its corpus.
 
+### TESSERA (branch)
+
+- `Transaction writtenObjects` (ADR-T01 F row H2; the branch's decision T11; slice
+  tessera-hood-tx-float): inside a transaction a fresh Array of the distinct objects the running
+  attempt has written, read from its undo log and redo buffer — owned objects in the order of their
+  first write, then shared ones, each once —, without Contexts, shared cells' storage, classes,
+  `var` bindings or the attempt's own allocations; empty outside a transaction. Primitive
+  `transactionWrittenObjects`, process state, transactional; no barrier or hot path changes.
+
 ## [0.5.0] - 2026-11-21
 
 ManyTalk 0.5 (ADR-034's build, the engine plan's step RC): sliding compaction — a full collection

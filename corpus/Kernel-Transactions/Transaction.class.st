@@ -102,7 +102,16 @@ not rolled back. afterCommit: aBlock is the one deferred effect: it registers aB
 the outer commit, in registration order, and evaluates it at once outside a transaction (§30.3; a
 retry or an abort drops the registration); the Transcript writes through it inside a transaction,
 so its output appears at the commit and never after an abort. isActive answers whether the active
-process runs inside a transaction.
+process runs inside a transaction. writtenObjects answers, inside one, a fresh Array of the
+distinct objects the running attempt has written — the owned ones in the order of their first
+write, then the shared ones (a region-0 object, a shared region's) in theirs, each once —, read
+from what the attempt keeps for its rollback; no Context (a store into an outer temporary is no
+object write), no SharedStorage cell (its storage has no application-visible backing reference),
+no class whose class-side var slot was written, no object the transaction allocated itself, and
+an empty Array outside a transaction. A retry starts the list afresh; inside atomicNested: it
+holds the enclosing attempt's writes and the layer's, and a member of a transaction-compatible
+collection lists its own. TESSERA's turns read it (ADR-T01 C.1, C.5, F row H2; the branch's
+decision T11).
 
 Shared state (ADR-019 D, J). SharedStorage cells, a shared region's objects and region 0's var
 slots — a var class variable, a class-side var slot, a slot of an object the boot process
@@ -208,6 +217,21 @@ Transaction class >> isActive [
 	transaction primitives, where no transaction can run."
 	<primitive: #transactionIsActive>
 	^ false
+]
+
+{ #category : #reflecting }
+Transaction class >> writtenObjects [
+	"The distinct objects the running transaction's attempt has written, as a fresh Array: the
+	owned objects of its undo log in the order of their first write, then the shared objects of
+	its redo buffer in theirs, each once however often it was written (ADR-T01 F row H2, C.1,
+	C.5; T11). Left out are what is no application object — an older Context, whose temporaries a
+	store into an outer temporary writes, a SharedStorage's cells, a class's class-side var slots,
+	a var class variable — and what the transaction allocated itself, which the caller reaches
+	from what it wrote. Only the live attempt's writes are listed: a retry starts afresh, and a
+	discarded atomicNested: block's writes are gone with it. An empty Array outside a transaction,
+	and in a runtime without the transaction primitives, where no transaction can run."
+	<primitive: #transactionWrittenObjects>
+	^ #()
 ]
 
 { #category : #effects }

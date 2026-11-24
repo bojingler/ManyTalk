@@ -63,6 +63,11 @@
 //! them with the chunks it discards; a member's failure is encoded under a report label of its own
 //! ([`Attempt::report`]), which its hand-in moves into the contribution.
 //!
+//! **TESSERA's slice tessera-hood-tx-float** (branch `TESSERA`; ADR-T01 F row H2, decision T11)
+//! reads the logs as the attempt's write set: [`Attempt::written_objects`] lists the distinct
+//! targets of the undo log and the redo buffer, without runtime-protected objects, `var` bindings
+//! or the attempt's own allocations, for `Transaction writtenObjects`. It changes no log.
+//!
 //! **Allocation-free rollback** (B.7, §27.6.8): everything a rollback calls here —
 //! [`UndoLog::entries`], [`EntryCheckpoint::restore_into`], [`QuotaCharges::charges`] and the
 //! `clear`s — swaps, truncates or reads, and allocates nothing.
@@ -71,7 +76,7 @@ use std::sync::Arc;
 
 use mt_authority::tm::{Location, ReadCounts, ReadSet, RedoBuffer, RedoCounts, WitnessLog};
 use mt_authority::{Access, FootprintId, PendingKey, Selection};
-use mt_core::{AttemptId, LeaseIdx, Oop};
+use mt_core::{AttemptId, LeaseIdx, Oop, Tag};
 use mt_heap::{AttemptStamp, Heap};
 
 use crate::family::{TxFamily, TxRoot};
@@ -1105,6 +1110,50 @@ impl Attempt {
         }
     }
 
+    /// Appends to `out` the distinct objects this attempt has written (ADR-T01 F row H2, C.1,
+    /// C.5; the branch's decision T11; slice tessera-hood-tx-float), read from what the record
+    /// keeps for its rollback (ADR-019 C.2, D.4; ADR-006): the targets of the undo log — owned
+    /// writes, in logging order — and then those of the redo buffer — shared writes, in buffering
+    /// order —, each object once whatever its count of writes, the first entry naming it deciding
+    /// its place. Left out:
+    ///
+    /// - every object of tag 0, runtime-protected storage (§28.2): an older frame's `Context`, so
+    ///   that a store into an outer temporary is no object write (C.3; §17.2), a `SharedStorage`'s
+    ///   storage object, which has no application-visible backing reference (§4.14.1) — a write
+    ///   of a shared cell, buffered or in place under an exclusive grant, is therefore never
+    ///   listed —, and a class object whose class-side `var` slot was written (D.7);
+    /// - a `var` binding's `VALUE` ([`Location::Binding`]), a runtime table no primitive answers;
+    /// - an object this attempt or one of its open `atomicNested:` layers allocated
+    ///   ([`owns`](Self::owns)): a layer's store into the attempt's own object is undo-logged in
+    ///   the layer's segment (ADR-020 B.2), and the caller traces such objects from what it wrote.
+    ///
+    /// An `atomicNested:` layer is part of this record, so inside one the answer is the outer
+    /// attempt's writes and every open layer's; a family member's record (another process, ADR-020
+    /// B.3) holds the member's own writes only. Reads the logs and changes nothing — no barrier, no
+    /// hot path; allocates only `out`'s growth and a set of what it saw.
+    pub fn written_objects(&mut self, heap: &Heap, out: &mut Vec<Oop>) {
+        let mut seen = std::collections::HashSet::new();
+        let targets: Vec<Location> = self
+            .undo
+            .entries()
+            .iter()
+            .map(|entry| entry.location)
+            .chain(self.redo.entries().iter().map(|entry| entry.location))
+            .collect();
+        for location in targets {
+            if matches!(location, Location::Binding { .. }) {
+                continue;
+            }
+            let object = location.object();
+            if !object.is_reference() || !seen.insert(object) || heap.tag(object) == Tag::RUNTIME {
+                continue;
+            }
+            if !self.owns(heap, object) {
+                out.push(object);
+            }
+        }
+    }
+
     /// Visits every oop the record holds (ADR-019 M; ADR-020 M): the undo entries' targets and
     /// old values, the redo entries' targets and values, the read-set entries of cells and
     /// bindings, the `afterCommit:` blocks and the checkpoint's copies; since slice M6.0 the open
@@ -1756,5 +1805,120 @@ mod tests {
         let closed = attempt.pop_layer().expect("the layer");
         *attempt.spare_slot() = closed.reserved;
         assert_eq!(attempt.nested_spare, int(2));
+    }
+
+    #[test]
+    fn the_written_objects_are_the_logs_targets_each_once_without_runtime_storage() {
+        // ADR-T01 F row H2 (T11; slice tessera-hood-tx-float): the undo log's targets in logging
+        // order, then the redo buffer's, each object once however many units it wrote; a
+        // runtime-protected object (tag 0: an older Context, a SharedStorage's storage, a class
+        // object) and a `var` binding are left out, and so is an object the attempt or an open
+        // layer allocated, logged by a layer's store; immediates are no target. A collection
+        // between the writes and the reading changes nothing but the addresses.
+        use mt_core::{ClassIndex, WorkerId};
+        use mt_heap::{AllocRequest, HeapConfig, RootSet, Roots, Visit};
+        struct Record<'a>(&'a mut Attempt);
+        impl Roots for Record<'_> {
+            fn trace(&mut self, _: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+                self.0.trace(visitor);
+            }
+        }
+        let w = WorkerId(0);
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 14,
+            max_words: 1 << 20,
+            ..HeapConfig::default()
+        });
+        let mut roots = RootSet::new();
+        let class = ClassIndex::new(1).unwrap();
+        let alloc = |heap: &mut Heap, roots: &mut RootSet, tag: Tag| {
+            let request = AllocRequest::pointers(class, 3).with_tag(tag);
+            let oop = heap.alloc(w, roots, request).unwrap();
+            roots.push(oop);
+            roots.len() - 1
+        };
+        let owned = Tag(7);
+        let (a, b, shared) = (
+            alloc(&mut heap, &mut roots, owned),
+            alloc(&mut heap, &mut roots, owned),
+            alloc(&mut heap, &mut roots, Tag(2)),
+        );
+        let (context, storage, binding) = (
+            alloc(&mut heap, &mut roots, Tag::RUNTIME),
+            alloc(&mut heap, &mut roots, Tag::RUNTIME),
+            alloc(&mut heap, &mut roots, Tag(2)),
+        );
+        let (outer, inner) = (AttemptId(30), AttemptId(31));
+        heap.begin_attempt(w, outer);
+        let mut attempt =
+            Attempt::new(outer, boundary(), outer.0, 0, 0, EntryCheckpoint::default());
+        let fresh = alloc(&mut heap, &mut roots, owned);
+        heap.begin_nested_attempt(w, inner);
+        attempt.push_layer(layer(inner, attempt.entry_marks()));
+        let slot = |object: usize, slot: usize| Location::Slot {
+            object: roots[object],
+            slot,
+        };
+        let logged = [
+            slot(b, 0),
+            slot(context, 2),
+            slot(a, 1),
+            slot(b, 1),
+            Location::Cell {
+                storage: roots[storage],
+                index: 0,
+            },
+            slot(fresh, 0),
+            Location::Slot {
+                object: int(4),
+                slot: 0,
+            },
+        ];
+        for location in logged {
+            attempt.undo.log(location, Undone::Oop(int(0)), 1);
+        }
+        for location in [
+            slot(shared, 0),
+            slot(a, 2),
+            Location::Binding {
+                binding: roots[binding],
+            },
+            slot(shared, 1),
+        ] {
+            attempt.redo.put_layered(&heap, location, int(9), None, 0);
+        }
+        let expect = |roots: &RootSet| vec![roots[b], roots[a], roots[shared]];
+        let mut written = Vec::new();
+        attempt.written_objects(&heap, &mut written);
+        assert_eq!(written, expect(&roots));
+        let mut traced: [&mut dyn Roots; 2] = [&mut roots, &mut Record(&mut attempt)];
+        heap.collect(&mut traced);
+        written.clear();
+        attempt.written_objects(&heap, &mut written);
+        assert_eq!(
+            written,
+            expect(&roots),
+            "after a collection moved everything"
+        );
+        // Without the layer the attempt's own object is still its own.
+        heap.end_attempt(w, inner).unwrap();
+        heap.discard_attempt(inner).unwrap();
+        attempt.pop_layer().expect("the layer");
+        written.clear();
+        attempt.written_objects(&heap, &mut written);
+        assert_eq!(written, expect(&roots), "its own object stays out");
+        heap.end_attempt(w, outer).unwrap();
+        heap.discard_attempt(outer).unwrap();
+        let mut empty = Attempt::new(
+            AttemptId(32),
+            boundary(),
+            32,
+            0,
+            0,
+            EntryCheckpoint::default(),
+        );
+        written.clear();
+        empty.written_objects(&heap, &mut written);
+        assert!(written.is_empty(), "no entry, no object");
     }
 }

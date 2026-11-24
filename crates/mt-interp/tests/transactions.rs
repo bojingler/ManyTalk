@@ -23,6 +23,10 @@
 //! internal retry and a fatal end that drop open layers with the attempt, the outer boundary's
 //! reservation kept; a layer's unspent reservation reused by the next layer; and layers migrating
 //! between the parallel executor's workers with their chunks, under collector stress too.
+//!
+//! TESSERA's slice tessera-hood-tx-float (ADR-T01 F row H2, decision T11): `Transaction
+//! writtenObjects` answers the attempt's undo and redo targets each once, in order, without the
+//! runtime-protected objects of its logs, rooted across its allocation under collector stress.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -1960,5 +1964,46 @@ fn a_family_join_hold_ended_by_the_owners_cancellation_leaves_the_hold_list() {
             ),
             1
         );
+    }
+}
+
+#[test]
+fn written_objects_answers_the_logs_targets_each_once_and_no_runtime_storage() {
+    // ADR-T01 F row H2 (the branch's decision T11; slice tessera-hood-tx-float): inside an
+    // attempt `Transaction writtenObjects` answers the undo log's targets in the order of their
+    // first write, then the redo buffer's — two owned Arrays, one written twice, then a shared
+    // region's object written twice —, and leaves out the SharedStorage cell's storage object
+    // (tag 0, §4.14.1), the defining Context of the outer temporary `t` (tag 0, ADR-019 C.3) and
+    // the Array the attempt allocated (C.2); outside the attempt it answers an empty Array.
+    // Under collector stress the objects move between the reading of the logs and the Array's
+    // allocation, which the scratch holder roots.
+    for stress in [false, true] {
+        let mut s = Session::open(5);
+        s.heap.set_gc_stress(stress);
+        assert_eq!(
+            s.int(
+                "| a b var t storage region shared written outside | \
+                 a := Array new: 2. b := Array new: 2. t := 0. \
+                 storage := SharedStorage size: 1 initial: 0. \
+                 region := SharedRegion create. \
+                 shared := region allocateDuring: [ Array new: 2 ]. \
+                 written := Transaction atomic: [ | fresh | \
+                    shared at: 1 put: 1. b at: 1 put: 1. storage at: 1 put: 1. a at: 1 put: 1. \
+                    b at: 2 put: 2. t := 5. fresh := Array new: 1. fresh at: 1 put: a. \
+                    shared at: 2 put: 2. Transaction writtenObjects ]. \
+                 outside := Transaction writtenObjects. \
+                 ((written size = 3 and: [ (written at: 1) == b and: [ (written at: 2) == a \
+                    and: [ (written at: 3) == shared ] ] ]) \
+                  and: [ outside isEmpty and: [ (outside isKindOf: Array) \
+                    and: [ t = 5 and: [ (storage at: 1) = 1 ] ] ] ]) \
+                   ifTrue: [ 1 ] ifFalse: [ written size negated - 10 ]"
+            ),
+            1,
+            "stress {stress}\n{}",
+            s.transcript.lock().unwrap()
+        );
+        s.heap.set_gc_stress(false);
+        assert_eq!(s.collect(), 0, "stress {stress}");
+        assert_eq!(s.heap.open_attempt(), None);
     }
 }
