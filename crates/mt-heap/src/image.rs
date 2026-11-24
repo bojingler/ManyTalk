@@ -994,6 +994,19 @@ fn validate(
             if shape.format == Format::Ephemeron && h0.branch() == Branch::Value {
                 return Err(ImageError::Corrupt("an ephemeron in the value branch"));
             }
+            // ADR-T01 D.1 (the decision T10; slice tessera-hood-standin): REMOTE only on a
+            // stand-in's shape — an identity byte object of the stand-in's size, not completed, of
+            // tag 1 —, so that a hand-made image cannot route another object's sends to the
+            // stand-ins' protocol or make `identityEqual` compare its words as an OID.
+            if h0.remote()
+                && !(h0.branch() == Branch::Identity
+                    && !h0.completed()
+                    && shape.format == Format::Bytes
+                    && shape.len == mt_core::layout::stand_in::SIZE
+                    && mt_core::Header1::from_raw(words[i + 1]).tag() == mt_core::Tag::VALUE)
+            {
+                return Err(ImageError::Corrupt("REMOTE on an object that is not a stand-in"));
+            }
             if h0.ascii()
                 && !(h0.completed()
                     && h0.branch() == Branch::Value

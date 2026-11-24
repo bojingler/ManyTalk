@@ -13,7 +13,9 @@
 //!    without being visited, pushed or counted. The bounds therefore apply only to values that
 //!    embed identity references.
 //! 1. **Class rules that hold whatever the tag says** ([`BoundaryKinds`], the table of ADR-011
-//!    C.5): a protocol object (`Future`, `CancellationCapability`, `Process`,
+//!    C.5) — and before them **a stand-in** of a remote object, an object with H0's `REMOTE`
+//!    (ADR-T01 D.1; the decision T10; slice tessera-hood-standin), which passes and stops the
+//!    walk as an `ActorReference` does, whatever its class: a protocol object (`Future`, `CancellationCapability`, `Process`,
 //!    `TransferReceiver`, `SharedReference`, `SafeCallable`, compiled code, descriptors,
 //!    manifests, metaclasses) passes and **stops the walk** — a protocol object is a boundary
 //!    of its own (§7.2) and the engine never looks behind it, so it never needs another
@@ -552,7 +554,15 @@ fn classify(
             Err(Violation::DiscardedAllocation)
         };
     }
-    let class = heap.class_index_of(oop);
+    // `classify` sees references only (`walk` passes no immediate), so H0 is read once here.
+    let h0 = heap.header0(oop);
+    // 1a. A stand-in of a remote object (ADR-T01 D.1; the decision T10): passes and stops the
+    // walk wherever a protocol object such as an `ActorReference` does — its body is its OID and
+    // its timeline, immutable bytes that grant nothing (TESSERA §6.3: an OID is no capability).
+    if h0.remote() {
+        return Ok(Next::Stop);
+    }
+    let class = Some(h0.class_index());
     // 1. Class rules independent of the tag.
     if let Some(class) = class {
         if kinds.pass.contains(&class) {

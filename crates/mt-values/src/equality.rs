@@ -56,6 +56,12 @@ pub(crate) enum Repr {
 /// recursion terminate. Two different immediates are never identical: an immediate's encoding is
 /// its representation. Defined by representations, never by allocations, so a value and any copy
 /// the runtime makes of it are identical. Construction storage is identical only to itself.
+///
+/// **Stand-ins** (ADR-T01 D.4; the decision T10; slice tessera-hood-standin): two objects with
+/// H0's `REMOTE` are identical when their bodies — the OID and the timeline — are equal
+/// ([`stand_ins_identical`]), whatever their words, so that a value whose field holds a stand-in
+/// is identical to one holding another stand-in of the same remote object; a stand-in is never
+/// identical to anything else.
 pub fn representation_identical(heap: &Heap, a: Oop, b: Oop) -> bool {
     if a == b {
         return true;
@@ -63,8 +69,12 @@ pub fn representation_identical(heap: &Heap, a: Oop, b: Oop) -> bool {
     if !(a.is_reference() && b.is_reference()) {
         return false;
     }
-    let is_value = |o: Oop| heap.branch(o) == Branch::Value && heap.is_completed(o);
-    if !is_value(a) || !is_value(b) || heap.class_index(a) != heap.class_index(b) {
+    let (ha, hb) = (heap.header0(a), heap.header0(b));
+    if ha.remote() || hb.remote() {
+        return ha.remote() && hb.remote() && same_body(heap, a, b);
+    }
+    let is_value = |h: mt_core::Header0| h.branch() == Branch::Value && h.completed();
+    if !is_value(ha) || !is_value(hb) || ha.class_index() != hb.class_index() {
         return false;
     }
     let format = heap.format(a);
@@ -83,6 +93,22 @@ pub fn representation_identical(heap: &Heap, a: Oop, b: Oop) -> bool {
                     .all(|i| representation_identical(heap, heap.slot(a, i), heap.slot(b, i)))
         }
     }
+}
+
+/// Whether `a` and `b` are two stand-ins of one remote object (ADR-T01 D.4; slice
+/// tessera-hood-standin): both references with H0's `REMOTE`, their 24-byte bodies — the OID and
+/// the timeline (`mt_core::layout::stand_in`) — equal. The identity of a stand-in is its body's,
+/// never its allocation's.
+pub fn stand_ins_identical(heap: &Heap, a: Oop, b: Oop) -> bool {
+    heap.is_remote(a) && heap.is_remote(b) && same_body(heap, a, b)
+}
+
+/// Whether two stand-ins' byte bodies are equal (the heap verifier and the image loader keep
+/// `REMOTE` on byte objects; the format is tested all the same, so that nothing panics).
+fn same_body(heap: &Heap, a: Oop, b: Oop) -> bool {
+    heap.format(a) == Format::Bytes
+        && heap.format(b) == Format::Bytes
+        && heap.bytes(a) == heap.bytes(b)
 }
 
 impl Values {
@@ -279,6 +305,9 @@ impl Ctx {
                 }
                 _ => false,
             },
+            // ADR-T01 D.4: two stand-ins of one remote object are identical, so equal (`==`
+            // implies `=`), as an identity component of a value's key too.
+            (Member::Identity, Member::Identity) => stand_ins_identical(heap, a, b),
             _ => false,
         }
     }

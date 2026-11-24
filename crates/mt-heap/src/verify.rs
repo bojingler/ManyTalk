@@ -7,7 +7,8 @@
 //!
 //! [`SharedHeap::verify_heap`] checks the active semispace: the chunk table a sorted partition of
 //! the carved words with no discarded chunk left; every header valid — an assigned format kind,
-//! neither GC bit, the object within its chunk's top —; every reference slot of every object that
+//! neither GC bit, the object within its chunk's top, `REMOTE` (ADR-T01 D.1) on a stand-in's shape
+//! alone —; every reference slot of every object that
 //! holds oops at an object's first word below the active semispace's top; the heap's own roots
 //! (`nil`, the image root, the class table) so too; and the `IdTable` naming exactly the objects
 //! whose header says they have an ID.
@@ -250,6 +251,17 @@ impl SharedHeap {
                 let end = at.saturating_add(shape.total_words());
                 if end > c.top {
                     return Err(fault("ends past its chunk's top"));
+                }
+                // ADR-T01 D.1 (slice tessera-hood-standin): a stand-in's mark on its shape only,
+                // an identity byte object of the stand-in's size and tag 1, as the loader checks.
+                if header.remote()
+                    && !(header.branch() == mt_core::Branch::Identity
+                        && shape.format == mt_core::Format::Bytes
+                        && shape.len == mt_core::layout::stand_in::SIZE
+                        && mt_core::Header1::from_raw(space.load(at + 1)).tag()
+                            == mt_core::Tag::VALUE)
+                {
+                    return Err(fault("carries REMOTE on an object that is not a stand-in"));
                 }
                 starts.set(at);
                 objects.push((at, shape));

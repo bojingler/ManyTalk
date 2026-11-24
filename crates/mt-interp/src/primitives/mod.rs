@@ -34,6 +34,7 @@ mod numbers;
 mod objects;
 mod ownership;
 mod processes;
+mod remote;
 mod speculative;
 mod system;
 mod text;
@@ -605,6 +606,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // lazy numeric object ID of §2.1 (D.3; ADR-001's side table), built by WS-A11.1.
     // ADR-021 D.3 (slice WS-A11.1): the lazy ID observed, reserved on first observation (§2.5).
     entry("objectId", E::ImmutableRead, system::object_id),
+    // ADR-T01 D.1–D.3 (the decision T10; slice tessera-hood-standin, branch TESSERA): the
+    // stand-in of a remote object, made by its one maker and read by the stand-ins' protocol.
+    // No third column: inside a speculative attempt each is a guard (ADR-022 C.4).
+    entry("standInNew", E::ManagedReadWrite, remote::stand_in_new),
+    entry("standInOid", E::ImmutableRead, remote::stand_in_oid),
+    entry("standInTimeline", E::ImmutableRead, remote::stand_in_timeline),
     // Values
     // Inside an attempt only the attempt's own construction storage completes (ADR-019 C.11).
     entry(

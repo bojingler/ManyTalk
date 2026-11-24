@@ -3,6 +3,17 @@
 //! attempt the send compares the attempt's code epoch before the lookup (ADR-019 B.10) and
 //! applies the effect gate before a primitive runs (H.1); ordinary execution's send does neither
 //! (C.1).
+//!
+//! **A send to a stand-in** (ADR-T01 D.2; the decision T10; slice tessera-hood-standin): a
+//! receiver whose H0 has `REMOTE` — tested on the word the receiver's class is read from, so that
+//! any other receiver pays one bit test — has its selector looked up in the stand-ins' protocol,
+//! the own method dictionary of `RemoteStandIn` (well-known class 77), with no walk to a
+//! superclass and cached under `RemoteStandIn`'s class index as any lookup is under its class's;
+//! a hit runs the method with the stand-in as receiver, a miss sends
+//! `remoteForward:arguments:to:` to the stand-in's own class with the selector, a fresh `Array`
+//! of the arguments and the stand-in ([`Interpreter::remote_forward`]): no `Message`, no
+//! `doesNotUnderstand:`. A lookup whose cache key is `RemoteStandIn`'s index is the protocol's
+//! own whatever path fills it, so no other entry can stand for it.
 
 use mt_bytecode::layout::method;
 use mt_core::Oop;
@@ -364,12 +375,60 @@ impl Interpreter {
         // The measuring build `gc-census` (slice WS-R1P.1): the fill's loads apart.
         #[cfg(feature = "gc-census")]
         let _lookup = mt_heap::gc_census::lookup_begins();
-        let Some(method) = self.lookup_method(heap, class, selector)? else {
+        let Some(method) = self.lookup_for_fill(heap, class, key, selector)? else {
             return Ok(None);
         };
         let resolved = self.resolve_primitive(heap, method)?;
         self.cache.put(key, selector, method, resolved, epoch);
         Ok(Some((method, resolved, key, index)))
+    }
+
+    /// The uncached lookup a cache fill makes under `key`, the class index of `class`: `class`
+    /// and its superclasses ([`lookup_method`](Self::lookup_method)), but the own method
+    /// dictionary alone when `key` is `RemoteStandIn`'s (ADR-T01 D.2: a stand-in inherits
+    /// nothing). A property of the key, so no path — a super send to `RemoteStandIn`, an instance
+    /// of it — fills the protocol's entries with an inherited method; the test runs on a miss only.
+    #[inline]
+    fn lookup_for_fill(
+        &self,
+        heap: &Heap,
+        class: Oop,
+        key: u32,
+        selector: Oop,
+    ) -> Result<Option<Oop>, VmError> {
+        if self
+            .well_known_class(well_known_classes::REMOTE_STAND_IN)
+            .is_some_and(|protocol| protocol.get() == key)
+        {
+            return self.own_method(heap, class, selector);
+        }
+        self.lookup_method(heap, class, selector)
+    }
+
+    /// The class a send to `receiver` without a lookup class looks its selector up in, and whether
+    /// `receiver` is a stand-in (ADR-T01 D.2): a reference's H0 read once — its class index and
+    /// its `REMOTE` bit from the word [`class_of`](Self::class_of) loads —, the stand-ins'
+    /// protocol `RemoteStandIn` for a stand-in, the class of the index otherwise.
+    #[inline]
+    fn receiver_class(&self, heap: &Heap, receiver: Oop) -> Result<(Oop, bool), VmError> {
+        if !receiver.is_reference() {
+            return Ok((self.class_of(heap, receiver)?, false));
+        }
+        let h0 = heap.header0(receiver);
+        if h0.remote() {
+            return Ok((self.stand_in_protocol(heap)?, true));
+        }
+        Ok((self.class_object(heap, h0.class_index())?, false))
+    }
+
+    /// The class object of the stand-ins' protocol, `RemoteStandIn` (well-known class 77; ADR-T01
+    /// D.2), found as `MessageNotUnderstood` is, by its position among the well-known classes.
+    #[cold]
+    fn stand_in_protocol(&self, heap: &Heap) -> Result<Oop, VmError> {
+        let index = self
+            .well_known_class(well_known_classes::REMOTE_STAND_IN)
+            .ok_or(VmError::MissingClass("RemoteStandIn"))?;
+        self.class_object(heap, index)
     }
 
     /// Cached lookup: the method and its resolved primitive.
@@ -388,7 +447,7 @@ impl Interpreter {
         // is counted, its loads apart from execution's (`mt_heap::gc_census::lookup_begins`).
         #[cfg(feature = "gc-census")]
         let _lookup = mt_heap::gc_census::lookup_begins();
-        let Some(method) = self.lookup_method(heap, class, selector)? else {
+        let Some(method) = self.lookup_for_fill(heap, class, key, selector)? else {
             return Ok(None);
         };
         let resolved = self.resolve_primitive(heap, method)?;
@@ -506,10 +565,12 @@ impl Interpreter {
         }
         let base = process.stack.len() - arity;
         let receiver = process.stack[base - 1];
-        let class = match lookup_class {
-            Some(c) => c,
-            None => match self.class_of(heap, receiver) {
-                Ok(c) => c,
+        // ADR-T01 D.2 (T10): the receiver's H0 is read once, for its class and for `REMOTE`; a
+        // stand-in's lookup is the stand-ins' protocol's, a super send's (a lookup class) never.
+        let (class, remote) = match lookup_class {
+            Some(c) => (c, false),
+            None => match self.receiver_class(heap, receiver) {
+                Ok(found) => found,
                 Err(e) => return Step::Error(e),
             },
         };
@@ -519,6 +580,9 @@ impl Interpreter {
                 Err(e) => return Step::Error(e),
             };
             let Some((method, resolved, key, index)) = found else {
+                if remote {
+                    return self.remote_forward::<M>(heap, process, selector, arity);
+                }
                 return self.does_not_understand::<M>(heap, process, selector, arity);
             };
             // ADR-022 C.1 (slice WS-L1.1): the candidacy of a `Send` or `SuperSend` resolved to a
@@ -556,6 +620,9 @@ impl Interpreter {
                 Err(e) => return Step::Error(e),
             };
             let Some((method, resolved)) = found else {
+                if remote {
+                    return self.remote_forward::<M>(heap, process, selector, arity);
+                }
                 return self.does_not_understand::<M>(heap, process, selector, arity);
             };
             (method, resolved)
@@ -918,6 +985,62 @@ impl Interpreter {
         process.stack.push(message);
         let dnu = self.selectors.does_not_understand;
         self.send_in::<M>(heap, process, dnu, 1, None)
+    }
+
+    /// The stand-ins' protocol defines no method for `selector` (ADR-T01 D.2–D.3; the decision
+    /// T10): the send goes to the stand-in's own class, an ordinary send of the class object,
+    /// as `remoteForward: selector arguments: anArray to: aStandIn` — `anArray` a fresh `Array` of
+    /// the arguments in the home region, as the runtime creates `doesNotUnderstand:`'s (ADR-018
+    /// C.2) —, which a subclass of `RemoteObject` answers on its class side and `RemoteObject`'s
+    /// default refuses with `RemoteRouteMissing`. No `Message` is built and no
+    /// `doesNotUnderstand:` sent. The stack's receiver and arguments become the class, the
+    /// selector, the Array and the stand-in. In every mode `send_at` has — ordinary execution, a
+    /// transaction's attempt, the `Level0` continuation and the chain, each sending in its own
+    /// mode — but a speculative attempt of restricted Level 0, which is dropped (`Guard`) and
+    /// whose inline send forwards in the continuation (ADR-022 B.2: what the forward reaches, a
+    /// home's routing, is no attempt's).
+    pub(crate) fn remote_forward<M: Mode>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+    ) -> Step {
+        if M::SPECULATIVE {
+            return self.level0_drop(heap, process, mt_process::DropCause::Guard);
+        }
+        let forward = match require(self.selectors.remote_forward, "remoteForward:arguments:to:") {
+            Ok(s) => s,
+            Err(e) => return Step::Error(e),
+        };
+        let mark = self.scratch.len();
+        self.scratch.push(selector);
+        // The Array is an object the runtime creates for the execution itself (ADR-018 C.2), as
+        // `doesNotUnderstand:`'s Message is: in the home region, so its trusted fill never places
+        // a child-private argument into fresh storage under a selected allocation lease (C.3).
+        let built = (|| -> Result<Oop, VmError> {
+            let arguments = self.new_runtime_array(heap, process, arity)?;
+            let base = process.stack.len() - arity;
+            for i in 0..arity {
+                rt_set_slot(heap, arguments, i, process.stack[base + i])?;
+            }
+            Ok(arguments)
+        })();
+        let selector = self.scratch[mark];
+        self.scratch.truncate(mark);
+        let arguments = match built {
+            Ok(a) => a,
+            Err(e) => return Step::Error(e),
+        };
+        let base = process.stack.len() - arity;
+        let stand_in = process.stack[base - 1];
+        let class = match self.class_of(heap, stand_in) {
+            Ok(c) => c,
+            Err(e) => return Step::Error(e),
+        };
+        process.stack.truncate(base - 1);
+        process.stack.extend([class, selector, arguments, stand_in]);
+        self.send_in::<M>(heap, process, forward, 3, None)
     }
 }
 

@@ -1,0 +1,49 @@
+"I am the third root under Object (ADR-T01 B.1, the decision T10; spec §1, whose wording for
+the third root is the administrator's), the abstract root of the remote objects of TESSERA
+(spec/TESSERA_foundation_specification.md). An instance of a subclass of mine is resident in
+exactly one home (TESSERA §1.1.2): an ordinary identity object there, whose fields may hold any
+object of the corpus. Outside its home a remote object is represented by a stand-in: an object of
+its own class marked by the header bit H0.6, REMOTE, whose sends the virtual machine looks up in
+the stand-ins' protocol, RemoteStandIn, and whose other messages it forwards to the class side's
+remoteForward:arguments:to: (ADR-T01 D.1-D.3).
+
+I declare no #kind: my subclasses are identity objects, physically, while the hierarchy says that
+a remote object is neither a value nor an ordinary identity object. So I inherit Object's protocol
+alone and define isValue and copy myself, none of what IdentityObject adds (objectId: a remote
+object's identity is its OID, not the image's ID). basicNew refuses me, as it refuses the other
+roots; a subclass's basicNew makes an ordinary resident, never a stand-in, which only
+RemoteStandIn class >> for:oid:timeline: makes.
+
+My class side's remoteForward:arguments:to: is where a stand-in's forwarded messages arrive. By
+default no route serves the class and it signals RemoteRouteMissing; a subclass, TESSERA's or a
+test fixture's, overrides it on its class side to route the message to the remote object's
+home."
+Class {
+	#name : #RemoteObject,
+	#superclass : #Object,
+	#category : 'Kernel-Objects'
+}
+
+{ #category : #forwarding }
+RemoteObject class >> remoteForward: aSelector arguments: anArray to: aStandIn [
+	"A message the stand-ins' protocol does not answer, sent to aStandIn, a stand-in of an
+	instance of the receiver (ADR-T01 D.2, D.5): the virtual machine sends this to the stand-in's
+	own class with the selector, a fresh Array of the arguments and the stand-in, an ordinary send
+	of the class object — no Message is built and no doesNotUnderstand: sent. A subclass routes it
+	to the home (TESSERA's router, or a test fixture's answer) and answers what the home answered.
+	Here no route serves the class: RemoteRouteMissing."
+	^ RemoteRouteMissing signalFor: self selector: aSelector
+]
+
+{ #category : #testing }
+RemoteObject >> isValue [
+	"A remote object is not a value (§1.1): it has identity, its OID (ADR-T01 B.4)."
+	^ false
+]
+
+{ #category : #copying }
+RemoteObject >> copy [
+	"Inside its home a resident is copied as an identity object is; a stand-in forwards copy to
+	the home, which alone can make a copy of a remote object (ADR-T01 B.1)."
+	^ self shallowCopy postCopy
+]

@@ -101,7 +101,18 @@ use crate::Format;
 /// no binary of layout 10 had been released when it merged; images are rebuilt across the window,
 /// as at every layout change in a milestone): `Ephemeron` is the corpus's first class of the
 /// shape, which a binary of layout 10 without the kind would read as a corrupt header.
-pub const RUNTIME_LAYOUT_VERSION: u16 = 10;
+///
+/// 11 since slice tessera-hood-standin on the branch `TESSERA`, the stand-in of a remote object
+/// (ADR-T01 B.1, D.1–D.4, F row H1; the decision T10; ADR-001's and ADR-005's notes "runtime
+/// layout version 11"): H0 bit 6 is `REMOTE` (`crate::Header0::REMOTE`) — an object of a
+/// `RemoteObject` subclass's class, identity branch, `Bytes` of the [`stand_in`] layout, tag 1 —,
+/// which a binary of layout 10 would read as a reserved bit set and send to as an ordinary
+/// object of that class, reading a byte body as the class's slots; and the well-known classes
+/// 76–77 are `RemoteObject` and `RemoteStandIn` (appended, so no other moves). An image of layout
+/// 10 holds no stand-in and is read correctly, but `manytalk verify` refuses it (layout mismatch)
+/// and `manytalk build` rebuilds it, as for every layout change. No slot index or object size
+/// changed; the image format (1) and bytecode (2) versions are unchanged.
+pub const RUNTIME_LAYOUT_VERSION: u16 = 11;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -309,8 +320,16 @@ pub mod well_known_classes {
     /// `SharedRegion` (ADR-019 J.1; §4.14.5): the boundary-shareable capability to allocate into a
     /// shared region of ordinary objects ([`super::shared_region`]).
     pub const SHARED_REGION: usize = 75;
+    /// `RemoteObject` (ADR-T01 B.1, the decision T10; positions 76–77 are the branch TESSERA's,
+    /// layout version 11): the third root under `Object`, abstract — `basicNew` refuses it — and
+    /// the class a stand-in's class must inherit from (`standInNew`).
+    pub const REMOTE_OBJECT: usize = 76;
+    /// `RemoteStandIn` (ADR-T01 D.2–D.3): the stand-ins' protocol, whose own method dictionary a
+    /// send to a receiver with H0's `REMOTE` bit looks its selector up in, without a superclass
+    /// walk (`mt_interp`'s `send_at`). Abstract and never instantiated.
+    pub const REMOTE_STAND_IN: usize = 77;
     /// Number of well-known classes.
-    pub const COUNT: usize = 76;
+    pub const COUNT: usize = 78;
 
     /// Corpus class name at each position.
     pub const NAMES: [&str; COUNT] = [
@@ -390,6 +409,8 @@ pub mod well_known_classes {
         "TransactionFailure",
         "AccessSuspended",
         "SharedRegion",
+        "RemoteObject",
+        "RemoteStandIn",
     ];
 }
 
@@ -760,6 +781,34 @@ pub mod projected_description {
 }
 
 /// `Message` instances (`doesNotUnderstand:` argument): `#instVars : [ 'selector', 'arguments' ]`.
+/// The body of a **stand-in** (ADR-T01 D.1; the decision T10; runtime layout version 11): an
+/// object whose H0 has `REMOTE` (`crate::Header0::REMOTE`), its CLASS_INDEX the remote object's
+/// own class, identity branch, format `Bytes` of [`SIZE`] bytes and tag 1 (immutable contents).
+/// Byte offsets into the body; written once by the `standInNew` primitive, read by
+/// `standInOid`, `standInTimeline` and `identityEqual` (two stand-ins are identical when their
+/// bodies are equal, D.4).
+pub mod stand_in {
+    /// The OID's first byte (TESSERA §1.1.1: 128 bits, the home's key in its first bytes).
+    pub const OID: usize = 0;
+    /// The OID's length in bytes.
+    pub const OID_SIZE: usize = 16;
+    /// The timeline's first byte: an unsigned 64-bit Integer, big-endian.
+    pub const TIMELINE: usize = 16;
+    /// The timeline's length in bytes.
+    pub const TIMELINE_SIZE: usize = 8;
+    /// The body's size in bytes.
+    pub const SIZE: usize = 24;
+    /// The bits of the OID's hash the identity hash keeps (TESSERA edition 16 R5.4, primitive 22's
+    /// rule): the OID's last four bytes read as a big-endian unsigned Integer, modulo 2^30.
+    pub const HASH_MASK: u32 = (1 << 30) - 1;
+
+    /// The identity hash of a stand-in, and of the resident of its OID (ADR-T01 B.4): the OID's
+    /// last four bytes as a big-endian unsigned Integer, modulo 2^30.
+    pub const fn oid_hash(oid: &[u8; OID_SIZE]) -> u32 {
+        u32::from_be_bytes([oid[12], oid[13], oid[14], oid[15]]) & HASH_MASK
+    }
+}
+
 pub mod message_object {
     /// The selector Symbol.
     pub const SELECTOR: usize = 0;
@@ -1628,7 +1677,12 @@ mod tests {
         assert_eq!(NAMES[TRANSACTION_FAILURE], "TransactionFailure");
         assert_eq!(NAMES[ACCESS_SUSPENDED], "AccessSuspended");
         assert_eq!(NAMES[SHARED_REGION], "SharedRegion");
-        assert_eq!(COUNT, 76);
+        // Layout version 11 (branch TESSERA; ADR-T01 F row H1) appended the third root and the
+        // stand-ins' protocol.
+        assert_eq!(REMOTE_OBJECT, 76);
+        assert_eq!(NAMES[REMOTE_OBJECT], "RemoteObject");
+        assert_eq!(NAMES[REMOTE_STAND_IN], "RemoteStandIn");
+        assert_eq!(COUNT, 78);
         let mut sorted = NAMES.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -1941,7 +1995,7 @@ mod tests {
         // prefix, then its five fields; a SharedRegion is four runtime-protected slots; the
         // well-known classes 73-75 follow ScopeStateError.
         const { assert!(RUNTIME_LAYOUT_VERSION >= 7) };
-        assert_eq!(well_known_classes::COUNT, 76);
+        assert_eq!(well_known_classes::SHARED_REGION + 1, 76);
         assert_eq!(
             well_known_classes::TRANSACTION_FAILURE,
             well_known_classes::SCOPE_STATE_ERROR + 1
@@ -1998,14 +2052,14 @@ mod tests {
     fn layout_version_8_pairs_the_declarations_record() {
         // ADR-021 F.1 (slice M7.0): the metaclass's declarations record holds `{ name. form }`
         // pairs in the slot the `var` Symbols occupied; nothing else moved — the class object
-        // keeps its sixteen slots and the well-known classes their 76 positions.
+        // keeps its sixteen slots and the well-known classes their 76 positions (78 since layout 11).
         const { assert!(RUNTIME_LAYOUT_VERSION >= 8) };
         assert_eq!(
             class_object::CLASS_SIDE_DECLARATIONS,
             class_object::CLASS_VARIABLES
         );
         assert_eq!(class_object::SLOT_COUNT, 16);
-        assert_eq!(well_known_classes::COUNT, 76);
+        assert_eq!(well_known_classes::SHARED_REGION + 1, 76);
     }
 
     #[test]
@@ -2013,7 +2067,7 @@ mod tests {
         // ADR-023 B.2, D.2 (slice WS-W2.1): kind 4 keeps its number and its every-slot-an-oop
         // body, its meaning the collector's weak policy; no slot index, object size, header bit or
         // well-known class moved.
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 10);
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 10) };
         assert_eq!(Format::Weak as u8, 4);
         assert!(Format::Weak.holds_oops());
         assert_eq!(Format::from_kind(4), Some(Format::Weak));
@@ -2027,7 +2081,42 @@ mod tests {
             Some((Format::Ephemeron, 2))
         );
         assert_eq!(class_object::SLOT_COUNT, 16);
-        assert_eq!(well_known_classes::COUNT, 76);
+        assert_eq!(well_known_classes::SHARED_REGION + 1, 76);
+    }
+
+    #[test]
+    fn layout_version_11_adds_the_stand_in_and_the_third_root() {
+        // ADR-T01 D.1 (T10; slice tessera-hood-standin): H0 bit 6 marks a stand-in, whose body is
+        // the OID then the big-endian timeline; the well-known classes 76-77 are appended.
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 11);
+        assert_eq!(crate::Header0::REMOTE, 1 << 6);
+        assert_eq!(
+            (stand_in::OID, stand_in::TIMELINE, stand_in::SIZE),
+            (0, stand_in::OID_SIZE, stand_in::OID_SIZE + stand_in::TIMELINE_SIZE)
+        );
+        assert_eq!(stand_in::SIZE, 24);
+        assert_eq!(
+            (
+                well_known_classes::REMOTE_OBJECT,
+                well_known_classes::REMOTE_STAND_IN,
+                well_known_classes::COUNT
+            ),
+            (76, 77, 78)
+        );
+        assert_eq!(
+            well_known_classes::NAMES[well_known_classes::REMOTE_OBJECT],
+            "RemoteObject"
+        );
+        assert_eq!(
+            well_known_classes::NAMES[well_known_classes::REMOTE_STAND_IN],
+            "RemoteStandIn"
+        );
+        // TESSERA edition 16 R5.4: the OID's last four bytes, big-endian, modulo 2^30.
+        let mut oid = [0u8; stand_in::OID_SIZE];
+        oid[12..].copy_from_slice(&[0xC1, 0x02, 0x03, 0x04]);
+        assert_eq!(stand_in::oid_hash(&oid), 0x0102_0304);
+        oid[12..].copy_from_slice(&[0xFF; 4]);
+        assert_eq!(stand_in::oid_hash(&oid), (1 << 30) - 1);
     }
 
     #[test]
@@ -2041,7 +2130,7 @@ mod tests {
             Some(Format::Bytes)
         );
         assert_eq!(class_object::SLOT_COUNT, 16);
-        assert_eq!(well_known_classes::COUNT, 76);
+        assert_eq!(well_known_classes::SHARED_REGION + 1, 76);
     }
 
     #[test]

@@ -1836,6 +1836,41 @@ impl SharedHeap {
         value.is_reference() && self.header0(value).reference_free()
     }
 
+    /// Whether `oop` is a **stand-in** of a remote object (ADR-T01 D.1; the decision T10): a
+    /// reference whose H0 has `REMOTE` ([`mt_core::Header0::REMOTE`]), set by
+    /// [`SharedHeap::seal_stand_in`] alone and copied with the header by the collector and the
+    /// image.
+    #[inline]
+    pub fn is_remote(&self, oop: Oop) -> bool {
+        oop.is_reference() && self.header0(oop).remote()
+    }
+
+    /// Makes the fresh byte object `oop` a **stand-in** (ADR-T01 D.1; T10; the `standInNew`
+    /// primitive's last step): H0's `REMOTE` set, H1 the identity hash `ident_hash` — the OID's,
+    /// TESSERA edition 16 R5.4 ([`mt_core::layout::stand_in::oid_hash`]) — and tag 1, immutable
+    /// contents, so that every process may read it and none write it. The caller allocated `oop`
+    /// in the identity branch with the [`mt_core::layout::stand_in`] body and wrote that body;
+    /// no other worker reaches it yet. Nothing clears the bit afterwards.
+    ///
+    /// # Panics
+    ///
+    /// Panics (debug builds) when `oop` is no identity byte object of the stand-in's size.
+    pub fn seal_stand_in(&self, oop: Oop, ident_hash: u32) {
+        // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        self.guard_region(oop);
+        let (space, i, shape) = self.object(oop);
+        debug_assert!(
+            shape.format == Format::Bytes
+                && shape.len == mt_core::layout::stand_in::SIZE
+                && shape.header.branch() == Branch::Identity
+                && !shape.header.completed(),
+            "a stand-in is an identity byte object of the stand-in's size"
+        );
+        space.store(i, shape.header.with_remote(true).raw());
+        space.store(i + 1, Header1::new(ident_hash, Tag::VALUE).raw());
+    }
+
     /// Whether `slot`, stored in a value, keeps the value reference-free (ADR-016 §2): an
     /// immediate (SmallInteger, Character, SmallFloat), `nil` (the heap's, whatever its own
     /// representation) or a value marked reference-free. `true` and `false` are completed

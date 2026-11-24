@@ -290,6 +290,9 @@ pub struct KnownSelectors {
     pub new: Oop,
     /// `at:put:`
     pub at_put: Oop,
+    /// `remoteForward:arguments:to:`, sent to a stand-in's class for every selector the
+    /// stand-ins' protocol does not define (ADR-T01 D.2; the decision T10; `send_at`).
+    pub remote_forward: Oop,
     /// `var`, not a selector: the form Symbol of a mutable class-side binding in a metaclass's
     /// declarations record (`class_object::FORM_VAR`; ADR-021 F.1, runtime layout version 8),
     /// which the class-side store path compares by identity (`runtime::declares_var`).
@@ -319,6 +322,7 @@ impl KnownSelectors {
             value1: find("value:"),
             new: find("new"),
             at_put: find("at:put:"),
+            remote_forward: find("remoteForward:arguments:to:"),
             var_form: find(class_object::FORM_VAR),
             handle_symbols: HANDLE_SYMBOLS.map(find),
         }
@@ -335,6 +339,7 @@ impl KnownSelectors {
             &mut self.value1,
             &mut self.new,
             &mut self.at_put,
+            &mut self.remote_forward,
             &mut self.var_form,
         ] {
             visitor(s);
