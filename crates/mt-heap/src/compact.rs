@@ -2385,6 +2385,13 @@ impl<'a> Job<'a> {
             if !w.is_reference() {
                 continue;
             }
+            // ADR-033 stage C: a reference into the frozen region stays as it is, in a shadow's
+            // buffer as in place (slice WS-FC4: its gate's compacting comparison at 4 threads and
+            // more found the address test missing here, where only a helper's shadow slides).
+            #[cfg(not(windows))]
+            if crate::space::in_region_range(self.space.base, w.raw()) {
+                continue;
+            }
             let j = self.space.index(w);
             debug_assert!(
                 self.side.marked(j),

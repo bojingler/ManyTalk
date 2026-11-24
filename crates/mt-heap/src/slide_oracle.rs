@@ -66,6 +66,14 @@
 //! which `RuntimeDiagnostics compactions` reads from the session's configuration — under
 //! `MANYTALK_SLIDE_ORACLE=1` still `--gc-compact`'s, and since oracle mode copies under `never`
 //! (above) the count agrees with it there. No `gc-log` record, as before.
+//!
+//! **The frozen code region** (ADR-033 stage C, G.2, G.3; slice WS-FC4, H.3, which closed WS-Z5's
+//! departure 1): as the compaction, the oracle neither marks, moves nor traces the region — a
+//! reference into it is left as it is wherever the oracle meets one (the address test,
+//! `space::in_region_range`), a key, a weak referent and a Symbol there count as reached, `nil`
+//! stays where it lies —, visits the region's outward list among the roots in each of its three
+//! visits, after the class table (marked, then mapped and stored back, then read), and keeps the
+//! region's `IdTable` entries where they lie.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -345,8 +353,25 @@ impl Marker<'_> {
     #[cfg(test)]
     fn discarded(&self, w: Oop) -> bool {
         w.is_reference()
+            && !self.frozen(w)
             && Header0::from_raw(self.space.load(self.space.index(w))).forwarding_address()
                 == Some(0)
+    }
+
+    /// Whether the reference `w` lies in the frozen code region, which no collection marks, moves
+    /// or traces (ADR-033 stage C, G.2's address test; slice WS-FC4, H.3): always reached, left as
+    /// it is. Never so on Windows until slice WS-FC2.
+    #[inline]
+    fn frozen(&self, w: Oop) -> bool {
+        #[cfg(not(windows))]
+        {
+            crate::space::in_region_range(self.space.base, w.raw())
+        }
+        #[cfg(windows)]
+        {
+            let _ = w;
+            false
+        }
     }
 
     /// A reference's visit (A.2): its target's bit set, nothing more; clear, the target's H0 read —
@@ -354,6 +379,11 @@ impl Marker<'_> {
     /// claimed.
     fn visit(&mut self, w: Oop) -> bool {
         if !w.is_reference() {
+            return false;
+        }
+        // ADR-033 stage C (G.3; slice WS-FC4, H.3): the frozen region is neither marked nor
+        // traced.
+        if self.frozen(w) {
             return false;
         }
         let i = self.space.index(w);
@@ -469,6 +499,10 @@ impl Marker<'_> {
         if !key.is_reference() {
             return KeyState::Reached;
         }
+        // ADR-033 stage C (G.3): a key in the frozen region is always reached.
+        if self.frozen(key) {
+            return KeyState::Reached;
+        }
         let ki = self.space.index(key);
         if self.bits.get(ki) {
             return KeyState::Reached;
@@ -566,7 +600,9 @@ impl Marker<'_> {
                     WeakTreatment::Application => {
                         for s in at + shape.body_offset..at + shape.total_words() {
                             let w = Oop::from_raw(self.space.load(s));
-                            if !w.is_reference() {
+                            // ADR-033 stage C (G.3): a referent in the frozen region is always
+                            // reached; the weak pass keeps it.
+                            if !w.is_reference() || self.frozen(w) {
                                 continue;
                             }
                             // A referent marked already, or in a discarded chunk, is the weak
@@ -614,7 +650,8 @@ impl Marker<'_> {
         let mut kept = 0;
         for i in 0..table.size {
             let w = Oop::from_raw(self.space.load(body + i));
-            if !w.is_reference() || self.bits.get(self.space.index(w)) {
+            // ADR-033 stage C (G.3): a Symbol in the frozen region is always kept.
+            if !w.is_reference() || self.frozen(w) || self.bits.get(self.space.index(w)) {
                 self.space.store(body + kept, w.raw());
                 kept += 1;
             } else {
@@ -641,7 +678,8 @@ impl Marker<'_> {
             let shape = self.shape(at);
             for s in at + shape.body_offset..at + shape.total_words() {
                 let w = Oop::from_raw(self.space.load(s));
-                if w.is_reference() && !self.bits.get(self.space.index(w)) {
+                // ADR-033 stage C (G.3): a referent in the frozen region is always reached.
+                if w.is_reference() && !self.frozen(w) && !self.bits.get(self.space.index(w)) {
                     self.space.store(s, self.nil.raw());
                     self.weak_cleared += 1;
                 }
@@ -683,6 +721,11 @@ fn visit_roots(
         heap.image_root.store(root.raw(), Ordering::Relaxed);
     }
     heap.classes.trace(visitor);
+    // ADR-033 stage C (G.3; slice WS-FC4, H.3): the frozen region's outward list, marked in the
+    // first visit, mapped and stored back in the second, read in the third, as the compaction
+    // visits it.
+    #[cfg(not(windows))]
+    heap.trace_outward(visit, visitor);
     for r in roots.iter_mut() {
         r.trace(visit, visitor);
     }
@@ -706,14 +749,9 @@ impl SharedHeap {
         cause: Cause,
         request: usize,
     ) {
-        // ADR-033 stage C (WS-Z5's departure 1): the layout oracle does not know the frozen region
-        // yet — slice WS-FC4 teaches it (H.3) —, so a session with one does not run it.
-        #[cfg(not(windows))]
-        assert!(
-            self.region_space().top() == 0,
-            "ADR-033 stage C: the layout oracle (`MANYTALK_SLIDE_ORACLE`) has no frozen region \
-             (`--gc-frozen-code off`; slice WS-FC4 teaches it)"
-        );
+        // ADR-033 stage C (slice WS-FC4, H.3; WS-Z5's departure 1 closed): the oracle knows the
+        // frozen region — the address test, the outward list among the roots' three visits, the
+        // region's `IdTable` entries kept where they lie —, as the compaction does.
         let started = Instant::now();
         let active = &self.spaces[self.active.load(Ordering::Acquire)];
         let space = view(active);
@@ -819,7 +857,8 @@ impl SharedHeap {
             "the bitmap counts the live words"
         );
         let old_nil = marker.nil;
-        let new_nil = if old_nil.is_reference() {
+        // ADR-033 stage C: `nil` lies in the frozen region and stays there.
+        let new_nil = if old_nil.is_reference() && !marker.frozen(old_nil) {
             space.address(summary.new_index(&marker.bits, space.index(old_nil)))
         } else {
             old_nil
@@ -839,6 +878,7 @@ impl SharedHeap {
             #[cfg(test)]
             if seeded(Defect::RewriteKeepsDiscardedRoot)
                 && o.is_reference()
+                && space.covers(o.raw())
                 && Header0::from_raw(space.load(space.index(*o))).forwarding_address() == Some(0)
             {
                 mapped_record.note(*o);
@@ -868,6 +908,11 @@ impl SharedHeap {
         let mut new_ids = std::mem::take(&mut *lock(&self.spare_ids));
         new_ids.clear_for(old_ids.len());
         for (oop, id) in old_ids.iter() {
+            // ADR-033 stage C (G.3): the frozen region's objects keep their IDs where they lie.
+            if marker.frozen(oop) {
+                new_ids.insert(oop, id);
+                continue;
+            }
             let i = space.index(oop);
             if marker.bits.get(i) {
                 new_ids.insert(space.address(summary.new_index(&marker.bits, i)), id);
@@ -928,7 +973,8 @@ impl SharedHeap {
             if shape.format.holds_oops() {
                 for s in dst + shape.body_offset..dst + n {
                     let w = Oop::from_raw(space.load(s));
-                    if !w.is_reference() {
+                    // ADR-033 stage C: a reference into the frozen region stays as it is.
+                    if !w.is_reference() || marker.frozen(w) {
                         continue;
                     }
                     let j = space.index(w);
@@ -1054,6 +1100,9 @@ impl SharedHeap {
         if let Some(o) = stray {
             panic!("ADR-034 A.5: the third visit is handed {o:?}, no live object's first word");
         }
+        // ADR-033 stage C: the region's report line after the compaction, as the compaction's.
+        #[cfg(not(windows))]
+        crate::frozen::region::note(self.region_space(), self.region_state());
     }
 }
 

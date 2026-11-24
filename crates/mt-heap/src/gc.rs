@@ -1130,16 +1130,11 @@ impl SharedHeap {
         threads: usize,
         #[cfg(feature = "gc-log")] started: Instant,
     ) -> Collected {
+        // ADR-033 stage C (slice WS-FC4, H.3): the serial oracle knows the frozen region — the
+        // address test and the outward list as roots, as the parallel copy (WS-Z5's departure 1
+        // closed).
         #[cfg(any(test, feature = "copier-oracle"))]
         if self.config.copy_threads == 0 {
-            // ADR-033 stage C (WS-Z5's departure 1): the serial oracle does not know the frozen
-            // region yet; slice WS-FC4 teaches it (H.3).
-            #[cfg(not(windows))]
-            assert!(
-                self.region_space().top() == 0,
-                "ADR-033 stage C: the serial copy (`--gc-threads 0`) has no frozen region \
-                 (`--gc-frozen-code off`; slice WS-FC4 teaches it)"
-            );
             return self.copy_serial(
                 from,
                 to,

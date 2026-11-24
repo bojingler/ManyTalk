@@ -10,15 +10,19 @@
 #      T, the test binaries through tools/test_binaries.py, as many at once as three quarters of
 #      the memory allow (tools/machine.py), then the doc tests; L, every clippy run and rustdoc,
 #      under nice; P, the Python checks; I, `lint corpus` and Conformance-LevelZero under the
-#      reference executor, deterministic per seed whatever runs beside them, then the barrier-verify
-#      binary built under nice into target/barrier-verify (slice WS-Z0), since slice WS-RC1 with
-#      heap-verify as well (ADR-034 E.4);
+#      reference executor, deterministic per seed whatever runs beside them, then the verifying
+#      binary built under nice into target/barrier-verify (slice WS-Z0's barrier-verify), since
+#      slice WS-RC1 with heap-verify as well (ADR-034 E.4), since slice WS-FC4 with the frozen code
+#      region's verifier, frozen-verify (ADR-033 G.8, H.3);
 #   3. the quiet tail, one after another: the test binaries whose tests time themselves, each
-#      alone, the image suite and the legs under the parallel executor, the image suite under
-#      barrier-verify (ADR-033 B.8) and, since slice WS-RC1, under --gc-compact always with the
-#      heap verifier after every compaction (ADR-034 E.4), then the measuring builds' tests, which
-#      relink target/debug/manytalk (the lanes' integration tests and legs run that binary, so
-#      nothing relinks it before they end), and the default build again;
+#      alone, the image suite and the legs under the parallel executor, the image suite under the
+#      verifying binary with the frozen region formed — the reference executor and 15 workers
+#      (barrier-verify, ADR-033 B.8), and since slice WS-RC1 --gc-compact always with the heap
+#      verifier after every compaction (ADR-034 E.4), the region verifier after every collection
+#      in all three (slice WS-FC4) — and one leg without the region (`--gc-frozen-code off`), then
+#      the measuring builds' tests, which relink target/debug/manytalk (the lanes' integration
+#      tests and legs run that binary, so nothing relinks it before they end), the region's seeded
+#      defects among them (frozen-verify), and the default build again;
 #   4. the verdict: every lane's and step's outcome; `all gates passed` only when every one passed.
 # Each step opens with its start time and closes with its wall time (C5).
 set -euo pipefail
@@ -126,9 +130,25 @@ lane_l() {
     ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p manytalk --all-targets \
         --features mt-heap/heap-verify,manytalk/heap-verify --quiet -- -D warnings
 
-    step "cargo clippy --features barrier-verify,heap-verify (both verifiers in one build)"
+    # ADR-033 stage C (slice WS-FC4; WS-FC1's review, n3): the frozen code region's measuring and
+    # test builds, never shipped. Each also compiles on Linux, where this script lints the host;
+    # the Windows targets below lint them under --all-features (the region compiled off there
+    # until slice WS-FC2).
+    step "cargo clippy --features frozen-knobs (ADR-033 H.2's measuring build, never shipped; slice WS-FC1)"
     ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p manytalk --all-targets \
-        --features mt-heap/barrier-verify,mt-heap/heap-verify,manytalk/barrier-verify,manytalk/heap-verify \
+        --features mt-heap/frozen-knobs,manytalk/frozen-knobs --quiet -- -D warnings
+
+    step "cargo clippy --features frozen-verify (ADR-033 G.8's test build, never shipped; slice WS-FC1)"
+    ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p manytalk --all-targets \
+        --features mt-heap/frozen-verify,manytalk/frozen-verify --quiet -- -D warnings
+
+    step "cargo clippy --features frozen-census (ADR-033 stage C's census, never shipped; slice WS-Z5)"
+    ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p manytalk --all-targets \
+        --features mt-heap/frozen-census,manytalk/frozen-census --quiet -- -D warnings
+
+    step "cargo clippy --features barrier-verify,heap-verify,frozen-verify (the verifying binary's three verifiers in one build)"
+    ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p manytalk --all-targets \
+        --features mt-heap/barrier-verify,mt-heap/heap-verify,mt-heap/frozen-verify,manytalk/barrier-verify,manytalk/heap-verify,manytalk/frozen-verify \
         --quiet -- -D warnings
 
     step "cargo clippy and cargo doc for Windows, x86_64 and ARM64 (ADR-024 A.5)"
@@ -184,17 +204,20 @@ lane_i() {
     ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0=broad \
         --filter Conformance-LevelZero
 
-    # The quiet tail's barrier-verify binary, in a target directory of its own (no lock shared
-    # with the lanes' cargo runs), under nice as lane L's builds are.
+    # The quiet tail's verifying binary, in a target directory of its own (no lock shared with the
+    # lanes' cargo runs), under nice as lane L's builds are.
     local low=()
     if command -v nice > /dev/null 2>&1; then
         low=(nice)
     fi
     # Since slice WS-RC1 with heap-verify as well (ADR-034 E.4): the heap verifier after every
-    # collection, and the roots' third visit of every compaction, in the quiet tail's runs.
-    step "cargo build --release --features barrier-verify,heap-verify into target/barrier-verify (ADR-033 B.8's and ADR-034 E.4's test builds, never shipped)"
+    # collection, and the roots' third visit of every compaction, in the quiet tail's runs. Since
+    # slice WS-FC4 with frozen-verify (ADR-033 G.8, H.3): the frozen region's write guard in every
+    # physical store, and after every collection the region against its load's snapshot, the
+    # outward list's exactness and the symbol table's region Symbols.
+    step "cargo build --release --features barrier-verify,heap-verify,frozen-verify into target/barrier-verify (ADR-033 B.8's and G.8's and ADR-034 E.4's test builds, never shipped)"
     CARGO_TARGET_DIR=target/barrier-verify ${low[@]+"${low[@]}"} cargo build --release -p manytalk \
-        --features manytalk/barrier-verify,manytalk/heap-verify --quiet
+        --features manytalk/barrier-verify,manytalk/heap-verify,manytalk/frozen-verify --quiet
 
     step "lane I done"
 }
@@ -253,21 +276,29 @@ step "the whole image suite, the parallel executor, on the release binary (WS-K1
 # ADR-033 B.8 (slice WS-Z0; the owner's decisions D101, D102 question 12): no store bypasses the
 # store site. Every collection compares the oop slots the last one left with its snapshot and
 # aborts on a change the site did not record; the binary reports what it verified as it returns.
-step "the image suite under barrier-verify, the reference executor, MANYTALK_GC_STRESS=10000 (ADR-033 B.8)"
+# ADR-033 G.8, H.3 (slice WS-FC4): the frozen code region formed (`--gc-frozen-code on`, the
+# setting stated so that the default does not decide it), the region verifier's write guard in
+# every physical store and its checks after every collection, the heap verifier's too.
+step "the image suite under the verifying binary, the region formed, the reference executor, MANYTALK_GC_STRESS=10000 (ADR-033 B.8, G.8)"
 MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
-    --image target/check-level0/kernel.mtimage
+    --image target/check-level0/kernel.mtimage --gc-frozen-code on
 
-step "the image suite under barrier-verify, 15 workers, MANYTALK_GC_STRESS=10000 (ADR-033 B.8)"
+step "the image suite under the verifying binary, the region formed, 15 workers, MANYTALK_GC_STRESS=10000 (ADR-033 B.8, G.8)"
 MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
-    --image target/check-level0/kernel.mtimage --workers 15
+    --image target/check-level0/kernel.mtimage --workers 15 --gc-frozen-code on
 
 # ADR-034 E.4 (slice WS-RC1): the sliding compaction under stress, every collection compacting at
 # 15 workers, whose stopped workers take its seats: the check before each slide, the roots'
 # records and third visit, the heap verifier after each compaction, and barrier-verify's
-# comparison across it.
-step "the image suite under --gc-compact always, 15 workers, MANYTALK_GC_STRESS=10000, the heap verifier after every compaction (ADR-034 E.4)"
+# comparison across it; since slice WS-FC4 with the region formed and its verifier, and once
+# without it, the opt-out's leg (ADR-033 H.3).
+step "the image suite under --gc-compact always, the region formed, 15 workers, MANYTALK_GC_STRESS=10000, the verifiers after every compaction (ADR-034 E.4, ADR-033 G.8)"
 MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
-    --image target/check-level0/kernel.mtimage --workers 15 --gc-compact always
+    --image target/check-level0/kernel.mtimage --workers 15 --gc-compact always --gc-frozen-code on
+
+step "the image suite under --gc-compact always, without the region (--gc-frozen-code off), 15 workers, MANYTALK_GC_STRESS=10000 (ADR-034 E.4, ADR-033 H.3)"
+MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
+    --image target/check-level0/kernel.mtimage --workers 15 --gc-compact always --gc-frozen-code off
 
 step "cargo test --features level0-bound (the census: its unit tests and the fresh test end to end)"
 cargo test -p mt-interp --lib --features mt-interp/level0-bound -- level0_bound
@@ -288,6 +319,12 @@ cargo test -p mt-heap --lib --features mt-heap/barrier-verify -- barrier_verify
 
 step "cargo test --features heap-verify (the heap's property tests, the verifier after every collection; ADR-034 E.4)"
 cargo test -p mt-heap --test properties --features mt-heap/heap-verify
+
+# ADR-033 G.8, H.3 (slice WS-FC4): the region's test build end to end — the region verifier under
+# GC stress, the report's garbage mark, and each of the four seeded defects
+# (MANYTALK_FROZEN_DEFECT) caught by the verifier that names it.
+step "cargo test --features frozen-verify (the frozen region's verifier and its seeded defects; ADR-033 G.8)"
+cargo test -p manytalk --test frozen --features manytalk/frozen-verify
 
 # The integration tests above leave target/debug/manytalk built with their measuring feature (cargo
 # links the binary each test runs there); the default build again, never a census.

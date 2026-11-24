@@ -220,8 +220,8 @@ exists for anyone else. The frozen code region (`--gc-frozen-code on`; "The shar
 rests on it: it has no store barrier, and a store into it would leave a slot outside its outward
 list. Every new writer keeps the rule — a primitive, the in-image compiler's install (which
 writes the method dictionary, never the method), M10's `become:` and save, the JIT's compiled
-stores —, and the region verifier's write guard (`frozen-verify`; a gate from slice WS-FC4) fails
-one that breaks it.
+stores —, and the region verifier's write guard (`frozen-verify`; since slice WS-FC4 a gate of
+`scripts/check.sh` and the release gate) fails one that breaks it.
 
 **The caches measured, slice WS-P1.2 (ADR-021 E.4 a, c; 2026-10-27).** The sets stay
 direct-mapped, a tag's way `tag & 15`: the measuring build (`--features barrier-stats`, never
@@ -509,33 +509,39 @@ engine plan's rows RZ and RC).*
   read as none on G.6's workloads) until a re-form or the next load. **The re-form** (G.7, H.9; the
   administrator's decision D136; slice WS-FC3; `mt_heap::reform`), asked by `RuntimeDiagnostics
   collectCodeGarbage` or tried under a ceiling where the region's garbage could keep a collection
-  from compacting, runs in one stop before the collection's copy: a full mark from the roots at one
-  thread, the region traced and the outward list no root, every object that holds oops traced
-  strongly but the symbol table's array (so the mark is a superset of what the copy reaches); the
-  fold-in's selection, G.1's rule run from the methods the class table's method dictionaries hold
-  over the marked semispace (never a binding, an object of a tag above 1 or an open attempt's), what
-  fits the reservation; the region's slide by ADR-034 A.3's formula over its range (64-word blocks,
-  a dense prefix) in A.4's one-thread order; the selection copied above the slid top, its semispace
-  headers forwarding there; then the copy, its `fwd`, batched claims, weak pass and symbol table
-  mapping every reference into the region through the slide (`Region::map`, held for that copy
-  alone), its roots the new region's slots that refer out of it. After it the `IdTable`'s region
-  entries at their new keys, the outward list remade, the floor and the bounds on the region's new
-  words, the pages above its new top given back. Under a ceiling the copy must pass B.2's test with
-  the region's garbage counted, else the re-form is declined and the collection runs as it would
-  have. The region is reserved at four times its load's words, at least 64 MiB of address space; a
-  fold-in past it folds what fits. A heap with the region does not save (`ImageError::FrozenRegion`,
-  G.5): only `manytalk build` saves, from a heap no load gave a region, and a running image's save,
-  which would thaw it, is M10's. `RuntimeDiagnostics frozenCode` reads the region (`{ setting.
-  words. objects. outwardSlots. formMillis. loadMillis. reforms. declined. reclaimedWords.
-  foldedWords. lastReform }`: the region's own cost at the load, the whole load's time, the
-  re-forms); `collections`, `heap` and `compactions` count the semispaces alone. Windows compiles
-  the region off until slice WS-FC2 (Windows' reservation arm): the option is accepted there with no
-  effect. The measuring build `frozen-knobs` reports the region (`MANYTALK_FROZEN_REPORT`) and keeps
-  the floor's alternative read (`MANYTALK_FROZEN_FLOOR=own`), and re-forms every n-th collection for
-  the checks (`MANYTALK_FROZEN_REFORM`), the test build `frozen-verify` its verifier (a write guard
-  in every physical store, the region against its load's or its last re-form's snapshot, the outward
+  from compacting, runs in one stop before the collection's copy: a full mark from the roots at the
+  collection's threads (the leader and the helpers that take the seats of the heap's job slot), the
+  region traced and the outward list no root, every object that holds oops traced strongly but the
+  symbol table's array (so the mark is a superset of what the copy reaches); the fold-in's
+  selection, G.1's rule run from the methods the class table's method dictionaries hold over the
+  marked semispace (never a binding, an object of a tag above 1 or an open attempt's), what fits the
+  reservation; the region's slide by ADR-034 A.3's formula over its range (64-word blocks, a dense
+  prefix) in A.4's one-thread order; the selection copied above the slid top, its semispace headers
+  forwarding there; then the copy, its `fwd`, batched claims, weak pass and symbol table mapping
+  every reference into the region through the slide (`Region::map`, held for that copy alone), its
+  roots the new region's slots that refer out of it. After it the `IdTable`'s region entries at
+  their new keys, the outward list remade, the floor and the bounds on the region's new words, the
+  pages above its new top given back. Under a ceiling the copy must pass B.2's test with the
+  region's garbage counted, else the re-form is declined and the collection runs as it would have.
+  The region is reserved at four times its load's words, at least 64 MiB of address space; a fold-in
+  past it folds what fits. A heap with the region does not save (`ImageError::FrozenRegion`, G.5):
+  only `manytalk build` saves, from a heap no load gave a region, and a running image's save, which
+  would thaw it, is M10's. `RuntimeDiagnostics frozenCode` reads the region (`{ setting. words.
+  objects. outwardSlots. formMillis. loadMillis. reforms. declined. reclaimedWords. foldedWords.
+  lastReform }`: the region's own cost at the load, the whole load's time, the re-forms);
+  `collections`, `heap` and `compactions` count the semispaces alone. Windows compiles the region
+  off until slice WS-FC2 (Windows' reservation arm): the option is accepted there with no effect.
+  The measuring build `frozen-knobs` reports the region (`MANYTALK_FROZEN_REPORT`) and keeps the
+  floor's alternative read (`MANYTALK_FROZEN_FLOOR=own`), and re-forms every n-th collection for the
+  checks (`MANYTALK_FROZEN_REFORM`), the test build `frozen-verify` its verifier (a write guard in
+  every physical store, the region against its load's or its last re-form's snapshot, the outward
   list's exactness, the symbol table's count) and seeded defects of the region and of the re-form
-  (G.8, H.9).
+  (G.8, H.9), since slice WS-FC4 a gate: `scripts/check.sh`'s verifying binary runs the image suite
+  under GC stress with the region formed, and the release gate's step 1d at the machine's counts.
+  The serial oracles know the region since WS-FC4 — `Copier` (`copier-oracle`) and the layout oracle
+  (`MANYTALK_SLIDE_ORACLE`) leave it in place and take its outward list among the roots, and after a
+  re-form `Copier` maps its references through the slide as the parallel copy does —, so the release
+  gate's aligned comparisons and determinism tests run at both settings.
 - *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the administrator's
   decisions D92 and D94; `mt_heap::rule`). Each collection places the next as a budget B above the
   copy's top, read from its own readings, nothing counted on the allocation path: the full

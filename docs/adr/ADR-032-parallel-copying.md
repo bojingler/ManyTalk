@@ -3847,3 +3847,20 @@ ADR-033's stage C in the shipped build (the administrator's decisions D135, D136
   forms the region or not; on Windows two strides until slice WS-FC2.
 - **A.2's oracle**, the serial copy (`Copier`, `copier-oracle`), refuses a heap with the region by
   an assertion naming it until slice WS-FC4 teaches it the address test and the outward list.
+
+## Amendment (ADR-033 slice WS-FC4: A.2's oracle with the frozen code region, 2026-11-24)
+
+ADR-033 H.8 for slice WS-FC4: **A.2's oracle, the serial copy** (`Copier`, `copier-oracle`,
+`--gc-threads 0`), knows the frozen code region as the parallel copy does, and the assertion that
+refused a heap with one is gone (WS-Z5's departure 1 closed). A reference into the region is left
+as it is (the address test, `space::in_region_range`, before the forwarding read); the region's
+outward list is a root after the class table, each slot forwarded and stored back, counted with
+the roots; a weak referent, an ephemeron's key and a Symbol in the region count as reached; the
+region's `IdTable` entries are the collection's, which carries them over; and at an image's load
+the serial copy relocates the region's slots, the load's roots, as the parallel copy does. G.4's
+aligned comparison and C.3's determinism test therefore run with the region formed, the release
+gate's step 1d at both settings (`tools/gc_checks.py --gc-frozen-code on|off`). `mt-heap`'s
+`frozen_tests` compare `Copier` with the parallel copy at 1, 4, 8 and 15 threads (or
+`MT_COPY_COUNTS`) on a heap whose load formed the region: the same counts, roots visited and graph
+through the region, the region's words as the load formed them. At `--gc-frozen-code off` nothing
+changes.

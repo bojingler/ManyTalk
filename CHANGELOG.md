@@ -120,6 +120,27 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   each caught by its verifier, checks the mark at several threads against one and the region's slide
   against a layout oracle. The region is reserved beyond its load's words, four times them and at
   least 64 MiB of address space.
+- The frozen code region's verifiers as gates (ADR-033 G.8, D.4, H.3; slice WS-FC4):
+  `scripts/check.sh`'s verifying binary (`target/barrier-verify`) adds `frozen-verify` to
+  `barrier-verify` and `heap-verify`, and its quiet-tail runs under `MANYTALK_GC_STRESS=10000` form
+  the region (`--gc-frozen-code on`, stated) — the reference executor, 15 workers and
+  `--gc-compact always` at 15 workers —, the region verifier after every collection, with one run
+  more under `--gc-compact always` at `off`; the quiet tail runs `cargo test --features
+  frozen-verify` (the region's four seeded defects), and lane L lints `frozen-knobs`,
+  `frozen-verify` and `frozen-census`. The release gate's step 0 builds the verifying binary as a
+  fifth build, and step 1d runs its four runs at the machine's counts and every aligned comparison
+  and determinism test, copying and compacting, with the region formed and again at `off` (parts
+  named `-off`); `tools/gc_checks.py aligned` and `determinism` take `--gc-frozen-code on|off`,
+  stated on every run, the oracle's too, and no run inherits the variable from the environment.
+  The serial oracles know the region, where they refused a heap with one: `Copier`
+  (`copier-oracle`, ADR-032 A.2) and the layout oracle (`MANYTALK_SLIDE_ORACLE`, ADR-034 E.4)
+  leave it in place, take its outward list among the roots and keep a key, a weak referent and a
+  Symbol in it as reached, checked against the parallel copy and the compaction by `mt-heap`'s
+  `frozen_tests`. The gate's first run found the compaction's shadow slides (D132) taking a
+  reference into the region in a shadow's buffer for the semispace's, which aborted a compaction
+  at more than one thread whose slide was cut into shadows at `--gc-frozen-code on`: the buffer's
+  rewrite has the region's address test now, with a test. The region verifier of the test build
+  reads bitmaps where it built two hash sets after every collection.
 
 ### Changed
 

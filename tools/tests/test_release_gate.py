@@ -155,10 +155,12 @@ class ReleaseGateScriptTests(unittest.TestCase):
         counts = gc_checks.counts_of(machine.facts())
         # Step 1d's parts: the heap's tests, a suite per executor and count, GC stress under both,
         # the two aligned comparisons, the two determinism tests and the soak, and since slice
-        # WS-RC1 the compaction's eight (ADR-034 E.4); steps 1, 1b and 1c each their runs and their
-        # judging (slice WS-K22).
-        self.assertEqual(len(steps["1d"]), 16 + 2 * len(counts.copies))
-        self.assertEqual(sum(len(v) for v in steps.values()), 25 + 16 + 2 * len(counts.copies))
+        # WS-RC1 the compaction's eight (ADR-034 E.4); since slice WS-FC4 (ADR-033 H.3) the ten
+        # comparisons and determinism tests again without the frozen region (-off) and the four
+        # verifier runs; steps 1, 1b and 1c each their runs and their judging (slice WS-K22); step 0
+        # since WS-FC4 five builds.
+        self.assertEqual(len(steps["1d"]), 30 + 2 * len(counts.copies))
+        self.assertEqual(sum(len(v) for v in steps.values()), 26 + 30 + 2 * len(counts.copies))
         image = f"{out}/kernel.mtimage"
         token = f"{out}/memory-token"
         threads = threads_passed()
@@ -168,6 +170,8 @@ class ReleaseGateScriptTests(unittest.TestCase):
             ("0", "build-trace"): (3600, "cargo build --release --features level0-trace -p manytalk --target-dir target/l0t"),
             ("0", "build-oracle"): (3600, "cargo build --release --features copier-oracle,gc-log -p manytalk "
                                           "--target-dir target/oracle"),
+            ("0", "build-verify"): (3600, "cargo build --release --features barrier-verify,heap-verify,frozen-verify "
+                                          "-p manytalk --target-dir target/barrier-verify"),
             ("0", "image"): (600, f"./target/release/manytalk build corpus -o {image}"),
             ("1", "stage6-runs"): (3600 + 12 * 7, f"scripts/stage6-gate.sh --seeds 7 --out {out}/stage6 --no-build"
                                                   f"{threads} --dry-run --part runs --memory-token {token}"),
@@ -286,6 +290,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertNotIn("build-fi", result.stdout)
         self.assertNotIn("build-trace", result.stdout)
         self.assertNotIn("build-oracle", result.stdout)
+        self.assertNotIn("build-verify", result.stdout)
 
     def test_step_1b_runs_the_stage7_gate_on_step_1s_results(self):
         # ADR-022 K.4: step 1b without its own stage-6 gate, reading step 1's directory; its runs
@@ -342,41 +347,67 @@ class ReleaseGateScriptTests(unittest.TestCase):
             self.assertEqual(command_of(steps, "1d", f"gc-stress-{executor}"),
                              (1200, f"env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 {release} test --image {image}"
                                     f"{flag} --gc-threads {counts.cores_less_one}"))
-        for program in ("suite", "fixpoint"):
-            limit, command = command_of(steps, "1d", f"gc-aligned-{program}")
-            self.assertEqual(limit, 1800)
-            self.assertTrue(command.startswith(f"python3 -B tools/gc_checks.py aligned --manytalk {oracle} --image "
-                                               f"{image} --out {out}/gc/aligned --counts {listed} --program {program}"),
-                            command)
-        self.assertIn("--exclude Web-Tools.ToolSessionTest", command_of(steps, "1d", "gc-aligned-suite")[1])
+        # ADR-033 H.3 (slice WS-FC4): every aligned comparison and determinism test with the frozen
+        # region formed (the default that ships, D136) and beside it without (-off), the setting
+        # stated on every run.
         interleavings = " ".join(f"--filter {value}" for value in filters_of("interleaving_filters", STAGE6))
-        for setting, option in (("rule", "--stress 1000"), ("fixed", "--heap-fixed 16M")):
-            self.assertEqual(command_of(steps, "1d", f"gc-determinism-{setting}"),
-                             (1800, f"python3 -B tools/gc_checks.py determinism --manytalk {oracle} --image {image} "
-                                    f"--out {out}/gc/determinism-{setting} --threads {counts.cores_less_one} "
-                                    f"--seeds 1..300 {option} -- {interleavings}"))
+        for frozen, tail in (("on", ""), ("off", "-off")):
+            with self.subTest(frozen=frozen):
+                for program in ("suite", "fixpoint"):
+                    limit, command = command_of(steps, "1d", f"gc-aligned-{program}{tail}")
+                    self.assertEqual(limit, 1800)
+                    self.assertTrue(command.startswith(
+                        f"python3 -B tools/gc_checks.py aligned --manytalk {oracle} --image {image} --out "
+                        f"{out}/gc/aligned{tail} --counts {listed} --program {program} --gc-frozen-code {frozen}"),
+                        command)
+                self.assertIn("--exclude Web-Tools.ToolSessionTest",
+                              command_of(steps, "1d", f"gc-aligned-suite{tail}")[1])
+                for setting, option in (("rule", "--stress 1000"), ("fixed", "--heap-fixed 16M")):
+                    self.assertEqual(command_of(steps, "1d", f"gc-determinism-{setting}{tail}"),
+                                     (1800, f"python3 -B tools/gc_checks.py determinism --manytalk {oracle} --image "
+                                            f"{image} --out {out}/gc/determinism-{setting}{tail} --threads "
+                                            f"{counts.cores_less_one} --seeds 1..300 {option} --gc-frozen-code {frozen} "
+                                            f"-- {interleavings}"))
         # ADR-034 E.4 (slice WS-RC1): the compaction's checks, every collection compacting.
         for executor, flag in (("reference", ""), ("parallel", " --parallel")):
             self.assertEqual(command_of(steps, "1d", f"gc-stress-{executor}-compact"),
                              (1200, f"env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 {release} test --image {image}"
                                     f"{flag} --gc-threads {counts.cores_less_one} --gc-compact always"))
-        for program in ("suite", "fixpoint"):
-            limit, command = command_of(steps, "1d", f"gc-aligned-{program}-compact")
-            self.assertEqual(limit, 1800)
-            self.assertTrue(command.startswith(f"python3 -B tools/gc_checks.py aligned --manytalk {oracle} --image "
-                                               f"{image} --out {out}/gc/aligned-compact --counts {listed} --program "
-                                               f"{program} --gc-compact always"), command)
-        for setting, option in (("rule", "--stress 1000"), ("fixed", "--heap-fixed 16M")):
-            self.assertEqual(command_of(steps, "1d", f"gc-determinism-{setting}-compact"),
-                             (1800, f"python3 -B tools/gc_checks.py determinism --manytalk {oracle} --image {image} "
-                                    f"--out {out}/gc/determinism-{setting}-compact --threads {counts.cores_less_one} "
-                                    f"--seeds 1..300 {option} --gc-compact always -- {interleavings}"))
-        for form in ("restricted", "broad"):
-            self.assertEqual(command_of(steps, "1d", f"gc-determinism-{form}-compact"),
-                             (1800, f"python3 -B tools/gc_checks.py determinism --manytalk {oracle} --image {image} "
-                                    f"--out {out}/gc/determinism-{form}-compact --threads {counts.cores_less_one} "
-                                    f"--seeds 1..300 --stress 1000 --gc-compact always --level0 {form} -- "
-                                    f"--filter Conformance-LevelZero"))
+        for frozen, tail in (("on", ""), ("off", "-off")):
+            with self.subTest(frozen=frozen):
+                for program in ("suite", "fixpoint"):
+                    limit, command = command_of(steps, "1d", f"gc-aligned-{program}-compact{tail}")
+                    self.assertEqual(limit, 1800)
+                    self.assertTrue(command.startswith(
+                        f"python3 -B tools/gc_checks.py aligned --manytalk {oracle} --image {image} --out "
+                        f"{out}/gc/aligned-compact{tail} --counts {listed} --program {program} --gc-compact always "
+                        f"--gc-frozen-code {frozen}"), command)
+                for setting, option in (("rule", "--stress 1000"), ("fixed", "--heap-fixed 16M")):
+                    self.assertEqual(command_of(steps, "1d", f"gc-determinism-{setting}-compact{tail}"),
+                                     (1800, f"python3 -B tools/gc_checks.py determinism --manytalk {oracle} --image "
+                                            f"{image} --out {out}/gc/determinism-{setting}-compact{tail} --threads "
+                                            f"{counts.cores_less_one} --seeds 1..300 {option} --gc-compact always "
+                                            f"--gc-frozen-code {frozen} -- {interleavings}"))
+                for form in ("restricted", "broad"):
+                    self.assertEqual(command_of(steps, "1d", f"gc-determinism-{form}-compact{tail}"),
+                                     (1800, f"python3 -B tools/gc_checks.py determinism --manytalk {oracle} --image "
+                                            f"{image} --out {out}/gc/determinism-{form}-compact{tail} --threads "
+                                            f"{counts.cores_less_one} --seeds 1..300 --stress 1000 --gc-compact always "
+                                            f"--level0 {form} --gc-frozen-code {frozen} -- --filter Conformance-LevelZero"))
+        # ADR-033 G.8, H.3 (slice WS-FC4): check.sh's verifier runs at the machine's counts, on the
+        # verifying binary step 0 builds, the region formed but in the last.
+        verify = "./target/barrier-verify/release/manytalk"
+        stress = f"env MANYTALK_GC_STRESS=10000 MANYTALK_GC_EAGER=1 {verify} test --image {image}"
+        less_one = counts.cores_less_one
+        for name, rest in (("gc-verify-reference", f" --gc-threads {less_one} --gc-frozen-code on"),
+                           ("gc-verify-workers", f" --workers {less_one} --gc-threads {less_one} --gc-frozen-code on"),
+                           ("gc-verify-compact", f" --workers {less_one} --gc-threads {less_one} --gc-compact always "
+                                                 f"--gc-frozen-code on"),
+                           ("gc-verify-compact-off", f" --workers {less_one} --gc-threads {less_one} --gc-compact always "
+                                                     f"--gc-frozen-code off")):
+            with self.subTest(name=name):
+                self.assertEqual(command_of(steps, "1d", name), (1200, stress + rest))
+        self.assertLess(text.index("run_step 0 build-verify"), text.index("run_step 0 image"))
         limit, command = command_of(steps, "1d", "gc-oversubscribed")
         self.assertEqual(limit, 1800 + 12 * 7)
         self.assertTrue(command.startswith(f"env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 {release} test --image "
@@ -406,7 +437,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
                  "run_step 5 baseline 3600"]
         positions = [text.index(part) for part in order]
         self.assertEqual(positions, sorted(positions), order)
-        for build in ("build_release", "build_fi", "build_trace", "build_oracle"):
+        for build in ("build_release", "build_fi", "build_trace", "build_oracle", "build_verify"):
             self.assertIn(f"start_lane {build}\n", text)
         # The memory token: the three runs pass it, step 1d's heap tests take it, the judges don't.
         result, out, _ = dry_run("--seeds", "3")

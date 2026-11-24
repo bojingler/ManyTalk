@@ -3991,3 +3991,138 @@ image of that commit's corpus.
 About 34 minutes with the settles. Rung 11's program S with a request (H.9) is left to WS-P12.1,
 whose readings of the candidate take it in gc_costs' `g11` grid; the bench has no request inside
 S's loop today.
+
+## Implementation notes of slice WS-FC4 (ADR-033 stage C, G.8, D.4, H.3; D136; 2026-11-22 to 11-24)
+
+On branch `ws-fc4` from main 5f8e04a9, on the release machine alone: H.3's WS-FC4 row — the
+region's verifiers as gates, the serial oracles taught the region, clippy over the region's
+builds (WS-FC1's n3), and the default switched on as the branch's last commit, held until WS-FC2
+(Windows' arm) has merged (H.4).
+
+**What was built.**
+
+- *The serial oracles know the region* (H.1's verifiers row; H.8's amendments of ADR-032 A.2 and
+  ADR-034 E.4, applied there; WS-Z5's departure 1 closed). The assertions that refused a heap with
+  the region are gone from `SharedHeap::copy` and the layout oracle's collection. `Copier` leaves
+  a reference into the region as it is (`space::in_region_range` before the forwarding read),
+  takes the outward list after the class table, forwarded and stored back, as the parallel copy
+  does, and keeps a referent of an application-weak object in the region; its key test, weak pass
+  and Symbol sweep are the parallel copy's own functions, which knew the region since WS-FC1, and
+  the region's `IdTable` entries the collection's, which carries them over. The layout oracle
+  neither marks, moves nor traces the region — the address test in its visit, its key test, both
+  weak passes, the symbol table's sweep and the rewrite of the slid objects' slots —, visits the
+  outward list in each of its three root visits after the class table, keeps `nil` (a region
+  object) where it lies and the region's `IdTable` entries where they lie, and notes the region's
+  report line after its compaction as the compaction does.
+- *The tests* (`mt-heap`'s `frozen_tests`, in every test build off Windows): one image — the
+  copy's test heap with a `nil` of its own, 48 methods of the well-known `CompiledMethod` class
+  (their inner and literal objects, IDs on four), completed values, weak objects of both
+  treatments and ephemerons keyed by a method and by a doomed object —, loaded with the region
+  formed (`nil` in it, as in a kernel image) and collected three times, a method and the doomed
+  object dropped after the first: `Copier` against the parallel copy at 1, 4, 8 and 15 threads (or
+  `MT_COPY_COUNTS`; the same counts, roots visited, graph through the region and region words),
+  the layout oracle against `Copier` (the same survivors, counts and IDs), and the parallel
+  compaction against the layout oracle word for word (the active semispace, the region with its
+  outward slots mapped, the chunk table, the `IdTable`, the roots, the counts); a fourth, the
+  shadow slides with the region (Findings). Each of the oracles' twelve region tests reverted
+  alone (three of `Copier`'s, nine of the layout oracle's) fails two or three of the four tests;
+  the shadow's address test reverted aborts the fourth.
+- *`scripts/check.sh`*: lane L lints `frozen-knobs`, `frozen-verify` and `frozen-census` (WS-FC1's
+  n3), and the verifying binary's three features in one build in place of the pair; lane I builds
+  the verifying binary (`target/barrier-verify`) with `frozen-verify`; the quiet tail runs its
+  three runs under `MANYTALK_GC_STRESS=10000` with `--gc-frozen-code on` stated — the reference
+  executor, 15 workers, `--gc-compact always` at 15 workers —, a fourth, `--gc-compact always` at
+  `off` (H.3's "one leg at `off`"), and `cargo test -p manytalk --test frozen --features
+  manytalk/frozen-verify` (the region verifier under GC stress, the report's mark, the four seeded
+  defects). On Linux the same steps run on the host; the Windows targets lint the features under
+  `--all-features`, the region compiled off there.
+- *The release gate*: step 0 builds the verifying binary as its fifth build (check.sh's features
+  and target directory, so step 7 finds it built); step 1d runs every aligned comparison and
+  determinism test, copying and compacting, at `on` and again at `off` (ten parts more, named
+  `-off`), and the verifying binary's four runs at the machine's counts (`gc-verify-reference`,
+  `-workers`, `-compact`, `-compact-off`): 30 + 2·c parts for c counts, 38 on the release machine.
+- *`tools/gc_checks.py`*: `aligned` and `determinism` take `--gc-frozen-code on|off`, stated on
+  every run (the oracle's too) and in the verdict; no run inherits `MANYTALK_GC_FROZEN_CODE` from
+  the environment, so that a check left without the option runs the binary's default.
+- *The default switched on* (D136; H.4): the branch's last commit, held until WS-FC2 merges —
+  `session::DEFAULT_GC_FROZEN_CODE` true, the help, `cli.rs`' and `tests/frozen.rs`' assertions of
+  the default, `docs/cli.md`, `docs/architecture.md`, `docs/development.md`, the primitive's
+  rustdoc and the CHANGELOG.
+
+**Departures.**
+
+1. *The leg at `off` is the compacting run at 15 workers*: H.3 names one leg and not which; that
+   run takes the most of the collector's paths under both verifiers (every full collection
+   compacted, the stopped workers' seats), and the default runs at `off` until the switch.
+2. *Step 1d's verifier runs carry `MANYTALK_GC_EAGER=1` and the cores less one copy threads*, as
+   every part of step 1d that names a count; check.sh's carry neither (its runs read the session's
+   default copy threads).
+3. *Clippy's pair became the triple*: the step that linted `barrier-verify` with `heap-verify`
+   lints the verifying binary's three features, rather than a fourth step beside it.
+
+**The checks** (the release machine, untimed but where a time is given: under other slices' work,
+the machine at 75 to 97 % CPU, its readings no measurement).
+
+| Check | Result |
+|---|---|
+| `mt-heap`'s tests | 213 unit tests (the four of `frozen_tests` among them) and the 39 of its test binaries pass; the oracles' twelve region tests, each reverted alone, fail two or three of the four `frozen_tests`, the shadow's fix reverted aborts the fourth |
+| `tests/frozen.rs` under `frozen-verify` (check.sh's new quiet-tail step) | 8 passed (the region verifier under GC stress, the report's mark, the four seeded defects each caught by its verifier) |
+| The verifying binary's four quiet-tail runs, by hand (`MANYTALK_GC_STRESS=10000`, before the verifier's bitmaps) | the reference executor and 15 workers at `on`, 1 828 passed, 0 failed, 130 skipped each (117 and 121 s); `--gc-compact always` at 15 workers at `on` 1 827 passed and one 10 s timeout (171 s; Findings), at `off` 1 828 passed (109 s); barrier-verify about 1 550 to 1 585 intervals each, no store bypassing the site |
+| The image suite under `MANYTALK_SLIDE_ORACLE=1`, `--gc-compact always`, the region formed (the layout oracle end to end, the reference executor) | 1 828 passed, 0 failed, 130 skipped (135 s) |
+| Step 1d's parts at `on`, by hand on this branch's oracle build (`tools/gc_checks.py`, the gate's commands and counts 1, 4, 8, 15) | `aligned --program fixpoint`: equal to the oracle over 3 261 collections at every count (1 559 756 832 words copied); C.4's determinism under the rule (300 seeds), under `--heap-fixed 16M --gc-compact always` (300 seeds) and under `--level0=broad --gc-compact always` (seeds 1..100): passed; `aligned --program fixpoint --gc-compact always`: failed at 4, 8 and 15 threads before the shadow's fix (Findings); after it equal to the oracle over 3 261 collections at every count, each a compaction; `aligned --program suite`, copying and compacting: equal to the oracle over 1 012 collections at every count (111 067 182 words copied), 1 640 passed of the 1 770 selected; C.4's determinism under the rule and `--gc-compact always` (300 seeds, 13 975 collections at one thread, every seed alike at 15 threads, under the count-up and to the copy): passed; the verifier's `gc-verify-compact` form (`MANYTALK_GC_EAGER=1`, 15 copy threads and workers): 1 827 passed, 130 skipped and one failure, `ToolSessionTest>>testCollectsGarbageOnRequestWithThePauseAndTheHeapBeforeAndAfter` ("Expected 1398 but was 1399": WS-FC1's observation, the test's race under GC stress), 142 s, the verifiers silent |
+| The verifier before and after its bitmaps, side by side (the reference executor's suite, `MANYTALK_GC_STRESS=10000`, about 1 620 collections) | 125.5 s at `on` before, 71.8 s at `on` after, 79.5 s at `off` (barrier-verify compares 942 million slots at `off`, 160 million at `on`: the region is not in its snapshot) |
+| Lints | clippy `-D warnings` over `frozen-knobs`, `frozen-verify`, `frozen-census` and the verifying binary's three features (`mt-heap`, `manytalk`), both Windows targets with default and all features; `tools/docs_check.py`, `tools/cli_doc_check.py`; the tool tests (550, 3 skipped) |
+| `scripts/check.sh` under the measuring lock (copied, a 4-hour alarm counting the wait) | green on fce5043c, 03:44:33 to 04:05:31 (it waited from 03:35 for the integrator's run); the image suite 1 828 passed, 0 failed, 130 skipped under both executors and in each of the verifying binary's four runs (barrier-verify 1 538 to 1 624 intervals each, no store bypassing the site; 150 to 160 million slots compared at `on`, 905 million at `off`), `tests/frozen.rs` under `frozen-verify` 8 passed |
+
+**What the gates add.**
+
+- *`scripts/check.sh`*, read in its run under the lock on fce5043c (below) against main's
+  check of c6d68b45: lane L's three clippy runs more took 7 s, beside the test binaries, and the
+  lanes' wall time is lane T's; the quiet tail gained the fourth run (68 s), `cargo test --features
+  frozen-verify` (109 s) and the region verifier in three runs, which took 58, 63 and 61 s where
+  main's took 39, 39 and 43 s — in a run whose unchanged steps took 1.3 to 1.4 times main's (the
+  image suites 42 and 48 s against 31 and 34, the timed binaries 235 against 192 s), the machine
+  under the system's media analysis at about three cores. About 3 to 4 minutes more, the most of
+  it the fourth run and the cargo test; the whole run 20 min 58 s, main's 14 min 28 s.
+- *The release gate*: step 0 one build more, beside the four (check.sh's verifying binary, which
+  step 7 then finds built). Step 1d gains the ten `-off` parts, whose twins took 1 769 s at
+  0.5.0's gate on the release machine (two of them failing early there), and the four verifier
+  runs, each about as long as check.sh's runs of the same form under the gate's load: about 35 to
+  40 minutes more of step 1d's lane, from about 44 to about 80 minutes. Step 1d runs in phase B
+  beside the stage gates' runs, which took 94 minutes at 1 000 seeds at 0.5.0's gate, so the
+  gate's wall time should stay theirs (an estimate from those times; the gate was not run here).
+
+**Findings.**
+
+- *The shadow slides took a reference into the region for the semispace's* (fixed in a commit of
+  its own, `compact.rs`, ADR-034's stream). The first try of step 1d's parts at `on` failed
+  `gc-aligned-fixpoint-compact`: at 4, 8 and 15 copy threads a compaction's helper panicked,
+  "Oop(ref 0x1800001d9810) lies above the allocated part of the space", and the process aborted
+  (ADR-034 A.9); at one thread it passed, and so did every copying part. The rewrite of a shadow's
+  buffer (`Job::rewrite_words`, slice WS-RC6's D132) had no address test of the region where the
+  rewrite in place has one. A shadow slides into a buffer only on a helper (or under the tests'
+  eager order), and a slide is cut into shadows only where its chain of waits passes the cap, 256
+  regions (4 MiB): the suite's semispace at `on` holds far less, so check.sh's compacting run
+  never cut a slide, and `frozen_tests`' heap was too small too; the fixpoint grows the heap past
+  it. In the shipped build at `on` a session past 32 MiB live whose compaction cut its slide into
+  shadows could have aborted so. The fix is the address test; the test, `frozen_tests`' fourth,
+  grows the region's heap by 40 regions of objects naming `nil` and methods, cuts its slide into
+  shadows at a cap of 4 with 3 buffers, in the job's order and the eager one, and compares it with
+  the layout oracle word for word at 1, 4, 8 and 15 threads; without the fix it aborts at the first
+  shadow.
+- *The region verifier was the verifying binary's dearest check* (made cheaper in a commit of its
+  own, `verify.rs`): after every collection it built two hash sets — the outward list's 19 535
+  slots and the region's 165 899 first words — and looked each of the region's 1.7 million words
+  up in both, about 33 ms a collection. Bits over the region's words now (the verifier's own
+  `Starts`), the checks and their faults the same (the checks above).
+- *The test's race of WS-FC1's notes, once*: `gc-verify-compact`'s form by hand failed
+  `ToolSessionTest>>testCollectsGarbageOnRequestWithThePauseAndTheHeapBeforeAndAfter` with
+  "Expected 1398 but was 1399" — the collections' count one higher than the test read before its
+  refused request, a collection GC stress triggered between the two reads —, the verifiers silent.
+  The race is main's, handed to a K-slice; the new runs under `MANYTALK_GC_STRESS=10000` (check.sh's
+  fourth, step 1d's four) give it more chances to show.
+- *A parallel test near its limit under load*: in the first try of the quiet tail's runs, beside
+  this slice's own step 1d try and other slices' work (the machine at 96 % CPU),
+  `ConcurrencyFacilitiesTest>>testUnitsLeftSealedAndDiscardsRetireWithTheirOwners` passed its 10 s
+  limit once under `--gc-compact always` at 15 workers; alone at either setting it took 4 to 11.7 s
+  in six runs under the same load, at `off` as at `on`: the load's, not the region's.

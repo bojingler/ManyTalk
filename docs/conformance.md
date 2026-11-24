@@ -3571,12 +3571,12 @@ Windows machine, and would halve the chance that a gate catches a rare flake.
 **The phases** (slice WS-K22, the review of the checks, R1 and R2; the administrator, 2026-11-17).
 The thirteen steps keep J.1's numbers, commands, limits and files, and the summary lists them in
 that order, but they run in five phases: **A** the short steps first, so that a gate failing on one
-says so within minutes (0.3.0's gate met its step-4 failure 4 h 20 min in) — step 0's four builds
-side by side, each in a target directory of its own, the image, 8, 3's six runs, 5 without
-`--with-benches`, 2, 6 and 4; **B** four lanes side by side: the stage-6, stage-7 and stage-8
-gates' runs (`--part runs`: every step that writes a results file or a log of its own, each stage's
-in its order) and step 1d; **C** the judging in the stage gates' order (`--part judge`: each one's
-differential check, stage plans, matrix checks and ingestion over its runs' files), then 3's
+says so within minutes (0.3.0's gate met its step-4 failure 4 h 20 min in) — step 0's builds (five
+since slice WS-FC4) side by side, each in a target directory of its own, the image, 8, 3's six runs,
+5 without `--with-benches`, 2, 6 and 4; **B** four lanes side by side: the stage-6, stage-7 and
+stage-8 gates' runs (`--part runs`: every step that writes a results file or a log of its own, each
+stage's in its order) and step 1d; **C** the judging in the stage gates' order (`--part judge`: each
+one's differential check, stage plans, matrix checks and ingestion over its runs' files), then 3's
 matrix check; **D** step 7, after the matrix (its tools' tests read it) and alone, then step 9,
 whose documents a run over 1000 seeds has just brought up to date; **E** with `--with-benches`, step
 5's rerun, alone on a quiet machine. Each step's log carries the stage gate's name as before:
@@ -3658,11 +3658,11 @@ slice N2.1").
 
 | Step | What runs | Covers | Limit |
 |---|---|---|---:|
-| 0 | `cargo build --release -p manytalk`, the same with `--features fault-injection` into `target/fi`, with `--features level0-trace` into `target/l0t` and with `--features copier-oracle,gc-log` into `target/oracle` (unless `--no-build`); `manytalk build corpus -o DIR/kernel.mtimage` | the release binaries — the recorder's, never shipped, for step 1c's trace check (ADR-028 K.2), and since slice WS-H6.2 the oracle's, never shipped, `Copier` beside the parallel copy with a record per collection, for step 1d's comparisons (ADR-032 A.2) — and a fresh image, never a stale `build/kernel.mtimage` | 3600 s each build, 600 s the image |
+| 0 | `cargo build --release -p manytalk`, the same with `--features fault-injection` into `target/fi`, with `--features level0-trace` into `target/l0t`, with `--features copier-oracle,gc-log` into `target/oracle` and with `--features barrier-verify,heap-verify,frozen-verify` into `target/barrier-verify` (unless `--no-build`); `manytalk build corpus -o DIR/kernel.mtimage` | the release binaries — the recorder's, never shipped, for step 1c's trace check (ADR-028 K.2), since slice WS-H6.2 the oracle's, never shipped, `Copier` beside the parallel copy with a record per collection, for step 1d's comparisons (ADR-032 A.2), and since slice WS-FC4 the verifying binary, never shipped, `scripts/check.sh`'s, for step 1d's verifier runs (ADR-033 B.8, G.8; ADR-034 E.4) — and a fresh image, never a stale `build/kernel.mtimage` | 3600 s each build, 600 s the image |
 | 1 | `scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build` | every row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check ("The stage-6 gate"); it writes the matrix only in a run over at least 1000 seeds, the gate's count, and runs with `--dry-run` below that | 3600 + 12·N s |
 | 1b | `scripts/stage7-gate.sh --seeds N --out DIR/stage7 --no-build --skip-stage6 --stage6-out DIR/stage6` | restricted Level 0 (ADR-022 K.4, slice WS-D8.2): the suite and the stage-6 soak's selection under `--level0` on both executors, the two stage-7 rows, the differential check against step 1's runs without the flag, the exit tests and the model check of the slot protocol ("The stage-7 gate"); `--dry-run` below 1000 seeds, as step 1; should ADR-022 G.5 remove the flag, the step goes with it (A.4) | 3600 + 18·N s |
 | 1c | `scripts/stage8-gate.sh --seeds N --out DIR/stage8 --no-build --skip-stage7 --stage7-out DIR/stage7 --stage6-out DIR/stage6` | broader Level 0 (ADR-028 N.4, slice WS-D9.3): the suite and the stage-6 soak's selection under `--level0=broad` on both executors, the eight stage-8 rows, the differential check against step 1's runs without the flag, the recorder's trace check, the exit tests and the model check of the chain's protocol, every row of stages 1 to 8 over the files of steps 1 to 1c ("The stage-8 gate"); `--dry-run` below 1000 seeds, as step 1; should ADR-028 L.5 remove `broad`, the step goes with it (A.5) | 3600 + 18·N s |
-| 1d | `python3 tools/gc_checks.py heap-tests`, `manytalk test --gc-threads K` under both executors per count K, the same under `MANYTALK_GC_STRESS=2000`, `tools/gc_checks.py aligned` over the suite and the fixpoint, `tools/gc_checks.py determinism` under the heap rule and `--heap-fixed 16M`, and the oversubscription soak, at the machine's counts (`tools/gc_checks.py counts`) | the collector's correctness checks (ADR-032 G.4, slice WS-H6.2) that steps 1 to 1c and 7 do not run: `cargo test -p mt-heap` at every count, the image suite under both executors at every count, GC stress at the cores less one, the aligned comparison against the oracle, C.3's determinism test, and an oversubscription soak with more copy threads than the machine has logical processors ("The collector's checks" below) | 1800 s the heap's tests, the comparisons and each determinism test, 900 s each suite, 1200 s each stress, 1800 + 12·min(N, 100) s the soak |
+| 1d | `python3 tools/gc_checks.py heap-tests`, `manytalk test --gc-threads K` under both executors per count K, the same under `MANYTALK_GC_STRESS=2000`, `tools/gc_checks.py aligned` over the suite and the fixpoint, `tools/gc_checks.py determinism` under the heap rule and `--heap-fixed 16M`, and the oversubscription soak, at the machine's counts (`tools/gc_checks.py counts`); since slice WS-RC1 the compaction's, since slice WS-FC4 the comparisons and determinism tests at `--gc-frozen-code on` and `off` and the verifying binary's four runs | the collector's correctness checks (ADR-032 G.4, slice WS-H6.2) that steps 1 to 1c and 7 do not run: `cargo test -p mt-heap` at every count, the image suite under both executors at every count, GC stress at the cores less one, the aligned comparison against the oracle, C.3's determinism test, and an oversubscription soak with more copy threads than the machine has logical processors ("The collector's checks" below) | 1800 s the heap's tests, the comparisons and each determinism test, 900 s each suite, 1200 s each stress, 1800 + 12·min(N, 100) s the soak |
 | 2 | `manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel` | the bootstrap fixpoint over the whole corpus (ADR-021 B.4, WS-B6.3), 0 differences, about 20 s | 1800 s |
 | 3 | `manytalk test --image DIR/kernel.mtimage --filter Conformance-Statement --coverage -o DIR/statement.json`, the same with `--parallel`, each again with `--level0` (`statement-level0.json`, `statement-parallel-level0.json`) and with `--level0=broad` (`statement-broad.json`, `statement-parallel-broad.json`), then `python3 tools/spec_matrix.py --check` | the statement's tests under both executors without the flag and with either form (ADR-022 A.3, K.4; ADR-028 N.4) and the statement's rows against the matrix (above) | 600 s each |
 | 4 | `python3 tools/browser_legs.py --manytalk ./target/release/manytalk --image DIR/kernel.mtimage --out DIR/browser --leg-limit 600 -- '' --two-tabs --actor-cycle --regions --attempts --edit --inspect --reload --busy --cancel-evaluation --takeover --cancel --workers --menus` | the browser checks (ADR-021 D.9), every leg of `tools/browser_check.py` — since WS-D8.2 with the durable sessions' four legs of slice WS-E9.0 (D42), since WS-E9.2 its `--cancel` (D37, question 6, cut for 0.1) and `--workers` (D43), and since WS-E10.1 `--menus` (the browser's pane menus) —, each against a throw-away server of its own, below; `--no-browser` skips the step | 600 s and 600 s per leg |
@@ -3778,6 +3778,27 @@ their results and traces (A.8); and `gc-determinism-restricted-compact` and
 `gc-determinism-broad-compact`, `Conformance-LevelZero` under each Level 0 form, whose compactions
 take the cores less one while its copies keep one thread (question 7) —, while `gc-heap-tests`
 runs the compaction against the layout oracle at every count and step 7 `compact_model.rs`.
+
+**The frozen code region's checks** (ADR-033 stage C, G.8, H.3; slice WS-FC4). The serial oracles
+know the region since slice WS-FC4 — `Copier` and the layout oracle leave a reference into it as
+it is, take its outward list among the roots and keep a key, a weak referent and a Symbol in it as
+reached, as the parallel copy and the compaction do —, so every aligned comparison and every
+determinism test above, copying and compacting, runs with the region formed (`--gc-frozen-code
+on`, the setting that ships, D136), the oracle's runs too, and once more without it
+(`--gc-frozen-code off`, the opt-out), the same part with `-off` after its name and its directory
+(`gc-aligned-suite-off`, …, `gc-determinism-broad-compact-off`): `tools/gc_checks.py` states the
+setting on every run and never lets one inherit the variable from the environment. The parts that
+run the release binary without the option (the suites, GC stress, the soak) run its default. And
+the verifying binary of step 0 (`target/barrier-verify`: `barrier-verify`, `heap-verify` and
+`frozen-verify`, never shipped) runs `scripts/check.sh`'s verifier runs at the machine's counts,
+the image suite under `MANYTALK_GC_STRESS=10000` with the region formed, its write guard in every
+physical store and after every collection the region verifier, the heap verifier and the store
+site's comparison: `gc-verify-reference` (the reference executor), `gc-verify-workers` (the
+cores less one workers) and `gc-verify-compact` (the same under `--gc-compact always`), and
+`gc-verify-compact-off` without the region; their copies at the cores less one threads.
+`gc-heap-tests` runs `mt-heap`'s `frozen_tests` at every count: `Copier` against the parallel copy,
+the layout oracle against `Copier` and the compaction against the layout oracle on a heap whose
+load formed the region.
 
 **Slice WS-H6.2's rehearsals** (2026-11-15, untimed: data; the step alone, through the gate's own
 step runner with step 0's release and oracle builds and image, `--seeds 100`). Every part passed on
