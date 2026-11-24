@@ -425,9 +425,9 @@ SourcesWriterTest >> probeClassFile: aName methods: anInteger changing: anIndexO
 
 { #category : #tests }
 SourcesWriterTest >> testTheComparisonIsLinearInAFilesMethodsAndNotRedone [
-	"The review of slice WS-MV5, M2, by operation counts (no timed runs): one method edited on disk in a file of 300 methods is compared in steps linear in them — each chunk filed once, each key compared once, not a chunk searched per key —, and a poll that finds the file at the same hashes and the image's code unchanged compares nothing again."
+	"The review of slice WS-MV5, M2, by operation counts (no timed runs): one method edited on disk in a file of 50 methods is compared in steps linear in them — each chunk filed once, each key compared once, not a chunk searched per key: at most 4n + 20, where quadratic would be about n squared —, and a poll that finds the file at the same hashes and the image's code unchanged compares nothing again. Fifty, not more: the probe's selectors are new to the image, and interning a new Symbol shifts the sorted symbol table's later entries (ADR-023 D.3), stores with no allocation between them that under the verifying build's GC stress fall into one interval of barrier-verify's log (ADR-033 B.8) — 300 overflowed it, 100 filled two thirds."
 	| n path var before steps targets |
-	n := 300.
+	n := 50.
 	path := '/sources/Web-Tools/SourcesWriterBigProbe.class.st'.
 	files at: path put: (self probeClassFile: 'SourcesWriterBigProbe' methods: n changing: nil).
 	files takeBases.
