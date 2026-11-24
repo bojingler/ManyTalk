@@ -18,6 +18,13 @@
 //! It runs on the leader alone and counts the words it copies, exactly as the parallel copy does
 //! (C.3), so the threshold, the TLAB size and the diagnostics read the same counts whichever copy
 //! ran.
+//!
+//! **The frozen code region** (ADR-033 stage C, G.2, G.3; slice WS-FC4, H.3, which closed WS-Z5's
+//! departure 1): as the parallel copy, it leaves a reference into the region as it is (the
+//! address test, `space::in_region_range`), takes the region's outward list as roots after the
+//! class table and stores each slot back, keeps a referent, a key and a Symbol in the region as
+//! reached, and leaves the region's `IdTable` entries to the collection, which carries them over.
+//! At an image's load it relocates the region's slots, the load's roots, as the parallel copy does.
 
 use std::sync::atomic::Ordering;
 
@@ -208,6 +215,12 @@ impl Copier<'_> {
     /// heap without deferred ephemerons pays per copied object.
     fn fwd(&mut self, w: Oop) -> Oop {
         if !w.is_reference() {
+            return w;
+        }
+        // ADR-033 stage C (G.2; slice WS-FC4, H.3): a reference into the frozen region, which no
+        // collection copies, is left as it is — the address test, as the parallel copy's.
+        #[cfg(not(windows))]
+        if crate::space::in_region_range(self.from.base, w.raw()) {
             return w;
         }
         let i = self.from.index(w);
@@ -463,6 +476,12 @@ impl Copier<'_> {
                             if !w.is_reference() {
                                 continue;
                             }
+                            // ADR-033 stage C (G.3; slice WS-FC4): a referent in the frozen
+                            // region is always reached; the weak pass keeps it.
+                            #[cfg(not(windows))]
+                            if crate::space::in_region_range(self.from.base, w.raw()) {
+                                continue;
+                            }
                             // A referent already copied, or in a discarded chunk (forwarding
                             // address 0), is the weak pass's; an uncopied value is kept here.
                             let h0 = Header0::from_raw(self.from.load(self.from.index(w)));
@@ -654,6 +673,14 @@ impl SharedHeap {
         // root set), the two fixed roots above included.
         let mut visited: u64 = 2;
         self.classes.trace(&mut |o| {
+            visited += 1;
+            *o = cp.fwd(*o);
+        });
+        // ADR-033 stage C (G.3; slice WS-FC4, H.3): the frozen region's outward list, the
+        // remembered set's place, forwarded and stored back into the region — after the class
+        // table, as the parallel copy visits it, and counted with the roots.
+        #[cfg(not(windows))]
+        self.trace_outward(Visit::Copy, &mut |o| {
             visited += 1;
             *o = cp.fwd(*o);
         });

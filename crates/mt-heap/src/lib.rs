@@ -146,6 +146,10 @@ mod gc;
 // Windows compiles it off until slice WS-FC2 (ADR-033 H.3).
 #[cfg(not(windows))]
 mod frozen;
+// ADR-033 stage C, H.3 (slice WS-FC4): the region under the serial oracles — `Copier` against the
+// parallel copy, the layout oracle against `Copier` and the compaction against the layout oracle.
+#[cfg(all(test, not(windows)))]
+mod frozen_tests;
 // ADR-032 G.4 (slices WS-R1P.1, WS-R1P.2): the parallel copy against the oracle, `Copier`, on every
 // platform.
 #[cfg(test)]

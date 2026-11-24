@@ -3791,3 +3791,18 @@ C′ and the copying bound are computed from it so. The region's slide is slice 
 summary and slide over its range); E.4's oracles, the layout oracle among them, are taught the
 region by slice WS-FC4 — until then `MANYTALK_SLIDE_ORACLE` refuses a heap with one by an
 assertion. At `off`, the default until WS-FC4, nothing changes.
+
+## Amendment (ADR-033 slice WS-FC4: E.4's layout oracle with the frozen code region, 2026-11-24)
+
+ADR-033 H.8 for slice WS-FC4: **E.4's layout oracle** (`slide_oracle`, `MANYTALK_SLIDE_ORACLE=1`
+under `heap-verify`) knows the frozen code region as the compaction does, and the assertion that
+refused a heap with one is gone. It neither marks, moves nor traces the region: a reference into it
+is left as it is wherever the oracle meets one (the mark, the key test, the weak pass, the symbol
+table's sweep, the rewrite of the slid objects' slots); the outward list is visited among the
+roots in each of the three visits, after the class table — marked, then mapped and stored back,
+then read —; `nil`, which lies in the region, keeps its address; and the region's `IdTable`
+entries are kept where they lie. `mt-heap`'s `frozen_tests` check the oracle against `Copier` on a
+heap whose load formed the region (the same survivors, counts and IDs) and the parallel compaction
+against the oracle at 1, 4, 8 and 15 threads word for word (the active semispace, the region's
+words with its outward slots mapped, the chunk table, the `IdTable`, the roots and the counts).
+The release gate's compacting comparisons and determinism tests run at both settings (step 1d).
