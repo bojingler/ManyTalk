@@ -389,6 +389,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   it, `cargo check` for Windows' targets on the Mac among them. The two failures
   recorded for the macOS build `placement` — that check, and a type error in
   `SharedHeap::placement_addresses` under `--all-features` — had gone with slice WS-FC1.
+- `manytalk lint --project`'s `missing-class-comment` and `missing-package-comment` no longer cite
+  `CONTRIBUTING.md`, which an application project does not have (slice WS-K41, WS-K39's finding):
+  the message says what to write and nothing more. `lint <corpus-dir>` keeps the citation, the
+  repository's rule for its corpus.
 
 ## [0.5.0] - 2026-11-21
 

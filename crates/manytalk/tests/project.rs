@@ -295,6 +295,7 @@ fn a_package_or_a_method_two_roots_define_is_refused() {
 /// stores a fresh identity object into a class variable — which the privileged boot process
 /// would have allowed, its allocations in region 0 — fails the build with the violation, naming
 /// the class; one that stores a literal passes, and an extension of a kernel class answers.
+/// `lint --project` reports a class without its comment citing no `CONTRIBUTING.md` (WS-K41).
 #[test]
 fn the_load_step_runs_the_applications_initialize_unprivileged() {
     let Some(kernel) = kernel() else { return };
@@ -353,6 +354,31 @@ fn the_load_step_runs_the_applications_initialize_unprivileged() {
     ]);
     assert!(ran.status.success(), "{}", text(&ran.stderr));
     assert_eq!(text(&ran.stdout).trim_end(), "#(#(1 2 3) true true)");
+    // Slice WS-K41 (WS-K39's finding): `lint --project`'s comment checks cite no
+    // `CONTRIBUTING.md`, which a project lacks — a class without its comment is a finding.
+    write(
+        &project,
+        &[(
+            "st/Load/Bare.class.st",
+            "Class { #name : #Bare, #superclass : #IdentityObject, #category : 'Load' }\n",
+        )],
+    );
+    let linted = run(&["lint", "--project", p, "--kernel", k]);
+    let out = text(&linted.stdout);
+    assert_eq!(
+        linted.status.code(),
+        Some(1),
+        "{out}{}",
+        text(&linted.stderr)
+    );
+    assert!(
+        out.contains(
+            "Bare.class.st:1: missing-class-comment: the class Bare has no class comment; write \
+             what it is for in double quotes before `Class {`"
+        ) && !out.contains("CONTRIBUTING"),
+        "{out}"
+    );
+    std::fs::remove_file(project.join("st/Load/Bare.class.st")).unwrap();
     // The application's test added to a kernel test class runs with the application's, and that
     // class's own tests do not (the review's n5).
     let tested = run(&["test", "--project", p, "--kernel", k]);
