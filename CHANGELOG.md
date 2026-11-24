@@ -145,17 +145,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   rewrite has the region's address test now, with a test. The region verifier of the test build
   reads bitmaps where it built two hash sets after every collection.
 - Claude Code and the browser on one image designed, documents only (ADR-035 section K, slice
-  WS-MV0; the administrator's decision D139 and their direction of 2026-11-24): a dependency
-  registry — the methods, classes and packages an MCP workspace read or named with `watch`, and what
-  each browser view shows, registered as dependents in the classic form (`addDependent:`,
-  `update:with:from:`) —, so that the user sees Claude's changes as they happen and edits in the
-  browser while Claude works, and Claude's next write waits until it has been told of every change
-  to what it took into account; MCP's notifications reach no model in Claude Code, so the notices
-  travel in the replies, with a hook between turns; an overwrite of another writer's change asks
-  the user through MCP elicitation; a read-only lock for the browser offered as the user's mode;
-  two processes on one project as the secondary case. Eight questions for the administrator;
-  slices WS-MV1 to WS-MV5. Nothing changes yet: `manytalk mcp --project` and
-  `serve --project --mcp` keep the project's lock until the slices are built.
+  WS-MV0; the administrator's decision D139 and their direction of 2026-11-24; revised after an
+  independent review): a dependency registry — the methods, classes and packages an MCP workspace
+  read or named with `watch`, and what each browser view shows, registered as dependents in the
+  classic form (`addDependent:`, `update:with:from:`) —, so that the user sees Claude's changes as
+  they happen and edits in the browser while Claude works; every code change announces itself, the
+  code-modification primitives included; Claude's next call that changes or runs code waits until
+  it has been told of every change to what it took into account, the notices travelling in the
+  replies and, where Claude Code serves MCP tasks (a public beta), pushed by a watch task; a write
+  that would replace another writer's version asks the user through MCP elicitation; a read-only
+  lock for the browser offered as an alternative; two processes on one project as the secondary
+  case. Eight questions for the administrator; slices WS-MV1 to WS-MV5. Nothing changes yet:
+  `manytalk mcp --project` and `serve --project --mcp` keep the project's lock until the slices are
+  built.
 
 ### Changed
 
