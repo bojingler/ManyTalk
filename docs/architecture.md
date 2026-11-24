@@ -2497,6 +2497,17 @@ registration —, within the bounds of 2 000 registrations a workspace and 500 a
 the class and then dropping the oldest implicit ones. The browser's views (WS-MV2) and the MCP
 workspaces' reads, `watch` and the notices in replies (WS-MV3) build on it.
 
+*The browser on the stream (ADR-035 K.3; slice WS-MV2).* The page's browser is a view of the code:
+`ToolSession`'s `changes.watch` registers what it shows as `CodeAspect`s for a `CodeDependent` of
+its own (the tab's session and the view, a `ToolView` with its queue), and its notices drive the
+browser's reloads; a gap reloads what it shows and checks the open editor against the image. The
+editors keep a base — an epoch, a class's header and comment, or *absent* for a New pane, which
+`PackageManager`'s turn compares as it compares a journal replay's prior state — and a conflict is
+shown side by side (`web/mt-browser.js`), never overwritten. The page keeps the stream itself
+(`web/mt-changes.js`: the Changes view, Follow), reads the marks of what the MCP workspaces depend
+on (`changes.marks`, the registry's owners by prefix), and the listener actor (`HttpServer`) carries
+the sessions' activity to the Processes views.
+
 *Recovery: snapshots and the change journal (ADR-035 J; the administrator's decision D122; slice
 WS-RJ1).* Under a project the endpoint installs a recorder actor, `McpJournal`, which appends each
 entry of the seam as one line of `build/journal/journal.jsonl` through the host's confined

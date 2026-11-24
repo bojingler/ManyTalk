@@ -281,13 +281,20 @@ PackageManager class >> apply: aCodeChange origin: anOriginOrNil filesFollow: aB
 
 { #category : #applying }
 PackageManager class >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil filesFollow: aBoolean expecting: aPriorStateTextOrNil ifRefused: aBlock [
-	"As apply:origin:filesFollow:ifRefused:, a tool's request, naming its writer and, for a replay, the prior state it expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). aWriterOrNil names who asks, as the change journal's entry keeps it — 'workspace w…' for an MCP workspace's call, 'browser session 3' for a browser tab's, 'mcp' for an MCP call naming no workspace (ToolSession >> writer) —, so that recovery tells whose change is whose. aPriorStateTextOrNil, the state an offered entry found as ChangeJournal textOfState: wrote it: in the manager's turn, before anything is applied, a target in another state refuses the change as stale, naming both; nil expects nothing."
+	"As apply:origin:filesFollow:ifRefused:, a tool's request, naming its writer and, for a replay, the prior state it expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). aWriterOrNil names who asks, as the change journal's entry keeps it — 'workspace w…' for an MCP workspace's call, 'browser session 3' for a browser tab's, 'mcp' for an MCP call naming no workspace (ToolSession >> writer) —, so that recovery tells whose change is whose. aPriorStateTextOrNil, the state an offered entry found as ChangeJournal textOfState: wrote it: in the manager's turn, before anything is applied, a target in another state refuses the change as stale, naming both; since slice WS-MV2 also a class pane's base, a read-only { state. comment } (classStateOf: and the comment the pane loaded), which the turn compares with the class's state and comment; nil expects nothing."
 	(aCodeChange isKindOf: CodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval' ].
 	(anOriginOrNil isNil or: [ anOriginOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the origin of a change is a workspace handle, a String, or nil' ].
 	(aWriterOrNil isNil or: [ aWriterOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the writer of a change is a String or nil' ].
 	(aBoolean == true or: [ aBoolean == false ]) ifFalse: [ ^ InvalidArgument signal: 'filesFollow: takes true or false' ].
-	(aPriorStateTextOrNil isNil or: [ aPriorStateTextOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'expecting: takes a prior state''s text or nil' ].
+	(aPriorStateTextOrNil isNil or: [ (aPriorStateTextOrNil isKindOf: String) or: [ self isClassBase: aPriorStateTextOrNil ] ])
+		ifFalse: [ ^ InvalidArgument signal: 'expecting: takes a prior state''s text, a class pane''s base { state. comment } of two Strings, or nil' ].
 	^ self reply: (self request: #apply:origin:writer:filesFollow:throughTools:expecting: withArguments: { aCodeChange. anOriginOrNil. aWriterOrNil. aBoolean. true. aPriorStateTextOrNil }) ifRefused: aBlock
+]
+
+{ #category : #testing }
+PackageManager class >> isClassBase: anObject [
+	"Whether anObject is a class pane's base: a read-only Array of two Strings, the class's state and its comment (slice WS-MV2)."
+	^ (anObject isKindOf: Array) and: [ anObject size = 2 and: [ anObject allSatisfy: [ :each | each isKindOf: String ] ] ]
 ]
 
 { #category : #testing }
@@ -322,6 +329,12 @@ PackageManager class >> versionOf: aClass [
 	version n."
 	(aClass isClass and: [ aClass isMeta not ]) ifFalse: [ ^ InvalidArgument signal: 'versionOf: takes a class' ].
 	^ self request: #versionOf: with: aClass
+]
+
+{ #category : #'accessing classes' }
+PackageManager class >> classStateOf: aClassName [
+	"A request: the state of the class bound to aClassName as the change journal writes a prior state (priorStateOfClass:, ChangeJournal textOfState:) — its deciding parts, 'absent' for none —, the base a class pane names with the comment (slice WS-MV2; ADR-035 K.3): a save expecting { state. comment } is refused stale by my turn when either is no longer the class's (apply:…expecting:)."
+	^ self request: #classStateOf: with: aClassName asSymbol
 ]
 
 { #category : #'accessing classes' }
@@ -760,14 +773,20 @@ PackageManager >> apply: aCodeChange origin: anOriginOrNil filesFollow: aBoolean
 
 { #category : #applying }
 PackageManager >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil filesFollow: aBoolean throughTools: aToolBoolean expecting: aPriorStateTextOrNil [
-	"apply:origin:filesFollow:throughTools:, the seam's turn, with the change's writer and the prior state a replay expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). The journal's entry names aWriterOrNil — or, without one, the workspace a tool's request came for, else 'tools', and for a change no tool asked for (an evaluation's own apply:) 'evaluation', with its workspace. With aPriorStateTextOrNil the target's state now — priorStateOf:, as ChangeJournal textOfState: writes it — is compared with it before anything is applied, and another state refuses the change as stale, naming both, so that a replay never overwrites a target that changed since its entry was made."
+	"apply:origin:filesFollow:throughTools:, the seam's turn, with the change's writer and the prior state a replay expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). The journal's entry names aWriterOrNil — or, without one, the workspace a tool's request came for, else 'tools', and for a change no tool asked for (an evaluation's own apply:) 'evaluation', with its workspace. With aPriorStateTextOrNil the target's state now — priorStateOf:, as ChangeJournal textOfState: writes it — is compared with it before anything is applied, and another state refuses the change as stale, naming both, so that a replay never overwrites a target that changed since its entry was made. Since slice WS-MV2 aPriorStateTextOrNil may be a class pane's base, { state. comment } (classStateOf: and the comment as the pane loaded them), the comment compared too (commentOfTargetOf:), so that a class's header change never overwrites another writer's class unseen."
 	| prior writer result |
 	Checkpoint reach: #packageManagerApplying.
 	prior := (ChangeJournal isRecording or: [ aPriorStateTextOrNil notNil ]) ifTrue: [ self priorStateOf: aCodeChange ] ifFalse: [ nil ].
 	aPriorStateTextOrNil isNil ifFalse: [ | now |
 		now := ChangeJournal textOfState: prior.
-		(ChangeJournal state: now matches: aPriorStateTextOrNil) ifFalse: [
-			^ CodeChangeRefusal tag: #stale text: 'the target of ', aCodeChange printString, ' is no longer as the change journal''s entry found it — then: ', (self briefState: aPriorStateTextOrNil), '; now: ', (self briefState: now) ] ].
+		(aPriorStateTextOrNil isKindOf: Array)
+			ifTrue: [
+				"A class pane's base (slice WS-MV2; ADR-035 K.3): { the class's state. its comment }, both compared in this turn."
+				(now = (aPriorStateTextOrNil at: 1) and: [ (self commentOfTargetOf: aCodeChange) = (aPriorStateTextOrNil at: 2) ]) ifFalse: [
+					^ CodeChangeRefusal tag: #stale text: 'the class of ', aCodeChange printString, ' changed since the base its save names: its header or its comment — then: ', (self briefState: (aPriorStateTextOrNil at: 1)), '; now: ', (self briefState: now) ] ]
+			ifFalse: [
+				(ChangeJournal state: now matches: aPriorStateTextOrNil) ifFalse: [
+					^ CodeChangeRefusal tag: #stale text: 'the target of ', aCodeChange printString, ' is no longer as the change journal''s entry found it — then: ', (self briefState: aPriorStateTextOrNil), '; now: ', (self briefState: now) ] ] ].
 	writer := aWriterOrNil ifNil: [ ChangeJournal writerFor: anOriginOrNil throughTools: aToolBoolean ].
 	result := ChangeJournal origin: anOriginOrNil writer: writer throughTools: aToolBoolean during: [
 		[ aCodeChange applyIn: self ]
@@ -824,6 +843,24 @@ PackageManager >> briefState: aStateText [
 	end > 0 ifTrue: [ ^ head copyFrom: 1 to: end - 1 ].
 	head size <= 120 ifTrue: [ ^ head ].
 	^ (head copyFrom: 1 to: 120), '…'
+]
+
+{ #category : #journal }
+PackageManager >> classStateOf: aName [
+	"A request (the class side's)."
+	^ ChangeJournal textOfState: (self priorStateOfClass: (self boundClassNamed: aName))
+]
+
+{ #category : #journal }
+PackageManager >> commentOfTargetOf: aCodeChange [
+	"The comment of the class a class change targets — the class bound to its name, the header's for a ClassSave —, '' for none, nil when no class is bound to it (slice WS-MV2: a class pane's base)."
+	| name class |
+	name := aCodeChange kind == #classSave
+		ifTrue: [ [ (ClassDefinitionReader read: aCodeChange definition) name ] on: Error do: [ :error | error return: nil ] ]
+		ifFalse: [ [ aCodeChange className ] on: Error do: [ :error | error return: nil ] ].
+	class := self boundClassNamed: name.
+	class isNil ifTrue: [ ^ nil ].
+	^ class comment ifNil: [ '' ]
 ]
 
 { #category : #journal }

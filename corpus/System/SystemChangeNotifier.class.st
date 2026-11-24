@@ -6,9 +6,9 @@ Since slice WS-MV1 (ADR-035 K.2, K.3; the administrator's decision D140) I am th
 - seq: I number what I publish — my published count, in acceptance order (§15.3) — and hand subscribers and dependents a copy of each record carrying its seq and its package (SystemChange >> published:package:; an extension method's package from its category, CodeRegistry >> packageOfChange:). The record's origin, writer and package say who made it and what it concerns.
 - The ring: I keep the latest ringCapacity records (1 024) for replay. changesSince: aSeq answers { latest seq. the records after aSeq } — or { latest. nil. how many were missed } when aSeq is older than the ring —, and subscribeCountingGaps:since: subscribes a counting queue and replays onto it in one turn, the missed ones told by a gap mark, so that nothing published meanwhile is lost or repeated (the browser's changes.subscribe { since }). latestSeq answers the seq published last. Since the review of slice WS-MV1 (n3) the stream has a life, the run of the image it belongs to (life), which subscribeCountingGaps:since:life: compares with a page's: seq goes on from the saved image's in every run, so a since of another life is replayed as a gap and the whole ring. A counting queue keeps its last place for a gap mark (m1).
 - The backstop: every change announces itself — the code-modification primitives' own selectors announce since WS-MV1, and their private methods do too when anything but the build's load step or the code-modifying classes sends them (Behavior isCodeModifyingCaller:, the primitives' own check) —, and I count the code-modification epoch's advances the records cover (SystemChange >> advances) against the epoch itself, from the moment something listens (base: a subscriber or a registration after none, or a new life of the image, whose epoch starts again at 0). The advances no record covers when a flush looks — a primitive method a program compiled under another name, which announces nothing — are published at that flush as a gap, a gap mark to every counting queue and every dependent (ServiceSubscribers >> addGap:, CodeRegistry >> addGap:), so that they read again. A record that arrives after its change by the time its process takes, past a flush — PackageManager's class sequence makes its advances before its one record —, shows as a gap first; when it comes, the advances it made before that flush are taken off the gap published rather than counted again (account:), so that a later change no record announces still shows at the next flush: more notices, never fewer, and never a silent change netted away.
-- The registry (CodeRegistry; ADR-035 K.2, K5 (a)): register:for:base:implicit:, unregister:for:, releaseDependent: and registrationsOf: reach my turns, which keep the table of CodeAspect dependents (CodeAspect >> addDependent:), match every record I publish against it and deliver it as update:with:from: — after my subscribers, who stay dependents of every aspect.
+- The registry (CodeRegistry; ADR-035 K.2, K5 (a)): register:for:base:implicit:, unregister:for:, releaseDependent:, registrationsOf: and, since slice WS-MV2, aspectsWithOwnersBeginning: (the browser's marks on what the MCP workspaces depend on) reach my turns, which keep the table of CodeAspect dependents (CodeAspect >> addDependent:), match every record I publish against it and deliver it as update:with:from: — after my subscribers, who stay dependents of every aspect.
 
-Since slice WS-C8.1 I also remember, for every method change I publish, the epoch of the method's last change under { className. side. selector }: lastChangeEpochOf:side:selector: is a request that answers it (or nil) once every change notified before it has been handled — so it reflects every change announced before the request, whoever made it, through PackageManager or the direct path. PackageManager's staleness check of a save is that question (ADR-021 C.2: the method changed since the epoch the requester read it at)."
+Since slice WS-C8.1 I also remember, for every method change I publish, the epoch of the method's last change under { className. side. selector } — and since slice WS-MV2, for every record that replaces all the methods of a class (replacesMethods:: a new version, a removal, a definition under the name), its epoch under { className. nil. nil }, which counts as a change of each of them —: lastChangeEpochOf:side:selector: is a request that answers it (or nil) once every change notified before it has been handled — so it reflects every change announced before the request, whoever made it, through PackageManager or the direct path. PackageManager's staleness check of a save is that question (ADR-021 C.2: the method changed since the epoch the requester read it at)."
 Class {
 	#name : #SystemChangeNotifier,
 	#superclass : #IdentityObject,
@@ -32,6 +32,12 @@ SystemChangeNotifier class >> initialize [
 SystemChangeNotifier class >> mailboxCapacity [
 	"How many accepted notifications may wait for their turn before a modifying process waits for room."
 	^ 1024
+]
+
+{ #category : #querying }
+SystemChangeNotifier class >> replacesMethods: aSystemChange [
+	"Whether aSystemChange replaces every method of its class, both sides (slice WS-MV2; the review's M1): a new version (#classVersioned, its methods recompiled), a removal (#classRemoved, the methods unbound with the name) and a definition or declaration under the name (#classDefined, #classDeclared: a class made again, its methods new) — so that a save on an epoch read before is stale for each of them (lastChangeEpochOf:side:selector:), whichever methods the record names. A header change in place (#classChanged) replaces none the browser edits."
+	^ #(#classVersioned #classRemoved #classDefined #classDeclared) includes: aSystemChange kind
 ]
 
 { #category : #constants }
@@ -175,6 +181,13 @@ SystemChangeNotifier class >> registrationOf: aCodeAspect for: aDependentOrOwner
 	^ (Service request: #registrationOf:for: with: aCodeAspect with: aDependentOrOwner) value
 ]
 
+{ #category : #registry }
+SystemChangeNotifier class >> aspectsWithOwnersBeginning: aPrefix [
+	"A request: the registered aspects that an owner whose word begins with aPrefix holds, each with those owners — a read-only Array of read-only { aspect. owners } pairs, the owners Symbols — once every message accepted before it has been handled (slice WS-MV2: the browser's marks on what the MCP workspaces depend on, aPrefix 'workspace '; ADR-035 K.3)."
+	self isActive ifFalse: [ ^ #() ].
+	^ (Service request: #aspectsWithOwnersBeginning: with: aPrefix asString) value
+]
+
 { #category : #querying }
 SystemChangeNotifier class >> lastChangeEpochOf: aClassName side: aSide selector: aSelector [
 	"The code-modification epoch of the last change the service published for the method
@@ -219,6 +232,10 @@ SystemChangeNotifier >> changed: aSystemChange [
 	change isMethodChange ifTrue: [
 		methodChanges
 			at: { change className. change side. change selector }
+			put: change epoch ].
+	(self class replacesMethods: change) ifTrue: [
+		methodChanges
+			at: { change className. nil. nil }
 			put: change epoch ].
 	registry notePackagesOf: change.
 	subscribers publish: change.
@@ -375,6 +392,12 @@ SystemChangeNotifier >> registrationOf: aCodeAspect for: aDependentOrOwner [
 	^ registry registrationOf: aCodeAspect for: aDependentOrOwner
 ]
 
+{ #category : #registry }
+SystemChangeNotifier >> aspectsWithOwnersBeginning: aPrefix [
+	"A request (the class side's)."
+	^ registry aspectsWithOwnersBeginning: aPrefix
+]
+
 { #category : #accessing }
 SystemChangeNotifier >> registry [
 	"My dependency registry (the tests' plain notifiers read it)."
@@ -389,8 +412,13 @@ SystemChangeNotifier >> ring [
 
 { #category : #querying }
 SystemChangeNotifier >> lastChangeOf: aClassName side: aSide selector: aSelector [
-	"A request: the epoch of the last change published for the method, or nil."
-	^ methodChanges at: { aClassName. aSide. aSelector } ifAbsent: [ nil ]
+	"A request: the epoch of the last change published for the method, or nil — the method's own record's, or since slice WS-MV2 a later record that replaced every method of its class (replacesMethods:), whichever is later."
+	| method class |
+	method := methodChanges at: { aClassName. aSide. aSelector } ifAbsent: [ nil ].
+	class := methodChanges at: { aClassName. nil. nil } ifAbsent: [ nil ].
+	method isNil ifTrue: [ ^ class ].
+	class isNil ifTrue: [ ^ method ].
+	^ method max: class
 ]
 
 { #category : #notifying }

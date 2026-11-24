@@ -432,6 +432,38 @@ function describeAccessEdge(edge, context, process) {
     : `${who} waits for access to a shared storage on ${process(edge.targetPid)}, which holds a grant suspending it or is queued ahead of it`;
 }
 
+const ACTIVITY_LIMIT = 50;
+
+/**
+ * An activity event in words (ADR-035 K.3; slice WS-MV2): { kind, session, role, name } — kind one
+ * of sessionOpened, sessionClosed, workspaceOpened, workspaceClosed, evaluationStarted,
+ * evaluationEnded, evaluationCancelled, gap — as "session 3 (this tab) opened", "an evaluation
+ * started in MCP workspace session 5". Pure: mirrored by tools/browser_check.py.
+ */
+export function activityText(event, ownSession = null) {
+  const kind = String(event.kind ?? '');
+  if (kind === 'gap') {
+    return `${event.lost ?? 'some'} more went by unheard: the tables are sampled`;
+  }
+  const who = `${event.role === 'mcp' ? 'MCP workspace session' : 'session'} ${event.session ?? '?'}${event.session === ownSession && event.role !== 'mcp' ? ' (this tab)' : ''}${event.name ? ` ${event.name}` : ''}`;
+  switch (kind) {
+    case 'sessionOpened':
+    case 'workspaceOpened':
+      return `${who} opened`;
+    case 'sessionClosed':
+    case 'workspaceClosed':
+      return `${who} closed`;
+    case 'evaluationStarted':
+      return `an evaluation started in ${who}`;
+    case 'evaluationEnded':
+      return `an evaluation ended in ${who}`;
+    case 'evaluationCancelled':
+      return `an evaluation was cancelled in ${who}`;
+    default:
+      return `${kind} in ${who}`;
+  }
+}
+
 class MtProcesses extends HTMLElement {
   #rows = null;
   #ledger = null;
@@ -468,6 +500,10 @@ class MtProcesses extends HTMLElement {
   #levelZeroData = null;
   #level0Line = null;
   #level0Badge = null;
+  #activityList = null;
+  #activityNote = null;
+  #activityData = [];
+  #activityTimer = 0;
 
   connectedCallback() {
     if (this.#rows === null) {
@@ -482,8 +518,14 @@ class MtProcesses extends HTMLElement {
           this.#stopTimer();
         }
       }),
+      client.events.on('session.attached', () => this.#subscribeActivity()),
+      client.events.on('activity', (data) => this.#onActivity(data ?? {})),
     );
     document.addEventListener('mt-view', this.#onView);
+    if (client.session !== null) {
+      // The session attached before this element ran: subscribe now, not at the next attach.
+      this.#subscribeActivity();
+    }
     if (client.isConnected) {
       this.refresh();
       this.#schedule();
@@ -603,6 +645,11 @@ class MtProcesses extends HTMLElement {
     return this.#familyData.map((family) => ({ ...family, members: [...(family.members ?? [])] }));
   }
 
+  /** The activity heard (activity events, newest first): [{ kind, session, role, name, time, text }]. */
+  get activity() {
+    return this.#activityData.map((entry) => ({ ...entry }));
+  }
+
   /** The last diag.collections answer shown, as a plain object, or null. */
   get collections() {
     return this.#collectionData === null ? null : { ...this.#collectionData };
@@ -669,6 +716,47 @@ class MtProcesses extends HTMLElement {
   }
 
   // -------------------------------------------------------------------------------------------
+
+  /** Subscribes this session to the server's activity (activity.subscribe; ADR-035 K.3): what happens to the sessions arrives as it happens, the rest is sampled. */
+  async #subscribeActivity() {
+    try {
+      await client.request('activity.subscribe');
+      this.#activityNote.textContent = 'Heard as it happens (activity events): sessions and MCP workspaces opened and closed, evaluations and test runs started, ended and cancelled; the tables above are samples.';
+    } catch (error) {
+      this.#activityNote.textContent = `No activity heard: ${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}.`;
+    }
+  }
+
+  /** An activity event: listed newest first (activityText), and the view refreshed soon when it is shown, so that the samples follow what happened. */
+  #onActivity(data) {
+    const entry = { ...data, text: activityText(data, client.session?.number ?? null), receivedAt: Date.now() };
+    this.#activityData.unshift(entry);
+    if (this.#activityData.length > ACTIVITY_LIMIT) {
+      this.#activityData.length = ACTIVITY_LIMIT;
+    }
+    this.#renderActivity();
+    if (this.#isShown() && client.isConnected && this.#activityTimer === 0) {
+      this.#activityTimer = setTimeout(() => {
+        this.#activityTimer = 0;
+        this.refresh();
+      }, 300);
+    }
+  }
+
+  #renderActivity() {
+    if (this.#activityList === null) {
+      return;
+    }
+    this.#activityList.replaceChildren(...this.#activityData.map((entry) => {
+      const li = document.createElement('li');
+      li.className = 'mt-activity-item';
+      li.dataset.kind = entry.kind;
+      const time = Number.isFinite(entry.time) ? new Date(entry.time) : new Date(entry.receivedAt);
+      li.textContent = `${time.toLocaleTimeString()}  ${entry.text}`;
+      return li;
+    }));
+    this.#activityList.dataset.count = String(this.#activityData.length);
+  }
 
   #onView = (event) => {
     if (event.detail === 'processes') {
@@ -1675,7 +1763,26 @@ class MtProcesses extends HTMLElement {
     this.#collections.className = 'mt-collections-counters';
     collectionsSection.append(collectionsHeading, collectionsNote, this.#collections);
 
-    body.append(selfSection, actorsOwnSection, tableSection, attemptsSection, actorsSection, ledgerSection, collectionsSection);
+    // The server's activity (ADR-035 K.3; slice WS-MV2): what happens to the sessions, as it happens.
+    const activitySection = document.createElement('section');
+    activitySection.className = 'mt-processes-section mt-activity';
+    activitySection.dataset.kind = 'diagnostics';
+    const activityHeading = document.createElement('h3');
+    activityHeading.className = 'mt-processes-heading';
+    activityHeading.textContent = 'Activity';
+    // Not lifecycle (the review of slice WS-MV2): what the listener tells of every session — its
+    // own and the others' — is an observation of the server, as the tables are, no fact this
+    // session holds authority for (§8.11.7).
+    const activityKind = this.#kindBadge('activity.subscribe: the server\'s listener tells of its sessions — sessions and workspaces opened and closed, evaluations started, ended and cancelled');
+    activityHeading.append(' ', activityKind);
+    this.#activityNote = document.createElement('p');
+    this.#activityNote.className = 'mt-processes-note';
+    this.#activityList = document.createElement('ol');
+    this.#activityList.className = 'mt-activity-list';
+    this.#activityList.setAttribute('aria-label', 'Activity, newest first');
+    this.#activityList.dataset.count = '0';
+    activitySection.append(activityHeading, this.#activityNote, this.#activityList);
+    body.append(selfSection, actorsOwnSection, tableSection, attemptsSection, actorsSection, ledgerSection, collectionsSection, activitySection);
 
     this.#status = document.createElement('div');
     this.#status.className = 'mt-processes-status';

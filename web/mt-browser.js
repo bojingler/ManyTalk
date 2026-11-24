@@ -100,6 +100,7 @@
 // which #build relies on, and the element would render nothing (see mt-transcript.js).
 
 import { client, selectView } from './app.js';
+import { changeLog, changedBy, diffElement, lineDiff, originLabel, writerOf } from './mt-changes.js';
 
 /** " — wrote a, b" for a reply's written files (manytalk serve --sources-dir), or nothing. */
 function writtenNote(result) {
@@ -145,6 +146,11 @@ const MENU_TITLES = {
 
 const SELECTION_KEY = 'manytalk.browser';
 const PROTOCOLS_KEY = 'manytalk.browser.protocols';
+const UNSAVED_KEY = 'manytalk.browser.unsaved';
+const UNDO_KEY = 'manytalk.browser.undo';
+const VIEW_NAME = 'browser';
+const MARKS_INTERVAL_MS = 5000;
+const NOTICE_BURST = 16;
 const NO_SELECTION = { package: null, klass: null, side: 'instance', protocol: null, selector: null, classHash: null };
 
 /**
@@ -224,6 +230,152 @@ function rememberEmptyProtocols(protocols) {
 /** The key of one side of a class among the empty protocols. */
 function protocolKey(klass, side) {
   return `${klass} ${side}`;
+}
+
+/** A protocol field's or a method's category as the save names it: null for none or as yet unclassified. */
+function protocolOf(text) {
+  const name = typeof text === 'string' ? text.trim() : '';
+  return name === '' || name === UNCLASSIFIED ? null : name;
+}
+
+/** The selector a method's source declares — unary, binary or keyword —, or null when its pattern does not read. */
+export function selectorOfSource(source) {
+  const text = String(source ?? '').replace(/^\s+/, '');
+  const binary = /^([-+*\/\\~<>=@%|&?!,]+)\s*[A-Za-z_]/.exec(text);
+  if (binary) {
+    return binary[1];
+  }
+  const keyword = /^(?:[A-Za-z_][A-Za-z0-9_]*:\s*[A-Za-z_][A-Za-z0-9_]*\s*)+/.exec(text);
+  if (keyword) {
+    return [...keyword[0].matchAll(/([A-Za-z_][A-Za-z0-9_]*:)/g)].map((match) => match[1]).join('');
+  }
+  const unary = /^[A-Za-z_][A-Za-z0-9_]*/.exec(text);
+  return unary ? unary[0] : null;
+}
+
+/** The class name a Tonel class header declares (#name : #Foo), or null. */
+function classNameOfHeader(header) {
+  const match = /#name\s*:\s*#?'?([A-Za-z_][A-Za-z0-9_]*)/.exec(String(header ?? ''));
+  return match ? match[1] : null;
+}
+
+/** A class's header and comment as one text, for the compare view. */
+function classText(definition, comment) {
+  return `${definition ?? ''}\n\n"${String(comment ?? '').replace(/"/g, '""')}"`;
+}
+
+/** 'Foo >> bar', 'Foo class >> bar': an editor's method in words. */
+function methodName(editing) {
+  return `${editing.klass}${editing.side === 'class' ? ' class' : ''} >> ${editing.selector ?? '(new method)'}`;
+}
+
+/**
+ * What the compare view says (ADR-035 K.3), given the conflict's subject, its mode — 'open' (the
+ * choice to make), 'merge' (yours edited against theirs), 'kept' (yours saved over theirs, theirs
+ * left in view) —, who made theirs and when, and whether the base or theirs is absent (a New pane's
+ * target made meanwhile; a method removed): { heading, note, titles: { base, theirs, yours },
+ * buttons }, buttons among 'keep', 'theirs', 'merge', 'close'. Pure: mirrored by
+ * tools/browser_check.py.
+ */
+export function compareView(subject, mode, who, baseAbsent = false, theirsAbsent = false) {
+  const titles = {
+    base: baseAbsent ? 'Base: none — your pane was a new one' : 'Base: what you started from',
+    theirs: theirsAbsent ? `Theirs: removed by ${who}` : `Theirs: by ${who}`,
+    yours: 'Yours: your unsaved text',
+  };
+  if (mode === 'merge') {
+    return { heading: `Merging ${subject} with the version by ${who}`, note: 'Edit yours in the editor below against theirs: Save saves it over theirs.', titles, buttons: ['close'] };
+  }
+  if (mode === 'kept') {
+    return { heading: `Saved yours over the version of ${subject} by ${who}`, note: 'Theirs, which yours replaced, stays in view here until you close it.', titles, buttons: ['close'] };
+  }
+  const heading = theirsAbsent
+    ? `${subject} was removed by ${who} while you edited it`
+    : baseAbsent ? `${subject} exists in the image (${who}), and your pane is a new one` : `${subject} changed by ${who} while you edited it`;
+  return {
+    heading,
+    note: 'Nothing is overwritten unseen: Keep mine saves yours over theirs, Take theirs shows theirs (yours kept for Put mine back), Merge edits yours against theirs.',
+    titles,
+    buttons: ['keep', 'theirs', 'merge', 'close'],
+  };
+}
+
+/**
+ * Who among the MCP workspaces depends on a list's item (changes.marks' answer `marks`; ADR-035
+ * K.3): the owners' words, sorted — a package's from the registrations naming it or a class of it,
+ * a class's from those naming the class or covering its whole package, a selector's from the
+ * method's registration or a coarse one of its class or package; a protocol and a retired class
+ * none. `context` is { package, klass, side, value, name, retired } of the list and the item. Pure:
+ * mirrored by tools/browser_check.py.
+ */
+export function markOf(marks, list, context) {
+  if (marks === null || typeof marks !== 'object') {
+    return [];
+  }
+  const table = (key) => (marks[key] && typeof marks[key] === 'object' ? marks[key] : {});
+  const whole = (key) => (Array.isArray(marks[key]) ? marks[key] : []);
+  let owners = [];
+  if (list === 'packages') {
+    owners = table('packages')[context.value] ?? [];
+  } else if (list === 'classes') {
+    if (context.retired === 'true') {
+      return [];
+    }
+    const name = context.name ?? context.value;
+    owners = table('classes')[name] ?? (whole('wholePackages').includes(context.package) ? table('packages')[context.package] ?? [] : []);
+  } else if (list === 'selectors') {
+    owners = table('methods')[`${context.klass} ${context.side} ${context.value}`]
+      ?? (whole('wholeClasses').includes(context.klass) ? table('classes')[context.klass] ?? []
+        : whole('wholePackages').includes(context.package) ? table('packages')[context.package] ?? [] : []);
+  }
+  return [...owners].sort();
+}
+
+function storedObject(key) {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(key) || 'null');
+    return kept && typeof kept === 'object' ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeObject(key, value) {
+  try {
+    if (value === null) {
+      sessionStorage.removeItem(key);
+    } else {
+      sessionStorage.setItem(key, JSON.stringify(value));
+    }
+  } catch {
+    // Storage unavailable: the text lives for this page only.
+  }
+}
+
+/** The unsaved text the tab keeps for its editor across a reload (manytalk.browser.unsaved), or null. */
+function rememberedUnsaved() {
+  return storedObject(UNSAVED_KEY);
+}
+
+function rememberUnsaved(entry) {
+  storeObject(UNSAVED_KEY, entry);
+}
+
+function forgetUnsaved() {
+  storeObject(UNSAVED_KEY, null);
+}
+
+/** The text Take theirs set aside (manytalk.browser.undo), or null. */
+function rememberedUndo() {
+  return storedObject(UNDO_KEY);
+}
+
+function rememberUndo(entry) {
+  storeObject(UNDO_KEY, entry);
+}
+
+function forgetUndo() {
+  storeObject(UNDO_KEY, null);
 }
 
 /**
@@ -629,7 +781,31 @@ class MtBrowser extends HTMLElement {
   #classification = null;
   #packageEditing = false;
   #exporting = null;
-  #ownChanges = new Set();
+  #watched = null;
+  #watchFailed = false;
+  #comparePane = null;
+  #compareHeading = null;
+  #compareNote = null;
+  #compareColumns = null;
+  #compareButtons = {};
+  #conflict = null;
+  #undoButtons = [];
+  #followBanner = null;
+  #followText = null;
+  #following = null;
+  #marks = null;
+  #marksTimer = 0;
+  #marksPending = false;
+  #unsavedTimer = 0;
+  #resyncing = false;
+  #resyncAgain = null;
+  #followPending = null;
+  #newPaneRestored = false;
+  #followRunning = false;
+  #referencesWanted = null;
+  #notices = [];
+  #noticesRunning = false;
+  #gapsHeard = 0;
 
   connectedCallback() {
     if (this.#text === null) {
@@ -638,15 +814,33 @@ class MtBrowser extends HTMLElement {
     this.#unsubscribe.push(
       client.events.on('client.state', (state) => {
         if (state === 'connected') {
-          this.#subscribe();
-          this.refresh();
+          this.#onConnected();
+        } else {
+          this.#stopMarks();
         }
       }),
-      client.events.on('code.changed', (data) => this.#onChanged(data ?? {})),
+      client.events.on('changes.changed', (data) => {
+        if (data && data.view === VIEW_NAME) {
+          this.#takeNotice(data);
+        }
+      }),
+      client.events.on('changes.gap', (data) => {
+        if (data && data.view === VIEW_NAME) {
+          this.#onGap(data);
+        }
+      }),
+      changeLog.events.on('change', (data) => this.#onStreamChange(data)),
+      // The stream missed changes, or the image is another run (the review of slice WS-MV2, m2, m3):
+      // this tab's own evaluations reach no view, so the lists and the open editor are read again.
+      changeLog.events.on('reset', (info) => {
+        if (info && info.reason !== 'load' && client.isConnected) {
+          this.#resync(info.reason === 'life' ? 'the image is another run' : 'the stream of changes had a gap');
+        }
+      }),
     );
+    document.addEventListener('mt-view', this.#onView);
     if (client.isConnected) {
-      this.#subscribe();
-      this.refresh();
+      this.#onConnected();
     } else {
       this.#showText('Connecting to the image…', '');
     }
@@ -657,6 +851,8 @@ class MtBrowser extends HTMLElement {
       unsubscribe();
     }
     this.#unsubscribe = [];
+    document.removeEventListener('mt-view', this.#onView);
+    this.#stopMarks();
   }
 
   /** The current selection: package, klass (class name), side, protocol, selector, classHash (a retired version's identity hash, else null). */
@@ -669,9 +865,10 @@ class MtBrowser extends HTMLElement {
     return this.#editing === null ? null : { ...this.#editing };
   }
 
-  /** Whether the method editor's text differs from the source it loaded. */
+  /** Whether the method editor holds unsaved text: its source or its protocol differs from what it loaded (ADR-035 K.3: the protocol field counts). */
   get isDirty() {
-    return this.#editing !== null && !this.#editing.readOnly && this.#editor.value !== this.#editing.source;
+    return this.#editing !== null && !this.#editing.readOnly
+      && (this.#editor.value !== this.#editing.source || protocolOf(this.#protocolInput.value) !== protocolOf(this.#editing.category));
   }
 
   /** What the class pane edits: { mode ('edit' or 'new'), klass, package, definition, comment }, or null. */
@@ -735,6 +932,10 @@ class MtBrowser extends HTMLElement {
       this.#setStatus('', 'idle');
       if (previous.package !== null && names.includes(previous.package)) {
         await this.selectPackage(previous.package, previous);
+        if (!this.#newPaneRestored && generation === this.#generation) {
+          this.#newPaneRestored = true;
+          this.#restoreUnsavedNewPane();
+        }
       } else {
         this.#selection = { package: null, klass: null, side: previous.side, protocol: null, selector: null, classHash: null };
         this.#fillList('classes', [], null);
@@ -902,16 +1103,23 @@ class MtBrowser extends HTMLElement {
     this.#setStatus('Type the method and press Save (Ctrl/Cmd-S).', 'idle');
   }
 
-  /** Saves the editor's text as a method of the class and side it was opened on (code.save). */
+  /**
+   * Saves the editor's text as a method of the class and side it was opened on (code.save), on the
+   * editor's base (ADR-035 K.3): the epoch the method was read at, or — a New method pane's — absent,
+   * so that a save is refused stale when the method changed, or was made, since; a stale refusal
+   * opens the compare view rather than letting a second save overwrite unseen. Answers whether it saved.
+   */
   async save() {
     const editing = this.#editing;
     if (editing === null || editing.readOnly) {
-      return;
+      return false;
     }
     const source = this.#editor.value;
     const category = this.#protocolInput.value.trim();
     const args = { class: editing.klass, side: editing.side, source, category: category || null };
-    if (Number.isInteger(editing.epoch)) {
+    if (editing.selector === null) {
+      args.absent = true;
+    } else if (Number.isInteger(editing.epoch)) {
       args.epoch = editing.epoch;
     }
     this.#clearMarker();
@@ -919,12 +1127,17 @@ class MtBrowser extends HTMLElement {
     try {
       const result = await client.request('code.save', args);
       const selector = String(result.selector);
-      this.#ownChanges.add(changeKey(editing.klass, editing.side, selector));
+      forgetUnsaved();
+      if (this.#conflict !== null && this.#conflict.mode === 'merge') {
+        this.closeCompare();
+      }
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
       this.#setStatus(`Saved ${editing.klass}${editing.side === 'class' ? ' class' : ''} >> ${selector} (epoch ${result.epoch})${writtenNote(result)}`, 'result');
       await this.#reloadMethod(editing.klass, editing.side, selector, result.category ?? UNCLASSIFIED);
+      return true;
     } catch (error) {
-      this.#showSaveError(error, source);
+      await this.#showSaveError(error, source);
+      return false;
     }
   }
 
@@ -936,6 +1149,8 @@ class MtBrowser extends HTMLElement {
     }
     this.#clearMarker();
     this.#setWarnings([]);
+    this.closeCompare();
+    forgetUnsaved();
     if (editing.selector === null) {
       this.#editor.value = NEW_METHOD_TEMPLATE;
       this.#setStatus('Reverted to the template.', 'idle');
@@ -958,7 +1173,6 @@ class MtBrowser extends HTMLElement {
     this.#setStatus(`Removing ${name}`, 'busy');
     try {
       const result = await client.request('code.removeMethod', { class: klass, side, selector });
-      this.#ownChanges.add(changeKey(klass, side, selector));
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
       this.#setStatus(`Removed ${name} (epoch ${result.epoch})${writtenNote(result)}`, 'result');
       this.#selection = { ...this.#selection, selector: null };
@@ -1000,7 +1214,7 @@ class MtBrowser extends HTMLElement {
   async saveClass() {
     const editing = this.#classEditing;
     if (editing === null) {
-      return;
+      return false;
     }
     const definition = this.#headerEditor.value;
     const comment = this.#commentEditor.value;
@@ -1008,31 +1222,30 @@ class MtBrowser extends HTMLElement {
     this.#setWarnings([]);
     this.#showClassification(null);
     if (editing.mode === 'new') {
-      await this.#defineClass(editing, definition, comment, false);
-      return;
+      return this.#defineClass(editing, definition, comment, false);
     }
     const commentChanged = comment !== editing.comment;
     if (definition === editing.definition && !commentChanged) {
       this.#setStatus(`Nothing to save: the header and the comment of ${editing.klass} are as loaded.`, 'idle');
-      return;
+      return false;
     }
     this.#setStatus(`Classifying the header of ${editing.klass}`, 'busy');
     let classification;
     try {
       classification = await client.request('code.classify', { definition, package: editing.package, class: editing.klass });
     } catch (error) {
-      this.#showClassError(error, definition);
-      return;
+      await this.#showClassError(error, definition);
+      return false;
     }
     if (this.#classEditing !== editing) {
-      return;
+      return false;
     }
     const view = this.renderClassification(classification, commentChanged);
     if (view.apply) {
-      await this.#defineClass(editing, definition, comment, false, view);
-    } else {
-      this.#setStatus(classificationStatus(view), view.kind === 'noChange' ? 'idle' : view.offer ? 'changed' : 'error');
+      return this.#defineClass(editing, definition, comment, false, view);
     }
+    this.#setStatus(classificationStatus(view), view.kind === 'noChange' ? 'idle' : view.offer ? 'changed' : 'error');
+    return false;
   }
 
   /** Create new version: the class pane's header defined as a new version of the class (code.defineClass newVersion: true; ADR-021 C.5). */
@@ -1054,6 +1267,8 @@ class MtBrowser extends HTMLElement {
     this.#clearMarker();
     this.#setWarnings([]);
     this.#showClassification(null);
+    this.closeCompare();
+    forgetUnsaved();
     if (editing.mode === 'new') {
       this.#headerEditor.value = editing.definition;
       this.#commentEditor.value = editing.comment;
@@ -1101,7 +1316,6 @@ class MtBrowser extends HTMLElement {
     this.#setStatus(`Removing ${klass}`, 'busy');
     try {
       const result = await client.request('code.removeClass', { name: klass });
-      this.#ownChanges.add(changeKey(klass, null, null));
       this.#selection = { ...this.#selection, klass: null, protocol: null, selector: null, classHash: null };
       this.#classEditing = null;
       await this.refresh();
@@ -1145,7 +1359,6 @@ class MtBrowser extends HTMLElement {
     this.#setStatus(`Defining ${name}`, 'busy');
     try {
       const result = await client.request('code.definePackage', { name, requires, comment: comment.trim() ? comment : null });
-      this.#ownChanges.add(changeKey(result.name, null, null));
       this.#packageEditing = false;
       this.#selection = { package: result.name, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
       await this.refresh();
@@ -1176,7 +1389,6 @@ class MtBrowser extends HTMLElement {
     this.#setStatus(`Removing ${pkg}`, 'busy');
     try {
       const result = await client.request('code.removePackage', { name: pkg });
-      this.#ownChanges.add(changeKey(pkg, null, null));
       this.#selection = { package: null, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
       this.#classEditing = null;
       await this.refresh();
@@ -1321,6 +1533,9 @@ class MtBrowser extends HTMLElement {
     const what = { 'code.senders': `the senders of #${subject}`, 'code.references': `the references to ${subject}` }[operation]
       ?? `the implementors of #${subject}`;
     this.#setStatus(`Looking for ${what}`, 'busy');
+    // The list is registered before it is read (ADR-035 K.2), so that a change between the two reaches it.
+    this.#referencesWanted = { operation, name: classReferences ? subject : null, selector: classReferences ? null : subject };
+    this.#syncWatch();
     const generation = ++this.#referencesGeneration;
     try {
       const answer = await client.request(operation, args);
@@ -1362,7 +1577,9 @@ class MtBrowser extends HTMLElement {
   closeReferences() {
     this.#referencesGeneration += 1;
     this.#references = null;
+    this.#referencesWanted = null;
     this.#referencesPane.hidden = true;
+    this.#syncWatch();
   }
 
   /** Browses the list's method at `index`: its package, class, side, protocol and selector selected in the four lists, its source shown. */
@@ -1481,7 +1698,6 @@ class MtBrowser extends HTMLElement {
       const result = await client.request('code.removeProtocol', { class: klass, side, protocol, selectors });
       const removed = Array.isArray(result.removed) ? result.removed : [];
       for (const selector of removed) {
-        this.#ownChanges.add(changeKey(klass, side, selector));
       }
       this.#selection = { ...this.#selection, protocol: null, selector: null };
       await this.#reloadProtocols(null, null);
@@ -1503,56 +1719,321 @@ class MtBrowser extends HTMLElement {
 
   // -------------------------------------------------------------------------------------------
 
-  async #subscribe() {
+  /**
+   * The connection (re)opened: the view registers again what it shows, from scratch — a new
+   * session holds none of its registrations, and a notice the closed socket took is lost —, and
+   * reloads it (refresh) or, with a pane open, resyncs it: the lists, and every open editor checked
+   * against the image (ADR-035 K.3: what a gap asks for).
+   */
+  #onConnected() {
+    this.#watched = null;
+    if (this.#editing !== null || this.#classEditing !== null) {
+      this.#resync('the connection to the image opened again');
+    } else {
+      this.refresh();
+    }
+    this.#scheduleMarks();
+  }
+
+  /**
+   * What the view registers (changes.watch; ADR-035 K.2): the list of packages; the selected
+   * package's classes; the shown class's definition, comment and the protocols of the side; the
+   * shown method; the open Implementors, Senders or Class references list. A retired version shown
+   * registers nothing of its own, its name finding another class. Pure on the state.
+   */
+  #watchItems() {
+    const items = [{ kind: 'packages' }];
+    const { package: pkg, klass, side, selector, classHash } = this.#selection;
+    if (pkg !== null && pkg !== UNPACKAGED) {
+      items.push({ kind: 'classes', package: pkg });
+    }
+    if (klass !== null && classHash === null) {
+      items.push({ kind: 'definition', class: klass }, { kind: 'comment', class: klass }, { kind: 'protocols', class: klass, side });
+      if (selector !== null) {
+        items.push({ kind: 'method', class: klass, side, selector });
+      }
+    }
+    const editing = this.#editing;
+    if (editing !== null && editing.selector !== null && (editing.klass !== klass || editing.side !== side || editing.selector !== selector)) {
+      items.push({ kind: 'method', class: editing.klass, side: editing.side, selector: editing.selector });
+    }
+    const references = this.#referencesWanted ?? this.#references;
+    if (references !== null) {
+      if (references.operation === 'code.references') {
+        items.push({ kind: 'references', class: references.name });
+      } else {
+        items.push({ kind: references.operation === 'code.senders' ? 'senders' : 'implementors', selector: references.selector });
+      }
+    }
+    return items;
+  }
+
+  /** Registers what the view shows when it changed since the last registration (or always, `force`): sent before the reads that follow, so that nothing changed between them is missed. */
+  #syncWatch(force = false) {
+    if (!client.isConnected || this.#watchFailed) {
+      return;
+    }
+    const items = this.#watchItems();
+    const key = JSON.stringify(items);
+    if (!force && key === this.#watched) {
+      return;
+    }
+    this.#watched = key;
+    client.request('changes.watch', { view: VIEW_NAME, items }).catch((error) => {
+      if (error && error.tag === 'unknownOperation') {
+        this.#watchFailed = true;
+        this.#setStatus('This image registers no views (changes.watch): the browser hears of no change made elsewhere.', 'error');
+      } else if (error && error.tag !== 'disconnected') {
+        this.#watched = null;
+      }
+    });
+  }
+
+  /** How many changes.gap events this view heard (the browser check reads it). */
+  get gapsHeard() {
+    return this.#gapsHeard;
+  }
+
+  /**
+   * Takes a notice: applied one after the other, in order (onChanged); a burst of more than
+   * NOTICE_BURST waiting is applied as one resync instead, whose reads answer for all of them.
+   */
+  async #takeNotice(data) {
+    this.#notices.push(data);
+    if (this.#noticesRunning) {
+      return;
+    }
+    this.#noticesRunning = true;
     try {
-      await client.request('code.subscribe');
-    } catch (error) {
-      this.#setStatus(`code.changed events are off: ${error.message || error}`, 'error');
+      while (this.#notices.length > 0) {
+        if (this.#notices.length > NOTICE_BURST) {
+          const count = this.#notices.length;
+          this.#notices = [];
+          await this.#resync(`${count} changes came at once`);
+          continue;
+        }
+        await this.#onChanged(this.#notices.shift());
+      }
+    } finally {
+      this.#noticesRunning = false;
     }
   }
 
-  /** Applies a code.changed event (refreshPlan): the lists, and the source pane when it shows what changed. */
-  async #onChanged(data) {
-    const own = this.#ownChanges.delete(changeKey(data.class, data.side, data.selector));
-    if (this.#ownChanges.size > 100) {
-      this.#ownChanges.clear();
+  /** changes.gap for this view: notices were missed (its queue ran full) or the registry dropped some of its registrations — it registers again and resyncs. */
+  async #onGap(data) {
+    this.#gapsHeard += 1;
+    this.#notices = [];
+    this.#watched = null;
+    const what = Number.isInteger(data.dropped) && data.dropped > 0
+      ? `the registry dropped ${data.dropped} of this view's registrations`
+      : `${data.lost ?? 'some'} change${data.lost === 1 ? '' : 's'} went by unheard`;
+    await this.#resync(what);
+  }
+
+  /**
+   * Reloads what the view shows after a gap or a reconnection (ADR-035 K.3): it registers again,
+   * the lists are read again keeping the pane (refreshTree), the open editor is checked against the
+   * image — an unmodified one reloaded, one with unsaved text compared side by side when the image
+   * moved on (checkOpenEditor) — and an open Implementors, Senders or references list asked again.
+   */
+  async #resync(reason) {
+    if (this.#resyncing) {
+      this.#resyncAgain = reason;
+      return;
     }
+    this.#resyncing = true;
+    try {
+      let why = reason;
+      while (why !== null) {
+        this.#resyncAgain = null;
+        this.#syncWatch(true);
+        await this.#refreshTree();
+        const changed = await this.#checkOpenEditor();
+        if (this.#references !== null) {
+          await this.#refreshReferences();
+        }
+        if (!changed && this.#conflict === null) {
+          this.#setStatus(`Reloaded what the browser shows: ${why}.`, 'changed');
+        }
+        why = this.#resyncAgain;
+      }
+    } finally {
+      this.#resyncing = false;
+    }
+  }
+
+  /**
+   * Checks the open method editor or class pane against the image: theirs re-read, an unmodified
+   * editor reloaded when it differs, one with unsaved text opening the compare view. Answers whether
+   * the image had moved on.
+   */
+  async #checkOpenEditor() {
+    const editing = this.#editing;
+    if (editing !== null && !editing.readOnly && editing.selector !== null) {
+      let method = null;
+      try {
+        method = await client.request('code.source', { class: editing.klass, side: editing.side, selector: editing.selector });
+      } catch (error) {
+        if (!error || error.tag !== 'notFound') {
+          return false;
+        }
+      }
+      if (this.#editing !== editing) {
+        return false;
+      }
+      if (method !== null && method.retired === true) {
+        method = null;
+      }
+      if (method !== null && method.source === editing.source && protocolOf(method.category) === protocolOf(editing.category)) {
+        // The image holds the base still: its epoch is taken afresh, since a restarted image counts
+        // its epochs from 0 again (the review of slice WS-MV2, m3; the stream's life tells it).
+        this.#editing = { ...editing, epoch: Number.isInteger(method.epoch) ? method.epoch : editing.epoch };
+        return false;
+      }
+      const latest = changeLog.latestOf(editing.klass, editing.side, editing.selector);
+      if (this.isDirty) {
+        await this.#openMethodConflict(latest, method);
+      } else if (method === null) {
+        this.#setStatus(`${methodName(editing)} was removed${latest ? ` by ${changedBy(latest, this.#ownSession)}` : ' meanwhile'}.`, 'changed');
+        this.#selection = { ...this.#selection, selector: null };
+        await this.#reloadProtocols(this.#selection.protocol, null);
+      } else {
+        this.#showMethod(editing.klass, editing.side, editing.selector, method);
+        this.#setStatus(`${methodName(editing)} changed${latest ? ` — changed by ${changedBy(latest, this.#ownSession)}` : ' meanwhile'}: reloaded.`, 'changed');
+        this.#heading.dataset.changed = 'elsewhere';
+      }
+      return true;
+    }
+    const classEditing = this.#classEditing;
+    if (classEditing !== null && classEditing.mode === 'edit') {
+      let info;
+      try {
+        info = await client.request('code.class', classArgs(classEditing.klass, null));
+      } catch {
+        return false;
+      }
+      if (this.#classEditing !== classEditing) {
+        return false;
+      }
+      if (info.retired === true) {
+        const latest = changeLog.latestOf(classEditing.klass, null, null);
+        if (this.isClassDirty) {
+          this.#openClassConflict(latest, null);
+        } else {
+          this.#onShownClassRemoved({ class: classEditing.klass, epoch: latest?.epoch ?? '?' });
+        }
+        return true;
+      }
+      if (info.definition === classEditing.definition && (info.comment ?? '') === classEditing.comment) {
+        this.#classEditing = { ...classEditing, state: info.state ?? classEditing.state ?? null };
+        return false;
+      }
+      const latest = changeLog.latestOf(classEditing.klass, null, null);
+      if (this.isClassDirty) {
+        this.#openClassConflict(latest, info);
+      } else {
+        this.#classInfo = info;
+        this.#showClass(info);
+        this.#setStatus(`${classEditing.klass} changed${latest ? ` — changed by ${changedBy(latest, this.#ownSession)}` : ' meanwhile'}: reloaded.`, 'changed');
+        this.#heading.dataset.changed = 'elsewhere';
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /** This tab's session number, for "this tab" in the origins' words. */
+  get #ownSession() {
+    return client.session?.number ?? null;
+  }
+
+  /**
+   * Applies a notice of this view (refreshPlan; ADR-035 K.3): the lists, and the source pane when it
+   * shows what changed — reloaded under an unmodified editor and named with who changed it, compared
+   * side by side under unsaved text (never overwritten). This tab's own evaluations come from the
+   * stream (onStreamChange) and are applied as any other writer's.
+   */
+  async #onChanged(data) {
+    // A change this tab made through the browser reaches no view of it (the registry re-bases the
+    // view's registrations instead): the operation that made it refreshes what it changed.
+    const own = false;
+    const who = changedBy(data, this.#ownSession);
     const plan = refreshPlan(this.#selection, data, own, this.isDirty || this.isClassDirty);
     const { protocol, selector } = this.#selection;
     if (plan.source === 'mark') {
-      this.#setStatus(`${data.class} >> ${data.selector} changed elsewhere (epoch ${data.epoch}); your edits are kept — Save is refused as stale until you Revert or save twice.`, 'changed');
+      this.#setStatus(`${data.class} >> ${data.selector} changed by ${who} while you edited it: compare the two below.`, 'changed');
       this.#heading.dataset.changed = 'elsewhere';
     } else if (plan.source === 'removed') {
-      this.#setStatus(`${data.class} >> ${data.selector} was removed elsewhere (epoch ${data.epoch}); Save would add it again.`, 'changed');
+      this.#setStatus(`${data.class} >> ${data.selector} was removed by ${who}${this.isDirty ? ' while you edited it: compare below — Keep mine adds yours again' : ''}.`, 'changed');
       this.#heading.dataset.changed = 'elsewhere';
-      if (this.#editing !== null) {
-        this.#editing = { ...this.#editing, epoch: null };
-      }
-    } else if (plan.source === 'classMark') {
-      this.#setStatus(`${data.class} changed elsewhere (${data.kind}, epoch ${data.epoch}); your edits are kept — Revert loads the image's version.`, 'changed');
-      this.#heading.dataset.changed = 'elsewhere';
-    } else if (plan.source === 'classRemoved') {
-      this.#onShownClassRemoved(data);
     }
     if (plan.lists === 'protocols') {
       // An own change's lists are reloaded while save() or removeMethod() still runs: the editor
       // is theirs to show or hide.
-      const keepSelector = plan.source === 'removed' ? null : selector;
-      await this.#reloadProtocols(protocol, keepSelector, own || plan.source === 'reload' || plan.source === 'mark');
+      const keepSelector = plan.source === 'removed' && !this.isDirty ? null : selector;
+      await this.#reloadProtocols(protocol, keepSelector, own || plan.source === 'reload' || plan.source === 'mark' || (plan.source === 'removed' && this.isDirty));
     } else if (plan.lists === 'tree') {
       await this.#refreshTree();
     }
-    if (plan.source === 'reload' && this.#selection.selector === data.selector) {
+    if (plan.source === 'mark' || (plan.source === 'removed' && this.isDirty)) {
+      await this.#openMethodConflict(data);
+    } else if (plan.source === 'classMark' || plan.source === 'class' || plan.source === 'classRemoved') {
+      await this.#afterClassChange(data, who);
+    } else if (plan.source === 'reload' && this.#selection.selector === data.selector) {
       await this.selectSelector(data.selector);
-      this.#setStatus(`${data.class} >> ${data.selector} changed elsewhere (epoch ${data.epoch}): reloaded.`, 'changed');
-      this.#heading.dataset.changed = 'elsewhere';
-    } else if (plan.source === 'class' && this.#selection.klass === data.class && this.#selection.classHash === null) {
-      await this.#reloadClassInfo();
-      this.#setStatus(`${data.class} changed elsewhere (${data.kind}, epoch ${data.epoch}): reloaded.`, 'changed');
+      this.#setStatus(`${data.class} >> ${data.selector} changed by ${who}: reloaded.`, 'changed');
       this.#heading.dataset.changed = 'elsewhere';
     }
     if (this.#references !== null && (METHOD_KINDS.includes(String(data.kind ?? '')) || CLASS_KINDS.includes(String(data.kind ?? '')))) {
       await this.#refreshReferences();
+    }
+    this.#scheduleMarks(true);
+  }
+
+  /**
+   * A change of the shown class (refreshPlan's class, classMark, classRemoved): a new version, a
+   * removal or a definition under the name replaces every method of the class (the notifier's
+   * replacesMethods:), so an open method editor of the class is checked as its method's own change
+   * would be — with unsaved text, compared side by side (theirs read again, absent for a class
+   * removed); unmodified, read again, its epoch taken afresh — and the class pane with unsaved text
+   * compared; an unmodified pane reloaded, a removed class shown removed (the review of slice WS-MV2,
+   * M1).
+   */
+  async #afterClassChange(data, who) {
+    const editing = this.#editing;
+    const removed = data.kind === 'classRemoved';
+    if (editing !== null && editing.klass === data.class && !editing.readOnly && editing.selector !== null && this.#selection.classHash === null) {
+      if (this.isDirty) {
+        this.#setStatus(`${data.class} ${removed ? 'was removed' : `changed (${data.kind})`} by ${who} while you edited ${methodName(editing)}: compare the two below.`, 'changed');
+        this.#heading.dataset.changed = 'elsewhere';
+        await this.#openMethodConflict(data);
+        return;
+      }
+      if (removed) {
+        this.#onShownClassRemoved(data);
+        return;
+      }
+      const changed = await this.#checkOpenEditor();
+      if (!changed) {
+        this.#setStatus(`${data.class} changed by ${who} (${data.kind}); ${methodName(editing)} reads as before.`, 'changed');
+      }
+      return;
+    }
+    const classEditing = this.#classEditing;
+    if (classEditing !== null && classEditing.klass === data.class && this.isClassDirty) {
+      this.#setStatus(`${data.class} ${removed ? 'was removed' : `changed (${data.kind})`} by ${who} while you edited it: compare the two below.`, 'changed');
+      this.#heading.dataset.changed = 'elsewhere';
+      await this.#openClassConflict(data);
+      return;
+    }
+    if (removed) {
+      this.#onShownClassRemoved(data);
+      return;
+    }
+    if (this.#selection.klass === data.class && this.#selection.classHash === null) {
+      await this.#reloadClassInfo();
+      this.#setStatus(`${data.class} changed by ${who} (${data.kind}): reloaded.`, 'changed');
+      this.#heading.dataset.changed = 'elsewhere';
     }
   }
 
@@ -1950,13 +2431,14 @@ class MtBrowser extends HTMLElement {
         if (selector !== null && found.selectors.includes(selector)) {
           this.#selection = { ...this.#selection, selector };
           this.#markSelected('selectors', selector);
-        } else if (!keepEditor) {
+        } else if (!keepEditor && !this.isDirty) {
+          // An editor with unsaved text — a New method pane's too — is never closed under the user.
           this.#returnToClass();
         }
       } else {
         this.#selection = { ...this.#selection, protocol: null, selector: null };
         this.#fillList('selectors', [], null);
-        if (!keepEditor) {
+        if (!keepEditor && !this.isDirty) {
           this.#returnToClass();
         }
       }
@@ -1991,16 +2473,27 @@ class MtBrowser extends HTMLElement {
     if (newVersion) {
       args.newVersion = true;
     }
+    // The pane's base (ADR-035 K.3): a New class pane's is the class's absence, an open class's the
+    // header and the comment it loaded, so that neither save overwrites another writer's class.
+    if (editing.mode === 'new') {
+      args.absent = true;
+    } else {
+      args.base = { definition: editing.definition, comment: editing.comment };
+      if (typeof editing.state === 'string') {
+        args.base.state = editing.state;
+      }
+    }
     this.#setStatus(newVersion ? `Creating a new version of ${editing.klass}` : editing.mode === 'new' ? 'Defining the class' : `Saving ${editing.klass}`, 'busy');
     let result;
     try {
       result = await client.request('code.defineClass', args);
     } catch (error) {
-      this.#showClassError(error, definition);
-      return;
+      await this.#showClassError(error, definition);
+      return false;
     }
-    if (result.change !== 'noChange') {
-      this.#ownChanges.add(changeKey(result.name, null, null));
+    forgetUnsaved();
+    if (this.#conflict !== null && this.#conflict.mode === 'merge') {
+      this.closeCompare();
     }
     const status = defineStatus(result, view);
     const warnings = Array.isArray(result.warnings) ? result.warnings : [];
@@ -2011,9 +2504,10 @@ class MtBrowser extends HTMLElement {
     }
     this.#setWarnings(warnings);
     this.#setStatus(status, 'result');
+    return true;
   }
 
-  #showSaveError(error, source) {
+  async #showSaveError(error, source) {
     const details = error && error.details ? error.details : {};
     const tag = error && error.tag ? error.tag : 'error';
     if (tag === 'compileFailed') {
@@ -2021,11 +2515,11 @@ class MtBrowser extends HTMLElement {
       return;
     }
     if (tag === 'stale') {
-      if (this.#editing !== null && Number.isInteger(details.epoch)) {
-        this.#editing = { ...this.#editing, epoch: details.epoch };
-      }
+      // The second save that overwrote unseen is retired (ADR-035 K.3): a stale save opens the
+      // compare view, whose Keep mine saves on theirs as the new base.
       this.#heading.dataset.changed = 'elsewhere';
       this.#setStatus(`Not saved: ${error.message} [stale]`, 'error');
+      await this.#openMethodConflict(null);
       return;
     }
     if (tag === 'refused') {
@@ -2036,10 +2530,18 @@ class MtBrowser extends HTMLElement {
     this.#setWarnings(Array.isArray(error.warnings) ? error.warnings : []);
   }
 
-  /** A class change's error: the header's compile error marked at its line, a refusal with its classification shown, any other in the status line. */
-  #showClassError(error, definition) {
+  /** A class change's error: the header's compile error marked at its line, a stale save compared side by side, a refusal with its classification shown, any other in the status line. */
+  async #showClassError(error, definition) {
     const details = error && error.details ? error.details : {};
     const tag = error && error.tag ? error.tag : 'error';
+    if (tag === 'stale') {
+      this.#heading.dataset.changed = 'elsewhere';
+      this.#setStatus(`Not saved: ${error.message} [stale]`, 'error');
+      const theirs = details.removed === true ? null
+        : typeof details.definition === 'string' ? { definition: details.definition, comment: details.comment ?? '', state: details.state ?? null, package: this.#classEditing?.package } : undefined;
+      await this.#openClassConflict(null, theirs);
+      return;
+    }
     if (tag === 'compileFailed') {
       this.#markCompileError(this.#headerEditor, definition, details, error.message);
       return;
@@ -2091,6 +2593,597 @@ class MtBrowser extends HTMLElement {
   }
 
   /** The list key of a code.classes entry. */
+  // ---- conflicts: the compare view (ADR-035 K.3) ------------------------------------------------
+
+  /**
+   * The open method editor's conflict: its method changed — or was made, for a New method pane — by
+   * another writer under unsaved text, or its save was refused stale. Theirs is read again (code.source;
+   * `theirsMethod` when the caller has it, null for a method that is gone) and the compare view shows
+   * the base the editor started from, theirs and yours side by side, with who changed it and when
+   * (`data`, the notice or the log's latest record of the method). Nothing is overwritten: Keep mine,
+   * Take theirs or Merge decides.
+   */
+  async #openMethodConflict(data = null, theirsMethod = undefined) {
+    const editing = this.#editing;
+    if (editing === null || editing.readOnly) {
+      return;
+    }
+    const selector = editing.selector ?? selectorOfSource(this.#editor.value);
+    if (selector === null) {
+      return;
+    }
+    let theirs = theirsMethod;
+    if (theirs === undefined) {
+      try {
+        theirs = await client.request('code.source', { class: editing.klass, side: editing.side, selector });
+      } catch (error) {
+        if (!error || error.tag !== 'notFound') {
+          this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}`, 'error');
+          return;
+        }
+        theirs = null;
+      }
+    }
+    if (theirs !== null && theirs.retired === true) {
+      theirs = null; // the name finds a retired version only: the class was removed
+    }
+    if (this.#editing !== editing) {
+      return;
+    }
+    const latest = data ?? changeLog.latestOf(editing.klass, editing.side, selector);
+    if (theirs !== null && theirs.source === this.#editor.value && protocolOf(theirs.category) === protocolOf(this.#protocolInput.value)) {
+      // Theirs is yours already: nothing to compare, theirs becomes the base.
+      this.#editing = { ...editing, selector, epoch: Number.isInteger(theirs.epoch) ? theirs.epoch : null, source: theirs.source, category: theirs.category ?? null };
+      this.#setStatus(`${methodName(this.#editing)} was changed by ${latest ? changedBy(latest, this.#ownSession) : 'another writer'} to your text: nothing to save.`, 'changed');
+      forgetUnsaved();
+      return;
+    }
+    this.#conflict = {
+      kind: 'method', mode: 'open', klass: editing.klass, side: editing.side, selector,
+      who: latest ? changedBy(latest, this.#ownSession) : 'another writer',
+      base: editing.selector === null ? null : editing.source,
+      baseCategory: editing.category,
+      theirs: theirs === null ? null : (typeof theirs.source === 'string' ? theirs.source : ''),
+      theirsCategory: theirs === null ? null : (theirs.category ?? null),
+      theirsEpoch: theirs === null ? null : (Number.isInteger(theirs.epoch) ? theirs.epoch : null),
+    };
+    this.#heading.dataset.changed = 'elsewhere';
+    this.#showCompare();
+  }
+
+  /** The class pane's conflict: the class changed under its unsaved text, or its save was refused stale; theirs read again (code.class, or `theirsInfo`). */
+  async #openClassConflict(data = null, theirsInfo = undefined) {
+    const editing = this.#classEditing;
+    if (editing === null) {
+      return;
+    }
+    const name = editing.mode === 'new' ? classNameOfHeader(this.#headerEditor.value) : editing.klass;
+    if (name === null) {
+      return;
+    }
+    let theirs = theirsInfo;
+    if (theirs === undefined) {
+      try {
+        theirs = await client.request('code.class', classArgs(name, null));
+      } catch (error) {
+        if (!error || error.tag !== 'notFound') {
+          this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}`, 'error');
+          return;
+        }
+        theirs = null;
+      }
+    }
+    if (theirs !== null && theirs.retired === true) {
+      theirs = null; // the name finds a retired version only: the class was removed
+    }
+    if (this.#classEditing !== editing) {
+      return;
+    }
+    const latest = data ?? changeLog.latestOf(name, null, null);
+    this.#conflict = {
+      kind: 'class', mode: 'open', klass: name,
+      who: latest ? changedBy(latest, this.#ownSession) : 'another writer',
+      base: editing.mode === 'new' ? null : classText(editing.definition, editing.comment),
+      baseDefinition: editing.mode === 'new' ? null : editing.definition,
+      baseComment: editing.mode === 'new' ? null : editing.comment,
+      theirs: theirs === null ? null : classText(theirs.definition, theirs.comment ?? ''),
+      theirsDefinition: theirs === null ? null : theirs.definition,
+      theirsComment: theirs === null ? null : (theirs.comment ?? ''),
+      theirsState: theirs === null ? null : (theirs.state ?? null),
+      theirsPackage: theirs === null ? null : theirs.package,
+    };
+    this.#heading.dataset.changed = 'elsewhere';
+    this.#showCompare();
+  }
+
+  /** What the compare view shows of yours now: the editor's text, or the class pane's two halves. */
+  #yoursText() {
+    const conflict = this.#conflict;
+    if (conflict === null) {
+      return '';
+    }
+    return conflict.kind === 'method' ? this.#editor.value : classText(this.#headerEditor.value, this.#commentEditor.value);
+  }
+
+  /** Renders the conflict (compareView's sentences) above the editor: base, theirs and yours, theirs and yours as differences to the base. */
+  #showCompare() {
+    const conflict = this.#conflict;
+    if (conflict === null) {
+      this.#comparePane.hidden = true;
+      return;
+    }
+    const view = compareView(conflict.kind === 'method' ? `${conflict.klass}${conflict.side === 'class' ? ' class' : ''} >> ${conflict.selector}` : conflict.klass,
+      conflict.mode, conflict.who, conflict.base === null, conflict.theirs === null);
+    this.#compareHeading.textContent = view.heading;
+    this.#compareNote.textContent = view.note;
+    for (const [name, button] of Object.entries(this.#compareButtons)) {
+      button.hidden = !view.buttons.includes(name);
+    }
+    const protocols = conflict.kind === 'method'
+      ? { base: conflict.base === null ? null : protocolOf(conflict.baseCategory), theirs: conflict.theirs === null ? null : protocolOf(conflict.theirsCategory), yours: protocolOf(this.#protocolInput.value) }
+      : null;
+    const column = (name, title, element) => {
+      const section = document.createElement('section');
+      section.className = 'mt-browser-compare-column';
+      section.dataset.column = name;
+      const head = document.createElement('h4');
+      head.className = 'mt-browser-compare-title';
+      head.textContent = title;
+      section.append(head);
+      if (protocols !== null && !(name !== 'yours' && conflict[name] === null)) {
+        // The protocol is part of the method's text here: a category moved is a change too.
+        const protocol = document.createElement('p');
+        protocol.className = 'mt-browser-compare-protocol';
+        protocol.dataset.changed = String(name !== 'base' && conflict.base !== null && protocols[name] !== protocols.base);
+        protocol.textContent = `Protocol: ${protocols[name] ?? UNCLASSIFIED}`;
+        section.append(protocol);
+      }
+      section.append(element);
+      return section;
+    };
+    const plain = (text) => {
+      const pre = document.createElement('pre');
+      pre.className = 'mt-diff';
+      pre.tabIndex = 0;
+      pre.textContent = text ?? '';
+      return pre;
+    };
+    const yours = this.#yoursText();
+    this.#compareColumns.replaceChildren(
+      column('base', view.titles.base, conflict.base === null ? plain('(absent: a new one)') : plain(conflict.base)),
+      column('theirs', view.titles.theirs, conflict.theirs === null ? plain('(absent: removed, or not there)') : diffElement(lineDiff(conflict.base, conflict.theirs))),
+      column('yours', view.titles.yours, diffElement(lineDiff(conflict.base, yours))),
+    );
+    this.#comparePane.dataset.mode = conflict.mode;
+    this.#comparePane.hidden = false;
+  }
+
+  /** Closes the compare view. */
+  closeCompare() {
+    this.#conflict = null;
+    this.#comparePane.hidden = true;
+  }
+
+  /** The open conflict, as plain data: { kind, mode, klass, side, selector, who, base, theirs, yours }, or null. */
+  get conflict() {
+    const conflict = this.#conflict;
+    if (conflict === null) {
+      return null;
+    }
+    return { kind: conflict.kind, mode: conflict.mode, klass: conflict.klass, side: conflict.side ?? null, selector: conflict.selector ?? null,
+      who: conflict.who, base: conflict.base, theirs: conflict.theirs, yours: this.#yoursText(),
+      protocols: conflict.kind === 'method'
+        ? [...this.#compareColumns.querySelectorAll('.mt-browser-compare-protocol')].map((each) => each.textContent)
+        : [] };
+  }
+
+  /**
+   * Keep mine: yours saved over theirs on theirs as the base — the epoch theirs was read at, or
+   * absent when theirs is gone —, the replaced text left in view (the compare view's 'kept' mode); a
+   * change in the meantime is refused stale again and compared again.
+   */
+  async keepMine() {
+    const conflict = this.#conflict;
+    if (conflict === null || conflict.mode !== 'open') {
+      return;
+    }
+    if (conflict.kind === 'method') {
+      this.#editing = { ...this.#editing, epoch: conflict.theirsEpoch, source: conflict.theirs ?? this.#editing.source,
+        selector: conflict.theirs === null ? null : conflict.selector };
+      const saved = await this.save();
+      if (saved && this.#conflict === conflict) {
+        this.#conflict = { ...conflict, mode: 'kept' };
+        this.#showCompare();
+      }
+      return;
+    }
+    const editing = this.#classEditing;
+    this.#classEditing = conflict.theirs === null
+      ? { ...editing, mode: 'new', klass: null }
+      : { ...editing, mode: 'edit', klass: conflict.klass, definition: conflict.theirsDefinition, comment: conflict.theirsComment, state: conflict.theirsState };
+    const saved = await this.saveClass();
+    if (saved && this.#conflict === conflict) {
+      this.#conflict = { ...conflict, mode: 'kept' };
+      this.#showCompare();
+    }
+  }
+
+  /** Take theirs: the editor shows theirs; yours is kept in the tab's storage, and Put mine back restores it (an undo). */
+  async takeTheirs() {
+    const conflict = this.#conflict;
+    if (conflict === null || conflict.mode !== 'open') {
+      return;
+    }
+    if (conflict.kind === 'method') {
+      rememberUndo({ kind: 'method', klass: conflict.klass, side: conflict.side, selector: conflict.selector,
+        text: this.#editor.value, category: this.#protocolInput.value });
+      forgetUnsaved();
+      this.closeCompare();
+      if (conflict.theirs === null) {
+        this.#selection = { ...this.#selection, selector: null };
+        await this.#reloadProtocols(this.#selection.protocol, null);
+      } else {
+        this.#selection = { ...this.#selection, selector: conflict.selector };
+        await this.#reloadMethod(conflict.klass, conflict.side, conflict.selector, conflict.theirsCategory ?? UNCLASSIFIED);
+      }
+      this.#setStatus(`Took theirs (${conflict.who}); Put mine back restores your text.`, 'result');
+      this.#updateUndo();
+      return;
+    }
+    rememberUndo({ kind: 'class', klass: conflict.klass, definition: this.#headerEditor.value, comment: this.#commentEditor.value });
+    forgetUnsaved();
+    this.closeCompare();
+    if (conflict.theirs === null) {
+      // Theirs is the class's removal: the pane closes, the class listed as removed.
+      this.#classEditing = null;
+      this.#selection = { ...this.#selection, klass: null, protocol: null, selector: null, classHash: null };
+      this.#fillList('protocols', [], null);
+      this.#fillList('selectors', [], null);
+      this.#showText(`${conflict.klass} was removed (${conflict.who}).`, this.#selection.package ?? 'Browser');
+      await this.#refreshTree();
+    } else {
+      const info = await client.request('code.class', classArgs(conflict.klass, null));
+      this.#selection = { ...this.#selection, package: info.package ?? this.#selection.package, klass: conflict.klass, classHash: null };
+      this.#classInfo = info;
+      this.#showClass(info);
+    }
+    this.#setStatus(`Took theirs (${conflict.who}); Put mine back restores your text.`, 'result');
+    this.#updateUndo();
+  }
+
+  /** Merge: theirs becomes the editor's base, the editor keeps yours to merge by hand, the compare view stays beside it; Save saves the merge over theirs. */
+  merge() {
+    const conflict = this.#conflict;
+    if (conflict === null || conflict.mode !== 'open') {
+      return;
+    }
+    if (conflict.kind === 'method') {
+      this.#editing = { ...this.#editing, epoch: conflict.theirsEpoch, source: conflict.theirs ?? this.#editing.source,
+        category: conflict.theirs === null ? this.#editing.category : conflict.theirsCategory,
+        selector: conflict.theirs === null ? null : conflict.selector };
+    } else {
+      this.#classEditing = conflict.theirs === null
+        ? { ...this.#classEditing, mode: 'new', klass: null }
+        : { ...this.#classEditing, mode: 'edit', klass: conflict.klass, definition: conflict.theirsDefinition, comment: conflict.theirsComment, state: conflict.theirsState };
+    }
+    this.#conflict = { ...conflict, mode: 'merge' };
+    this.#showCompare();
+    this.#setStatus('Merging: edit your text against theirs; Save saves it over theirs.', 'changed');
+    (conflict.kind === 'method' ? this.#editor : this.#headerEditor).focus();
+  }
+
+  /** Put mine back: the text Take theirs set aside, back in the editor as unsaved text over the image's version. */
+  putMineBack() {
+    const undo = rememberedUndo();
+    if (undo === null) {
+      return;
+    }
+    if (undo.kind === 'method' && this.#editing !== null && this.#editing.klass === undo.klass && this.#editing.side === undo.side
+      && (this.#editing.selector === undo.selector || this.#editing.selector === null)) {
+      this.#editor.value = undo.text;
+      this.#protocolInput.value = undo.category ?? UNCLASSIFIED;
+    } else if (undo.kind === 'class' && this.#classEditing !== null && this.#classEditing.klass === undo.klass) {
+      this.#headerEditor.value = undo.definition;
+      this.#commentEditor.value = undo.comment;
+    } else {
+      return;
+    }
+    forgetUndo();
+    this.#updateUndo();
+    this.#noteUnsaved();
+    this.#setStatus('Your text is back, unsaved, over the image\'s version.', 'changed');
+  }
+
+  /** Shows Put mine back where an undo of Take theirs applies to the shown editor. */
+  #updateUndo() {
+    const undo = rememberedUndo();
+    const applies = undo !== null && (undo.kind === 'method'
+      ? this.#editing !== null && this.#editing.klass === undo.klass && this.#editing.side === undo.side && this.#editing.selector === undo.selector
+      : this.#classEditing !== null && this.#classEditing.klass === undo.klass);
+    for (const button of this.#undoButtons) {
+      button.hidden = !applies;
+    }
+  }
+
+  // ---- unsaved text across a reload (ADR-035 K.3, as the workspace's, D42) ----------------------
+
+  /** Keeps the shown editor's unsaved text in the tab's storage (or forgets it when there is none), a moment after the typing. */
+  #noteUnsaved() {
+    // Kept at once — a timer of a tab in the background fires late, and a reload would come first —;
+    // the compare view's yours is drawn again a moment after the typing.
+    if (this.isDirty && this.#editing.selector !== null) {
+      const { klass, side, selector, source, epoch, category } = this.#editing;
+      rememberUnsaved({ kind: 'method', klass, side, selector, base: { source, epoch, category }, text: this.#editor.value, category: this.#protocolInput.value });
+    } else if (this.isDirty && this.#editing.selector === null) {
+      // A New method pane's text, kept as well (the review of slice WS-MV2).
+      const { klass, side } = this.#editing;
+      rememberUnsaved({ kind: 'newMethod', klass, side, text: this.#editor.value, category: this.#protocolInput.value });
+    } else if (this.isClassDirty && this.#classEditing.mode === 'edit') {
+      const { klass, definition, comment } = this.#classEditing;
+      rememberUnsaved({ kind: 'class', klass, base: { definition, comment }, definition: this.#headerEditor.value, comment: this.#commentEditor.value });
+    } else if (this.isClassDirty && this.#classEditing.mode === 'new') {
+      rememberUnsaved({ kind: 'newClass', package: this.#classEditing.package, definition: this.#headerEditor.value, comment: this.#commentEditor.value });
+    } else if (this.#editing !== null || this.#classEditing !== null) {
+      forgetUnsaved();
+    }
+    if (this.#conflict !== null) {
+      clearTimeout(this.#unsavedTimer);
+      this.#unsavedTimer = setTimeout(() => {
+        if (this.#conflict !== null) {
+          this.#showCompare();
+        }
+      }, 250);
+    }
+  }
+
+  /** After a method was shown: the unsaved text kept for it, back in the editor over its base — compared side by side when the image moved on since. */
+  #restoreUnsavedMethod(method) {
+    const kept = rememberedUnsaved();
+    const editing = this.#editing;
+    if (kept === null || kept.kind !== 'method' || editing === null || editing.readOnly
+      || kept.klass !== editing.klass || kept.side !== editing.side || kept.selector !== editing.selector) {
+      return;
+    }
+    // The base's epoch is taken afresh when the image still holds the base (a restarted image
+    // counts its epochs from 0 again; the review of slice WS-MV2, m3).
+    const same = kept.base.source === method.source;
+    this.#editing = { ...editing, source: kept.base.source, epoch: same ? (Number.isInteger(method.epoch) ? method.epoch : null) : kept.base.epoch, category: kept.base.category };
+    this.#editor.value = kept.text;
+    this.#protocolInput.value = kept.category;
+    if (!same) {
+      this.#openMethodConflict(null, method);
+    } else {
+      this.#setStatus(`Your unsaved text of ${methodName(editing)} is back from before the reload.`, 'changed');
+    }
+  }
+
+  /**
+   * After the page's first load restored the selection: a New method or New class pane's unsaved
+   * text, opened again over the class and side or the package it was typed for (the review of slice
+   * WS-MV2: a New pane's text survives a reload too; its base, absent, is checked when it is saved).
+   */
+  #restoreUnsavedNewPane() {
+    const kept = rememberedUnsaved();
+    if (kept === null || this.#editing !== null && this.isDirty || this.#classEditing !== null && this.isClassDirty) {
+      return;
+    }
+    const { package: pkg, klass, side, selector, classHash } = this.#selection;
+    if (kept.kind === 'newMethod' && klass === kept.klass && side === kept.side && selector === null && classHash === null) {
+      this.newMethod();
+      this.#editor.value = kept.text;
+      this.#protocolInput.value = kept.category;
+      this.#setStatus('Your new method\'s unsaved text is back from before the reload.', 'changed');
+    } else if (kept.kind === 'newClass' && pkg === kept.package && klass === null) {
+      this.newClass();
+      this.#headerEditor.value = kept.definition;
+      this.#commentEditor.value = kept.comment;
+      this.#setStatus('Your new class\'s unsaved header and comment are back from before the reload.', 'changed');
+    }
+  }
+
+  /** After a class was shown: its unsaved header and comment, back over their base, compared when the image moved on. */
+  #restoreUnsavedClass(info) {
+    const kept = rememberedUnsaved();
+    const editing = this.#classEditing;
+    if (kept === null || kept.kind !== 'class' || editing === null || editing.mode !== 'edit' || kept.klass !== editing.klass) {
+      return;
+    }
+    this.#classEditing = { ...editing, definition: kept.base.definition, comment: kept.base.comment };
+    this.#headerEditor.value = kept.definition;
+    this.#commentEditor.value = kept.comment;
+    if (kept.base.definition !== info.definition || kept.base.comment !== (info.comment ?? '')) {
+      this.#openClassConflict(null, info);
+    } else {
+      this.#setStatus(`Your unsaved header and comment of ${editing.klass} are back from before the reload.`, 'changed');
+    }
+  }
+
+  // ---- Follow (ADR-035 K.3) -------------------------------------------------------------------
+
+  /** The writer the browser follows ('workspace w2'), or null. */
+  get following() {
+    return this.#following;
+  }
+
+  /** Follows `writer` — each method it saves is opened here as it saves it, while the browser holds no unsaved text —, or stops with null. */
+  follow(writer) {
+    this.#following = typeof writer === 'string' && writer !== '' ? writer : null;
+    this.#followText.textContent = this.#following === null ? '' : `Following ${originLabel(this.#following, this.#ownSession)}: each method it saves opens here as it saves it.`;
+    this.#followBanner.hidden = this.#following === null;
+    document.dispatchEvent(new CustomEvent('mt-follow', { detail: this.#following }));
+  }
+
+  /**
+   * A change of the stream (changeLog): one of this tab's own evaluations — which reaches none of
+   * its views, the registry counting it the tab's own (WS-MV1) — applied as a notice, so that the
+   * browser follows what the workspace's evaluation changed; and what Follow opens.
+   */
+  async #onStreamChange(data) {
+    const own = this.#ownSession;
+    if (own !== null && typeof data.origin === 'string' && data.origin === `evaluation in browser session ${own}`) {
+      this.#takeNotice({ ...data, view: VIEW_NAME });
+    }
+    if (this.#following === null || writerOf(data.origin) !== this.#following) {
+      return;
+    }
+    if (data.kind !== 'methodAdded' && data.kind !== 'methodChanged') {
+      return;
+    }
+    // One at a time, the latest save waiting (the review of slice WS-MV2, m4): a burst of saves
+    // opens the last of them, not one browse each side by side.
+    this.#followPending = data;
+    if (this.#followRunning) {
+      return;
+    }
+    this.#followRunning = true;
+    try {
+      while (this.#followPending !== null) {
+        const next = this.#followPending;
+        this.#followPending = null;
+        const still = () => this.#following !== null && writerOf(next.origin) === this.#following && !this.isDirty && !this.isClassDirty;
+        if (!still()) {
+          if (this.#following !== null && (this.isDirty || this.isClassDirty)) {
+            this.#setStatus(`${originLabel(next.origin, this.#ownSession)} saved ${next.class} >> ${next.selector}; not opened, the editor holds your unsaved text.`, 'changed');
+          }
+          continue;
+        }
+        await this.browseChange(next, still);
+        if (this.#selection.selector === next.selector && still()) {
+          this.#setStatus(`Following: ${next.class}${next.side === 'class' ? ' class' : ''} >> ${next.selector} saved by ${changedBy(next, this.#ownSession)}.`, 'changed');
+        }
+      }
+    } finally {
+      this.#followRunning = false;
+    }
+  }
+
+  /**
+   * Opens what a change of the stream names: its method (package, class, side, protocol and
+   * selector selected) or its class. `proceed`, asked again after each read, may stop it before it
+   * moves the selection — Follow's, when the user began to type meanwhile.
+   */
+  async browseChange(change, proceed = () => true) {
+    const klass = change.class;
+    if (typeof klass !== 'string' || klass === '') {
+      return;
+    }
+    let info;
+    try {
+      info = await client.request('code.class', { name: klass });
+    } catch (error) {
+      this.#setStatus(`${klass}: ${error.message || error}`, 'error');
+      return;
+    }
+    if (!proceed()) {
+      return;
+    }
+    const side = change.side === 'class' ? 'class' : 'instance';
+    let protocol = null;
+    let selector = null;
+    if (typeof change.selector === 'string' && change.kind !== 'methodRemoved') {
+      try {
+        const method = await client.request('code.source', { class: klass, side, selector: change.selector });
+        protocol = method.category ?? UNCLASSIFIED;
+        selector = change.selector;
+      } catch {
+        // gone again: the class is browsed
+      }
+      if (!proceed()) {
+        return;
+      }
+    }
+    this.#selection = { ...this.#selection, side };
+    for (const button of this.#sideButtons) {
+      button.setAttribute('aria-pressed', String(button.dataset.side === side));
+    }
+    await this.selectPackage(info.package ?? UNPACKAGED, { package: info.package, klass, side, protocol, selector, classHash: null });
+  }
+
+  // ---- marks: what Claude depends on (ADR-035 K.3) ---------------------------------------------
+
+  /** What the last changes.marks answered: { workspaces, packages, classes, methods, wholeClasses, wholePackages }, or null. */
+  get marks() {
+    return this.#marks === null ? null : JSON.parse(JSON.stringify(this.#marks));
+  }
+
+  #onView = (event) => {
+    if (event.detail === 'browser') {
+      this.#scheduleMarks(true);
+    } else {
+      this.#stopMarks();
+    }
+  };
+
+  /** Reads the marks now (`soon`: once the lists settled) and every MARKS_INTERVAL_MS while the Browser is shown. */
+  #scheduleMarks(soon = false) {
+    if (soon) {
+      if (!this.#marksPending) {
+        this.#marksPending = true;
+        setTimeout(() => {
+          this.#marksPending = false;
+          this.#refreshMarks();
+        }, 150);
+      }
+    }
+    if (this.#marksTimer === 0 && client.isConnected) {
+      this.#refreshMarks();
+      this.#marksTimer = setInterval(() => {
+        if (!client.isConnected || this.closest('.mt-view')?.hidden) {
+          this.#stopMarks();
+          return;
+        }
+        this.#refreshMarks();
+      }, MARKS_INTERVAL_MS);
+    }
+  }
+
+  #stopMarks() {
+    if (this.#marksTimer !== 0) {
+      clearInterval(this.#marksTimer);
+      this.#marksTimer = 0;
+    }
+  }
+
+  async #refreshMarks() {
+    if (!client.isConnected) {
+      return;
+    }
+    try {
+      this.#marks = await client.request('changes.marks');
+    } catch (error) {
+      if (error && error.tag === 'unknownOperation') {
+        this.#stopMarks();
+      }
+      return;
+    }
+    this.#applyMarks();
+  }
+
+  /** Marks the listed packages, classes and selectors a workspace depends on (markOf), with who in the item's title. */
+  #applyMarks() {
+    const { package: pkg, klass, side } = this.#selection;
+    for (const name of LISTS) {
+      for (const item of this.#lists[name].children) {
+        const owners = markOf(this.#marks, name, { package: pkg, klass, side, value: item.dataset.value, name: item.dataset.name ?? null, retired: item.dataset.retired ?? null });
+        if (owners.length === 0) {
+          delete item.dataset.watched;
+          if (item.dataset.watchedTitle !== undefined) {
+            item.title = item.dataset.plainTitle ?? '';
+            delete item.dataset.watchedTitle;
+          }
+        } else {
+          const words = owners.map((owner) => originLabel(owner, this.#ownSession)).join('; ');
+          item.dataset.watched = 'true';
+          if (item.dataset.plainTitle === undefined) {
+            item.dataset.plainTitle = item.title ?? '';
+          }
+          item.dataset.watchedTitle = words;
+          item.title = `${item.dataset.plainTitle ? `${item.dataset.plainTitle} — ` : ''}${words} depend${owners.length === 1 ? 's' : ''} on this: an edit reaches ${owners.length === 1 ? 'it' : 'them'}`;
+        }
+      }
+    }
+  }
+
   #keyOf(entry) {
     return classKey(entry.name, entry.retired ? entry.identityHash : null);
   }
@@ -2213,8 +3306,10 @@ class MtBrowser extends HTMLElement {
       this.#showPre(lines.join('\n'), 'class');
       return;
     }
-    this.#classEditing = { mode: 'edit', klass: info.name, package: info.package, definition: info.definition, comment: info.comment ?? '' };
+    this.#classEditing = { mode: 'edit', klass: info.name, package: info.package, definition: info.definition, comment: info.comment ?? '', state: info.state ?? null };
     this.#showClassEditor(info.definition, info.comment ?? '', notes);
+    this.#restoreUnsavedClass(info);
+    this.#updateUndo();
   }
 
   #showMethod(klass, side, selector, method) {
@@ -2249,7 +3344,10 @@ class MtBrowser extends HTMLElement {
     this.#showEditor(source, method.category ?? UNCLASSIFIED);
     if (typeof method.source !== 'string') {
       this.#setStatus('This image was built without sources (manytalk build --no-sources): nothing to edit.', 'error');
+      return;
     }
+    this.#restoreUnsavedMethod(method);
+    this.#updateUndo();
   }
 
   /** Hides every view of the source pane. */
@@ -2390,6 +3488,21 @@ class MtBrowser extends HTMLElement {
         this.#refreshMenu(pane);
       }
     }
+    // The view registers what it shows now, before the reads the selection asks for (ADR-035 K.2).
+    this.#syncWatch();
+    const conflict = this.#conflict;
+    if (conflict !== null && conflict.mode !== 'kept') {
+      const { klass, side, selector } = this.#selection;
+      const away = conflict.kind === 'method'
+        ? klass !== conflict.klass || side !== conflict.side || (selector !== null && selector !== conflict.selector)
+        : klass !== null && klass !== conflict.klass;
+      if (away && this.#editing?.klass !== conflict.klass && this.#classEditing?.klass !== conflict.klass) {
+        this.closeCompare();
+      }
+    }
+    if (this.#undoButtons.length > 0) {
+      this.#updateUndo();
+    }
   }
 
   /**
@@ -2433,6 +3546,9 @@ class MtBrowser extends HTMLElement {
       list.append(li);
     }
     list.dataset.count = String(items.length);
+    if (this.#marks !== null) {
+      this.#applyMarks();
+    }
   }
 
   #markSelected(name, value) {
@@ -2701,6 +3817,7 @@ class MtBrowser extends HTMLElement {
 
     this.#editor = this.#textarea('mt-browser-editor', 'Method source', 14);
     this.#editor.addEventListener('keydown', (event) => this.#onEditorKeyDown(event));
+    this.#editor.addEventListener('input', () => this.#noteUnsaved());
 
     this.#editBar = document.createElement('div');
     this.#editBar.className = 'mt-toolbar mt-browser-editbar';
@@ -2715,10 +3832,14 @@ class MtBrowser extends HTMLElement {
     protocolLabel.append(this.#protocolInput);
     this.#saveButton = this.#button('Save', 'Compile and install the method (Ctrl/Cmd-S)', () => this.save());
     this.#revertButton = this.#button('Revert', 'Reload the source from the image, dropping the edits', () => this.revert());
+    this.#protocolInput.addEventListener('input', () => this.#noteUnsaved());
     this.#editNote = document.createElement('span');
     this.#editNote.className = 'mt-browser-editnote';
     this.#editNote.hidden = true;
-    this.#editBar.append(this.#saveButton, this.#revertButton, this.#editNote, protocolLabel);
+    const methodUndo = this.#button('Put mine back', 'Put back the text Take theirs set aside, unsaved, over the image\'s version', () => this.putMineBack());
+    methodUndo.hidden = true;
+    this.#undoButtons.push(methodUndo);
+    this.#editBar.append(this.#saveButton, this.#revertButton, methodUndo, this.#editNote, protocolLabel);
 
     this.#classPane = this.#buildClassPane();
     this.#packagePane = this.#buildPackagePane();
@@ -2757,9 +3878,17 @@ class MtBrowser extends HTMLElement {
     this.#exportPane.append(exportBar, this.#exportText);
 
     this.#referencesPane = this.#buildReferencesPane();
+    this.#comparePane = this.#buildComparePane();
+    this.#followBanner = document.createElement('div');
+    this.#followBanner.className = 'mt-toolbar mt-browser-follow';
+    this.#followBanner.setAttribute('role', 'status');
+    this.#followBanner.hidden = true;
+    this.#followText = document.createElement('span');
+    this.#followText.className = 'mt-browser-follow-text';
+    this.#followBanner.append(this.#followText, this.#button('Stop following', 'Stop opening the methods the workspace saves', () => this.follow(null)));
 
-    source.append(this.#referencesPane, this.#heading, this.#text, this.#editor, this.#editBar, this.#classPane, this.#packagePane,
-      this.#marker, this.#warnings, this.#exportPane);
+    source.append(this.#followBanner, this.#referencesPane, this.#heading, this.#comparePane, this.#text, this.#editor, this.#editBar, this.#classPane,
+      this.#packagePane, this.#marker, this.#warnings, this.#exportPane);
 
     this.#status = document.createElement('div');
     this.#status.className = 'mt-browser-status';
@@ -3012,16 +4141,21 @@ class MtBrowser extends HTMLElement {
     this.#commentEditor.hidden = false;
     for (const textarea of [this.#headerEditor, this.#commentEditor]) {
       textarea.addEventListener('keydown', (event) => this.#onClassKeyDown(textarea, event));
+      textarea.addEventListener('input', () => this.#noteUnsaved());
     }
     this.#divider = this.#buildDivider();
     this.#classBar = document.createElement('div');
     this.#classBar.className = 'mt-toolbar mt-browser-classbar';
     this.#newVersionButton = this.#button('Create new version', 'Define a new class under the name with this header (§28.6.2): the old one is retired, its instances keep it', () => this.createNewVersion());
     this.#newVersionButton.hidden = true;
+    const classUndo = this.#button('Put mine back', 'Put back the header and comment Take theirs set aside, unsaved, over the image\'s version', () => this.putMineBack());
+    classUndo.hidden = true;
+    this.#undoButtons.push(classUndo);
     this.#classBar.append(
       this.#button('Save', 'Classify the header and apply an ordinary change in place (Ctrl/Cmd-S)', () => this.saveClass()),
       this.#button('Revert', 'Reload the header and the comment from the image, dropping the edits', () => this.revertClass()),
       this.#newVersionButton,
+      classUndo,
     );
     this.#classificationBox = document.createElement('div');
     this.#classificationBox.className = 'mt-browser-classification';
@@ -3031,6 +4165,37 @@ class MtBrowser extends HTMLElement {
     this.#classNotes.className = 'mt-browser-notes';
     this.#classNotes.hidden = true;
     pane.append(this.#headerEditor, this.#divider, this.#commentEditor, this.#classBar, this.#classificationBox, this.#classNotes);
+    return pane;
+  }
+
+  /**
+   * The compare view (ADR-035 K.3): who changed what the editor holds and when, Keep mine, Take
+   * theirs, Merge and Close, and three columns — the base the editor started from, theirs and yours,
+   * the latter two as differences to the base.
+   */
+  #buildComparePane() {
+    const pane = document.createElement('div');
+    pane.className = 'mt-browser-compare';
+    pane.setAttribute('role', 'region');
+    pane.setAttribute('aria-label', 'Conflict: the base, theirs and yours side by side');
+    pane.hidden = true;
+    const bar = document.createElement('div');
+    bar.className = 'mt-toolbar mt-browser-compare-bar';
+    this.#compareHeading = document.createElement('span');
+    this.#compareHeading.className = 'mt-browser-compare-heading';
+    this.#compareHeading.setAttribute('role', 'alert');
+    this.#compareButtons = {
+      keep: this.#button('Keep mine', 'Save yours over theirs, theirs as the base: their text stays in view here', () => this.keepMine()),
+      theirs: this.#button('Take theirs', 'Show theirs in the editor; yours is kept in this tab, and Put mine back restores it', () => this.takeTheirs()),
+      merge: this.#button('Merge', 'Edit yours against theirs, theirs as the base; Save saves the merge over theirs', () => this.merge()),
+      close: this.#button('Close', 'Close the compare view', () => this.closeCompare()),
+    };
+    bar.append(this.#compareHeading, ...Object.values(this.#compareButtons));
+    this.#compareNote = document.createElement('p');
+    this.#compareNote.className = 'mt-browser-compare-note';
+    this.#compareColumns = document.createElement('div');
+    this.#compareColumns.className = 'mt-browser-compare-columns';
+    pane.append(bar, this.#compareNote, this.#compareColumns);
     return pane;
   }
 
@@ -3267,11 +4432,6 @@ class MtBrowser extends HTMLElement {
     button.addEventListener('click', onClick);
     return button;
   }
-}
-
-/** The key under which a tab remembers a change it made itself, to tell its own events apart. */
-function changeKey(klass, side, selector) {
-  return `${klass ?? ''} ${side ?? ''} ${selector ?? ''}`;
 }
 
 /** The heading of a class: its name (and side), its package, kind, value domain, version and retirement. */

@@ -35,6 +35,27 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   tab. The browser's views and Claude Code's registrations, watch and notices build on it (WS-MV2,
   WS-MV3).
 
+- The browser follows the image's code as several writers change it (ADR-035 K.3; the
+  administrator's decision D140; slice WS-MV2). The browser registers what it shows with the
+  dependency registry (`changes.watch`, a view of its own) and updates when it changes, by any
+  writer, naming who and when ("changed by Claude, workspace w2, 10:42"); a gap — a full queue, a
+  reconnection — reloads what it shows and checks the open editor against the image. An editor with
+  unsaved text over a method or class changed underneath, a save refused `stale` and a New pane
+  whose target appeared meanwhile (saved with the base `absent`) open a compare view — base, theirs
+  and yours side by side — with Keep mine, Take theirs (Put mine back undoes it) and Merge: nothing
+  is overwritten unseen, and the second save that overwrote is gone. The Protocol field counts as
+  unsaved text, and unsaved text survives a reload. A new **Changes** view lists the image's changes
+  newest first by who made them, each with its difference to the version before (`changes.list`,
+  `changes.versions`), and **Follow** opens each method a workspace saves as it saves it; the lists
+  mark what Claude's workspaces depend on (`changes.marks`); the Processes view hears the sessions'
+  activity as it happens (`activity` events from the listener: sessions and workspaces opened and
+  closed, evaluations started, ended and cancelled). A new version of a class, its removal and its
+  definition under the name count as a change of each of its methods, so a save on an epoch read
+  before is stale; a class pane's base — its header, its comment and its deciding parts — is
+  compared in `PackageManager`'s turn, and a class removed under it is a conflict. The browser
+  check's `--edit` leg covers the compare view, the bases, a gap, the Changes view, Follow, the
+  marks and the activity.
+
 - Recovery: snapshots and the change journal (ADR-035 J; the administrator's decision D122; slice
   WS-RJ1). Under `manytalk mcp --project` and `serve --project --mcp` the project's
   `build/journal/` keeps every code change, evaluation, test run and method an evaluation

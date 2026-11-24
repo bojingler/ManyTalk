@@ -1423,6 +1423,17 @@ workspaces, and one registry serves both.
   second save that overwrote unseen is retired: a save refused `stale` opens the compare view.
   Unsaved text survives a reload in the tab's storage, as the workspace's does (D42). The user's
   save then notifies every workspace that depends on it (K.4).
+- *Amended 2026-11-24, as built by slice WS-MV2 and its review* (the notes of WS-MV2 below, its
+  departures 1 to 3). (1) `changes.subscribe` stays the tab's whole stream — the Changes view and
+  Follow read it —, and the views narrow what reaches each of them: `changes.watch { view, items }`
+  registers a view's aspects, whose notices come tagged with the view. (2) A tab's own changes —
+  its browser's and its evaluations' — reach none of its views (the dependent is the view, the
+  owner the tab: WS-MV1's review, m4); the browser refreshes what its own operations change and
+  applies its own evaluations' changes from the stream. (3) A class pane's base is the header, the
+  comment and the class's deciding parts (`state`): the header is compared by the session, the
+  deciding parts and the comment again in `PackageManager`'s turn, as a method's epoch and a New
+  pane's absence are; a class removed since is a conflict. A new version of a class, its removal
+  and its definition under the name count as a change of each of its methods.
 
 **K.4 What Claude learns, and whether MCP can deliver it.**
 
@@ -4221,3 +4232,157 @@ Checks of the fixes: the image suite once under the reference executor, the chan
   and a method an evaluation installs into one of them (`Behavior addSelector:withMethod:`, itself
   announced), may send a private method silently. Their changes show as a gap at the first flush,
   which WS-MV3's gate treats as pending (the reviewer confirmed it).
+
+## Implementation notes of slice WS-MV2 (2026-11-24)
+
+K.9's WS-MV2 row (the administrator's decision D140; K.3): the browser's views that register, the
+resync on a gap, the conflicts, origins named, the Changes view, Follow, the marks and the activity
+events. Begun 2026-11-24 12:59 on WS-MV1's branch (89e4da3e), WS-MV1's review fixes merged at
+4986dc34; these notes 13:55.
+
+**What was built.**
+
+- **The views register** (`ToolSession`, `ToolView`). `changes.watch { view, items }` replaces what
+  a view of the page registered with what it shows now, the items `CodeAspect`s
+  (`aspectOf:`), each view a `CodeDependent` of its own — the tab's writer and the view,
+  `tab:view:notifying:`'s form — with a queue of its own (256 notices), which the session's pump
+  drains into `changes.changed { view, aspect, … }` and `changes.gap { view, lost, dropped? }`. A
+  registration's base is the seq the session reads before the page's reads, since the page sends
+  `changes.watch` before them: a change between the two reaches the view. The browser
+  (`web/mt-browser.js`, view `browser`) registers the packages, the selected package's classes, the
+  shown class's definition, comment and protocols of the side, the shown method and the open
+  Implementors, Senders or references list, again at every change of its selection.
+- **The resync.** A `changes.gap` of the view, a registry's drop and every reconnection make the
+  view register again from scratch and reload what it shows: the lists read again keeping the
+  pane, the open editor checked against the image, an open list asked again; a burst of more than
+  16 waiting notices is one such reload. The stream's `life` (WS-MV1's n3) goes back with `since`.
+- **Conflicts.** An editor keeps its base — the method's source and epoch, the class pane's header
+  and comment, *absent* for a New pane — and its unsaved text includes the Protocol field. A change
+  under unsaved text, a `stale` refusal and a New pane's target made meanwhile open the compare
+  view: base, theirs and yours side by side (yours and theirs as line differences to the base, an
+  LCS of the lines, `lineDiff`), who changed it and when, **Keep mine** (a save on theirs as the
+  base, theirs left in view), **Take theirs** (yours kept in the tab's storage, **Put mine back**)
+  and **Merge** (theirs the base, yours in the editor beside the compare view). The second save is
+  retired: a `stale` save opens the compare view and the page no longer re-saves with the answered
+  epoch. `code.save` and `code.defineClass` take `absent: true`, applied expecting the target's
+  absence in `PackageManager`'s turn — `ToolSession >> applyExpectingAbsent:change:`, WS-RJ1's
+  `expecting:during:` with `ChangeJournal textOfState: #absent` — and refused
+  `stale { exists: true }`;
+  `code.defineClass` takes `base: { definition, comment }` and is refused `stale { definition,
+  comment }` (theirs). Unsaved text survives a reload (`manytalk.browser.unsaved`, with its base).
+- **Origins named** from the record's writer and its time (`originLabel`, `changedBy`: "changed by
+  Claude, workspace w2, 10:42", "this tab", "an evaluation in browser session 3").
+- **Changes** (`web/mt-changes.js`): the page keeps the stream (`changeLog`, the latest 1 024,
+  subscribed since its last seq, read again from the ring after a gap or for a new image), lists it
+  newest first by writer, and shows a change's difference to the version before (`changes.list`,
+  `changes.versions` over the ring's records' `method` and `previous`). **Follow** hands the
+  browser a writer whose method saves it opens as they come, while it holds no unsaved text.
+- **The marks**: `changes.marks` answers what the MCP workspaces' registrations name, by owner
+  (`SystemChangeNotifier aspectsWithOwnersBeginning:`, a request over `CodeRegistry`'s index), and
+  the browser marks those packages, classes and methods (◆, who in the title), read when its lists
+  change and every 5 seconds while shown.
+- **The activity events**: the listener actor (`HttpServer`) publishes, to the counting queues the
+  sessions' `activity.subscribe` gave it, a session opened (`attach:…`) and retired
+  (`retireSession:`), an MCP workspace opened and closed (`addMcpWorkspace:control:`,
+  `removeMcpWorkspace:`) and what the sessions note of their evaluations and test runs (started in
+  `forward:…`, ended or cancelled in `deliver:`); the Processes view lists them in a section of its
+  own and refreshes on each.
+- **Documents**: `docs/web-tools.md`, ADR-008's amendment, the CHANGELOG, `docs/architecture.md`,
+  the roadmap, the README's status, `web/EMBED.md`, the corpus classes' comments; `WebAssets`
+  regenerated (a ninth module, `mt-changes.js`).
+- **Tests.** `ToolSessionTest` (7: a view's registration and its notices by another writer, a
+  view's gap, the absent base of a method, the class pane's bases and a New class's, the ring's list
+  and a change's versions, the marks, the activity without a listener), `HttpServerTest >>
+  testPublishesTheSessionsActivityToItsSubscribers`; the browser check's `--edit` leg's
+  `edit.writers` (`writers_steps`) and the mirrors' unit tests (`SeveralWritersTest`).
+
+**Departures and readings of K, each with its reason.**
+
+1. *`changes.subscribe` stays the whole stream; the views narrow by `changes.watch`.* K.3 has
+   `changes.subscribe` push "the changes of the aspects the tab's views registered". The page needs
+   the whole stream too — the Changes view lists it, Follow follows a writer through it, a stale
+   save names who made theirs from it — so the stream stays every change, and each view's notices
+   come on its own queue, tagged with the view, from `changes.watch`. A tab receives a change once
+   on the stream and once per view that registered it.
+2. *The tab's own changes reach none of its views* (WS-MV1's review fix: the dependent is the view,
+   the owner the tab, and the owner's own change re-bases instead of notifying). The browser's own
+   saves refresh what they changed themselves, as before; this tab's evaluations' changes, which the
+   browser should follow, are applied from the stream (`origin` `evaluation in browser session
+   <own>`), through the same plan as a notice.
+3. *The class pane's base is the header, the comment and the deciding parts* (since the review, m5;
+   at first it was compared by the session alone). The manager's prior state of a class (WS-RJ1's
+   journal) holds the deciding parts, not the comment, and changing it is the journal's; so the
+   session compares the header it renders, and `PackageManager`'s turn compares `{ state. comment }`
+   — the state `code.class` answered when the pane loaded and the comment — before it applies
+   anything (`apply:…expecting:` with a class base). A change of a part the state leaves out (a
+   value class's constraint, a class-side variable's form) in the moment between the session's
+   comparison and the turn is not seen.
+4. *The gap's resync is the view's whole reload*, not a replay: a view's queue holds notices, not
+   records, and the ring's records are the stream's. A New pane's target registers nothing until it
+   is saved; its absent base guards it.
+5. *Merge is by hand.* K.11 says there is no automatic merge; Merge makes theirs the base and leaves
+   yours in the editor with the compare view beside it.
+6. *Follow follows any writer.* The Changes view offers the workspaces it has seen; the browser's
+   `follow:` takes any writer word (the check follows the second tab's session).
+7. *The marks are polled*, every 5 seconds while the Browser is shown and when its lists change: a
+   workspace's registration announces nothing, and a registry event for it would be WS-MV3's to add.
+   A protocol and a retired class are never marked; a coarse class or package registration marks
+   all of it.
+8. *The activity is the listener's*, which already makes and retires the sessions and hears the MCP
+   workspaces open and close (WS-MC1b); a workspace's evaluations are noted where its session has a
+   listener. The activity is a session's number, its role and a name, nothing of an evaluation.
+9. *The registry query is a new request on the notifier* (`aspectsWithOwnersBeginning:`), System's
+   one addition of this slice, beside WS-MV1's.
+10. *An editor with unsaved text is never closed by a list's reload.* Before the slice another
+    writer's method added to the shown class's side reloaded its protocols and showed the class
+    over an open New method pane (`returnToClass`); a reload now leaves an editor with unsaved
+    text — a New pane's included — where it is.
+11. *The browser check's `--menus` leg refreshes the browser after the setup it makes through the
+    page's client*: those are the tab's own changes, which reach none of its views (2.); the
+    browser's own operations refresh what they change, as before.
+
+**Checks** (the Mac; no timed runs). `Web-Tools` and `Web-Server` under the reference and the
+parallel executor (229 tests each, 0 failed); the image suite once under the reference executor
+(2 000 tests, 0 failed); every leg of `tools/browser_legs.py` on throw-away servers — the default
+leg, `--edit` with `edit.writers`, `--menus`, `--reload`, `--system`, `--two-tabs`, `--inspect`,
+`--regions`, `--attempts`, `--busy`, `--cancel-evaluation`, `--takeover`, `--cancel`, `--workers`
+and `--actor-cycle`, all passed; `tools/tests` (586); `manytalk lint corpus`; `web/embed.py
+--check`; `tools/docs_check.py`; `cli_doc_check`; `cargo test -p manytalk --test serve
+serves_the_assets_from_a_directory`.
+
+**The review's fixes** (2026-11-24 15:47; WS-MV1 merged again at 329b9598).
+
+- *M1, a class change replaces its methods.* A new version that brings its own methods, a removal
+  and a definition under the name replaced the method an editor held without a per-method record, so
+  a save on the old epoch overwrote. The notifier keeps such a record's epoch under the class
+  (`SystemChangeNotifier class >> replacesMethods:`, `{ className. nil. nil }`), and
+  `lastChangeEpochOf:side:selector:` answers the later of it and the method's own; the page checks
+  an open method editor of the class on such a notice — with unsaved text, compared, theirs read
+  again (absent for a removed class: `code.source` answers `retired` for a retired version, which a
+  name finds once the class is unbound) —, as it checks one on its method's own notice
+  (`ToolSessionTest >> testASaveOnAnEpochBeforeANewVersionIsStale`,
+  `testASaveOnAnEpochBeforeARemovalAndARedefinitionIsStale`, the reviewer's two doits).
+- *m1*: a class pane's save naming a base over a class removed since is refused `stale { removed:
+  true }`, never a class defined again (`testAClassPaneSaveOverARemovedClassIsAConflict`).
+- *m2*: a gap of the stream, and another run of the image, make the browser resync (lists, open
+  editor), since a tab's own evaluations reach no view (`changeLog`'s `reset { reason }`).
+- *m3*: an editor whose base the image still holds takes the base's epoch afresh on a resync and
+  when its unsaved text comes back after a reload: a restarted image counts its epochs from 0.
+- *m4*: Follow browses one change at a time, the latest save waiting, and asks again after each
+  read whether the editor holds unsaved text before it moves the selection.
+- *m5*: departure 3, rewritten above (`PackageManager class >> classStateOf:`, `isClassBase:`,
+  `commentOfTargetOf:`; `testTheManagerComparesAClassBaseInItsTurn`). **For the integrator**:
+  WS-MV3's `McpEndpoint >> refusesBase:of:for:` compares a write's base in the endpoint's process
+  before the call reaches `PackageManager`'s turn, the same window this slice had for a class's base;
+  where a write passes no epoch or class base on to the turn, a change in that window is not seen.
+  WS-MV3's files are not changed here.
+- *n*: Activity badged *diagnostics* and listed last; the protocol shown in a method's compare view;
+  a New pane's text kept across a reload; the new-pane refusals no longer say another writer made
+  the target; a class removed under a modified class pane compared, theirs removed; K.3 amended
+  above; Take theirs keeps one undo per tab, a later one replacing it.
+
+Checks of the fixes, on a fresh image of the merged tree: `Web-Tools` (132) and `Web-Server` (101)
+under the reference and the parallel executor, 0 failed; the 15 legs of `tools/browser_legs.py`,
+all passed, `--edit` with `edit.writers.class_changes`; the image suite once under the reference
+executor (2 006 tests, 0 failed); `tools/tests/test_browser_check.py`; `manytalk lint corpus`;
+`web/embed.py --check`; `tools/docs_check.py`; `cli_doc_check`.
