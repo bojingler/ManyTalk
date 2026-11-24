@@ -4,7 +4,7 @@ Covered: server/discover — every revision served, the capabilities, the identi
 Class {
 	#name : #McpEndpointTest,
 	#superclass : #TestCase,
-	#instVars : [ 'transport', 'endpoint', 'lastId', 'recorder', 'capabilities' ],
+	#instVars : [ 'transport', 'endpoint', 'lastId', 'recorder', 'capabilities', 'clientName' ],
 	#category : 'Mcp-Server'
 }
 
@@ -30,7 +30,7 @@ McpEndpointTest >> meta [
 	^ Dictionary new
 		at: 'io.modelcontextprotocol/protocolVersion' put: '2026-07-28';
 		at: 'io.modelcontextprotocol/clientCapabilities' put: (capabilities ifNil: [ Dictionary new ]);
-		at: 'io.modelcontextprotocol/clientInfo' put: (Dictionary new at: 'name' put: 'McpEndpointTest'; at: 'version' put: '1'; yourself);
+		at: 'io.modelcontextprotocol/clientInfo' put: (Dictionary new at: 'name' put: (clientName ifNil: [ 'McpEndpointTest' ]); at: 'version' put: '1'; yourself);
 		yourself
 ]
 
@@ -215,6 +215,23 @@ McpEndpointTest >> change: aSource by: aHandle [
 	source := StringBuilder new.
 	aSource do: [ :each | source nextPut: each. each = $' ifTrue: [ source nextPut: each ] ].
 	^ self evaluate: 'McpEndpointFixture addSelector: #', selector asString, ' withMethod: (Compiler compile: ''', source contents, ''' in: McpEndpointFixture classified: nil). 0' in: aHandle
+]
+
+{ #category : #support }
+McpEndpointTest >> browserChange: aSource [
+	"Another writer's change of McpEndpointFixture, as a browser tab makes it: the test's process installs aSource under the writer 'browser session 99' (ChangeJournal writer:during:), which every workspace counts as another writer and the endpoint's evaluation check lets pass; settled."
+	| selector |
+	selector := (Parser parseMethod: aSource) selector.
+	ChangeJournal writer: 'browser session 99' during: [
+		McpEndpointFixture addSelector: selector withMethod: (Compiler compile: aSource in: McpEndpointFixture classified: nil) ].
+	SystemChangeNotifier flush
+]
+
+{ #category : #support }
+McpEndpointTest >> browserRemove: aSelector [
+	"Another writer's removal of McpEndpointFixture >> aSelector, as a browser tab makes it; settled."
+	ChangeJournal writer: 'browser session 99' during: [ McpEndpointFixture removeSelector: aSelector ].
+	SystemChangeNotifier flush
 ]
 
 { #category : #support }
@@ -1299,9 +1316,9 @@ McpEndpointTest >> testTheGateHoldsACodeCallUntilTheNoticesAreDelivered [
 	b := self open: 'builder'.
 	self removeFixtureSelector: #mcpGated.
 	[ | held passed |
-	self change: 'mcpGated ^ 1' by: a.
+	self browserChange: 'mcpGated ^ 1'.
 	self sourceOf: #mcpGated in: b.
-	self change: 'mcpGated ^ 2' by: a.
+	self browserChange: 'mcpGated ^ 2'.
 	held := self evaluate: '3 + 4' in: b.
 	self assert: true equals: (held at: 'isError').
 	self assert: 'dependenciesChanged' equals: (self tagOf: held).
@@ -1309,7 +1326,7 @@ McpEndpointTest >> testTheGateHoldsACodeCallUntilTheNoticesAreDelivered [
 	passed := self evaluate: '3 + 4' in: b.
 	self assert: false equals: (passed at: 'isError').
 	self assert: '7' equals: ((self structured: passed) at: 'printString').
-	self change: 'mcpGated ^ 3' by: a.
+	self browserChange: 'mcpGated ^ 3'.
 	self assert: 'dependenciesChanged' equals: (self tagOf: (self call: 'run_tests' arguments: (Dictionary new at: 'workspace' put: b; at: 'class' put: 'NoSuchTestClass'; yourself))).
 	self assert: false equals: ((self evaluate: '1' in: b) at: 'isError') ]
 		ensure: [ self removeFixtureSelector: #mcpGated ]
@@ -1323,18 +1340,18 @@ McpEndpointTest >> testWatchAndUnwatchRegisterExplicitly [
 	b := self open: 'watcher'.
 	self removeFixtureSelector: #mcpWatched.
 	[ | watched counted noticed dropped quiet |
-	self change: 'mcpWatched ^ 1' by: a.
+	self browserChange: 'mcpWatched ^ 1'.
 	watched := self call: 'watch' arguments: (Dictionary new at: 'workspace' put: b; at: 'items' put: { Dictionary new at: 'class' put: 'McpEndpointFixture'; at: 'selector' put: 'mcpWatched'; yourself }; yourself).
 	self assert: false equals: (watched at: 'isError').
 	counted := self structured: (self call: 'watch' arguments: (Dictionary new at: 'workspace' put: b; yourself)).
 	self assert: 1 equals: ((counted at: 'registrations') at: 'method' ifAbsent: [ 0 ]).
-	self change: 'mcpWatched ^ 2' by: a.
+	self browserChange: 'mcpWatched ^ 2'.
 	noticed := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: b; yourself).
 	self assert: (((self structured: noticed) at: 'notices') anySatisfy: [ :each | (each at: 'selector') = 'mcpWatched' ]).
 	dropped := self call: 'unwatch' arguments: (Dictionary new at: 'workspace' put: b; at: 'all' put: true; yourself).
 	self assert: false equals: (dropped at: 'isError').
 	self assert: 'badRequest' equals: (self tagOf: (self call: 'unwatch' arguments: (Dictionary new at: 'workspace' put: b; yourself))).
-	self change: 'mcpWatched ^ 3' by: a.
+	self browserChange: 'mcpWatched ^ 3'.
 	quiet := self call: 'image_info' arguments: Dictionary new.
 	self assert: false equals: (quiet at: 'isError').
 	self deny: ((self structured: (self evaluate: '1' in: b)) includesKey: 'notices') ]
@@ -1349,7 +1366,7 @@ McpEndpointTest >> testReplacingAnotherWritersVersionAsksTheUserByRetry [
 	b := self open: 'mine'.
 	self removeFixtureSelector: #mcpAsked.
 	[ | base id result state dialog kept reused other saved own unavailable |
-	self change: 'mcpAsked ^ 1' by: a.
+	self browserChange: 'mcpAsked ^ 1'.
 	base := self baseOf: #mcpAsked in: b.
 	capabilities := self asking.
 	id := self nextId.
@@ -1378,7 +1395,7 @@ McpEndpointTest >> testReplacingAnotherWritersVersionAsksTheUserByRetry [
 	own := self save: 'mcpAsked ^ 3' in: b base: ((self structured: saved) at: 'base').
 	self assert: false equals: (own at: 'isError').
 	self assert: 3 equals: McpEndpointFixture new mcpAsked.
-	self change: 'mcpAsked ^ 4' by: a.
+	self browserChange: 'mcpAsked ^ 4'.
 	capabilities := nil.
 	unavailable := self save: 'mcpAsked ^ 5' in: b base: (self baseOf: #mcpAsked in: b).
 	self assert: 'approvalUnavailable' equals: (self tagOf: unavailable).
@@ -1400,7 +1417,7 @@ McpEndpointTest >> testTheLegacyEraAsksByARequestOfTheServers [
 		self legacy: 'initialize' params: (Dictionary new at: 'protocolVersion' put: version; at: 'capabilities' put: self asking; at: 'clientInfo' put: (Dictionary new at: 'name' put: 'legacy'; at: 'version' put: '1'; yourself); yourself) id: 9000 + index session: key.
 		self awaitResponse: 9000 + index ].
 	[ | var base var request saved kept |
-	self change: 'mcpLegacyAsked ^ 1' by: a.
+	self browserChange: 'mcpLegacyAsked ^ 1'.
 	base := self baseOf: #mcpLegacyAsked in: b.
 	request := self legacySave: 'mcpLegacyAsked ^ 2' in: b base: base id: 9101 session: 'legacy-1'.
 	self assert: 'form' equals: ((request at: 'params') at: 'mode').
@@ -1412,7 +1429,7 @@ McpEndpointTest >> testTheLegacyEraAsksByARequestOfTheServers [
 	self assert: false equals: (saved at: 'isError').
 	self deny: (saved includesKey: 'resultType').
 	self assert: 2 equals: McpEndpointFixture new mcpLegacyAsked.
-	self change: 'mcpLegacyAsked ^ 3' by: a.
+	self browserChange: 'mcpLegacyAsked ^ 3'.
 	base := self baseOf: #mcpLegacyAsked in: b.
 	request := self legacySave: 'mcpLegacyAsked ^ 4' in: b base: base id: 9102 session: 'legacy-2'.
 	self deny: ((request at: 'params') includesKey: 'mode').
@@ -1425,20 +1442,24 @@ McpEndpointTest >> testTheLegacyEraAsksByARequestOfTheServers [
 
 { #category : #'tests - approval' }
 McpEndpointTest >> testTheApprovalTaskHoldsTheWorkspaceUntilTheUserAnswers [
-	"K.4 item 6's fallback (--approval task, a request with the tasks extension): the save is answered as a task in input_required, the dialog among tasks/get's inputRequests; meanwhile the workspace's evaluate is refused awaitingApproval; tasks/update with replace applies it and the task completes with the save's result; a second one cancelled by tasks/cancel writes nothing and frees the workspace; tasks/get without the extension is -32021, of an unknown task -32602."
+	"K.4 item 6's fallback (--approval task, a request with the tasks extension): the save is answered as a task in input_required, the dialog among tasks/get's inputRequests; meanwhile the workspace's evaluate is refused awaitingApproval, its text naming no task id, and another client's tasks/get finds no such task (the review of slice WS-MV3, n1); tasks/update with replace applies it and the task completes with the save's result; a second one cancelled by tasks/cancel writes nothing and frees the workspace; tasks/get without the extension is -32021, of an unknown task -32602."
 	| a b |
 	a := self open: 'theirs'.
 	b := self open: 'mine'.
 	endpoint approvalMode: #task.
 	self removeFixtureSelector: #mcpTasked.
 	[ | var base var task var id held detail done cancelled |
-	self change: 'mcpTasked ^ 1' by: a.
+	self browserChange: 'mcpTasked ^ 1'.
 	base := self baseOf: #mcpTasked in: b.
 	capabilities := self askingWithTasks.
 	task := self taskOf: 'save_method' arguments: (self saveArguments: 'mcpTasked ^ 2' in: b base: base).
 	self assert: 'input_required' equals: (task at: 'status').
 	held := self evaluate: '1' in: b.
 	self assert: 'awaitingApproval' equals: (self tagOf: held).
+	self deny: ((self text: held) includesSubstring: (task at: 'taskId')).
+	clientName := 'another client'.
+	self assert: -32602 equals: (((self respond: 'tasks/get' params: (Dictionary new at: 'taskId' put: (task at: 'taskId'); yourself)) at: 'error') at: 'code').
+	clientName := nil.
 	detail := self taskDetail: (task at: 'taskId').
 	self assert: 'elicitation/create' equals: (((detail at: 'inputRequests') at: 'approval') at: 'method').
 	self assert: 'complete' equals: (detail at: 'resultType').
@@ -1450,7 +1471,7 @@ McpEndpointTest >> testTheApprovalTaskHoldsTheWorkspaceUntilTheUserAnswers [
 	self assert: false equals: ((done at: 'result') at: 'isError').
 	self assert: 2 equals: McpEndpointFixture new mcpTasked.
 	self assert: false equals: ((self evaluate: '1' in: b) at: 'isError').
-	self change: 'mcpTasked ^ 3' by: a.
+	self browserChange: 'mcpTasked ^ 3'.
 	base := self baseOf: #mcpTasked in: b.
 	task := self taskOf: 'save_method' arguments: (self saveArguments: 'mcpTasked ^ 4' in: b base: base).
 	id := self nextId.
@@ -1477,7 +1498,7 @@ McpEndpointTest >> testTheWatchTaskCompletesWithTheNoticesItDoesNotDeliver [
 	b := self open: 'watcher'.
 	self removeFixtureSelector: #mcpWoken.
 	[ | task working done heads second off |
-	self change: 'mcpWoken ^ 1' by: a.
+	self browserChange: 'mcpWoken ^ 1'.
 	self sourceOf: #mcpWoken in: b.
 	capabilities := self askingWithTasks.
 	off := self call: 'watch_changes' arguments: (Dictionary new at: 'workspace' put: b; yourself).
@@ -1488,7 +1509,7 @@ McpEndpointTest >> testTheWatchTaskCompletesWithTheNoticesItDoesNotDeliver [
 	self assert: 2000 equals: (task at: 'pollIntervalMs').
 	working := self taskDetail: (task at: 'taskId').
 	self assert: 'working' equals: (working at: 'status').
-	self change: 'mcpWoken ^ 2' by: a.
+	self browserChange: 'mcpWoken ^ 2'.
 	self serveUntil: [ ((self taskDetail: (task at: 'taskId')) at: 'status') = 'completed' ].
 	done := (self taskDetail: (task at: 'taskId')) at: 'result'.
 	self assert: false equals: ((done at: 'structuredContent') at: 'delivered').
@@ -1516,9 +1537,9 @@ McpEndpointTest >> testTheNoticesToolCountsAClientsWorkspacesForTheHook [
 	number := ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'workspaces') detect: [ :each | (each at: 'workspace') = b ].
 	self removeFixtureSelector: #mcpHooked.
 	[ | counted other again output |
-	self change: 'mcpHooked ^ 1' by: a.
+	self browserChange: 'mcpHooked ^ 1'.
 	self sourceOf: #mcpHooked in: b.
-	self change: 'mcpHooked ^ 2' by: a.
+	self browserChange: 'mcpHooked ^ 2'.
 	counted := self call: 'notices' arguments: (Dictionary new at: 'client' put: 'session-0123'; yourself).
 	output := Json parse: (self text: counted).
 	self assert: 'UserPromptSubmit' equals: ((output at: 'hookSpecificOutput') at: 'hookEventName').
@@ -1630,4 +1651,203 @@ McpEndpointTest >> taskOf: aTool arguments: someArguments [
 McpEndpointTest >> taskDetail: aTaskId [
 	"tasks/get's result for aTaskId."
 	^ (self respond: 'tasks/get' params: (Dictionary new at: 'taskId' put: aTaskId; yourself)) at: 'result'
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testAnEvaluationDoesNotReplaceAnotherWritersVersion [
+	"The review of slice WS-MV3, M1 (its probe): B's evaluation that installs its version over a method another writer changed last is refused inside the evaluation — CodeChangeConflict naming the method and its writer —, nothing installed, and so is one that removes it; B's save_method on that base then asks the user; a method B's own save made last, B's evaluation may change; the endpoint's own writes (mcp) are no other writer's."
+	| a b |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpLaundered.
+	[ | base refused removed asked own |
+	self browserChange: 'mcpLaundered ^ 1'.
+	base := self baseOf: #mcpLaundered in: b.
+	refused := self change: 'mcpLaundered ^ 2' by: b.
+	self assert: ((self text: refused) includesSubstring: 'CodeChangeConflict').
+	self assert: ((self text: refused) includesSubstring: 'McpEndpointFixture >> mcpLaundered was changed last by browser session 99').
+	self assert: 1 equals: McpEndpointFixture new mcpLaundered.
+	removed := self evaluate: 'McpEndpointFixture removeSelector: #mcpLaundered. 0' in: b.
+	self assert: ((self text: removed) includesSubstring: 'CodeChangeConflict').
+	self assert: 1 equals: McpEndpointFixture new mcpLaundered.
+	capabilities := self asking.
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpLaundered ^ 2' in: b base: base).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: 1 equals: McpEndpointFixture new mcpLaundered.
+	own := self retry: (self saveArguments: 'mcpLaundered ^ 2' in: b base: base) state: (asked at: 'requestState') decision: 'replace'.
+	self assert: false equals: (own at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpLaundered.
+	self assert: false equals: ((self change: 'mcpLaundered ^ 3' by: b) at: 'isError').
+	self assert: 3 equals: McpEndpointFixture new mcpLaundered.
+	self deny: ((self text: (self change: 'mcpLaundered ^ 3' by: b)) includesSubstring: 'CodeChangeConflict') ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpLaundered ]
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testAnApprovedTaskWriteWaitsForTheNoticesAsACallDoes [
+	"The review of slice WS-MV3, m1 (its probe): B read two methods; its save of one waits as an approval task; another writer changes the other meanwhile; tasks/update with replace resumes the save through J.7's files check and the gate, which holds it — the task completes dependenciesChanged, nothing written —; B's next reply heads the notice, and B's save asked again goes through."
+	| a b |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	endpoint approvalMode: #task.
+	self removeFixtureSelector: #mcpTaskGated.
+	self removeFixtureSelector: #mcpTaskOther.
+	[ | base task id done read |
+	self browserChange: 'mcpTaskGated ^ 1'.
+	self browserChange: 'mcpTaskOther ^ 1'.
+	base := self baseOf: #mcpTaskGated in: b.
+	self sourceOf: #mcpTaskOther in: b.
+	capabilities := self askingWithTasks.
+	task := self taskOf: 'save_method' arguments: (self saveArguments: 'mcpTaskGated ^ 2' in: b base: base).
+	self browserChange: 'mcpTaskOther ^ 2'.
+	id := self nextId.
+	self request: 'tasks/update' params: (Dictionary new at: 'taskId' put: (task at: 'taskId'); at: 'inputResponses' put: (Dictionary new at: 'approval' put: (self answer: 'replace'); yourself); yourself) id: id.
+	self awaitResponse: id.
+	self serveUntil: [ ((self taskDetail: (task at: 'taskId')) at: 'status') = 'completed' ].
+	done := self taskDetail: (task at: 'taskId').
+	self assert: 'dependenciesChanged' equals: (self tagOf: (done at: 'result')).
+	self assert: 1 equals: McpEndpointFixture new mcpTaskGated.
+	read := self call: 'method_source' arguments: (Dictionary new at: 'workspace' put: b; at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'selector' put: 'mcpTaskOther'; yourself).
+	self assert: 1 equals: ((self structured: read) at: 'notices') size.
+	self assert: false equals: ((self evaluate: '1' in: b) at: 'isError') ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpTaskGated.
+			self removeFixtureSelector: #mcpTaskOther ]
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testACancelledLegacyCallsApprovalWritesNothing [
+	"The review of slice WS-MV3, m1 (its probe): a legacy save waits for the user's answer; the client cancels the call (notifications/cancelled); the call's approval goes with it — the user's later replace writes nothing and no response is sent."
+	| a b |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpCancelledAsk.
+	self legacy: 'initialize' params: (Dictionary new at: 'protocolVersion' put: '2025-11-25'; at: 'capabilities' put: self asking; at: 'clientInfo' put: (Dictionary new at: 'name' put: 'legacy'; at: 'version' put: '1'; yourself); yourself) id: 9301 session: 'legacy-c'.
+	self awaitResponse: 9301.
+	[ | base request |
+	self browserChange: 'mcpCancelledAsk ^ 1'.
+	base := self baseOf: #mcpCancelledAsk in: b.
+	request := self legacySave: 'mcpCancelledAsk ^ 2' in: b base: base id: 9302 session: 'legacy-c'.
+	endpoint receive: (Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'method' put: 'notifications/cancelled'; at: 'params' put: (Dictionary new at: 'requestId' put: 9302; yourself); yourself)) exchange: nil session: 'legacy-c'.
+	endpoint receive: (Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: (request at: 'id'); at: 'result' put: (self answer: 'replace'); yourself)) exchange: nil session: 'legacy-c'.
+	self assert: false equals: ((self evaluate: '1' in: b) at: 'isError').
+	self assert: 1 equals: McpEndpointFixture new mcpCancelledAsk.
+	self assert: nil equals: (transport responseTo: 9302) ]
+		ensure: [ self removeFixtureSelector: #mcpCancelledAsk ]
+]
+
+{ #category : #'tests - notices' }
+McpEndpointTest >> testManyNoticesComeInBatchesThatFitTheClientsLimits [
+	"The review of slice WS-MV3, M2: forty changes of what B read, each notice carrying a long source, do not fit one refusal — Claude Code keeps an error text over about 11 000 characters only in part —: each dependenciesChanged reply's text stays within the error limit, delivers only the notices it shows and says how many wait; the gate holds until the last batch is delivered, and only then does B's evaluate run."
+	| a b |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	[ | builder padding var shown var replies |
+	builder := StringBuilder new.
+	400 timesRepeat: [ builder nextPut: $x ].
+	padding := builder contents.
+	1 to: 40 do: [ :index | | selector |
+		selector := 'mcpMany', index printString.
+		self removeFixtureSelector: selector asSymbol.
+		self browserChange: selector, ' ^ 0'.
+		self sourceOf: selector asSymbol in: b ].
+	1 to: 40 do: [ :index | self browserChange: 'mcpMany', index printString, ' ^ ''', padding, '''' ].
+	shown := 0.
+	replies := 0.
+	[ | reply |
+	reply := self evaluate: '1' in: b.
+	replies := replies + 1.
+	(reply at: 'isError') ifTrue: [ | structured |
+		structured := self structured: reply.
+		self assert: 'dependenciesChanged' equals: (self tagOf: reply).
+		self assert: (self text: reply) size <= McpEndpoint errorTextLimit.
+		shown := shown + (structured at: 'notices') size.
+		shown < 40 ifTrue: [ self assert: 40 - shown equals: (structured at: 'noticesWaiting') ] ].
+	(reply at: 'isError') and: [ replies < 40 ] ] whileTrue: [ nil ].
+	self assert: replies < 40.
+	self assert: 40 equals: shown.
+	self assert: replies > 2 ]
+		ensure: [ 1 to: 40 do: [ :index | self removeFixtureSelector: ('mcpMany', index printString) asSymbol ] ]
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testTheDialogShowsEveryTargetAndTheTaskPathNeedsElicitation [
+	"The review of slice WS-MV3, m3 and m4: a remove_protocol over two methods another writer changed last shows both differences in one dialog; under --approval task a client that declares the tasks extension and no elicitation is refused approvalUnavailable, no task made, nothing written."
+	| a b |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpBothOne.
+	self removeFixtureSelector: #mcpBothTwo.
+	[ | bases asked message refused |
+	ChangeJournal writer: 'browser session 99' during: [
+		McpEndpointFixture addSelector: #mcpBothOne withMethod: (Compiler compile: 'mcpBothOne ^ 11' in: McpEndpointFixture classified: #'mcp both').
+		McpEndpointFixture addSelector: #mcpBothTwo withMethod: (Compiler compile: 'mcpBothTwo ^ 22' in: McpEndpointFixture classified: #'mcp both') ].
+	SystemChangeNotifier flush.
+	bases := Dictionary new
+		at: 'mcpBothOne' put: (self baseOf: #mcpBothOne in: b);
+		at: 'mcpBothTwo' put: (self baseOf: #mcpBothTwo in: b);
+		yourself.
+	capabilities := self asking.
+	asked := self call: 'remove_protocol' arguments: (Dictionary new at: 'workspace' put: b; at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'protocol' put: 'mcp both'; at: 'bases' put: bases; yourself).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	message := (((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'message'.
+	self assert: (message includesSubstring: '- mcpBothOne ^ 11').
+	self assert: (message includesSubstring: '- mcpBothTwo ^ 22').
+	endpoint approvalMode: #task.
+	capabilities := Dictionary new at: 'extensions' put: (Dictionary new at: 'io.modelcontextprotocol/tasks' put: Dictionary new; yourself); yourself.
+	refused := self call: 'save_method' arguments: (self saveArguments: 'mcpBothOne ^ 3' in: b base: (bases at: 'mcpBothOne')).
+	self assert: 'approvalUnavailable' equals: (self tagOf: refused).
+	self assert: 11 equals: McpEndpointFixture new mcpBothOne ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpBothOne.
+			self removeFixtureSelector: #mcpBothTwo ]
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testReCreatingWhatAnotherWriterRemovedAsks [
+	"The review of slice WS-MV3, m5: B saves a method another writer removed after B read it — the gate first delivers the removal's notice; then re-creating it asks the user, the dialog naming the removal; nothing is written until the answer."
+	| a b |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpRemovedTheirs.
+	[ | held asked |
+	self browserChange: 'mcpRemovedTheirs ^ 1'.
+	self sourceOf: #mcpRemovedTheirs in: b.
+	self browserRemove: #mcpRemovedTheirs.
+	capabilities := self asking.
+	held := self call: 'save_method' arguments: (self saveArguments: 'mcpRemovedTheirs ^ 2' in: b base: 'absent').
+	self assert: 'dependenciesChanged' equals: (self tagOf: held).
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpRemovedTheirs ^ 2' in: b base: 'absent').
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: ((((((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'message')) includesSubstring: 'removed by').
+	self deny: (McpEndpointFixture includesSelector: #mcpRemovedTheirs) ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpRemovedTheirs ]
+]
+
+{ #category : #'tests - bases' }
+McpEndpointTest >> testAWritesBaseIsComparedInTheManagersTurn [
+	"WS-MV2's review, m5, carried over to the MCP writes: what a write expects of its target — PackageManager stateTextOf:, read before its base is checked — goes with its request, and the manager's turn refuses it as stale when the target changed in between; an expectation under another key, or none, lets it pass."
+	self removeFixtureSelector: #mcpTurn.
+	[ | key expected refused passed |
+	self browserChange: 'mcpTurn ^ 1'.
+	key := 'method McpEndpointFixture instance mcpTurn'.
+	expected := PackageManager stateTextOf: key.
+	self assert: (expected beginsWith: 'source:').
+	self browserChange: 'mcpTurn ^ 2'.
+	refused := PackageManager apply: (MethodSave className: #McpEndpointFixture side: #instance source: 'mcpTurn ^ 3' category: nil epoch: nil) origin: nil writer: 'mcp' filesFollow: false expecting: { { key. expected } asReadOnlyCopy } asReadOnlyCopy ifRefused: [ :each | each ].
+	self assert: refused isRefusal.
+	self assert: #stale equals: refused tag.
+	self assert: (refused text includesSubstring: 'changed after its base was checked').
+	self assert: 2 equals: McpEndpointFixture new mcpTurn.
+	passed := PackageManager apply: (MethodSave className: #McpEndpointFixture side: #instance source: 'mcpTurn ^ 3' category: nil epoch: nil) origin: nil writer: 'mcp' filesFollow: false expecting: { { 'method McpEndpointFixture instance mcpOther'. 'absent' } asReadOnlyCopy } asReadOnlyCopy ifRefused: [ :each | each ].
+	self deny: passed isRefusal.
+	self assert: 3 equals: McpEndpointFixture new mcpTurn.
+	self assert: 'absent' equals: (PackageManager stateTextOf: 'method McpEndpointFixture instance mcpNoSuchMethod') ]
+		ensure: [ self removeFixtureSelector: #mcpTurn ]
 ]

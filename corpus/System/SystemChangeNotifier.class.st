@@ -12,7 +12,7 @@ Since slice WS-C8.1 I also remember, for every method change I publish, the epoc
 Class {
 	#name : #SystemChangeNotifier,
 	#superclass : #IdentityObject,
-	#instVars : [ 'subscribers', 'published', 'methodChanges', 'ring', 'ringCapacity', 'registry', 'base', 'covered', 'life', 'checkEpoch', 'lastEpoch', 'gapped' ],
+	#instVars : [ 'subscribers', 'published', 'methodChanges', 'methodWriters', 'ring', 'ringCapacity', 'registry', 'base', 'covered', 'life', 'checkEpoch', 'lastEpoch', 'gapped' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -176,6 +176,31 @@ SystemChangeNotifier class >> registrationOf: aCodeAspect for: aDependentOrOwner
 ]
 
 { #category : #querying }
+SystemChangeNotifier class >> lastWriterOf: aClassName side: aSide selector: aSelector [
+	"The writer word of the last change the service published for the method aSelector on the side aSide of the class aClassName names — 'workspace w…', 'browser session 3', 'evaluation in …' —, or nil; a request, answered once every change notified before it has been handled (the review of slice WS-MV3, M1). nil while the service is not active."
+	self isActive ifFalse: [ ^ nil ].
+	^ (Service request: #lastWriterOf:side:selector: withArguments: (Array with: aClassName asSymbol with: aSide with: aSelector asSymbol)) value
+]
+
+{ #category : #querying }
+SystemChangeNotifier class >> conflictOfEvaluationIn: aBehavior selector: aSymbol [
+	"Why a workspace's evaluation or test run may not install or remove aBehavior >> aSymbol, or nil (ADR-035 K.4 item 6; the review of slice WS-MV3, M1): the current writer is 'evaluation in workspace w…' and the method's latest change was another writer's — not this workspace's, not the endpoint's own (mcp, tools), not a recovery's or an unnamed one. A browser tab's evaluation, the tools, the build's load and a recovery pass."
+	| writer session last lastSession side className |
+	"Inside a transaction the install itself is refused before any effect (TransactionEffectError)."
+	Transaction isActive ifTrue: [ ^ nil ].
+	writer := ChangeJournal writer.
+	(writer isKindOf: String) ifFalse: [ ^ nil ].
+	(writer beginsWith: 'evaluation in workspace ') ifFalse: [ ^ nil ].
+	session := writer copyFrom: 'evaluation in ' size + 1 to: writer size.
+	side := aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ].
+	className := aBehavior instanceSide name.
+	last := self lastWriterOf: className side: side selector: aSymbol.
+	lastSession := SystemChange sessionWordOf: last.
+	(lastSession isNil or: [ lastSession = session or: [ #('mcp' 'tools') includes: lastSession ] ]) ifTrue: [ ^ nil ].
+	^ className asString, (side == #class ifTrue: [ ' class' ] ifFalse: [ '' ]), ' >> ', aSymbol asString, ' was changed last by ', last, ': an evaluation does not replace another writer''s version. Read it (method_source) and save it with save_method on that base, which asks the user'
+]
+
+{ #category : #querying }
 SystemChangeNotifier class >> lastChangeEpochOf: aClassName side: aSide selector: aSelector [
 	"The code-modification epoch of the last change the service published for the method
 	aSelector on the side aSide (#instance or #class) of the class aClassName names, or nil when
@@ -191,6 +216,7 @@ SystemChangeNotifier >> initialize [
 	subscribers := ServiceSubscribers sending: #systemChanged:.
 	published := 0.
 	methodChanges := Dictionary new.
+	methodWriters := Dictionary new.
 	ring := OrderedCollection new.
 	ringCapacity := self class ringCapacity.
 	registry := CodeRegistry new.
@@ -219,7 +245,10 @@ SystemChangeNotifier >> changed: aSystemChange [
 	change isMethodChange ifTrue: [
 		methodChanges
 			at: { change className. change side. change selector }
-			put: change epoch ].
+			put: change epoch.
+		methodWriters
+			at: { change className. change side. change selector }
+			put: change writer ].
 	registry notePackagesOf: change.
 	subscribers publish: change.
 	registry deliver: change
@@ -385,6 +414,12 @@ SystemChangeNotifier >> registry [
 SystemChangeNotifier >> ring [
 	"The records kept for replay, in seq order (the tests' plain notifiers read it)."
 	^ ring
+]
+
+{ #category : #querying }
+SystemChangeNotifier >> lastWriterOf: aClassName side: aSide selector: aSelector [
+	"A request: the writer word of the last change published for the method, or nil (none, or no writer named)."
+	^ methodWriters at: { aClassName. aSide. aSelector } ifAbsent: [ nil ]
 ]
 
 { #category : #querying }

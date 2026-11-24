@@ -251,9 +251,29 @@ PackageManager class >> apply: aCodeChange ifRefused: aBlock [
 	"As apply:, answering the value of aBlock with the CodeChangeRefusal (its tag one of
 	compileFailed, stale, refused, unavailable, notFound) instead of signalling it. Not a tool's
 	request (apply:origin:filesFollow:ifRefused:): the change is made for the calling process's
-	ChangeJournal origin, and no file is written for it (slice WS-MC1a; F.3)."
+	ChangeJournal origin, and no file is written for it (slice WS-MC1a; F.3). Since the review of
+	slice WS-MV3 (M1; ADR-035 K.4 item 6) a workspace's evaluation that saves or removes a method
+	another writer changed last is refused with CodeChangeConflict, before the request, as the
+	announcing install path refuses it (conflictOfEvaluation:)."
 	(aCodeChange isKindOf: CodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval' ].
+	(self conflictOfEvaluation: aCodeChange) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	^ self reply: (self request: #apply:origin:filesFollow:throughTools: withArguments: { aCodeChange. ChangeJournal origin. false. false }) ifRefused: aBlock
+]
+
+{ #category : #private }
+PackageManager class >> conflictOfEvaluation: aCodeChange [
+	"Why a workspace's evaluation may not make aCodeChange — a method's save or removal whose method another writer changed last (SystemChangeNotifier conflictOfEvaluationIn:selector:) —, or nil."
+	| kind class behavior selector |
+	kind := aCodeChange kind.
+	(kind == #methodSave or: [ kind == #methodRemoval ]) ifFalse: [ ^ nil ].
+	class := Smalltalk at: aCodeChange className asSymbol ifAbsent: [ nil ].
+	(class notNil and: [ class isClass ]) ifFalse: [ ^ nil ].
+	behavior := aCodeChange side == #class ifTrue: [ class class ] ifFalse: [ class ].
+	selector := kind == #methodRemoval
+		ifTrue: [ aCodeChange selector ]
+		ifFalse: [ [ (Parser parseMethod: aCodeChange source) selector ] on: Error do: [ :error | error return: nil ] ].
+	selector isNil ifTrue: [ ^ nil ].
+	^ SystemChangeNotifier conflictOfEvaluationIn: behavior selector: selector asSymbol
 ]
 
 { #category : #private }
@@ -286,8 +306,22 @@ PackageManager class >> apply: aCodeChange origin: anOriginOrNil writer: aWriter
 	(anOriginOrNil isNil or: [ anOriginOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the origin of a change is a workspace handle, a String, or nil' ].
 	(aWriterOrNil isNil or: [ aWriterOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the writer of a change is a String or nil' ].
 	(aBoolean == true or: [ aBoolean == false ]) ifFalse: [ ^ InvalidArgument signal: 'filesFollow: takes true or false' ].
-	(aPriorStateTextOrNil isNil or: [ aPriorStateTextOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'expecting: takes a prior state''s text or nil' ].
+	(aPriorStateTextOrNil isNil or: [ (aPriorStateTextOrNil isKindOf: String) or: [ self isExpectationList: aPriorStateTextOrNil ] ])
+		ifFalse: [ ^ InvalidArgument signal: 'expecting: takes a prior state''s text, a list of { target key. prior state''s text } pairs, or nil' ].
 	^ self reply: (self request: #apply:origin:writer:filesFollow:throughTools:expecting: withArguments: { aCodeChange. anOriginOrNil. aWriterOrNil. aBoolean. true. aPriorStateTextOrNil }) ifRefused: aBlock
+]
+
+{ #category : #testing }
+PackageManager class >> isExpectationList: anObject [
+	"Whether anObject is a list of expectations by target (the review of slice WS-MV3; ADR-035 K.4 item 3): an Array of { target key. prior state's text } pairs of Strings, the key as keyOfChange: writes it."
+	^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each |
+		(each isKindOf: Array) and: [ each size = 2 and: [ each allSatisfy: [ :part | part isKindOf: String ] ] ] ] ]
+]
+
+{ #category : #'accessing classes' }
+PackageManager class >> stateTextOf: aTargetKey [
+	"A request: the state of the target aTargetKey names — 'method <class> <side> <selector>', 'class <name>', 'package <name>' (keyOfChange:) — as the change journal writes a prior state (ChangeJournal textOfState:), 'absent' for none: what an MCP write expects of its target in the turn that applies it, read before its base is checked (the review of slice WS-MV3: the base compared in the manager's turn, as WS-MV2 compares a class pane's)."
+	^ self request: #stateTextOf: with: aTargetKey
 ]
 
 { #category : #testing }
@@ -761,13 +795,16 @@ PackageManager >> apply: aCodeChange origin: anOriginOrNil filesFollow: aBoolean
 { #category : #applying }
 PackageManager >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil filesFollow: aBoolean throughTools: aToolBoolean expecting: aPriorStateTextOrNil [
 	"apply:origin:filesFollow:throughTools:, the seam's turn, with the change's writer and the prior state a replay expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). The journal's entry names aWriterOrNil — or, without one, the workspace a tool's request came for, else 'tools', and for a change no tool asked for (an evaluation's own apply:) 'evaluation', with its workspace. With aPriorStateTextOrNil the target's state now — priorStateOf:, as ChangeJournal textOfState: writes it — is compared with it before anything is applied, and another state refuses the change as stale, naming both, so that a replay never overwrites a target that changed since its entry was made."
-	| prior writer result |
+	| expected prior writer result |
 	Checkpoint reach: #packageManagerApplying.
-	prior := (ChangeJournal isRecording or: [ aPriorStateTextOrNil notNil ]) ifTrue: [ self priorStateOf: aCodeChange ] ifFalse: [ nil ].
-	aPriorStateTextOrNil isNil ifFalse: [ | now |
+	expected := self expectationOf: aCodeChange in: aPriorStateTextOrNil.
+	prior := (ChangeJournal isRecording or: [ expected notNil ]) ifTrue: [ self priorStateOf: aCodeChange ] ifFalse: [ nil ].
+	expected isNil ifFalse: [ | now |
 		now := ChangeJournal textOfState: prior.
-		(ChangeJournal state: now matches: aPriorStateTextOrNil) ifFalse: [
-			^ CodeChangeRefusal tag: #stale text: 'the target of ', aCodeChange printString, ' is no longer as the change journal''s entry found it — then: ', (self briefState: aPriorStateTextOrNil), '; now: ', (self briefState: now) ] ].
+		(ChangeJournal state: now matches: expected) ifFalse: [
+			^ CodeChangeRefusal tag: #stale text: 'the target of ', aCodeChange printString, ((aPriorStateTextOrNil isKindOf: String)
+				ifTrue: [ ' is no longer as the change journal''s entry found it' ]
+				ifFalse: [ ' changed after its base was checked' ]), ' — then: ', (self briefState: expected), '; now: ', (self briefState: now) ] ].
 	writer := aWriterOrNil ifNil: [ ChangeJournal writerFor: anOriginOrNil throughTools: aToolBoolean ].
 	result := ChangeJournal origin: anOriginOrNil writer: writer throughTools: aToolBoolean during: [
 		[ aCodeChange applyIn: self ]
@@ -812,6 +849,55 @@ PackageManager >> priorStateOf: aCodeChange [
 			ifNil: [ #absent ]
 			ifNotNil: [ :record | { #package. record name. record requires asArray } asReadOnlyCopy ] ].
 	^ #absent
+]
+
+{ #category : #journal }
+PackageManager >> expectationOf: aCodeChange in: anExpectationOrNil [
+	"The prior state's text aCodeChange expects: a replay's one text for every change, or from a list of { target key. text } pairs the one under aCodeChange's target (keyOfChange:), nil for none (the review of slice WS-MV3)."
+	| key |
+	(anExpectationOrNil isNil or: [ anExpectationOrNil isKindOf: String ]) ifTrue: [ ^ anExpectationOrNil ].
+	key := self keyOfChange: aCodeChange.
+	key isNil ifTrue: [ ^ nil ].
+	^ (anExpectationOrNil detect: [ :each | (each at: 1) = key ] ifNone: [ nil ]) ifNotNil: [ :pair | pair at: 2 ]
+]
+
+{ #category : #journal }
+PackageManager >> keyOfChange: aCodeChange [
+	"The key of aCodeChange's target as the MCP endpoint's record of latest writers writes it — 'method <class> <side> <selector>', 'class <name>', 'package <name>' —, or nil."
+	| kind |
+	kind := aCodeChange kind.
+	(kind == #methodSave or: [ kind == #methodRemoval ]) ifTrue: [ | selector |
+		selector := kind == #methodRemoval
+			ifTrue: [ aCodeChange selector ]
+			ifFalse: [ [ (Parser parseMethod: aCodeChange source) selector ] on: Error do: [ :error | error return: nil ] ].
+		selector isNil ifTrue: [ ^ nil ].
+		^ 'method ', aCodeChange className asString, ' ', aCodeChange side asString, ' ', selector asString ].
+	kind == #classSave ifTrue: [
+		^ ([ (ClassDefinitionReader read: aCodeChange definition) name ] on: Error do: [ :error | error return: nil ])
+			ifNotNil: [ :name | 'class ', name asString ] ].
+	(kind == #classUpdate or: [ kind == #classRemoval ]) ifTrue: [ ^ 'class ', aCodeChange className asString ].
+	(kind == #packageDefinition or: [ kind == #packageRemoval ]) ifTrue: [ ^ 'package ', aCodeChange name asString ].
+	^ nil
+]
+
+{ #category : #journal }
+PackageManager >> stateTextOf: aTargetKey [
+	"A request (the class side's): the target's state as priorStateOf: reads it for a change of it."
+	| parts kind |
+	parts := aTargetKey substrings: ' '.
+	parts isEmpty ifTrue: [ ^ 'absent' ].
+	kind := parts first.
+	(kind = 'method' and: [ parts size = 4 ]) ifTrue: [ | behavior method |
+		behavior := self behaviorNamed: (parts at: 2) side: (parts at: 3) asSymbol.
+		behavior isNil ifTrue: [ ^ 'absent' ].
+		method := behavior compiledMethodAt: (parts at: 4) asSymbol ifAbsent: [ nil ].
+		^ ChangeJournal textOfState: (method isNil ifTrue: [ #absent ] ifFalse: [ method sourceCode ifNil: [ #noSource ] ]) ].
+	(kind = 'class' and: [ parts size = 2 ]) ifTrue: [ ^ ChangeJournal textOfState: (self priorStateOfClass: (self boundClassNamed: (parts at: 2))) ].
+	(kind = 'package' and: [ parts size = 2 ]) ifTrue: [
+		^ ChangeJournal textOfState: ((packages at: (parts at: 2) asSymbol ifAbsent: [ nil ])
+			ifNil: [ #absent ]
+			ifNotNil: [ :record | { #package. record name. record requires asArray } asReadOnlyCopy ]) ].
+	^ 'absent'
 ]
 
 { #category : #journal }

@@ -205,12 +205,16 @@ SystemChangeNotifierTest >> testTheRingReplaysWhatItKeepsAndTellsWhatItLost [
 SystemChangeNotifierTest >> testRecordsNameTheirPackageAndTheirWriter [
 	"Origins and packages (ADR-035 K.3; slice WS-MV1): a record names who made it in the change journal's words (ChangeJournal writer: during:), its session part telling a dependent's owner, and the package it concerns — an extension method's package from its category, the replaced or removed method's for a removal —, a plain method's its class's."
 	| changes |
-	changes := self changesDuring: [
+	changes := [ self changesDuring: [
 		ChangeJournal writer: 'browser session 7' during: [
 			SystemChangeFixture addSelector: #packaged withMethod: (Compiler compile: 'packaged ^ 1' in: SystemChangeFixture classified: #'*SUnit-probes') ].
-		ChangeJournal writer: 'evaluation in workspace w00000000000000ab' during: [ SystemChangeFixture removeSelector: #packaged ].
+		"A method of its own: since the review of slice WS-MV3 (M1) a workspace's evaluation does not replace or remove another writer's (testAWorkspacesEvaluationDoesNotReplaceAnotherWritersMethod)."
+		ChangeJournal writer: 'evaluation in workspace w00000000000000ab' during: [
+			SystemChangeFixture addSelector: #packagedToo withMethod: (Compiler compile: 'packagedToo ^ 2' in: SystemChangeFixture classified: #'*SUnit-probes') ].
 		SystemChangeFixture addSelector: #plain withMethod: SystemChangeFixture >> #original.
-		SystemChangeFixture removeSelector: #plain ].
+		SystemChangeFixture removeSelector: #plain ] ]
+			ensure: [
+				#(#packaged #packagedToo) do: [ :each | (SystemChangeFixture includesSelector: each) ifTrue: [ SystemChangeFixture removeSelector: each ] ] ].
 	self assert: 4 equals: changes size.
 	self assert: #SUnit equals: (changes at: 1) package.
 	self assert: 'browser session 7' equals: (changes at: 1) writer.
@@ -223,6 +227,33 @@ SystemChangeNotifierTest >> testRecordsNameTheirPackageAndTheirWriter [
 	self assert: #'Kernel-Tests' equals: (changes at: 3) package.
 	self assert: (changes at: 3) writer isNil.
 	self deny: ((changes at: 3) isMadeBy: nil)
+]
+
+{ #category : #'tests - origins' }
+SystemChangeNotifierTest >> testAWorkspacesEvaluationDoesNotReplaceAnotherWritersMethod [
+	"The review of slice WS-MV3, M1 (ADR-035 K.4 item 6): at the one install point (primAddSelector:withMethod:, primRemoveSelector:; D141) an evaluation in an MCP workspace is refused with CodeChangeConflict, before any effect, when the method's latest change was another writer's; the same workspace's own method, the endpoint's (mcp), a browser tab's evaluation and an unnamed writer (the build's load, a test) pass, and so does a recovery."
+	[ | conflict |
+	ChangeJournal writer: 'browser session 7' during: [
+		SystemChangeFixture addSelector: #contested withMethod: (Compiler compile: 'contested ^ 1' in: SystemChangeFixture classified: #probes) ].
+	SystemChangeNotifier flush.
+	conflict := [ ChangeJournal writer: 'evaluation in workspace w00000000000000ab' during: [
+			SystemChangeFixture addSelector: #contested withMethod: (Compiler compile: 'contested ^ 2' in: SystemChangeFixture classified: #probes) ].
+		nil ] on: CodeChangeConflict do: [ :error | error return: error messageText ].
+	self assert: (conflict includesSubstring: 'SystemChangeFixture >> contested was changed last by browser session 7').
+	self assert: 1 equals: SystemChangeFixture new contested.
+	self should: [ ChangeJournal writer: 'evaluation in workspace w00000000000000ab' during: [ SystemChangeFixture removeSelector: #contested ] ] raise: CodeChangeConflict.
+	ChangeJournal writer: 'evaluation in browser session 8' during: [
+		SystemChangeFixture addSelector: #contested withMethod: (Compiler compile: 'contested ^ 3' in: SystemChangeFixture classified: #probes) ].
+	ChangeJournal writer: 'recovery' during: [
+		SystemChangeFixture addSelector: #contested withMethod: (Compiler compile: 'contested ^ 4' in: SystemChangeFixture classified: #probes) ].
+	self assert: 4 equals: SystemChangeFixture new contested.
+	ChangeJournal writer: 'workspace w00000000000000ab' during: [
+		SystemChangeFixture addSelector: #contested withMethod: (Compiler compile: 'contested ^ 5' in: SystemChangeFixture classified: #probes) ].
+	SystemChangeNotifier flush.
+	ChangeJournal writer: 'evaluation in workspace w00000000000000ab' during: [
+		SystemChangeFixture addSelector: #contested withMethod: (Compiler compile: 'contested ^ 6' in: SystemChangeFixture classified: #probes) ].
+	self assert: 6 equals: SystemChangeFixture new contested ]
+		ensure: [ (SystemChangeFixture includesSelector: #contested) ifTrue: [ SystemChangeFixture removeSelector: #contested ] ]
 ]
 
 { #category : #'tests - primitives' }

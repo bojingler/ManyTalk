@@ -6,7 +6,7 @@ diffFrom:to: is a line difference by the longest common subsequence (at most dif
 Class {
 	#name : #McpApproval,
 	#superclass : #IdentityObject,
-	#instVars : [ 'nonce', 'kind', 'tool', 'argumentsText', 'workspaceHandle', 'targets', 'message', 'choices', 'expires', 'serverRequestId', 'call', 'theirs' ],
+	#instVars : [ 'nonce', 'kind', 'tool', 'argumentsText', 'workspaceHandle', 'targets', 'message', 'choices', 'expires', 'serverRequestId', 'call', 'theirs', 'decision' ],
 	#category : 'Mcp-Server'
 }
 
@@ -57,7 +57,13 @@ McpApproval class >> linesOf: aStringOrNil [
 
 { #category : #diffing }
 McpApproval class >> diffFrom: theirsText to: yoursText [
-	"The lines of the difference from theirsText to yoursText: '- ' a line of theirs that yours drops, '+ ' one yours adds, '  ' a line both keep shown as context, '  …' where unchanged lines are left out; cut at diffLineLimit lines with a line counting the rest. Equal texts answer one line saying so."
+	"diffFrom:to:limit: within diffLineLimit lines."
+	^ self diffFrom: theirsText to: yoursText limit: self diffLineLimit
+]
+
+{ #category : #diffing }
+McpApproval class >> diffFrom: theirsText to: yoursText limit: aLineLimit [
+	"The lines of the difference from theirsText to yoursText: '- ' a line of theirs that yours drops, '+ ' one yours adds, '  ' a line both keep shown as context, '  …' where unchanged lines are left out; cut at aLineLimit lines with a line counting the rest. Equal texts answer one line saying so."
 	| a b marked shown cut |
 	a := self linesOf: theirsText.
 	b := self linesOf: yoursText.
@@ -66,8 +72,8 @@ McpApproval class >> diffFrom: theirsText to: yoursText [
 		ifTrue: [ (a collect: [ :each | '- ', each ]), (b collect: [ :each | '+ ', each ]) ]
 		ifFalse: [ self markedLinesFrom: a to: b ].
 	shown := self contextOf: marked.
-	shown size <= self diffLineLimit ifTrue: [ ^ shown ].
-	cut := shown copyFrom: 1 to: self diffLineLimit - 1.
+	shown size <= aLineLimit ifTrue: [ ^ shown ].
+	cut := shown copyFrom: 1 to: aLineLimit - 1.
 	^ cut, { '  … and ', (shown size - cut size) printString, ' more lines of difference' }
 ]
 
@@ -188,6 +194,19 @@ McpApproval >> call [
 { #category : #accessing }
 McpApproval >> call: anMcpCall [
 	call := anMcpCall
+]
+
+{ #category : #reading }
+McpApproval >> decision [
+	"#yes or #no once the user answered (decide:), else nil."
+	^ decision
+]
+
+{ #category : #reading }
+McpApproval >> decide: aDecision [
+	"Record the user's answer, #yes or #no, however it arrived (the review of slice WS-MV3; D142: a browser page's answer is one more way, the record and its use unchanged)."
+	(aDecision == #yes or: [ aDecision == #no ]) ifFalse: [ ^ InvalidArgument signal: 'a decision is #yes or #no' ].
+	decision := aDecision
 ]
 
 { #category : #testing }

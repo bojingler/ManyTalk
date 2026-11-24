@@ -19,8 +19,13 @@ Behavior >> primAddSelector: aSymbol withMethod: aCompiledMethod [
 	installed (ADR-035 J.9, slice WS-MC1a) and, since slice WS-MV1 (ADR-035 K.2: every code change
 	announces itself, J.9's boundary moved here from addSelector:withMethod:), the method it
 	replaced and the epoch before, so that the dependency registry matches what either sent or
-	referenced and the notifier counts the epoch it covers."
+	referenced and the notifier counts the epoch it covers. Since the review of slice WS-MV3 (M1;
+	ADR-035 K.4 item 6) a workspace's evaluation or test run is refused with CodeChangeConflict,
+	before any effect, when the method's latest change was another writer's
+	(SystemChangeNotifier conflictOfEvaluationIn:selector:): it saves through save_method, which
+	asks the user."
 	| previous before |
+	(SystemChangeNotifier conflictOfEvaluationIn: self selector: aSymbol) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	previous := self compiledMethodAt: aSymbol ifAbsent: [ nil ].
 	before := RuntimeDiagnostics codeModificationEpoch.
 	self privateAddSelector: aSymbol withMethod: aCompiledMethod.
@@ -43,8 +48,11 @@ Behavior >> removeSelector: aSymbol [
 Behavior >> primRemoveSelector: aSymbol [
 	"Remove the method installed under aSymbol (§28.3; the primitive method privateRemoveSelector:),
 	KeyNotFound when there is none; once removed, the change is announced to SystemChangeNotifier
-	as #methodRemoved (ADR-017 J), naming the method removed (slice WS-MV1)."
+	as #methodRemoved (ADR-017 J), naming the method removed (slice WS-MV1). A workspace's
+	evaluation or test run is refused with CodeChangeConflict when another writer changed the
+	method last (the review of slice WS-MV3, M1)."
 	| previous before |
+	(SystemChangeNotifier conflictOfEvaluationIn: self selector: aSymbol) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	previous := self compiledMethodAt: aSymbol ifAbsent: [ nil ].
 	before := RuntimeDiagnostics codeModificationEpoch.
 	self privateRemoveSelector: aSymbol.

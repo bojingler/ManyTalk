@@ -40,7 +40,7 @@ The stream of code changes and the dependency registry (ADR-035 K.2, K.3; the ad
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'writing' ],
 	#category : 'Web-Tools'
 }
 
@@ -1061,6 +1061,7 @@ ToolSession >> applyCodeChange: aCodeChange [
 ToolSession >> writer [
 	"Who I am to the change journal (slice WS-RJ1; the administrator's decision D139, several writers sharing one image): 'workspace w…' when I work for an MCP workspace (origin), 'browser session 3' for a browser tab's session — its evaluator's too, since slice WS-MV1 (sessionNumber) —, 'mcp' for the MCP endpoint's own session answering a call that names no workspace. The owner word of my dependent in the dependency registry (CodeDependent >> owner; ADR-035 K.2)."
 	| session |
+	writing isNil ifFalse: [ ^ writing ].
 	self origin isNil ifFalse: [ ^ 'workspace ', self origin ].
 	session := self sessionNumber.
 	session isNil ifFalse: [ ^ 'browser session ', session printString ].
@@ -1087,6 +1088,15 @@ ToolSession >> evaluationWriter [
 ToolSession >> asEvaluationDo: aBlock [
 	"Evaluate aBlock — an evaluation, a test run — with ChangeJournal origin bound to my origin and ChangeJournal writer to my evaluationWriter, so that the change records it makes carry both (ADR-035 J.3; slice WS-MV1); answers its value."
 	^ ChangeJournal origin: self origin during: [ ChangeJournal writer: self evaluationWriter during: aBlock ]
+]
+
+{ #category : #'change journal' }
+ToolSession >> writing: aWriterOrNil during: aBlock [
+	"Evaluate aBlock with my code changes made for the writer aWriterOrNil — a journal entry's own, when the MCP endpoint replays it (ADR-035 J.4 item 4; the review of slice WS-MV3, m5) —, my own writer when nil, and answer its value."
+	| previous |
+	previous := writing.
+	writing := aWriterOrNil.
+	^ aBlock ensure: [ writing := previous ]
 ]
 
 { #category : #'change journal' }

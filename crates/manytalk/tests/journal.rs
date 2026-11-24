@@ -354,6 +354,24 @@ fn a_crash_is_recovered_at_the_next_start_and_the_image_is_a_build_of_its_files(
         &format!(r#"{{"workspace":"{handle}","source":"2000 isHuge"}}"#),
     );
     assert!(huge.contains(r#""printString":"true""#), "{huge}");
+    // The record of latest writers restored from the journal (the review of slice WS-MV3, m5):
+    // the method the workspace before the crash saved is another writer's for this one, whose
+    // save asks the user — refused here, where the client declares no elicitation.
+    let reread = mcp.call(
+        "method_source",
+        &format!(
+            r#"{{"workspace":"{handle}","class":"Integer","side":"instance","selector":"isTiny"}}"#
+        ),
+    );
+    let base = base_in(&reread).expect("a base");
+    let asked = mcp.call(
+        "save_method",
+        &format!(
+            r#"{{"workspace":"{handle}","class":"Integer","side":"instance","source":"isTiny ^ self < 5","category":"*Shapes","base":"{base}"}}"#
+        ),
+    );
+    assert!(asked.contains("approvalUnavailable"), "{asked}");
+    assert!(read(&extension).contains("self < 3"));
     let offered = info
         .split(r#""offered":["#)
         .nth(1)
@@ -663,12 +681,31 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
         "{asked}"
     );
     assert!(asked.contains("Shapes/Square.class.st"), "{asked}");
-    let state = asked
-        .split(r#""requestState":""#)
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .expect("a requestState")
-        .to_string();
+    let state_of = |reply: &str| {
+        reply
+            .split(r#""requestState":""#)
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("a requestState")
+            .to_string()
+    };
+    // Bound to the files' contents as the dialog showed them (the review of slice WS-MV3, m2):
+    // the same file edited again after the dialog is not what the user accepted, and is asked
+    // about again.
+    let mut text = read(&square);
+    text.push('\n');
+    std::fs::write(&square, text).unwrap();
+    let stale = state_of(&asked);
+    mcp.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":902,"method":"tools/call","params":{{"name":"checkpoint","arguments":{{"accept":true}},"requestState":"{stale}","inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"accept"}}}}}},{asking}}}}}"#
+    ));
+    let again = mcp.response(902);
+    assert!(
+        again.contains(r#""resultType":"input_required""#),
+        "{again}"
+    );
+    assert_eq!(units_closed(&project), before, "not what the user accepted");
+    let state = state_of(&again);
     mcp.send(&format!(
         r#"{{"jsonrpc":"2.0","id":901,"method":"tools/call","params":{{"name":"checkpoint","arguments":{{"accept":true}},"requestState":"{state}","inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"accept"}}}}}},{asking}}}}}"#
     ));

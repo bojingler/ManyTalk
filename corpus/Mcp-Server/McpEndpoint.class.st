@@ -794,6 +794,7 @@ McpEndpoint >> callTool: anId params: someParams era: anEra version: aVersion sc
 	call
 		requestState: (someParams at: 'requestState' ifAbsent: [ nil ])
 		inputResponses: (someParams at: 'inputResponses' ifAbsent: [ nil ]).
+	call clientName: (self clientNameIn: meta).
 	calls add: call.
 	problem := McpTools problemOf: arguments for: row.
 	problem isNil ifFalse: [ ^ self fail: call tag: 'badRequest' text: problem ].
@@ -837,36 +838,44 @@ McpEndpoint >> answer: aCall structured: aDictionary text: aString isError: aBoo
 	"The reply of aCall, once its journal entries are recorded (J.9): nothing for a call the client cancelled — the client ignores what comes after its cancel, and stdio sends nothing more —; otherwise, after the change records published before are drained and the journal settled, content — the text, and the reports: the changes made by evaluation not yet reported, the journal's — and structuredContent. The call leaves the calls in flight; a quiet point when it was the last.
 
 Since slice WS-MV3 (ADR-035 K.4 item 1, the administrator's decision D140): a successful call naming a workspace first registers what it read, or the target it wrote (registerFor:), and the workspace's notices — the changes by other writers to what it registered, which replace C.4's changes made elsewhere — head the reply, before the call's own result, as many as fit the size the client passes inline (inlineLimitOf:); those so sent are delivered, the rest wait for the next reply. The answer of an approval task's call (task) becomes the task's result instead of a response, and delivers nothing (K.4 item 1: a task's result never counts)."
-	| text structured result delivered |
+	| tail head structured result delivered |
 	(calls includes: aCall) ifFalse: [ ^ self ].
 	aCall cancelling == #client ifTrue: [ ^ self forget: aCall ].
 	self settleFor: aCall.
 	aBoolean ifFalse: [ self registerFor: aCall ].
 	structured := aDictionary.
-	text := StringBuilder new.
+	tail := StringBuilder new.
+	tail nextPutAll: aString.
+	self reportNotWrittenInto: structured text: tail.
+	self reportJournalOf: aCall into: structured text: tail.
+	head := StringBuilder new.
 	delivered := (aCall workspace isNil or: [ aCall task notNil ])
 		ifTrue: [ nil ]
-		ifFalse: [ self headNoticesOf: aCall workspace into: structured text: text budget: (self inlineLimitOf: aCall) - aString size - self class reportMarginChars ].
-	text nextPutAll: aString.
-	self reportNotWrittenInto: structured text: text.
-	self reportJournalOf: aCall into: structured text: text.
+		ifFalse: [ self headNoticesOf: aCall workspace into: structured text: head budget: (self inlineLimitOf: aCall isError: aBoolean) - tail contents size ].
 	result := Dictionary new
-		at: 'content' put: { Dictionary new at: 'type' put: 'text'; at: 'text' put: text contents; yourself };
+		at: 'content' put: { Dictionary new at: 'type' put: 'text'; at: 'text' put: head contents, tail contents; yourself };
 		at: 'structuredContent' put: structured;
 		at: 'isError' put: aBoolean;
 		yourself.
 	aCall task isNil
 		ifTrue: [
 			self respond: aCall id result: result era: aCall era exchange: aCall exchange.
-			delivered isNil ifFalse: [ aCall workspace deliver: delivered ] ]
+			(delivered notNil and: [ self isForeground: aCall ]) ifTrue: [ aCall workspace deliver: delivered ] ]
 		ifFalse: [ self completeApprovalTask: aCall task with: result ].
 	self forget: aCall
 ]
 
 { #category : #calls }
-McpEndpoint >> inlineLimitOf: aCall [
-	"The most characters of a reply the client passes to the model inline (K.4 item 1: Claude Code's 50 000, the 200 000 export_tonel declares for itself, E.6): a reply beyond it is saved to a file the model may not read, so it delivers no notice."
-	^ aCall toolName = 'export_tonel' ifTrue: [ 200000 ] ifFalse: [ 50000 ]
+McpEndpoint >> inlineLimitOf: aCall isError: aBoolean [
+	"The most characters a reply's text may take for its notices to reach the model whole (K.4 item 1; the review of slice WS-MV3, M2), with room to spare under Claude Code's limits (its MCP page, (MCP output limits and warnings), read 2026-11-24): an error result's text beyond about 11 000 characters keeps only its first and last 5 000, so an error reply stays within errorTextLimit; a successful one is saved to a file beyond 50 000 (export_tonel declares 200 000 for itself, E.6), so it stays within textLimit (or 190 000)."
+	aBoolean ifTrue: [ ^ self class errorTextLimit ].
+	^ aCall toolName = 'export_tonel' ifTrue: [ 190000 ] ifFalse: [ self class textLimit ]
+]
+
+{ #category : #calls }
+McpEndpoint >> isForeground: aCall [
+	"Whether aCall answers before Claude Code moves it to a background task, two minutes after it began (its MCP page, (Automatic backgrounding of long tool calls)): a background call's result arrives as a task notification, which delivers no notice (K.4 item 1; the review of slice WS-MV3, n2), so a call older than backgroundMillis delivers none."
+	^ aCall elapsedMillis < self class backgroundMillis
 ]
 
 { #category : #calls }
@@ -910,8 +919,12 @@ warning: '; nextPutAll: each asString ] ].
 
 { #category : #calls }
 McpEndpoint >> cancel: aCall for: aReason [
-	"Cancel aCall (#client: the client's cancel, #timeout: its limit passed): a call still waiting for its workspace's session is dropped — answered with nothing for the client's cancel, a tool error otherwise —, an evaluation in the session is cancelled through the session's own request as soon as its pid is known (serveWorkspace:), and any other call in flight is left to answer, its reply dropped for the client's cancel."
+	"Cancel aCall (#client: the client's cancel, #timeout: its limit passed): a call still waiting for its workspace's session is dropped — answered with nothing for the client's cancel, a tool error otherwise —, an evaluation in the session is cancelled through the session's own request as soon as its pid is known (serveWorkspace:), and any other call in flight is left to answer, its reply dropped for the client's cancel. Since the review of slice WS-MV3 (m1) a call waiting for the user's answer to my elicitation/create drops its approval with it: a later yes writes nothing."
 	aCall cancel: aReason.
+	(approvals values detect: [ :each | each call == aCall ] ifNone: [ nil ]) ifNotNil: [ :approval |
+		approvals removeKey: approval nonce ifAbsent: [ nil ].
+		aReason == #client ifTrue: [ ^ self forget: aCall ].
+		^ self fail: aCall tag: 'evaluationCancelled' text: 'the call was cancelled while the user''s approval was asked: nothing was written' ].
 	(aCall workspace notNil and: [ aCall workspace queue includes: aCall ]) ifTrue: [
 		aCall workspace queue remove: aCall.
 		aReason == #client ifTrue: [ ^ self forget: aCall ].
@@ -1679,16 +1692,17 @@ McpEndpoint >> classifyClass: aCall [
 { #category : #tools }
 McpEndpoint >> saveMethod: aCall [
 	"save_method { workspace, class, side, source, category?, base } (E.2; toolset 2 since slice WS-MV3, ADR-035 K.4 item 3): code.save. base is the token method_source answered — absent for a new method —: a method changed since is refused as stale, never replaced unseen, and one whose latest change another writer made asks the user before it is replaced (approves:targets:yours:, K.4 item 6). The base's epoch goes to code.save, whose PackageManager turn checks it again (ADR-021 C.2); the reply carries the method's new base."
-	| selector args target reply |
+	| selector args target expected reply |
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	selector := [ (Parser parseMethod: (aCall argument: 'source')) selector ] on: Error do: [ :error | error return: nil ].
 	args := self args: aCall keys: #(#('class' 'class') #('side' 'side') #('source' 'source') #('category' 'category')).
 	target := selector isNil ifTrue: [ nil ] ifFalse: [ self methodTarget: (aCall argument: 'class') side: (aCall argument: 'side') selector: selector asString ].
+	expected := self expectationsOf: (target isNil ifTrue: [ #() ] ifFalse: [ { target } ]).
 	target isNil ifFalse: [
 		(self refusesBase: (aCall argument: 'base') of: target for: aCall) ifTrue: [ ^ self ].
 		(self approves: aCall targets: { target } yours: (aCall argument: 'source')) ifFalse: [ ^ self ].
 		(self epochOfToken: (aCall argument: 'base')) ifNotNil: [ :epoch | args at: 'epoch' put: epoch ] ].
-	reply := self ask: 'code.save' args: args for: aCall.
+	reply := self expecting: expected ask: 'code.save' args: args for: aCall.
 	(target notNil and: [ reply includesKey: 'result' ]) ifTrue: [ (reply at: 'result') at: 'base' put: (self tokenOf: target) ].
 	self finish: aCall reply: reply wrap: nil
 ]
@@ -1696,35 +1710,41 @@ McpEndpoint >> saveMethod: aCall [
 { #category : #tools }
 McpEndpoint >> removeMethod: aCall [
 	"remove_method { workspace, class, side, selector, base } (E.2; toolset 2, K.4 item 3): code.removeMethod, the method's base checked and another writer's version removed only on the user's word (K.4 item 6)."
-	| target |
+	| target expected |
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	target := self methodTarget: (aCall argument: 'class') side: (aCall argument: 'side') selector: (aCall argument: 'selector').
+	expected := self expectationsOf: { target }.
 	(self refusesBase: (aCall argument: 'base') of: target for: aCall) ifTrue: [ ^ self ].
 	(self approves: aCall targets: { target } yours: nil) ifFalse: [ ^ self ].
-	self session: aCall op: 'code.removeMethod' args: (self args: aCall keys: #(#('class' 'class') #('side' 'side') #('selector' 'selector'))) wrap: nil
+	self finish: aCall reply: (self expecting: expected ask: 'code.removeMethod' args: (self args: aCall keys: #(#('class' 'class') #('side' 'side') #('selector' 'selector'))) for: aCall) wrap: nil
 ]
 
 { #category : #tools }
 McpEndpoint >> removeProtocol: aCall [
 	"remove_protocol { workspace, class, side, protocol, bases } (E.2; toolset 2, K.4 item 3: a base per method): code.removeProtocol of the methods bases names — each method's base checked, another set of methods in the protocol refused as stale by code.removeProtocol's own check —, another writer's version removed only on the user's word (K.4 item 6)."
-	| bases selectors targets args |
+	| bases selectors targets expected args |
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	bases := aCall argument: 'bases'.
 	selectors := bases keys asArray sorted.
 	targets := selectors collect: [ :selector | self methodTarget: (aCall argument: 'class') side: (aCall argument: 'side') selector: selector ].
+	expected := self expectationsOf: targets.
 	targets do: [ :each | (self refusesBase: (bases at: (each at: 'selector')) of: each for: aCall) ifTrue: [ ^ self ] ].
 	(self approves: aCall targets: targets yours: nil) ifFalse: [ ^ self ].
 	args := self args: aCall keys: #(#('class' 'class') #('side' 'side') #('protocol' 'protocol')).
 	args at: 'selectors' put: selectors.
-	self session: aCall op: 'code.removeProtocol' args: args wrap: nil
+	self finish: aCall reply: (self expecting: expected ask: 'code.removeProtocol' args: args for: aCall) wrap: nil
 ]
 
 { #category : #tools }
 McpEndpoint >> defineClass: aCall [
 	"define_class { workspace, package, definition, base, comment?, newVersion?, methods? } (E.2; toolset 2, K.4 item 3): code.defineClass; base is the class's as describe_class answered it — absent for a new class —, and each method of methods that exists carries the base method_source answered; another writer's version of the class or of such a method is replaced only on the user's word (K.4 item 6). A class defined again has files to expect (deletions); the reply carries the class's new base."
-	| name args reply |
+	| name args expected reply |
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	name := self classNameOfDefinition: (aCall argument: 'definition').
+	expected := name isNil
+		ifTrue: [ #() ]
+		ifFalse: [ self expectationsOf: { self classTarget: name }, (((aCall argument: 'methods') ifNil: [ #() ]) inject: #() into: [ :all :each |
+			(self existingMethodTargetOf: each class: name) ifNil: [ all ] ifNotNil: [ :target | all, { target } ] ]) ].
 	name isNil ifFalse: [ | targets |
 		(self refusesBase: (aCall argument: 'base') of: (self classTarget: name) for: aCall) ifTrue: [ ^ self ].
 		targets := OrderedCollection with: (self classTarget: name).
@@ -1736,7 +1756,7 @@ McpEndpoint >> defineClass: aCall [
 		(self approves: aCall targets: targets asArray yours: (aCall argument: 'definition')) ifFalse: [ ^ self ] ].
 	args := self args: aCall keys: #(#('package' 'package') #('definition' 'definition') #('comment' 'comment') #('newVersion' 'newVersion')).
 	(aCall argument: 'methods') ifNotNil: [ :methods | args at: 'methods' put: (self methodsWithoutBases: methods) ].
-	reply := self ask: 'code.defineClass' args: args for: aCall.
+	reply := self expecting: expected ask: 'code.defineClass' args: args for: aCall.
 	(name notNil and: [ reply includesKey: 'result' ]) ifTrue: [ (reply at: 'result') at: 'base' put: (self tokenOf: (self classTarget: name)) ].
 	(self finish: aCall reply: reply wrap: nil)
 		ifTrue: [ name ifNotNil: [ :each | deletions remove: { #class. each } ifAbsent: [ nil ] ] ]
@@ -1745,33 +1765,37 @@ McpEndpoint >> defineClass: aCall [
 { #category : #tools }
 McpEndpoint >> removeClass: aCall [
 	"remove_class { workspace, class, base } (E.2; toolset 2, K.4 item 3): code.removeClass, the class's base checked; the class and every method of it another writer changed last are removed only on the user's word (K.4 item 6). Since slice WS-RJ1 (the review's M1) the deletion of the class's files, which the reply asks of the caller (F.3: the writer deletes nothing), is what the rewind's detection expects (deletions): a file of the class found missing is no change."
-	| target |
+	| target expected |
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	target := self classTarget: (aCall argument: 'class').
+	expected := self expectationsOf: { target }.
 	(self refusesBase: (aCall argument: 'base') of: target for: aCall) ifTrue: [ ^ self ].
 	(self approves: aCall targets: { target }, (self methodTargetsWrittenIn: (aCall argument: 'class')) yours: nil) ifFalse: [ ^ self ].
-	(self finish: aCall reply: (self ask: 'code.removeClass' args: (self args: aCall keys: #(#('class' 'name'))) for: aCall) wrap: nil)
+	(self finish: aCall reply: (self expecting: expected ask: 'code.removeClass' args: (self args: aCall keys: #(#('class' 'name'))) for: aCall) wrap: nil)
 		ifTrue: [ self expectDeletion: { #class. (aCall argument: 'class') asString } ]
 ]
 
 { #category : #tools }
 McpEndpoint >> definePackage: aCall [
 	"define_package { workspace, name, base, requires?, comment? } (E.2; toolset 2, K.4 item 3): code.definePackage — base absent, the package new: one that appeared meanwhile is refused as stale —; a package defined again has files to expect (deletions)."
+	| expected |
 	(self prepare: aCall) ifFalse: [ ^ self ].
+	expected := self expectationsOf: { self packageTarget: (aCall argument: 'name') }.
 	(self refusesBase: (aCall argument: 'base') of: (self packageTarget: (aCall argument: 'name')) for: aCall) ifTrue: [ ^ self ].
-	(self finish: aCall reply: (self ask: 'code.definePackage' args: (self args: aCall keys: #(#('name' 'name') #('requires' 'requires') #('comment' 'comment'))) for: aCall) wrap: nil)
+	(self finish: aCall reply: (self expecting: expected ask: 'code.definePackage' args: (self args: aCall keys: #(#('name' 'name') #('requires' 'requires') #('comment' 'comment'))) for: aCall) wrap: nil)
 		ifTrue: [ deletions remove: { #package. (aCall argument: 'name') asString } ifAbsent: [ nil ] ]
 ]
 
 { #category : #tools }
 McpEndpoint >> removePackage: aCall [
 	"remove_package { workspace, name, base } (E.2; toolset 2, K.4 item 3): code.removePackage, the package's base as list_packages answered it checked, another writer's record removed only on the user's word (K.4 item 6); the package directory's deletion, which the reply asks of the caller, is expected (deletions, the review's M1)."
-	| target |
+	| target expected |
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	target := self packageTarget: (aCall argument: 'name').
+	expected := self expectationsOf: { target }.
 	(self refusesBase: (aCall argument: 'base') of: target for: aCall) ifTrue: [ ^ self ].
 	(self approves: aCall targets: { target } yours: nil) ifFalse: [ ^ self ].
-	(self finish: aCall reply: (self ask: 'code.removePackage' args: (self args: aCall keys: #(#('name' 'name'))) for: aCall) wrap: nil)
+	(self finish: aCall reply: (self expecting: expected ask: 'code.removePackage' args: (self args: aCall keys: #(#('name' 'name'))) for: aCall) wrap: nil)
 		ifTrue: [ self expectDeletion: { #package. (aCall argument: 'name') asString } ]
 ]
 
@@ -1887,6 +1911,20 @@ McpEndpoint >> args: aCall keys: somePairs [
 McpEndpoint >> ask: anOperation args: someArguments for: aCall [
 	"The reply of my own session to anOperation for aCall, the change made for the workspace it names."
 	^ self ask: anOperation args: someArguments origin: (aCall workspace ifNotNil: [ :workspace | workspace handle ])
+]
+
+{ #category : #bases }
+McpEndpoint >> expectationsOf: someTargets [
+	"What a write expects of its targets in PackageManager's turn: { key. state's text } for each, the state as the manager reads it for a change (PackageManager stateTextOf:), read before the write's bases are checked (refusesBase:of:for:), so that a change landing between the check and the turn — which a base checked here alone let through — makes the turn refuse the write as stale (the review of slice WS-MV3, carried over from WS-MV2's review, m5)."
+	^ (someTargets collect: [ :each | { each at: 'key'. PackageManager stateTextOf: (each at: 'key') } asReadOnlyCopy ]) asArray asReadOnlyCopy
+]
+
+{ #category : #bases }
+McpEndpoint >> expecting: someExpectations ask: anOperation args: someArguments for: aCall [
+	"ask:args:for: with my session's code changes expecting someExpectations (expectationsOf:) in the manager's turn: each change's target as it was when its base was checked (ToolSession >> expecting:during:, PackageManager >> expectationOf:in:)."
+	someExpectations isEmpty ifTrue: [ ^ self ask: anOperation args: someArguments for: aCall ].
+	self start.
+	^ session expecting: someExpectations during: [ self ask: anOperation args: someArguments for: aCall ]
 ]
 
 { #category : #session }
@@ -2075,6 +2113,7 @@ McpEndpoint >> startJournal [
 	journal := McpJournal spawnPath: (info at: 'path') session: (info at: 'session') seq: (info at: 'nextSeq') unit: (info at: 'nextUnit') size: (info at: 'size') cap: (info at: 'cap').
 	previousRecorder := ChangeJournal install: journal.
 	unit := info at: 'nextUnit'.
+	self restoreWriters: (info at: 'writers' ifAbsent: [ #() ]).
 	(info at: 'failed' ifAbsent: [ nil ]) ifNotNil: [ :reason | journalNote := 'rewind_image could not recover (', reason asString, '): the image was built from the files as they were' ].
 	(info at: 'recovered' ifAbsent: [ nil ])
 		ifNil: [ self closeUnitWith: ((info at: 'failed' ifAbsent: [ nil ]) isNil ifTrue: [ #('start') ] ifFalse: [ #('restart') ]) label: nil ]
@@ -2132,18 +2171,21 @@ McpEndpoint >> closeUnitWith: someIntents label: aLabelOrNil accepted: somePaths
 { #category : #journal }
 McpEndpoint >> closeUnitIfDue [
 	"At a quiet point (J.5): an end intent armed since the last close closes the unit — when anything was journaled since, else the intents are spent with nothing to close. Never while the image stops for a restart, and never over files that no longer match the image (J.7): a snapshot then would make a hand edit or a rewind the unit's state while the image does not hold it; the next reply says so, and rewind_image is the way on."
-	| status accept state labels |
+	| status accepted state labels |
 	(journal isNil or: [ intents isEmpty or: [ restartRequest notNil ] ]) ifTrue: [ ^ self ].
 	status := self journalStatus.
-	accept := intents anySatisfy: [ :each | (each at: 3) == true ].
-	(status notNil and: [ (status at: 4) == false and: [ (status at: 3) == true or: [ accept ] ] ]) ifFalse: [
+	"An accept is the digest of the files' contents the user accepted (approvesAccept:; the review of slice WS-MV3, m2)."
+	accepted := (intents detect: [ :each | (each at: 3) isKindOf: String ] ifNone: [ nil ]) ifNotNil: [ :each | each at: 3 ].
+	(status notNil and: [ (status at: 4) == false and: [ (status at: 3) == true or: [ accepted notNil ] ] ]) ifFalse: [
 		intents := OrderedCollection new.
 		^ self ].
 	state := self compareFiles.
 	filesState := state.
-	(state notNil and: [ accept not ]) ifTrue: [
+	(state notNil and: [ accepted isNil or: [ (state at: 'digest' ifAbsent: [ nil ]) ~= accepted ] ]) ifTrue: [
 		intents := OrderedCollection new.
-		journalNote := 'unit ', unit printString, ' was not closed: the project''s files no longer match the image — tell the user which files differ and ask how to go on (rewind_image rebuilds the image from them; under manytalk serve --mcp a restart of the server does)'.
+		journalNote := accepted isNil
+			ifTrue: [ 'unit ', unit printString, ' was not closed: the project''s files no longer match the image — tell the user which files differ and ask how to go on (rewind_image rebuilds the image from them; under manytalk serve --mcp a restart of the server does)' ]
+			ifFalse: [ 'unit ', unit printString, ' was not closed: the files differ from what the user accepted — ask again (checkpoint with accept)' ].
 		^ self ].
 	labels := (intents collect: [ :each | each at: 2 ]) reject: [ :each | each isNil ].
 	self
@@ -2522,7 +2564,9 @@ McpEndpoint >> checkpoint: aCall [
 	label := self labelOf: (aCall argument: 'label').
 	"accept asks the user, never the model's word (the administrator's decision D140, K4; WS-RJ1's held accept, slice WS-MV3): with files that differ from the image, the unit closes over them only on the user's yes to the dialog (approvesAccept:)."
 	(aCall argument: 'accept') == true ifTrue: [ (self approvesAccept: aCall) ifFalse: [ ^ self ] ].
-	accept := (aCall argument: 'accept') == true and: [ aCall approved notNil ].
+	accept := ((aCall argument: 'accept') == true and: [ aCall approved notNil ])
+		ifTrue: [ (aCall approved targets first) at: 3 ]
+		ifFalse: [ false ].
 	count > 0
 		ifTrue: [ held := held + 1 ]
 		ifFalse: [ intents add: { (aCall argument: 'intent') ifNil: [ 'checkpoint' ]. label. accept } ].
@@ -2530,7 +2574,7 @@ McpEndpoint >> checkpoint: aCall [
 		at: 'recording' put: true;
 		at: 'unit' put: unit;
 		at: 'held' put: count > 0;
-		at: 'accept' put: accept;
+		at: 'accept' put: accept ~~ false;
 		yourself.
 	((aCall argument: 'backgroundTasks') notNil and: [ background isNil ]) ifTrue: [ structured at: 'backgroundTasks' put: 'unread' ].
 	self finishQuietly: aCall structured: structured
@@ -2679,7 +2723,8 @@ McpEndpoint >> replayChange: aLine seq: aSeq for: aCall into: aResult [
 		^ aResult at: 'outcome' put: 'refused'; at: 'text' put: (self textOfFiles: filesState conflicts: conflicts); yourself ].
 	operation := self argumentsOfChange: change.
 	operation isNil ifTrue: [ ^ aResult at: 'outcome' put: 'refused'; at: 'text' put: 'the change cannot be made again: ', (change at: 'kind') asString; yourself ].
-	reply := session expecting: (aLine at: 'prior') during: [ self ask: (operation at: 1) args: (operation at: 2) for: aCall ].
+	"Under the entry's own writer (the review of slice WS-MV3, m5), so that the record of latest writers names whose version the replay made again."
+	reply := session writing: (aLine at: 'writer' ifAbsent: [ nil ]) during: [ session expecting: (aLine at: 'prior') during: [ self ask: (operation at: 1) args: (operation at: 2) for: aCall ] ].
 	(reply includesKey: 'error') ifTrue: [
 		^ aResult
 			at: 'outcome' put: 'refused';
@@ -2769,9 +2814,21 @@ McpEndpoint class >> noticeSourceLimit [
 ]
 
 { #category : #constants }
-McpEndpoint class >> reportMarginChars [
-	"What a reply keeps free of notices for its other reports (the changes not written, the journal's) within the size the client passes inline."
-	^ 4000
+McpEndpoint class >> errorTextLimit [
+	"The most characters an error reply's text takes when it heads notices: Claude Code keeps an error text of about 11 000 characters whole, beyond it only the first and last 5 000 (the review of slice WS-MV3, M2)."
+	^ 9500
+]
+
+{ #category : #constants }
+McpEndpoint class >> textLimit [
+	"The most characters a successful reply's text takes when it heads notices: Claude Code saves one over 50 000 to a file (M2: room to spare)."
+	^ 45000
+]
+
+{ #category : #constants }
+McpEndpoint class >> backgroundMillis [
+	"How long a call may run and still answer in the foreground: Claude Code moves a call to the background after two minutes; ten seconds' margin."
+	^ 110000
 ]
 
 { #category : #constants }
@@ -2881,7 +2938,16 @@ McpEndpoint >> headNoticesOf: aWorkspace into: aDictionary text: aBuilder budget
 	[ count < pending size and: [ used + (self costOfNotice: (pending at: count + 1)) <= anInteger ] ] whileTrue: [
 		used := used + (self costOfNotice: (pending at: count + 1)).
 		count := count + 1 ].
-	shown := pending copyFrom: 1 to: count.
+	"A first notice too large for the reply goes without its source or definition, so that every reply delivers at least one and the gate never holds for ever (the review of slice WS-MV3, M2)."
+	shown := (count = 0 and: [ pending notEmpty ])
+		ifTrue: [ | cut |
+			count := 1.
+			cut := (pending at: 1) copy.
+			cut removeKey: 'source' ifAbsent: [ nil ].
+			cut removeKey: 'definition' ifAbsent: [ nil ].
+			cut at: 'cut' put: true.
+			{ cut } ]
+		ifFalse: [ pending copyFrom: 1 to: count ].
 	more := count = pending size ifTrue: [ aWorkspace noticesMore ] ifFalse: [ 0 ].
 	count = pending size ifFalse: [ aDictionary at: 'noticesWaiting' put: pending size - count + aWorkspace noticesMore ].
 	more > 0 ifTrue: [ aDictionary at: 'noticesMore' put: more ].
@@ -2915,6 +2981,7 @@ McpEndpoint >> textOfNotice: aNotice [
 	(aNotice at: 'base' ifAbsent: [ nil ]) ifNotNil: [ :base | text nextPutAll: ', base now '; nextPutAll: base asString ].
 	(aNotice at: 'source' ifAbsent: [ nil ]) ifNotNil: [ :source | text nextPutAll: '; its source now:'; nextPutAll: (self indented: source) ].
 	(aNotice at: 'definition' ifAbsent: [ nil ]) ifNotNil: [ :definition | text nextPutAll: '; its definition now:'; nextPutAll: (self indented: definition) ].
+	(aNotice at: 'cut' ifAbsent: [ false ]) == true ifTrue: [ text nextPutAll: '; too long for this reply: read it again' ].
 	^ text contents
 ]
 
@@ -2977,11 +3044,11 @@ McpEndpoint >> gate: aCall [
 	workspace := self workspaceOf: aCall required: true.
 	workspace isNil ifTrue: [ ^ true ].
 	(workspace approvalTask notNil and: [ workspace approvalTask isTerminal not ]) ifTrue: [
-		self fail: aCall tag: 'awaitingApproval' text: 'workspace ', workspace handle, ' has a write waiting for the user''s approval (task ', workspace approvalTask taskId, '): no other call of this workspace changes or runs code until the user answered it or the task was cancelled'.
+		self fail: aCall tag: 'awaitingApproval' text: 'workspace ', workspace handle, ' has a write waiting for the user''s approval: no other call of this workspace changes or runs code until the user answered it'.
 		^ true ].
 	self settleNoticesOf: workspace.
 	workspace hasPendingNotices ifFalse: [ ^ false ].
-	self fail: aCall tag: 'dependenciesChanged' text: 'other writers changed code this workspace took into account (the notices above): ', aCall toolName, ' was not carried out. Read the notices, read again what you build on, and call again'.
+	self fail: aCall tag: 'dependenciesChanged' text: 'other writers changed code this workspace took into account (', (aCall task isNil ifTrue: [ 'the notices above' ] ifFalse: [ 'your next call''s reply heads the notices' ]), '): ', aCall toolName, ' was not carried out. Read the notices, read again what you build on, and call again'.
 	^ true
 ]
 
@@ -3325,7 +3392,7 @@ McpEndpoint >> methodTargetsWrittenIn: aClassName [
 
 { #category : #approval }
 McpEndpoint >> othersOf: someTargets for: aCall [
-	"The targets among someTargets whose latest change another writer made (ADR-035 K.4 item 6: whatever base the write names), each { target. its latest writer's entry }: not the calling workspace's own — its tool requests, its evaluations (the change's session word) —, not the endpoint's own, a recovery's or an unnamed writer's (the build's load, the boot), and only a target that exists: a removal leaves no version to replace."
+	"The targets among someTargets whose latest change another writer made (ADR-035 K.4 item 6: whatever base the write names), each { target. its latest writer's entry }: not the calling workspace's own — its tool requests, its evaluations (the change's session word) —, not the endpoint's own (mcp, tools), a recovery's or an unnamed writer's (the build's load, the boot); a target that exists, or — since the review of slice WS-MV3 (m5) — one another writer removed, which a write would re-create."
 	| owner |
 	owner := aCall workspace isNil ifTrue: [ nil ] ifFalse: [ aCall workspace ownerWord ].
 	^ ((someTargets select: [ :each | | entry |
@@ -3333,8 +3400,8 @@ McpEndpoint >> othersOf: someTargets for: aCall [
 		entry notNil
 			and: [ (entry at: 'session') notNil
 				and: [ (entry at: 'session') ~= owner
-					and: [ (entry at: 'session') ~= 'mcp'
-						and: [ (self stateOf: each) at: 'exists' ] ] ] ] ])
+					and: [ (#('mcp' 'tools') includes: (entry at: 'session')) not
+						and: [ ((self stateOf: each) at: 'exists') or: [ #('methodRemoved' 'classRemoved' 'packageRemoved') includes: (entry at: 'kind') ] ] ] ] ] ])
 		collect: [ :each | { each. lastWriters at: (each at: 'key') } ]) asArray
 ]
 
@@ -3362,7 +3429,8 @@ McpEndpoint >> answeredApprovalOf: aCall [
 	(approval isNil or: [ approval isExpired or: [ (approval matches: aCall) not ] ]) ifTrue: [
 		self fail: aCall tag: 'approvalExpired' text: 'the approval this retry carries is unknown, used or expired, or another call''s: nothing was written. Call again to ask the user again'.
 		^ #refused ].
-	(approval decisionIn: (self answerIn: aCall inputResponses)) == #yes ifFalse: [
+	approval decide: (approval decisionIn: (self answerIn: aCall inputResponses)).
+	approval decision == #yes ifFalse: [
 		self decline: aCall approval: approval answer: (self answerIn: aCall inputResponses).
 		^ #refused ].
 	aCall approved: approval.
@@ -3388,21 +3456,30 @@ McpEndpoint >> targetsOf: anApproval unchangedIn: someOthers [
 
 { #category : #approval }
 McpEndpoint >> approvalOf: aCall others: someOthers yours: aTextOrNil [
-	"The approval to ask for aCall: the dialog's message — who asks (the workspace), each target another writer changed with who and when, the difference from their version to the call's cut to 40 lines —, the choices replace and keep, the targets as shown and their version for a declined answer."
-	| first theirs message |
-	first := someOthers first.
-	theirs := (self stateOf: (first at: 1)) at: 'text'.
+	"The approval to ask for aCall: the dialog's message — who asks (the workspace), each target another writer changed with who and when, and since the review of slice WS-MV3 (m3) every such target's difference from their version to the call's (proposedTextOf:for:), within McpApproval diffLineLimit lines in all —, the choices replace and keep, the targets as shown and their versions for a declined answer. A target another writer removed is re-created on the user's word (m5)."
+	| per theirs message |
+	per := (McpApproval diffLineLimit // someOthers size) max: 6.
 	message := StringBuilder new.
-	message nextPutAll: 'Claude, in ', (self wordsOfWriter: 'workspace ', (aCall argument: 'workspace') asString), ', would ', (aTextOrNil isNil ifTrue: [ 'remove' ] ifFalse: [ 'replace' ]), ' code another writer changed last:'.
+	message nextPutAll: 'Claude, in ', (self wordsOfWriter: 'workspace ', (aCall argument: 'workspace') asString), ', would ', (self verbOf: aCall), ' code another writer changed last:'.
 	someOthers do: [ :pair |
 		message nextPutAll: '
   '; nextPutAll: (self wordsOfTarget: (pair at: 1)); nextPutAll: ' — '; nextPutAll: (self wordsOfChange: ((pair at: 2) at: 'kind')); nextPutAll: ' by '; nextPutAll: ((pair at: 2) at: 'by'); nextPutAll: ' at '; nextPutAll: (McpTask clockOf: ((pair at: 2) at: 'at')) ].
-	message nextPutAll: '
-Their version of '; nextPutAll: (self wordsOfTarget: (first at: 1)); nextPutAll: ' (-) against Claude''s (+):'.
-	(McpApproval diffFrom: theirs to: (aTextOrNil ifNil: [ '' ])) do: [ :each | message nextPutAll: '
-'; nextPutAll: each ].
+	(someOthers copyFrom: 1 to: (someOthers size min: 8)) do: [ :pair |
+		message nextPutAll: '
+Their version of '; nextPutAll: (self wordsOfTarget: (pair at: 1)); nextPutAll: ' (-) against Claude''s (+):'.
+		(McpApproval diffFrom: ((self stateOf: (pair at: 1)) at: 'text') to: (self proposedTextOf: (pair at: 1) for: aCall) limit: per) do: [ :each | message nextPutAll: '
+'; nextPutAll: each ] ].
+	someOthers size > 8 ifTrue: [ message nextPutAll: '
+… and '; nextPutAll: (someOthers size - 8) printString; nextPutAll: ' more targets, their differences not shown' ].
 	message nextPutAll: '
 replace: Claude''s version replaces theirs. keep: theirs stays, nothing is written.'.
+	theirs := someOthers size = 1
+		ifTrue: [ (self stateOf: (someOthers first at: 1)) at: 'text' ]
+		ifFalse: [ (someOthers inject: '' into: [ :all :pair |
+			all, (all isEmpty ifTrue: [ '' ] ifFalse: [ '
+
+' ]), '"', (self wordsOfTarget: (pair at: 1)), '"
+', (((self stateOf: (pair at: 1)) at: 'text') ifNil: [ '(removed)' ]) ]) ].
 	^ McpApproval
 		kind: #write
 		tool: aCall toolName
@@ -3415,17 +3492,39 @@ replace: Claude''s version replaces theirs. keep: theirs stays, nothing is writt
 ]
 
 { #category : #approval }
+McpEndpoint >> verbOf: aCall [
+	"What a write does to its targets, as the dialog says it."
+	^ (#('remove_method' 'remove_protocol' 'remove_class' 'remove_package') includes: aCall toolName) ifTrue: [ 'remove' ] ifFalse: [ 'replace' ]
+]
+
+{ #category : #approval }
+McpEndpoint >> proposedTextOf: aTarget for: aCall [
+	"The text aCall would leave aTarget holding, for the dialog's difference: a save's source, a class's header for define_class and each of its methods' sources; empty for a removal."
+	| tool |
+	tool := aCall toolName.
+	tool = 'save_method' ifTrue: [ ^ aCall argument: 'source' ].
+	tool = 'define_class' ifFalse: [ ^ '' ].
+	(aTarget at: 'kind') == #class ifTrue: [ ^ aCall argument: 'definition' ].
+	^ ((aCall argument: 'methods') ifNil: [ #() ])
+		inject: ''
+		into: [ :found :each |
+			((self existingMethodTargetOf: each class: (aTarget at: 'class')) ifNil: [ nil ] ifNotNil: [ :target | target at: 'key' ]) = (aTarget at: 'key')
+				ifTrue: [ each at: 'source' ifAbsent: [ '' ] ]
+				ifFalse: [ found ] ]
+]
+
+{ #category : #approval }
 McpEndpoint >> ask: anApproval for: aCall [
-	"Ask the user (K.4 item 6), as the call's client can be asked: a call already in an approval task asks again in it; an approval task where the host chose it (--approval task) and the request carries the tasks extension; else, where the client declared elicitation, an InputRequiredResult whose requestState names anApproval (2026-07-28), or an elicitation/create request on the call's own stream, the call staying in flight until the answer (the legacy era); else refused approvalUnavailable: nothing is written where no dialog can be shown."
+	"Ask the user (K.4 item 6), as the call's client can be asked: a call already in an approval task asks again in it; a client that declared no elicitation is refused approvalUnavailable, the task path included (the review of slice WS-MV3, m4: the multi round-trip page forbids an elicitation the client did not declare); an approval task where the host chose it (--approval task) and the request carries the tasks extension; else an InputRequiredResult whose requestState names anApproval (2026-07-28), or an elicitation/create request on the call's own stream, the call staying in flight until the answer (the legacy era); else refused approvalUnavailable: nothing is written where no dialog can be shown."
 	aCall task isNil ifFalse: [ ^ self askAgain: anApproval inTask: aCall task for: aCall ].
-	(approvalMode == #task and: [ aCall era == #modern and: [ aCall declaresTasks and: [ aCall workspace notNil ] ] ]) ifTrue: [
-		^ self askByTask: anApproval for: aCall ].
 	aCall declaresElicitation ifFalse: [
 		^ self fail: aCall error: (Dictionary new
 			at: 'tag' put: 'approvalUnavailable';
 			at: 'text' put: aCall toolName, ' needs the user''s approval — ', (anApproval kind == #accept ifTrue: [ 'to take the project''s files as they are' ] ifFalse: [ 'it would replace a version another writer made' ]), ' —, and this client shows no approval dialog (it declares no elicitation): nothing was done. Tell the user what you would change and why; they can make the change in the browser, or approve it from a client that asks, Claude Code''s interactive session';
 			at: 'theirs' put: anApproval theirs;
 			yourself) ].
+	(approvalMode == #task and: [ aCall era == #modern and: [ aCall declaresTasks and: [ aCall workspace notNil ] ] ]) ifTrue: [
+		^ self askByTask: anApproval for: aCall ].
 	approvals at: anApproval nonce put: anApproval.
 	aCall era == #modern ifTrue: [ ^ self askByRetry: anApproval for: aCall ].
 	self askByRequest: anApproval for: aCall
@@ -3469,6 +3568,7 @@ McpEndpoint >> askByTask: anApproval for: aCall [
 	"K.4 item 6's fallback (--approval task, a request with the tasks extension): the write answered as a task in input_required, its dialog among the task's inputRequests, which tasks/update answers (updateTask:params:); meanwhile the workspace's other calls that change or run code are refused awaitingApproval (gate:)."
 	| task |
 	task := McpTask kind: #approval workspace: aCall workspace.
+	task owner: (self ownerOf: aCall exchange name: aCall clientName).
 	task approval: anApproval.
 	task call: aCall.
 	task requireInput: (anApproval inputRequestsFor: aCall version) message: 'waiting for the user''s approval'.
@@ -3497,11 +3597,26 @@ McpEndpoint >> takeClientResponse: aMessage session: aKey [
 	call := approval call.
 	(call isNil or: [ call scope ~= aKey ]) ifTrue: [ ^ self ].
 	approvals removeKey: approval nonce ifAbsent: [ nil ].
-	(calls includes: call) ifFalse: [ ^ self ].
+	((calls includes: call) and: [ call cancelling isNil ]) ifFalse: [ ^ self ].
 	answer := aMessage at: 'result' ifAbsent: [ nil ].
-	(approval decisionIn: answer) == #yes ifFalse: [ ^ self decline: call approval: approval answer: answer ].
-	call approved: approval.
-	self runHandlerOf: call
+	self settle: approval decision: (approval decisionIn: answer) answer: answer for: call
+]
+
+{ #category : #approval }
+McpEndpoint >> settle: anApproval decision: aDecision answer: anAnswerOrNil for: aCall [
+	"The one way a user's answer settles a held write, whatever brought it — the legacy era's response, an approval task's tasks/update, and later the browser page's (the administrator's decision D142, a follow-up of slice WS-MV3): the decision recorded in the approval, then the call declined on #no or resumed on #yes (resume:, which checks the files, the gate, the base and that the targets are as the dialog showed them)."
+	anApproval decide: aDecision.
+	aDecision == #yes ifFalse: [ ^ self decline: aCall approval: anApproval answer: anAnswerOrNil ].
+	aCall approved: anApproval.
+	self resume: aCall
+]
+
+{ #category : #approval }
+McpEndpoint >> resume: aCall [
+	"A write the user answered yes for, applied as a call is (the review of slice WS-MV3, m1): J.7's files check and the notice gate again — a change that came while the user answered holds it —, then its handler, which checks its base and that its targets are as the dialog showed them."
+	(self refusesForFiles: aCall) ifTrue: [ ^ self ].
+	(self gate: aCall) ifTrue: [ ^ self ].
+	self runHandlerOf: aCall
 ]
 
 { #category : #approval }
@@ -3546,11 +3661,29 @@ McpEndpoint >> task: aMethod id: anId params: someParams exchange: anExchange [
 				yourself);
 			yourself) exchange: anExchange ].
 	task := tasks at: (someParams at: 'taskId' ifAbsent: [ nil ]) ifAbsent: [ nil ].
-	task isNil ifTrue: [ ^ self respondError: anId code: -32602 message: 'Failed to retrieve task: Task not found' data: nil exchange: anExchange ].
+	"Another client's task is no task of this one's (the review of slice WS-MV3, n1)."
+	(task notNil and: [ task owner = (self ownerOf: anExchange name: (self clientNameIn: meta)) ]) ifFalse: [
+		^ self respondError: anId code: -32602 message: 'Failed to retrieve task: Task not found' data: nil exchange: anExchange ].
 	aMethod = 'tasks/get' ifTrue: [ ^ self respond: anId result: task detail era: #modern exchange: anExchange ].
 	aMethod = 'tasks/update' ifTrue: [ self updateTask: task params: someParams ].
 	aMethod = 'tasks/cancel' ifTrue: [ self cancelTask: task ].
 	self respond: anId result: Dictionary new era: #modern exchange: anExchange
+]
+
+{ #category : #tasks }
+McpEndpoint >> ownerOf: anExchangeOrNil name: aClientNameOrNil [
+	"Who makes and follows a task: the transport — the stdio stream, or HTTP — and the clientInfo name its requests give."
+	^ { anExchangeOrNil isNil ifTrue: [ #stdio ] ifFalse: [ #http ]. aClientNameOrNil }
+]
+
+{ #category : #tasks }
+McpEndpoint >> clientNameIn: aMetaOrNil [
+	"The name a request's _meta clientInfo gives, or nil."
+	| info |
+	(aMetaOrNil isKindOf: Dictionary) ifFalse: [ ^ nil ].
+	info := aMetaOrNil at: 'io.modelcontextprotocol/clientInfo' ifAbsent: [ nil ].
+	(info isKindOf: Dictionary) ifFalse: [ ^ nil ].
+	^ info at: 'name' ifAbsent: [ nil ]
 ]
 
 { #category : #tasks }
@@ -3564,12 +3697,11 @@ McpEndpoint >> updateTask: aTask params: someParams [
 	approval := aTask approval.
 	call := aTask call.
 	aTask working: 'applying the user''s answer'.
+	(aTask workspace notNil and: [ aTask workspace approvalTask == aTask ]) ifTrue: [ aTask workspace approvalTask: nil ].
 	call task: aTask.
 	call approved: nil.
 	(calls includes: call) ifFalse: [ calls add: call ].
-	(approval decisionIn: answer) == #yes ifFalse: [ ^ self decline: call approval: approval answer: answer ].
-	call approved: approval.
-	self runHandlerOf: call
+	self settle: approval decision: (approval decisionIn: answer) answer: answer for: call
 ]
 
 { #category : #tasks }
@@ -3650,6 +3782,7 @@ McpEndpoint >> watchChanges: aCall [
 		^ self finish: aCall structured: (Dictionary new at: 'workspace' put: workspace handle; at: 'watching' put: false; at: 'why' put: why; yourself) text: 'no watch task: ', why ].
 	workspace watchTask ifNotNil: [ :old | old isTerminal ifFalse: [ old complete: (self watchResultOf: workspace notices: #() why: 'replaced by a newer watch task') message: 'replaced' ] ].
 	task := McpTask kind: #watch workspace: workspace.
+	task owner: (self ownerOf: aCall exchange name: aCall clientName).
 	tasks at: task taskId put: task.
 	workspace watchTask: task.
 	self answer: aCall withTask: task
@@ -3755,23 +3888,45 @@ McpEndpoint >> clientOf: aStringOrNil [
 { #category : #approval }
 McpEndpoint >> approvesAccept: aCall [
 	"checkpoint { accept: true }: the user asked whether the unit may close with the project's files as they are (WS-RJ1's held accept behind K.4 item 6's elicitation; slice WS-MV3). True when no file differs — nothing to accept — or when the user said yes with the same files differing; else the dialog asked (or refused where none can be shown) and false answered."
-	| state paths joined approval |
+	| state paths joined digest approval |
 	state := self compareFiles.
 	state isNil ifTrue: [ ^ true ].
 	paths := self conflictsOf: nil in: state.
 	joined := paths inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ].
+	"Bound to the files' contents as the dialog showed them, the digest of their hashes the host answers (the review of slice WS-MV3, m2)."
+	digest := state at: 'digest' ifAbsent: [ joined ].
 	approval := self answeredApprovalOf: aCall.
 	approval == #refused ifTrue: [ ^ false ].
-	(approval notNil and: [ ((approval targets first) at: 2) = joined ]) ifTrue: [ ^ true ].
+	(approval notNil and: [ ((approval targets first) at: 3) = digest ]) ifTrue: [ ^ true ].
 	self ask: (McpApproval
 			kind: #accept
 			tool: 'checkpoint'
 			arguments: aCall arguments
 			workspace: (aCall argument: 'workspace')
-			targets: { { 'files'. joined. 0 } }
+			targets: { { 'files'. joined. digest } }
 			message: 'Claude asks to close unit ', unit printString, ' with the project''s files as they are, which differ from the image: ', joined, '. The unit''s snapshot then holds these files while the image keeps its own version of them (a hand edit or a rewind stays in the files). accept: close the unit over them. keep: leave the unit open; rewind_image would rebuild the image from the files.'
 			choices: { 'accept'. 'keep'. 'close the unit over the files as they are'. 'leave the unit open' }
 			theirs: nil)
 		for: aCall.
 	^ false
+]
+
+{ #category : #bases }
+McpEndpoint >> restoreWriters: someEntries [
+	"The record of latest writers as the change journal left it (the review of slice WS-MV3, m5): each entry the host read — { key, writer, seq, time, kind }, the latest change of each target the session's journal, or the session's before, names — kept unless I hold a newer one. A workspace's writes are restored too: its handle does not outlive its image, so every workspace of this one counts them as another writer's — Claude is asked again about what it wrote before a restart, the safe side —, said 'before the restart'. The epoch is 0, since a new image counts its own (the base's check then rests on the hash)."
+	(someEntries isKindOf: Array) ifFalse: [ ^ self ].
+	someEntries do: [ :each | | writer session |
+		writer := each at: 'writer' ifAbsent: [ nil ].
+		session := SystemChange sessionWordOf: writer.
+		(session notNil and: [ (lastWriters includesKey: (each at: 'key' ifAbsent: [ nil ])) not ]) ifTrue: [
+			lastWriters at: (each at: 'key') put: (Dictionary new
+				at: 'writer' put: writer;
+				at: 'session' put: session;
+				at: 'seq' put: (each at: 'seq' ifAbsent: [ 0 ]);
+				at: 'epoch' put: 0;
+				at: 'at' put: ((each at: 'time' ifAbsent: [ nil ]) ifNil: [ SystemClock wallMillis ]);
+				at: 'by' put: (self wordsOfWriter: writer), ' (before the restart)';
+				at: 'kind' put: ((each at: 'kind' ifAbsent: [ nil ]) ifNil: [ 'methodChanged' ]);
+				at: 'restored' put: true;
+				yourself) ] ]
 ]

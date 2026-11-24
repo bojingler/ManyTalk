@@ -6,7 +6,7 @@ The endpoint answers tasks/get with detailOn: (the task's DetailedTask: its fiel
 Class {
 	#name : #McpTask,
 	#superclass : #IdentityObject,
-	#instVars : [ 'taskId', 'kind', 'workspace', 'status', 'statusMessage', 'created', 'updated', 'ttl', 'poll', 'result', 'inputRequests', 'call', 'deadline', 'approval', 'ended' ],
+	#instVars : [ 'taskId', 'kind', 'workspace', 'status', 'statusMessage', 'created', 'updated', 'ttl', 'poll', 'result', 'inputRequests', 'call', 'deadline', 'approval', 'ended', 'owner' ],
 	#category : 'Mcp-Server'
 }
 
@@ -101,6 +101,17 @@ McpTask >> setKind: aKind workspace: aWorkspace [
 	ttl := kind == #watch ifTrue: [ self class watchMillis + self class keepMillis ] ifFalse: [ McpApproval lifetimeMillis + self class keepMillis ].
 	deadline := SystemClock monotonicMillis + (kind == #watch ifTrue: [ self class watchMillis ] ifFalse: [ McpApproval lifetimeMillis ]).
 	ended := nil
+]
+
+{ #category : #accessing }
+McpTask >> owner [
+	"The client that made me — { #stdio or #http. its clientInfo name } —, the one whose tasks/get, tasks/update and tasks/cancel I answer (the review of slice WS-MV3, n1): over stdio the one client of the pipes; over HTTP every holder of the MCP token is one client (D.3), so the name tells two clients of one server apart, a name and no credential."
+	^ owner
+]
+
+{ #category : #accessing }
+McpTask >> owner: aPair [
+	owner := aPair
 ]
 
 { #category : #accessing }

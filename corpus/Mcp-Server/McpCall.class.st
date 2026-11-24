@@ -4,7 +4,7 @@ Since slice WS-MV3 (ADR-035 K.4; the administrator's decision D140) also: the cl
 Class {
 	#name : #McpCall,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progressCount', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'sent', 'limitMillis', 'testsDone', 'capMillis', 'capDeadline', 'filesChanged', 'capabilities', 'requestState', 'inputResponses', 'readBase', 'approved', 'task' ],
+	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progressCount', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'sent', 'limitMillis', 'testsDone', 'capMillis', 'capDeadline', 'filesChanged', 'capabilities', 'requestState', 'inputResponses', 'readBase', 'approved', 'task', 'clientName' ],
 	#category : 'Mcp-Server'
 }
 
@@ -316,6 +316,17 @@ McpCall >> declaresTasks [
 	extensions := self capabilities at: 'extensions' ifAbsent: [ nil ].
 	(extensions isKindOf: Dictionary) ifFalse: [ ^ false ].
 	^ extensions includesKey: 'io.modelcontextprotocol/tasks'
+]
+
+{ #category : #approval }
+McpCall >> clientName [
+	"The name the request's clientInfo gives (a modern request's _meta), or nil: who made a task (McpTask >> owner)."
+	^ clientName
+]
+
+{ #category : #approval }
+McpCall >> clientName: aStringOrNil [
+	clientName := (aStringOrNil isKindOf: String) ifTrue: [ aStringOrNil ] ifFalse: [ nil ]
 ]
 
 { #category : #approval }

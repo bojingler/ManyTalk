@@ -31,6 +31,17 @@ Class {
 	#category : 'System'
 }
 
+{ #category : #accessing }
+SystemChange class >> sessionWordOf: aWriterOrNil [
+	"The session part of a writer word — 'workspace w…', 'browser session 3', 'mcp' —, an evaluation's included ('evaluation in browser session 3' is browser session 3's), or nil for none, 'evaluation' and 'recovery' (slice WS-MV1; the review of slice WS-MV3, M1, which asks it of a method's last writer)."
+	| prefix |
+	(aWriterOrNil isKindOf: String) ifFalse: [ ^ nil ].
+	prefix := 'evaluation in '.
+	(aWriterOrNil beginsWith: prefix) ifTrue: [ ^ aWriterOrNil copyFrom: prefix size + 1 to: aWriterOrNil size ].
+	(aWriterOrNil = 'evaluation' or: [ aWriterOrNil = 'recovery' ]) ifTrue: [ ^ nil ].
+	^ aWriterOrNil
+]
+
 { #category : #'instance creation' }
 SystemChange class >> kind: aKind className: aName side: aSide selector: aSelector epoch: anEpoch [
 	"The change with the five fields of ADR-014 §5 given, no method, and the origin and the writer of the process that builds it (kind:className:side:selector:epoch:method:)."
@@ -346,12 +357,7 @@ SystemChange >> writer [
 { #category : #accessing }
 SystemChange >> sessionWord [
 	"The session part of the writer — 'workspace w…', 'browser session 3', 'mcp' —, an evaluation's included ('evaluation in browser session 3' is browser session 3's), or nil: what a dependent's owner names (CodeDependent >> owner; slice WS-MV1)."
-	| prefix |
-	writer isNil ifTrue: [ ^ nil ].
-	prefix := 'evaluation in '.
-	(writer beginsWith: prefix) ifTrue: [ ^ writer copyFrom: prefix size + 1 to: writer size ].
-	(writer = 'evaluation' or: [ writer = 'recovery' ]) ifTrue: [ ^ nil ].
-	^ writer
+	^ self class sessionWordOf: writer
 ]
 
 { #category : #testing }

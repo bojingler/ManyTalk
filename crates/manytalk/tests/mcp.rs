@@ -1294,6 +1294,18 @@ fn notices_the_gate_the_approval_and_the_watch_task_over_real_pipes() {
         ),
     );
     assert!(first.contains("\"isError\":false"), "{first}");
+    // A method A alone writes, which B reads before its watch.
+    let watched = mcp.ask(
+        30,
+        &modern_call(
+            30,
+            "save_method",
+            &format!(
+                r#"{{"workspace":"{a}",{fixture},"source":"mcpPipeWatched ^ 1","base":"absent"}}"#
+            ),
+        ),
+    );
+    assert!(watched.contains("\"isError\":false"), "{watched}");
     let read = mcp.ask(
         4,
         &modern_call(
@@ -1368,31 +1380,49 @@ fn notices_the_gate_the_approval_and_the_watch_task_over_real_pipes() {
     );
     assert!(init.contains("2025-11-25"), "{init}");
     mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
-    let theirs = mcp.ask(
-        13,
-        &modern_call(
-            13,
+    // An evaluation of A's does not replace B's version (the review of slice WS-MV3, M1): it
+    // is refused inside the evaluation; A's save_method on its base asks the user.
+    let install = |id: u32| {
+        modern_call(
+            id,
             "evaluate",
             &format!(
                 r#"{{"workspace":"{a}","source":"McpEndpointFixture addSelector: #mcpPipe withMethod: (Compiler compile: 'mcpPipe ^ 4' in: McpEndpointFixture classified: nil). 0"}}"#
             ),
-        ),
-    );
-    let theirs = if theirs.contains("dependenciesChanged") {
-        mcp.ask(
-            14,
-            &modern_call(
-                14,
-                "evaluate",
-                &format!(
-                    r#"{{"workspace":"{a}","source":"McpEndpointFixture addSelector: #mcpPipe withMethod: (Compiler compile: 'mcpPipe ^ 4' in: McpEndpointFixture classified: nil). 0"}}"#
-                ),
-            ),
         )
+    };
+    let theirs = mcp.ask(13, &install(13));
+    let theirs = if theirs.contains("dependenciesChanged") {
+        mcp.ask(14, &install(14))
     } else {
         theirs
     };
-    assert!(theirs.contains("\"isError\":false"), "{theirs}");
+    assert!(theirs.contains("CodeChangeConflict"), "{theirs}");
+    let a_read = mcp.ask(
+        40,
+        &modern_call(
+            40,
+            "method_source",
+            &format!(r#"{{"workspace":"{a}",{fixture},"selector":"mcpPipe"}}"#),
+        ),
+    );
+    let a_arguments = format!(
+        r#"{{"workspace":"{a}",{fixture},"source":"mcpPipe ^ 4","base":"{}"}}"#,
+        base_of(&a_read)
+    );
+    let a_asked = mcp.ask(41, &call_with(41, "save_method", &a_arguments, ASKING, ""));
+    let a_state = json_string(&a_asked, "requestState").expect("A's requestState");
+    let a_saved = mcp.ask(
+        42,
+        &call_with(
+            42,
+            "save_method",
+            &a_arguments,
+            ASKING,
+            &format!(r#""requestState":"{a_state}",{answer}"#),
+        ),
+    );
+    assert!(a_saved.contains("\"isError\":false"), "{a_saved}");
     let again = mcp.ask(
         15,
         &legacy_call(
@@ -1417,6 +1447,15 @@ fn notices_the_gate_the_approval_and_the_watch_task_over_real_pipes() {
     let legacy = mcp.response(16);
     assert!(legacy.contains("\"isError\":false"), "{legacy}");
     // The watch task: completed once A changes what B read, its result delivering nothing.
+    let b_watched = mcp.ask(
+        31,
+        &modern_call(
+            31,
+            "method_source",
+            &format!(r#"{{"workspace":"{b}",{fixture},"selector":"mcpPipeWatched"}}"#),
+        ),
+    );
+    assert!(b_watched.contains("mcpPipeWatched ^ 1"), "{b_watched}");
     let watch = mcp.ask(
         17,
         &call_with(
@@ -1430,7 +1469,7 @@ fn notices_the_gate_the_approval_and_the_watch_task_over_real_pipes() {
     assert!(watch.contains("\"resultType\":\"task\""), "{watch}");
     let task = json_string(&watch, "taskId").expect("a task id");
     let theirs = format!(
-        r#"{{"workspace":"{a}","source":"McpEndpointFixture addSelector: #mcpPipe withMethod: (Compiler compile: 'mcpPipe ^ 6' in: McpEndpointFixture classified: nil). 0"}}"#
+        r#"{{"workspace":"{a}","source":"McpEndpointFixture addSelector: #mcpPipeWatched withMethod: (Compiler compile: 'mcpPipeWatched ^ 2' in: McpEndpointFixture classified: nil). 0"}}"#
     );
     let changed = mcp.ask(18, &modern_call(18, "evaluate", &theirs));
     if changed.contains("dependenciesChanged") {
@@ -1458,7 +1497,7 @@ fn notices_the_gate_the_approval_and_the_watch_task_over_real_pipes() {
         std::thread::sleep(Duration::from_millis(50));
     };
     assert!(done.contains("\"delivered\":false"), "{done}");
-    assert!(done.contains("mcpPipe"), "{done}");
+    assert!(done.contains("mcpPipeWatched"), "{done}");
     let other = mcp.ask(
         200,
         &call_with(
