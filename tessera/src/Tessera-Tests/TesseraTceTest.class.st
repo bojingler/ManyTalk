@@ -1,0 +1,110 @@
+"TesseraTce against TESSERA's reproducibility part, edition 16 (spec/TESSERA-A1-edition-16-vectors.json): TCE-01 to TCE-14 encoded byte for byte, their SHA-384 digests as the vector file states them, decoded back; TCE-BAD-01 to TCE-BAD-10 refused, each for its own reason. And the port's float type (decision T12), whose vectors are the port's own: CBOR's binary64 item for 1.5, 0.0, -0.0, infinity and the one NaN, decoded back; half and single precision and a NaN of another payload refused. The float tests skip while Float lacks ieeeBytes (hood item H9)."
+Class {
+	#name : #TesseraTceTest,
+	#superclass : #TestCase,
+	#category : 'Tessera-Tests'
+}
+
+{ #category : #helpers }
+TesseraTceTest >> assertRefused: aHexString named: anId [
+	| outcome |
+	outcome := [ TesseraTce decode: (self bytes: aHexString). 'accepted' ]
+		on: TesseraEncodingError
+		do: [ :e | e return: e messageText ].
+	self assert: (outcome beginsWith: 'TCE-1 refuses: ') description: anId , ': ' , outcome
+]
+
+{ #category : #vectors }
+TesseraTceTest >> badVectors [
+	"TCE-BAD-01 to TCE-BAD-10: inputs a decoder must refuse."
+	^ #('1817' 'a203040102' '6161' 'f93c00' '9f01ff' 'c24101' 'c2420001' 'a201020103' 'c101' '0000')
+]
+
+{ #category : #helpers }
+TesseraTceTest >> bytes: aHexString [
+	^ TesseraTce bytesFromHex: aHexString
+]
+
+{ #category : #helpers }
+TesseraTceTest >> skipWithoutIeeeBytes [
+	(Float canUnderstand: #ieeeBytes)
+		ifFalse: [ self skip: 'needs Float >> ieeeBytes and Float class >> fromIeeeBytes: (ADR-T01 H9)' ]
+]
+
+{ #category : #vectors }
+TesseraTceTest >> tceVectors [
+	"TCE-01 to TCE-14: id, value, hex, SHA-384 of the hex's bytes."
+	| map |
+	map := Dictionary new.
+	map at: 3 put: 4; at: 1 put: 2.
+	^ {
+		{ 'TCE-01'. 0. '00'. 'bec021b4f368e3069134e012c2b4307083d3a9bdd206e24e5f0d86e13d6636655933ec2b413465966817a9c208a11717' }.
+		{ 'TCE-02'. 23. '17'. 'e9d93fbaf0a1b2a426fa5deb8ddfda2a79ea8bc59de5617c12614727fe75973a18ff5bcfa20c4b001af77d64771c31ba' }.
+		{ 'TCE-03'. 24. '1818'. '36e5d1f4342895f57a3baa9af5369a58bc69f682597f7161b09e09ccb435c448f087e33211c0a206c60f459052ad2399' }.
+		{ 'TCE-04'. -1. '20'. '588016eb10045dd85834d67d187d6b97858f38c58c690320c4a64e0c2f92eebd9f1bd74de256e8268815905159449566' }.
+		{ 'TCE-05'. (1 bitShift: 64) - 1. '1bffffffffffffffff'. '9fc3e9ec47a5e34c1f8b74e0321384d27f2b0ea95893505b447f01d0f4792b9162593208b79c86bb40edf44bd4ff451c' }.
+		{ 'TCE-06'. 1 bitShift: 64. 'c249010000000000000000'. '97cda515521f9bde942b97883eb88867bd6fa1812b7954306ab164febfbde238bae334542dace87f2af483b55ac0eeb6' }.
+		{ 'TCE-07'. (1 bitShift: 64) negated. '3bffffffffffffffff'. '817876637a42f4ef718a946b2abfc566a94baf9fb7cd039ee2d21ee24078f1f290097550828bfc3af6d1fc60b11c062b' }.
+		{ 'TCE-08'. (1 bitShift: 64) negated - 1. 'c349010000000000000000'. '727cd4d6dc675ca6b3a677f0aa6ed6531f71a664e750dcccd41cf881e42bb3b95965a21a78ac4b28609a22a49aa97f2c' }.
+		{ 'TCE-09'. nil. 'f6'. '30ca31901978f4e90ec93f0dbfd04c087e8ff367ae0ca991df9631290133f9ca633efbf5fbb667bdc9c3888165a7a6b4' }.
+		{ 'TCE-10'. false. 'f4'. '98e2f9f75893f2238afd48c7a087ba9ec70ea6a6308853066b970fbdd8c665619180bec81ec8484b22bac423e85e8e60' }.
+		{ 'TCE-11'. true. 'f5'. 'd4446f8e23ca22e0a59747452d32a1bee70081405c25b16be1208804233712048227001f37b675e55f76c3680a27ec96' }.
+		{ 'TCE-12'. #[]. '40'. '0d7bd85ff682db03ea1a3d64ace8a89d5cc253a350ed7ab0de6b3db08d20e8d675c21e9ee402a3e224bfee2f4303cb0d' }.
+		{ 'TCE-13'. #(1 #(2 3)). '8201820203'. '28e161672ce8ab8e6bde0aef86dcc41c39ea27c131a0e4e05e2a8e2a0ea475cb373047f4c832f694bd42398f6c41677b' }.
+		{ 'TCE-14'. map. 'a201020304'. '27d51883651b4f9305a56a4f9b173b510a9eed73de082fd9c562263d87005fe03f410d7fccc4aa5e9752ed749c1fae97' } }
+]
+
+{ #category : #tests }
+TesseraTceTest >> testANanOfAnotherPayloadIsRefused [
+	"T12: one NaN; a NaN of another payload decodes to the one NaN, whose bytes differ, so it is not canonical."
+	self skipWithoutIeeeBytes.
+	self assertRefused: 'fb7ff8000000000001' named: 'a NaN with another payload'.
+	self assertRefused: 'fbfff8000000000000' named: 'a negative NaN'
+]
+
+{ #category : #tests }
+TesseraTceTest >> testFloatsAreBinary64Items [
+	"T12, the port's own vectors."
+	self skipWithoutIeeeBytes.
+	{ { 1.5. 'fb3ff8000000000000' }. { 0.0. 'fb0000000000000000' }. { -0.0. 'fb8000000000000000' }.
+	  { Float infinity. 'fb7ff0000000000000' }. { Float nan. 'fb7ff8000000000000' } }
+		do: [ :vector |
+			self
+				assert: (TesseraTce encode: (vector at: 1)) = (self bytes: (vector at: 2))
+				description: (vector at: 2) , ' is not reproduced' ].
+	self assert: (TesseraTce decode: (self bytes: 'fb3ff8000000000000')) = 1.5.
+	self assert: (TesseraTce decode: (self bytes: 'fb8000000000000000')) isNegativeZero.
+	self deny: (TesseraTce decode: (self bytes: 'fb0000000000000000')) isNegativeZero.
+	self assert: (TesseraTce decode: (self bytes: 'fb7ff8000000000000')) isNaN
+]
+
+{ #category : #tests }
+TesseraTceTest >> testHalfAndSinglePrecisionAreRefused [
+	"T12: the binary64 item alone."
+	self assertRefused: 'f93c00' named: 'half precision'.
+	self assertRefused: 'fa3fc00000' named: 'single precision'
+]
+
+{ #category : #tests }
+TesseraTceTest >> testTheDecoderRefusesWhatIsNotCanonical [
+	self badVectors doWithIndex: [ :hex :index |
+		self assertRefused: hex named: 'TCE-BAD-' , index printString ]
+]
+
+{ #category : #tests }
+TesseraTceTest >> testTheTceVectorsAreReproduced [
+	self tceVectors do: [ :vector | | bytes |
+		bytes := TesseraTce encode: (vector at: 2).
+		self assert: bytes = (self bytes: (vector at: 3)) description: (vector at: 1) , ' is not reproduced'.
+		self
+			assert: (TesseraSha384 digestOf: bytes) = (self bytes: (vector at: 4))
+			description: (vector at: 1) , ': its SHA-384 is not the vector file''s' ]
+]
+
+{ #category : #tests }
+TesseraTceTest >> testTheTceVectorsDecodeToTheirValues [
+	self tceVectors do: [ :vector |
+		self
+			assert: (TesseraTce decode: (self bytes: (vector at: 3))) = (vector at: 2)
+			description: (vector at: 1) , ' does not decode to its value' ]
+]
