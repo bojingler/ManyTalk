@@ -1492,6 +1492,62 @@ ToolSessionTest >> testPushesCodeChangesToSubscribedSessions [
 ]
 
 { #category : #tests }
+ToolSessionTest >> testStreamsChangesWithTheirSeqOriginAndPackage [
+	"changes.subscribe { since } (ADR-035 K.3; slice WS-MV1): the reply names the seq published last; a change after since is replayed from the notifier's ring, every later one pushed as changes.changed with code.changed's fields and seq, package, origin (the writer, in the change journal's words) and workspace; a change no record announced — through a primitive method of a program's own name — is pushed as changes.gap { lost } after the notifier's first flush (the review's M1); the reply names the stream's life and every event its time (n3, m3); a mistyped since is a badRequest; after changes.unsubscribe nothing more arrives."
+	| var watcher var base var reply var events var gaps |
+	[ watcher := ToolSession on: connection.
+	base := SystemChangeNotifier latestSeq.
+	self install: 'toolStreamed ^ 0' in: ToolSessionEditFixture.
+	connection queue: '{"id": 1, "op": "changes.subscribe", "args": {"since": ', base printString, '}}'.
+	watcher step.
+	reply := connection sentObjects detect: [ :each | (each at: 'id' ifAbsent: [ nil ]) = 1 ].
+	self assert: ((reply at: 'result') at: 'seq') > base.
+	self assert: watcher isSubscribedToStream.
+	ChangeJournal writer: 'browser session 9' during: [ self install: 'toolStreamed ^ 1' in: ToolSessionEditFixture ].
+	SystemChangeNotifier flush.
+	SystemChangeNotifier flush.
+	self assert: watcher pump.
+	ToolSessionEditFixture class
+		addSelector: #sneakInstall:with:
+		withMethod: (Compiler compile: 'sneakInstall: aSelector with: aMethod <primitive: #behaviorInstallMethod> ^ nil' in: ToolSessionEditFixture class classified: #checks).
+	SystemChangeNotifier flush.
+	self assert: watcher pump.
+	ToolSessionEditFixture sneakInstall: #toolUnannounced with: (Compiler compile: 'toolUnannounced ^ 2' in: ToolSessionEditFixture classified: #checks).
+	SystemChangeNotifier flush.
+	self assert: watcher pump.
+	events := (connection sentObjects select: [ :each | (each at: 'event' ifAbsent: [ nil ]) = 'changes.changed' ]) collect: [ :each | each at: 'data' ].
+	events := events select: [ :each | (each at: 'selector') = 'toolStreamed' ].
+	self assert: #('methodAdded' 'methodChanged') equals: (events collect: [ :each | each at: 'kind' ]) asArray.
+	self assert: #('class' 'epoch' 'kind' 'origin' 'package' 'selector' 'seq' 'side' 'time' 'workspace') equals: (self keysOf: events first).
+	self assert: ((events at: 2) at: 'time') isInteger.
+	self assert: ((reply at: 'result') at: 'life') isInteger.
+	self assert: ((events at: 1) at: 'seq') + 1 <= ((events at: 2) at: 'seq').
+	self assert: ((events at: 1) at: 'seq') > base.
+	self assert: 'Web-Tools' equals: ((events at: 2) at: 'package').
+	self assert: 'browser session 9' equals: ((events at: 2) at: 'origin').
+	self assert: ((events at: 1) at: 'origin') isNil.
+	gaps := (connection sentObjects select: [ :each | (each at: 'event' ifAbsent: [ nil ]) = 'changes.gap' ]) collect: [ :each | each at: 'data' ].
+	self assert: 1 equals: gaps size.
+	self assert: 1 equals: (gaps first at: 'lost').
+	connection queue: '{"id": 2, "op": "changes.subscribe", "args": {"since": -1}}'.
+	watcher step.
+	self assert: 'badRequest' equals: (((connection sentObjects detect: [ :each | (each at: 'id' ifAbsent: [ nil ]) = 2 ]) at: 'error') at: 'tag').
+	connection queue: '{"id": 3, "op": "changes.unsubscribe", "args": {}}'.
+	watcher step.
+	self deny: watcher isSubscribedToStream.
+	self install: 'toolStreamed ^ 3' in: ToolSessionEditFixture.
+	SystemChangeNotifier flush.
+	self assert: watcher pump.
+	self assert: 2 equals: (connection sentObjects count: [ :each | (each at: 'event' ifAbsent: [ nil ]) = 'changes.changed' and: [ ((each at: 'data') at: 'selector') = 'toolStreamed' ] ]) ]
+		ensure: [
+			self removeSelector: #toolStreamed from: ToolSessionEditFixture.
+			(ToolSessionEditFixture includesSelector: #toolUnannounced) ifTrue: [ ToolSessionEditFixture removeSelector: #toolUnannounced ].
+			(ToolSessionEditFixture class includesSelector: #sneakInstall:with:) ifTrue: [ ToolSessionEditFixture class removeSelector: #sneakInstall:with: ].
+			SystemChangeNotifier flush.
+			SystemChangeNotifier flush ]
+]
+
+{ #category : #tests }
 ToolSessionTest >> testExportsAClassAndAPackageAsTonel [
 	"code.export { name } → { tonel, files } (D.1): a class's file in the corpus's form — the comment, the header, every own method under its category, the class side first — read back by the Rust Tonel reader as the corpus file; notFound and badRequest. The one tiny fixture class keeps the render light under GC stress (rendering is allocation-heavy); crates/manytalk/tests/export.rs covers a large class, a package's { tonel, files } and a cross-package extension file headless, where no GC stress applies."
 	| result file text |

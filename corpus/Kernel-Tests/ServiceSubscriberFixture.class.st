@@ -1,4 +1,4 @@
-"Fixture of TranscriptServiceTest and SystemChangeNotifierTest (ADR-014 §5, ADR-017 J): an actor behaviour subscribed to a system service. It records what the service publishes — transcriptOutput: aString, systemChanged: aSystemChange — into a SharedReference given as its spawn arguments, cell 1 the count and the cells after it the entries, so a test reads from outside the actor what reached it."
+"Fixture of TranscriptServiceTest, SystemChangeNotifierTest and CodeRegistryTest (ADR-014 §5, ADR-017 J; ADR-035 K.2): an actor behaviour subscribed to a system service, or a dependent of a code aspect. It records what the service publishes — transcriptOutput: aString, systemChanged: aSystemChange, and update: aKind with: aParameter from: aModel as the read-only { aKind. aParameter. aModel } — into a SharedReference given as its spawn arguments, cell 1 the count and the cells after it the entries, so a test reads from outside the actor what reached it."
 Class {
 	#name : #ServiceSubscriberFixture,
 	#superclass : #IdentityObject,
@@ -36,4 +36,10 @@ ServiceSubscriberFixture >> transcriptOutput: aString [
 ServiceSubscriberFixture >> systemChanged: aSystemChange [
 	"What SystemChangeNotifier sends an actor subscriber."
 	self note: aSystemChange
+]
+
+{ #category : #dependents }
+ServiceSubscriberFixture >> update: aKind with: aParameter from: aModel [
+	"What the dependency registry sends an actor dependent (ADR-035 K.2; slice WS-MV1)."
+	self note: { aKind. aParameter. aModel } asReadOnlyCopy
 ]

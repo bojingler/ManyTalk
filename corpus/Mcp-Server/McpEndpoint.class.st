@@ -10,7 +10,7 @@ The transcript (E.5; McpTranscript): I subscribe one queue with the Transcript s
 
 Changes made by evaluation (F.3, the administrator's decision D119 question 6 (b)): I subscribe one queue with SystemChangeNotifier, counting what it misses (subscribeCountingGaps:); a change record no tool's request made (SystemChange >> isThroughTools false) — a method an evaluation installed, a global it bound, an evaluation's own PackageManager apply: — is the image's alone: it is listed in image_info's changesNotWritten and in the next reply's notWritten, and a save through the tools of the same method takes it off the list.
 
-The change journal's seam (J.9; ChangeJournal). Every such record is recorded through ChangeJournal record: as an #installed entry (the method from the record itself), and a gap mark of the feed — records it had no room for — as a #gap entry, which every workspace's next report and the next reply's notWritten tell, so that no record is lost silently (takeGap:); PackageManager's turn records the tools' code changes, my session the files written and the evaluations. Before I answer a call, the feed is drained, SystemChangeNotifier flushed — so every record published before, or its gap mark, is on the feed —, the feed drained again and the journal settled (ChangeJournal settle): every tool reply waits for its journal entries. What an evaluation changes through a code-modification primitive announces nothing and is not itemized (ChangeJournal's class comment). I count my calls in flight (callsInFlight) and know my quiet points: each moment the count falls to none (quietPoints, lastQuietMillis, isQuiet).
+The change journal's seam (J.9; ChangeJournal). Every such record is recorded through ChangeJournal record: as an #installed entry (the method from the record itself), and a gap mark of the feed — records it had no room for — as a #gap entry, which every workspace's next report and the next reply's notWritten tell, so that no record is lost silently (takeGap:); PackageManager's turn records the tools' code changes, my session the files written and the evaluations. Before I answer a call, the feed is drained, SystemChangeNotifier flushed — so every record published before, or its gap mark, is on the feed —, the feed drained again and the journal settled (ChangeJournal settle): every tool reply waits for its journal entries. What an evaluation changes through a code-modification primitive's own selector announces itself since slice WS-MV1 and is an #installed entry like any record (takeChange:); a private primitive method's change announces nothing, and reaches the journal as the notifier's gap mark, a #gap entry (ChangeJournal's class comment). I count my calls in flight (callsInFlight) and know my quiet points: each moment the count falls to none (quietPoints, lastQuietMillis, isQuiet).
 
 Recovery (ADR-035 J.3 to J.7; the administrator's decision D122; slice WS-RJ1). Under a project whose host keeps a change journal (SystemJournal recovery answers its record), my start spawns the recorder (McpJournal) and installs it, and closes the start unit — after a recovery, once the #recovered entry is recorded and the methods evaluations installed are installed again (reinstall:), their records journaled. checkpoint arms an end intent (one with background tasks is held) and a quiet point after one closes the unit when anything was journaled since (closeUnitIfDue: the snapshot in the sources writer's turn, then a #unitClosed entry); its answer carries no content. Before every tool call the sources root is compared with the last snapshot and my writes since (refusesForFiles:): a file that no longer matches refuses the calls that write its target alone — a class's file or extension files, a package's directory (targetsOf:; J.7 per target, ADR-035 K.6, D140) — naming the unit the files match, and every other reply reports it; a file a removal's reply asked to delete is expected absent (expectDeletion:), and no unit closes over a difference: the model is told to ask the user, and accepting the files as they are waits for WS-MV3's approval by MCP elicitation (D140, K4). rewind_image ends my serving with a restart request (restartRequest, which McpStdio >> serve answers): the host recovers the files and serves a new image, which answers the call with the report (adoptPending:). replay_entry and replay_unit make an offered entry again (replay:for:): a code change through my session expecting its target's prior state, an installed method unwritten, an evaluation never. The report goes into the next reply and image_info; a journal closed at its cap is said in every reply.
 
@@ -929,9 +929,10 @@ McpEndpoint >> takeBrowserCancel: aPid [
 
 { #category : #workspaces }
 McpEndpoint >> close: aWorkspace [
-	"Close aWorkspace (C.4): its handle answers closed from now on, its queued calls and its call in its session are answered closed — nothing for one the client cancelled —, its running request is cancelled through its session's own request and its channel ended, so that the session retires once nothing runs, closing its evaluator. I do not wait for that (serveClosing does): a front process that has not ended within closeGraceMillis is cancelled."
+	"Close aWorkspace (C.4): its handle answers closed from now on, its queued calls and its call in its session are answered closed — nothing for one the client cancelled —, its running request is cancelled through its session's own request and its channel ended, so that the session retires once nothing runs, closing its evaluator. I do not wait for that (serveClosing does): a front process that has not ended within closeGraceMillis is cancelled. Its registrations in the dependency registry end with it (ADR-035 K.2; slice WS-MV1: SystemChangeNotifier releaseDependent:, the owner 'workspace' and its handle) — the idle close and my stop close it here too."
 	(workspaces includes: aWorkspace) ifFalse: [ ^ self ].
 	workspaces remove: aWorkspace.
+	SystemChangeNotifier releaseDependent: 'workspace ', aWorkspace handle.
 	self withdraw: aWorkspace.
 	closedHandles addLast: aWorkspace handle.
 	closedHandles size > self class closedHandlesLimit ifTrue: [ closedHandles removeFirst ].
@@ -1803,7 +1804,7 @@ McpEndpoint >> takeGap: anInteger [
 
 { #category : #draining }
 McpEndpoint >> takeChange: aSystemChange [
-	"One change record: noted for every workspace it was not made for (C.4's report); one the tools did not make — the direct path, an evaluation's own PackageManager apply: — recorded through the journal's one seam as an #installed entry and listed as not written (F.3), one the tools made taking the same method off that list."
+	"One change record: noted for every workspace it was not made for (C.4's report); one the tools did not make — the direct path, an evaluation's own PackageManager apply: — recorded through the journal's one seam as an #installed entry and listed as not written (F.3), one the tools made taking the same method off that list. WS-RJ1's seam under ADR-035 K.9 (slice WS-MV1): since the code-modification primitives' own selectors announce (primAddSelector:withMethod:, primDefine:, primBind, …), what an evaluation changes through them, which the journal's reader found by the epoch's advances alone, arrives here as a record and becomes an #installed entry naming its writer (ChangeJournalEntry installed:); what the private primitive methods change, announcing nothing, arrives as the notifier's gap mark (takeGap:, a #gap entry), and the reader's comparison of an evaluation's epochs with the entries stays the backstop."
 	| description |
 	description := self describeChange: aSystemChange.
 	workspaces do: [ :each | aSystemChange origin = each handle ifFalse: [ each noteChange: description ] ].
@@ -1824,7 +1825,7 @@ McpEndpoint >> describeChange: aSystemChange [
 		at: 'selector' put: (aSystemChange selector ifNil: [ nil ] ifNotNil: [ :each | each asString ]);
 		at: 'epoch' put: aSystemChange epoch;
 		at: 'workspace' put: aSystemChange origin;
-		at: 'package' put: (self packageOfChange: aSystemChange);
+		at: 'package' put: (aSystemChange package ifNil: [ self packageOfChange: aSystemChange ] ifNotNil: [ :each | each asString ]);
 		at: 'byEvaluation' put: aSystemChange isThroughTools not;
 		yourself
 ]
@@ -2159,7 +2160,7 @@ McpEndpoint >> summaryOfRecovery: aReport [
 
 { #category : #journal }
 McpEndpoint >> textOfRecovery: aReport [
-	"A recovery's report as lines for the model."
+	"A recovery's report as lines for the model: the files, the methods installed again, the entries offered, and — since the review of slice WS-MV1 (m5), now that an evaluation's primDefine:, primBind and kin announce and leave #installed entries — the changes of classes and globals recovery does not make again, notRecovered, at most notRecoveredListed of them, and the evaluations no entry itemizes."
 	| text files count |
 	files := aReport at: 'files' ifAbsent: [ nil ].
 	count := [ :key | (files isKindOf: Dictionary) ifTrue: [ (files at: key ifAbsent: [ #() ]) size ] ifFalse: [ 0 ] ].
@@ -2173,10 +2174,26 @@ Offered (replay_entry { seq } or replay_unit { unit }; an evaluation is never ru
 		((offered values reject: [ :each | replayed includes: (each at: 'seq') ]) sorted: [ :a :b | (a at: 'seq') <= (b at: 'seq') ]) do: [ :each |
 			text nextPutAll: '
   seq '; nextPutAll: (each at: 'seq') printString; nextPutAll: ' unit '; nextPutAll: (each at: 'unit') printString; nextPutAll: ' '; nextPutAll: (self textOfOffer: each) ] ].
+	(aReport at: 'notRecovered' ifAbsent: [ #() ]) isEmpty ifFalse: [ | listed |
+		listed := aReport at: 'notRecovered'.
+		text nextPutAll: '
+Not recovered — classes and globals evaluations declared, defined, changed, bound or removed, which recovery does not make again (make them again if you need them):'.
+		(listed copyFrom: 1 to: (listed size min: self class notRecoveredListed)) do: [ :each |
+			text nextPutAll: '
+  seq '; nextPutAll: (each at: 'seq' ifAbsent: [ '?' ]) printString; nextPutAll: ' '; nextPutAll: (each at: 'kind' ifAbsent: [ '' ]) asString; nextPutAll: ' '; nextPutAll: ((each at: 'className' ifAbsent: [ '' ]) ifNil: [ '' ]) asString ].
+		listed size > self class notRecoveredListed ifTrue: [
+			text nextPutAll: '
+  and '; nextPutAll: (listed size - self class notRecoveredListed) printString; nextPutAll: ' more (rewind_image''s structured report lists them)' ] ].
 	(aReport at: 'untracked' ifAbsent: [ #() ]) isEmpty ifFalse: [
 		text nextPutAll: '
 Evaluations that changed code through a primitive, which no entry itemizes (re-run them if needed): seq '; nextPutAll: ((aReport at: 'untracked') inject: '' into: [ :all :each | all isEmpty ifTrue: [ each printString ] ifFalse: [ all, ', ', each printString ] ]) ].
 	^ text contents
+]
+
+{ #category : #constants }
+McpEndpoint class >> notRecoveredListed [
+	"How many of a recovery's not-recovered changes its text lists (the review of slice WS-MV1, m5)."
+	^ 20
 ]
 
 { #category : #journal }

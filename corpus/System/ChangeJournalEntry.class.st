@@ -144,10 +144,11 @@ ChangeJournalEntry class >> testRun: aSelectionString counts: someCounts outcome
 
 { #category : #'instance creation' }
 ChangeJournalEntry class >> installed: aSystemChange [
-	"An #installed entry for a change record PackageManager did not make: the record itself, its epoch and its origin."
+	"An #installed entry for a change record PackageManager did not make: the record itself, its epoch and its origin, and since slice WS-MV1 its writer (SystemChange >> writer: 'evaluation in workspace w…', 'evaluation in browser session 3', or nil, where the recorder derives one) — what an evaluation changes through a code-modification primitive's own selector, which announces since WS-MV1 (ADR-035 K.2, J.9), reaches the journal so."
 	^ self basicNew
 		setKind: #installed workspace: aSystemChange origin epoch: aSystemChange epoch;
 		setChange: aSystemChange prior: nil files: nil;
+		setWriter: aSystemChange writer;
 		complete
 ]
 

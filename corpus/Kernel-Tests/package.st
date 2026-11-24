@@ -185,6 +185,11 @@ only its own value part reaches is cleared, key and value part together, chains 
 their first key, every probe path of the dictionary runs after real clears, a key's store refuses
 a value by its branch, and region 0, a shared region and Transaction atomic: hold strongly; the
 fixture's class side keeps a region-0 Ephemeron too.
+Slice WS-MV1 (ADR-035 K.2, K.3) adds to SystemChangeNotifierTest the stream — seq, the ring and
+its replay, packages and writers —, the primitives' own selectors announcing and the backstop's
+gap, and CodeRegistryTest: the aspects a change touches, the deliveries to a queue and an actor
+dependent (ServiceSubscriberFixture's update:with:from:), the owner's own change, a change between
+a read and its registration, the bounds, a full queue's gap mark, the registrations' end.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

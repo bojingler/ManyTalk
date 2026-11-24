@@ -29,5 +29,13 @@ WS-B7.1 (ADR-021 C.1) the package records live here too: Package, a value with a
 requirements, policies and comment, one per manifest in load order, bound by the image builder to
 Smalltalk packages (SystemDictionary's sealed class variable Packages) — what PackageManager
 (WS-C8.1) starts its registry from and what the in-image compiler reads a class's temporaries
-policy from."
+policy from.
+Since slice WS-MV1 (ADR-035 K.2, K.3; D140) the notifier is the image's ordered stream — every
+record numbered (seq), naming its package and its writer (ChangeJournal writer), the latest 1 024
+kept for replay — and holds the dependency registry: CodeAspect values (the models) with
+addDependent: and removeDependent:, CodeDependent values (who depends, and the actor or queue told
+with update:with:from:), CodeRegistry and CodeRegistryEntry (the table, the notifier's part). The
+code-modification primitives' own selectors (primAddSelector:withMethod:, primDefine:, primBind,
+primUpdate:, primAt:put:, primRemoveKey:, ValueClass primNamed:…) announce here; the private
+primitive methods do not, and the notifier counts what they change as a gap."
 Package { #name : #System, #requires : [ #'Kernel-Exceptions' ], #globals : { #Smalltalk : #SystemDictionary, #Transcript : #TranscriptStream } }

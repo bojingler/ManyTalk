@@ -6,7 +6,9 @@ The parties, each through record: (ChangeJournalEntry builds the entries):
 - the session, for every evaluation (ToolSession >> evaluate:id:) and every test run (ToolSession >> journalTestRun:counts:outcome:): its source or selection and its outcome;
 - the MCP endpoint, for every change record SystemChangeNotifier announces that the tools did not make — the methods evaluations installed (F.3), a global bound, an evaluation's own PackageManager apply: — taking the method from the record (SystemChange >> method), never from a lookup; and a #gap entry for change records its feed missed (a counting subscription's gap mark, SystemChangeNotifier subscribeCountingGaps:), so that no record is lost silently.
 
-What the seam does not itemize: a change an evaluation makes through a code-modification primitive, which announces nothing — SystemDictionary >> primAt:put: and primRemoveKey:, Behavior >> primAddSelector:withMethod: and primRemoveSelector:, Behavior class >> primDefine:, Class >> primBind and primUpdate:, ValueClass class >> primNamed:fields:equalityKey:constraints:... —; the evaluation itself passes the seam as an evaluation, with its source and outcome, and WS-RJ1 detects the rest by comparing the code-modification epoch's advances with the entries it saw.
+What the seam does not itemize: since slice WS-MV1 (ADR-035 K.2, J.9's boundary moved) the code-modification primitives' own selectors — SystemDictionary >> primAt:put: and primRemoveKey:, Behavior >> primAddSelector:withMethod: and primRemoveSelector:, Behavior class >> primDefine:, Class >> primBind and primUpdate:, ValueClass class >> primNamed:fields:equalityKey:constraints:... — announce their change as the public selectors do, so that what an evaluation changes through them becomes an #installed entry (the endpoint records it, the record naming its writer); what is not itemized is a change through the private primitive methods (privateAddSelector:withMethod:, privateDefine:, …), which announce nothing: the notifier counts its epoch as a gap, which the endpoint records as a #gap entry, and the journal's reader still compares the code-modification epoch's advances with the entries it saw (an evaluation's since and epoch), the backstop of WS-RJ1.
+
+The writer (slice WS-MV1): a third dynamic binding, writer:during: and writer, says who the current process changes code for in the journal's words — 'workspace w…', 'browser session 3', 'evaluation in workspace w…', 'evaluation in browser session 3', 'recovery' —, which PackageManager's turn binds to the request's writer (origin:writer:throughTools:during:) and a session's evaluation and test run to their own, so that every change record names its maker (SystemChange >> writer, ADR-035 K.3's origin).
 
 Every entry carries the workspace handle it was made for: the origin, a dynamic binding (origin:during:, origin) that a workspace's evaluation and the manager's turn for a workspace's request establish, so that the change records SystemChange builds meanwhile carry it too. settle answers once the recorder has handled every entry recorded before it; a tool reply waits for it, so that every entry a call made is recorded before the call is answered (J.3: appended before the reply).
 
@@ -18,7 +20,7 @@ Reading (J.4; the host reads the journal, crates/manytalk/src/journal/read.rs; t
 Class {
 	#name : #ChangeJournal,
 	#superclass : #IdentityObject,
-	#classVars : [ 'var Recorder', 'Origin', 'Tools' ],
+	#classVars : [ 'var Recorder', 'Origin', 'Tools', 'Writer' ],
 	#category : 'System'
 }
 
@@ -27,7 +29,8 @@ ChangeJournal class >> initialize [
 	"Boot phase (ADR-014 §1): no recorder — the seam records nothing until one is installed — and the origin's DynamicBinding, unbound (nil) outside a workspace's extent."
 	Recorder := nil.
 	Origin := DynamicBinding default: nil.
-	Tools := DynamicBinding default: false
+	Tools := DynamicBinding default: false.
+	Writer := DynamicBinding default: nil
 ]
 
 { #category : #recording }
@@ -102,6 +105,26 @@ ChangeJournal class >> origin: aHandleOrNil throughTools: aBoolean during: aBloc
 	"As origin:during:, and with isThroughTools answering aBoolean meanwhile: PackageManager's turn binds it true for a tool's request (apply:origin:filesFollow:ifRefused:), whose changes the sources writer follows, false for any other apply — an evaluation's own PackageManager apply: among them, whose changes no file receives (F.3)."
 	Tools isNil ifTrue: [ ^ self origin: aHandleOrNil during: aBlock ].
 	^ Tools value: aBoolean == true during: [ self origin: aHandleOrNil during: aBlock ]
+]
+
+{ #category : #origin }
+ChangeJournal class >> origin: aHandleOrNil writer: aWriterOrNil throughTools: aBoolean during: aBlock [
+	"As origin:throughTools:during:, and with writer answering aWriterOrNil meanwhile (slice WS-MV1): PackageManager's turn binds the request's writer, so that the change records it publishes say who asked (SystemChange >> writer)."
+	^ self writer: aWriterOrNil during: [ self origin: aHandleOrNil throughTools: aBoolean during: aBlock ]
+]
+
+{ #category : #origin }
+ChangeJournal class >> writer [
+	"Who the current process changes code for, in the journal's words — 'workspace w…', 'browser session 3', 'mcp', 'evaluation in …', 'recovery' — or nil: the innermost writer:during: of this process, inherited by the children it creates (slice WS-MV1; ADR-035 K.3: each change of the stream carries its origin). What SystemChange records as its writer."
+	Writer isNil ifTrue: [ ^ nil ].
+	^ Writer value
+]
+
+{ #category : #origin }
+ChangeJournal class >> writer: aWriterOrNil during: aBlock [
+	"Evaluate aBlock with writer answering aWriterOrNil (a String or nil) in this process and the children it creates meanwhile, and answer its value; the previous writer comes back on every exit (slice WS-MV1)."
+	Writer isNil ifTrue: [ ^ aBlock value ].
+	^ Writer value: aWriterOrNil during: aBlock
 ]
 
 { #category : #origin }

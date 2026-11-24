@@ -60,23 +60,27 @@ compileFailed), every method is compiled first against the new definition — Sc
 forDefinition:superclass:meta:, by B.5's parallelCollect: when there are
 parallelCompileThreshold or more, as the fixpoint compiles —, and any failure refuses the whole
 definition before effect, every failure listed (compileFailed); a protected selector of a value
-class is refused before effect too. Then Behavior primDefine: (the classDefine argument built
+class is refused before effect too. Then Behavior privateDefine: (the classDefine argument built
 from the ClassDefinition: #instVars or #fields, the class-side declarations as { name. form.
 rule } with the rule's source text, never evaluated, #escapeSchema and #exportProjection as
 pairs, #package; an InvalidDeclaration is refused, nothing defined), the methods installed by the
-install primitive behind addSelector:withMethod: (the class's own record covers them), the
-class-side initialize when the class side defines one (never initializeDeclaredBindings, which
-classDefine generated and whose facilities it built: C.8), privateSealDefined, primBind — the
-subclasses links and the name in one publication — and #classDefined; the reply carries D.1's
+install primitive (privateAddSelector:withMethod:, which announces nothing: the class's own record
+covers them), the class-side initialize when the class side defines one (never
+initializeDeclaredBindings, which classDefine generated and whose facilities it built: C.8),
+privateSealDefined, privateBind — the subclasses links and the name in one publication — and
+#classDefined, one record whose advances are the definition's, the installations' and the
+binding's (slice WS-MV1: the primitives' own selectors announce, so my sequences call the private
+primitive methods and announce once); the reply carries D.1's
 { name, kind, version, epoch }. A name bound to a class is refused (a ClassUpdate changes a header,
 a new version replaces the class). An abandoned definition — its class-side initialize failed —
 answers refused with the exception's text, and when ADR-011 E.3 refused a class-side store
 (BoundaryViolation) the text adds C.8's sentence: a class defined at run time may hold only
 shareable data in its class-side bindings; nothing else changed (the unbound class stays in the
-class table, never listed).
+class table, never listed; since slice WS-MV1 announced as #classDeclared, the epochs its
+definition and installations advanced so covered).
 
 Header changes in place (C.4's ordinary edits). A ClassUpdate is classified first: #noChange
-answers without a change record, #ordinary goes through Class >> primUpdate: — the comment, the
+answers without a change record, #ordinary goes through Class >> privateUpdate: — the comment, the
 category, the package, the added class variables — and #classChanged, and #descriptorChanging or
 #refused is answered as refused with the classification (its properties and newVersionPossible),
 nothing changed.
@@ -89,7 +93,7 @@ recompiled from its sourceCode against the new definition (the generated initial
 skipped, the save's methods replacing the old ones of their selectors), every failure listed
 before any effect; then classDefine under the bound name — a fresh descriptor and nominal domain
 for a value, a fresh class index, a fresh schema —, the methods, the class-side initialize,
-privateSealDefined, primBind rebinding the name, #classVersioned with the epoch after the rebind.
+privateSealDefined, privateBind rebinding the name, #classVersioned with the epoch after the rebind.
 The old class is retired: unbound, still linked, its descriptor, domain, schema, methods and
 instances kept, so old values keep their class, domain and hash and no state migrates (§28.6.2
 step 5; Example07ValueVersions shows the application's migration). versionOf: answers a class's
@@ -765,7 +769,7 @@ PackageManager >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil 
 		(ChangeJournal state: now matches: aPriorStateTextOrNil) ifFalse: [
 			^ CodeChangeRefusal tag: #stale text: 'the target of ', aCodeChange printString, ' is no longer as the change journal''s entry found it — then: ', (self briefState: aPriorStateTextOrNil), '; now: ', (self briefState: now) ] ].
 	writer := aWriterOrNil ifNil: [ ChangeJournal writerFor: anOriginOrNil throughTools: aToolBoolean ].
-	result := ChangeJournal origin: anOriginOrNil throughTools: aToolBoolean during: [
+	result := ChangeJournal origin: anOriginOrNil writer: writer throughTools: aToolBoolean during: [
 		[ aCodeChange applyIn: self ]
 			on: CompilationError, CompileError do: [ :e | e return: (CodeChangeRefusal tag: #compileFailed text: e messageText asString) ]
 			on: Error do: [ :e | e return: (self refusalFor: e concerning: nil) ] ].
@@ -966,7 +970,7 @@ PackageManager >> applyClassSave: aClassSave [
 { #category : #applying }
 PackageManager >> applyClassUpdate: aClassUpdate [
 	"ADR-021 C.4: classify first — #noChange answers without a change record, #ordinary is applied
-	in place through Class >> primUpdate: and published as #classChanged, a descriptor-changing or
+	in place through Class >> privateUpdate: and published as #classChanged, a descriptor-changing or
 	refused header is answered as refused with the classification and nothing changes. The update
 	advances the epoch once and may regenerate the class side's initializeDeclaredBindings (a class
 	variable added with a form), so the selector index enters the class's own selectors again."
@@ -981,10 +985,10 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 	classification isOrdinary ifFalse: [ ^ CodeChangeRefusal refusedBy: classification ].
 	update := self updateOf: class to: definition comment: aClassUpdate comment.
 	before := RuntimeDiagnostics codeModificationEpoch.
-	class primUpdate: update.
+	class privateUpdate: update.
 	self index: [ self enterClass: class ] afterAdvancing: 1 from: before.
 	applied := applied + 1.
-	^ self publishClass: #classChanged of: class
+	^ self publishClass: #classChanged of: class replacing: nil since: before advances: 1
 ]
 
 { #category : #applying }
@@ -1013,8 +1017,8 @@ PackageManager >> applyClassRemoval: aClassRemoval [
 { #category : #defining }
 PackageManager >> applyNewClass: aClassSave definition: aDefinition [
 	"ADR-021 C.3's sequence for a class that does not exist: compile every method first — any
-	failure refuses before effect —, then primDefine:, the methods, the class-side initialize,
-	privateSealDefined, primBind, #classDefined."
+	failure refuses before effect —, then privateDefine:, the methods, the class-side initialize,
+	privateSealDefined, privateBind, #classDefined."
 	| bound superclass triples models before class |
 	bound := Smalltalk at: aDefinition name ifAbsent: [ nil ].
 	bound isNil ifFalse: [
@@ -1034,7 +1038,7 @@ PackageManager >> applyNewClass: aClassSave definition: aDefinition [
 	(models isKindOf: CodeChangeRefusal) ifTrue: [ ^ models ].
 	Checkpoint reach: #packageManagerCompiled.
 	before := RuntimeDiagnostics codeModificationEpoch.
-	class := Behavior primDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
+	class := Behavior privateDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
 	^ self complete: class with: models sources: triples kind: #classDefined version: 1 from: before replacing: nil
 ]
 
@@ -1045,7 +1049,7 @@ PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
 	or of the kernel and in an image without sources —; every method of the old class and
 	metaclass recompiled from its sourceCode against the new definition first, every failure listed
 	before any effect; then classDefine under the bound name, the methods, the class-side
-	initialize, privateSealDefined, primBind rebinding the name, #classVersioned; the old class
+	initialize, privateSealDefined, privateBind rebinding the name, #classVersioned; the old class
 	retired."
 	| old classification superclass triples models before class |
 	old := self boundClassNamed: aDefinition name.
@@ -1059,19 +1063,20 @@ PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
 	(models isKindOf: CodeChangeRefusal) ifTrue: [ ^ models ].
 	Checkpoint reach: #packageManagerCompiled.
 	before := RuntimeDiagnostics codeModificationEpoch.
-	class := Behavior primDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
+	class := Behavior privateDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
 	^ self complete: class with: models sources: triples kind: #classVersioned version: (self versionOf: old) + 1 from: before replacing: old
 ]
 
 { #category : #defining }
 PackageManager >> complete: aClass with: models sources: triples kind: aKind version: anInteger from: anEpoch replacing: anOldClassOrNil [
-	"C.3's sequence after primDefine:: the methods installed by the install primitive (the class's
-	own change record covers them), the class-side initialize when the class side defines one —
+	"C.3's sequence after privateDefine:: the methods installed by the install primitive (the class's
+	own change record covers them: privateAddSelector:withMethod:), the class-side initialize when the class side defines one —
 	its failure abandons the definition: refused with the exception's text, C.8's sentence added
-	for ADR-011 E.3's BoundaryViolation, the class left unbound —, privateSealDefined, primBind
-	(binding the name, or rebinding it for a new version, whose old class is retired), the selector
-	index, the change record. anEpoch is the code-modification epoch read before primDefine:, which
-	advanced it once, as each install and primBind do and privateSealDefined does not: the index
+	for ADR-011 E.3's BoundaryViolation, the class left unbound, announced as #classDeclared —,
+	privateSealDefined, privateBind (binding the name, or rebinding it for a new version, whose old
+	class is retired), the selector index, the change record, which covers the models size + 2
+	advances (slice WS-MV1). anEpoch is the code-modification epoch read before privateDefine:, which
+	advanced it once, as each install and privateBind do and privateSealDefined does not: the index
 	enters the class's selectors under its name, after the old version's left (anOldClassOrNil),
 	when the epoch moved by exactly that many — a class-side initialize that changed code leaves the
 	index to the next query's walk, as an abandoned definition does."
@@ -1079,11 +1084,11 @@ PackageManager >> complete: aClass with: models sources: triples kind: aKind ver
 		| behavior method |
 		behavior := (triple at: 1) == #class ifTrue: [ aClass class ] ifFalse: [ aClass ].
 		method := model privateAssembleIn: behavior source: (triple at: 2) category: (self categorySymbolOf: (triple at: 3)).
-		behavior primAddSelector: method selector withMethod: method ].
+		behavior privateAddSelector: method selector withMethod: method ].
 	(aClass class includesSelector: #initialize) ifTrue: [
-		[ aClass initialize ] on: Error do: [ :e | ^ self abandoned: aClass by: e ] ].
+		[ aClass initialize ] on: Error do: [ :e | ^ self abandoned: aClass by: e since: anEpoch advances: models size + 1 ] ].
 	aClass privateSealDefined.
-	aClass primBind.
+	aClass privateBind.
 	self
 		index: [
 			anOldClassOrNil isNil ifFalse: [ self withdrawClass: anOldClassOrNil ].
@@ -1092,16 +1097,19 @@ PackageManager >> complete: aClass with: models sources: triples kind: aKind ver
 		from: anEpoch.
 	anInteger = 1 ifFalse: [ versions at: aClass put: anInteger ].
 	applied := applied + 1.
-	^ self publishClass: aKind of: aClass
+	^ self publishClass: aKind of: aClass replacing: anOldClassOrNil since: anEpoch advances: models size + 2
 ]
 
 { #category : #defining }
-PackageManager >> abandoned: aClass by: anError [
+PackageManager >> abandoned: aClass by: anError since: anEpoch advances: anInteger [
 	"An abandoned definition (ADR-021 C.3): its class-side initialize failed, so the class stays
 	unbound and unlinked in the class table, never listed; the refusal carries the exception's
 	text — and C.8's sentence when ADR-011 E.3 refused a class-side store of a fresh identity
-	object, which passes at boot and not at run time."
+	object, which passes at boot and not at run time. The unbound class is announced as
+	#classDeclared, covering the anInteger advances its definition and installations made from
+	anEpoch, so that the notifier counts them (slice WS-MV1)."
 	| refusal |
+	SystemChangeNotifier notify: (SystemChange kind: #classDeclared ofClass: aClass since: anEpoch advances: anInteger).
 	refusal := self refusalFor: anError concerning: nil.
 	(anError isKindOf: BoundaryViolation) ifFalse: [ ^ refusal ].
 	^ CodeChangeRefusal
@@ -1582,17 +1590,20 @@ PackageManager >> publish: aKind for: aName [
 	"Publish the change of the package aName as aKind (ADR-021 C.7) and answer its result; the
 	epoch is the code-modification epoch read now, as SystemChange kind:named: reads it."
 	| change |
-	change := SystemChangeNotifier notify: (SystemChange kind: aKind named: aName).
+	change := SystemChangeNotifier notify: (SystemChange kind: aKind package: aName).
 	^ CodeChangeResult kind: aKind named: aName epoch: change epoch
 ]
 
 { #category : #private }
-PackageManager >> publishClass: aKind of: aClass [
+PackageManager >> publishClass: aKind of: aClass replacing: anOldClassOrNil since: anEpoch advances: anInteger [
 	"Publish the change of the class as aKind — #classDefined, #classChanged or #classVersioned
 	(ADR-021 C.7) — and answer its result with D.1's { name, kind, version, epoch }: the epoch read
-	after the change, the record's."
+	after the change, the record's. The record covers the anInteger advances of the code-modification
+	epoch my primitives made from anEpoch (slice WS-MV1: the notifier's backstop counts them) and
+	names the class — and the version anOldClassOrNil it replaced —, whose methods the registry's
+	query lists match (the review of slice WS-MV1, m2)."
 	| change |
-	change := SystemChangeNotifier notify: (SystemChange kind: aKind named: aClass name asSymbol).
+	change := SystemChangeNotifier notify: (SystemChange kind: aKind ofClass: aClass replacing: anOldClassOrNil since: anEpoch advances: anInteger).
 	^ CodeChangeResult kind: aKind className: aClass name asSymbol classKind: (self class kindOf: aClass) version: (self versionOf: aClass) package: aClass package epoch: change epoch
 ]
 

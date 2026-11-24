@@ -1,4 +1,6 @@
-"SystemChangeNotifier (ADR-014 §5, ADR-017 J): the code-modification methods — addSelector:withMethod:, removeSelector:, Smalltalk at:put:, ValueClass named:... — announce every change that succeeded as an immutable SystemChange (kind, class name, side, selector, code-modification epoch) to the notifier actor, which offers it to its subscribers in acceptance order: SharedQueues and actors. A change that fails is not announced; flush answers once the notifier has handled what was notified before. The changes are reference-free values (ADR-016 §2), so they cross into every subscriber. Every test that subscribes withdraws its subscription."
+"SystemChangeNotifier (ADR-014 §5, ADR-017 J): the code-modification methods — addSelector:withMethod:, removeSelector:, Smalltalk at:put:, ValueClass named:... — announce every change that succeeded as an immutable SystemChange (kind, class name, side, selector, code-modification epoch) to the notifier actor, which offers it to its subscribers in acceptance order: SharedQueues and actors. A change that fails is not announced; flush answers once the notifier has handled what was notified before. The changes are reference-free values (ADR-016 §2), so they cross into every subscriber. Every test that subscribes withdraws its subscription.
+
+Since slice WS-MV1 (ADR-035 K.2, K.3): the stream — every record numbered in acceptance order (seq), naming its package and its writer, the ring replaying what it keeps and telling what it no longer has as a gap (a plain notifier with a small ring), subscribeCountingGaps:since: replaying and subscribing in one turn —; the code-modification primitives' own selectors announcing, each its record with the epoch before and one advance; and the backstop, a change through a private primitive method, which announces nothing, told to a counting subscriber as a gap mark at the second flush."
 Class {
 	#name : #SystemChangeNotifierTest,
 	#superclass : #TestCase,
@@ -137,4 +139,252 @@ SystemChangeNotifierTest >> testActorSubscribersReceiveChanges [
 SystemChangeNotifierTest >> testOnlyActorsAndQueuesSubscribe [
 	self should: [ SystemChangeNotifier subscribe: [ :change | change ] ] raise: InvalidArgument.
 	self should: [ SystemChangeNotifier subscribe: #nobody ] raise: InvalidArgument
+]
+
+{ #category : #support }
+SystemChangeNotifierTest >> drain: aQueue [
+	"What aQueue holds, taken off it."
+	| items |
+	items := OrderedCollection new.
+	[ aQueue isEmpty ] whileFalse: [ items add: aQueue next ].
+	^ items
+]
+
+{ #category : #support }
+SystemChangeNotifierTest >> freshName: aPrefix [
+	"A class name no other test uses."
+	^ (aPrefix, (Array new: 1) identityHash printString, 'x') asSymbol
+]
+
+{ #category : #'tests - stream' }
+SystemChangeNotifierTest >> testRecordsAreNumberedInAcceptanceOrder [
+	"seq (ADR-035 K.3; slice WS-MV1): every record the notifier publishes carries its number, its published count, consecutive in acceptance order; flush and latestSeq answer the last; changesSince: answers the records after a seq."
+	| changes latest replayed |
+	changes := self changesDuring: [
+		SystemChangeFixture addSelector: #numbered withMethod: SystemChangeFixture >> #original.
+		SystemChangeFixture removeSelector: #numbered.
+		Smalltalk at: #SystemChangeNotifierTestScratch put: 4 ].
+	self assert: 3 equals: changes size.
+	self assert: (changes at: 1) seq + 1 equals: (changes at: 2) seq.
+	self assert: (changes at: 2) seq + 1 equals: (changes at: 3) seq.
+	latest := SystemChangeNotifier latestSeq.
+	self assert: latest >= (changes at: 3) seq.
+	self assert: latest equals: SystemChangeNotifier flush.
+	replayed := SystemChangeNotifier changesSince: (changes at: 1) seq - 1.
+	self assert: latest equals: (replayed at: 1).
+	self assert: (changes collect: [ :each | each seq ]) asArray equals: (((replayed at: 2) copyFrom: 1 to: 3) collect: [ :each | each seq ]) asArray.
+	self assert: #(#methodAdded #methodRemoved #globalBound) equals: (((replayed at: 2) copyFrom: 1 to: 3) collect: [ :each | each kind ]) asArray
+]
+
+{ #category : #'tests - stream' }
+SystemChangeNotifierTest >> testTheRingReplaysWhatItKeepsAndTellsWhatItLost [
+	"The ring (ADR-035 K.3), on a notifier of the test's own with a ring of three: changesSince: answers the records after a seq it keeps, nil and how many were missed for an older one; subscribeCountingGaps:since: puts a gap mark of the missed ones and the kept records on the queue, then every later record, in one turn."
+	| notifier var answer queue var items |
+	notifier := SystemChangeNotifier new ringCapacity: 3.
+	1 to: 5 do: [ :i | notifier changed: (SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: i) ].
+	answer := notifier changesSince: 3.
+	self assert: 5 equals: (answer at: 1).
+	self assert: #(4 5) equals: ((answer at: 2) collect: [ :each | each seq ]) asArray.
+	answer := notifier changesSince: 2.
+	self assert: #(3 4 5) equals: ((answer at: 2) collect: [ :each | each seq ]) asArray.
+	answer := notifier changesSince: 1.
+	self assert: (answer at: 2) isNil.
+	self assert: 1 equals: (answer at: 3).
+	self assert: #() equals: ((notifier changesSince: 5) at: 2).
+	queue := SharedQueue new: 8.
+	self assert: 5 equals: (notifier subscribeCountingGaps: queue reference since: 0).
+	items := self drain: queue.
+	self assert: 2 equals: items first.
+	self assert: #(3 4 5) equals: ((items copyFrom: 2 to: items size) collect: [ :each | each seq ]) asArray.
+	notifier changed: (SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: 6).
+	items := self drain: queue.
+	self assert: #(6) equals: (items collect: [ :each | each seq ]) asArray
+]
+
+{ #category : #'tests - stream' }
+SystemChangeNotifierTest >> testRecordsNameTheirPackageAndTheirWriter [
+	"Origins and packages (ADR-035 K.3; slice WS-MV1): a record names who made it in the change journal's words (ChangeJournal writer: during:), its session part telling a dependent's owner, and the package it concerns — an extension method's package from its category, the replaced or removed method's for a removal —, a plain method's its class's."
+	| changes |
+	changes := self changesDuring: [
+		ChangeJournal writer: 'browser session 7' during: [
+			SystemChangeFixture addSelector: #packaged withMethod: (Compiler compile: 'packaged ^ 1' in: SystemChangeFixture classified: #'*SUnit-probes') ].
+		ChangeJournal writer: 'evaluation in workspace w00000000000000ab' during: [ SystemChangeFixture removeSelector: #packaged ].
+		SystemChangeFixture addSelector: #plain withMethod: SystemChangeFixture >> #original.
+		SystemChangeFixture removeSelector: #plain ].
+	self assert: 4 equals: changes size.
+	self assert: #SUnit equals: (changes at: 1) package.
+	self assert: 'browser session 7' equals: (changes at: 1) writer.
+	self assert: 'browser session 7' equals: (changes at: 1) sessionWord.
+	self assert: ((changes at: 1) isMadeBy: 'browser session 7').
+	self deny: ((changes at: 1) isMadeBy: 'browser session 8').
+	self assert: #SUnit equals: (changes at: 2) package.
+	self assert: 'workspace w00000000000000ab' equals: (changes at: 2) sessionWord.
+	self assert: ((changes at: 2) isMadeBy: 'workspace w00000000000000ab').
+	self assert: #'Kernel-Tests' equals: (changes at: 3) package.
+	self assert: (changes at: 3) writer isNil.
+	self deny: ((changes at: 3) isMadeBy: nil)
+]
+
+{ #category : #'tests - primitives' }
+SystemChangeNotifierTest >> testThePrimitivesOwnSelectorsAnnounce [
+	"Every code change announces itself (ADR-035 K.2, J.9's boundary moved; slice WS-MV1): primAddSelector:withMethod: (#methodAdded, then #methodChanged naming the method it replaced), primRemoveSelector: (#methodRemoved naming the method removed), Smalltalk primAt:put: (#globalBound), Behavior primDefine: (#classDeclared, the class unbound), primUpdate: (#classChanged), primBind (#classDefined), ValueClass primNamed:... (#classDeclared) and Smalltalk primRemoveKey: (#classRemoved for a class) — each with the epoch before it and one advance."
+	| name valueName var class changes |
+	name := self freshName: 'MV1Announced'.
+	valueName := self freshName: 'MV1AnnouncedValue'.
+	changes := self changesDuring: [
+		SystemChangeFixture primAddSelector: #primAnnounced withMethod: SystemChangeFixture >> #original.
+		SystemChangeFixture primAddSelector: #primAnnounced withMethod: SystemChangeFixture >> #alternative.
+		SystemChangeFixture primRemoveSelector: #primAnnounced.
+		Smalltalk primAt: #SystemChangeNotifierTestScratch put: 5.
+		class := Behavior primDefine: { #name -> name. #superclass -> #IdentityObject. #category -> #'Kernel-Tests'. #package -> #'Kernel-Tests' }.
+		class privateSealDefined.
+		class primUpdate: { #comment -> 'announced' }.
+		class primBind.
+		ValueClass primNamed: valueName fields: #(#x) equalityKey: #(#x) constraints: nil.
+		Smalltalk primRemoveKey: name ].
+	self assert: #(#methodAdded #methodChanged #methodRemoved #globalBound #classDeclared #classChanged #classDefined #classDeclared #classRemoved) equals: (changes collect: [ :each | each kind ]) asArray.
+	self assert: (SystemChangeFixture >> #original) == (changes at: 1) method.
+	self assert: (changes at: 1) previous isNil.
+	self assert: (SystemChangeFixture >> #original) == (changes at: 2) previous.
+	self assert: (SystemChangeFixture >> #alternative) == (changes at: 3) previous.
+	self assert: name equals: (changes at: 5) className.
+	self assert: #'Kernel-Tests' equals: (changes at: 5) package.
+	self assert: valueName equals: (changes at: 8) className.
+	self assert: name equals: (changes at: 9) className.
+	self assert: (changes allSatisfy: [ :each | each advances = 1 and: [ each since notNil and: [ each since < each epoch ] ] ]).
+	self deny: (SystemChangeFixture includesSelector: #primAnnounced)
+]
+
+{ #category : #support }
+SystemChangeNotifierTest >> sneakInstall: aSelector [
+	"Install SystemChangeFixture >> #original under aSelector with no record: through a primitive method a program compiled under a name of its own, sneakInstall:with: on the fixture's class side — the residue the backstop is for (the review of slice WS-MV1, M1: the private methods announce when a program sends them). The helper's own installation is announced."
+	(SystemChangeFixture class includesSelector: #sneakInstall:with:) ifFalse: [
+		SystemChangeFixture class
+			addSelector: #sneakInstall:with:
+			withMethod: (Compiler compile: 'sneakInstall: aSelector with: aMethod <primitive: #behaviorInstallMethod> ^ nil' in: SystemChangeFixture class classified: #probes) ].
+	SystemChangeFixture sneakInstall: aSelector with: SystemChangeFixture >> #original
+]
+
+{ #category : #support }
+SystemChangeNotifierTest >> removeSneak [
+	(SystemChangeFixture class includesSelector: #sneakInstall:with:) ifTrue: [ SystemChangeFixture class removeSelector: #sneakInstall:with: ].
+	(SystemChangeFixture includesSelector: #unannounced) ifTrue: [ SystemChangeFixture removeSelector: #unannounced ]
+]
+
+{ #category : #'tests - primitives' }
+SystemChangeNotifierTest >> testAChangeNoRecordAnnouncesIsAGapAtTheFirstFlush [
+	"The backstop (ADR-035 K.2; the review of slice WS-MV1, M1): a primitive method a program compiled under its own name announces nothing, and the notifier counts the epoch's advances against what its records cover — the first flush that sees the shortfall publishes it as a gap: a gap mark on a counting queue, no record."
+	| queue var items |
+	queue := SharedQueue new: 32.
+	SystemChangeNotifier subscribeCountingGaps: queue reference.
+	[ self sneakInstall: #unannounced.
+	  SystemChangeNotifier flush.
+	  self drain: queue.
+	  self sneakInstall: #unannounced.
+	  SystemChangeNotifier flush.
+	  items := self drain: queue.
+	  self assert: #(1) equals: items asArray ]
+		ensure: [
+			SystemChangeNotifier unsubscribe: queue reference.
+			self removeSneak.
+			SystemChangeNotifier flush ]
+]
+
+{ #category : #'tests - primitives' }
+SystemChangeNotifierTest >> testALateRecordDoesNotHideALaterSilentChange [
+	"The re-check of slice WS-MV1's review: a flush inside a class sequence — three advances made, their one record still on its way, here on a notifier of the test's own — publishes them as a gap; when the record comes, the advances it made before that flush are taken off that gap, not counted again, so that a later change no record announces is still a gap at the gate's next flush."
+	| var notifier var queue var before var items |
+	self sneakInstall: #unannounced.
+	[ notifier := SystemChangeNotifier new.
+	  queue := SharedQueue new: 16.
+	  notifier subscribeCountingGaps: queue reference.
+	  before := RuntimeDiagnostics codeModificationEpoch.
+	  self sneakInstall: #unannounced.
+	  self sneakInstall: #unannounced.
+	  self sneakInstall: #unannounced.
+	  notifier flush.
+	  self assert: #(3) equals: (self drain: queue) asArray.
+	  notifier changed: (SystemChange kind: #classDefined className: #SystemChangeFixture side: nil selector: nil epoch: RuntimeDiagnostics codeModificationEpoch method: nil previous: nil package: nil since: before advances: 3).
+	  self drain: queue.
+	  self sneakInstall: #unannounced.
+	  notifier flush.
+	  self assert: #(1) equals: (self drain: queue) asArray ]
+		ensure: [ self removeSneak ]
+]
+
+{ #category : #'tests - primitives' }
+SystemChangeNotifierTest >> testAClassMerelyNamedBehaviorIsNotExempt [
+	"The re-check of slice WS-MV1's review: the primitives' exemption compares the sender's class with the kernel's own classes by identity (their class indices), so a method of a class defined at run time under the name Behavior that sends a private method does not change code silently: the change is refused (or announced), never made unannounced."
+	| fake queue var outcome var items |
+	fake := Behavior primDefine: { #name -> #Behavior. #superclass -> #IdentityObject. #category -> #'Kernel-Tests'. #package -> #'Kernel-Tests' }.
+	fake addSelector: #sneak:with: withMethod: (Compiler compile: 'sneak: aSelector with: aMethod ^ SystemChangeFixture privateAddSelector: aSelector withMethod: aMethod' in: fake classified: #probes).
+	queue := SharedQueue new: 16.
+	SystemChangeNotifier subscribeCountingGaps: queue reference.
+	[ SystemChangeNotifier flush.
+	  self drain: queue.
+	  outcome := [ fake basicNew sneak: #namedBehavior with: SystemChangeFixture >> #original. #done ] on: Error do: [ :error | error return: #refused ].
+	  SystemChangeNotifier flush.
+	  items := self drain: queue.
+	  self assert: ((outcome == #refused and: [ (SystemChangeFixture includesSelector: #namedBehavior) not ])
+		or: [ items anySatisfy: [ :each | (each isKindOf: SystemChange) and: [ each selector == #namedBehavior ] ] ]).
+	  self deny: (items anySatisfy: [ :each | each isInteger ]) ]
+		ensure: [
+			SystemChangeNotifier unsubscribe: queue reference.
+			(SystemChangeFixture includesSelector: #namedBehavior) ifTrue: [ SystemChangeFixture removeSelector: #namedBehavior ].
+			SystemChangeNotifier flush ]
+]
+
+{ #category : #'tests - primitives' }
+SystemChangeNotifierTest >> testAProgramsPrivateSendIsAnnounced [
+	"The review of slice WS-MV1, M1: the private primitive methods change code unannounced only inside the build's load step or for the code-modifying classes' methods (Behavior isCodeModifyingCaller:, mt_interp's code_change_permitted); a program's own send — this test's — is announced as the primitive's own selector announces it."
+	| name changes |
+	name := self freshName: 'MV1Private'.
+	changes := self changesDuring: [
+		SystemChangeFixture privateAddSelector: #privatelySent withMethod: SystemChangeFixture >> #original.
+		SystemChangeFixture privateRemoveSelector: #privatelySent.
+		Smalltalk privateAt: #SystemChangeNotifierTestScratch put: 6.
+		Behavior privateDefine: { #name -> name. #superclass -> #IdentityObject. #category -> #'Kernel-Tests'. #package -> #'Kernel-Tests' } ].
+	self assert: #(#methodAdded #methodRemoved #globalBound #classDeclared) equals: (changes collect: [ :each | each kind ]) asArray.
+	self assert: (changes allSatisfy: [ :each | each advances = 1 ]).
+	self deny: (Behavior isCodeModifyingCaller: thisContext).
+	self deny: (SystemChangeFixture includesSelector: #privatelySent)
+]
+
+{ #category : #'tests - stream' }
+SystemChangeNotifierTest >> testAFullCountingQueueIsMarkedAtOnce [
+	"The review of slice WS-MV1, m1: a counting queue keeps its last place for a gap mark, so five records into a queue of three leave two records and a gap mark on it with no flush; what it missed after the mark is told at the next flush."
+	| notifier queue items |
+	notifier := SystemChangeNotifier new.
+	queue := SharedQueue new: 3.
+	notifier subscribeCountingGaps: queue reference.
+	1 to: 5 do: [ :i | notifier changed: (SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: i) ].
+	items := self drain: queue.
+	self assert: 3 equals: items size.
+	self assert: #(1 2) equals: ((items copyFrom: 1 to: 2) collect: [ :each | each seq ]) asArray.
+	self assert: 1 equals: items last.
+	notifier flush.
+	self assert: #(2) equals: (self drain: queue) asArray
+]
+
+{ #category : #'tests - stream' }
+SystemChangeNotifierTest >> testTheStreamHasALifeAndRecordsTheirTime [
+	"The review of slice WS-MV1: n3, the stream's life — the run it belongs to, the same through the run —, which a since must come with: a since of another life replays the ring after a gap mark; and m3, a record's time, the wall clock's when it was made, no part of its equality."
+	| notifier queue life items first other |
+	notifier := SystemChangeNotifier new.
+	notifier changed: (SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: 1).
+	life := notifier life.
+	self assert: life isInteger.
+	queue := SharedQueue new: 8.
+	self assert: { 1. life } equals: (notifier subscribeCountingGaps: queue reference since: 1 life: life) asArray.
+	self assert: #() equals: (self drain: queue) asArray.
+	notifier unsubscribe: queue reference.
+	self assert: life equals: notifier life.
+	notifier subscribeCountingGaps: queue reference since: 1 life: life - 1.
+	items := self drain: queue.
+	self assert: 1 equals: items first.
+	self assert: #(1) equals: ((items copyFrom: 2 to: items size) collect: [ :each | each seq ]) asArray.
+	first := SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: 1.
+	self assert: first time isInteger.
+	other := SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: 1.
+	self assert: first equals: other
 ]
