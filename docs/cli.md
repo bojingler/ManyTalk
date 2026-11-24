@@ -296,11 +296,15 @@ under `--heap-fixed`, which has no ceiling.
 administrator's decision D138; slice WS-FC6): between collections a copying heap touches its idle
 semispace ahead of the next copy, up to the live words, their growth since the last collection and
 the copy's tails, so that the copy does not pay the first touch of its pages. After a requested
-collection (`RuntimeDiagnostics collectGarbage` or `collectCodeGarbage`, a save's) no growth is expected: a program that
-asks for a collection after its setup is not given pages its next copy may never use (rung 10 at
-1 GiB under the reference executor with the frozen code region: a footprint of about 4 480 MiB
-where it was 5 000; ADR-033 H.5). A live set that grows after the request pays its new pages'
-first touch in its next full collection, about 50 µs per MiB on the release machine.
+collection (`RuntimeDiagnostics collectGarbage` or `collectCodeGarbage`, a save's) no growth is
+expected: a program that asks for a collection after its setup is not given pages its next copy
+may never use (rung 10 at 1 GiB under the reference executor with the frozen code region: a
+footprint of about 4 480 MiB where it was 5 000; ADR-033 H.5). The trade: a live set that grows
+after the request pays its new pages' first touch inside its next full collection's pause, at the
+first-touch cost per MiB ADR-032 F item 3 gives — about 50 µs on the release machine (Apple
+Silicon), 178 µs on the Linux machine and 207 µs on the Windows machine (both x86-64) —, so
+100 MiB of growth adds about 5 ms to that pause on the release machine and 18 to 21 ms on the
+x86-64 machines, once.
 
 **`--heap-fixed SIZE`** (E.8; ADR-031 J.2's hold of slice WS-K15, spelt `--heap-limit` until
 slice WS-R1P.3) holds the heap at SIZE instead, below `2048G` (`HeapConfig::fixed_words`): the rule
@@ -916,7 +920,7 @@ its block is a literal (the receiver, or the first block argument). `manytalk li
 | `unknown-snapshot` | A name the block does not capture: `InvalidCapture` at run time | none |
 | `plan-selector` | A keyword-per-facet selector such as `futureSnapshotting:`, or the specification's M4 forms `fork:borrowing:`, `fork:snapshotting:borrowing:allocating:`, `parallelCollect:allocatingFrom:named:`, `parallelDo:snapshotting:borrowingDisjoint:` and their kin on the structured operations | rewrites into the `under:` forms (below) |
 | `boundary-capture` | A block literal sent to a boundary operation (`<boundaryBlock:kind:>`) that captures a `var` cell no literal plan names, or `self` of an identity class — the warnings `manytalk build` prints (slice A13) | none |
-| `missing-class-comment`, `missing-package-comment` | A class file or a `package.st` without a comment (ADR-021 F.6, CONTRIBUTING.md; `file:line` of the header) | none |
+| `missing-class-comment`, `missing-package-comment` | A class file or a `package.st` without a comment (ADR-021 F.6; `file:line` of the header); the message cites `CONTRIBUTING.md`, the corpus's rule, except under `--project`, whose application has no such file (slice WS-K41) | none |
 | `code-modification-primitive` | A `<primitive:>` declaration of `behaviorInstallMethod`, `behaviorRemoveSelector`, `bindingsSeal`, `classBind`, `classDefine`, `classSeal`, `classUpdate`, `globalAtPut`, `globalRemove` or `valueClassDeclare` anywhere but the class definitions of `Behavior`, `Class`, `ValueClass` and `SystemDictionary`, an extension method included (C.2, `file:line:column`): the change would be made without its change record | none |
 
 `--fix`'s rewrites (compatibility row 31): `futureSnapshotting: n transferTo: r` →
@@ -971,7 +975,7 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_LEVEL0_TRACE=FILE` | `level0-trace` | Appends the shared cells' accesses in projection order under the reference executor, for `tools/level0_diff.py trace` |
 | `MANYTALK_LEVEL0_BOUND=FILE` | `level0-bound` | Appends the Level 0 levers' census, one JSON report; under a `--level0` form K row 6's no-record candidacies |
 | `MANYTALK_LEVEL0_BOUND_TIMING=FILE` | `level0-bound` | Samples the time inside primitives and collections (ADR-029 A.3's `π`) |
-| `MANYTALK_GC_LOG` | `gc-log` | Report: one record per collection, then one `gc-rule:` line per collection with the heap rule's inputs and choice (r̂, ĉ, B*, the floor, the budget; ADR-032 E.2; slice WS-FC5's probe) |
+| `MANYTALK_GC_LOG` | `gc-log` | Report: one record per collection, then one `gc-rule:` line per step of the heap rule with its inputs and choice (r̂, ĉ, B*, the floor, the budget; ADR-032 E.2; slice WS-FC5's probe), in the records' order: the k-th line is the k-th record's collection. The count-up's copies of its scratch heap have neither a record nor a line (their lines, `clock=off`, came among the others until slice WS-K41 left them out); a fixed heap (`--heap-fixed`) takes no rule step, so its collections have records and no line; under `MANYTALK_GC_NURSERY` a copy's `budget=` is the rule's own, not the knob's budget in force, which the record's `nursery_words=` and `threshold_after_words=` give |
 | `MANYTALK_GC_WHATIF=1` | `gc-log` | Adds to each compaction's record the plan's chain without shadows (`chain_uncut=`) and WS-RC5's dense-prefix what-ifs, work the measured pause otherwise does not carry; any other value is off (ADR-034 A.4, B.6; slice WS-RC6) |
 | `MANYTALK_GC_CENSUS` | `gc-census` | Report: the census's counts |
 | `MANYTALK_GC_NURSERY=SIZE` | `gc-log`, `gc-census` | Places the collections every B_Y = max(N_Y, U) words carved above the last copy's top: bytes, or with `K`, `M`, `G`; at least 64K; a malformed value stops the start (ADR-033 D.2) |

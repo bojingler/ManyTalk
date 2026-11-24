@@ -27,7 +27,9 @@
 //! - `missing-class-comment` and `missing-package-comment` (ADR-021 F.6; CONTRIBUTING.md: every
 //!   class has a class comment and every package a package comment): a class file, or a
 //!   `package.st`, without a comment — the leading comment in double quotes or `#comment`, blank
-//!   counting as none —, reported as `file:line` of the header.
+//!   counting as none —, reported as `file:line` of the header. The message cites
+//!   `CONTRIBUTING.md` for a corpus and nothing under `--project` (slice WS-K41): an application
+//!   project has no such file ([`Citation`]).
 //! - `code-modification-primitive` (ADR-021 C.2): a `<primitive:>` declaration of a
 //!   code-modification primitive ([`CODE_MODIFICATION_PRIMITIVES`]) anywhere but in the class
 //!   definitions of `Behavior`, `Class`, `ValueClass` and `SystemDictionary`
@@ -95,7 +97,7 @@ findings of ADR-012 and ADR-013:
 
 and, as file:line, the checks of the sources (ADR-021 F.6, C.2):
 
-  missing-class-comment        a class file without a class comment (CONTRIBUTING.md)
+  missing-class-comment        a class file without a class comment (a corpus: CONTRIBUTING.md)
   missing-package-comment      a package.st without a package comment
   code-modification-primitive  a <primitive:> declaration of a code-modification primitive
                                (behaviorInstallMethod, behaviorRemoveSelector, bindingsSeal,
@@ -242,10 +244,35 @@ fn line_of(path: &Path, text: &str, offset: usize) -> String {
     format!("{}:{line}", path.display())
 }
 
+/// What the comment checks' messages cite for the rule they apply (slice WS-K41; WS-K39's
+/// finding).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Citation {
+    /// A corpus — the kernel's, or one named by `lint <corpus-dir>` —: `CONTRIBUTING.md`, which
+    /// states the rule for the repository's corpus.
+    Contributing,
+    /// An application project (`--project`, ADR-035 B): nothing, the project having no
+    /// `CONTRIBUTING.md` of its own.
+    Nothing,
+}
+
+impl Citation {
+    /// The parenthesis a missing comment's message carries for `what` (`class`, `package`), with
+    /// its leading space, or nothing.
+    fn rule(self, what: &str) -> String {
+        match self {
+            Citation::Contributing => {
+                format!(" (CONTRIBUTING.md: every {what} has one)")
+            }
+            Citation::Nothing => String::new(),
+        }
+    }
+}
+
 /// The checks of the sources over a corpus's packages: the missing class and package comments
-/// (ADR-021 F.6) and the code-modification primitives declared outside their classes (C.2), in
-/// package, then file, then method order.
-pub fn source_findings(packages: &[TonelPackage]) -> Vec<SourceFinding> {
+/// (ADR-021 F.6), whose messages cite `citation`, and the code-modification primitives declared
+/// outside their classes (C.2), in package, then file, then method order.
+pub fn source_findings(packages: &[TonelPackage], citation: Citation) -> Vec<SourceFinding> {
     let mut findings = Vec::new();
     for package in packages {
         if is_blank(package.comment.as_deref()) {
@@ -258,8 +285,9 @@ pub fn source_findings(packages: &[TonelPackage]) -> Vec<SourceFinding> {
                     header_offset(&package.manifest_source),
                 ),
                 message: format!(
-                    "the package {} has no package comment (CONTRIBUTING.md: every package has one); write what it holds in double quotes before `Package {{`",
-                    package.name
+                    "the package {} has no package comment{}; write what it holds in double quotes before `Package {{`",
+                    package.name,
+                    citation.rule("package")
                 ),
             });
         }
@@ -269,8 +297,9 @@ pub fn source_findings(packages: &[TonelPackage]) -> Vec<SourceFinding> {
                     check: SourceCheck::MissingClassComment,
                     at: line_of(&class.path, &class.source, header_offset(&class.source)),
                     message: format!(
-                        "the class {} has no class comment (CONTRIBUTING.md: every class has one); write what it is for in double quotes before `Class {{`",
-                        class.name
+                        "the class {} has no class comment{}; write what it is for in double quotes before `Class {{`",
+                        class.name,
+                        citation.rule("class")
                     ),
                 });
             }
@@ -470,6 +499,16 @@ impl Scope {
     fn reports(&self, name: &str) -> bool {
         self.reported.as_ref().is_none_or(|set| set.contains(name))
     }
+
+    /// What the comment checks cite: nothing under `--project`, whose application has no
+    /// `CONTRIBUTING.md` (slice WS-K41), else the corpus's.
+    fn citation(&self) -> Citation {
+        if self.reported.is_some() {
+            Citation::Nothing
+        } else {
+            Citation::Contributing
+        }
+    }
 }
 
 /// Plans the corpus and collects the findings; `Err` after reporting why it could not.
@@ -549,7 +588,7 @@ fn analyse(scope: &Scope) -> Result<Analysis, ExitCode> {
             .filter(|w| in_reported(&w.path))
             .cloned()
             .collect(),
-        sources: source_findings(&reported),
+        sources: source_findings(&reported, scope.citation()),
     })
 }
 
@@ -810,7 +849,7 @@ mod tests {
                 ),
             ],
         );
-        let findings = source_findings(std::slice::from_ref(&package));
+        let findings = source_findings(std::slice::from_ref(&package), Citation::Contributing);
         assert_eq!(
             checks(&findings),
             [
@@ -854,7 +893,7 @@ mod tests {
                 ),
             ],
         );
-        let findings = source_findings(std::slice::from_ref(&package));
+        let findings = source_findings(std::slice::from_ref(&package), Citation::Contributing);
         assert_eq!(checks(&findings), [SourceCheck::MissingPackageComment]);
         assert_eq!(
             findings[0].line(),
@@ -864,9 +903,64 @@ mod tests {
             )
         );
         let (dir2, commented) = fixture("package-commented", &[("package.st", COMMENTED_PACKAGE)]);
-        assert!(source_findings(std::slice::from_ref(&commented)).is_empty());
+        assert!(
+            source_findings(std::slice::from_ref(&commented), Citation::Contributing).is_empty()
+        );
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    /// Slice WS-K41 (WS-K39's finding): under `--project` the comment checks cite no
+    /// `CONTRIBUTING.md`, which an application project lacks; a corpus's findings keep it.
+    #[test]
+    fn a_projects_comment_findings_cite_no_contributing_file() {
+        let (dir, package) = fixture(
+            "project-citation",
+            &[
+                ("package.st", "Package { #name : #Bare }\n"),
+                (
+                    "Plain.class.st",
+                    "Class { #name : #Plain, #superclass : #IdentityObject }\n",
+                ),
+            ],
+        );
+        let project = Scope {
+            roots: Vec::new(),
+            reported: Some(BTreeSet::from(["Bare".to_string()])),
+        };
+        let corpus = Scope {
+            roots: Vec::new(),
+            reported: None,
+        };
+        assert_eq!(
+            (project.citation(), corpus.citation()),
+            (Citation::Nothing, Citation::Contributing)
+        );
+        let findings = source_findings(std::slice::from_ref(&package), project.citation());
+        assert_eq!(
+            checks(&findings),
+            [
+                SourceCheck::MissingPackageComment,
+                SourceCheck::MissingClassComment
+            ],
+            "{findings:?}"
+        );
+        assert_eq!(
+            findings[0].message,
+            "the package Bare has no package comment; write what it holds in double quotes before `Package {`"
+        );
+        assert_eq!(
+            findings[1].message,
+            "the class Plain has no class comment; write what it is for in double quotes before `Class {`"
+        );
+        let cited = source_findings(std::slice::from_ref(&package), corpus.citation());
+        assert!(
+            cited
+                .iter()
+                .all(|f| f.message.contains("(CONTRIBUTING.md: every ")),
+            "{cited:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -889,7 +983,7 @@ mod tests {
                 ),
             ],
         );
-        let findings = source_findings(std::slice::from_ref(&package));
+        let findings = source_findings(std::slice::from_ref(&package), Citation::Contributing);
         assert_eq!(
             checks(&findings),
             [SourceCheck::CodeModificationPrimitive; 3],
