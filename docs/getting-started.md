@@ -284,9 +284,10 @@ as derived:
 - `once Version := [ … ]` is computed by its first reader, in the reading process, then fixed
   (`WriteOnce rule:`); a later store fails with `ImmutableError`. The rule must answer shareable
   data — a value, a String, a number: an identity object the reading process makes cannot be
-  stored into the shared cell (`BoundaryViolation`). So `[ self new ]` suits no class: an identity
-  class's new instance is refused, and a value class answers `new` with `shouldNotImplement`; a
-  value class's rule calls its factory (`[ self x: 0 y: 0 ]` for a factory `x:y:`).
+  stored into the shared cell (`BoundaryViolation`). So, with the inherited `new`, `[ self new ]`
+  suits no class: an identity class's new instance is refused, and a value class answers `new`
+  with `shouldNotImplement`; a value class's rule calls its factory (`[ self x: 0 y: 0 ]` for a
+  factory `x:y:`, or `[ self new ]` where its class side defines `new` as one).
 - `var Hits` is a shared cell with a named writer (name it in the class comment); its stores accept
   shareable values only, and a compound update such as `Hits := Hits + 1` is atomic only inside
   `Transaction atomic:`.

@@ -222,7 +222,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - Documents that the release no longer bore out (slice WS-K39, WS-CC1's findings): a process-owned
   result of a future signals a reconstructed `BoundaryViolation`, not `IndependentFailure`
   (getting started, section 8); a parallel callback's fresh `Array` reaches the invoker under its
-  default allocation lease (example 8); a `once` rule `[ self new ]` suits no class, and the
+  default allocation lease (example 8); a `once` rule `[ self new ]` with the inherited `new`
+  suits no class, and the
   standard forms bound by hand in an application's class-side `initialize` fail the build's load
   step (getting started, section 4); a new version of a class with subclasses is still refused
   (the glossary); a class-side instance variable added is descriptor-changing (ADR-021 C.4's
