@@ -692,22 +692,19 @@ fn exec<M: Mode>(
             }
             let pops = matches!(instruction, I::PopStoreReceiverVariable(_));
             let value = peek(process)?;
-            // Slice WS-K40 (§6.8.1, §28.2): a closure's slots are the runtime's alone, refused as
-            // the barrier refuses runtime-protected storage — a method compiled for another class
-            // and installed in `BlockClosure` stored a context of the process as its outer one.
-            let accessed = if interp.is_closure(heap, frame.receiver) {
-                Err(Denied::Fault(AccessFault::Ownership))
-            } else {
-                write_slot(
-                    &mut M::access(&mut process.attempt),
-                    &interp.authority,
-                    &mut process.authority,
-                    heap,
-                    frame.receiver,
-                    n as usize,
-                    value,
-                )
-            };
+            // No closure is ever this receiver (slice WS-K40, the administrator's decision D141):
+            // a method is installed only in the class it was compiled for or a subclass, the
+            // verifier bounds the index by that class's instance variables, and `BlockClosure`,
+            // `IdentityObject` and `Object` declare none (`behaviorInstallMethod`).
+            let accessed = write_slot(
+                &mut M::access(&mut process.attempt),
+                &interp.authority,
+                &mut process.authority,
+                heap,
+                frame.receiver,
+                n as usize,
+                value,
+            );
             match accessed {
                 Ok(()) => {
                     if pops {

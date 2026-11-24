@@ -916,6 +916,51 @@ pub fn behavior_method_at(
 
 const PROTECTED_SELECTORS: [&[u8]; 4] = [b"=", b"==", b"hash", b"identityHash"];
 
+/// Whether the recorded behavior `class` is `ancestor` or inherits from it, along its
+/// `SUPERCLASS` chain (D141's test; at most 256 steps, as `Interpreter::is_exception_class` walks).
+fn descends_from(interp: &Interpreter, heap: &Heap, class: Oop, ancestor: Oop) -> bool {
+    if !ancestor.is_reference() || ancestor == interp.nil {
+        return false;
+    }
+    let mut at = class;
+    for _ in 0..256 {
+        if at == ancestor {
+            return true;
+        }
+        match rt_slot(heap, at, class_object::SUPERCLASS) {
+            Ok(superclass) if superclass.is_reference() && superclass != interp.nil => {
+                at = superclass;
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// A behavior's name for a refusal's text: a class's `NAME`, a metaclass's sole instance's with
+/// ` class` (its `NAME` is `nil`), `?` for anything else.
+fn behavior_text(interp: &Interpreter, heap: &Heap, behavior: Oop) -> String {
+    let name = |b: Oop| {
+        rt_slot(heap, b, class_object::NAME)
+            .ok()
+            .filter(|n| interp.is_instance_of_well_known(heap, *n, well_known_classes::SYMBOL))
+            .and_then(|n| crate::runtime::rt_bytes(heap, n).ok())
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+    };
+    if !behavior.is_reference() || !heap.format(behavior).holds_oops() {
+        return "?".to_string();
+    }
+    name(behavior)
+        .or_else(|| {
+            rt_slot(heap, behavior, class_object::THIS_CLASS)
+                .ok()
+                .filter(|this| this.is_reference() && *this != interp.nil)
+                .and_then(name)
+                .map(|n| format!("{n} class"))
+        })
+        .unwrap_or_else(|| "?".to_string())
+}
+
 /// `Behavior >> addSelector:withMethod:` with the code-modification epoch bump (§28.3) and the
 /// `ProtectedSemanticsError` rule for value classes.
 pub fn behavior_install_method(
@@ -944,6 +989,30 @@ pub fn behavior_install_method(
     if interp.selector_arity(heap, selector)? as i64 != rt_int(heap, new_method, method::NUM_ARGS)?
     {
         return Ok(PrimResult::Fail);
+    }
+    // The administrator's decision D141 (slice WS-K40; §28.3, active storage safety): a method is
+    // installed only in the class it was compiled for (`method::CLASS`) or a subclass of it, so
+    // that every method a receiver runs — a super send's too, looked up from that class's
+    // superclass — was compiled for an ancestor of the receiver's class, whose instance variables
+    // the receiver has. A method compiled for `OrderedCollection` and installed in `BlockClosure`
+    // stored a context of the process as a closure's outer one through its receiver-variable
+    // store; installed anywhere else it wrote a slot its class gives another meaning.
+    let compiled = rt_slot(heap, new_method, method::CLASS)?;
+    if !descends_from(interp, heap, class, compiled) {
+        let refusal = format!(
+            "#{} compiled for {} is not installed in {}: a method is installed only in the class \
+             it was compiled for or a subclass of it (§28.3)",
+            String::from_utf8_lossy(crate::runtime::rt_bytes(heap, selector)?),
+            behavior_text(interp, heap, compiled),
+            behavior_text(interp, heap, class),
+        );
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_ARGUMENT,
+            &refusal,
+        );
     }
     if class_kind(heap, class)? == class_object::KIND_VALUE
         && PROTECTED_SELECTORS

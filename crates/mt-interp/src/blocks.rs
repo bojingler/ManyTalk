@@ -240,6 +240,8 @@ impl Interpreter {
     /// none, the copy of a closure `basicResize:` shrank fewer), and no program writes a closure's
     /// slots ([`Interpreter::is_closure`]), so that the pair is the one the runtime made it over.
     pub fn is_runtime_closure(&self, heap: &Heap, closure: Oop) -> bool {
+        // Off the activation's path (`valueWithArguments:`, the captures), so the whole shape is
+        // asked here: the captures read the receiver slot too.
         if !closure.is_reference() || heap.len(closure) != block_closure::SLOT_COUNT {
             return false;
         }
@@ -253,16 +255,20 @@ impl Interpreter {
             && (outer.is_null() || outer == self.nil || self.is_runtime_context(heap, outer))
     }
 
-    /// Whether `oop` is a `BlockClosure` (its class exactly, a header read; slice WS-K40): an
-    /// object whose slots the runtime alone writes — [`Interpreter::create_block`] fills them, and
-    /// `shallowCopy` copies a closure's three as they are — and that every writer on a program's
-    /// behalf refuses: a store into a receiver variable, `instVarAt:put:` and `basicAt:put:` signal
-    /// `OwnershipError` (§6.8.1: a closure's representation grants no authority over its home
-    /// activation; §28.2, §4.11.4), the string builder and `exceptionSignal` fail into their
-    /// methods. A closure is the creating process's own object, so the barrier admits those stores:
-    /// before the slice a closure's copy given another context of its own process wrote that
-    /// context's argument slots, returned from it and, given another method's block, ended the run
-    /// with a fatal error (WS-K34's open m1).
+    /// Whether `oop` is a `BlockClosure`, its class exactly (slice WS-K40): an object whose slots
+    /// the runtime alone writes — [`Interpreter::create_block`] fills them, and `shallowCopy`
+    /// copies a closure's three as they are. The primitives that write a program's object on its
+    /// behalf refuse one: `instVarAt:put:` and `basicAt:put:` signal `OwnershipError` (§6.8.1: a
+    /// closure's representation grants no authority over its home activation; §28.2, §4.11.4),
+    /// the string builder and `exceptionSignal` fail into their methods. No receiver-variable
+    /// store reaches a closure, without a check of its own: a method is installed only in the
+    /// class it was compiled for or a subclass of it (the administrator's decision D141,
+    /// `behaviorInstallMethod`; §28.3), the verifier bounds its receiver-variable indices by that
+    /// class's instance variables, and `BlockClosure`, `IdentityObject` and `Object` declare none.
+    /// A closure is the creating process's own object, so the barrier admits those stores: before
+    /// the slice a closure's copy given another context of its own process wrote that context's
+    /// argument slots, returned from it and, given another method's block, ended the run with a
+    /// fatal error (WS-K34's open m1).
     #[inline]
     pub fn is_closure(&self, heap: &Heap, oop: Oop) -> bool {
         oop.is_reference()
@@ -292,8 +298,7 @@ impl Interpreter {
     /// closure over a block the runtime did not make ([`Interpreter::is_runtime_block`]), whose
     /// `NUM_ARGS` would be whatever slot 0 of the object its maker named holds.
     pub fn block_arity(&self, heap: &Heap, block: Oop) -> Option<usize> {
-        // Slice WS-K40: a closure of the runtime's three slots, as `is_runtime_closure` asks.
-        if !self.is_closure(heap, block) || heap.len(block) != block_closure::SLOT_COUNT {
+        if !self.is_closure(heap, block) {
             return None;
         }
         let cb = rt_slot(heap, block, block_closure::COMPILED_BLOCK).ok()?;
@@ -314,7 +319,7 @@ impl Interpreter {
     /// [`Interpreter::is_runtime_closure`] asks, checked here on the slots the activation loads
     /// anyway, so that an activation reads nothing more). Since slice WS-K40 a closure without the
     /// runtime's three slots too — a `BlockClosure basicNew` ended the run with a fatal error at
-    /// the slot read —, one header read.
+    /// the slot read —, by the bound those reads check.
     pub fn activate_block(
         &mut self,
         heap: &Heap,
@@ -322,10 +327,10 @@ impl Interpreter {
         closure: Oop,
         nargs: usize,
     ) -> Result<(), VmError> {
-        if heap.len(closure) != block_closure::SLOT_COUNT {
-            return Err(VmError::ForgedClosure);
-        }
-        let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
+        // Slice WS-K40: the closure's slot reads check its bound, so a closure without the
+        // runtime's three slots is refused as forged here, not ended the run at the read.
+        let forged = |_| VmError::ForgedClosure;
+        let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK).map_err(forged)?;
         if !self.is_runtime_block(heap, cb) {
             return Err(VmError::ForgedClosure);
         }
@@ -341,8 +346,8 @@ impl Interpreter {
         }
         let num_temps = rt_int(heap, cb, block::NUM_TEMPS)? as u16;
         let bytecodes = rt_slot(heap, cb, block::BYTECODES)?;
-        let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
-        let receiver = rt_slot(heap, closure, block_closure::RECEIVER)?;
+        let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT).map_err(forged)?;
+        let receiver = rt_slot(heap, closure, block_closure::RECEIVER).map_err(forged)?;
         let home = if outer.is_null() || outer == self.nil {
             Oop::NULL
         } else {
@@ -373,7 +378,8 @@ impl Interpreter {
         closure: Oop,
         cb: Oop,
     ) -> Result<bool, VmError> {
-        let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
+        let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)
+            .map_err(|_| VmError::ForgedClosure)?;
         if outer.is_null() || outer == self.nil {
             return Ok(false);
         }

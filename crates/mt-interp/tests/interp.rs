@@ -2043,16 +2043,22 @@ fn unhandled_errors_terminate_the_process_after_its_cleanups_and_are_reported() 
 #[test]
 fn method_installation_bumps_the_epoch_and_protects_value_semantics() {
     let mut w = World::new();
-    script(&mut w, "alt", &[], &[], vec![sym("alt")], &[pl(0), ret()]);
-    script(
-        &mut w,
-        "altEq:",
-        &["o"],
-        &[],
-        vec![sym("altEq")],
-        &[pl(0), ret()],
+    // The administrator's decision D141 (slice WS-K40; §28.3): a method is installed only in the
+    // class it was compiled for or a subclass of it, so each method the doits install is lowered
+    // for the class they install it in, under another selector, and fetched from there.
+    w.install(
+        "TestObject",
+        false,
+        &method("TestObject", "alt", &[], &[], vec![sym("alt")], &[pl(0), ret()]),
     );
-    // self log: TestObject new describe. TestObject addSelector: #describe withMethod: (Script primMethodAt: #alt). self log: TestObject new describe.
+    for class in ["TestObject", "Pt"] {
+        w.install(
+            class,
+            false,
+            &method(class, "altEq:", &["o"], &[], vec![sym("altEq")], &[pl(0), ret()]),
+        );
+    }
+    // self log: TestObject new describe. TestObject addSelector: #describe withMethod: (TestObject primMethodAt: #alt). self log: TestObject new describe.
     // TestObject removeSelector: #describe. ^ [TestObject new describe] on: MessageNotUnderstood do: [:e | #gone]
     let gone = block(
         &[],
@@ -2065,7 +2071,7 @@ fn method_installation_bumps_the_epoch_and_protects_value_semantics() {
         sym("new"),
         sym("describe"),
         sym("log:"),
-        glob("Script"),
+        glob("TestObject"),
         sym("alt"),
         sym("primMethodAt:"),
         sym("addSelector:withMethod:"),
@@ -2095,7 +2101,7 @@ fn method_installation_bumps_the_epoch_and_protects_value_semantics() {
         vec![
             glob("Pt"),
             sym("="),
-            glob("Script"),
+            glob("Pt"),
             sym("altEq:"),
             sym("primMethodAt:"),
             sym("addSelector:withMethod:"),
@@ -2116,7 +2122,7 @@ fn method_installation_bumps_the_epoch_and_protects_value_semantics() {
         vec![
             glob("TestObject"),
             sym("="),
-            glob("Script"),
+            glob("TestObject"),
             sym("altEq:"),
             sym("primMethodAt:"),
             sym("addSelector:withMethod:"),

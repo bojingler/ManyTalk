@@ -133,12 +133,14 @@ pub fn block_compiled_block(
     call: &PrimCall,
 ) -> Out {
     let closure = call.receiver(process);
-    // Slice WS-K40: a closure of the runtime's three slots (a `BlockClosure basicNew` has none).
-    if !is_block(interp, heap, closure) || heap.len(closure) != block_closure::SLOT_COUNT {
+    if !is_block(interp, heap, closure) {
         return Ok(PrimResult::Fail);
     }
-    // Slice WS-K34: the block of a closure the runtime made, as every block row takes it.
-    let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
+    // Slice WS-K34: the block of a closure the runtime made, as every block row takes it; since
+    // slice WS-K40 the read's bound refuses a closure without the slot (a `BlockClosure basicNew`).
+    let Ok(cb) = rt_slot(heap, closure, block_closure::COMPILED_BLOCK) else {
+        return Ok(PrimResult::Fail);
+    };
     if !interp.is_runtime_block(heap, cb) {
         return Ok(PrimResult::Fail);
     }
