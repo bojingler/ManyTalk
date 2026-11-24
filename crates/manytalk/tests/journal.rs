@@ -651,8 +651,8 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
     std::fs::write(&square, text).unwrap();
     let before = units_closed(&project);
     let asking = META.replace(
-        r#""clientCapabilities":{}"#,
-        r#""clientCapabilities":{"elicitation":{}}"#,
+        r#"clientCapabilities":{}"#,
+        r#"clientCapabilities":{"elicitation":{}}"#,
     );
     mcp.send(&format!(
         r#"{{"jsonrpc":"2.0","id":900,"method":"tools/call","params":{{"name":"checkpoint","arguments":{{"accept":true}},{asking}}}}}"#
