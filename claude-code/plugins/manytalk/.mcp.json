@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "image": {
+      "command": "${user_config.manytalk}",
+      "args": ["mcp", "--project", "${CLAUDE_PROJECT_DIR}"],
+      "timeout": 1560000
+    }
+  }
+}

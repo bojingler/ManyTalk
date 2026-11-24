@@ -12,7 +12,9 @@ written. Since slice WS-N1.2 (ADR-024 E.1) the Windows branch too — natively o
 ``MT_PLATFORM=windows`` elsewhere —: ``manytalk.exe``, the zip with its digest in ``shasum``'s
 format written by ``tools/package_zip.py``, the smoke test over the unpacked zip with the import
 check (``tools/pe_imports.py --check``, a stand-in here, its own tests in test_pe_imports.py), and
-the build refused with ``RUSTFLAGS`` set (A.4)."""
+the build refused with ``RUSTFLAGS`` set (A.4). Since slice WS-CC1 (ADR-035 H.1) the archive
+carries ``claude-code/``, the Claude Code plugin's marketplace, its tracked files alone: an eval
+run's untracked ``results/`` stays behind."""
 
 from __future__ import annotations
 
@@ -40,7 +42,7 @@ WINDOWS = os.name == "nt"
 # ADR-021 G.1: what the archive holds, and nothing else (spec/ and CONTRIBUTING.md since slice
 # WS-K7, so the README's links resolve).
 CONTENTS = {"manytalk", "kernel.mtimage", "corpus", "README.md", "CHANGELOG.md", "SECURITY.md",
-            "LICENSE", "docs", "spec", "CONTRIBUTING.md"}
+            "LICENSE", "docs", "spec", "CONTRIBUTING.md", "claude-code"}
 WINDOWS_CONTENTS = CONTENTS - {"manytalk"} | {"manytalk.exe"}
 DOCS_CHECK = REPO / "tools" / "docs_check.py"
 DOCS_CHECK_ALLOW = REPO / "tools" / "docs_check_allow.txt"
@@ -126,6 +128,11 @@ class StubRepository:
         self.write("CHANGELOG.md", "# Changelog\n")
         self.write("SECURITY.md", "# Security\n")
         self.write("LICENSE", "MIT\n")
+        # Slice WS-CC1: the Claude Code plugin's marketplace travels (ADR-035 H.1).
+        self.write("claude-code/.claude-plugin/marketplace.json", '{"name": "manytalk"}\n')
+        self.write("claude-code/plugins/manytalk/skills/workflow/SKILL.md",
+                   "---\nname: workflow\n---\n\nSee [the tools](references/tools.md).\n")
+        self.write("claude-code/plugins/manytalk/skills/workflow/references/tools.md", "# Tools\n")
         self.write("web/app.js", "// not packaged: the image embeds it\n")
         self.write("web/embed.py", f"import sys\nprint('stub embed --check')\nsys.exit({embed_check_exit})\n")
         subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
@@ -133,6 +140,8 @@ class StubRepository:
         # An untracked draft must not travel: the archive takes the tracked files only (G.1).
         self.write("docs/draft.md", "# draft\n")
         self.write("docs/.DS_Store", "junk\n")
+        # Nor does an eval run's output, which .gitignore holds out of git (ADR-035 H.5).
+        self.write("claude-code/plugins/manytalk/evals/results/run/report.html", "<html></html>\n")
 
     def write(self, rel: str, content: str, executable: bool = False) -> Path:
         path = self.root / rel
@@ -214,7 +223,9 @@ class PackageScriptTests(unittest.TestCase):
         self.assertIn(f"{name}/spec/companion.md", names)
         self.assertIn(f"{name}/CONTRIBUTING.md", names)
         self.assertIn(f"{name}/docs/history.md", names)
-        for forbidden in ("web/", "target/", "tools/", "draft.md", ".DS_Store", "._"):
+        self.assertIn(f"{name}/claude-code/.claude-plugin/marketplace.json", names)
+        self.assertIn(f"{name}/claude-code/plugins/manytalk/skills/workflow/SKILL.md", names)
+        for forbidden in ("web/", "target/", "tools/", "draft.md", ".DS_Store", "._", "results/"):
             self.assertEqual([n for n in names if forbidden in n], [], forbidden)
         for member in members:
             self.assertEqual((member.uid, member.gid, member.uname, member.gname), (0, 0, "root", "root"), member.name)
@@ -223,7 +234,7 @@ class PackageScriptTests(unittest.TestCase):
         out = result.stdout
         # Slice WS-K7: the staged Markdown's links resolve inside it, the owner's docs/history.md
         # among them since its release (2026-10-29); the untracked draft does not travel.
-        self.assertIn("docs_check: 8 relative link(s) in 9 Markdown file(s), 0 unresolved, "
+        self.assertIn("docs_check: 9 relative link(s) in 11 Markdown file(s), 0 unresolved, "
                       "0 allowed failure(s)", out)
         self.assertNotIn("does not resolve", out)
         self.assertIn(f"./manytalk --version: {VERSION_LINE}", out)

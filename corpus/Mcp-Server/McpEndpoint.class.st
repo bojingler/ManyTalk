@@ -12,7 +12,7 @@ Changes made by evaluation (F.3, the administrator's decision D119 question 6 (b
 
 The change journal's seam (J.9; ChangeJournal). Every such record is recorded through ChangeJournal record: as an #installed entry (the method from the record itself), and a gap mark of the feed — records it had no room for — as a #gap entry, which every workspace's next report and the next reply's notWritten tell, so that no record is lost silently (takeGap:); PackageManager's turn records the tools' code changes, my session the files written and the evaluations. Before I answer a call, the feed is drained, SystemChangeNotifier flushed — so every record published before, or its gap mark, is on the feed —, the feed drained again and the journal settled (ChangeJournal settle): every tool reply waits for its journal entries. What an evaluation changes through a code-modification primitive announces nothing and is not itemized (ChangeJournal's class comment). I count my calls in flight (callsInFlight) and know my quiet points: each moment the count falls to none (quietPoints, lastQuietMillis, isQuiet).
 
-Recovery (ADR-035 J.3 to J.7; the administrator's decision D122; slice WS-RJ1). Under a project whose host keeps a change journal (SystemJournal recovery answers its record), my start spawns the recorder (McpJournal) and installs it, and closes the start unit — after a recovery, once the #recovered entry is recorded and the methods evaluations installed are installed again (reinstall:), their records journaled. checkpoint arms an end intent (one with background tasks is held) and a quiet point after one closes the unit when anything was journaled since (closeUnitIfDue: the snapshot in the sources writer's turn, then a #unitClosed entry); its answer carries no content. Before every tool call the sources root is compared with the last snapshot and my writes since (refusesForFiles:): files that no longer match refuse the code tools and the replays, naming the unit they match, and every other reply reports them. rewind_image ends my serving with a restart request (restartRequest, which McpStdio >> serve answers): the host recovers the files and serves a new image, which answers the call with the report (adoptPending:). replay_entry and replay_unit make an offered entry again (replay:for:): a code change through my session expecting its target's prior state, an installed method unwritten, an evaluation never. The report goes into the next reply and image_info; a journal closed at its cap is said in every reply.
+Recovery (ADR-035 J.3 to J.7; the administrator's decision D122; slice WS-RJ1). Under a project whose host keeps a change journal (SystemJournal recovery answers its record), my start spawns the recorder (McpJournal) and installs it, and closes the start unit — after a recovery, once the #recovered entry is recorded and the methods evaluations installed are installed again (reinstall:), their records journaled. checkpoint arms an end intent (one with background tasks is held) and a quiet point after one closes the unit when anything was journaled since (closeUnitIfDue: the snapshot in the sources writer's turn, then a #unitClosed entry); its answer carries no content. Before every tool call the sources root is compared with the last snapshot and my writes since (refusesForFiles:): a file that no longer matches refuses the calls that write its target alone — a class's file or extension files, a package's directory (targetsOf:; J.7 per target, ADR-035 K.6, D140) — naming the unit the files match, and every other reply reports it; a file a removal's reply asked to delete is expected absent (expectDeletion:), and no unit closes over a difference unless checkpoint { accept: true }, on the user's word, takes the files as they are. rewind_image ends my serving with a restart request (restartRequest, which McpStdio >> serve answers): the host recovers the files and serves a new image, which answers the call with the report (adoptPending:). replay_entry and replay_unit make an offered entry again (replay:for:): a code change through my session expecting its target's prior state, an installed method unwritten, an evaluation never. The report goes into the next reply and image_info; a journal closed at its cap is said in every reply.
 
 Browser tabs on the same image (manytalk mcp --web-port; slice WS-MC1b, m5 of WS-MC1a's review): with a listener I give it a queue for my workspaces' cancels and announce each workspace — its session number and control cell — and withdraw it at its close; a tab's Cancel… of a workspace's evaluation goes on that queue, and serveSlice hands it to the workspace's session (takeBrowserCancel:), which cancels its own evaluation.
 
@@ -20,7 +20,7 @@ Stopping (stop): every workspace closed — its evaluation cancelled —, the su
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions' ],
 	#category : 'Mcp-Server'
 }
 
@@ -207,6 +207,7 @@ McpEndpoint >> setTransport: aTransport [
 	held := 0.
 	offered := Dictionary new.
 	replayed := Set new.
+	deletions := OrderedCollection new.
 	started := false
 ]
 
@@ -1616,26 +1617,34 @@ McpEndpoint >> removeProtocol: aCall [
 
 { #category : #tools }
 McpEndpoint >> defineClass: aCall [
-	"define_class { package, definition, comment?, newVersion?, methods? } (E.2): code.defineClass."
-	self session: aCall op: 'code.defineClass' args: (self args: aCall keys: #(#('package' 'package') #('definition' 'definition') #('comment' 'comment') #('newVersion' 'newVersion') #('methods' 'methods'))) wrap: nil
+	"define_class { package, definition, comment?, newVersion?, methods? } (E.2): code.defineClass; a class defined again has files to expect (deletions)."
+	(self prepare: aCall) ifFalse: [ ^ self ].
+	(self finish: aCall reply: (self ask: 'code.defineClass' args: (self args: aCall keys: #(#('package' 'package') #('definition' 'definition') #('comment' 'comment') #('newVersion' 'newVersion') #('methods' 'methods'))) for: aCall) wrap: nil)
+		ifTrue: [ (self classNameOfDefinition: (aCall argument: 'definition')) ifNotNil: [ :name | deletions remove: { #class. name } ifAbsent: [ nil ] ] ]
 ]
 
 { #category : #tools }
 McpEndpoint >> removeClass: aCall [
-	"remove_class { class } (E.2): code.removeClass."
-	self session: aCall op: 'code.removeClass' args: (self args: aCall keys: #(#('class' 'name'))) wrap: nil
+	"remove_class { class } (E.2): code.removeClass. Since slice WS-RJ1 (the review's M1) the deletion of the class's files, which the reply asks of the caller (F.3: the writer deletes nothing), is what the rewind's detection expects (deletions): a file of the class found missing is no change."
+	(self prepare: aCall) ifFalse: [ ^ self ].
+	(self finish: aCall reply: (self ask: 'code.removeClass' args: (self args: aCall keys: #(#('class' 'name'))) for: aCall) wrap: nil)
+		ifTrue: [ self expectDeletion: { #class. (aCall argument: 'class') asString } ]
 ]
 
 { #category : #tools }
 McpEndpoint >> definePackage: aCall [
-	"define_package { name, requires?, comment? } (E.2): code.definePackage."
-	self session: aCall op: 'code.definePackage' args: (self args: aCall keys: #(#('name' 'name') #('requires' 'requires') #('comment' 'comment'))) wrap: nil
+	"define_package { name, requires?, comment? } (E.2): code.definePackage; a package defined again has files to expect (deletions)."
+	(self prepare: aCall) ifFalse: [ ^ self ].
+	(self finish: aCall reply: (self ask: 'code.definePackage' args: (self args: aCall keys: #(#('name' 'name') #('requires' 'requires') #('comment' 'comment'))) for: aCall) wrap: nil)
+		ifTrue: [ deletions remove: { #package. (aCall argument: 'name') asString } ifAbsent: [ nil ] ]
 ]
 
 { #category : #tools }
 McpEndpoint >> removePackage: aCall [
-	"remove_package { name } (E.2): code.removePackage."
-	self session: aCall op: 'code.removePackage' args: (self args: aCall keys: #(#('name' 'name'))) wrap: nil
+	"remove_package { name } (E.2): code.removePackage; the package directory's deletion, which the reply asks of the caller, is expected (deletions, the review's M1)."
+	(self prepare: aCall) ifFalse: [ ^ self ].
+	(self finish: aCall reply: (self ask: 'code.removePackage' args: (self args: aCall keys: #(#('name' 'name'))) for: aCall) wrap: nil)
+		ifTrue: [ self expectDeletion: { #package. (aCall argument: 'name') asString } ]
 ]
 
 { #category : #tools }
@@ -1694,15 +1703,25 @@ McpEndpoint >> prepare: aCall [
 { #category : #session }
 McpEndpoint >> session: aCall op: anOperation args: someArguments wrap: aKeyOrNil [
 	"A call my own session answers by one operation: its result — under aKeyOrNil when it is no object —, or its error as a tool error."
-	| reply result structured |
+	| reply |
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	reply := self ask: anOperation args: someArguments for: aCall.
-	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
-	result := reply at: 'result'.
+	self finish: aCall reply: reply wrap: aKeyOrNil
+]
+
+{ #category : #session }
+McpEndpoint >> finish: aCall reply: aReply wrap: aKeyOrNil [
+	"Answer aCall with my session's reply: its result — under aKeyOrNil when it is no object —, or its error as a tool error. Answers whether the reply was a result."
+	| result structured |
+	(aReply includesKey: 'error') ifTrue: [
+		self fail: aCall error: (aReply at: 'error').
+		^ false ].
+	result := aReply at: 'result'.
 	structured := ((result isKindOf: Dictionary) and: [ aKeyOrNil isNil ])
 		ifTrue: [ result ]
 		ifFalse: [ Dictionary new at: (aKeyOrNil ifNil: [ 'result' ]) put: result; yourself ].
-	self finish: aCall structured: structured text: (Json render: structured)
+	self finish: aCall structured: structured text: (Json render: structured).
+	^ true
 ]
 
 { #category : #session }
@@ -1950,20 +1969,30 @@ McpEndpoint >> journalStatus [
 
 { #category : #journal }
 McpEndpoint >> closeUnitWith: someIntents label: aLabelOrNil [
-	"Close the open unit (J.3, J.5): its snapshot taken in the sources writer's turn (SourcesWriter >> snapshotUnit:), then a #unitClosed entry with the manifest's hash, the file count, the end intents and the label; the next unit opens. A snapshot the host refused leaves the unit open and says so in the next reply. Answers the snapshot, or nil."
-	| answer snapshot |
+	"closeUnitWith:label:accepted: with no files accepted."
+	^ self closeUnitWith: someIntents label: aLabelOrNil accepted: #()
+]
+
+{ #category : #journal }
+McpEndpoint >> closeUnitWith: someIntents label: aLabelOrNil accepted: somePaths [
+	"Close the open unit (J.3, J.5): its snapshot taken in the sources writer's turn (SourcesWriter >> snapshotUnit:), then a #unitClosed entry with the manifest's hash, the file count, the end intents, the label and somePaths — files that differed from the image and were taken as they are on an accept (checkpoint { accept: true }) —; the next unit opens. A snapshot the host refused leaves the unit open and says so in the next reply. Answers the snapshot, or nil."
+	| answer snapshot note |
 	journal isNil ifTrue: [ ^ nil ].
 	answer := [ session askSourcesWriter: #snapshotUnit: with: { unit } ] on: Error do: [ :error | error return: { #failed. error messageText asString } ].
 	(answer isKindOf: String) ifFalse: [
 		journalNote := 'unit ', unit printString, ' could not be closed: ', ((answer isKindOf: Array) ifTrue: [ (answer at: 2) asString ] ifFalse: [ answer printString ]).
 		^ nil ].
 	snapshot := Json parse: answer.
-	ChangeJournal record: (ChangeJournalEntry unitClosed: (Json render: (Dictionary new
+	note := Dictionary new
 		at: 'manifest' put: (snapshot at: 'manifest');
 		at: 'files' put: (snapshot at: 'files');
 		at: 'intents' put: someIntents asArray;
 		at: 'label' put: aLabelOrNil;
-		yourself))).
+		yourself.
+	somePaths isEmpty ifFalse: [
+		note at: 'accepted' put: somePaths asArray.
+		journalNote := 'unit ', unit printString, ' closed with the files as they are, which the image does not hold: ', (somePaths inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]) ].
+	ChangeJournal record: (ChangeJournalEntry unitClosed: (Json render: note)).
 	unit := unit + 1.
 	^ snapshot
 ]
@@ -1971,19 +2000,25 @@ McpEndpoint >> closeUnitWith: someIntents label: aLabelOrNil [
 { #category : #journal }
 McpEndpoint >> closeUnitIfDue [
 	"At a quiet point (J.5): an end intent armed since the last close closes the unit — when anything was journaled since, else the intents are spent with nothing to close. Never while the image stops for a restart, and never over files that no longer match the image (J.7): a snapshot then would make a hand edit or a rewind the unit's state while the image does not hold it; the next reply says so, and rewind_image is the way on."
-	| status labels |
+	| status accept state labels |
 	(journal isNil or: [ intents isEmpty or: [ restartRequest notNil ] ]) ifTrue: [ ^ self ].
 	status := self journalStatus.
-	(status notNil and: [ (status at: 3) == true and: [ (status at: 4) == false ] ]) ifFalse: [
+	accept := intents anySatisfy: [ :each | (each at: 3) == true ].
+	(status notNil and: [ (status at: 4) == false and: [ (status at: 3) == true or: [ accept ] ] ]) ifFalse: [
 		intents := OrderedCollection new.
 		^ self ].
-	self compareFiles ifNotNil: [ :state |
-		filesState := state.
+	state := self compareFiles.
+	filesState := state.
+	(state notNil and: [ accept not ]) ifTrue: [
 		intents := OrderedCollection new.
-		journalNote := 'unit ', unit printString, ' was not closed: the project''s files no longer match the image (rewind_image rebuilds it from them)'.
+		journalNote := 'unit ', unit printString, ' was not closed: the project''s files no longer match the image (rewind_image rebuilds it from them; checkpoint { accept: true }, on the user''s word, takes them as they are)'.
 		^ self ].
 	labels := (intents collect: [ :each | each at: 2 ]) reject: [ :each | each isNil ].
-	self closeUnitWith: (intents collect: [ :each | each at: 1 ]) asSet asArray label: (labels isEmpty ifTrue: [ nil ] ifFalse: [ labels last ]).
+	self
+		closeUnitWith: (intents collect: [ :each | each at: 1 ]) asSet asArray
+		label: (labels isEmpty ifTrue: [ nil ] ifFalse: [ labels last ])
+		accepted: (state isNil ifTrue: [ #() ] ifFalse: [ self conflictsOf: nil in: state ]).
+	state isNil ifFalse: [ filesState := nil ].
 	intents := OrderedCollection new
 ]
 
@@ -2198,43 +2233,121 @@ The change journal is closed ('; nextPutAll: (status at: 6) asString; nextPutAll
 { #category : #journal }
 McpEndpoint >> refusesForFiles: aCall [
 	"The rewind's detection (J.7), before every tool call while a journal is kept: the sources root compared with the last snapshot and the image's writes since (SystemJournal compare). When the files no longer match, a call that would change code is refused before any effect, naming the files and the unit they match; any other call is answered with the same report. Answers whether aCall was refused."
-	| state |
+	| state conflicts |
 	journal isNil ifTrue: [ ^ false ].
 	state := self compareFiles.
 	filesState := state.
 	state isNil ifTrue: [ ^ false ].
-	(self changesCode: aCall) ifFalse: [
+	conflicts := self conflictsOf: (self targetsOf: aCall) in: state.
+	conflicts isEmpty ifTrue: [
 		aCall filesChanged: state.
 		^ false ].
 	self fail: aCall error: (Dictionary new
 		at: 'tag' put: 'filesChanged';
-		at: 'text' put: (self textOfFiles: state);
+		at: 'text' put: (self textOfFiles: state conflicts: conflicts);
 		at: 'files' put: state;
+		at: 'conflicts' put: conflicts;
 		yourself).
 	^ true
 ]
 
 { #category : #journal }
-McpEndpoint >> changesCode: aCall [
-	"Whether aCall would change code: the code tools and the replays."
-	^ #('save_method' 'remove_method' 'remove_protocol' 'define_class' 'remove_class' 'define_package' 'remove_package' 'replay_entry' 'replay_unit') includes: aCall toolName
+McpEndpoint >> targetsOf: aCall [
+	"What a code tool's call writes, as the rewind's detection matches it against the files that differ (J.7 per target; ADR-035 K.6, D140): { #class. name } for a method or class change — its class file and every extension file of the class —, { #package. name } for a package change; nil when the target cannot be read (a definition that does not parse: every difference conflicts); empty for every other call, which only reports the difference. The replays check each entry's own targets (replay:for:)."
+	| name |
+	name := aCall toolName.
+	(#('save_method' 'remove_method' 'remove_protocol' 'remove_class') includes: name) ifTrue: [
+		^ { { #class. (aCall argument: 'class') asString } } ].
+	name = 'define_class' ifTrue: [
+		^ (self classNameOfDefinition: (aCall argument: 'definition')) ifNil: [ nil ] ifNotNil: [ :class | { { #class. class } } ] ].
+	(#('define_package' 'remove_package') includes: name) ifTrue: [
+		^ { { #package. (aCall argument: 'name') asString } } ].
+	^ #()
+]
+
+{ #category : #journal }
+McpEndpoint >> targetsOfChange: aChange [
+	"The targets of a journal entry's change (targetsOf:), or nil when they cannot be read."
+	| kind |
+	kind := aChange at: 'kind' ifAbsent: [ nil ].
+	(#('packageDefinition' 'packageRemoval' 'packageDefined' 'packageRemoved') includes: kind) ifTrue: [
+		^ { { #package. (aChange at: 'name' ifAbsent: [ aChange at: 'className' ifAbsent: [ '' ] ]) asString } } ].
+	(aChange at: 'className' ifAbsent: [ nil ]) ifNotNil: [ :class | ^ { { #class. class asString } } ].
+	^ (self classNameOfDefinition: (aChange at: 'definition' ifAbsent: [ nil ])) ifNil: [ nil ] ifNotNil: [ :class | { { #class. class } } ]
+]
+
+{ #category : #journal }
+McpEndpoint >> classNameOfDefinition: aHeaderOrNil [
+	"The class name a Tonel class header names, or nil."
+	(aHeaderOrNil isKindOf: String) ifFalse: [ ^ nil ].
+	^ [ (ClassDefinitionReader read: aHeaderOrNil) name asString ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #journal }
+McpEndpoint >> conflictsOf: someTargetsOrNil in: aComparison [
+	"The paths of aComparison — the files that differ, the deletions the replies asked for left out — that someTargetsOrNil write; every one when the targets are not known (nil)."
+	| paths |
+	paths := #('changed' 'added' 'removed') inject: OrderedCollection new into: [ :all :key | all addAll: (aComparison at: key ifAbsent: [ #() ]); yourself ].
+	someTargetsOrNil isNil ifTrue: [ ^ paths asArray ].
+	^ (paths select: [ :path | someTargetsOrNil anySatisfy: [ :target | self path: path holds: target ] ]) asArray
+]
+
+{ #category : #journal }
+McpEndpoint >> path: aPath holds: aTarget [
+	"Whether aPath — Package/File, relative to the sources root — is a file of aTarget: { #class. name } its class file or an extension file of it in any package, { #package. name } a file of the package's directory."
+	| slash dir file |
+	slash := aPath indexOf: $/.
+	slash = 0 ifTrue: [ ^ false ].
+	dir := aPath copyFrom: 1 to: slash - 1.
+	file := aPath copyFrom: slash + 1 to: aPath size.
+	(aTarget at: 1) == #package ifTrue: [ ^ dir = (aTarget at: 2) ].
+	^ file = ((aTarget at: 2), '.class.st') or: [ file = ((aTarget at: 2), '.extension.st') ]
+]
+
+{ #category : #journal }
+McpEndpoint >> expectDeletion: aTarget [
+	"A reply asked the caller to delete aTarget's files (F.3): their absence is no change for the rewind's detection from now on (the review's M1)."
+	(deletions includes: aTarget) ifFalse: [ deletions add: aTarget ]
+]
+
+{ #category : #journal }
+McpEndpoint >> withoutDeletions: aComparison [
+	"aComparison with the removed files a reply asked to delete left out, or nil when nothing else differs."
+	| removed others copy |
+	removed := (aComparison at: 'removed' ifAbsent: [ #() ]) reject: [ :path | deletions anySatisfy: [ :target | self path: path holds: target ] ].
+	others := (aComparison at: 'changed' ifAbsent: [ #() ]) size + (aComparison at: 'added' ifAbsent: [ #() ]) size.
+	(removed isEmpty and: [ others = 0 ]) ifTrue: [ ^ nil ].
+	copy := Dictionary new.
+	aComparison keysAndValuesDo: [ :key :value | copy at: key put: value ].
+	copy at: 'removed' put: removed asArray.
+	^ copy
 ]
 
 { #category : #journal }
 McpEndpoint >> compareFiles [
-	"The sources root against the last snapshot and the writes since: nil when they match (or the host cannot say), else the comparison — changed, added, removed, more, unit."
+	"The sources root against the last snapshot and the writes since: nil when they match (or the host cannot say) — a file a reply asked to delete (withoutDeletions:) counting as matching —, else the comparison: changed, added, removed, unit, files."
 	| answer |
 	answer := [ Json parse: journalHost compare ] on: Error do: [ :error | error return: nil ].
 	(answer isKindOf: Dictionary) ifFalse: [ ^ nil ].
 	(answer at: 'matches' ifAbsent: [ true ]) == true ifTrue: [ ^ nil ].
-	^ answer
+	^ self withoutDeletions: answer
 ]
 
 { #category : #journal }
 McpEndpoint >> textOfFiles: aComparison [
-	"The rewind's detection as a sentence (J.7)."
+	"The rewind's detection as a sentence (J.7), for a call it does not refuse."
+	^ self textOfFiles: aComparison conflicts: #()
+]
+
+{ #category : #journal }
+McpEndpoint >> textOfFiles: aComparison conflicts: someConflicts [
+	"The rewind's detection as a sentence (J.7): what differs, the unit the files match, and — for a refused call — the files of its target that differ and the ways on."
 	| text list matched |
-	list := [ :key | (aComparison at: key ifAbsent: [ #() ]) inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ] ].
+	list := [ :key | | paths shown |
+		paths := aComparison at: key ifAbsent: [ #() ].
+		shown := paths size > 20 ifTrue: [ paths copyFrom: 1 to: 20 ] ifFalse: [ paths ].
+		(shown inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]),
+			(paths size > 20 ifTrue: [ ' and ', (paths size - 20) printString, ' more' ] ifFalse: [ '' ]) ].
 	text := StringBuilder new.
 	text nextPutAll: 'The project''s files no longer match the image''s last snapshot and its writes since (a rewind, a checkout or a hand edit):'.
 	#('changed' 'added' 'removed') do: [ :key |
@@ -2242,28 +2355,49 @@ McpEndpoint >> textOfFiles: aComparison [
 	(aComparison at: 'more' ifAbsent: [ 0 ]) > 0 ifTrue: [ text nextPutAll: ' and '; nextPutAll: (aComparison at: 'more') printString; nextPutAll: ' more;' ].
 	matched := aComparison at: 'unit' ifAbsent: [ nil ].
 	matched isNil
-		ifTrue: [ text nextPutAll: ' they match no unit. rewind_image rebuilds the image from the last unit, keeping these files as they are (force restores them); the code tools are refused until then.' ]
-		ifFalse: [ text nextPutAll: ' the files are unit '; nextPutAll: matched printString; nextPutAll: '''s. rewind_image { unit: '; nextPutAll: matched printString; nextPutAll: ' } rebuilds the image from them, and replay_unit undoes it; the code tools are refused until then.' ].
+		ifTrue: [ text nextPutAll: ' they match no unit. rewind_image rebuilds the image from the last unit, keeping these files as they are (force restores them).' ]
+		ifFalse: [ text nextPutAll: ' the files are unit '; nextPutAll: matched printString; nextPutAll: '''s. rewind_image { unit: '; nextPutAll: matched printString; nextPutAll: ' } rebuilds the image from them, and replay_unit undoes it.' ].
+	someConflicts isEmpty
+		ifTrue: [ text nextPutAll: ' A code change of another target goes on; no unit closes until the files and the image agree, or checkpoint { accept: true } — on the user''s word — takes the files as they are.' ]
+		ifFalse: [
+			text nextPutAll: ' Refused before any effect: this call writes '; nextPutAll: (someConflicts inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]); nextPutAll: ', which differ from the image. Rebuild the image from the files (rewind_image), or — on the user''s word — take the files as they are with checkpoint { accept: true }, the image keeping its own version of them.' ].
 	^ text contents
 ]
 
 { #category : #journal }
 McpEndpoint >> checkpoint: aCall [
 	"checkpoint { backgroundTasks?, intent?, label? } (J.5): an end intent. One with background tasks still running is held — the unit spans them —, any other is armed, and the unit closes at the next quiet point (closeUnitIfDue), right after this reply when no other call is in flight. The label's first line, cut at 80 characters, is kept for the eye (J.8: the plugin passes one only where the administrator opted in). Answers no content (J.5), structuredContent { recording, unit, held }."
-	| background count label structured |
+	| background count label accept structured |
 	journal isNil ifTrue: [ ^ self finishQuietly: aCall structured: (Dictionary new at: 'recording' put: false; yourself) ].
-	background := aCall argument: 'backgroundTasks'.
-	count := background isNil ifTrue: [ 0 ] ifFalse: [ background isInteger ifTrue: [ background ] ifFalse: [ background size ] ].
+	background := self backgroundTasksOf: (aCall argument: 'backgroundTasks').
+	count := background isNil ifTrue: [ 0 ] ifFalse: [ background ].
 	label := self labelOf: (aCall argument: 'label').
+	accept := (aCall argument: 'accept') == true.
 	count > 0
 		ifTrue: [ held := held + 1 ]
-		ifFalse: [ intents add: { (aCall argument: 'intent') ifNil: [ 'checkpoint' ]. label } ].
+		ifFalse: [ intents add: { (aCall argument: 'intent') ifNil: [ 'checkpoint' ]. label. accept } ].
 	structured := Dictionary new
 		at: 'recording' put: true;
 		at: 'unit' put: unit;
 		at: 'held' put: count > 0;
+		at: 'accept' put: accept;
 		yourself.
+	((aCall argument: 'backgroundTasks') notNil and: [ background isNil ]) ifTrue: [ structured at: 'backgroundTasks' put: 'unread' ].
 	self finishQuietly: aCall structured: structured
+]
+
+{ #category : #journal }
+McpEndpoint >> backgroundTasksOf: anArgumentOrNil [
+	"How many background tasks a checkpoint names: a count, a list's size, or a JSON text of either (a hook may hand the list as text); nil for anything else — an unexpanded template among them —, which holds nothing (J.5: hooks are hints, the endpoint judges by its own calls in flight)."
+	| parsed |
+	anArgumentOrNil isNil ifTrue: [ ^ nil ].
+	anArgumentOrNil isInteger ifTrue: [ ^ anArgumentOrNil ].
+	(anArgumentOrNil isKindOf: Array) ifTrue: [ ^ anArgumentOrNil size ].
+	(anArgumentOrNil isKindOf: String) ifFalse: [ ^ nil ].
+	parsed := [ Json parse: anArgumentOrNil ] on: Error do: [ :error | error return: nil ].
+	parsed isInteger ifTrue: [ ^ parsed ].
+	(parsed isKindOf: Array) ifTrue: [ ^ parsed size ].
+	^ nil
 ]
 
 { #category : #journal }
@@ -2387,9 +2521,12 @@ McpEndpoint >> replay: aSeq for: aCall [
 
 { #category : #journal }
 McpEndpoint >> replayChange: aLine seq: aSeq for: aCall into: aResult [
-	"A code change's replay through the operation that makes it (argumentsOfChange:), expecting its target in the entry's prior state."
-	| change operation reply |
+	"A code change's replay through the operation that makes it (argumentsOfChange:), expecting its target in the entry's prior state, and refused before any effect when its target's files differ from the image (J.7 per target)."
+	| change operation reply conflicts |
 	change := aLine at: 'change'.
+	conflicts := filesState isNil ifTrue: [ #() ] ifFalse: [ self conflictsOf: (self targetsOfChange: change) in: filesState ].
+	conflicts isEmpty ifFalse: [
+		^ aResult at: 'outcome' put: 'refused'; at: 'text' put: (self textOfFiles: filesState conflicts: conflicts); yourself ].
 	operation := self argumentsOfChange: change.
 	operation isNil ifTrue: [ ^ aResult at: 'outcome' put: 'refused'; at: 'text' put: 'the change cannot be made again: ', (change at: 'kind') asString; yourself ].
 	reply := session expecting: (aLine at: 'prior') during: [ self ask: (operation at: 1) args: (operation at: 2) for: aCall ].

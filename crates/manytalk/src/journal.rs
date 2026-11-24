@@ -68,10 +68,15 @@
 //!    process writes the sources root meanwhile, and a hash this process did not write is a hand
 //!    edit, kept — K.6 would ask every kept journal whose write it was.
 //! 5. *The rewind's detection* ([`Journal::compare`]): the host knows this process's writes alone,
-//!    so another writer's write looks like a hand edit, and any difference refuses every code
-//!    change (the endpoint's `refusesForFiles:`), as J.7 decided; each file is attributed already
-//!    (the unit that holds it as it is), K.4's refusal by target would build on it.
+//!    so another writer's write looks like a hand edit. Since the review (ADR-035 K.6, D140) a
+//!    difference refuses only a call whose target's file differs (the endpoint's
+//!    `refusesForFiles:`), each file attributed to the unit that holds it as it is; telling another
+//!    session's write from a hand edit (K.4's attribution) needs K.6's journals.
 //! 6. *Unit numbers and manifests* (`units/<n>.json`, refused when it exists) are one session's.
+//! 7. *The shared store's collection and `previous/`* (`rotate`, `collect_store`): a start
+//!    renumbers `previous/` and removes the store's files no kept manifest or recovery names,
+//!    while no other session stores a file or rotates — K.6's sessions would each keep their own
+//!    directory and collect only what no live session names.
 //!
 //! Every line carries the session's id and its writer (a workspace, a browser session, an
 //! evaluation, the recovery) so that whose change is whose stays readable when K.6 lets several
@@ -105,8 +110,8 @@ pub const SESSIONS_KEPT: usize = 5;
 pub const MAX_FILE: u64 = 16 << 20;
 /// How many offered entries the start's record lists (the rest counted).
 pub const OFFERED_LISTED: usize = 2000;
-/// How many files a comparison lists of each kind (the rest counted).
-const LISTED_FILES: usize = 50;
+/// How many differing files a comparison attributes to a unit.
+const LISTED_FILES: usize = 200;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -288,11 +293,14 @@ fn list_sources(root: &Path) -> Result<Vec<Listed>, String> {
             let Ok(meta) = fs::symlink_metadata(file.path()) else {
                 continue;
             };
-            if !meta.file_type().is_file() || !name.ends_with(".st") {
+            let rel = format!("{package}/{name}");
+            // The review's m1: exactly the paths a manifest takes (`read::is_listed_path`), so
+            // that one odd directory never makes every manifest unreadable.
+            if !meta.file_type().is_file() || !read::is_listed_path(&rel) {
                 continue;
             }
             listed.push(Listed {
-                rel: format!("{package}/{name}"),
+                rel,
                 path: file.path(),
                 size: meta.len(),
                 modified: meta.modified().ok(),
@@ -365,7 +373,7 @@ impl Manifest {
                 .get("sha256")
                 .and_then(Value::as_str)
                 .ok_or("a file without a hash")?;
-            if !read::is_source_path(path) || !read::is_hash(hash) {
+            if !read::is_listed_path(path) || !read::is_hash(hash) {
                 return Err(format!(
                     "{path:?} is no Tonel file of a package, or its hash none"
                 ));
@@ -875,15 +883,20 @@ impl Journal {
                 Some((current, _)) if current == hash => {}
                 Some((current, bytes)) => {
                     if force || written_after(path, current) {
-                        // A hand edit forced over is kept in the store first.
-                        if !written_after(path, current)
-                            && let Err(reason) = self.store_bytes(current, bytes)
-                        {
+                        // The contents restored over — the image's own (the review's m3) or a
+                        // hand edit forced over — are kept in the store first and named in the
+                        // report (`replaced`), which keeps them from the store's collection while
+                        // the session is kept (m2).
+                        if let Err(reason) = self.store_bytes(current, bytes) {
                             fail(&mut failed, path, reason);
                             continue;
                         }
                         match self.restore_file(path, hash) {
-                            Ok(()) => restored.push(entry(path, hash)),
+                            Ok(()) => restored.push(Value::object([
+                                ("path", Value::str(path)),
+                                ("sha256", Value::str(hash)),
+                                ("replaced", Value::str(current)),
+                            ])),
                             Err(reason) => fail(&mut failed, path, reason),
                         }
                     } else {
@@ -972,7 +985,10 @@ impl Journal {
         }
         let temporary = temporary_beside(&file.path);
         let written = (|| -> std::io::Result<()> {
-            let mut out = File::create(&temporary)?;
+            let mut out = File::options()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)?;
             out.write_all(&bytes)?;
             out.sync_all()?;
             drop(out);
@@ -1159,13 +1175,10 @@ impl Journal {
             .take(LISTED_FILES)
             .map(attributed)
             .collect();
-        let listed_of = |paths: &[String]| {
-            Value::Array(paths.iter().take(LISTED_FILES).map(Value::str).collect())
-        };
-        let more = [&changed, &added, &removed]
-            .iter()
-            .map(|paths| paths.len().saturating_sub(LISTED_FILES))
-            .sum::<usize>();
+        // Every path (the endpoint refuses a call by its target's file and cuts its text); the
+        // attribution of the first LISTED_FILES.
+        let listed_of = |paths: &[String]| Value::Array(paths.iter().map(Value::str).collect());
+        let more = 0usize;
         Ok(json::render(&Value::object([
             ("matches", Value::Bool(false)),
             ("changed", listed_of(&changed)),
@@ -1463,6 +1476,9 @@ fn set_aside_rest(path: &Path, valid: u64, notes: &mut Vec<String>) -> Result<()
 
 /// Moves this session's journal and units to `previous/1`, the older sessions one further, the
 /// oldest beyond [`SESSIONS_KEPT`] removed; then the store keeps what the kept sessions name.
+///
+/// Relies on the lock (the module documentation, items 3 and 7): no live process owns the
+/// journal moved, and `previous/` is renumbered by one process at a time.
 fn rotate(layout: &Layout) -> Result<(), String> {
     let previous = layout.previous();
     private_dir(&previous)?;
@@ -1497,6 +1513,9 @@ fn rotate(layout: &Layout) -> Result<(), String> {
 }
 
 /// Removes the store's files that no kept manifest and no kept recovery names.
+///
+/// Relies on the lock (the module documentation, item 7): no other session stores a file
+/// meanwhile, whose manifest or recovery this reading would not see.
 fn collect_store(layout: &Layout) {
     let mut named = BTreeSet::new();
     let mut sessions = vec![layout.dir().to_path_buf()];
@@ -1532,14 +1551,16 @@ fn collect_store(layout: &Layout) {
                 continue;
             };
             let files = value.get("report").and_then(|r| r.get("files"));
-            for key in ["kept", "removed", "found"] {
+            for key in ["kept", "removed", "found", "restored"] {
                 for file in files
                     .and_then(|f| f.get(key))
                     .and_then(Value::as_array)
                     .unwrap_or(&[])
                 {
-                    if let Some(hash) = file.get("sha256").and_then(Value::as_str) {
-                        named.insert(hash.to_string());
+                    for field in ["sha256", "replaced"] {
+                        if let Some(hash) = file.get(field).and_then(Value::as_str) {
+                            named.insert(hash.to_string());
+                        }
                     }
                 }
             }
@@ -2006,13 +2027,67 @@ mod tests {
             fs::read_to_string(scratch.file(square)).unwrap(),
             "square v1\n"
         );
-        assert!(
-            journal
-                .layout()
-                .stored(&hex(&sha256(b"by hand\n")))
-                .is_file()
+        let by_hand = hex(&sha256(b"by hand\n"));
+        assert!(journal.layout().stored(&by_hand).is_file());
+        // The review's m2: the report names the copy it replaced, and a rotation keeps it while
+        // the session that recorded the recovery is kept.
+        let forced = record(&journal);
+        let restored = forced
+            .get("recovered")
+            .and_then(|r| r.get("files"))
+            .and_then(|f| f.get("restored"))
+            .and_then(Value::as_array)
+            .unwrap()
+            .to_vec();
+        assert_eq!(
+            restored[0].get("replaced").and_then(Value::as_str),
+            Some(by_hand.as_str())
         );
         assert!(journal.rewind(Some(9), false, Value::Null).is_err());
+        let report = json::render(forced.get("recovered").unwrap());
+        append(
+            &journal,
+            &line(
+                6,
+                3,
+                "recovered",
+                &format!(r#""to":0,"reason":"rewind","report":{report}"#),
+            ),
+            false,
+        );
+        append(&journal, &line(7, 3, "stop", ""), true);
+        drop(journal);
+        let reopened = Journal::open(&scratch.build(), &scratch.src()).unwrap();
+        assert!(Layout::under(&scratch.build()).stored(&by_hand).is_file());
+        drop(reopened);
+    }
+
+    #[test]
+    fn a_directory_of_any_name_is_listed_and_its_manifest_reads() {
+        // The review's m1: what a snapshot lists, a manifest takes.
+        let scratch = Scratch::new("odd");
+        fs::create_dir_all(scratch.src().join("My.Pkg")).unwrap();
+        fs::write(
+            scratch.src().join("My.Pkg/package.st"),
+            "Package { #name : 'My.Pkg' }\n",
+        )
+        .unwrap();
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
+        journal.snapshot(0).unwrap();
+        let bytes = fs::read(journal.layout().unit(0)).unwrap();
+        let manifest = Manifest::parse(&bytes, 0).unwrap();
+        assert!(manifest.files.contains_key("My.Pkg/package.st"));
+        fs::write(scratch.src().join("My.Pkg/package.st"), "changed\n").unwrap();
+        journal.snapshot(1).unwrap();
+        fs::write(
+            scratch.src().join("My.Pkg/package.st"),
+            "Package { #name : 'My.Pkg' }\n",
+        )
+        .unwrap();
+        let answer = json::parse(journal.compare().unwrap().as_bytes()).unwrap();
+        assert_eq!(answer.get("unit"), Some(&Value::Int(0)));
     }
 
     #[test]

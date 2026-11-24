@@ -1,4 +1,4 @@
-"The change journal's host primitives (PRIMITIVES.md; ADR-035 J.3, J.4, J.7; slice WS-RJ1), which manytalk mcp --project grants and every other command refuses: the confined append to the project's journal file (append:line:sync:, fileAppend), the sources root's snapshot as a unit's manifest (snapshot:, sourcesSnapshot), the sources root compared with the last snapshot and the writes since (compare, sourcesCompare: the rewind's detection), the hash of what the host last wrote to a source file (writtenHashOf:, sourcesWritten), the start's record — the journal's path and cap, the next sequence number and unit, a recovery's report (recovery, journalRecovery: nil without a journal) — and an offered entry's lines (entry:, journalEntry). The answers that are JSON come as Strings, which the reader parses with Json; the host wrote them from the journal it validated, but a source they carry is still data, compiled under the session's rules and never evaluated for being there (J.3).
+"The change journal's host primitives (PRIMITIVES.md; ADR-035 J.3, J.4, J.7; slice WS-RJ1), which manytalk mcp --project and manytalk serve --project --mcp grant and every other command refuses — to every process of the image: the journal is a record for recovery, not a boundary (an evaluation is remote code execution by design, ADR-035 D.1): the confined append to the project's journal file (append:line:sync:, fileAppend), the sources root's snapshot as a unit's manifest (snapshot:, sourcesSnapshot), the sources root compared with the last snapshot and the writes since (compare, sourcesCompare: the rewind's detection), the hash of what the host last wrote to a source file (writtenHashOf:, sourcesWritten), the start's record — the journal's path and cap, the next sequence number and unit, a recovery's report (recovery, journalRecovery: nil without a journal) — and an offered entry's lines (entry:, journalEntry). The answers that are JSON come as Strings, which the reader parses with Json; the host wrote them from the journal it validated, but a source they carry is still data, compiled under the session's rules and never evaluated for being there (J.3).
 
 Which file is the journal, which directory the sources root and where the snapshots go is the host's decision: the journal is build/journal/journal.jsonl under the project, opened once at the start and capped (256 MiB), no symbolic link on its path; the store and the manifests are under build/journal/, owner-only (SECURITY.md). A refused or failed operation is an Error. The consumers are McpJournal (Mcp-Server), the recorder actor that appends, SourcesWriter (Web-Tools), which takes a unit's snapshot in its turn, and McpEndpoint, which reads the record, compares before each call and fetches an offered entry for its replay."
 Class {
@@ -11,25 +11,25 @@ Class {
 SystemJournal class >> primAppend: aPathString line: aStringOrByteArray sync: anInteger [
 	"fileAppend: the journal's size after the line; anInteger 1 syncs the file to its device, 0 does not."
 	<primitive: #fileAppend>
-	^ self error: 'cannot append to the change journal (manytalk mcp --project grants it; one line, ending in a line feed, within its cap)'
+	^ self error: 'cannot append to the change journal (manytalk mcp --project and serve --project --mcp grant it; one line, ending in a line feed, within its cap)'
 ]
 
 { #category : #primitives }
 SystemJournal class >> primSnapshot: anInteger [
 	<primitive: #sourcesSnapshot>
-	^ self error: 'cannot take the sources root''s snapshot (manytalk mcp --project grants it; a unit has one manifest)'
+	^ self error: 'cannot take the sources root''s snapshot (manytalk mcp --project and serve --project --mcp grant it; a unit has one manifest)'
 ]
 
 { #category : #primitives }
 SystemJournal class >> primCompare [
 	<primitive: #sourcesCompare>
-	^ self error: 'cannot compare the sources root (manytalk mcp --project grants it)'
+	^ self error: 'cannot compare the sources root (manytalk mcp --project and serve --project --mcp grant it)'
 ]
 
 { #category : #primitives }
 SystemJournal class >> primWritten: aPathString [
 	<primitive: #sourcesWritten>
-	^ self error: 'cannot read what the host wrote (manytalk mcp --project grants it)'
+	^ self error: 'cannot read what the host wrote (manytalk mcp --project and serve --project --mcp grant it)'
 ]
 
 { #category : #primitives }
@@ -41,7 +41,7 @@ SystemJournal class >> primRecovery [
 { #category : #primitives }
 SystemJournal class >> primEntry: anInteger [
 	<primitive: #journalEntry>
-	^ self error: 'cannot read an entry of the change journal (manytalk mcp --project grants it)'
+	^ self error: 'cannot read an entry of the change journal (manytalk mcp --project and serve --project --mcp grant it)'
 ]
 
 { #category : #journal }

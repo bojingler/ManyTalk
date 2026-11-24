@@ -1,0 +1,104 @@
+# Classic behaviour the kernel lacks or changes
+
+ManyTalk's kernel keeps the familiar names but is written for ManyTalk; it is not an import of a
+classic library. Where classic behaviour is deliberately absent, a later compatibility parcel may
+re-create it; that parcel is planned, not part of this release, so converted code uses the
+ManyTalk form. Every row below holds for this release.
+
+## Text, collections and literals
+
+| Classic | ManyTalk | Write instead |
+|---|---|---|
+| `String new: 5`, then `at:put:` | a String is a value: `at:put:` is not understood | build text with `StringBuilder` |
+| `WriteStream on: String new`, `String new writeStream` | `WriteStream` serves Arrays and byte buffers; on a String it fails when it grows | `StringBuilder new`: `nextPutAll:`, `print:`, `nextPut:`, `cr`, `space`, then `contents` |
+| `#(1 2 3) at: 1 put: 9` | a literal Array is read-only (`ImmutableError`), and so is its `copy` | `Array withAll: #(1 2 3)`, `Array new: n`, a brace array `{ 1. 2. 3 }` |
+| `#abc = 'abc'` is true in Pharo | a Symbol never equals a String | compare `aSymbol asString = aString`, or Symbols with Symbols |
+| `asSortedCollection`, `SortedCollection`, in-place `sort`, `sort:` | none of them | `sorted`, `sorted:` answer a new Array; keep a collection sorted by sorting when reading |
+| `(1 to: 3) == (1 to: 3)` is false | an `Interval` is a value: true | nothing to change, unless code relied on identity |
+| `aStream select: […]`, `collect: […]` answering a collection | lazy streams that read the source as they are read | `upToEnd` to materialise |
+| `do:` on a fresh `WriteStream` silently does nothing | a put-only stream refuses `do:`, `next`, `collect:`, `select:` | `ReadWriteStream` to read back what was written |
+| `Bag`, `sum`, `max`, `detectMax:`, `ifEmpty:ifNotEmpty:`, `copyReplaceAll:with:` | not in the kernel | `inject:into:`, `detect:`, `isEmpty`, a method of your own or an extension (below) |
+
+```smalltalk run
+| builder |
+builder := StringBuilder new.
+#(#a #b #c) do: [ :each | builder nextPutAll: each ] separatedBy: [ builder nextPutAll: ', ' ].
+{ builder contents.
+  #(3 1 2) sorted: [ :a :b | a > b ].
+  #(1 2 3) inject: 0 into: [ :a :b | a + b ] }
+"=> #('a, b, c' #(3 2 1) 6)"
+```
+
+## Processes, time and identity tricks
+
+| Classic | ManyTalk | Write instead |
+|---|---|---|
+| `[ … ] fork`, `Processor yield` loops | `fork` is not understood | `[ … ] future`, `Task execute:`, a `TaskScope`, an actor (`manytalk:concurrency`) |
+| `Semaphore`, `Mutex`, `Delay` | not defined: the compiler reports an undeclared variable | futures and their `value`, actors, `SharedQueue`, `Transaction atomic:` |
+| a `Dictionary` shared between processes under a lock | an identity object belongs to one process or actor | `SharedDictionary`, or an actor owning the `Dictionary` |
+| `Date today`, `Time now`, `Random new` | not kernel globals in this release | pass time and random numbers in from outside, or keep them out of the converted core |
+| `become:` | refused ("This message is not appropriate for this object") | build new objects and replace references explicitly |
+| `addDependent:`, `changed:`, `update:` | no dependents mechanism | explicit subscribers, an actor that publishes |
+| `finalize`, weak registries that run code when an object dies | no finalization | close resources explicitly (`ensure:`, a `close` method) |
+| redefining a class changes it in place | an incompatible change is a new version; old instances keep the old class | `classify_class`, `define_class` with `newVersion` (`manytalk:language`) |
+
+```smalltalk refused
+| lock |
+lock := Semaphore forMutualExclusion.
+lock critical: [ 3 ]
+"=> undeclared variable Semaphore"
+```
+
+## Globals and class-side state
+
+| Classic | ManyTalk | Write instead |
+|---|---|---|
+| `Smalltalk at: #Config put: aDictionary` at run time, a method assigning a global | every global is sealed; a mutable object cannot be bound (`BoundaryViolation`) | a class-side constant, a form (`once`, `local`, `dynamic`), or an actor |
+| class variables any process rebinds, lazy `ifNil:` initialisation | sealed constants, `var` cells for shareable data only | the forms of `manytalk:language` section 5 and SKILL.md step 4 |
+| a class-side `initialize` storing `Dictionary new` or `OrderedCollection new` | refused in an application's load step | a literal or read-only Array, or a form |
+
+```smalltalk refused
+Smalltalk at: #Registry put: OrderedCollection new
+"=> BoundaryViolation"
+```
+
+## Compiler leniencies
+
+The ManyTalk compiler refuses what some classic compilers accept with a warning: a statement after
+`^` ("statement after ^ is unreachable"), an undeclared variable, an assignment to an argument, and
+every break of the assign-once rule outside a `#classic` package.
+
+```smalltalk refused
+^ 3.
+4
+"=> statement after ^ is unreachable"
+```
+
+## Errors across processes
+
+A failure inside a future, a task or an actor's turn does not hand the caller the original
+exception object: it crosses as a description (class, message text, declared fields), rebuilt on
+the caller's side as a fresh, non-resumable exception or delivered as that description. Code that
+resumed, retried or inspected the payload of an exception from another process is rewritten to
+compute what it needs where the error happens (`manytalk:concurrency`).
+
+## Missing protocol: your own method or an extension
+
+When converted code sends a selector the kernel lacks, search first: `implementors` and `senders`
+find the kernel's own protocol under another name, `find_class` a class. Otherwise write the
+method in your own class, or extend the kernel class. An extension may add a selector the kernel
+class does not understand, filed under the category `*<YourPackage>` (it lands in
+`<Class>.extension.st`); it may never override or edit a kernel method, and `save_method` refuses
+that before effect:
+
+```tonel
+Extension { #name : #Collection }
+
+{ #category : #'*Legacy-Shop' }
+Collection >> sumOfAll [
+	"The sum of the receiver's elements, 0 when it is empty."
+	^ self inject: 0 into: [ :total :each | total + each ]
+]
+```
+
+Prefer a name of your own over a classic name the kernel may define one day with other semantics.

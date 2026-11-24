@@ -44227,7 +44227,8 @@ waited 1 to 55 minutes (Spotlight until the administrator's exclusion of the wor
 build directories at 22:29; WindowServer around 23:40; the system's knowledge daemons around 03:50);
 the floors read no lower after the exclusion (median 2.65 % before, 2.67 after). From CC2a on every
 binary and image of a hold was run once before its pre-wait (a warm-up script of the slice's
-scratch).
+scratch). The `:own` rows' variable, `MANYTALK_FROZEN_FLOOR=own`, and the bench's `:own` key are
+retired (the administrator's decision D138; slice WS-FC6); the rows keep their readings.
 
 **Rung 10 and rung 11** (C10, C11r, C11rF, C11p, C11pSa, C11pSb; MiB copied over the run, rung 10's
 over its loop and the request after it, the gc-log runs' median; D.1's pause number; the timed runs'

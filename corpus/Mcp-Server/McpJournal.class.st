@@ -8,7 +8,7 @@ For the tests I am made over another host than SystemJournal (on:host:seq:unit:s
 Class {
 	#name : #McpJournal,
 	#superclass : #IdentityObject,
-	#instVars : [ 'path', 'host', 'session', 'seq', 'unit', 'size', 'cap', 'closed', 'dirty', 'sequences' ],
+	#instVars : [ 'path', 'host', 'session', 'seq', 'unit', 'size', 'cap', 'closed', 'dirty', 'sequences', 'limit' ],
 	#category : 'Mcp-Server'
 }
 
@@ -60,7 +60,14 @@ McpJournal >> setPath: aPath host: aHost session: aSessionId seq: aSeq unit: aUn
 	cap := aCap.
 	closed := nil.
 	dirty := false.
-	sequences := Dictionary new
+	sequences := Dictionary new.
+	limit := self class lineLimit
+]
+
+{ #category : #initialization }
+McpJournal >> lineLimit: anInteger [
+	"The longest line written, lineLimit by default; the tests set a shorter one."
+	limit := anInteger
 ]
 
 { #category : #requests }
@@ -91,9 +98,11 @@ McpJournal >> append: aLine entry: anEntry [
 	| bytes kind |
 	kind := anEntry kind.
 	bytes := aLine utf8Encoded size + 1.
-	bytes > self class lineLimit ifTrue: [ | gap |
+	bytes > limit ifTrue: [ | gap |
+		"The review's m4: a gap of one in the entry's place, with its seq — a code change's still announcing its files entry —, which the reader steps over; a files entry never grows so large."
+		kind == #filesWritten ifTrue: [ ^ false ].
 		gap := ChangeJournalEntry gap: 1 epoch: anEntry epoch.
-		^ self append: (self lineOf: gap) entry: gap ].
+		^ self append: (self gapLineFor: anEntry bytes: bytes) entry: gap ].
 	size + bytes > (cap - self class reserve) ifTrue: [
 		self close: 'the journal reached ', size printString, ' of its ', cap printString, ' bytes: recovery is down to the snapshots'.
 		^ false ].
@@ -110,6 +119,26 @@ McpJournal >> append: aLine entry: anEntry [
 			dirty := false ]
 		ifFalse: [ (#(#recovered #stop) includes: kind) ifFalse: [ dirty := true ] ].
 	^ true
+]
+
+{ #category : #appending }
+McpJournal >> gapLineFor: anEntry bytes: anInteger [
+	"The gap line in the place of anEntry, too large for a line (the review's m4): its seq, a count of one and why; for a code change announcing its files, the manager's sequence number and files follow, so that its files entry pairs with the gap and the image's writes stay attributed."
+	| line |
+	line := Dictionary new
+		at: 'seq' put: seq;
+		at: 'session' put: session;
+		at: 'time' put: SystemClock wallMillis;
+		at: 'unit' put: unit;
+		at: 'kind' put: 'gap';
+		at: 'workspace' put: (self handleOf: anEntry workspace);
+		at: 'epoch' put: anEntry epoch;
+		at: 'lost' put: 1;
+		at: 'reason' put: 'a ', anEntry kind asString, ' entry of ', anInteger printString, ' bytes, beyond a line''s ', limit printString;
+		yourself.
+	(anEntry kind == #codeChange and: [ anEntry filesFollow ]) ifTrue: [
+		line at: 'sequence' put: anEntry sequence; at: 'files' put: 'follow' ].
+	^ Json render: line
 ]
 
 { #category : #appending }

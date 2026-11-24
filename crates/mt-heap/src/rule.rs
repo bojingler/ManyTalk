@@ -229,7 +229,7 @@ impl Rule {
     /// The floor for `live` words (E.2): max(L, initial − L).
     pub(crate) fn floor(&self, live: usize) -> usize {
         // ADR-033 stage C (G.2): the frozen region's words counted with the live ones, so that
-        // collections fall where the base's do; none under `MANYTALK_FROZEN_FLOOR=own`.
+        // collections fall where the base's do.
         #[cfg(not(windows))]
         let live = live.saturating_add(self.floor_extra);
         live.max(self.initial.saturating_sub(live))
@@ -249,7 +249,9 @@ impl Rule {
     }
 
     /// B* for `live` words (E.2) in a heap in `method`: r̂ × ĉL × (1 − s*) ÷ s*, 0 without a rate
-    /// or a cost.
+    /// or a cost. L is the semispace's own: the frozen region's words, which the floor counts,
+    /// are in no pause, so they stay out of B* (ADR-033 G.2, H.5; the administrator's decision
+    /// D138, which keeps B* as built and its one loop collection more a known limit).
     fn wanted(&self, live: usize, method: Method) -> usize {
         match (self.rates.mean(), self.cost(method)) {
             (Some(rate), Some(cost)) => {
@@ -285,6 +287,9 @@ impl Rule {
         self.carved += reading.carved as f64;
         self.mutator += reading.mutator;
         self.pauses += pause;
+        // Slice WS-FC5's probe (measuring build `gc-log`): the interval as it stands here.
+        #[cfg(feature = "gc-log")]
+        let (traced, before) = ((self.carved, self.mutator, self.pauses), self.budget);
         let (budget, grew, shrank) = match reading.kind {
             // E.4: B only through L — raised to the floor, capped by the bound below.
             Kind::Requested => (self.budget.max(floor), false, false),
@@ -320,6 +325,33 @@ impl Rule {
         };
         let budget = budget.min(bound.saturating_sub(live));
         self.budget = budget;
+        // Slice WS-FC5's probe (ADR-033 H.5's first effect): the rule's inputs and choice, read
+        // after the decision, so that the rates include a full collection's closed interval.
+        #[cfg(feature = "gc-log")]
+        crate::gc_log::rule(crate::gc_log::RuleTrace {
+            clock: match self.clock {
+                RuleClock::Off => "off",
+                RuleClock::Wall => "wall",
+                RuleClock::Steps => "steps",
+            },
+            kind: match reading.kind {
+                Kind::Full => "full",
+                Kind::Requested => "requested",
+            },
+            method: method.name(),
+            live,
+            carved: traced.0,
+            mutator: traced.1,
+            pauses: traced.2,
+            pause,
+            rate: self.rates.mean().unwrap_or(-1.0),
+            cost: self.cost(method).unwrap_or(-1.0),
+            wanted: self.wanted(live, method),
+            floor,
+            before,
+            budget,
+            bound,
+        });
         Decision {
             budget,
             grew,

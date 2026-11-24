@@ -782,8 +782,7 @@ impl Heap {
         // ADR-033 stage C (G.2; the review's M1): E.5's threshold as the base places it over the
         // live words and the region's together, the region's words then taken off the index of a
         // semispace that holds the live words alone, so that the first collection falls a budget
-        // of the base's above the load, as every later one does; none taken under
-        // `MANYTALK_FROZEN_FLOOR=own`.
+        // of the base's above the load, as every later one does.
         #[cfg(not(windows))]
         let capacity = {
             let extra = crate::frozen::region::floor_extra(shared.config.region_words);

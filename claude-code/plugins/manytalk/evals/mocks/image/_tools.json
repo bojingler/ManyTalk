@@ -1,0 +1,1118 @@
+{
+ "tools": [
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Image information"
+   },
+   "description": "What this image is: the ManyTalk release, the executor, the project and its application packages, the write grant, the changes made by evaluation that no file holds, the open workspaces, the toolset and the protocol revision. Call it first.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "name": "image_info",
+   "title": "Image information"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Open a workspace"
+   },
+   "description": "Open a workspace: a session of its own that evaluates and holds the objects its evaluations answered. Answers the handle that evaluate, inspect and release take. At most 8 are open; one idle for an hour is closed. Close it when done.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "description": "Optional: a name shown in the Processes view and image_info.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "open_workspace",
+   "title": "Open a workspace"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Close a workspace"
+   },
+   "description": "Close a workspace: its running evaluation is cancelled and its inspected objects released; its handle answers closed afterwards.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "workspace": {
+      "description": "The workspace handle open_workspace answered.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "workspace"
+    ],
+    "type": "object"
+   },
+   "name": "close_workspace",
+   "title": "Close a workspace"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Evaluate Smalltalk"
+   },
+   "description": "Evaluate a Smalltalk expression in a workspace and answer its print string (cut at 10 000 characters), its class and a handle for a value with state, with the compiler's warnings and the transcript written meanwhile; a failure answers its text and logical stack. With arguments the source is a block, [:shape | shape area], valued with the objects of those handles. Never change code here: use the code tools, whose changes are written to the files.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "arguments": {
+      "description": "Optional: handles of this workspace's objects, the block's arguments.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "source": {
+      "description": "The Smalltalk expression, or with arguments a block taking them.",
+      "type": "string"
+     },
+     "timeoutSeconds": {
+      "description": "Optional: the limit, 60 seconds by default; the evaluation is cancelled when it passes.",
+      "type": "integer"
+     },
+     "workspace": {
+      "description": "The workspace handle open_workspace answered.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "workspace",
+     "source"
+    ],
+    "type": "object"
+   },
+   "name": "evaluate",
+   "title": "Evaluate Smalltalk"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Inspect an object"
+   },
+   "description": "Inspect an object a workspace holds: its class, kind, hashes and descriptor, its fields with handles, a page of its indexed elements and its owner (a diagnostic).",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "from": {
+      "description": "Optional: the first indexed element, 1 by default.",
+      "type": "integer"
+     },
+     "handle": {
+      "description": "The object's handle, from evaluate or an earlier inspect.",
+      "type": "integer"
+     },
+     "limit": {
+      "description": "Optional: how many elements, 64 by default, at most 256.",
+      "type": "integer"
+     },
+     "workspace": {
+      "description": "The workspace handle open_workspace answered.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "workspace",
+     "handle"
+    ],
+    "type": "object"
+   },
+   "name": "inspect",
+   "title": "Inspect an object"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Release handles"
+   },
+   "description": "Release objects a workspace holds; their handles answer notFound afterwards. A workspace keeps 64 objects at most, the oldest released first.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "handles": {
+      "description": "The handles to release.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "workspace": {
+      "description": "The workspace handle open_workspace answered.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "workspace",
+     "handles"
+    ],
+    "type": "object"
+   },
+   "name": "release",
+   "title": "Release handles"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Read the transcript"
+   },
+   "description": "A page of the image's Transcript output after a cursor, from any process: at most 10 000 characters, the next cursor and whether more follows.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "since": {
+      "description": "Optional: the cursor a previous call answered; 0 or absent for all that is kept.",
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   },
+   "name": "transcript",
+   "title": "Read the transcript"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "List packages"
+   },
+   "description": "The packages of the image with their class counts, each the application's or the kernel's.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "list_packages",
+   "title": "List packages"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "List classes"
+   },
+   "description": "The classes of a package with their superclass, the superclass's package, kind, version and whether retired.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "package": {
+      "description": "The package name.",
+      "type": "string"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "package"
+    ],
+    "type": "object"
+   },
+   "name": "list_classes",
+   "title": "List classes"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Find a class"
+   },
+   "description": "Classes whose name matches a pattern: exactly, as a prefix, by its capitals (OC finds OrderedCollection) or as a substring, with their packages.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "limit": {
+      "description": "Optional: at most this many, 50 by default.",
+      "type": "integer"
+     },
+     "pattern": {
+      "description": "The pattern.",
+      "type": "string"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "pattern"
+    ],
+    "type": "object"
+   },
+   "name": "find_class",
+   "title": "Find a class"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Describe a class"
+   },
+   "description": "A class's Tonel header, comment, kind, descriptor or schema, and its protocols with their selectors on both sides.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "class": {
+      "description": "The class name.",
+      "type": "string"
+     },
+     "identityHash": {
+      "description": "Optional: a retired version's identity hash, as list_classes answers it.",
+      "type": "integer"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "class"
+    ],
+    "type": "object"
+   },
+   "name": "describe_class",
+   "title": "Describe a class"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Read a method"
+   },
+   "description": "A method's source, category, primitive and pragmas, and the epoch that save_method takes back.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "class": {
+      "description": "The class name.",
+      "type": "string"
+     },
+     "selector": {
+      "description": "The selector.",
+      "type": "string"
+     },
+     "side": {
+      "description": "instance for the class's own methods, class for its class side.",
+      "enum": [
+       "instance",
+       "class"
+      ],
+      "type": "string"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "class",
+     "side",
+     "selector"
+    ],
+    "type": "object"
+   },
+   "name": "method_source",
+   "title": "Read a method"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Implementors"
+   },
+   "description": "The classes that define a selector, a page at a time.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "from": {
+      "description": "Optional: the first, 1 by default.",
+      "type": "integer"
+     },
+     "limit": {
+      "description": "Optional: how many, 100 by default.",
+      "type": "integer"
+     },
+     "selector": {
+      "description": "The selector.",
+      "type": "string"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "selector"
+    ],
+    "type": "object"
+   },
+   "name": "implementors",
+   "title": "Implementors"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Senders"
+   },
+   "description": "The methods that send a selector (by their literals: special and inlined selectors are named so), a page at a time.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "from": {
+      "description": "Optional: the first, 1 by default.",
+      "type": "integer"
+     },
+     "limit": {
+      "description": "Optional: how many, 100 by default.",
+      "type": "integer"
+     },
+     "selector": {
+      "description": "The selector.",
+      "type": "string"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "selector"
+    ],
+    "type": "object"
+   },
+   "name": "senders",
+   "title": "Senders"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Class references"
+   },
+   "description": "The methods that refer to a class, a page at a time.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "class": {
+      "description": "The class name.",
+      "type": "string"
+     },
+     "from": {
+      "description": "Optional: the first, 1 by default.",
+      "type": "integer"
+     },
+     "limit": {
+      "description": "Optional: how many, 100 by default.",
+      "type": "integer"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "class"
+    ],
+    "type": "object"
+   },
+   "name": "class_references",
+   "title": "Class references"
+  },
+  {
+   "_meta": {
+    "anthropic/maxResultSizeChars": 200000
+   },
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Export Tonel"
+   },
+   "description": "The Tonel text of a class or of a package, as its files hold it.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "class": {
+      "description": "A class name (or package).",
+      "type": "string"
+     },
+     "package": {
+      "description": "A package name (or class).",
+      "type": "string"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "export_tonel",
+   "title": "Export Tonel"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Classify a class header"
+   },
+   "description": "The dry run of a class header edit: whether it changes nothing, is ordinary, changes the descriptor (a new version) or is refused, with the deciding properties. Changes nothing.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "class": {
+      "description": "Optional: the class the header edits.",
+      "type": "string"
+     },
+     "definition": {
+      "description": "The Tonel class header.",
+      "type": "string"
+     },
+     "package": {
+      "description": "Optional: the package the class would be in.",
+      "type": "string"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "definition"
+    ],
+    "type": "object"
+   },
+   "name": "classify_class",
+   "title": "Classify a class header"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Save a method"
+   },
+   "description": "Compile and install a method and write it to the project's files. A method that exists needs the epoch method_source answered: a method changed since is refused as stale, never overwritten unseen. Under a project a kernel method is never saved over; add a selector of your own under an extension category of an application package (*Package).",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "category": {
+      "description": "Optional: the protocol.",
+      "type": "string"
+     },
+     "class": {
+      "description": "The class name.",
+      "type": "string"
+     },
+     "epoch": {
+      "description": "The epoch method_source answered, for a method that exists.",
+      "type": "integer"
+     },
+     "side": {
+      "description": "instance for the class's own methods, class for its class side.",
+      "enum": [
+       "instance",
+       "class"
+      ],
+      "type": "string"
+     },
+     "source": {
+      "description": "The method's source.",
+      "type": "string"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "class",
+     "side",
+     "source"
+    ],
+    "type": "object"
+   },
+   "name": "save_method",
+   "title": "Save a method"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Remove a method"
+   },
+   "description": "Remove a method and rewrite its files.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "class": {
+      "description": "The class name.",
+      "type": "string"
+     },
+     "selector": {
+      "description": "The selector.",
+      "type": "string"
+     },
+     "side": {
+      "description": "instance for the class's own methods, class for its class side.",
+      "enum": [
+       "instance",
+       "class"
+      ],
+      "type": "string"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "class",
+     "side",
+     "selector"
+    ],
+    "type": "object"
+   },
+   "name": "remove_method",
+   "title": "Remove a method"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Remove a protocol"
+   },
+   "description": "Remove every method of a protocol and rewrite the files.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "class": {
+      "description": "The class name.",
+      "type": "string"
+     },
+     "protocol": {
+      "description": "The protocol.",
+      "type": "string"
+     },
+     "selectors": {
+      "description": "Optional: the methods expected in it; another set is refused as stale.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "side": {
+      "description": "instance for the class's own methods, class for its class side.",
+      "enum": [
+       "instance",
+       "class"
+      ],
+      "type": "string"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "class",
+     "side",
+     "protocol"
+    ],
+    "type": "object"
+   },
+   "name": "remove_protocol",
+   "title": "Remove a protocol"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Define a class"
+   },
+   "description": "Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "comment": {
+      "description": "Optional: the class comment.",
+      "type": "string"
+     },
+     "definition": {
+      "description": "The Tonel class header.",
+      "type": "string"
+     },
+     "methods": {
+      "description": "Optional: the methods, each { side, source, category }.",
+      "items": {
+       "properties": {
+        "category": {
+         "type": "string"
+        },
+        "side": {
+         "enum": [
+          "instance",
+          "class"
+         ],
+         "type": "string"
+        },
+        "source": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "source"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "newVersion": {
+      "description": "Optional: true for a new version of an existing class.",
+      "type": "boolean"
+     },
+     "package": {
+      "description": "The package.",
+      "type": "string"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "package",
+     "definition"
+    ],
+    "type": "object"
+   },
+   "name": "define_class",
+   "title": "Define a class"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Remove a class"
+   },
+   "description": "Remove a class; the reply names its file to delete by hand.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "class": {
+      "description": "The class name.",
+      "type": "string"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "class"
+    ],
+    "type": "object"
+   },
+   "name": "remove_class",
+   "title": "Remove a class"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Define a package"
+   },
+   "description": "Define a package and write its package.st.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "comment": {
+      "description": "Optional: the package comment.",
+      "type": "string"
+     },
+     "name": {
+      "description": "The package name.",
+      "type": "string"
+     },
+     "requires": {
+      "description": "Optional: the packages it requires.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "type": "object"
+   },
+   "name": "define_package",
+   "title": "Define a package"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Remove a package"
+   },
+   "description": "Remove a package without classes; the reply names its directory to delete by hand.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "description": "The package name.",
+      "type": "string"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "type": "object"
+   },
+   "name": "remove_package",
+   "title": "Remove a package"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Run tests"
+   },
+   "description": "Run SUnit tests in this live image, in a workspace: by default the tests of the application's packages; package or class names others (a kernel package's too), selector narrows them to one test method, kernel true adds every kernel test. Each test runs isolated under a time limit and is reported passed, failed, error or skipped, a failure with its message and stack. The quick check: the image keeps what the tests change, and manytalk test --project proves the files. Many kernel tests need manytalk test's fresh process: their failures here are expected.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "class": {
+      "description": "Optional: one test class.",
+      "type": "string"
+     },
+     "kernel": {
+      "description": "Optional: true to add the kernel's tests to the application's.",
+      "type": "boolean"
+     },
+     "package": {
+      "description": "Optional: a package whose test classes run.",
+      "type": "string"
+     },
+     "selector": {
+      "description": "Optional: only the tests with this selector.",
+      "type": "string"
+     },
+     "timeoutSeconds": {
+      "description": "Optional: the limit of each test, 10 seconds by default; a test past it is cancelled and reported as an error.",
+      "type": "integer"
+     },
+     "workspace": {
+      "description": "The workspace handle open_workspace answered.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "workspace"
+    ],
+    "type": "object"
+   },
+   "name": "run_tests",
+   "title": "Run tests"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Diagnostics"
+   },
+   "description": "One diagnostic view: implementation observations (section 31) that decide nothing: processes, workers, actors, waitChains, attempts, levelZero, grants, collections, system, regions, sessionActors, evaluations.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "limit": {
+      "description": "Optional: at most this many records, for actors, waitChains, grants and attempts.",
+      "type": "integer"
+     },
+     "view": {
+      "description": "The view.",
+      "enum": [
+       "processes",
+       "workers",
+       "actors",
+       "waitChains",
+       "attempts",
+       "levelZero",
+       "grants",
+       "collections",
+       "system",
+       "regions",
+       "sessionActors",
+       "evaluations"
+      ],
+      "type": "string"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "view"
+    ],
+    "type": "object"
+   },
+   "name": "diagnostics",
+   "title": "Diagnostics"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Cancel an evaluation"
+   },
+   "description": "Cancel the evaluation that runs in a process, as the evaluations view lists it: a workspace's or a browser tab's. The session goes on.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "pid": {
+      "description": "The pid of the process running the evaluation.",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "pid"
+    ],
+    "type": "object"
+   },
+   "name": "cancel_evaluation",
+   "title": "Cancel an evaluation"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Collect garbage"
+   },
+   "description": "Run one collection and answer its pause and the heap before and after.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "compacting": {
+      "description": "Optional: true for a compacting collection.",
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "name": "collect_garbage",
+   "title": "Collect garbage"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Checkpoint"
+   },
+   "description": "Mark the end of a piece of work: the image closes its unit at the next moment no call is in flight, with a snapshot of the project's files that recovery and rewind_image go back to. Call it when a task is done. With backgroundTasks (a count, the list or its JSON text) work still running in the background holds the close until a later checkpoint without it. Answers no content.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "accept": {
+      "description": "Optional, only on the user's word: true closes the unit with the project's files as they are although they differ from the image, which keeps its own version of them.",
+      "type": "boolean"
+     },
+     "backgroundTasks": {
+      "description": "Optional: the background tasks still running, a count, their list or a JSON text of either; any holds the close.",
+      "type": [
+       "integer",
+       "array",
+       "string"
+      ]
+     },
+     "intent": {
+      "description": "Optional: what calls: checkpoint (a skill, the default), stop or prompt (the plugin's hooks).",
+      "enum": [
+       "checkpoint",
+       "stop",
+       "prompt"
+      ],
+      "type": "string"
+     },
+     "label": {
+      "description": "Optional: a label for the eye; its first line is kept, cut at 80 characters.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "checkpoint",
+   "title": "Checkpoint"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Replay an offered entry"
+   },
+   "description": "Apply one entry a recovery offered (image_info lists them under recovery, by seq): a code change through the package manager, written to the files, only if its target is as the entry found it — else refused, naming then and now; a method an evaluation installed, installed again, unwritten; an evaluation is answered with its source and never run again by itself: evaluate it again if it is needed.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "seq": {
+      "description": "The entry's seq, as the recovery lists it.",
+      "type": "integer"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "seq"
+    ],
+    "type": "object"
+   },
+   "name": "replay_entry",
+   "title": "Replay an offered entry"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Replay an offered unit"
+   },
+   "description": "Apply every entry a recovery offered of one unit, in their order, each checked as replay_entry checks it; a refused one does not stop the others. Undoes a rewind_image that went too far.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "unit": {
+      "description": "The unit, as the recovery lists its entries.",
+      "type": "integer"
+     },
+     "workspace": {
+      "description": "Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "unit"
+    ],
+    "type": "object"
+   },
+   "name": "replay_unit",
+   "title": "Replay an offered unit"
+  },
+  {
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Rewind the image"
+   },
+   "description": "Rebuild the image from the project's files as they were at a unit's close: by default the unit the files now match (after Claude Code's rewind or a git checkout), else the last closed unit. The image's own writes after the unit are taken back, hand edits kept unless force (kept in the journal's store either way), the methods evaluations installed are installed again, and every change after the unit is offered for replay_entry and replay_unit. Every workspace closes; the image restarts and answers with the report.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "force": {
+      "description": "Optional: true to restore files edited by hand too.",
+      "type": "boolean"
+     },
+     "unit": {
+      "description": "Optional: the unit to rebuild from.",
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   },
+   "name": "rewind_image",
+   "title": "Rewind the image"
+  }
+ ]
+}

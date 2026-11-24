@@ -37,7 +37,8 @@
 //! - [`advise_huge_pages`]: huge pages over the count-up's scratch heap alone (ADR-032 D.4, D.8;
 //!   the owner's decision D97) — the same `madvise` with `MADV_HUGEPAGE`, on Linux alone; nothing
 //!   elsewhere, and a refusal leaves the pages small.
-//! - [`on_termination`]: `SIGINT` and `SIGTERM` set a flag instead of ending the process, so that
+//! - [`on_termination`]: `SIGINT` and `SIGTERM` — since slice WS-K38 `SIGHUP` too, the terminal
+//!   closed — set a flag instead of ending the process, so that
 //!   `manytalk mcp` stops cleanly (ADR-035 C.3; the administrator's decision D127) — `signal` from
 //!   the C library on macOS and Linux, its handler two atomic stores; nothing on Windows, where
 //!   Claude Code closes a stdio server's standard input instead. [`last_termination_signal`]

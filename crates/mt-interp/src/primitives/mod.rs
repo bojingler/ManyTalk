@@ -1024,9 +1024,9 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // under that command alone — the next line of its input, a line to its output.
     entry("stdioReadLine", E::External, system::host_operation),
     entry("stdioWriteLine", E::External, system::host_operation),
-    // ADR-035 J.3, J.4, J.7 (slice WS-RJ1): the change journal of `manytalk mcp --project`, which
-    // the host grants under that command alone — the confined append, the sources root's
-    // snapshot and comparison, the hash of a write, the start's record and an offered entry.
+    // ADR-035 J.3, J.4, J.7 (slice WS-RJ1): the change journal, which the host grants under
+    // `manytalk mcp --project` and `serve --project --mcp` — the confined append, the sources
+    // root's snapshot and comparison, the hash of a write, the start's record and an offered entry.
     entry("fileAppend", E::External, system::host_operation),
     entry("sourcesSnapshot", E::External, system::host_operation),
     entry("sourcesCompare", E::External, system::host_operation),
