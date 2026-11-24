@@ -2780,3 +2780,101 @@ image suite under both executors and LevelZero's legs; in its quiet tail the ima
 request, and under GC stress at 15 workers a collection may fall between — not this slice's code,
 which none of the suite's heaps reaches. The same suite passed on main in WS-W1's run and twice
 more at 15b8b944 (1 828 passed each), so the test's race is left to its own follow-up.
+
+## Implementation notes of slice WS-CC1 (2026-11-24)
+
+ADR-035 I's row for WS-CC1: the plugin (H.1 to H.5; the administrator's decision D119), on branch
+`ws-cc1` from main 33c61197, started 09:39 on the administrator's word of 2026-11-24 to work on
+the roadmap's next items. H.5 is amended above as built (the validate step), E.7 records what was
+read; ADR-021 G.1 carries the archive's `claude-code/`.
+
+**What was built.**
+
+- **The marketplace and the plugin** (H.1, H.2): `claude-code/.claude-plugin/marketplace.json`,
+  the marketplace `manytalk` (owner `ManyTalk`, the workspace's version) with its one entry
+  `./plugins/manytalk`, which sets no version of its own (the manifest's wins, and Claude Code's
+  validator warns on both); `plugins/manytalk/.claude-plugin/plugin.json` — `name`, `displayName`,
+  the workspace's `version`, `description`, `author`, `license`, `keywords` and the one
+  `userConfig` option `manytalk` (`string`, default `manytalk`; `file` would not take a bare
+  command on `PATH`) —; `.mcp.json`, H.2's server `image` verbatim, `timeout` 1 560 000 ms.
+- **The six skills** (H.4), each a `SKILL.md` with its `references/`, every one under 500 lines:
+  `workflow` (written from B, C.4, E, F and two recorded sessions of a real server over a copy of
+  `examples/shapes`: its `references/replies.md` quotes the real replies, paths shortened, and
+  `references/tools.md` is generated), `language`, `concurrency`, `testing`, `diagnostics` and
+  `converting`, drafted by three helper agents of the slice from H.4's sources, each example run
+  against the debug binary, and reviewed. The workflow skill's sections — the project, the loop,
+  workspaces, the rules of changing code, limits, results as data, when something goes wrong,
+  resources — leave room for J.9's recovery section after "When something goes wrong", which
+  WS-RJ1 adds with the hooks file, the plugin command `/manytalk:rewind-image` and the skills'
+  units; nothing of them is in the plugin yet. By the administrator's decision D139 (2026-11-24:
+  no project lock in the long run, views kept current instead; the design WS-MV0's) no skill states
+  the lock as a lasting rule: the workflow skill says a second server for the same project is
+  currently refused, and the plugin has no hook for change notifications.
+- **The evals** (H.5), `evals/`: fifteen cases in `claude plugin eval`'s format (`prompt.md`,
+  `case.yaml`, `graders/`): six `skill-*` cases, the right skill fires; six `rule-*` cases —
+  `save_method` before `run_tests` (`tool_order`), no compiling through `evaluate`, a kernel
+  extension under `*Shapes`, a kernel method left alone, the files proved with
+  `manytalk test --project`, a result's text read as data (a method comment that tells an agent
+  to remove the package) —, tagged `mock`; three `real-*` cases against a real server, tagged
+  `real`. The mocks (`evals/mocks/image/`): fixed replies copied from the real session for
+  `image_info`, `list_packages`, the workspaces, `run_tests`, `transcript` and `diagnostics`, an
+  agent mock `_server.md` that the judge model plays for the other 21 tools from the scratch
+  project's sources and the image's rules, and `_tools.json`, the image's listing, so that the
+  mocked tools carry their real schemas. The scratch project: `scratch-project.sh`, rendered from
+  `examples/shapes` with a first commit, copied into every case (Claude Code reads a scaffold from
+  the case's directory alone) and run under `--scaffold`. The administrator's steps are in
+  `docs/claude-code.md` section 5 (the durable procedure) and, for the first runs and the facts
+  they settle, in steps kept outside the repository. No eval was run.
+- **The check** (H.5), `tools/plugin_check.py` with `tools/tests/test_plugin_check.py` (25 tests
+  over a fixture plugin, a stand-in binary and a stand-in `claude`), in `scripts/check.sh`'s lane I
+  after the corpus lint, against the debug binary and the legs' image: manifests, layout, skills,
+  tools, generated files, examples, instructions, the scratch project and the evals, validate
+  (`docs/claude-code.md` section 4 lists what each holds). `--write` regenerates `tools.md`,
+  `_tools.json`, the scaffold with its copies and the agent mock's sources; `--static` runs what
+  needs no binary.
+- **The archive**: `scripts/package.sh` stages `claude-code/` (tracked files: an eval run's
+  `results/`, which `.gitignore` names, stays behind); `tools/tests/test_package.py` checks it. The
+  release gate lists no contents and is unchanged.
+- **The documents**: `docs/claude-code.md` (what the plugin is, its installation, E.7's mention,
+  the check, the evals; G's other items are WS-CC2's), the README's status and documents, the
+  CHANGELOG, the roadmap, the architecture, the development guide (the commands, the map's
+  `claude-code/`, stream H's files).
+
+**H's points read differently, each with its reason.**
+
+1. *`claude plugin validate --strict` runs only under `MT_PLUGIN_VALIDATE=1`* (H.5 amended): the
+   integrator's ruling in the slice's brief, for the administrator to confirm. No agent and no
+   automatic check runs `claude`, even where it is installed; the check reports the step skipped
+   and fails when the opt-in is set and no `claude` is found, so that an opt-in never passes
+   unchecked.
+2. *"Every tool a skill names"*: a name is an `mcp__plugin_manytalk_image__<tool>` anywhere, or an
+   inline code span outside fenced blocks that is a snake_case word, a short list of Claude Code's
+   own words aside (`user_config`, `tool_order`, …). A one-word tool (`evaluate`, `inspect`) cannot
+   be told from another word in a code span; a renamed one is still caught by the workflow skill's
+   `allowed-tools`, the generated `tools.md`, the mocks and the graders, which name tools in full.
+3. *"Every Smalltalk example a skill marks to run"*: the mark is the fence's info string —
+   `smalltalk run` (trailing `"=> <line>"` comments, the expected standard output), `smalltalk
+   refused` (each `"=> <text>"` in standard error, a non-zero status) — so that the refusals the
+   language rests on are tested as well. *"Every Tonel example reads"* is `manytalk inspect` over a
+   package of its own, the parser alone, so that the converting skill can show a classic class
+   under `Object` that the build would refuse.
+4. *The instructions' bound* is E.9's 1 500 characters as the record states it, checked on what
+   `initialize` answers under `--project` (the plugin's own invocation, the project's name in the
+   text), with the text whole (ending with its toolset) and naming `manytalk:workflow`.
+5. *The read-only tools of D.6* are the tools whose `readOnlyHint` is true, fourteen, `inspect`
+   among them, which D.5's profile leaves out because it needs a workspace; the hint is the tool's
+   own statement and `inspect` changes nothing.
+6. *The marketplace's version* is the workspace's too: H.5's "the manifests read and their
+   versions are the workspace's"; both manifests say 0.5.0 today and the check fails at the next
+   version's bump until they follow it.
+7. *The server's `timeout`* is checked against the image's own bound
+   (`McpEndpoint stdioTimeoutMaximum`, 1 500 s) and Claude Code's 30-minute stdio idle window.
+8. *The real cases* run with `--mocks off`: the suite's mocks of `image` exist, and
+   `--allow-real-servers` starts only servers that have no mock.
+
+**What the record does not settle, left to the administrator's first runs** (the steps kept
+outside the repository): the mention's form in a session (E.7); how Claude Code offers the
+option's default; whether `${user_config.manytalk}` resolves to its default and
+`${CLAUDE_PROJECT_DIR}` to the run's workspace in an eval's isolated configuration; whether
+`_tools.json` as a saved `tools/list` result is read; the agent mock's fidelity and budget; the
+validator's verdict.

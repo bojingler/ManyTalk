@@ -50,222 +50,222 @@ No arguments.
 
 Open a workspace: a session of its own that evaluates and holds the objects its evaluations answered. Answers the handle that evaluate, inspect and release take. At most 8 are open; one idle for an hour is closed. Close it when done.
 
-- `name` (string, optional): Optional: a name shown in the Processes view and image_info.
+- `name` (string; optional): Optional: a name shown in the Processes view and image_info.
 
 ### `close_workspace`
 
 Close a workspace: its running evaluation is cancelled and its inspected objects released; its handle answers closed afterwards.
 
-- `workspace` (string, required): The workspace handle open_workspace answered.
+- `workspace` (string; required): The workspace handle open_workspace answered.
 
 ### `evaluate`
 
 Evaluate a Smalltalk expression in a workspace and answer its print string (cut at 10 000 characters), its class and a handle for a value with state, with the compiler's warnings and the transcript written meanwhile; a failure answers its text and logical stack. With arguments the source is a block, [:shape \| shape area], valued with the objects of those handles. Never change code here: use the code tools, whose changes are written to the files.
 
-- `workspace` (string, required): The workspace handle open_workspace answered.
-- `source` (string, required): The Smalltalk expression, or with arguments a block taking them.
-- `arguments` (array of integer, optional): Optional: handles of this workspace's objects, the block's arguments.
-- `timeoutSeconds` (integer, optional): Optional: the limit, 60 seconds by default; the evaluation is cancelled when it passes.
+- `workspace` (string; required): The workspace handle open_workspace answered.
+- `source` (string; required): The Smalltalk expression, or with arguments a block taking them.
+- `arguments` (array of integer; optional): Optional: handles of this workspace's objects, the block's arguments.
+- `timeoutSeconds` (integer; optional): Optional: the limit, 60 seconds by default; the evaluation is cancelled when it passes.
 
 ### `inspect`
 
 Inspect an object a workspace holds: its class, kind, hashes and descriptor, its fields with handles, a page of its indexed elements and its owner (a diagnostic).
 
-- `workspace` (string, required): The workspace handle open_workspace answered.
-- `handle` (integer, required): The object's handle, from evaluate or an earlier inspect.
-- `from` (integer, optional): Optional: the first indexed element, 1 by default.
-- `limit` (integer, optional): Optional: how many elements, 64 by default, at most 256.
+- `workspace` (string; required): The workspace handle open_workspace answered.
+- `handle` (integer; required): The object's handle, from evaluate or an earlier inspect.
+- `from` (integer; optional): Optional: the first indexed element, 1 by default.
+- `limit` (integer; optional): Optional: how many elements, 64 by default, at most 256.
 
 ### `release`
 
 Release objects a workspace holds; their handles answer notFound afterwards. A workspace keeps 64 objects at most, the oldest released first.
 
-- `workspace` (string, required): The workspace handle open_workspace answered.
-- `handles` (array of integer, required): The handles to release.
+- `workspace` (string; required): The workspace handle open_workspace answered.
+- `handles` (array of integer; required): The handles to release.
 
 ### `transcript`
 
 A page of the image's Transcript output after a cursor, from any process: at most 10 000 characters, the next cursor and whether more follows.
 
-- `since` (integer, optional): Optional: the cursor a previous call answered; 0 or absent for all that is kept.
+- `since` (integer; optional): Optional: the cursor a previous call answered; 0 or absent for all that is kept.
 
 ### `list_packages`
 
 The packages of the image with their class counts, each the application's or the kernel's.
 
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `list_classes`
 
 The classes of a package with their superclass, the superclass's package, kind, version and whether retired.
 
-- `package` (string, required): The package name.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `package` (string; required): The package name.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `find_class`
 
 Classes whose name matches a pattern: exactly, as a prefix, by its capitals (OC finds OrderedCollection) or as a substring, with their packages.
 
-- `pattern` (string, required): The pattern.
-- `limit` (integer, optional): Optional: at most this many, 50 by default.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `pattern` (string; required): The pattern.
+- `limit` (integer; optional): Optional: at most this many, 50 by default.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `describe_class`
 
 A class's Tonel header, comment, kind, descriptor or schema, and its protocols with their selectors on both sides.
 
-- `class` (string, required): The class name.
-- `identityHash` (integer, optional): Optional: a retired version's identity hash, as list_classes answers it.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `class` (string; required): The class name.
+- `identityHash` (integer; optional): Optional: a retired version's identity hash, as list_classes answers it.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `method_source`
 
 A method's source, category, primitive and pragmas, and the epoch that save_method takes back.
 
-- `class` (string, required): The class name.
-- `side` (`instance` \| `class`, required): instance for the class's own methods, class for its class side.
-- `selector` (string, required): The selector.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `class` (string; required): The class name.
+- `side` (one of `instance`, `class`; required): instance for the class's own methods, class for its class side.
+- `selector` (string; required): The selector.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `implementors`
 
 The classes that define a selector, a page at a time.
 
-- `selector` (string, required): The selector.
-- `from` (integer, optional): Optional: the first, 1 by default.
-- `limit` (integer, optional): Optional: how many, 100 by default.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `selector` (string; required): The selector.
+- `from` (integer; optional): Optional: the first, 1 by default.
+- `limit` (integer; optional): Optional: how many, 100 by default.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `senders`
 
 The methods that send a selector (by their literals: special and inlined selectors are named so), a page at a time.
 
-- `selector` (string, required): The selector.
-- `from` (integer, optional): Optional: the first, 1 by default.
-- `limit` (integer, optional): Optional: how many, 100 by default.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `selector` (string; required): The selector.
+- `from` (integer; optional): Optional: the first, 1 by default.
+- `limit` (integer; optional): Optional: how many, 100 by default.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `class_references`
 
 The methods that refer to a class, a page at a time.
 
-- `class` (string, required): The class name.
-- `from` (integer, optional): Optional: the first, 1 by default.
-- `limit` (integer, optional): Optional: how many, 100 by default.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `class` (string; required): The class name.
+- `from` (integer; optional): Optional: the first, 1 by default.
+- `limit` (integer; optional): Optional: how many, 100 by default.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `export_tonel`
 
 The Tonel text of a class or of a package, as its files hold it.
 
-- `class` (string, optional): A class name (or package).
-- `package` (string, optional): A package name (or class).
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `class` (string; optional): A class name (or package).
+- `package` (string; optional): A package name (or class).
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 - Its result may hold up to 200000 characters (`anthropic/maxResultSizeChars`).
 
 ### `classify_class`
 
 The dry run of a class header edit: whether it changes nothing, is ordinary, changes the descriptor (a new version) or is refused, with the deciding properties. Changes nothing.
 
-- `definition` (string, required): The Tonel class header.
-- `class` (string, optional): Optional: the class the header edits.
-- `package` (string, optional): Optional: the package the class would be in.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `definition` (string; required): The Tonel class header.
+- `class` (string; optional): Optional: the class the header edits.
+- `package` (string; optional): Optional: the package the class would be in.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `save_method`
 
 Compile and install a method and write it to the project's files. A method that exists needs the epoch method_source answered: a method changed since is refused as stale, never overwritten unseen. Under a project a kernel method is never saved over; add a selector of your own under an extension category of an application package (*Package).
 
-- `class` (string, required): The class name.
-- `side` (`instance` \| `class`, required): instance for the class's own methods, class for its class side.
-- `source` (string, required): The method's source.
-- `category` (string, optional): Optional: the protocol.
-- `epoch` (integer, optional): The epoch method_source answered, for a method that exists.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `class` (string; required): The class name.
+- `side` (one of `instance`, `class`; required): instance for the class's own methods, class for its class side.
+- `source` (string; required): The method's source.
+- `category` (string; optional): Optional: the protocol.
+- `epoch` (integer; optional): The epoch method_source answered, for a method that exists.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `remove_method`
 
 Remove a method and rewrite its files.
 
-- `class` (string, required): The class name.
-- `side` (`instance` \| `class`, required): instance for the class's own methods, class for its class side.
-- `selector` (string, required): The selector.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `class` (string; required): The class name.
+- `side` (one of `instance`, `class`; required): instance for the class's own methods, class for its class side.
+- `selector` (string; required): The selector.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `remove_protocol`
 
 Remove every method of a protocol and rewrite the files.
 
-- `class` (string, required): The class name.
-- `side` (`instance` \| `class`, required): instance for the class's own methods, class for its class side.
-- `protocol` (string, required): The protocol.
-- `selectors` (array of string, optional): Optional: the methods expected in it; another set is refused as stale.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `class` (string; required): The class name.
+- `side` (one of `instance`, `class`; required): instance for the class's own methods, class for its class side.
+- `protocol` (string; required): The protocol.
+- `selectors` (array of string; optional): Optional: the methods expected in it; another set is refused as stale.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `define_class`
 
 Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written.
 
-- `package` (string, required): The package.
-- `definition` (string, required): The Tonel class header.
-- `comment` (string, optional): Optional: the class comment.
-- `methods` (array of object, optional): Optional: the methods, each { side, source, category }.
-- `newVersion` (boolean, optional): Optional: true for a new version of an existing class.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `package` (string; required): The package.
+- `definition` (string; required): The Tonel class header.
+- `comment` (string; optional): Optional: the class comment.
+- `methods` (array of object; optional): Optional: the methods, each { side, source, category }.
+- `newVersion` (boolean; optional): Optional: true for a new version of an existing class.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `remove_class`
 
 Remove a class; the reply names its file to delete by hand.
 
-- `class` (string, required): The class name.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `class` (string; required): The class name.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `define_package`
 
 Define a package and write its package.st.
 
-- `name` (string, required): The package name.
-- `comment` (string, optional): Optional: the package comment.
-- `requires` (array of string, optional): Optional: the packages it requires.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `name` (string; required): The package name.
+- `comment` (string; optional): Optional: the package comment.
+- `requires` (array of string; optional): Optional: the packages it requires.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `remove_package`
 
 Remove a package without classes; the reply names its directory to delete by hand.
 
-- `name` (string, required): The package name.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `name` (string; required): The package name.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `run_tests`
 
 Run SUnit tests in this live image, in a workspace: by default the tests of the application's packages; package or class names others (a kernel package's too), selector narrows them to one test method, kernel true adds every kernel test. Each test runs isolated under a time limit and is reported passed, failed, error or skipped, a failure with its message and stack. The quick check: the image keeps what the tests change, and manytalk test --project proves the files. Many kernel tests need manytalk test's fresh process: their failures here are expected.
 
-- `workspace` (string, required): The workspace handle open_workspace answered.
-- `class` (string, optional): Optional: one test class.
-- `kernel` (boolean, optional): Optional: true to add the kernel's tests to the application's.
-- `package` (string, optional): Optional: a package whose test classes run.
-- `selector` (string, optional): Optional: only the tests with this selector.
-- `timeoutSeconds` (integer, optional): Optional: the limit of each test, 10 seconds by default; a test past it is cancelled and reported as an error.
+- `workspace` (string; required): The workspace handle open_workspace answered.
+- `class` (string; optional): Optional: one test class.
+- `kernel` (boolean; optional): Optional: true to add the kernel's tests to the application's.
+- `package` (string; optional): Optional: a package whose test classes run.
+- `selector` (string; optional): Optional: only the tests with this selector.
+- `timeoutSeconds` (integer; optional): Optional: the limit of each test, 10 seconds by default; a test past it is cancelled and reported as an error.
 
 ### `diagnostics`
 
 One diagnostic view: implementation observations (section 31) that decide nothing: processes, workers, actors, waitChains, attempts, levelZero, grants, collections, system, regions, sessionActors, evaluations.
 
-- `view` (`processes` \| `workers` \| `actors` \| `waitChains` \| `attempts` \| `levelZero` \| `grants` \| `collections` \| `system` \| `regions` \| `sessionActors` \| `evaluations`, required): The view.
-- `limit` (integer, optional): Optional: at most this many records, for actors, waitChains, grants and attempts.
-- `workspace` (string, optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
+- `view` (one of `processes`, `workers`, `actors`, `waitChains`, `attempts`, `levelZero`, `grants`, `collections`, `system`, `regions`, `sessionActors`, `evaluations`; required): The view.
+- `limit` (integer; optional): Optional: at most this many records, for actors, waitChains, grants and attempts.
+- `workspace` (string; optional): Optional: a workspace handle, to learn in this reply of the changes made elsewhere since its last call.
 
 ### `cancel_evaluation`
 
 Cancel the evaluation that runs in a process, as the evaluations view lists it: a workspace's or a browser tab's. The session goes on.
 
-- `pid` (integer, required): The pid of the process running the evaluation.
+- `pid` (integer; required): The pid of the process running the evaluation.
 
 ### `collect_garbage`
 
 Run one collection and answer its pause and the heap before and after.
 
-- `compacting` (boolean, optional): Optional: true for a compacting collection.
+- `compacting` (boolean; optional): Optional: true for a compacting collection.
 
 ## Resources
 

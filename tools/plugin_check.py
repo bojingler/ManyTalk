@@ -448,7 +448,7 @@ def _properties(definition: dict) -> list[tuple[str, dict, bool]]:
 
 def _type(spec: dict) -> str:
     if "enum" in spec:
-        return " \\| ".join(f"`{value}`" for value in spec["enum"])
+        return "one of " + ", ".join(f"`{value}`" for value in spec["enum"])
     kind = spec.get("type", "any")
     if kind == "array":
         item = spec.get("items", {})
@@ -491,7 +491,7 @@ def render_tools_md(listing: list[dict], toolset: int, resources: list[dict],
             for name, spec, required in properties:
                 qualifier = "required" if required else "optional"
                 text = _cell(spec.get("description", ""))
-                out.append(f"- `{name}` ({_type(spec)}, {qualifier}): {text}".rstrip())
+                out.append(f"- `{name}` ({_type(spec)}; {qualifier}): {text}".rstrip())
         else:
             out.append("No arguments.")
         limit = definition.get("_meta", {}).get("anthropic/maxResultSizeChars")
