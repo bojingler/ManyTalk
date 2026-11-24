@@ -232,6 +232,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **A method is installed only in the class it was compiled for or a subclass of it** (the
+  administrator's decision D141; §28.3, active storage safety; slice WS-K40):
+  `addSelector:withMethod:` and `primAddSelector:withMethod:` — and with them `PackageManager`, the
+  browser, MCP's `save_method` and `manytalk build --project`'s load step, which all compile for the
+  class they install in — refuse any other with `InvalidArgument` naming §28.3, before any effect:
+  the code-modification epoch does not move and nothing is announced. A method of another hierarchy,
+  a subclass's method installed in its superclass and an instance-side method installed in the class
+  side, or back, were installed before, and a receiver-variable store in one wrote whatever slot of
+  the receiver its index named — a closure's outer context among them. Installing a method compiled
+  for an ancestor, the class itself or, for a metaclass, `Object` is unchanged; a program that
+  installed methods across hierarchies compiles them for the class it installs them in.
 - **The `Host` and `Origin` rules** (ADR-035 D.3; slice WS-MC3): every request to `manytalk
   serve` — the page, the assets, `/ws` and `/mcp` — must name the server in its `Host` header,
   `127.0.0.1:<port>` or `localhost:<port>`, else `403`, and a `/ws` upgrade or a request to
@@ -422,11 +433,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `numArgs` and a `Context basicNew:`'s context rows answered what their slots named, and a
   `FailureDescription basicNew` reconstructed a `Boolean` (`failureReconstruct` now takes the
   encoder's descriptions and recorded `Exception` classes alone). Each path has a test that failed
-  before the fix (`crates/manytalk/tests/forged_receivers.rs`). Known limit: a closure is taken
-  when its block and outer context are each the runtime's, not the pair it was made over, so a
-  closure's copy given another context of its own process writes that context's argument slots
-  (§6.8.1, §6.8.4); binding a block to its outer code changes a layout (ADR-005), a follow-up.
-  WS-K33's fix commit cited §28.1; §28.2, the protected runtime objects, is the section.
+  before the fix (`crates/manytalk/tests/forged_receivers.rs`). A closure is taken when its block
+  and outer context are each the runtime's; that they are the pair it was made over is WS-K40's
+  fix, below. WS-K33's fix commit cited §28.1; §28.2, the protected runtime objects, is the
+  section.
+- A closure is bound to the block, context and receiver the runtime made it over (§6.8.1, §6.8.4,
+  §28.2; slice WS-K40, WS-K34's open m1): nothing stores into a `BlockClosure` on a program's
+  behalf any more — `instVarAt:put:` and `basicAt:put:` signal `OwnershipError`, as for
+  runtime-protected storage, the string builder and `exceptionSignal` fail into their methods, and
+  no receiver-variable store reaches a closure, since a method is installed only in the class it
+  was compiled for or a subclass of it (D141, under Changed) —, so `copy` and `shallowCopy` answer
+  a closure over the same three.
+  Before it a closure's copy given another context of its own process wrote that context's argument
+  slots, which `Context >> tempAt:put:` refuses, returned from a live activation it was never given
+  a block of, and given another method's block ended the run with a fatal error; a method compiled
+  for another class and installed in `BlockClosure` wrote a closure's outer context, and one naming
+  `exceptionSignal` made the signalling context a closure's outer one. A closure without the
+  runtime's three slots (a `BlockClosure basicNew`, the copy of a closure `basicResize:` shrank) is
+  refused instead of ending the run. No layout changes. In every release since 0.1.0.
 - On Windows a heap whose ceiling, fixed size or reservation is under 4 MiB compacts again
   (ADR-034 A.9, C.4; slice WS-K35, found by slice WS-W1 on the administrator's Windows machine).
   Such a heap has no shadow pool (fewer than 128 buffers' words), and on the reservation arm the

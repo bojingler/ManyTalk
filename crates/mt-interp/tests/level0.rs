@@ -427,8 +427,12 @@ impl Session {
             .into_iter()
             .map(|(name, effect)| (name.to_string(), effect))
             .collect();
+        // The metaclass's place among the pinned handles: each compiled method is pushed after it
+        // (slice WS-K40: the second method was compiled in the scope of the first, the last
+        // handle then, until the install primitive took a method only for its own class, D141).
+        let meta_at = self.interp.pinned().len() - 1;
         let method = |s: &mut Session, source: &str| {
-            let meta = *s.interp.pinned().last().expect("pinned");
+            let meta = s.interp.pinned()[meta_at];
             let oop = compile_method_into_image(
                 &mut s.heap,
                 &mut s.interp,

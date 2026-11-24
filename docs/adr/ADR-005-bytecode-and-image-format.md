@@ -692,3 +692,19 @@ its live objects copied back as the semispace's, the next load forming a fresh r
 M10's, beside ADR-035 J1 (d). **Not built**: the image carrying the region as a segment, so that a
 load would map it without the rule's walk (ADR-033 G.1, H.2): a format change, for J0 or M10 to
 raise.
+
+## Amendment (the administrator's decision D141: a method runs on its compiled class's instances; slice WS-K40, 2026-11-24)
+
+The verifier bounds a method's receiver-variable indices by the instance variables of the class it
+is compiled for (`VerifyOptions::instance_variables`: the host compiler's `codegen` and
+`mt_boot::assemble_method_into_image` pass that class's count). The bound holds for the receiver
+only when the method runs on instances of that class or a subclass, and before slice WS-K40 the
+install primitive took any recorded class: a method compiled for `OrderedCollection` installed in
+`BlockClosure` stored into a closure's outer-context slot. Since the administrator's decision D141
+(§28.3, active storage safety) `behaviorInstallMethod` refuses a method unless the class is the
+method's `CLASS` or a subclass of it, with `InvalidArgument` naming §28.3 before any effect, at
+every install path (`corpus/PRIMITIVES.md`). A super send already looks its method up from the
+superclass of the sending method's `CLASS`, so every method a receiver runs is compiled for an
+ancestor of its class. The boot's and the load step's lowering give every method its owner as
+`CLASS`, so an image holds no other. **Bytecode version 2, image format 1 and runtime layout version
+10 are unchanged**; ADR-021 C.2's install records the refusal beside `ProtectedSemanticsError`.

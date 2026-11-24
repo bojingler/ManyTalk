@@ -8674,3 +8674,16 @@ application project, and leave them as they are without one:
   evaluates anything; the rules keep the tools, and so the files, from changing the kernel.
 
 *Implemented in slice WS-AP1 (2026-11-19; ADR-035's implementation notes of slice WS-AP1).*
+
+## Amendment (the administrator's decision D141: the install's ancestry rule; slice WS-K40, 2026-11-24)
+
+`behaviorInstallMethod`, beneath `Behavior >> addSelector:withMethod:` and every path of C.1's
+manager, refuses a method unless the receiver is the class it was compiled for or a subclass of it —
+`InvalidArgument` naming §28.3 (active storage safety), before any effect and so before the epoch's
+advance and the change record —, beside the value class's protected selectors
+(`ProtectedSemanticsError`) and the transaction (`TransactionEffectError`). The manager, the
+browser, MCP's `save_method` and the load step of `manytalk build --project` (ADR-035 B.7) compile
+for the class they install in and are unchanged; a fixture that installed a method compiled for
+another class compiles it for the class it installs it in. ADR-005's amendment of the same date
+states why: the verifier's bound on receiver-variable indices then holds for every receiver, and no
+receiver-variable store reaches a closure.
