@@ -77,8 +77,9 @@ pub use equality::representation_identical;
 pub use error::{ByteValueError, CompletionError, DeclarationError, DeclarationPart, StateError};
 pub use numeric::{
     ArithmeticError, Exact, IntegerOp, Number, Rational, canonical_float_bits, float_exact,
-    float_print_string, float_truncated, ieee_equal, integer_arithmetic, integer_as_float,
-    integer_compare, numeric_compare, numeric_equal, numeric_hash,
+    float_from_ieee_bytes, float_ieee_bytes, float_print_string, float_truncated, ieee_equal,
+    integer_arithmetic, integer_as_float, integer_compare, numeric_compare, numeric_equal,
+    numeric_hash,
 };
 
 use mt_core::{ClassIndex, Format, Oop, OopKind};

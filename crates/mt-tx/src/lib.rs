@@ -53,6 +53,13 @@
 //! layer's discard in the enclosing label; and the reservation is armed only when
 //! [`export::reconstruct`] delivers it, with the `mt_interp::Arming` [`export::export`] answered.
 //!
+//! # TESSERA's slice tessera-hood-tx-float (ADR-T01 F row H2; the branch's decision T11)
+//!
+//! [`PRIMITIVES`] registers `transactionWrittenObjects` (`Transaction class >> writtenObjects`),
+//! process state and transactional: the distinct objects the running attempt has written, read
+//! from its undo log and redo buffer (`mt_interp::transactions::prim_transaction_written_objects`),
+//! an empty Array outside a transaction.
+//!
 //! The acceptor loop, witnesses and closed children are built by M6's round-1 streams (§20,
 //! ADR-006 "Closed children", ADR-020): the families in `mt_interp::families`, the layers in
 //! `mt_interp::transactions`.
@@ -112,6 +119,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "speculationWindow",
         E::Diagnostics,
         transactions::prim_speculation_window,
+    ),
+    // ADR-T01 F row H2 (T11; slice tessera-hood-tx-float): the running attempt's written
+    // objects, read from its undo log and redo buffer; process state, so transactional and a
+    // guard inside a speculative attempt.
+    PrimitiveEntry::new(
+        "transactionWrittenObjects",
+        E::ProcessState,
+        transactions::prim_transaction_written_objects,
     ),
 ];
 
@@ -267,12 +282,15 @@ mod tests {
         // (ADR-033 G.7, H.9): `collectCodeGarbage`, the region's re-form on request, a diagnostic
         // as `collectGarbage` is. Slice WS-RJ1 (ADR-035 J.3, J.4, J.7): the change journal's six,
         // `fileAppend`, `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`
-        // and `journalEntry`, external effects (forbidden).
+        // and `journalEntry`, external effects (forbidden). TESSERA's slice tessera-hood-tx-float
+        // (ADR-T01 F rows H2, H9): `transactionWrittenObjects`, process state, and
+        // `floatIeeeBytes` and `floatFromIeeeBytes`, pure — all three transactional —, the two
+        // of H9 in the kernel table's third column.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 274);
+        assert_eq!(entries.len(), 277);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -282,7 +300,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 42),
                 ("forbidden", 82),
-                ("transactional", 150),
+                ("transactional", 153),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -341,6 +359,7 @@ mod tests {
             "afterCommit",
             "sharedRegionControl",
             "atomicNestedRun",
+            "transactionWrittenObjects",
         ] {
             assert_eq!(class(name), T, "{name}");
         }
@@ -362,8 +381,8 @@ mod tests {
             .collect();
         assert_eq!(
             admitted.len(),
-            70,
-            "the kernel table's third column (WS-L1.1)"
+            72,
+            "the kernel table's third column (WS-L1.1; TESSERA's H9 adds two)"
         );
         assert!(
             PRIMITIVES.iter().all(|e| e.fun_speculative.is_none()),

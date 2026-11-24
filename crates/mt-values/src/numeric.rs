@@ -2,7 +2,9 @@
 //! "Numbers"): one domain-wide equality relation, hash and total order over the four admitted
 //! representations, plus the pure arithmetic the interpreter's `integerArithmetic`,
 //! `integerCompare`, `numberCompare`, `integerAsFloat`, `floatTruncated` and `floatPrintString`
-//! primitives call.
+//! primitives call, and — since TESSERA's slice tessera-hood-tx-float (ADR-T01 F row H9, T12) —
+//! a Float's eight IEEE 754 bytes for `floatIeeeBytes` and `floatFromIeeeBytes`
+//! ([`float_ieee_bytes`], [`float_from_ieee_bytes`]).
 //!
 //! # Domain contract (§1.8.4)
 //!
@@ -229,6 +231,24 @@ pub fn canonical_float_bits(f: f64) -> u64 {
     } else {
         f.to_bits()
     }
+}
+
+/// The eight IEEE 754 binary64 bytes of a Float, most significant first (`floatIeeeBytes`;
+/// ADR-T01 E.2, F row H9; the branch's decision T12): the sign bit, the eleven exponent bits,
+/// the 52 fraction bits, as TESSERA's float item — CBOR's binary64, major type 7, additional
+/// information 27 — carries them. Every NaN has the canonical NaN's bytes, `7ff8000000000000`
+/// ([`canonical_float_bits`], T12's NaN); `-0.0` keeps its sign bit.
+pub fn float_ieee_bytes(f: f64) -> [u8; 8] {
+    canonical_float_bits(f).to_be_bytes()
+}
+
+/// The Float whose IEEE 754 binary64 bytes, most significant first, `bytes` holds
+/// (`floatFromIeeeBytes`; the inverse of [`float_ieee_bytes`]): the bits of any NaN — either
+/// sign, quiet or signalling, any payload — give the canonical NaN, every other pattern its own
+/// datum, so the bytes of every non-NaN Float round-trip.
+pub fn float_from_ieee_bytes(bytes: [u8; 8]) -> f64 {
+    let datum = f64::from_bits(u64::from_be_bytes(bytes));
+    f64::from_bits(canonical_float_bits(datum))
 }
 
 /// Nearest binary64 of an Integer, round to nearest even, ±infinity when out of range
@@ -743,6 +763,56 @@ mod tests {
                 text.contains('.') || f.is_nan() || f.is_infinite(),
                 "{text}"
             );
+        }
+    }
+
+    #[test]
+    fn a_floats_ieee_bytes_are_big_endian_and_every_nan_is_the_canonical_one() {
+        // ADR-T01 E.2, F row H9 (the branch's decision T12): the bytes of 0.0, -0.0, 1.5, the
+        // largest and the smallest normal, the smallest subnormal and both infinities, most
+        // significant first, and each back to its datum; T12's one NaN is 7ff8000000000000, and
+        // the bytes of every other NaN build it.
+        let cases: [(f64, u64); 8] = [
+            (0.0, 0x0000_0000_0000_0000),
+            (-0.0, 0x8000_0000_0000_0000),
+            (1.5, 0x3FF8_0000_0000_0000),
+            (f64::MAX, 0x7FEF_FFFF_FFFF_FFFF),
+            (f64::MIN_POSITIVE, 0x0010_0000_0000_0000),
+            (f64::from_bits(1), 0x0000_0000_0000_0001),
+            (f64::INFINITY, 0x7FF0_0000_0000_0000),
+            (f64::NEG_INFINITY, 0xFFF0_0000_0000_0000),
+        ];
+        for (f, bits) in cases {
+            let bytes = float_ieee_bytes(f);
+            assert_eq!(bytes, bits.to_be_bytes(), "{f}");
+            assert_eq!(float_from_ieee_bytes(bytes).to_bits(), f.to_bits(), "{f}");
+        }
+        assert_eq!(float_ieee_bytes(-0.0)[0], 0x80, "the sign bit comes first");
+        assert_eq!(
+            float_ieee_bytes(f64::NAN),
+            [0x7F, 0xF8, 0, 0, 0, 0, 0, 0],
+            "T12's NaN"
+        );
+        for nan in [
+            0x7FF8_0000_0000_0000_u64,
+            0xFFF8_0000_0000_0000,
+            0x7FF0_0000_0000_0001,
+            0xFFFF_FFFF_FFFF_FFFF,
+            0x7FF4_0000_0000_0000,
+        ] {
+            let built = float_from_ieee_bytes(nan.to_be_bytes());
+            assert_eq!(built.to_bits(), 0x7FF8_0000_0000_0000, "{nan:#x}");
+            assert_eq!(
+                float_ieee_bytes(f64::from_bits(nan)),
+                float_ieee_bytes(f64::NAN)
+            );
+        }
+        let mut s = 0x9E37_79B9_u64;
+        for _ in 0..20_000 {
+            s = mt_heap::mix64(s.wrapping_add(0x9E37_79B9_7F4A_7C15));
+            let f = f64::from_bits(s);
+            let back = float_from_ieee_bytes(float_ieee_bytes(f));
+            assert_eq!(back.to_bits(), canonical_float_bits(f), "{s:#x}");
         }
     }
 }

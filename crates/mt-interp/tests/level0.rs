@@ -1016,5 +1016,7 @@ fn the_contract_states_every_rows_third_column() {
         none,
         "the guards of the three categories"
     );
-    assert_eq!(shared.len() + built.len(), 70);
+    // 72 since TESSERA's slice tessera-hood-tx-float (ADR-T01 F row H9): `floatIeeeBytes` and
+    // `floatFromIeeeBytes` are shared.
+    assert_eq!(shared.len() + built.len(), 72);
 }

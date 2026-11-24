@@ -4279,3 +4279,19 @@ gone. B.3's attempt record, whose `chunks` the collector keeps current (C.2), ne
 `Attempt::owns` reads its ranges again when the attempt stamp changes, a collection among the
 causes. A discarded chunk's objects are never marked and a reference to one is cleared, as the copy
 clears it.
+
+## Note (ADR-T01 H2, branch `TESSERA`, slice tessera-hood-tx-float: the write set read from the logs, 2026-11-24)
+
+`Transaction class >> writtenObjects` (primitive `transactionWrittenObjects`, process state,
+transactional; ADR-T01 F row H2, the branch's decision T11) reads B.3's record and changes
+nothing of this design: the distinct targets of the undo log (C.2, C.3) in logging order, then
+those of the redo buffer (D.4) in buffering order, each object once (`Attempt::written_objects`).
+It leaves out every object of tag 0 — an older frame's `Context` (C.3: a store into an outer
+temporary is no object write), a `SharedStorage`'s storage object (§4.14.1: no application-visible
+backing reference; a `Granted` cell's undo entry or a cell's redo entry is therefore never
+listed), a class object of a class-side `var` slot (D.7) —, every `var` binding (D.1) and every
+object the attempt allocated (`Attempt::owns`; C.2's range check, which covers the open layers'
+labels, so a layer's logged store into the attempt's own object stays out). It is read only while
+`Process.txn` is set and the record's kind is a transaction's, so broader Level 0's chain
+(ADR-028 B.2) is never read as a transaction. No barrier, mode or hot path changes; the logs keep
+what they kept for rollback.

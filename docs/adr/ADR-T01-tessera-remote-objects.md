@@ -379,3 +379,72 @@ D-numbers at the merge):
 Working names, settled before the merge: `RemoteObject`, the stand-ins' protocol `RemoteStandIn`,
 the façade `Tessera` as TESSERA's text writes it (`Tessera atomicOn: stock requestId: orderId do:
 […]`, `Tessera outbox enqueue:`), the packages `Tessera-*`.
+
+## Implementation notes of slice tessera-hood-tx-float (H2 and H9, 2026-11-24)
+
+Begun 2026-11-24 22:45; H2 written 22:59 and H9 23:05, each as its own commit on the slice's
+branch (T4).
+
+**H2, `Transaction class >> writtenObjects`** (T11; C.1, C.5). The primitive
+`transactionWrittenObjects` (`mt_interp::transactions::prim_transaction_written_objects`,
+registered by `mt_tx::PRIMITIVES` after `speculationWindow`) answers a fresh `Array` of the
+distinct objects the running attempt has written, read by `mt_process::Attempt::written_objects`
+from what the record keeps for its rollback (ADR-006, ADR-019 C.2, D.4): the undo log's targets in
+logging order — owned writes, the actor's storage in a turn among them —, then the redo buffer's in
+buffering order — shared writes: a region-0 object's slots, a shared region's objects —, each object
+once whatever its count of writes, the first entry naming it deciding its place. Left out:
+
+- every runtime-protected object (tag 0): an older frame's `Context`, so that a store into an outer
+  temporary is no object write (ADR-019 C.3; §17.2); a `SharedStorage`'s storage object, which has
+  no application-visible backing reference (§4.14.1) — **a shared cell's write is therefore never
+  listed**, buffered (redo) or in place under an exclusive grant (undo) —; a class object whose
+  class-side `var` slot was written;
+- a `var` binding (`Location::Binding`), a runtime table no primitive answers;
+- every object the attempt or one of its open `atomicNested:` layers allocated (`Attempt::owns`),
+  which a layer's store into the attempt's own object would otherwise bring in (ADR-020 B.2): the
+  caller traces such objects from what it wrote.
+
+The record is read only while `Process.txn` is set and its kind is `AttemptKind::Transaction`;
+outside a transaction — and for a process whose `Process.attempt` holds broader Level 0's chain
+(`--level0=broad`, `Process.txn` `None`; ADR-028 B.2) — the answer is an empty Array, and inside a
+speculative attempt the row is a guard (process state, no third function), so the primitive never
+reads a speculative record. A retry drops the record with its logs (ADR-019 B.6), so only the live
+attempt's writes are listed. **Inside a closed child:** an `atomicNested:` layer lives in the
+attempt's own record (ADR-020 B.2), so the answer there is the whole of what the child sees — the
+outer attempt's writes and every open layer's —, a discarded layer's writes gone with its truncated
+segment; a member of a transaction-compatible operation is another process whose record holds
+**the member's own writes only** — its parent's writes are in the parent's record and its
+established predecessors' in the family's delta, neither simply reachable from the member's
+process, so they are not listed. The Array is made in the process's home region whatever
+allocation domain is selected (`new_runtime_array`), so an `allocateDuring:` shared region never
+receives references to owned objects, and tentatively, with the attempt; the objects are rooted in
+the interpreter's scratch holder across its allocation. Process state (§30.1), transactional, a
+guard inside a speculative attempt. No barrier, mode or hot path changed; ADR-019 has a note.
+
+Tests: `mt-process`'s `the_written_objects_are_the_logs_targets_each_once_without_runtime_storage`
+(the order, the exclusions, a collection between, a layer's store into the attempt's own object);
+`mt-interp`'s `written_objects_answers_the_logs_targets_each_once_and_no_runtime_storage` over the
+kernel image, with and without collector stress; `Kernel-Tests`' `TransactionWrittenObjectsTest`
+with its actor fixture: outside a transaction and in `afterCommit:` blocks (empty), owned objects
+once in the order of their first write with a fresh object and an outer temporary absent, a shared
+region's object listed and a shared cell not, an actor turn's transaction, `atomicNested:`'s merge
+and discard, and a retry forced by a script (only the live attempt's write).
+
+**H9, a `Float`'s eight IEEE 754 bytes** (T12; E.2). Two pure rows of the kernel table,
+`floatIeeeBytes` (`Float >> ieeeBytes`) and `floatFromIeeeBytes` (`Float class >> fromIeeeBytes:`),
+in `mt_interp::primitives::numbers` over `mt_values::float_ieee_bytes` and
+`mt_values::float_from_ieee_bytes`: the binary64 most significant byte first — sign, exponent,
+fraction, as CBOR's binary64 item (major type 7, additional information 27) carries it —, a fresh
+completed `ByteArray` one way and a completed `Float` the other. The corpus's rule that every NaN is
+the one canonical NaN (Float's class comment, §1.8.4) holds both ways: a Float holds the canonical
+NaN, so a NaN's bytes are `7ff8000000000000`, which is T12's NaN, and the bytes of every NaN —
+either sign, quiet or signalling, any payload — build it; every other bit pattern builds its own
+datum, `-0.0` apart from `0.0`, so `(Float fromIeeeBytes: f ieeeBytes) == f` for every Float `f`.
+`fromIeeeBytes:` takes a completed `ByteArray` of exactly eight bytes, read with plain loads as the
+immutable storage a value is (ADR-019 C.9), and fails into its method body, which signals
+`InvalidArgument`, for anything else. Both rows are admitted in a speculative attempt as they are
+(Level 0's *shared* column: storage-free, reading a completed value and a Float's word), so the
+kernel table's third column has 72 rows. Tests: `mt-values`' round trips and NaNs over the cases and
+20,000 random patterns; `mt-interp`'s `a_floats_ieee_bytes_round_trip_through_the_kernel_image`;
+`Kernel-Tests`' `FloatIeeeBytesTest` (0.0, -0.0, 1.5, the largest and the smallest normal, the
+smallest subnormal, both infinities, the canonical NaN built from five NaN patterns, the refusals).

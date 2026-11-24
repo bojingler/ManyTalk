@@ -339,7 +339,8 @@ impl L0Class {
     /// for a row without a `fun_speculative`, which is merely never speculated through. Slice
     /// WS-L1.1 gave the column to 70 rows of the kernel table (`corpus/PRIMITIVES.md` lists
     /// them; the module `speculative` says which function each runs) and to no row of the
-    /// facilities' or the transactions' tables.
+    /// facilities' or the transactions' tables; TESSERA's slice tessera-hood-tx-float gave it to
+    /// two more, `floatIeeeBytes` and `floatFromIeeeBytes` (72).
     pub fn of_entry(entry: &PrimitiveEntry) -> L0Class {
         if entry.name == "objectId" || entry.fun_speculative.is_none() {
             L0Class::Guard
@@ -658,6 +659,17 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         .speculative(numbers::float_truncated),
     entry("floatPrintString", E::Pure, numbers::float_print_string)
         .speculative(numbers::float_print_string),
+    // ADR-T01 E.2, F row H9 (TESSERA's decision T12; slice tessera-hood-tx-float): a Float's
+    // eight IEEE 754 bytes and the Float of eight bytes, pure and storage-free (a completed
+    // ByteArray's bytes are immutable), so admitted in a speculative attempt as they are.
+    entry("floatIeeeBytes", E::Pure, numbers::float_ieee_bytes)
+        .speculative(numbers::float_ieee_bytes),
+    entry(
+        "floatFromIeeeBytes",
+        E::Pure,
+        numbers::float_from_ieee_bytes,
+    )
+    .speculative(numbers::float_from_ieee_bytes),
     // Text, symbols, bytes, characters
     entry(
         "characterFromCodePoint",
@@ -1551,9 +1563,10 @@ mod tests {
         // ADR-022 C.4, N.1 (slices M8.0, WS-L1.1): `L0Class::of_entry` admits a row with a
         // `fun_speculative` and makes every other row a guard; only rows of the three categories
         // of §30.1 and the block rows of `Unclassified` (blocks run in the attempt's own mode,
-        // B.2) have the column — 70 of the kernel table, as `corpus/PRIMITIVES.md` lists them —;
-        // by category the three are admitted and the eight others are guards, and `objectId` is
-        // denied whatever its column (§2.5).
+        // B.2) have the column — 72 of the kernel table, as `corpus/PRIMITIVES.md` lists them,
+        // TESSERA's `floatIeeeBytes` and `floatFromIeeeBytes` (slice tessera-hood-tx-float) among
+        // them —; by category the three are admitted and the eight others are guards, and
+        // `objectId` is denied whatever its column (§2.5).
         let blocks = [
             "blockValue",
             "blockValueWithArguments",
@@ -1578,7 +1591,7 @@ mod tests {
             };
             assert_eq!(L0Class::of_entry(entry), expected, "{}", entry.name);
         }
-        assert_eq!(with_column, 70, "the third column of the kernel table");
+        assert_eq!(with_column, 72, "the third column of the kernel table");
         let object_id = PRIMITIVES
             .iter()
             .find(|e| e.name == "objectId")
@@ -1684,10 +1697,12 @@ mod tests {
         // slice WS-FC1's `frozenCodeStats`, the frozen code region's record (ADR-033 H.1); slice
         // WS-FC3's `collectCodeGarbage`, the region's re-form on request (ADR-033 G.7, H.9); slice
         // WS-RJ1's six of the change journal (ADR-035 J.3, J.4, J.7): `fileAppend`,
-        // `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`.
+        // `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`;
+        // TESSERA's slice tessera-hood-tx-float the two of a Float's IEEE bytes (ADR-T01 F row
+        // H9): `floatIeeeBytes`, `floatFromIeeeBytes`.
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
