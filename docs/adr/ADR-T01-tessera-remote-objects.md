@@ -365,9 +365,10 @@ Working names, settled before the merge: `RemoteObject`, the stand-ins' protocol
 the façade `Tessera` as TESSERA's text writes it (`Tessera atomicOn: stock requestId: orderId do:
 […]`, `Tessera outbox enqueue:`), the packages `Tessera-*`.
 
-## Implementation notes of slice tessera-hood-tx-float (H2, 2026-11-24)
+## Implementation notes of slice tessera-hood-tx-float (H2 and H9, 2026-11-24)
 
-Begun 2026-11-24 22:45; H2 written 22:59, as its own commit on the slice's branch (T4).
+Begun 2026-11-24 22:45; H2 written 22:59 and H9 23:05, each as its own commit on the slice's
+branch (T4).
 
 **H2, `Transaction class >> writtenObjects`** (T11; C.1, C.5). The primitive
 `transactionWrittenObjects` (`mt_interp::transactions::prim_transaction_written_objects`,
@@ -413,3 +414,22 @@ with its actor fixture: outside a transaction and in `afterCommit:` blocks (empt
 once in the order of their first write with a fresh object and an outer temporary absent, a shared
 region's object listed and a shared cell not, an actor turn's transaction, `atomicNested:`'s merge
 and discard, and a retry forced by a script (only the live attempt's write).
+
+**H9, a `Float`'s eight IEEE 754 bytes** (T12; E.2). Two pure rows of the kernel table,
+`floatIeeeBytes` (`Float >> ieeeBytes`) and `floatFromIeeeBytes` (`Float class >> fromIeeeBytes:`),
+in `mt_interp::primitives::numbers` over `mt_values::float_ieee_bytes` and
+`mt_values::float_from_ieee_bytes`: the binary64 most significant byte first — sign, exponent,
+fraction, as CBOR's binary64 item (major type 7, additional information 27) carries it —, a fresh
+completed `ByteArray` one way and a completed `Float` the other. The corpus's rule that every NaN is
+the one canonical NaN (Float's class comment, §1.8.4) holds both ways: a Float holds the canonical
+NaN, so a NaN's bytes are `7ff8000000000000`, which is T12's NaN, and the bytes of every NaN —
+either sign, quiet or signalling, any payload — build it; every other bit pattern builds its own
+datum, `-0.0` apart from `0.0`, so `(Float fromIeeeBytes: f ieeeBytes) == f` for every Float `f`.
+`fromIeeeBytes:` takes a completed `ByteArray` of exactly eight bytes, read with plain loads as the
+immutable storage a value is (ADR-019 C.9), and fails into its method body, which signals
+`InvalidArgument`, for anything else. Both rows are admitted in a speculative attempt as they are
+(Level 0's *shared* column: storage-free, reading a completed value and a Float's word), so the
+kernel table's third column has 72 rows. Tests: `mt-values`' round trips and NaNs over the cases and
+20,000 random patterns; `mt-interp`'s `a_floats_ieee_bytes_round_trip_through_the_kernel_image`;
+`Kernel-Tests`' `FloatIeeeBytesTest` (0.0, -0.0, 1.5, the largest and the smallest normal, the
+smallest subnormal, both infinities, the canonical NaN built from five NaN patterns, the refusals).

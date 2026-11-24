@@ -9,7 +9,12 @@ ieeeLessThan: and ieeeLessOrEqual:, with isNaN, isInfinite and isNegativeZero. T
 arithmetic operations are primitives that fail for a non-Float argument and then coerce through
 adaptToFloat:andSend:.
 The literals 1.5, 1.0e10 and 2r1.1e2 denote Floats; infinity, negativeInfinity and nan are
-class-side constants computed from them."
+class-side constants computed from them.
+ieeeBytes answers my eight IEEE 754 binary64 bytes, most significant first, as a ByteArray, and
+Float fromIeeeBytes: builds the Float of eight such bytes: the bytes of any NaN build the one
+canonical NaN, whose bytes are 7FF8000000000000, and 0.0 and -0.0 keep their own. They are the
+float data type of TESSERA's encoding, CBOR's binary64 item (ADR-T01 E.2, F row H9; the branch's
+decision T12)."
 Class {
 	#name : #Float,
 	#superclass : #Number,
@@ -18,6 +23,17 @@ Class {
 	#type : #variableWord,
 	#category : 'Kernel-Numbers'
 }
+
+{ #category : #'instance creation' }
+Float class >> fromIeeeBytes: aByteArray [
+	"The Float whose IEEE 754 binary64 bytes, most significant first, aByteArray holds: the
+	inverse of ieeeBytes (ADR-T01 E.2, F row H9; T12). The bytes of any NaN, whatever its sign
+	and payload, build the one canonical NaN; every other pattern builds its own Float, so
+	(Float fromIeeeBytes: aFloat ieeeBytes) == aFloat for every Float. Anything but a ByteArray of
+	eight bytes signals InvalidArgument before any effect."
+	<primitive: #floatFromIeeeBytes>
+	^ InvalidArgument signal: 'Float fromIeeeBytes: takes a ByteArray of 8 bytes'
+]
 
 { #category : #constants }
 Float class >> pi [
@@ -228,6 +244,16 @@ Float >> fractionPart [
 { #category : #converting }
 Float >> asFloat [
 	^ self
+]
+
+{ #category : #converting }
+Float >> ieeeBytes [
+	"My eight IEEE 754 binary64 bytes, most significant first, as a fresh ByteArray: the sign bit,
+	then the eleven exponent bits, then the 52 fraction bits, as CBOR's binary64 item carries them
+	(ADR-T01 E.2, F row H9; T12). Every NaN is the one canonical NaN, whose bytes are
+	#[16r7F 16rF8 0 0 0 0 0 0]; -0.0 begins with 16r80, 0.0 with 0."
+	<primitive: #floatIeeeBytes>
+	self primitiveFailed
 ]
 
 { #category : #coercing }

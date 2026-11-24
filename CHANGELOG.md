@@ -589,6 +589,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   first write, then shared ones, each once —, without Contexts, shared cells' storage, classes,
   `var` bindings or the attempt's own allocations; empty outside a transaction. Primitive
   `transactionWrittenObjects`, process state, transactional; no barrier or hot path changes.
+- `Float >> ieeeBytes` and `Float class >> fromIeeeBytes:` (ADR-T01 E.2, F row H9; the branch's
+  decision T12; slice tessera-hood-tx-float): a Float's eight IEEE 754 binary64 bytes, most
+  significant first, as a ByteArray, and the Float of eight such bytes — TESSERA's float item,
+  CBOR's binary64. Every NaN is the canonical one both ways (bytes `7ff8000000000000`); anything
+  but a ByteArray of eight bytes signals `InvalidArgument`. Primitives `floatIeeeBytes` and
+  `floatFromIeeeBytes`, pure, admitted in Level 0's speculative attempts.
 
 ## [0.5.0] - 2026-11-21
 

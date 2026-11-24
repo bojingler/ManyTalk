@@ -1,8 +1,8 @@
 //! SmallInteger arithmetic and comparison with the `BigIntegerOps` fallback
 //! (`corpus/PRIMITIVES.md` "Numbers").
 
-use mt_core::Oop;
 use mt_core::layout::well_known_classes;
+use mt_core::{Format, Oop};
 use mt_heap::{Heap, Roots, Visit};
 use mt_process::Process;
 
@@ -380,6 +380,60 @@ pub fn float_print_string(
     };
     let text = mt_values::float_print_string(x);
     Ok(PrimResult::Return(interp.new_string(heap, process, &text)?))
+}
+
+/// `Float >> ieeeBytes` (ADR-T01 E.2, F row H9; the branch's decision T12; slice
+/// tessera-hood-tx-float): the receiver's eight IEEE 754 binary64 bytes, most significant first,
+/// as a fresh completed `ByteArray` ([`mt_values::float_ieee_bytes`]) — TESSERA's float item,
+/// CBOR's binary64. A Float holds the canonical NaN for every NaN, whose bytes are
+/// `7ff8000000000000`. Pure; fails for a receiver that is no Float.
+pub fn float_ieee_bytes(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(x) = float_of(interp, heap, call.receiver(process)) else {
+        return Ok(PrimResult::Fail);
+    };
+    let bytes = mt_values::float_ieee_bytes(x);
+    Ok(PrimResult::Return(interp.new_byte_value(
+        heap,
+        process,
+        well_known_classes::BYTE_ARRAY,
+        &bytes,
+    )?))
+}
+
+/// `Float class >> fromIeeeBytes: aByteArray` (ADR-T01 E.2, F row H9; T12): the Float whose
+/// IEEE 754 binary64 bytes, most significant first, the argument holds
+/// ([`mt_values::float_from_ieee_bytes`]; the bytes of any NaN build the canonical NaN). The
+/// argument is a completed `ByteArray` — a value, immutable storage every execution reads with a
+/// plain load (ADR-019 C.9), as `float_of` reads a Float — of exactly eight bytes; anything else
+/// fails into the method body before any effect. The receiver is not read. Pure.
+pub fn float_from_ieee_bytes(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if call.arity != 1 {
+        return Ok(PrimResult::Fail);
+    }
+    let argument = call.arg(process, 0);
+    if !interp.is_instance_of_well_known(heap, argument, well_known_classes::BYTE_ARRAY)
+        || heap.format(argument) != Format::Bytes
+        || !heap.is_completed(argument)
+    {
+        return Ok(PrimResult::Fail);
+    }
+    let Ok(bytes) = <[u8; 8]>::try_from(heap.bytes(argument)) else {
+        return Ok(PrimResult::Fail);
+    };
+    let value = mt_values::float_from_ieee_bytes(bytes);
+    Ok(PrimResult::Return(alloc_float(
+        interp, heap, process, value,
+    )?))
 }
 
 #[cfg(test)]

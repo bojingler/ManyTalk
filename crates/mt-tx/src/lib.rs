@@ -283,12 +283,14 @@ mod tests {
         // as `collectGarbage` is. Slice WS-RJ1 (ADR-035 J.3, J.4, J.7): the change journal's six,
         // `fileAppend`, `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`
         // and `journalEntry`, external effects (forbidden). TESSERA's slice tessera-hood-tx-float
-        // (ADR-T01 F row H2): `transactionWrittenObjects`, process state (transactional).
+        // (ADR-T01 F rows H2, H9): `transactionWrittenObjects`, process state, and
+        // `floatIeeeBytes` and `floatFromIeeeBytes`, pure — all three transactional —, the two
+        // of H9 in the kernel table's third column.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 275);
+        assert_eq!(entries.len(), 277);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -298,7 +300,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 42),
                 ("forbidden", 82),
-                ("transactional", 151),
+                ("transactional", 153),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -379,8 +381,8 @@ mod tests {
             .collect();
         assert_eq!(
             admitted.len(),
-            70,
-            "the kernel table's third column (WS-L1.1)"
+            72,
+            "the kernel table's third column (WS-L1.1; TESSERA's H9 adds two)"
         );
         assert!(
             PRIMITIVES.iter().all(|e| e.fun_speculative.is_none()),

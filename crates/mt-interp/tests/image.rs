@@ -424,6 +424,51 @@ fn arithmetic_text_and_floats_from_the_kernel_image() {
 }
 
 #[test]
+fn a_floats_ieee_bytes_round_trip_through_the_kernel_image() {
+    // ADR-T01 E.2, F row H9 (the branch's decision T12; slice tessera-hood-tx-float):
+    // `Float >> ieeeBytes` answers a fresh completed ByteArray of the binary64 most significant
+    // byte first, and `Float class >> fromIeeeBytes:` builds the Float back, bit for bit; the
+    // canonical NaN's bytes are 7ff8000000000000, and the bytes of a negative signalling NaN with
+    // a payload build it.
+    let mut s = Session::open();
+    let float_class = s.global("Float");
+    for (value, bits) in [
+        (0.0, 0x0000_0000_0000_0000_u64),
+        (-0.0, 0x8000_0000_0000_0000),
+        (1.5, 0x3FF8_0000_0000_0000),
+        (f64::MAX, 0x7FEF_FFFF_FFFF_FFFF),
+        (f64::MIN_POSITIVE, 0x0010_0000_0000_0000),
+        (f64::from_bits(1), 0x0000_0000_0000_0001),
+        (f64::INFINITY, 0x7FF0_0000_0000_0000),
+        (f64::NEG_INFINITY, 0xFFF0_0000_0000_0000),
+        (f64::NAN, 0x7FF8_0000_0000_0000),
+    ] {
+        let float = s.float(value);
+        let bytes = s.eval(float, "ieeeBytes", &[]);
+        assert_eq!(s.heap.bytes(bytes), bits.to_be_bytes(), "{value}");
+        assert!(s.heap.is_completed(bytes), "{value}: a completed ByteArray");
+        let back = s.eval(float_class, "fromIeeeBytes:", &[bytes]);
+        assert_eq!(s.float_of(back).map(f64::to_bits), Some(bits), "{value}");
+    }
+    let payload = s
+        .interp
+        .new_byte_value(
+            &mut s.heap,
+            &mut s.process,
+            mt_core::layout::well_known_classes::BYTE_ARRAY,
+            &0xFFF0_0000_0000_0001_u64.to_be_bytes(),
+        )
+        .unwrap();
+    s.interp.pinned().push(payload);
+    let nan = s.eval(float_class, "fromIeeeBytes:", &[payload]);
+    assert_eq!(
+        s.float_of(nan).map(f64::to_bits),
+        Some(0x7FF8_0000_0000_0000),
+        "the canonical NaN"
+    );
+}
+
+#[test]
 fn conformance_suites_run_from_the_kernel_image() {
     let mut s = Session::open();
     let mut summary = String::new();

@@ -136,8 +136,9 @@ Conventions:
   *guard*, which drops the attempt before the primitive runs: every other category, `objectId`
   (§2.5: an attempt reserves no ID), and a row of the three categories without the third
   function. Slice WS-L1.1 classified those rows one by one: 70 rows of the kernel table have the
-  third function, listed with its form under "Restricted Level 0" below; every other row of every
-  table is a guard. Ordinary execution and a transaction's attempt read no such class.
+  third function, 72 since TESSERA's slice tessera-hood-tx-float (`floatIeeeBytes`,
+  `floatFromIeeeBytes`), listed with its form under "Restricted Level 0" below; every other row of
+  every table is a guard. Ordinary execution and a transaction's attempt read no such class.
 - Inside a transaction's attempt (slice WS-T1.1; ADR-019 C.1, C.2, C.5) a primitive runs in the
   attempt's mode: a row whose behaviour depends on the mode has a second function, which the
   attempt's send calls instead of the first — `instVarAtPut`, `basicAtPut`, `contextTempAtPut`
@@ -237,6 +238,8 @@ selector (`primAddSelector:withMethod:` and kin, System's) does.
 | `floatFunction` | `Float >> sqrt exp ln sin cos arcTan` | The libm function named by the selector, correctly rounded where the platform provides it; NaN for domain errors. | never | pure |
 | `floatTruncated` | `Float >> truncated` | The Integer part toward zero, a LargeInteger when needed. | NaN or infinity | pure |
 | `floatPrintString` | `Float >> shortestPrintString` | Shortest decimal that round-trips (`1.0`, `0.1`, `1.0e100`, `-0.0`, `Infinity`, `-Infinity`, `NaN`), as a String. | never | pure |
+| `floatIeeeBytes` | `Float >> ieeeBytes` (a corpus choice; TESSERA's branch) | ADR-T01 E.2, F row H9 (the branch's decision T12; slice tessera-hood-tx-float): the receiver's eight IEEE 754 binary64 bytes, most significant first — the sign bit, the eleven exponent bits, the 52 fraction bits, as TESSERA's float item, CBOR's binary64 (major type 7, additional information 27), carries them —, as a fresh completed `ByteArray` (`mt_values::float_ieee_bytes`). A Float holds the one canonical NaN for every NaN, so a NaN's bytes are `7ff8000000000000`, T12's NaN; `-0.0`'s first byte is `16r80`, `0.0`'s `0`. Admitted in a speculative attempt as it is (Restricted Level 0, *shared*). | never (a receiver that is no Float fails into the body) | pure |
+| `floatFromIeeeBytes` | `Float class >> fromIeeeBytes: aByteArray` (a corpus choice; TESSERA's branch) | H9's inverse (T12): the Float whose IEEE 754 binary64 bytes, most significant first, `aByteArray` holds (`mt_values::float_from_ieee_bytes`), the bytes of any NaN — either sign, quiet or signalling, any payload — building the canonical NaN, every other pattern its own datum, so `(Float fromIeeeBytes: f ieeeBytes) == f` for every Float `f`. The argument is read as immutable storage (a completed value, plain loads; ADR-019 C.9); the receiver is not read. Admitted in a speculative attempt as it is (*shared*). | anything but a completed `ByteArray` of exactly eight bytes, before any effect: the body signals `InvalidArgument` | pure |
 
 Domain contract (§1.8.4) implemented by `semanticEqual`/`semanticHash`, the comparison primitives
 and `identityEqual` for numbers (Number class comment): equality by exact mathematical value across
@@ -741,10 +744,13 @@ other), and the send re-executes inline. Every row's third column is one of thre
 - **shared** — the row's own function serves: storage-free, or reading only immediates, completed
   values, headers and runtime metadata that only code modification changes (a moved epoch drops
   the attempt at its next safepoint), allocating fresh storage into the attempt's chunks; the
-  string rows read their bytes through the guarded barrier. The 33 rows: `basicSize`,
+  string rows read their bytes through the guarded barrier. The 33 rows (35 since TESSERA's slice
+  tessera-hood-tx-float, which adds `floatFromIeeeBytes` and `floatIeeeBytes`, reading a completed
+  ByteArray's bytes and a Float's word): `basicSize`,
   `blockValue`, `blockValueWithArguments`, `byteBufferAsByteArray`, `bytesDecodeUtf8`,
   `characterCodePoint`, `characterFromCodePoint`, `classSideDeclarations`, `floatArithmetic`,
-  `floatCompare`, `floatFunction`, `floatPrintString`, `floatTruncated`, `globalIncludesKey`,
+  `floatCompare`, `floatFromIeeeBytes`, `floatFunction`, `floatIeeeBytes`, `floatPrintString`,
+  `floatTruncated`, `globalIncludesKey`,
   `globalKeys`, `identityEqual`, `identityHash`, `integerArithmetic`, `integerAsFloat`,
   `integerCompare`, `numberCompare`, `objectClass`, `objectIsReadOnly`, `performWithArguments`,
   `semanticEqual`, `semanticHash`, `smallIntegerMaxVal`, `stringAsSymbol`, `stringAt`,
