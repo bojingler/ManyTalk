@@ -407,7 +407,7 @@ fn a_rewind_of_the_files_is_detected_refused_and_undone_in_the_legacy_era() {
     let extension = project.join("src/Shapes/Integer.extension.st");
     let mut mcp = Mcp::start(&project);
     mcp.initialize_legacy();
-    let first = mcp.save("isTiny ^ self < 3");
+    mcp.save("isTiny ^ self < 3");
     mcp.checkpoint();
     let unit1 = read(&extension);
     mcp.save("isTiny ^ self < 4");
