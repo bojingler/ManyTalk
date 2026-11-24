@@ -4866,7 +4866,12 @@ restart. Begun 2026-11-24 18:46; the design below 18:58, before the code.
 11. *On Windows the child is a process group of its own* (`CREATE_NEW_PROCESS_GROUP`, std's
     `creation_flags`), so that a console's Ctrl-C reaches the parent alone.
 12. *The watchdog's numbers* (J.11) are judgements: 5 s of silence, 10 s without a slice (120 s
-    in a round), 30 s for a browsing call; debug builds three times as long.
+    in a round), 30 s for a browsing call; debug builds three times as long. A body's file work
+    outside its slices — a rewind's restoration, `serve`'s stop grace — is a phase with no slice
+    deadline.
+13. *A body that ends unclean is a crash*: an endpoint that stopped serving on its own, a
+    listener whose serving chain ended, is restarted as a crashed image would be; only a clean
+    stop (`stopped`, `clean`) — the stop line, **Stop server…** — ends the command.
 
 **Not built, recorded.** `manytalk mcp --web-port`'s listener is the child's: a restart binds the
 port again with a new page token (as WS-RJ1's rewind), since the page's token is made in the image
