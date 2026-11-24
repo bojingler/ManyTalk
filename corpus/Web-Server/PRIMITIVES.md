@@ -39,6 +39,12 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   which is why the server waits in short slices (`HttpServer pollTimeoutMillis`) rather than
   without a timeout. Every other primitive completes in bounded time and may run inline
   (`fileRead` and `fileWrite` run on the pool too, but a local file read or write is bounded).
+- **The change journal's six** (`fileAppend`, `sourcesSnapshot`, `sourcesCompare`,
+  `sourcesWritten`, `journalRecovery`, `journalEntry`; ADR-035 J; slice WS-RJ1) are granted by
+  `manytalk mcp --project` and `manytalk serve --project --mcp` alone, and then to every process of
+  the image, as `fileWrite` is: the journal is a record for recovery, not a boundary — an evaluation
+  is remote code execution by design (ADR-035 D.1), and the host reads the journal back as
+  untrusted data (J.3).
 - **Address policy** (ADR-008, SECURITY.md): `netListen` binds `127.0.0.1` only, and `mt-net`
   refuses every address other than loopback (`RemoteBindingRefused`); no switch allows one.
 - **Logging**: no primitive prints or logs; error messages carry no addresses, tokens or data.

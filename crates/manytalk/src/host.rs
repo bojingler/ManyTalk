@@ -25,7 +25,7 @@
 //! | `entropyBytes` | count | `entropy(count)` | `ByteArray` |
 //! | `fileRead` (submitted) | path (String) | `Operation::ReadFile` | `ByteArray` |
 //! | `fileWrite` (submitted) | path (String), contents (String or ByteArray) | `Operation::WriteFile` | SmallInteger count written |
-//! | `fileAppend` | the journal's path (String), one line (String or ByteArray), sync (0 or 1) | [`crate::journal::Journal::append`] (`manytalk mcp --project` alone) | SmallInteger, the journal's size |
+//! | `fileAppend` | the journal's path (String), one line (String or ByteArray), sync (0 or 1) | [`crate::journal::Journal::append`] (`manytalk mcp --project`, `serve --project --mcp`) | SmallInteger, the journal's size |
 //! | `sourcesSnapshot` | unit (SmallInteger) | [`crate::journal::Journal::snapshot`] | `ByteArray` of JSON |
 //! | `sourcesCompare` | — | [`crate::journal::Journal::compare`] | `ByteArray` of JSON |
 //! | `sourcesWritten` | path relative to the sources root (String) | [`crate::journal::Journal::written`] | `ByteArray` of the hash, or `nil` |
@@ -267,7 +267,7 @@ pub struct HostSettings {
     /// alone (ADR-035 C.3; [`crate::channel`]); `None` (the default) refuses both.
     pub channel: Shared<Option<Arc<crate::channel::Channel>>>,
     /// The project's change journal (ADR-035 J.3; slice WS-RJ1; [`crate::journal`]): granted by
-    /// `manytalk mcp --project` alone; `None` (the default) refuses `fileAppend`, the snapshots
+    /// `manytalk mcp --project` and `serve --project --mcp`; `None` (the default) refuses `fileAppend`, the snapshots
     /// and the journal's reads. While one is granted, every `fileWrite` into the sources root is
     /// followed, so that the rewind's detection knows what the root should hold (J.7).
     pub journal: Shared<Option<Arc<crate::journal::Journal>>>,
@@ -421,7 +421,7 @@ impl CliHost {
     fn journal(&self) -> Result<Arc<crate::journal::Journal>, HostError> {
         self.settings.journal.borrow().clone().ok_or_else(|| {
             HostError::Io(
-                "the change journal is not granted to this image (manytalk mcp --project grants it)"
+                "the change journal is not granted to this image (manytalk mcp --project and serve --project --mcp grant it)"
                     .to_string(),
             )
         })
@@ -1059,7 +1059,7 @@ impl Host for CliHost {
                 small(written.map_err(io)? as u64)
             }
             // ADR-035 J.3, J.4, J.7 (slice WS-RJ1): the change journal's primitives, served by
-            // `crate::journal` under `manytalk mcp --project` alone.
+            // `crate::journal` under `manytalk mcp --project` and `serve --project --mcp`.
             "fileAppend" => {
                 let path = Self::text_of(heap, arg(1)?)?;
                 let bytes = bytes_of(heap, arg(2)?)?;

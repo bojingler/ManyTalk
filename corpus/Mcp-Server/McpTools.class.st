@@ -129,7 +129,7 @@ McpTools class >> rows [
 			#(#('compacting' #boolean 'Optional: true for a compacting collection.')). #() }.
 		{ 'checkpoint'. 'Checkpoint'. #endpoint. #(#idempotent). #all. #checkpoint:.
 			'Mark the end of a piece of work: the image closes its unit at the next moment no call is in flight, with a snapshot of the project''s files that recovery and rewind_image go back to. Call it when a task is done. With backgroundTasks (a count, or the list) work still running in the background holds the close until a later checkpoint without it. Answers no content.'.
-			#(#('backgroundTasks' #tasks 'Optional: the background tasks still running, a count or their list; any holds the close.') #('intent' #('checkpoint' 'stop' 'prompt') 'Optional: what calls: checkpoint (a skill, the default), stop or prompt (the plugin''s hooks).') #('label' #string 'Optional: a label for the eye; its first line is kept, cut at 80 characters.')). #() }.
+			#(#('backgroundTasks' #tasks 'Optional: the background tasks still running, a count, their list or a JSON text of either; any holds the close.') #('intent' #('checkpoint' 'stop' 'prompt') 'Optional: what calls: checkpoint (a skill, the default), stop or prompt (the plugin''s hooks).') #('label' #string 'Optional: a label for the eye; its first line is kept, cut at 80 characters.') #('accept' #boolean 'Optional, only on the user''s word: true closes the unit with the project''s files as they are although they differ from the image, which keeps its own version of them.')). #() }.
 		{ 'replay_entry'. 'Replay an offered entry'. #endpoint. #(#destructive). #all. #replayEntry:.
 			'Apply one entry a recovery offered (image_info lists them under recovery, by seq): a code change through the package manager, written to the files, only if its target is as the entry found it — else refused, naming then and now; a method an evaluation installed, installed again, unwritten; an evaluation is answered with its source and never run again by itself: evaluate it again if it is needed.'.
 			{ #('seq' #integer 'The entry''s seq, as the recovery lists it.'). optionalWorkspace }. #('seq') }.
@@ -203,7 +203,7 @@ McpTools class >> schemaOfType: aType description: aString [
 		ifFalse: [
 			aType == #string ifTrue: [ schema at: 'type' put: 'string' ].
 			aType == #integer ifTrue: [ schema at: 'type' put: 'integer' ].
-			aType == #tasks ifTrue: [ schema at: 'type' put: #('integer' 'array') ].
+			aType == #tasks ifTrue: [ schema at: 'type' put: #('integer' 'array' 'string') ].
 			aType == #boolean ifTrue: [ schema at: 'type' put: 'boolean' ].
 			aType == #integers ifTrue: [ schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new at: 'type' put: 'integer'; yourself) ].
 			aType == #strings ifTrue: [ schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new at: 'type' put: 'string'; yourself) ].
@@ -244,7 +244,7 @@ McpTools class >> value: anObject fits: aType [
 	(aType isKindOf: Array) ifTrue: [ ^ aType includes: anObject ].
 	aType == #string ifTrue: [ ^ anObject isKindOf: String ].
 	aType == #integer ifTrue: [ ^ anObject isInteger ].
-	aType == #tasks ifTrue: [ ^ anObject isInteger or: [ anObject isKindOf: Array ] ].
+	aType == #tasks ifTrue: [ ^ anObject isInteger or: [ (anObject isKindOf: Array) or: [ anObject isKindOf: String ] ] ].
 	aType == #boolean ifTrue: [ ^ anObject == true or: [ anObject == false ] ].
 	aType == #integers ifTrue: [ ^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each | each isInteger ] ] ].
 	aType == #strings ifTrue: [ ^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each | each isKindOf: String ] ] ].
@@ -260,7 +260,7 @@ McpTools class >> wordOf: aType [
 	aType == #strings ifTrue: [ ^ 'an array of strings' ].
 	aType == #methods ifTrue: [ ^ 'an array of { side, source, category } objects' ].
 	aType == #integer ifTrue: [ ^ 'an integer' ].
-	aType == #tasks ifTrue: [ ^ 'a count or an array' ].
+	aType == #tasks ifTrue: [ ^ 'a count, an array or a JSON text of either' ].
 	aType == #boolean ifTrue: [ ^ 'true or false' ].
 	^ 'a string'
 ]

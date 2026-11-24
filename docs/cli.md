@@ -830,9 +830,11 @@ stop (the process crashed or was killed) recovers it before the build, said on s
 image's own writes since the last closed unit are taken back, hand edits kept, the methods
 evaluations installed are installed again and everything after the unit is offered to the agent
 (`replay_entry`, `replay_unit`); a start after a clean stop begins a new session, five kept. Before
-every call the endpoint compares the sources root with its last snapshot and its writes since; files
-that no longer match (Claude Code's rewind, a checkout, a hand edit) refuse the code tools until
-`rewind_image` rebuilds the image from them in the same process, the channel kept. `manytalk serve
+every call the endpoint compares the sources root with its last snapshot and its writes since; a
+file that no longer matches (Claude Code's rewind, a checkout, a hand edit) refuses the code tools
+that write its class or package — a file a removal's reply asked to delete is expected —, and no
+unit closes until `rewind_image` rebuilds the image from the files in the same process, the channel
+kept, or `checkpoint { accept: true }`, on the user's word, takes them as they are. `manytalk serve
 --project --mcp` keeps the journal and recovers at its start in the same way; its `rewind_image`
 asks for a restart of the server. Nothing of `build/journal/` is committed.
 

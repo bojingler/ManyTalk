@@ -270,8 +270,8 @@ impl Checker {
             Kind::Evaluation => &["source", "handles", "outcome", "printed", "since"],
             Kind::TestRun => &["selection", "counts", "outcome"],
             Kind::Installed => &["change"],
-            Kind::Gap => &["lost"],
-            Kind::UnitClosed => &["manifest", "files", "intents", "label"],
+            Kind::Gap => &["lost", "sequence", "files", "reason"],
+            Kind::UnitClosed => &["manifest", "files", "intents", "label", "accepted"],
             Kind::Recovered => &["to", "reason", "report"],
             Kind::Stop => &[],
             Kind::JournalClosed => &["reason"],
@@ -343,6 +343,16 @@ impl Checker {
             Kind::Installed => check_installed(field(&value, "change")?)?,
             Kind::Gap => {
                 count_field(&value, "lost")?;
+                optional_count(&value, "sequence")?;
+                optional_text(&value, "reason", 512)?;
+                // The review's m4: a code change too large for a line is recorded as a gap of one
+                // that still announces its files entry, so that the image's writes stay
+                // attributed and the reading steps over it.
+                match value.get("files") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::Str(word)) if word == "follow" => {}
+                    Some(_) => return Err("a gap's files is \"follow\" or absent".to_string()),
+                }
             }
             Kind::UnitClosed => {
                 let manifest = text_field(&value, "manifest", 64)?;
@@ -361,6 +371,17 @@ impl Checker {
                     return Err("intents are at most 16 short words".to_string());
                 }
                 optional_text(&value, "label", 320)?;
+                // Files taken as they are on an accept (`checkpoint { accept: true }`), which the
+                // image did not hold when the unit closed.
+                match value.get("accepted") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::Array(paths))
+                        if paths.len() <= 100_000
+                            && paths.iter().all(|p| p.as_str().is_some_and(is_listed_path)) => {}
+                    Some(_) => {
+                        return Err("accepted is a list of the sources root's files".to_string());
+                    }
+                }
             }
             Kind::Recovered => {
                 count_field(&value, "to")?;
@@ -404,7 +425,8 @@ impl Checker {
         } else {
             self.last_seq = seq;
         }
-        if kind == Kind::CodeChange && value.get("files").and_then(Value::as_str) == Some("follow")
+        if matches!(kind, Kind::CodeChange | Kind::Gap)
+            && value.get("files").and_then(Value::as_str) == Some("follow")
         {
             self.awaiting_files.insert(seq);
         }
@@ -645,6 +667,25 @@ pub fn is_hash(text: &str) -> bool {
 /// Whether `text` is lower-case hexadecimal digits.
 fn is_hash_digits(text: &str) -> bool {
     text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Whether `path` is a file a snapshot lists and a manifest takes (the review's m1): `<dir>/<file>`
+/// relative to the sources root, as the build reads them — `<file>` ending in `.st` —, each part
+/// without a separator or a control character, neither `.` nor `..`. A restoration still writes
+/// only what `mt_net::sources`' rules admit, and reports the rest as failed.
+pub fn is_listed_path(path: &str) -> bool {
+    let Some((dir, file)) = path.split_once('/') else {
+        return false;
+    };
+    let part = |name: &str| {
+        !name.is_empty()
+            && name.len() <= 255
+            && name != "."
+            && name != ".."
+            && !name.contains(['/', '\\'])
+            && !name.chars().any(char::is_control)
+    };
+    part(dir) && part(file) && file.ends_with(".st")
 }
 
 /// Whether `path` names a Tonel file of a package directory, relative: `<Package>/<file>.st`
@@ -1197,6 +1238,45 @@ pub(crate) mod tests {
         // itemized.
         assert!(to1.untracked.is_empty());
         assert!(walk(&reading, 9).is_none());
+    }
+
+    #[test]
+    fn an_oversized_code_change_is_a_gap_its_files_entry_pairs_with() {
+        // The review's m4: the reader steps over the gap, and the files stay attributed.
+        let hash = "d".repeat(64);
+        let lines = vec![
+            closed(1, 0),
+            line(
+                2,
+                1,
+                "gap",
+                r#""lost":1,"reason":"a codeChange entry of 5000000 bytes","sequence":4,"files":"follow""#,
+            ),
+            line(
+                2,
+                1,
+                "filesWritten",
+                &format!(
+                    r#""sequence":4,"files":[{{"path":"Shapes/Square.class.st","sha256":"{hash}"}}]"#
+                ),
+            ),
+            closed(3, 1),
+            line(4, 2, "stop", ""),
+        ];
+        let reading = read(&text(&lines));
+        assert!(reading.stopped.is_none(), "{:?}", reading.stopped);
+        assert!(walk(&reading, 0).unwrap().written_after["Shapes/Square.class.st"].contains(&hash));
+        assert!(is_listed_path("My.Pkg/A.class.st"));
+        for bad in [
+            "A.st",
+            "../A.st",
+            "a/b/c.st",
+            "P/x.txt",
+            "./A.st",
+            "P/a\u{1}.st",
+        ] {
+            assert!(!is_listed_path(bad), "{bad}");
+        }
     }
 
     #[test]

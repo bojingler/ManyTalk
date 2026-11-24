@@ -20,10 +20,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   store, hand edits kept, the methods evaluations installed installed again (unwritten, reported),
   and what followed offered to `replay_entry` and `replay_unit`, each change made again only if its
   target is as the entry found it. Before every call the endpoint compares the sources root with
-  its last snapshot and its writes: files that no longer match — Claude Code's rewind, a checkout,
-  a hand edit — refuse the code tools, naming the unit they match, and `rewind_image` rebuilds the
-  image from that unit in the same process, the channel kept (under `serve --mcp` it asks for a
-  restart). The journal is read as untrusted data (every line validated, a line that fails set
+  its last snapshot and its writes: a file that no longer matches — Claude Code's rewind, a
+  checkout, a hand edit — refuses the code tools that write its class or package (per target,
+  ADR-035 K.6; a file a removal asked to delete is expected), naming the unit the files match, and
+  `rewind_image` rebuilds the image from that unit in the same process, the channel kept (under
+  `serve --mcp` it asks for a restart); `checkpoint { accept: true }`, on the user's word, closes a
+  unit over files the image does not hold. The journal is read as untrusted data (every line validated, a line that fails set
   aside), owner-only (0700 and 0600 on POSIX), capped at 256 MiB, five sessions kept; every line
   names its session and its writer. Six host primitives (`SystemJournal`: `fileAppend`,
   `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`), four

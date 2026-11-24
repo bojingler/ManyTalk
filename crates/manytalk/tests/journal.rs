@@ -514,3 +514,83 @@ fn serve_with_a_project_and_mcp_keeps_the_journal_too() {
     assert!(project.join("build/journal/units/0.json").is_file());
     let _ = std::fs::remove_dir_all(&project);
 }
+
+/// How many units the journal records closed.
+fn units_closed(project: &Path) -> usize {
+    read(&project.join("build/journal/journal.jsonl"))
+        .lines()
+        .filter(|l| l.contains(r#""kind":"unitClosed""#))
+        .count()
+}
+
+#[test]
+fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targets() {
+    // The review's M1 and J.7 per target (ADR-035 K.6, D140): the file a removal's reply asks to
+    // delete, deleted, is no change; a hand edit refuses the calls that write its class alone, and
+    // `checkpoint { accept: true }` closes a unit over it.
+    let Some(project) = shapes("targets") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&project);
+    let header =
+        "Class {\n\t#name : #Circle,\n\t#superclass : #IdentityObject,\n\t#category : 'Shapes'\n}";
+    let defined = mcp.call(
+        "define_class",
+        &format!(r#"{{"package":"Shapes","definition":{}}}"#, quoted(header)),
+    );
+    assert!(defined.contains(r#""isError":false"#), "{defined}");
+    mcp.checkpoint();
+    let circle = project.join("src/Shapes/Circle.class.st");
+    assert!(circle.is_file());
+    let removed = mcp.call("remove_class", r#"{"class":"Circle"}"#);
+    assert!(removed.contains(r#""isError":false"#), "{removed}");
+    std::fs::remove_file(&circle).unwrap();
+    let saved = mcp.save("isTiny ^ self < 3", None);
+    assert!(saved.contains(r#""isError":false"#), "{saved}");
+    assert!(!saved.contains("filesChanged"), "{saved}");
+    let before = units_closed(&project);
+    mcp.checkpoint();
+    assert_eq!(units_closed(&project), before + 1, "the unit closed");
+
+    // A hand edit of Square's file: a save of Square refused, one of Integer goes on, reported.
+    let square = project.join("src/Shapes/Square.class.st");
+    let mut text = read(&square);
+    text.push_str("\n");
+    std::fs::write(&square, text).unwrap();
+    let refused = mcp.call(
+        "save_method",
+        r#"{"class":"Square","side":"instance","source":"double ^ side * 2","category":"accessing"}"#,
+    );
+    assert!(refused.contains(r#""isError":true"#), "{refused}");
+    assert!(refused.contains("Shapes/Square.class.st"), "{refused}");
+    let other = mcp.save("isSmall ^ self < 10", None);
+    assert!(other.contains(r#""isError":false"#), "{other}");
+    assert!(other.contains("filesChanged"), "{other}");
+    let before = units_closed(&project);
+    mcp.checkpoint();
+    assert_eq!(
+        units_closed(&project),
+        before,
+        "no unit closes over the hand edit"
+    );
+    let accepted = mcp.call("checkpoint", r#"{"accept":true}"#);
+    assert!(accepted.contains(r#""accept":true"#), "{accepted}");
+    mcp.call("image_info", "{}");
+    assert_eq!(
+        units_closed(&project),
+        before + 1,
+        "the accept closed the unit"
+    );
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    assert!(
+        journal.contains(r#""accepted":["Shapes/Square.class.st"]"#),
+        "{journal}"
+    );
+    let after = mcp.call(
+        "save_method",
+        r#"{"class":"Square","side":"instance","source":"double ^ side * 2","category":"accessing"}"#,
+    );
+    assert!(after.contains(r#""isError":false"#), "{after}");
+    mcp.stop();
+    let _ = std::fs::remove_dir_all(&project);
+}

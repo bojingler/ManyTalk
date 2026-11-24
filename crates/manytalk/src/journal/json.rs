@@ -190,6 +190,9 @@ impl Reader<'_> {
                 }
                 self.at += 1;
                 let mut members: Vec<(String, Value)> = Vec::new();
+                // The review's n3: a key looked up once, not against every key before it.
+                let mut keys: std::collections::BTreeSet<String> =
+                    std::collections::BTreeSet::new();
                 self.space();
                 if self.peek() == Some(b'}') {
                     self.at += 1;
@@ -201,7 +204,7 @@ impl Reader<'_> {
                         return Err(self.error("an object's key is not a string"));
                     }
                     let key = self.string()?;
-                    if members.iter().any(|(k, _)| *k == key) {
+                    if !keys.insert(key.clone()) {
                         return Err(self.error("an object names a key twice"));
                     }
                     self.space();

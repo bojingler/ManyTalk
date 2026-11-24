@@ -90,6 +90,27 @@ McpJournalTest >> testAFilesEntryWithoutItsCodeChangeIsNotWritten [
 ]
 
 { #category : #tests }
+McpJournalTest >> testAnEntryTooLargeForALineIsAGapItsFilesEntryPairsWith [
+	"The review's m4: a code change whose line would pass the limit is a gap of one in its place, with its seq, still announcing its files entry, which follows with the same seq: the host's reader steps over it and the image's writes stay attributed."
+	| journal save gap files |
+	journal := self journalFrom: 5 unit: 1 cap: 1000000.
+	journal lineLimit: 300.
+	save := MethodSave className: #Integer side: #instance source: 'isTiny ^ self < 3 "', ((1 to: 40) inject: '' into: [ :text :each | text, 'padding ' ]), '"' category: #'*Shapes' epoch: nil.
+	self assert: (journal record: (ChangeJournalEntry change: save prior: #absent sequence: 3 epoch: 9 workspace: nil writer: 'mcp' filesFollow: true)).
+	self assert: (journal record: (ChangeJournalEntry filesWritten: #('Shapes/Integer.extension.st') sequence: 3 epoch: 9 workspace: nil writer: 'mcp')).
+	gap := self line: 1.
+	files := self line: 2.
+	self assert: 'gap' equals: (gap at: 'kind').
+	self assert: 1 equals: (gap at: 'lost').
+	self assert: 'follow' equals: (gap at: 'files').
+	self assert: 3 equals: (gap at: 'sequence').
+	self assert: ((gap at: 'reason') includesSubstring: 'codeChange').
+	self assert: 'filesWritten' equals: (files at: 'kind').
+	self assert: (gap at: 'seq') equals: (files at: 'seq').
+	self assert: 5 equals: (gap at: 'seq')
+]
+
+{ #category : #tests }
 McpJournalTest >> testTheJournalClosesBeforeItsCap [
 	"J.3: once a line would leave less than the reserve below the cap, the journal closes with a last line saying why, synced, and drops what follows; status says so."
 	| journal entry var count status |
