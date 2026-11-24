@@ -174,11 +174,17 @@ pub fn build_for(resolved: &ResolvedProject, command: &str) -> Result<PathBuf, S
 /// replaced; removed at its stop, and by a later start once its process is gone
 /// ([`remove_gone_readonly_images`]).
 pub fn readonly_image(resolved: &ResolvedProject) -> PathBuf {
+    readonly_image_of(resolved, std::process::id())
+}
+
+/// The read-only image of the process `pid` ([`readonly_image`]): what a supervisor removes when
+/// its read-only child died (WS-RJ2).
+pub fn readonly_image_of(resolved: &ResolvedProject, pid: u32) -> PathBuf {
     let image = resolved.image();
     let stem = image
         .file_stem()
         .map_or_else(|| "image".to_string(), |s| s.to_string_lossy().into_owned());
-    image.with_file_name(format!("{stem}.readonly-{}.mtimage", std::process::id()))
+    image.with_file_name(format!("{stem}.readonly-{pid}.mtimage"))
 }
 
 /// The pid a read-only process's image names, when `name` is one: `<name>.readonly-<pid>.mtimage`.

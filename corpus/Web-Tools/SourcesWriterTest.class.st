@@ -358,6 +358,8 @@ SourcesWriterTest >> testAFileTakenInIsItsBaseAgainAndAKeptTargetIsWritten [
 	^ #disk' in: ToolSessionEditFixture classified: #checks.
 		answer := writer adopted: (entry at: 1) hash: (entry at: 2) keep: #().
 		self assert: #adopted equals: (answer at: 1).
+		"Taken in as an adoption, which the change journal follows (the review's M1), though the poll before it found nothing left to take."
+		self assert: (files adoptions includes: (entry at: 1)).
 		self assert: #() equals: writer poll.
 		self install: 'toolWriterDisk
 	^ #again' in: ToolSessionEditFixture classified: #checks.
@@ -406,4 +408,58 @@ X >> c [ ^ 3 ]
 	self assert: #plain equals: (writer categoryOfChunk: ((split at: 2) at: 2) of: bytes).
 	self assert: nil equals: (writer categoryOfChunk: ((split at: 2) at: 3) of: bytes).
 	self assert: 'a   ^ 1 ' equals: (writer sourceOfChunk: ((split at: 2) at: 1) of: bytes)
+]
+
+{ #category : #support }
+SourcesWriterTest >> probeClassFile: aName methods: anInteger changing: anIndexOrNil [
+	"A class file of aName, a class the image does not hold, with anInteger methods m1, m2, … — the one at anIndexOrNil answering otherwise."
+	| out |
+	out := StringBuilder new.
+	out nextPutAll: 'Class {'; lf; tab; nextPutAll: '#name : #'; nextPutAll: aName; nextPut: $,; lf;
+		tab; nextPutAll: '#superclass : #IdentityObject,'; lf; tab; nextPutAll: '#category : ''Web-Tools'''; lf; nextPutAll: '}'; lf.
+	1 to: anInteger do: [ :i |
+		out lf; nextPutAll: '{ #category : #probe }'; lf; nextPutAll: aName; nextPutAll: ' >> m'; nextPutAll: i printString; nextPutAll: ' ['; lf;
+			tab; nextPutAll: '^ '; nextPutAll: (i = anIndexOrNil ifTrue: [ i + 1000 ] ifFalse: [ i ]) printString; lf; nextPutAll: ']'; lf ].
+	^ out contents
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testTheComparisonIsLinearInAFilesMethodsAndNotRedone [
+	"The review of slice WS-MV5, M2, by operation counts (no timed runs): one method edited on disk in a file of 300 methods is compared in steps linear in them — each chunk filed once, each key compared once, not a chunk searched per key —, and a poll that finds the file at the same hashes and the image's code unchanged compares nothing again."
+	| n path var before steps targets |
+	n := 300.
+	path := '/sources/Web-Tools/SourcesWriterBigProbe.class.st'.
+	files at: path put: (self probeClassFile: 'SourcesWriterBigProbe' methods: n changing: nil).
+	files takeBases.
+	files at: path put: (self probeClassFile: 'SourcesWriterBigProbe' methods: n changing: 7).
+	before := writer compareSteps.
+	targets := ((writer poll at: 1) at: 3).
+	steps := writer compareSteps - before.
+	self assert: 1 equals: targets size.
+	self assert: 'SourcesWriterBigProbe >> m7' equals: ((targets at: 1) at: 1).
+	self assert: steps <= (4 * n + 20) description: 'linear steps, not quadratic: ', steps printString.
+	self assert: steps >= n.
+	before := writer compareSteps.
+	writer poll; poll.
+	self assert: 0 equals: writer compareSteps - before
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAPollHandsOverAFewFilesAndComparesTheRestLater [
+	"The review of slice WS-MV5, M2: the host hands over the texts of a few files a poll (here one), the others deferred — listed, refusing their writes, compared at a later poll —, so that a poll's work is bounded; a file compared before costs nothing at the next."
+	| a b var first var second |
+	a := '/sources/Web-Tools/SourcesWriterProbeA.class.st'.
+	b := '/sources/Web-Tools/SourcesWriterProbeB.class.st'.
+	files at: a put: (self probeClassFile: 'SourcesWriterProbeA' methods: 2 changing: nil).
+	files at: b put: (self probeClassFile: 'SourcesWriterProbeB' methods: 2 changing: nil).
+	files takeBases.
+	files textFiles: 1.
+	files at: a put: (self probeClassFile: 'SourcesWriterProbeA' methods: 2 changing: 1).
+	files at: b put: (self probeClassFile: 'SourcesWriterProbeB' methods: 2 changing: 2).
+	first := writer poll.
+	self assert: 2 equals: first size.
+	self assert: #(1 0) equals: (first collect: [ :entry | (entry at: 3) size ]) asArray.
+	self assert: (writer refusalForTargets: { { #class. 'SourcesWriterProbeB' } }) notNil.
+	second := writer poll.
+	self assert: #(1 1) equals: (second collect: [ :entry | (entry at: 3) size ]) asArray
 ]

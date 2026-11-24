@@ -8,13 +8,13 @@ Under a project (manytalk serve --project; ADR-035 B.4, B.5, the administrator's
 
 Since slice WS-RJ1 (ADR-035 J.3) a unit's snapshot of the sources root is taken in my turn (snapshotUnit:, the host's sourcesSnapshot), so that it never sees half a change; and the host follows each of my writes, so that a comparison of the root before a call (J.7) knows what it should hold.
 
-Since slice WS-MV5 (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a)) I also follow the files on disk. The host keeps each file's base — the bytes the image last read, wrote or took in there — and refuses a write over a file that changed since (fileWrite's conflict, K.7; my warning then says so and how to go on). I poll the files (poll, pollIfDue, pollPaths:, the host's sourcesDiverged through SystemSources): before every MCP call the endpoint asks me, and while a tab is connected its session asks me every two seconds (pollIntervalMillis; a poll sooner than that is skipped). Each file that differs from its base I cut into chunks — its base's and the disk's — and compare with what the image holds, target by target (targetsOfFile:base:disk:): a method, a class's header (its comment and definition), a package's record. A target whose disk version differs from its base and from the image is a change on disk — #disk when the image still holds the base's version, #both when the image changed it too —, which I publish once per version as a record of the writer 'disk' (SystemChange onDisk:…), so that the dependency registry notifies every workspace and view that registered it (K.2, K.3); a file whose every difference is the image's own, or none, I take as its base again (the host's sourcesRebase). What differs stays listed (divergedFiles, diskChangesOf:) until it is taken in (adopted:hash:keep:, after ToolSession's code.loadFromDisk applied the disk's versions — the browser's Load from disk…, the MCP endpoint's adopt_changes) or the file is the image's again; refusalForTargets: is the check a session makes before a code change, which refuses a target whose file changed on disk until then. readOnly answers the process that writes the project when this one serves it read-only (K6 (b), the host's word), which ToolSession refuses every code change with.
+Since slice WS-MV5 (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a)) I also follow the files on disk. The host keeps each file's base — the bytes the image last read, wrote or took in there — and refuses a write over a file that changed since (fileWrite's conflict, K.7; my warning then says so and how to go on). I poll the files (poll, pollIfDue, pollPaths:, the host's sourcesDiverged through SystemSources): before every MCP call the endpoint asks me, and while a tab is connected its session asks me every two seconds (pollIntervalMillis; a poll sooner than that is skipped). Each file that differs from its base I cut into chunks — its base's and the disk's — and compare with what the image holds, target by target (targetsOfFile:base:disk:), in time linear in its chunks, once per file's hash, base's hash and code-modification epoch: the host hands me a few files' texts a poll, and a poll compares only what it did not compare before (pollPaths:; the review of the slice, M2): a method, a class's header (its comment and definition), a package's record. A target whose disk version differs from its base and from the image is a change on disk — #disk when the image still holds the base's version, #both when the image changed it too —, which I publish once per version as a record of the writer 'disk' (SystemChange onDisk:…), so that the dependency registry notifies every workspace and view that registered it (K.2, K.3); a file whose every difference is the image's own, or none, I take as its base again (the host's sourcesRebase). What differs stays listed (divergedFiles, diskChangesOf:) until it is taken in (adopted:hash:keep:, after ToolSession's code.loadFromDisk applied the disk's versions — the browser's Load from disk…, the MCP endpoint's adopt_changes) or the file is the image's again; refusalForTargets: is the check a session makes before a code change, which refuses a target whose file changed on disk until then. readOnly answers the process that writes the project when this one serves it read-only (K6 (b), the host's word), which ToolSession refuses every code change with.
 
 What I never do: write outside the directory or any file but those three kinds (the host refuses it whatever I ask: mt_net::sources), write inside a transaction (fileWrite is an external effect, refused before effect), or change the image. The files are the user's working copy: a file edited on disk while the image runs keeps those edits outside the chunk I replace, and the image's version of a method wins inside it. For the tests I am built over another file access than SystemFile (on:files:, RecordingFiles) and used as a plain object, my requests sent directly."
 Class {
 	#name : #SourcesWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'directory', 'files', 'renderer', 'application', 'diverged', 'announced', 'lastPoll', 'floor', 'lastRefusal', 'published' ],
+	#instVars : [ 'directory', 'files', 'renderer', 'application', 'diverged', 'announced', 'lastPoll', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories' ],
 	#category : 'Web-Tools'
 }
 
@@ -69,7 +69,9 @@ SourcesWriter >> setDirectory: aDirectoryString files: aFileAccess [
 	diverged := Dictionary new.
 	announced := Dictionary new.
 	floor := #unknown.
-	published := 0
+	published := 0.
+	compareSteps := 0.
+	directories := Set new
 ]
 
 { #category : #initialization }
@@ -381,7 +383,7 @@ SourcesWriter >> reasonOfRefusal: anError of: aRelativePath [
 	text := anError messageText ifNotNil: [ :each | each asString ].
 	(text notNil and: [ (text beginsWith: 'conflict:') or: [ text beginsWith: 'readOnly:' ] ]) ifTrue: [ ^ text ].
 	self readOnly ifNotNil: [ :writer | ^ 'readOnly: this process reads the project only — ', writer, ' writes it — and writes no file' ].
-	answer := [ Json parse: (self host diverged: { aRelativePath }) ] on: Error do: [ :error | error return: nil ].
+	answer := [ Json parse: (self host diverged: { aRelativePath } asReadOnlyCopy texts: false) ] on: Error do: [ :error | error return: nil ].
 	((answer isKindOf: Dictionary) and: [ (answer at: 'files' ifAbsent: [ #() ]) notEmpty ])
 		ifTrue: [ ^ 'conflict: ', aRelativePath, ' changed on disk since the image read or wrote it' ].
 	^ text
@@ -672,8 +674,14 @@ SourcesWriter class >> pollIntervalMillis [
 
 { #category : #'disk changes' }
 SourcesWriter >> host [
-	"The host's half of the poll (slice WS-MV5): SystemSources, or the tests' file access when it answers diverged: (RecordingFiles keeps bases of its own)."
-	^ (files respondsTo: #diverged:) ifTrue: [ files ] ifFalse: [ SystemSources ]
+	"The host's half of the poll (slice WS-MV5): SystemSources, or the tests' file access when it answers diverged:texts: (RecordingFiles keeps bases of its own)."
+	^ (files respondsTo: #diverged:texts:) ifTrue: [ files ] ifFalse: [ SystemSources ]
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> compareSteps [
+	"How many steps my comparisons of files with the image took so far — a chunk cut out and filed, a target compared —: the work a poll does, counted for the tests (the review of slice WS-MV5, M2: the work is linear in a file's chunks, and a poll redoes none for a file it compared at the same hashes and epoch)."
+	^ compareSteps
 ]
 
 { #category : #requests }
@@ -711,17 +719,31 @@ SourcesWriter >> pollIfDue [
 
 { #category : #requests }
 SourcesWriter >> pollPaths: somePathsOrNil [
-	"Poll the files somePathsOrNil names — paths relative to the directory, Package/File —, or every file when nil (the host's sourcesDiverged): each that differs from its base is taken (take:), each asked about that no longer does is forgotten (forget:). Answers divergedFiles. A host that cannot be asked — no sources root granted — leaves everything as it was."
-	| answer seen |
-	answer := [ Json parse: (self host diverged: somePathsOrNil) ] on: Error do: [ :error | error return: nil ].
-	(answer isKindOf: Dictionary) ifFalse: [ ^ self divergedFiles ].
+	"Poll the files somePathsOrNil names — paths relative to the directory, Package/File —, or every file when nil, in two steps (the review of slice WS-MV5, M2): the host's hashes of the files that differ from their bases first (sourcesDiverged without texts); then the texts of those I have not compared at the same file's hash, base's hash and code-modification epoch — the image's code unchanged —, which the host hands over within its bounds (a few files and bytes a poll, the rest deferred to the next poll), each compared with the image (take:). A file compared before is not compared again; one asked about that no longer differs is forgotten (forget:). Answers divergedFiles. A host that cannot be asked — no sources root granted — leaves everything as it was."
+	| light seen wanted epoch |
+	light := [ Json parse: (self host diverged: somePathsOrNil texts: false) ] on: Error do: [ :error | error return: nil ].
+	(light isKindOf: Dictionary) ifFalse: [ ^ self divergedFiles ].
 	somePathsOrNil isNil ifTrue: [ lastPoll := SystemClock monotonicMillis ].
-	floor == #unknown ifTrue: [ floor := answer at: 'readOnly' ifAbsent: [ nil ] ].
+	floor == #unknown ifTrue: [ floor := light at: 'readOnly' ifAbsent: [ nil ] ].
+	epoch := RuntimeDiagnostics codeModificationEpoch.
 	seen := Set new.
-	(answer at: 'files' ifAbsent: [ #() ]) do: [ :file |
-		((file isKindOf: Dictionary) and: [ (file at: 'path' ifAbsent: [ nil ]) isKindOf: String ]) ifTrue: [
+	wanted := OrderedCollection new.
+	(light at: 'files' ifAbsent: [ #() ]) do: [ :file |
+		((file isKindOf: Dictionary) and: [ (file at: 'path' ifAbsent: [ nil ]) isKindOf: String ]) ifTrue: [ | entry |
 			seen add: (file at: 'path').
-			self take: file ] ].
+			directories add: (self packageOfPath: (file at: 'path')).
+			entry := diverged at: (file at: 'path') ifAbsent: [ nil ].
+			(entry notNil
+				and: [ (entry at: 1) = (file at: 'hash' ifAbsent: [ nil ])
+				and: [ (entry at: 3) = (file at: 'baseHash' ifAbsent: [ nil ])
+				and: [ (entry at: 4) = epoch ] ] ])
+					ifFalse: [ wanted add: (file at: 'path') ] ] ].
+	wanted isEmpty ifFalse: [ | full |
+		full := [ Json parse: (self host diverged: wanted asArray asReadOnlyCopy texts: true) ] on: Error do: [ :error | error return: nil ].
+		(full isKindOf: Dictionary) ifTrue: [
+			(full at: 'files' ifAbsent: [ #() ]) do: [ :file |
+				((file isKindOf: Dictionary) and: [ (file at: 'path' ifAbsent: [ nil ]) isKindOf: String ]) ifTrue: [
+					self take: file epoch: epoch ] ] ] ].
 	(somePathsOrNil isNil ifTrue: [ diverged keys asArray ] ifFalse: [ somePathsOrNil ]) do: [ :path |
 		(seen includes: path) ifFalse: [ self forget: path ] ].
 	^ self divergedFiles
@@ -771,12 +793,13 @@ SourcesWriter >> pathsOfTarget: aTarget [
 
 { #category : #'disk changes' }
 SourcesWriter >> packageDirectories [
-	"The package directories a class's files may be in: every package PackageManager knows, the application's (ADR-035 B.4), and those of the files listed as differing, in order."
+	"The package directories a class's files may be in: every package PackageManager knows, the application's (ADR-035 B.4), and those of the files a poll found differing, in order."
 	| names |
 	names := Set new.
 	PackageManager packageNames do: [ :each | names add: each asString ].
 	application isNil ifFalse: [ application do: [ :each | names add: each asString ] ].
 	diverged keysDo: [ :path | names add: (self packageOfPath: path) ].
+	names addAll: directories.
 	^ names asArray sorted: [ :a :b | a <= b ]
 ]
 
@@ -798,6 +821,7 @@ SourcesWriter >> textOfConflict: somePaths [
 		entry := diverged at: path.
 		text size = 0 ifFalse: [ text nextPutAll: '; ' ].
 		text nextPutAll: path; nextPutAll: ' ('.
+		(entry at: 2) isEmpty ifTrue: [ text nextPutAll: 'not compared yet' ].
 		(entry at: 2) do: [ :target | text nextPutAll: (target at: 1) ] separatedBy: [ text nextPutAll: ', ' ].
 		text nextPutAll: ')' ].
 	^ text contents, ' changed on disk since the image read or wrote ', (somePaths size = 1 ifTrue: [ 'it' ] ifFalse: [ 'them' ]), ' (a hand edit, a checkout, another process) and is never overwritten (ADR-035 K.7); nothing was changed: take the file''s version in first — Load from disk… in the browser, adopt_changes over MCP —, or make the file the image''s again'
@@ -811,18 +835,23 @@ SourcesWriter >> forget: aPath [
 ]
 
 { #category : #'disk changes' }
-SourcesWriter >> take: aFile [
-	"One file the host answered as differing from its base — { path, hash, base, disk }, or { path, hash, unread } —: its targets (targetsOfFile:base:disk:); with none it is its base again (rebase:hash:), else it is listed and each target's new disk version announced (announce:in:)."
-	| path hash targets |
+SourcesWriter >> take: aFile epoch: anEpoch [
+	"One file the host answered with its texts as differing from its base — { path, hash, baseHash, base, disk }, { path, hash, baseHash, deferred } or { path, hash, unread } —: its targets (targetsOfFile:base:disk:), kept with the hashes and anEpoch they were compared at; with none it is its base again (rebase:hash:), else it is listed and each target's new disk version announced (announce:in:). A deferred file is listed, its targets not yet known, and compared at a later poll."
+	| path hash baseHash targets |
 	path := aFile at: 'path'.
 	hash := aFile at: 'hash' ifAbsent: [ nil ].
+	baseHash := aFile at: 'baseHash' ifAbsent: [ nil ].
+	(aFile at: 'deferred' ifAbsent: [ false ]) == true ifTrue: [
+		(diverged includesKey: path) ifFalse: [
+			diverged at: path put: { hash. #(). baseHash. nil } asReadOnlyCopy ].
+		^ self ].
 	targets := (aFile at: 'unread' ifAbsent: [ false ]) == true
 		ifTrue: [ { self unreadTargetOf: path hash: hash } ]
 		ifFalse: [ self targetsOfFile: path base: (aFile at: 'base' ifAbsent: [ nil ]) disk: (aFile at: 'disk' ifAbsent: [ nil ]) ].
 	targets isEmpty ifTrue: [
 		(self rebase: path hash: hash) ifTrue: [ self forget: path ].
 		^ self ].
-	diverged at: path put: { hash. targets asArray asReadOnlyCopy } asReadOnlyCopy.
+	diverged at: path put: { hash. targets asArray asReadOnlyCopy. baseHash. anEpoch } asReadOnlyCopy.
 	self announce: targets in: path
 ]
 
@@ -907,8 +936,8 @@ SourcesWriter >> targetsOfFile: aPath base: aBaseTextOrNil disk: aDiskTextOrNil 
 
 { #category : #'disk changes' }
 SourcesWriter >> classTargetsOf: aClassName kind: aKind package: aPackageName base: aBaseTextOrNil disk: aDiskTextOrNil path: aPath [
-	"The targets of a class file (aKind #class: its header and its methods) or of an extension file (#extension: its methods) that differ on disk (targetsOfFile:base:disk:)."
-	| baseBytes diskBytes baseSplit diskSplit class methods targets keys |
+	"The targets of a class file (aKind #class: its header and its methods) or of an extension file (#extension: its methods) that differ on disk (targetsOfFile:base:disk:), in time linear in the files' chunks (the review of slice WS-MV5, M2): the base's and the disk's chunks and the image's methods filed by their keys, side and selector, once, and each key compared once."
+	| baseBytes diskBytes baseSplit diskSplit class baseChunks diskChunks methods targets keys |
 	baseBytes := aBaseTextOrNil ifNotNil: [ :text | text utf8Encoded ].
 	diskBytes := aDiskTextOrNil ifNotNil: [ :text | text utf8Encoded ].
 	baseSplit := baseBytes ifNotNil: [ :bytes | self chunksOf: bytes ].
@@ -916,24 +945,34 @@ SourcesWriter >> classTargetsOf: aClassName kind: aKind package: aPackageName ba
 	((baseBytes notNil and: [ baseSplit isNil ]) or: [ diskBytes notNil and: [ diskSplit isNil ] ])
 		ifTrue: [ ^ { self unreadTargetOf: aPath hash: nil } ].
 	class := Smalltalk classNamed: aClassName asSymbol.
-	methods := class isNil ifTrue: [ #() ] ifFalse: [ self methodsOf: class kind: aKind package: aPackageName ].
+	methods := Dictionary new.
+	class isNil ifFalse: [
+		(self methodsOf: class kind: aKind package: aPackageName) do: [ :method |
+			compareSteps := compareSteps + 1.
+			methods at: (self wordOfKey: (self keyOf: method)) put: method ] ].
 	targets := OrderedCollection new.
 	aKind == #class ifTrue: [
 		(self headerTargetOf: class named: aClassName base: baseBytes split: baseSplit disk: diskBytes split: diskSplit)
 			ifNotNil: [ :target | targets add: target ] ].
+	baseChunks := self chunksByKeyOf: baseSplit.
+	diskChunks := self chunksByKeyOf: diskSplit.
 	keys := OrderedCollection new.
 	{ baseSplit. diskSplit } do: [ :split |
 		split isNil ifFalse: [
-			(split at: 2) do: [ :chunk | | key |
-				key := { chunk at: 4. chunk at: 5 }.
-				(keys includes: key) ifFalse: [ keys add: key ] ] ] ].
-	keys do: [ :key | | baseChunk diskChunk baseText diskText var image |
-		baseChunk := baseSplit ifNotNil: [ :split | self chunkOf: key in: split ].
-		diskChunk := diskSplit ifNotNil: [ :split | self chunkOf: key in: split ].
+			(split at: 2) do: [ :chunk | | word |
+				word := self wordOfKey: { chunk at: 4. chunk at: 5 }.
+				((baseChunks at: word ifAbsent: [ nil ]) == chunk or: [ (diskChunks at: word ifAbsent: [ nil ]) == chunk and: [ (baseChunks includesKey: word) not ] ])
+					ifTrue: [ keys add: { word. { chunk at: 4. chunk at: 5 } } ] ] ] ].
+	keys do: [ :pair | | word key baseChunk diskChunk baseText diskText var image |
+		compareSteps := compareSteps + 1.
+		word := pair at: 1.
+		key := pair at: 2.
+		baseChunk := baseChunks at: word ifAbsent: [ nil ].
+		diskChunk := diskChunks at: word ifAbsent: [ nil ].
 		baseText := baseChunk ifNotNil: [ :chunk | baseBytes decodeUtf8From: (chunk at: 1) to: (chunk at: 3) ].
 		diskText := diskChunk ifNotNil: [ :chunk | diskBytes decodeUtf8From: (chunk at: 1) to: (chunk at: 3) ].
 		baseText = diskText ifFalse: [
-			image := self method: key in: methods.
+			image := methods at: word ifAbsent: [ nil ].
 			(diskChunk isNil
 				ifTrue: [ image isNil ]
 				ifFalse: [ image notNil and: [ self chunk: diskChunk of: diskBytes holds: image ] ])
@@ -953,6 +992,25 @@ SourcesWriter >> classTargetsOf: aClassName kind: aKind package: aPackageName ba
 						image ifNotNil: [ :method | method sourceCode ].
 						baseChunk ifNotNil: [ :chunk | self sourceOfChunk: chunk of: baseBytes ] } asReadOnlyCopy ] ] ].
 	^ targets asArray
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> chunksByKeyOf: aSplitOrNil [
+	"The chunks of aSplitOrNil (chunksOf:'s answer) filed by their keys' words (wordOfKey:), the first of a key kept; empty for nil. One step a chunk."
+	| chunks |
+	chunks := Dictionary new.
+	aSplitOrNil isNil ifTrue: [ ^ chunks ].
+	(aSplitOrNil at: 2) do: [ :chunk | | word |
+		compareSteps := compareSteps + 1.
+		word := self wordOfKey: { chunk at: 4. chunk at: 5 }.
+		(chunks includesKey: word) ifFalse: [ chunks at: word put: chunk ] ].
+	^ chunks
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> wordOfKey: aKey [
+	"A method's { side. selector } as one String, a dictionary's key: 'instance area', 'class new'."
+	^ (aKey at: 1) asString, ' ', (aKey at: 2) asString
 ]
 
 { #category : #'disk changes' }
@@ -988,11 +1046,6 @@ SourcesWriter >> packageTargetsOf: aPackageName base: aBaseTextOrNil disk: aDisk
 	^ { { 'package ', aPackageName. #package. aPackageName. nil. nil. (changed ifTrue: [ #both ] ifFalse: [ #disk ]). aDiskTextOrNil. nil. image. aBaseTextOrNil } asReadOnlyCopy }
 ]
 
-{ #category : #'disk changes' }
-SourcesWriter >> chunkOf: aKey in: aSplit [
-	"The chunk of aSplit (chunksOf:'s answer) whose { side. selector } is aKey, or nil."
-	^ (aSplit at: 2) detect: [ :chunk | { chunk at: 4. chunk at: 5 } = aKey ] ifNone: [ nil ]
-]
 
 { #category : #reading }
 SourcesWriter >> sourceOfChunk: aChunk of: bytes [
@@ -1054,13 +1107,23 @@ SourcesWriter class >> commentAndDefinitionOf: aHeaderString [
 
 { #category : #requests }
 SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys [
-	"After a session applied the disk's versions of aPath's targets (ToolSession's code.loadFromDisk; ADR-035 K.8), the file's bytes aHashOrNil as the session saw them: polled again; when every target changed on disk is the image's now but those someKeys names — whose image's versions the user kept —, the file is its base again and those are written over it. Answers a read-only { state. written. warnings. remaining }: state #adopted, #changedAgain (the file changed after it was read: nothing taken) or #remaining (remaining the keys of the targets still differing: one could not be taken in)."
+	"adopted:hash:keep:taken: with no target taken in otherwise."
+	^ self adopted: aPath hash: aHashOrNil keep: someKeys taken: #()
+]
+
+{ #category : #requests }
+SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys taken: someTakenKeys [
+	"After a session applied the disk's versions of aPath's targets (ToolSession's code.loadFromDisk; ADR-035 K.8), the file's bytes aHashOrNil as the session saw them: polled again; when every target changed on disk is the image's now but those someKeys names — whose image's versions the user kept —, the file is taken in (adopt:hash:, so that under the change journal it is what the rewind's detection expects too — the review of slice WS-MV5, M1: the poll's own rebase, which a file holding the image's code gets, leaves the journal's expectation where it was) and the kept ones are written over it. someTakenKeys names targets the session took in otherwise — the removals of a class file moved to another package directory, which its move kept (ToolSession >> movesIn:). Answers a read-only { state. written. warnings. remaining }: state #adopted, #changedAgain (the file changed after it was read: nothing taken) or #remaining (remaining the keys of the targets still differing: one could not be taken in)."
 	| entry remaining written warnings |
 	self pollPaths: { aPath }.
 	entry := diverged at: aPath ifAbsent: [ nil ].
-	entry isNil ifTrue: [ ^ { #adopted. #(). #(). #() } asReadOnlyCopy ].
+	entry isNil ifTrue: [
+		"Every difference taken in, which the poll found: the file taken in all the same."
+		^ (self adopt: aPath hash: aHashOrNil)
+			ifTrue: [ { #adopted. #(). #(). #() } asReadOnlyCopy ]
+			ifFalse: [ { #changedAgain. #(). #(). #() } asReadOnlyCopy ] ].
 	(entry at: 1) = aHashOrNil ifFalse: [ ^ { #changedAgain. #(). #(). #() } asReadOnlyCopy ].
-	remaining := ((entry at: 2) reject: [ :target | someKeys includes: (target at: 1) ]) collect: [ :target | target at: 1 ].
+	remaining := ((entry at: 2) reject: [ :target | (someKeys includes: (target at: 1)) or: [ someTakenKeys includes: (target at: 1) ] ]) collect: [ :target | target at: 1 ].
 	remaining isEmpty ifFalse: [ ^ { #remaining. #(). #(). remaining asArray asReadOnlyCopy } asReadOnlyCopy ].
 	(self adopt: aPath hash: aHashOrNil) ifFalse: [ ^ { #changedAgain. #(). #(). #() } asReadOnlyCopy ].
 	self forget: aPath.
@@ -1072,6 +1135,26 @@ SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys [
 			written addAll: (report at: 1).
 			warnings addAll: (report at: 2) ] ].
 	^ { #adopted. written asArray asReadOnlyCopy. warnings asArray asReadOnlyCopy. #() } asReadOnlyCopy
+]
+
+{ #category : #requests }
+SourcesWriter >> classFileOf: aClassName except: aPath [
+	"Where aClassName's class file is on disk now, other than aPath — a file moved to another package directory (git mv; the review of slice WS-MV5, m2) —, or nil. A full poll first, so that a package directory new on disk is among those looked in (packageDirectories)."
+	self poll.
+	^ (self pathsOfTarget: { #class. aClassName })
+		detect: [ :path | path ~= aPath and: [ (path endsWith: '.class.st') and: [ (self read: path) notNil ] ] ]
+		ifNone: [ nil ]
+]
+
+{ #category : #requests }
+SourcesWriter >> methodKeysIn: aPath [
+	"The keys of the methods the file aPath holds on disk ('instance area', 'class new'; wordOfKey:), a read-only Array: what a class file moved elsewhere still defines."
+	| bytes split |
+	bytes := self read: aPath.
+	bytes isNil ifTrue: [ ^ #() ].
+	split := self chunksOf: bytes.
+	split isNil ifTrue: [ ^ #() ].
+	^ ((split at: 2) collect: [ :chunk | self wordOfKey: { chunk at: 4. chunk at: 5 } ]) asArray asReadOnlyCopy
 ]
 
 { #category : #'disk changes' }

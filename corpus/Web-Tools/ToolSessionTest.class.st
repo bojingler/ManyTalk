@@ -3946,3 +3946,25 @@ ToolSessionTest >> testAReadOnlyProcessRefusesEveryCodeChangeAndSaysSo [
 	self deny: (ToolSessionEditFixture includesSelector: #toolNever).
 	self assert: (PackageManager packageNamed: #'Tool-Never') isNil
 ]
+
+{ #category : #tests }
+ToolSessionTest >> testAClassFileMovedToAnotherPackageDirectoryIsOneChange [
+	"The review of slice WS-MV5, m2: a class's file moved to another package directory (git mv) and taken in with code.loadFromDisk keeps the class and its methods — the file it left is no removal of them —, and the file it left is taken in as gone."
+	| files from to session reply |
+	files := RecordingFiles new.
+	from := '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
+	to := '/sources/Web-Moved/ToolSessionEditFixture.class.st'.
+	files at: from put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
+	files takeBases.
+	files at: to put: (files textAt: from).
+	files remove: from.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	connection queue: (self request: 1 op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: { Dictionary new at: 'path' put: 'Web-Tools/ToolSessionEditFixture.class.st'; at: 'hash' put: nil; yourself }; yourself)).
+	session step.
+	reply := (connection sentObjects at: 1) at: 'result'.
+	self assert: 'adopted' equals: (((reply at: 'files') at: 1) at: 'state').
+	self assert: (Smalltalk at: #ToolSessionEditFixture ifAbsent: [ nil ]) notNil.
+	self assert: #original equals: ToolSessionEditFixture new original.
+	self assert: #classOriginal equals: ToolSessionEditFixture classOriginal
+]

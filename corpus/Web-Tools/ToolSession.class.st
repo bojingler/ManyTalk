@@ -4980,8 +4980,8 @@ ToolSession >> loadRequestsOf: args id: id [
 
 { #category : #'operations - disk' }
 ToolSession >> loadFromDisk: args id: id [
-	"code.loadFromDisk { files: [{ path, hash, keep? }] } (ADR-035 K.8; slice WS-MV5): take into the image what changed on disk in those files, as the caller saw them — the page's Load from disk…, the MCP endpoint's adopt_changes once the user approved —: each file polled again, one whose hash is no longer the one named answered changedAgain with nothing taken, one that differs no more inSync; every other target's disk version applied through PackageManager under the writer disk and my rules (B.5's refusals) — classes defined or changed first, then the methods saved, then those removed (not one this load saves in another file), then the classes removed —, but those keep names, changed in both, whose image versions stay and are written over the file; nothing is written for what is taken in, since the files hold it. Then the writer takes each file as its base again (SourcesWriter >> adopted:hash:keep:). Answers { files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings }; state adopted, inSync, changedAgain or remaining. In a process that serves the project read-only nothing can be written, so keep is refused there."
-	| requested readOnly entries states toApply refused saved written warnings remaining |
+	"code.loadFromDisk { files: [{ path, hash, keep? }] } (ADR-035 K.8; slice WS-MV5): take into the image what changed on disk in those files, as the caller saw them — the page's Load from disk…, the MCP endpoint's adopt_changes once the user approved —: each file polled again, one whose hash is no longer the one named answered changedAgain with nothing taken, one that differs no more inSync; every other target's disk version applied through PackageManager under the writer disk and my rules (B.5's refusals) — classes defined or changed first, then the methods saved, then those removed (not one this load saves in another file), then the classes removed — a class file moved to another package directory one change, its class and the methods its file holds where it went kept (movesIn:) —, but those keep names, changed in both, whose image versions stay and are written over the file; nothing is written for what is taken in, since the files hold it. Then the writer takes each file as its base again (SourcesWriter >> adopted:hash:keep:). Answers { files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings }; state adopted, inSync, changedAgain or remaining. In a process that serves the project read-only nothing can be written, so keep is refused there."
+	| requested readOnly entries states toApply refused saved moved taken written warnings remaining |
 	sourcesWriter isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'code.loadFromDisk takes files in from a sources root (manytalk serve --project or --sources-dir, manytalk mcp --project)' ].
 	requested := self loadRequestsOf: args id: id.
 	requested isNil ifTrue: [ ^ self ].
@@ -5003,9 +5003,14 @@ ToolSession >> loadFromDisk: args id: id [
 							((each at: 3) includes: (target at: 1)) ifFalse: [ toApply add: { each at: 1. target } ] ] ] ] ].
 	refused := OrderedCollection new.
 	saved := Set new.
+	moved := self movesIn: toApply.
+	taken := Dictionary new.
 	(self orderedForLoad: toApply) do: [ :pair | | target var text |
 		target := pair at: 2.
-		((target at: 2) == #method and: [ (target at: 7) isNil and: [ saved includes: (self methodKeyOf: target) ] ]) ifFalse: [
+		(self isRemovalKeptBy: moved of: target in: (pair at: 1)) ifTrue: [
+			(taken at: (pair at: 1) ifAbsentPut: [ OrderedCollection new ]) add: (target at: 1) ].
+		((self isRemovalKeptBy: moved of: target in: (pair at: 1))
+			or: [ (target at: 2) == #method and: [ (target at: 7) isNil and: [ saved includes: (self methodKeyOf: target) ] ] ]) ifFalse: [
 			text := self writing: 'disk' during: [ self adoptTarget: target path: (pair at: 1) ].
 			text isNil
 				ifTrue: [ ((target at: 2) == #method and: [ (target at: 7) notNil ]) ifTrue: [ saved add: (self methodKeyOf: target) ] ]
@@ -5015,7 +5020,11 @@ ToolSession >> loadFromDisk: args id: id [
 	remaining := OrderedCollection new.
 	requested do: [ :each |
 		(states includesKey: (each at: 1)) ifFalse: [ | report |
-			report := self askSourcesWriter: #adopted:hash:keep: with: { each at: 1. each at: 2. (each at: 3) asArray asReadOnlyCopy }.
+			report := self askSourcesWriter: #adopted:hash:keep:taken: with: {
+				each at: 1.
+				each at: 2.
+				(each at: 3) asArray asReadOnlyCopy.
+				(taken at: (each at: 1) ifAbsent: [ #() ]) asArray asReadOnlyCopy }.
 			states at: (each at: 1) put: (report at: 1) asString.
 			written addAll: (report at: 2).
 			warnings addAll: (report at: 3).
@@ -5046,8 +5055,35 @@ ToolSession >> orderedForLoad: somePairs [
 
 { #category : #'operations - disk' }
 ToolSession >> methodKeyOf: aTarget [
-	"A method target's { class. side. selector }."
-	^ { aTarget at: 3. aTarget at: 4. aTarget at: 5 }
+	"A method target's class, side and selector as one String, a Set's element: 'Shape instance area'."
+	^ (aTarget at: 3) asString, ' ', (aTarget at: 4) asString, ' ', (aTarget at: 5) asString
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> movesIn: somePairs [
+	"The classes whose file went from one path and is on disk at another — a class file moved to another package directory (git mv; the review of slice WS-MV5, m2) —, a Dictionary from the class's name to { the path it left. the keys of the methods its file holds now }: a move is one change, the class and those methods kept rather than removed with the file it left."
+	| moves |
+	moves := Dictionary new.
+	somePairs do: [ :pair | | target |
+		target := pair at: 2.
+		((target at: 2) == #class and: [ (target at: 7) isNil ]) ifTrue: [
+			([ self askSourcesWriter: #classFileOf:except: with: { target at: 3. pair at: 1 } ] on: Error do: [ :error | error return: nil ])
+				ifNotNil: [ :elsewhere |
+					moves at: (target at: 3) put: {
+						pair at: 1.
+						([ self askSourcesWriter: #methodKeysIn: with: { elsewhere } ] on: Error do: [ :error | error return: #() ]) asSet } ] ] ].
+	^ moves
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> isRemovalKeptBy: someMoves of: aTarget in: aPath [
+	"Whether a removal on disk of aTarget, found in aPath, is no removal but a move (movesIn:): the class's removal, and the removal of a method its file holds where it went."
+	| move |
+	(aTarget at: 7) isNil ifFalse: [ ^ false ].
+	move := someMoves at: (aTarget at: 3) ifAbsent: [ ^ false ].
+	(move at: 1) = aPath ifFalse: [ ^ false ].
+	(aTarget at: 2) == #class ifTrue: [ ^ true ].
+	^ (aTarget at: 2) == #method and: [ (move at: 2) includes: (aTarget at: 4) asString, ' ', (aTarget at: 5) asString ]
 ]
 
 { #category : #'operations - disk' }

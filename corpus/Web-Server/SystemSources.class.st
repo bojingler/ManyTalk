@@ -1,4 +1,4 @@
-"The sources root's poll and the image's taking a file in (PRIMITIVES.md; ADR-035 K.7, K.8; the administrator's decision D140, K7 (a); slice WS-MV5), which the host serves under every sources root it grants — manytalk serve --project and --sources-dir, manytalk mcp --project — and every other command refuses. The host keeps each Tonel file's base, the bytes the image last read or wrote there: every file as it was when the image was built from them, then each of the image's writes, and each file the image took in (rebase:hash:). diverged: answers the files whose bytes differ from their bases, with the base's text and the text on disk — a hand edit, a checkout, Claude Code's own Edit of a Tonel file, another process's write —, which SourcesWriter (Web-Tools) cuts into chunks and compares with what the image holds; rebase:hash: makes a file the image took in its base again, unless it changed again meanwhile. The same bases are what the host compares a fileWrite with before it replaces a file: a file changed since is refused with a conflict, never overwritten (K.7). readOnly answers the process that writes the project, when this one serves it read-only (K6 (b)).
+"The sources root's poll and the image's taking a file in (PRIMITIVES.md; ADR-035 K.7, K.8; the administrator's decision D140, K7 (a); slice WS-MV5), which the host serves under every sources root it grants — manytalk serve --project and --sources-dir, manytalk mcp --project — and every other command refuses. The host keeps each Tonel file's base, the bytes the image last read or wrote there: every file as it was when the image was built from them, then each of the image's writes, and each file the image took in (rebase:hash:). diverged:texts: answers the files whose bytes differ from their bases, their hashes and, asked for, the base's text and the text on disk — a hand edit, a checkout, Claude Code's own Edit of a Tonel file, another process's write —, which SourcesWriter (Web-Tools) cuts into chunks and compares with what the image holds; rebase:hash: makes a file the image took in its base again, unless it changed again meanwhile. The same bases are what the host compares a fileWrite with before it replaces a file: a file changed since is refused with a conflict, never overwritten (K.7). readOnly answers the process that writes the project, when this one serves it read-only (K6 (b)).
 
 The answers are JSON Strings, which the reader parses with Json. A refused or failed operation is an Error. Std alone on the host's side (no file watcher, no foreign function, ADR-007): a poll is a directory listing and an lstat per file, a read and a hash where a size or a time differs."
 Class {
@@ -8,7 +8,7 @@ Class {
 }
 
 { #category : #primitives }
-SystemSources class >> primDiverged: anArrayOrNil [
+SystemSources class >> primDiverged: anArrayOrNil texts: anInteger [
 	<primitive: #sourcesDiverged>
 	^ self error: 'cannot poll the sources root (manytalk serve --project or --sources-dir, and manytalk mcp --project, grant it)'
 ]
@@ -20,9 +20,9 @@ SystemSources class >> primRebase: aPathString hash: aHashString journal: anInte
 ]
 
 { #category : #sources }
-SystemSources class >> diverged: somePathsOrNil [
-	"The files that differ from what the image last read or wrote — every one when somePathsOrNil is nil, else those of the paths it names (relative to the sources root, Package/File) —, as JSON text: { readOnly, files: [ { path, hash, base, disk } or { path, hash, unread: true } ], more }. hash is the file's SHA-256 now, nil for a file that is gone; base and disk the two texts, nil for no file. An Error when no sources root is granted."
-	^ (self primDiverged: (somePathsOrNil isNil ifTrue: [ nil ] ifFalse: [ somePathsOrNil asArray ])) asString
+SystemSources class >> diverged: somePathsOrNil texts: aBoolean [
+	"The files that differ from what the image last read or wrote — every one when somePathsOrNil is nil, else those of the paths it names (relative to the sources root, Package/File) —, as JSON text: { readOnly, files: [ { path, hash, baseHash } ], more }, hash the file's SHA-256 now and baseHash its base's, nil for no file; with aBoolean each file also carries base and disk, the two texts (nil for no file) — for a few files and bytes a poll, the others deferred: true, counted in more —, or unread: true for a file that is no UTF-8 text. An Error when no sources root is granted."
+	^ (self primDiverged: (somePathsOrNil isNil ifTrue: [ nil ] ifFalse: [ somePathsOrNil asArray ]) texts: (aBoolean == true ifTrue: [ 1 ] ifFalse: [ 0 ])) asString
 ]
 
 { #category : #sources }
@@ -41,7 +41,7 @@ SystemSources class >> adopt: aPathString hash: aHashString [
 SystemSources class >> readOnly [
 	"The process that writes the project when this one serves it read-only (ADR-035 K6 (b)), in words; nil when this one may write, or when no sources root is granted."
 	| answer |
-	answer := [ Json parse: (self diverged: #()) ] on: Error do: [ :error | error return: nil ].
+	answer := [ Json parse: (self diverged: #() texts: false) ] on: Error do: [ :error | error return: nil ].
 	(answer isKindOf: Dictionary) ifFalse: [ ^ nil ].
 	^ answer at: 'readOnly' ifAbsent: [ nil ]
 ]

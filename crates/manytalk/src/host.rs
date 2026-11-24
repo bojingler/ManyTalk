@@ -31,7 +31,7 @@
 //! | `sourcesWritten` | path relative to the sources root (String) | [`crate::journal::Journal::written`] | `ByteArray` of the hash, or `nil` |
 //! | `journalRecovery` | — | [`crate::journal::Journal::recovery`] | `ByteArray` of JSON, or `nil` without a journal |
 //! | `journalEntry` | seq (SmallInteger) | [`crate::journal::Journal::entry`] | `ByteArray` of JSON, or `nil` |
-//! | `sourcesDiverged` | `nil`, or an Array of paths relative to the sources root | [`crate::sources::Sources::diverged`] (every sources root; ADR-035 K.8) | `ByteArray` of JSON |
+//! | `sourcesDiverged` | `nil`, or an Array of paths relative to the sources root; texts (0 or 1) | [`crate::sources::Sources::diverged`] (every sources root; ADR-035 K.8) | `ByteArray` of JSON |
 //! | `sourcesRebase` | path relative to the sources root (String), hash (String, or `absent`), journal (0 or 1) | [`crate::sources::Sources::rebase`], and with journal 1 — a file taken in, not one the poll found the image's — the journal's expectation ([`crate::journal::Journal::rebase`]) | SmallInteger 1 when taken in, 0 when the file changed again |
 //! | `stdioReadLine` | — | the line channel's input ([`crate::channel::Inbox::take`]; `manytalk mcp` alone) | `ByteArray` of the next line, `nil` when none waits, a SmallInteger for a line too long that was dropped (its length), an empty `ByteArray` at the end of the input |
 //! | `stdioWriteLine` | message (String or ByteArray, no line end) | the line channel's output ([`crate::channel::Outbox::write_line`]; `manytalk mcp` alone) | `nil` |
@@ -1080,14 +1080,10 @@ impl Host for CliHost {
                     .map_err(|_| HostError::Unsupported)?;
                 let file = self.settings.writable_file(&path)?;
                 let bytes = bytes_of(heap, arg(2)?)?;
-                // ADR-035 K.7 (slice WS-MV5): the file compared with its base before the write.
+                // ADR-035 K.7 (slice WS-MV5): under a sources root's bases the host writes the file
+                // itself, compared with its base before the write and again right before the
+                // rename (`crate::sources::Sources::write_checked`); a submitted write comes here.
                 let sources = self.settings.sources.borrow().clone();
-                let compared = match &sources {
-                    Some(sources) => sources
-                        .write_starting(&file, &bytes)
-                        .map_err(HostError::Io)?,
-                    None => None,
-                };
                 // ADR-035 J.7 (slice WS-RJ1): a write into the sources root is followed.
                 let journal = self.settings.journal.borrow().clone();
                 let token = journal.as_ref().map(|journal| {
@@ -1095,14 +1091,14 @@ impl Host for CliHost {
                     journal.write_starting(token, &file, &bytes);
                     token
                 });
-                let written = self.net().write_file(&file, &bytes);
+                let written = match &sources {
+                    Some(sources) => sources.write_checked(&file, &bytes).map_err(HostError::Io),
+                    None => self.net().write_file(&file, &bytes).map_err(io),
+                };
                 if let (Some(journal), Some(token)) = (&journal, token) {
                     journal.write_ended(token, written.is_ok());
                 }
-                if let (Some(sources), Some(token)) = (&sources, compared) {
-                    sources.write_ended(token, written.is_ok());
-                }
-                small(written.map_err(io)? as u64)
+                small(written? as u64)
             }
             // ADR-035 J.3, J.4, J.7 (slice WS-RJ1): the change journal's primitives, served by
             // `crate::journal` under `manytalk mcp --project` and `serve --project --mcp`.
@@ -1147,9 +1143,10 @@ impl Host for CliHost {
             // under every sources root.
             "sourcesDiverged" => {
                 let paths = optional_paths(heap, arg(1)?)?;
+                let texts = integer(arg(2)?)? != 0;
                 let answer = self
                     .sources()?
-                    .diverged(paths.as_deref())
+                    .diverged(paths.as_deref(), texts)
                     .map_err(HostError::Io)?;
                 self.byte_array(heap, roots, answer.as_bytes())
             }
@@ -1201,14 +1198,14 @@ impl Host for CliHost {
         args: &[Oop],
     ) -> Result<ServiceId, HostError> {
         let operation = self.operation(heap, op, args)?;
-        // ADR-035 K.7 (slice WS-MV5): the file compared with its base before the write starts.
-        let sources = self.settings.sources.borrow().clone();
-        let compared = match (&sources, &operation) {
-            (Some(sources), Operation::WriteFile { path, bytes }) => {
-                sources.write_starting(path, bytes).map_err(HostError::Io)?
-            }
-            _ => None,
-        };
+        // ADR-035 K.7 (slice WS-MV5; the review's m1): under a sources root's bases a write is the
+        // host's own, compared again right before its rename, which the pool's write cannot be:
+        // the primitive falls back to the synchronous path (`net_operation`'s `fileWrite`).
+        if matches!(operation, Operation::WriteFile { .. })
+            && self.settings.sources.borrow().is_some()
+        {
+            return Err(HostError::Unsupported);
+        }
         // ADR-035 J.7 (slice WS-RJ1): a write into the sources root is noted before it starts,
         // so that a comparison meanwhile takes its new contents for the image's.
         let journal = self.settings.journal.borrow().clone();
@@ -1227,12 +1224,6 @@ impl Host for CliHost {
                 Err(_) => journal.write_ended(token, false),
             }
         }
-        if let (Some(sources), Some(token)) = (&sources, compared) {
-            match &submitted {
-                Ok(id) => sources.write_submitted(token, id.0),
-                Err(_) => sources.write_ended(token, false),
-            }
-        }
         let id = submitted.map_err(io)?;
         Ok(ServiceId(id.0))
     }
@@ -1246,9 +1237,6 @@ impl Host for CliHost {
         let completion = self.net().pool().completions().take(OperationId(id.0))?;
         if let Some(journal) = self.settings.journal.borrow().as_ref() {
             journal.operation_ended(id.0, completion.result.is_ok());
-        }
-        if let Some(sources) = self.settings.sources.borrow().as_ref() {
-            sources.operation_ended(id.0, completion.result.is_ok());
         }
         Some(match completion.result {
             Ok(outcome) => self.answer(heap, roots, outcome),

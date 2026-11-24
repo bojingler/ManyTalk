@@ -884,8 +884,10 @@ edit, a checkout, another process), and in a process that serves a project read-
 refused. The writer's warning says which and how to go on. The image polls the files against the
 same bases (`sourcesDiverged`), publishes what differs as changes of the writer `disk`, and takes a
 file in on the user's word (`code.loadFromDisk`, `sourcesRebase`); a session refuses a change of a
-class whose file differs before any effect (`conflict`). The compare and the rename are two steps:
-a change landing between them, microseconds apart, is overwritten.
+class whose file differs before any effect (`conflict`). The host writes such a file itself and
+compares it again right before the rename, the replaced file kept open and read once more after it
+(put back when it changed in place); a file another process replaces by its own rename in the
+moment between that last compare and this rename is overwritten (the review of slice WS-MV5, m1).
 
 **D.7 Completeness of the process, actor and region inspectors**, against their documents
 (`docs/web-tools.md`, ADR-017 F, ADR-018 K, ADR-019 N, ADR-020 N): "complete" means the

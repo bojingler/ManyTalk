@@ -4741,7 +4741,7 @@ as built, and ADR-021 D.6.
 - **The poll's host half**: two host primitives, std alone (no file watcher, no foreign function;
   `corpus/Web-Server/PRIMITIVES.md`, `SystemSources`): `sourcesDiverged` answers the files that
   differ from their bases with both texts, at most 8 MiB of texts a poll (the rest listed without
-  them), and the read-only floor's words; `sourcesRebase` makes a file the image took in its base
+  them; since the review 16 files and 2 MiB, the rest deferred), and the read-only floor's words; `sourcesRebase` makes a file the image took in its base
   again when it still holds the bytes the image read — and the journal's J.7 expectation with it
   (`Journal::rebase`).
 - **The poll in the image** (`SourcesWriter`, K.8). In the sources writer's turns, so that a poll
@@ -4866,3 +4866,54 @@ tools' tests of the browser check, the release gate, the plugin check and the do
 **For the others.** WS-RJ2's supervisor wraps the body as it is: `Body` gains `read_only`, which the
 front sets from the lock's floor; a read-only child opens no journal. WS-MV3b's browser approval
 answers `adopt_changes`' approval through `settle:…` as it answers a write's.
+
+### After the review (2026-11-24)
+
+The review asked for M1 and M2 before the merge, strongly advised m1 and m2, and noted n1 to n4 and
+m3, the seam with WS-RJ2. What changed (these lines 20:2x):
+
+- **M1, an adoption the journal did not follow.** `adopted:hash:keep:` polled first, and the poll's
+  own rebase of a file whose code the image now held — which leaves the journal where it was, since
+  42b174e8 — answered `adopted`, so that under the change journal the next save of the class was
+  refused `filesChanged`, pointing back to `adopt_changes`. The adoption now always takes the file
+  in as an adoption (`adopt:hash:`, `sourcesRebase` with its journal flag), whether the poll found
+  something left or not; `tests/mcp.rs`' disk leg passes at HEAD again, and `SourcesWriterTest`
+  checks the adoption is recorded.
+- **M2, the compare's cost.** The per-file compare files every chunk once — dictionaries keyed by a
+  method's side and selector, the image's methods too — and compares each key once: linear in the
+  file's methods, where a `detect:` per key and an `includes:` per chunk made it quadratic. A poll
+  asks the host for hashes first (`sourcesDiverged` without texts) and for texts only of the files
+  not compared at the same file hash, base hash and code-modification epoch, which it keeps; the
+  host hands over at most 16 files' and 2 MiB of texts a call beyond its first file, the rest
+  `deferred` — listed, their writes refused, compared at a later poll. An unadopted edit then costs
+  a poll a read and a hash on the host's side and no comparison until something changes.
+  `SourcesWriterTest` bounds it by operation counts (`compareSteps`): a 300-method file with one
+  edit compared in at most 4n + 20 steps, a second and a third poll in none; a poll of two files
+  under a one-file bound compares one, the next poll the other.
+- **m1, the compare's window.** Under a sources root's bases the host writes the file itself
+  (`Sources::write_checked`; a submitted `fileWrite` falls back to the synchronous path for it):
+  compared, the temporary written and synced, compared **again right before the rename** with the
+  replaced file kept open, renamed, and the replaced bytes read again through that handle — put
+  back, and the write refused, when they changed in place. The review's editor probe, which saves
+  the moment the image's temporary appears, keeps its edit now. What remains is a rename by another
+  process in the moment between the last compare (a read of the file) and this rename; SECURITY.md
+  and ADR-021 D.6's amendment say so instead of "microseconds".
+- **m2, a class file moved.** A class file moved to another package directory (`git mv`) and taken
+  in is one change: the class's removal and the removals of the methods its file holds where it went
+  are kept (`ToolSession >> movesIn:`, the writer's `classFileOf:except:` after a full poll and
+  `methodKeysIn:`) and count as taken in (`adopted:hash:keep:taken:`); a method saved from another
+  file of the same load is no longer removed after it (the keys were Arrays, which a Set did not
+  match; they are Strings now). `ToolSessionTest >>
+  testAClassFileMovedToAnotherPackageDirectoryIsOneChange`.
+- **n1**: on a file system that ignores case (probed at the grant) a path is its base's whatever
+  its case, so a case-only rename leaves no phantom. **n2**: a file's stamp is its size, its time
+  and on POSIX its inode and change time, which `cp -p`, `rsync -t` and `touch -r` cannot set back;
+  on Windows std gives the size and the time alone, a stated limit; a write's stamp is read through
+  the temporary's own handle after the rename, never from the path. **n3**: only the writer removes
+  the images of gone read-only processes, and the temporaries; a read-only process removes no file
+  but its own image, as SECURITY.md now says. **n4**: `adopt_changes`' `approvalUnavailable` says
+  "to take what changed on disk into the image" (one clause in `ask:for:`, WS-MV3b's).
+- **m3, WS-RJ2's seam**: a note for WS-RJ2's author, kept outside the repository — `take_or_mark`
+  and `Floor` for the supervisor's parent, the read-only word on the child's start line into
+  `Body.read_only` and `serve_with`'s `read_only`, the child's own image named by its pid and removed
+  at its stop, a dead child's removed by the parent at the restart (`project::readonly_image_of`).

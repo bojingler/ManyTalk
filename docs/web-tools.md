@@ -2418,8 +2418,10 @@ never overwritten, and the writer's warning says so and how to go on.
 - **The poll.** While a tab is connected its session has the writer poll the files every two
   seconds (`SourcesWriter >> pollIfDue`, at most every two seconds per image whatever the tabs; the
   MCP endpoint polls before each of its calls): a listing of the root and of each package directory
-  and an `lstat` per file, a file whose size or time differs read and hashed, its base's and its
-  disk's texts cut into chunks and compared with the image. Each method, class header or package
+  and a stamp per file (size, time and on POSIX inode and change time), a file whose stamp differs
+  read and hashed, its base's and its disk's texts cut into chunks and compared with the image —
+  once per file hash, base hash and code-modification epoch, a few files a poll, in time linear in
+  its methods. Each method, class header or package
   record whose disk version differs from its base and from the image is published once as a change
   of the writer `disk` — `changes.changed` with the kinds `methodOnDisk`, `classOnDisk`,
   `packageOnDisk`, `origin` `disk`, the source on disk; the image did not change —, so that the

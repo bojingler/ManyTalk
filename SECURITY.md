@@ -113,8 +113,12 @@ The baseline protections, as implemented in milestones M1 to M9:
   point it at a working copy under version control and read the diff before committing. Since
   slice WS-MV5 (ADR-035 K.7, K.8) the host compares every write with what the image last read,
   wrote or took in there and refuses one over a file changed since — a hand edit, a checkout,
-  another process —, so the image never overwrites work it has not seen; the compare and the
-  rename are two steps, and a change landing in the microseconds between them is overwritten. The
+  another process —, so the image never overwrites work it has not seen. The host writes such a
+  file itself: it compares the file before writing a temporary beside it, compares it again right
+  before the rename — after the temporary is written and synced —, keeps the replaced file open
+  and reads it once more after the rename, putting it back when it changed in place meanwhile. What
+  remains is a file another process replaces by its own rename in the moment between that last
+  compare, a read of the file, and this rename: std has no rename that refuses a changed target. The
   image reads the files back to show what changed on disk and takes it in only on the user's word
   (Load from disk…, `adopt_changes` after the user's approval): a file someone changed on disk is
   code the image compiles and runs once taken in, like any other source of the directory.
@@ -260,7 +264,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   removes only the temporary files of writes whose process is gone. Since slice WS-MV5 (ADR-035
   K.7, K6 (b)) the lock is a marker that refuses no start: a process that finds it held serves the
   project read-only — every write into the sources root refused by the host, every code change by
-  the image before effect —, keeps no journal and removes no file; it names the holder from
+  the image before effect —, keeps no journal and removes no file but its own image (the writer
+  removes the images of read-only processes that are gone, and the temporaries); it names the holder from
   `build/mcp.lock` and `build/mcp.writer`, a plain file in which the holder says what it is and its
   port (no token, no path beyond the project's). The read-only floor protects the writer's files
   from a second writer, not the image from its user: whoever holds that process's token still

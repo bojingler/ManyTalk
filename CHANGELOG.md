@@ -13,10 +13,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5). Under
   every sources root (`--project`, `--sources-dir`) the host keeps each Tonel file as the image last
   read, wrote or took it in, and **refuses a write over a file changed since** — a hand edit, a
-  checkout, Claude Code's own `Edit`, another process —, never overwriting it. The image **polls**
-  the files (std alone, no file watcher: a listing and an `lstat` per file, a file that differs read
-  and hashed, at most 8 MiB of texts a poll; two host primitives, `sourcesDiverged` and
-  `sourcesRebase`) before every MCP call and every two seconds while a browser tab is connected, and
+  checkout, Claude Code's own `Edit`, another process —, never overwriting it: the host writes such
+  a file itself, compared before the write and again right before the rename. The image **polls**
+  the files (std alone, no file watcher: a listing and a stamp per file — size, time and on POSIX
+  inode and change time —, a file that differs read and hashed; the texts of a few files a poll,
+  each file compared once at its hashes, in time linear in its methods; two host primitives,
+  `sourcesDiverged` and `sourcesRebase`) before every MCP call and every two seconds while a browser tab is connected, and
   publishes what differs, method by method and header by header, as changes of the writer `disk`
   (`methodOnDisk`, `classOnDisk`, `packageOnDisk`), which the dependency registry turns into
   notices and views' events; `image_info` lists `diverged`. A code change of a class whose file

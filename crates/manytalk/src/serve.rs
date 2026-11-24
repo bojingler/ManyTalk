@@ -786,10 +786,11 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
         None => (None, None),
     };
     if let Some(project) = &project {
-        crate::mcp::remove_readonly_leftovers(&project.project.dir.join("build"), "serve");
-        // The writer removes the temporaries an interrupted write left (C.3), as `manytalk mcp`
-        // does; a read-only process removes none.
+        // The writer removes the temporaries an interrupted write left (C.3) and the images of
+        // read-only processes that are gone, as `manytalk mcp` does; a read-only process removes
+        // no file but its own image (the review of slice WS-MV5, n3).
         if lock.is_some() {
+            crate::mcp::remove_readonly_leftovers(&project.project.dir.join("build"), "serve");
             for removed in crate::mcp::remove_leftover_temporaries(&project.project.sources_root())
             {
                 errln!(

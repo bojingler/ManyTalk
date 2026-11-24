@@ -4,7 +4,7 @@ Since slice WS-MV5 (ADR-035 K.7, K.8) I stand in for the host's bases too, once 
 Class {
 	#name : #RecordingFiles,
 	#superclass : #IdentityObject,
-	#instVars : [ 'contents', 'writes', 'refused', 'bases', 'writer' ],
+	#instVars : [ 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions' ],
 	#category : 'Web-Tools'
 }
 
@@ -108,9 +108,15 @@ RecordingFiles >> absolutePathOf: aRelativePath [
 ]
 
 { #category : #bases }
-RecordingFiles >> diverged: somePathsOrNil [
-	"As the host's sourcesDiverged (SystemSources diverged:): JSON text of the files that differ from their bases — every one, or those somePathsOrNil names, relative to the writer's directory — with both texts; an Error without bases."
-	| candidates files |
+RecordingFiles >> textFiles: anInteger [
+	"Hand over the texts of at most anInteger files a call, as the host bounds a poll (the others deferred)."
+	textFiles := anInteger
+]
+
+{ #category : #bases }
+RecordingFiles >> diverged: somePathsOrNil texts: aBoolean [
+	"As the host's sourcesDiverged (SystemSources diverged:texts:): JSON text of the files that differ from their bases — every one, or those somePathsOrNil names, relative to the writer's directory —, each with its hash and its base's and, with aBoolean, both texts for at most textFiles files (the others deferred); an Error without bases."
+	| candidates files var handed |
 	bases isNil ifTrue: [ ^ self error: 'no sources root is granted' ].
 	candidates := Set new.
 	somePathsOrNil isNil
@@ -119,23 +125,40 @@ RecordingFiles >> diverged: somePathsOrNil [
 			bases keysDo: [ :path | candidates add: (self relativePathOf: path) ] ]
 		ifFalse: [ somePathsOrNil do: [ :each | candidates add: each ] ].
 	files := OrderedCollection new.
+	handed := 0.
 	(candidates asArray sorted: [ :a :b | a <= b ]) do: [ :rel | | now base |
 		now := contents at: (self absolutePathOf: rel) ifAbsent: [ nil ].
 		base := bases at: (self absolutePathOf: rel) ifAbsent: [ nil ].
-		now = base ifFalse: [
-			files add: (Dictionary new
+		now = base ifFalse: [ | file |
+			file := Dictionary new
 				at: 'path' put: rel;
 				at: 'hash' put: (self tokenOf: now);
-				at: 'base' put: (base ifNotNil: [ :bytes | bytes utf8Decoded ]);
-				at: 'disk' put: (now ifNotNil: [ :bytes | bytes utf8Decoded ]);
-				yourself) ] ].
+				at: 'baseHash' put: (self tokenOf: base);
+				yourself.
+			aBoolean == true ifTrue: [
+				(textFiles notNil and: [ handed >= textFiles ])
+					ifTrue: [ file at: 'deferred' put: true ]
+					ifFalse: [
+						handed := handed + 1.
+						file
+							at: 'base' put: (base ifNotNil: [ :bytes | bytes utf8Decoded ]);
+							at: 'disk' put: (now ifNotNil: [ :bytes | bytes utf8Decoded ]) ] ].
+			files add: file ] ].
 	^ Json render: (Dictionary new at: 'readOnly' put: writer; at: 'files' put: files asArray; at: 'more' put: 0; yourself)
 ]
 
 { #category : #bases }
 RecordingFiles >> adopt: aRelativePath hash: aHash [
-	"As the host's sourcesRebase of a file taken in (no journal here): rebase:hash:."
+	"As the host's sourcesRebase of a file taken in (no journal here): rebase:hash:, the path recorded (adoptions)."
+	adoptions isNil ifTrue: [ adoptions := OrderedCollection new ].
+	adoptions add: aRelativePath.
 	^ self rebase: aRelativePath hash: aHash
+]
+
+{ #category : #bases }
+RecordingFiles >> adoptions [
+	"The paths taken in as a session's adoption (adopt:hash:), in order: what the host would make the change journal's expectation too."
+	^ adoptions ifNil: [ #() ] ifNotNil: [ :all | all asArray ]
 ]
 
 { #category : #bases }

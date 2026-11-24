@@ -3540,7 +3540,9 @@ McpEndpoint >> ask: anApproval for: aCall [
 	aCall declaresElicitation ifFalse: [
 		^ self fail: aCall error: (Dictionary new
 			at: 'tag' put: 'approvalUnavailable';
-			at: 'text' put: aCall toolName, ' needs the user''s approval — ', (anApproval kind == #accept ifTrue: [ 'to take the project''s files as they are' ] ifFalse: [ 'it would replace a version another writer made' ]), ' —, and this client shows no approval dialog (it declares no elicitation): nothing was done. Tell the user what you would change and why; they can make the change in the browser, or approve it from a client that asks, Claude Code''s interactive session';
+			at: 'text' put: aCall toolName, ' needs the user''s approval — ', (anApproval kind == #accept
+				ifTrue: [ 'to take the project''s files as they are' ]
+				ifFalse: [ anApproval kind == #adopt ifTrue: [ 'to take what changed on disk into the image' ] ifFalse: [ 'it would replace a version another writer made' ] ]), ' —, and this client shows no approval dialog (it declares no elicitation): nothing was done. Tell the user what you would change and why; they can make the change in the browser, or approve it from a client that asks, Claude Code''s interactive session';
 			at: 'theirs' put: anApproval theirs;
 			yourself) ].
 	(approvalMode == #task and: [ aCall era == #modern and: [ aCall declaresTasks and: [ aCall workspace notNil ] ] ]) ifTrue: [
