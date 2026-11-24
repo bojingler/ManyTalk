@@ -532,9 +532,9 @@ engine plan's rows RZ and RC).*
   lastReform }`: the region's own cost at the load, the whole load's time, the re-forms);
   `collections`, `heap` and `compactions` count the semispaces alone. Windows compiles the region
   off until slice WS-FC2 (Windows' reservation arm): the option is accepted there with no effect.
-  The measuring build `frozen-knobs` reports the region (`MANYTALK_FROZEN_REPORT`) and keeps the
-  floor's alternative read (`MANYTALK_FROZEN_FLOOR=own`), and re-forms every n-th collection for the
-  checks (`MANYTALK_FROZEN_REFORM`), the test build `frozen-verify` its verifier (a write guard in
+  The measuring build `frozen-knobs` reports the region (`MANYTALK_FROZEN_REPORT`; the floor's
+  alternative read on the semispace's own L retired by D138) and re-forms every n-th collection for
+  the checks (`MANYTALK_FROZEN_REFORM`), the test build `frozen-verify` its verifier (a write guard in
   every physical store, the region against its load's or its last re-form's snapshot, the outward
   list's exactness, the symbol table's count) and seeded defects of the region and of the re-form
   (G.8, H.9), since slice WS-FC4 a gate: `scripts/check.sh`'s verifying binary runs the image suite
@@ -561,7 +561,9 @@ engine plan's rows RZ and RC).*
   the bound a request that still does not fit after a collection is out of memory, counted from
   the copy's top. `--heap-fixed` holds the heap at a size instead, the rule inert, for runs whose
   collection points must not depend on it. Between rounds copy thread 0 touches the idle
-  semispace ahead of the copy that will fill it, and gives its pages back after a shrink
+  semispace ahead of the copy that will fill it — up to the live words, their growth since the
+  last collection and the copy's tails, no growth expected after a requested collection (F item 3
+  as amended by D138; slice WS-FC6) —, and gives its pages back after a shrink
   (`madvise`, Windows' decommit); a collection's leader cancels and joins that work before it
   opens the round. While the heap compacts nothing is touched ahead of the idle semispace, the
   side tables are touched ahead instead, and a shrink's give-back runs inside the pause, as it does

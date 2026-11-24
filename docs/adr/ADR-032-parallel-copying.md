@@ -1009,6 +1009,16 @@ ahead within the room left (ADR-034 C.6, ADR-024 B.6 as amended).
    semispace while the heap compacts; the compaction's side tables are touched ahead between rounds
    instead as the threshold grows, by the same thread in the same slices, and given back on
    `auto`'s return to the copy and after a requested compaction.
+   *Amended 2026-11-24 (the administrator's decision D138; ADR-033 H.5; slice WS-FC6):* the next
+   copy's expected bound adds the live words' growth since the last collection after a full-space
+   collection alone; after a requested one (a program's request, a save's, a requested
+   compaction's copy under `never`) it is the live words and the tails. A request falls where the
+   program asked, not where its growth led, so its growth says nothing of the next interval's: at
+   rung 10's 1 GiB under the reference executor with the frozen code region the setup's request
+   touched 530 MiB that no copy used (ADR-033's notes of slice WS-FC5). A live set that grows
+   after a request pays its new pages' first touch in its next full collection, as before this
+   item; the touch-ahead after that collection is as it was. `plan_compacting_pages` estimates no
+   growth (the side tables are touched to the threshold's index) and is unchanged.
 4. **The Windows path.** The prototype kept the serial copy on the reservation arm, whose views are
    one thread's, taken again after every carve. *Recommendation: carry it.* On the arm each copying
    thread views the to-space again after each of its carves and after taking each work item: an item

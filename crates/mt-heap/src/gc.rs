@@ -749,7 +749,8 @@ pub(crate) struct RuleState {
     last_end: Instant,
     /// t: the last copy's top (or the load's), from which A is counted.
     last_top: usize,
-    /// L of the last copy (or the load), for the next copy's expected extent (F item 3).
+    /// L of the last copy (or the load), for the next copy's expected extent after a full-space
+    /// collection (F item 3 as amended by D138: a requested one expects no growth).
     last_live: usize,
     /// The words each semispace has had touched (`plan_pages`).
     touched: [usize; 2],
@@ -2101,11 +2102,22 @@ impl SharedHeap {
                 within,
             );
         } else if self.config.pages {
+            // ADR-032 F item 3 as amended (the administrator's decision D138; slice WS-FC6): the
+            // live words' growth since the last collection is expected again after a full-space
+            // collection alone. A requested one — a program's `collectGarbage`, a save's, the
+            // count-up's, a requested compaction's copy under `never` — falls where the program
+            // asked, not where its growth led, so its touch-ahead reaches the live words and the
+            // tails (ADR-033 H.5's second effect, read by slice WS-FC5).
+            let growth = match r.cause.kind() {
+                Kind::Full => r.live.saturating_sub(state.last_live),
+                Kind::Requested => 0,
+            };
             self.plan_pages(
                 &mut state,
                 active,
                 idle,
                 r.live,
+                growth,
                 index,
                 keep,
                 decision.shrank,
@@ -2156,15 +2168,19 @@ impl SharedHeap {
 
     /// Plans the collection's work between rounds while the heap copies (ADR-032 E.3, F item 3;
     /// `crate::background`), the semispace `idle` — reset, the idle one until the next collection —
-    /// its object, `index` the threshold's index and `keep` it with the copy's tails:
+    /// its object, `live` the live words this collection read, `growth` the growth of them the
+    /// next copy is expected to add, `index` the threshold's index and `keep` it with the copy's
+    /// tails:
     ///
     /// - after a shrink (`shrank`) that lowers the threshold's high-water mark by a quarter and
     ///   64 MiB, its pages above the threshold and the copy's tails are given back, and the other
     ///   semispace's after the next flip;
     /// - otherwise, when the next copy is expected to reach 1 MiB or more past what the semispace
-    ///   has had touched — the live words grown as the last two collections read them grow, and
-    ///   the tails, at most the threshold —, it is touched up to there, its given-back pages there
-    ///   taken back first.
+    ///   has had touched — the live words, their `growth` and the tails, at most the threshold —,
+    ///   it is touched up to there, its given-back pages there taken back first. The growth is
+    ///   the live words' since the last collection after a full-space collection, none after a
+    ///   requested one (F item 3 as amended by the administrator's decision D138; slice WS-FC6;
+    ///   [`rule_after`](Self::rule_after)).
     ///
     /// The active semispace's given-back pages below the threshold and its tails — which this copy
     /// may have written, and its mutators will carve — are taken back first.
@@ -2181,6 +2197,7 @@ impl SharedHeap {
         active: usize,
         idle: usize,
         live: usize,
+        growth: usize,
         index: usize,
         keep: usize,
         shrank: bool,
@@ -2214,9 +2231,7 @@ impl SharedHeap {
                 task.push(Step::new(Chore::GiveBack, space, idle, keep, touched));
             }
         } else {
-            let grown = live
-                .saturating_add(live.saturating_sub(state.last_live))
-                .saturating_add(tails);
+            let grown = live.saturating_add(growth).saturating_add(tails);
             let expected = grown.min(keep);
             let from = state.touched[idle];
             if expected >= from.saturating_add(MIN_TOUCH_WORDS) {
@@ -2908,5 +2923,85 @@ impl SharedHeap {
         crate::gc_census::collection_ends(&collected.census_moves, to.base, &labelled_ranges);
         #[cfg(feature = "level0-bound")]
         LEVEL0_BOUND_IN_GC.store(false, Ordering::Relaxed);
+    }
+}
+
+/// ADR-032 F item 3 as amended (the administrator's decision D138; slice WS-FC6; ADR-033 H.5's
+/// second effect): the rule step's touch-ahead of the idle semispace expects the live words to
+/// grow again as they grew since the last collection after a full-space collection alone, and no
+/// growth after a requested one. Read over the rule step's own plans, from readings made for the
+/// test.
+#[cfg(test)]
+mod touch_ahead_tests {
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    use super::{Cause, Readings};
+    use crate::background::MIN_TOUCH_WORDS;
+    use crate::rule::Method;
+    use crate::{Heap, HeapConfig};
+
+    /// L of the collection before, and of the one whose plan is read: 2 M words of growth.
+    const BEFORE: usize = 2 << 20;
+    const LIVE: usize = 4 << 20;
+
+    /// A copy's readings for `cause`: `live` words copied out of the semispace `from_i`, carved up
+    /// to them, the to-space's top at them.
+    fn copy(cause: Cause, from_i: usize, live: usize) -> Readings<'static> {
+        Readings {
+            cause,
+            method: Method::Copy,
+            request: 0,
+            from_i,
+            carved_to: live,
+            live,
+            top: live,
+            started: Instant::now(),
+            pause: Duration::from_micros(100),
+            #[cfg(any(feature = "gc-log", feature = "gc-census"))]
+            labelled: 0,
+            side: None,
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            side_committed: 0,
+        }
+    }
+
+    /// After a full collection that read `BEFORE` words, one for `cause` that reads `LIVE`: the
+    /// words the idle semispace is then planned to be touched up to, and the copy's tails.
+    fn planned_after(cause: Cause) -> (usize, usize) {
+        let heap = Heap::new(HeapConfig {
+            pages: true,
+            ..HeapConfig::default()
+        });
+        let shared = &heap.shared;
+        let a = shared.active.load(Ordering::Acquire);
+        let _ = shared.rule_after(copy(Cause::Full, a, BEFORE));
+        // The copy flipped: the next one reads `1 - a`, which is idle after it.
+        let _ = shared.rule_after(copy(cause, 1 - a, LIVE));
+        (shared.rule.planned()[1 - a], shared.copy_tails())
+    }
+
+    #[test]
+    fn a_requested_collection_expects_no_growth_and_a_full_one_does() {
+        let (full, tails) = planned_after(Cause::Full);
+        assert_eq!(
+            full,
+            LIVE + (LIVE - BEFORE) + tails,
+            "a full collection: the live words, their growth and the tails"
+        );
+        // The idle semispace was carved up to `LIVE`, so a plan of no growth touches the tails
+        // alone, where they reach 1 MiB.
+        let flat = if tails >= MIN_TOUCH_WORDS {
+            LIVE + tails
+        } else {
+            0
+        };
+        for cause in [Cause::Requested, Cause::Save, Cause::Compacting] {
+            assert_eq!(
+                planned_after(cause).0,
+                flat,
+                "{cause:?}: the live words and the tails, no growth"
+            );
+        }
     }
 }

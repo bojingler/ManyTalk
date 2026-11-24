@@ -289,6 +289,16 @@ commit past that room, the process's out-of-memory report comes inside the copy,
 (ADR-024 B.6 as amended). Nothing changes on macOS and Linux, which charge touched pages, nor
 under `--heap-fixed`, which has no ceiling.
 
+**The pages touched ahead** ([ADR-032 F item 3](adr/ADR-032-parallel-copying.md) as amended; the
+administrator's decision D138; slice WS-FC6): between collections a copying heap touches its idle
+semispace ahead of the next copy, up to the live words, their growth since the last collection and
+the copy's tails, so that the copy does not pay the first touch of its pages. After a requested
+collection (`RuntimeDiagnostics collectGarbage`, a save's) no growth is expected: a program that
+asks for a collection after its setup is not given pages its next copy may never use (rung 10 at
+1 GiB under the reference executor with the frozen code region: a footprint of about 4 480 MiB
+where it was 5 000; ADR-033 H.5). A live set that grows after the request pays its new pages'
+first touch in its next full collection, about 50 µs per MiB on the release machine.
+
 **`--heap-fixed SIZE`** (E.8; ADR-031 J.2's hold of slice WS-K15, spelt `--heap-limit` until
 slice WS-R1P.3) holds the heap at SIZE instead, below `2048G` (`HeapConfig::fixed_words`): the rule
 inert, the logical threshold SIZE from the start, counted from the last copy's top, out of memory
@@ -922,7 +932,7 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_LEVEL0_TRACE=FILE` | `level0-trace` | Appends the shared cells' accesses in projection order under the reference executor, for `tools/level0_diff.py trace` |
 | `MANYTALK_LEVEL0_BOUND=FILE` | `level0-bound` | Appends the Level 0 levers' census, one JSON report; under a `--level0` form K row 6's no-record candidacies |
 | `MANYTALK_LEVEL0_BOUND_TIMING=FILE` | `level0-bound` | Samples the time inside primitives and collections (ADR-029 A.3's `π`) |
-| `MANYTALK_GC_LOG` | `gc-log` | Report: one record per collection |
+| `MANYTALK_GC_LOG` | `gc-log` | Report: one record per collection, then one `gc-rule:` line per collection with the heap rule's inputs and choice (r̂, ĉ, B*, the floor, the budget; ADR-032 E.2; slice WS-FC5's probe) |
 | `MANYTALK_GC_WHATIF=1` | `gc-log` | Adds to each compaction's record the plan's chain without shadows (`chain_uncut=`) and WS-RC5's dense-prefix what-ifs, work the measured pause otherwise does not carry; any other value is off (ADR-034 A.4, B.6; slice WS-RC6) |
 | `MANYTALK_GC_CENSUS` | `gc-census` | Report: the census's counts |
 | `MANYTALK_GC_NURSERY=SIZE` | `gc-log`, `gc-census` | Places the collections every B_Y = max(N_Y, U) words carved above the last copy's top: bytes, or with `K`, `M`, `G`; at least 64K; a malformed value stops the start (ADR-033 D.2) |
@@ -933,7 +943,6 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_GC_PROBE=1` | `count-up-knobs` | The probe of more threads on the session's full collections over 64 MiB live (D108; not shipped, D109) |
 | `MANYTALK_FROZEN_CENSUS=FILE` | `frozen-census` | Appends the frozen code region's census: the rule's selection at the load, then one line a collection with the selected words still live and those found dead (ADR-033 stage C, G.6); followed through the base's collections, at `--gc-frozen-code off` |
 | `MANYTALK_FROZEN_REPORT` | `frozen-knobs` | Report: the frozen region's words, objects, outward slots, the region's own cost at the load (`form_ns`) and the whole load's time (`load_ns`), the outward list's traces and their time, under `frozen-verify` the region's garbage, and since slice WS-FC3 its reservation and re-forms (the words reclaimed, folded and cut, the last one's phases); `frozen: no region` at `--gc-frozen-code off` (ADR-033 H.2, H.9) |
-| `MANYTALK_FROZEN_FLOOR=own` | `frozen-knobs` | The heap rule's floor on the semispace's own live words; without it the floor counts the frozen region's words too, so that collections fall where they fall at `off` (G.2; kept for slice WS-FC5's look, H.2) |
 | `MANYTALK_FROZEN_REFORM=N` | `frozen-knobs` | A re-form of the frozen region (ADR-033 G.7, H.9) at every N-th collection beside the shipped triggers, for GC stress and C.4's determinism with re-forms (slice WS-FC3); a value that is no whole number stops the start |
 | `MANYTALK_FROZEN_ROOM=WORDS` | `frozen-knobs` | The most words a re-form's fold-in takes, below the reservation's room, so that a test meets H.9's cut — what fits folded, the rest counted (`cut_words`) and left in the semispace; a value that is no whole number stops the start |
 | `MANYTALK_FROZEN_MARK=every` | `frozen-verify` | The region's garbage counted at every collection, not only requested ones |
@@ -984,7 +993,7 @@ and what it measures). The default build compiles none of them.
 | `heap-verify` | test | `MANYTALK_SLIDE_ORACLE=1`; the heap verifier after every collection, a fault a panic naming it | ADR-034 E.4, ADR-033 D.4 |
 | `barrier-verify` | test | Nothing to give: each collection checks that no oop slot changed without the store site; one line on standard error as the command returns | ADR-033 B.8 |
 | `frozen-census` | measuring | `MANYTALK_FROZEN_CENSUS`; nothing on Windows | ADR-033 stage C, G.6, H.2 |
-| `frozen-knobs` | measuring | `MANYTALK_FROZEN_REPORT`, `MANYTALK_FROZEN_FLOOR`, `MANYTALK_FROZEN_REFORM`, `MANYTALK_FROZEN_ROOM`; nothing on Windows. The region itself is the shipped binary's since slice WS-FC1 (`--gc-frozen-code`): the prototype's feature `frozen` and its variable that kept one space are retired | ADR-033 stage C, H.2, H.3 |
+| `frozen-knobs` | measuring | `MANYTALK_FROZEN_REPORT`, `MANYTALK_FROZEN_REFORM`, `MANYTALK_FROZEN_ROOM`; nothing on Windows. The region itself is the shipped binary's since slice WS-FC1 (`--gc-frozen-code`): the prototype's feature `frozen` and its variable that kept one space are retired | ADR-033 stage C, H.2, H.3 |
 | `frozen-verify` | test | With `frozen-knobs` and `heap-verify`: the region verifier after every collection where `--gc-frozen-code on` formed the region, its exit line on standard error as the command returns (what it checked, or `nothing checked` at `off`); `MANYTALK_FROZEN_MARK`, `MANYTALK_FROZEN_DEFECT`; nothing on Windows | ADR-033 stage C, G.8 |
 
 ## 6. Exit statuses

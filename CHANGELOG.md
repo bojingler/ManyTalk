@@ -144,6 +144,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   at more than one thread whose slide was cut into shadows at `--gc-frozen-code on`: the buffer's
   rewrite has the region's address test now, with a test. The region verifier of the test build
   reads bitmaps where it built two hash sets after every collection.
+- The heap rule's budgets with the frozen code region looked into, documents and a measuring probe
+  only (ADR-033 H.3, H.5; the administrator's decision D136, question 3; slice WS-FC5): at 512 MiB
+  and at 1 GiB at 15 workers stage C can make one loop collection more than at `off` where its
+  cheaper copy keeps B* under the floor — on one binary 4 against 3 at 512 MiB in 4 of 5 runs, 22 %
+  more MiB copied, its pauses shorter and its share lower (WS-Z5r's 512 MiB figure was two runs'
+  mean) —, a known limit of stage C by the administrator's decision D138; the 1 GiB footprint
+  under the reference executor is the touch-ahead after the setup's request, not copying, fixed
+  under Changed. The measuring build `gc-log` writes the heap rule's inputs per collection
+  (`gc-rule:` lines); the look's two options are retired with D138 (slice WS-FC6).
 
 ### Changed
 
@@ -205,6 +214,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   ignored under it: three of `mt-heap`'s, which assert a give-back its zeroed allocations do not
   make, and one of `lookup`'s, whose empty standard error the default ceiling's refused commit
   breaks with its notice (ADR-032 E.9).
+- **A requested collection's touch-ahead expects no growth** (ADR-032 F item 3 as amended; the
+  administrator's decision D138; ADR-033 H.5; slice WS-FC6): after `RuntimeDiagnostics
+  collectGarbage` or a save's collection the idle semispace is touched ahead up to the live words
+  and the copy's tails, no longer up to their growth since the last collection, which a request
+  does not predict; after a full-space collection nothing changes. Rung 10 at 1 GiB under the
+  reference executor peaks at 4 484 MiB with the frozen code region where it peaked at 5 006,
+  below the 4 534 without it (now 4 481); no collection point moves, and the other cells read the
+  same. The measuring builds' `MANYTALK_FROZEN_FLOOR=own` (`frozen-knobs`, with the bench's `:own`
+  key) and the probe's `MANYTALK_FC5_TOUCH` and `MANYTALK_FC5_BSTAR` (`gc-log`) are retired.
 
 ### Fixed
 

@@ -1053,20 +1053,9 @@ pub(crate) mod region {
     /// region holds `region_words` (G.2): the region's (the integrator's word of 2026-11-21:
     /// collections fall where the base's do), none for a heap no load gave a region
     /// (`region_words` 0). Each heap keeps its own (`Rule::floor_extra`). The measuring build
-    /// `frozen-knobs` (H.2, kept for slice WS-FC5's look) counts none under
-    /// `MANYTALK_FROZEN_FLOOR=own` (the semispace's own L, the alternative read, read once for the
-    /// process).
+    /// `frozen-knobs`' alternative read on the semispace's own L, `MANYTALK_FROZEN_FLOOR=own`, is
+    /// retired (H.2; the administrator's decision D138; slice WS-FC6).
     pub(crate) fn floor_extra(region_words: usize) -> usize {
-        #[cfg(feature = "frozen-knobs")]
-        {
-            static OWN: OnceLock<bool> = OnceLock::new();
-            let own = *OWN.get_or_init(|| {
-                std::env::var_os("MANYTALK_FROZEN_FLOOR").is_some_and(|v| v == "own")
-            });
-            if own {
-                return 0;
-            }
-        }
         region_words
     }
 
