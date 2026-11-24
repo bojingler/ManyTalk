@@ -22,13 +22,16 @@
 //!
 //! # Start (C.3)
 //!
-//! With `--project <dir>` and a `project.st` there, the front takes the project's lock — a second
-//! `manytalk mcp` for the project (a second Claude Code session in it) is refused at once, naming
-//! the holder on standard error, and so is one while `manytalk serve --project --mcp`, which takes
-//! the same lock (slice WS-MC3b), serves the project; a lock whose holder is gone is taken over,
-//! since the operating system releases a lock with its process, killed or not —, removes the
-//! leftover temporaries of processes that are gone, each named on standard error, and the body
-//! builds the image into `<dir>/build/` (B.3), its messages on standard error. Without a
+//! With `--project <dir>` and a `project.st` there, the front takes the project's lock — a lock
+//! whose holder is gone is taken over, since the operating system releases a lock with its
+//! process, killed or not —, removes the leftover temporaries of processes that are gone, each
+//! named on standard error, and the body builds the image into `<dir>/build/` (B.3), its messages
+//! on standard error. Since slice WS-MV5 (ADR-035 K.7, K6 (b); the administrator's decisions D139
+//! and D140) the lock is a marker that refuses no start: while another process holds it — a
+//! second Claude Code session's `manytalk mcp`, a `manytalk serve --project` — this one serves
+//! the project read-only, naming that process on standard error, in `image_info` and in the
+//! refusal of every write: it keeps no journal, removes no temporary, and builds and loads an
+//! image of its own ([`crate::project::readonly_image`]). Without a
 //! `project.st` the command serves the kernel image with no write grant and takes no lock, and
 //! `image_info` says so; it never fails for want of a project.
 //!
@@ -130,6 +133,11 @@ pub const STOP_AFTER_INPUT: Duration = Duration::from_secs(5);
 
 /// The project's lock file, under its build directory (C.3): it holds the holder's pid.
 pub const LOCK_FILE: &str = "mcp.lock";
+
+/// The file beside [`LOCK_FILE`] in which the holder says what it is and how to reach it —
+/// `manytalk mcp` over stdio, or `manytalk serve` and its port —, for a second process that serves
+/// the project read-only to name it (ADR-035 K.7, K6 (b); slice WS-MV5). Plain, never locked.
+pub const WRITER_FILE: &str = "mcp.writer";
 
 /// The file beside [`LOCK_FILE`] that the operating system's lock is held on, on Windows alone
 /// (slice WS-K35): there `File::try_lock` is `LockFileEx`, a mandatory lock that keeps every other
@@ -581,14 +589,29 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
     if let Some(note) = &note {
         errln!("manytalk mcp: {note}");
     }
-    let lock = match &project {
-        Some(project) => Some(ProjectLock::take(
-            &project.project.dir.join("build"),
-            "mcp",
-        )?),
-        None => None,
+    // ADR-035 K.7, K6 (b) (slice WS-MV5): C.3's lock is a marker that refuses no start — the
+    // process that takes it writes the project; one that finds it held serves the project
+    // read-only, naming the writer, and keeps no journal.
+    let (lock, read_only) = match &project {
+        Some(project) => {
+            match ProjectLock::take_or_mark(&project.project.dir.join("build"), "mcp")? {
+                Floor::Writer(lock) => {
+                    lock.describe(
+                    "manytalk mcp, over stdio (a Claude Code session): work in that session, or stop it, to write",
+                );
+                    (Some(lock), None)
+                }
+                Floor::ReadOnly(writer) => {
+                    errln!(
+                        "manytalk mcp: {writer} writes this project; this process serves it read-only (ADR-035 K.7): it browses, evaluates and tests, and refuses every write"
+                    );
+                    (None, Some(writer))
+                }
+            }
+        }
+        None => (None, None),
     };
-    if let Some(project) = &project {
+    if let Some(project) = project.as_ref().filter(|_| lock.is_some()) {
         for removed in remove_leftover_temporaries(&project.project.sources_root()) {
             errln!(
                 "manytalk mcp: removed {}, a temporary file an interrupted write left",
@@ -619,7 +642,7 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
         token_file: args.token_file.clone(),
         tools: args.tools,
         notices: args.notices,
-        read_only: None,
+        read_only,
         runtime: args.runtime.clone(),
     };
     let code = body(&config, &channel, &progress);
@@ -629,18 +652,28 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
     Ok(code)
 }
 
+/// Who writes a project (ADR-035 K.7, K6 (b); slice WS-MV5): this process, holding C.3's lock,
+/// or another process, which holds it — this one then serves the project read-only.
+#[derive(Debug)]
+pub enum Floor {
+    /// This process took the lock: it writes the project.
+    Writer(ProjectLock),
+    /// Another process holds the lock: its pid and what it is, in words.
+    ReadOnly(String),
+}
+
 /// The project's lock (C.3): `<dir>/build/mcp.lock`, locked by the operating system for this
-/// process's life (`File::try_lock`: `flock` on POSIX) and holding its pid, so that a second
-/// `manytalk mcp` for the project is refused naming the holder, and a lock whose holder is gone —
-/// exited, crashed or killed: the system releases its lock — is taken over. On Windows, whose
-/// `LockFileEx` keeps every other open of a locked file from reading it, the system's lock is held
-/// on `mcp.held` beside it (`HELD_FILE`) and `mcp.lock` holds the pid unlocked, readable while the
-/// lock holds (slice WS-K35); only the holder writes it, through a handle it closes at once, so
-/// that a reader that lets no writer share the file (.NET's `File.ReadAllText`) reads it too (the
-/// slice review's m1). `manytalk serve --project --mcp` takes the same lock (slice WS-MC3b): one
-/// MCP endpoint, over stdio or over HTTP, writes a project's sources. A browser-only `manytalk
-/// serve --project` takes none (the administrator's decision D139, which withdrew slice WS-K38's
-/// lock for it; the lock's replacement is slice WS-MV0's design).
+/// process's life (`File::try_lock`: `flock` on POSIX) and holding its pid, and a lock whose holder
+/// is gone — exited, crashed or killed: the system releases its lock — is taken over. Since slice
+/// WS-MV5 (ADR-035 K.7, K6 (b); the administrator's decisions D139 and D140) it is a marker that
+/// refuses no start: a second process for the project serves it read-only, naming the holder
+/// ([`ProjectLock::take_or_mark`], [`Floor`]), and when the holder ends the next start writes.
+/// On Windows, whose `LockFileEx` keeps every other open of a locked file from reading it, the
+/// system's lock is held on `mcp.held` beside it (`HELD_FILE`) and `mcp.lock` holds the pid
+/// unlocked, readable while the lock holds (slice WS-K35); only the holder writes it, through a
+/// handle it closes at once, so that a reader that lets no writer share the file (.NET's
+/// `File.ReadAllText`) reads it too (the slice review's m1). Every `manytalk serve --project` takes the same lock (slice WS-MC3b with
+/// `--mcp`; since slice WS-MV5 a browser-only one too, the marker D140's K6 (b) re-instates).
 #[derive(Debug)]
 pub struct ProjectLock {
     /// The file the system's lock is held on: `mcp.lock` on POSIX, `mcp.held` on Windows.
@@ -652,11 +685,34 @@ pub struct ProjectLock {
 }
 
 impl ProjectLock {
+    /// Takes the lock of the project whose build directory is `build` for `command` — the
+    /// writer's floor —, or, when another process holds it, answers the read-only floor naming that
+    /// process (ADR-035 K6 (b); slice WS-MV5): its pid from `mcp.lock` and what it is from
+    /// `mcp.writer` ([`describe`](Self::describe)). No start is refused for the lock.
+    pub fn take_or_mark(build: &Path, command: &'static str) -> Result<Floor, String> {
+        match Self::take(build, command) {
+            Ok(lock) => Ok(Floor::Writer(lock)),
+            Err(Taken::Held(holder)) => Ok(Floor::ReadOnly(holder)),
+            Err(Taken::Failed(message)) => Err(message),
+        }
+    }
+
+    /// Says what the holder is and how to reach it, in `mcp.writer` beside the lock, for a second
+    /// process to name (ADR-035 K6 (b); slice WS-MV5): `manytalk mcp` over stdio, `manytalk serve`
+    /// on its port. Written by the holder alone; a failure costs only the words.
+    pub fn describe(&self, text: &str) {
+        if let Some(build) = self.path.parent() {
+            describe_writer(build, text);
+        }
+    }
+
     /// Takes the lock of the project whose build directory is `build` (created when missing) for
-    /// `command` (`mcp` or `serve`), whose notes on standard error it names.
-    pub fn take(build: &Path, command: &'static str) -> Result<ProjectLock, String> {
-        std::fs::create_dir_all(build)
-            .map_err(|error| format!("cannot create {}: {error}", build.display()))?;
+    /// `command` (`mcp` or `serve`), whose notes on standard error it names; when another process
+    /// holds it, [`Taken::Held`] names that process.
+    fn take(build: &Path, command: &'static str) -> Result<ProjectLock, Taken> {
+        std::fs::create_dir_all(build).map_err(|error| {
+            Taken::Failed(format!("cannot create {}: {error}", build.display()))
+        })?;
         let path = build.join(LOCK_FILE);
         let open = |at: &Path| {
             File::options()
@@ -674,7 +730,7 @@ impl ProjectLock {
         #[cfg(not(windows))]
         let held = path.clone();
         #[cfg_attr(windows, allow(unused_mut))]
-        let mut file = open(&held)?;
+        let mut file = open(&held).map_err(Taken::Failed)?;
         match file.try_lock() {
             Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => {
@@ -685,16 +741,18 @@ impl ProjectLock {
                         || "another process".to_string(),
                         |pid| format!("process {pid}"),
                     );
-                return Err(format!(
-                    "the project's lock {} is held by {holder}, another manytalk serving this project's MCP endpoint (manytalk mcp, or manytalk serve --mcp: a second Claude Code session in it?); refused",
-                    path.display()
-                ));
+                let what = std::fs::read_to_string(build.join(WRITER_FILE))
+                    .ok()
+                    .map(|text| text.trim().to_string())
+                    .filter(|text| !text.is_empty() && !text.contains(['\n', '\r']))
+                    .unwrap_or_else(|| "another manytalk serving this project".to_string());
+                return Err(Taken::Held(format!("{holder} — {what}")));
             }
             Err(std::fs::TryLockError::Error(error)) => {
-                return Err(format!(
+                return Err(Taken::Failed(format!(
                     "cannot lock the project's lock {}: {error}",
                     held.display()
-                ));
+                )));
             }
         }
         // The pid's file: the locked file on POSIX; on Windows `mcp.lock`, opened once the lock on
@@ -702,7 +760,7 @@ impl ProjectLock {
         // this block (the review's m1).
         {
             #[cfg(windows)]
-            let mut pid_file = open(&path)?;
+            let mut pid_file = open(&path).map_err(Taken::Failed)?;
             #[cfg(windows)]
             let pid_file = &mut pid_file;
             #[cfg(not(windows))]
@@ -723,12 +781,14 @@ impl ProjectLock {
                 .and_then(|()| writeln!(pid_file, "{}", std::process::id()))
                 .and_then(|()| pid_file.flush())
                 .map_err(|error| {
-                    format!(
+                    Taken::Failed(format!(
                         "cannot write the project's lock {}: {error}",
                         path.display()
-                    )
+                    ))
                 })?;
         }
+        // What the holder is, said once it is known (describe); a previous holder's words go.
+        describe_writer(build, "");
         Ok(ProjectLock {
             file,
             path,
@@ -762,8 +822,33 @@ impl ProjectLock {
                 self.path.display()
             );
         }
+        if let Some(build) = self.path.parent() {
+            describe_writer(build, "");
+        }
         let _ = self.file.unlock();
     }
+}
+
+/// Why the lock was not taken.
+#[derive(Debug)]
+enum Taken {
+    /// Another process holds it: who, in words.
+    Held(String),
+    /// The lock could not be opened, locked or written.
+    Failed(String),
+}
+
+/// Writes `text` — what the holder of the project's lock is, empty when none — to `mcp.writer`
+/// under the build directory `build` (slice WS-MV5); a failure costs only the words.
+pub(crate) fn describe_writer(build: &Path, text: &str) {
+    let _ = std::fs::write(
+        build.join(WRITER_FILE),
+        if text.is_empty() {
+            String::new()
+        } else {
+            format!("{text}\n")
+        },
+    );
 }
 
 /// The pid a temporary file of an interrupted write names, when `name` is one:
@@ -839,7 +924,7 @@ pub(crate) fn remove_readonly_leftovers(build: &Path, command: &str) {
 /// directories (C.3): `.<name>.writing-<pid>-<n>` of a process that is gone. One of a live
 /// process — another command's write in progress — stays, and so does one whose process cannot be
 /// told. Answers the files removed.
-pub fn remove_leftover_temporaries(root: &Path) -> Vec<PathBuf> {
+pub(crate) fn remove_leftover_temporaries(root: &Path) -> Vec<PathBuf> {
     let mut removed = Vec::new();
     let mut dirs = vec![root.to_path_buf()];
     if let Ok(entries) = std::fs::read_dir(root) {
@@ -1457,17 +1542,26 @@ fn restart_request(session: &Session, answer: Oop) -> Option<String> {
 /// `--list-tools` (H.5): the tool table of a fresh image, one definition a line.
 fn list_tools(args: &McpArgs) -> Result<ExitCode, String> {
     let (project, _) = resolve_project(&args.project)?;
-    // The review's n4: a project's image is built into its build directory under its lock.
-    let lock = match &project {
-        Some(project) => Some(ProjectLock::take(
+    // The review's n4: a project's image is built into its build directory under its lock; since
+    // slice WS-MV5 one another process holds builds an image of its own (K.7).
+    let floor = match &project {
+        Some(project) => Some(ProjectLock::take_or_mark(
             &project.project.dir.join("build"),
             "mcp",
         )?),
         None => None,
     };
-    let image = match &project {
-        Some(project) => crate::project::build_for(project, "mcp")?,
-        None => ensure_image(args.image.as_deref(), "mcp")?,
+    let image = match (&project, &floor) {
+        (Some(project), Some(Floor::ReadOnly(_))) => {
+            crate::project::build_for_at(project, "mcp", &crate::project::readonly_image(project))?
+        }
+        (Some(project), _) => crate::project::build_for(project, "mcp")?,
+        (None, _) => ensure_image(args.image.as_deref(), "mcp")?,
+    };
+    let _own_image = matches!(floor, Some(Floor::ReadOnly(_))).then(|| OwnImage(image.clone()));
+    let lock = match floor {
+        Some(Floor::Writer(lock)) => Some(lock),
+        _ => None,
     };
     let mut session =
         Session::open_with(&image, false, &args.runtime).map_err(|error| error.to_string())?;
@@ -1604,22 +1698,44 @@ mod tests {
     }
 
     #[test]
-    fn the_lock_is_held_once_and_released() {
+    fn the_lock_is_held_once_and_marks_a_second_process_read_only() {
         let build = scratch("lock").join("build");
-        let lock = ProjectLock::take(&build, "mcp").unwrap();
+        let Floor::Writer(lock) = ProjectLock::take_or_mark(&build, "mcp").unwrap() else {
+            panic!("the first take writes");
+        };
         assert_eq!(
             std::fs::read_to_string(lock.path()).unwrap().trim(),
             std::process::id().to_string()
         );
-        // A second take — another open file description, as a second process has — is refused.
-        let error = ProjectLock::take(&build, "mcp").unwrap_err();
+        // A second take — another open file description, as a second process has — is refused
+        // no start: it serves read-only, naming the holder and what it said it is (slice WS-MV5).
+        let Floor::ReadOnly(writer) = ProjectLock::take_or_mark(&build, "mcp").unwrap() else {
+            panic!("the second take reads only");
+        };
+        assert_eq!(
+            writer,
+            format!(
+                "process {} — another manytalk serving this project",
+                std::process::id()
+            )
+        );
+        lock.describe("manytalk serve on port 8796, the browser tools");
+        let Floor::ReadOnly(writer) = ProjectLock::take_or_mark(&build, "mcp").unwrap() else {
+            panic!("the third take reads only");
+        };
         assert!(
-            error.contains("is held by") && error.contains("refused"),
-            "{error}"
+            writer.ends_with("— manytalk serve on port 8796, the browser tools"),
+            "{writer}"
         );
         lock.release();
         assert_eq!(std::fs::read_to_string(build.join(LOCK_FILE)).unwrap(), "");
-        let again = ProjectLock::take(&build, "mcp").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(build.join(WRITER_FILE)).unwrap(),
+            ""
+        );
+        let Floor::Writer(again) = ProjectLock::take_or_mark(&build, "mcp").unwrap() else {
+            panic!("the lock released, the next start writes");
+        };
         again.release();
         let _ = std::fs::remove_dir_all(build.parent().unwrap());
     }

@@ -4851,6 +4851,18 @@ its extension file in every known package directory, two paths a package, a miss
 `lstat`. The bases hold the sources root's bytes in memory. A large root's reading on a quiet
 machine is left to WS-MC4's Windows visit and a later round.
 
+**Checks** (the release machine, 2026-11-24 19:50, shared with other slices; no timed runs):
+`cargo test -p manytalk` — the binary's 109 unit tests, `tests/mcp.rs` 18, `tests/serve.rs` 37,
+`tests/journal.rs` 5, `tests/project.rs` 5, `tests/cli.rs` 4 —, `mt-interp`'s primitive table and
+`mt-tx`'s effect classes; the image suite once on a fresh image under the reference executor
+(2 035 tests, 1 905 passed, 130 skipped, none failed), `Web-Tools`, `Mcp-Server`, `Web-Server` and
+the notifier's, registry's and manager's tests under `--parallel` (376 passed); `manytalk lint
+corpus`; the browser legs default, `--edit`, `--menus` and `--disk` on the release binary; clippy
+(`-D warnings`, all targets) of `manytalk`, `mt-interp` and `mt-tx` for macOS and of `manytalk` for
+`x86_64-pc-windows-msvc`, rustdoc (`-D warnings`) of `manytalk` for both, rustfmt;
+`tools/docs_check.py`, `tools/cli_doc_check.py`, `tools/plugin_check.py` (all ten checks) and the
+tools' tests of the browser check, the release gate, the plugin check and the documents' checks.
+
 **For the others.** WS-RJ2's supervisor wraps the body as it is: `Body` gains `read_only`, which the
 front sets from the lock's floor; a read-only child opens no journal. WS-MV3b's browser approval
 answers `adopt_changes`' approval through `settle:…` as it answers a write's.

@@ -117,16 +117,18 @@
 //! project's lock too; slice WS-K38); standard error names the MCP token's file, never the token.
 //! `Host` is checked on every route and `Origin` on `/ws` and `/mcp` (`HttpRequestHandler`).
 //!
-//! **The project's lock** (C.3; slice WS-MC3b, n6 of WS-MC3's review): under `--project --mcp` the
-//! command takes `<dir>/build/mcp.lock` before it builds, as `manytalk mcp --project` does
-//! ([`crate::mcp::ProjectLock`]), so that one MCP endpoint writes a project's sources: a second
-//! Claude Code session attaches to this server over HTTP, and a `manytalk mcp --project` or a
-//! second `serve --project --mcp` for the project is refused at once, naming the holder. The clean
-//! stop releases it, and so do a start that fails and a standard output whose reader went away at
-//! the serving line (slice WS-K38); a process that ends otherwise leaves its pid, and the system's
-//! lock goes with it. `serve --project` without `--mcp`, the browser alone, takes none, as before:
-//! the administrator's decision D139 withdrew slice WS-K38's lock for it ("There should be no
-//! project lock"; the lock's replacement is slice WS-MV0's design).
+//! **The project's lock** (C.3; slice WS-MC3b, n6 of WS-MC3's review; since slice WS-MV5 a marker,
+//! ADR-035 K.7, K6 (b)): under every `--project`, `--mcp` or not, the command takes
+//! `<dir>/build/mcp.lock` before it builds, as `manytalk mcp --project` does
+//! ([`crate::mcp::ProjectLock::take_or_mark`]), so that one process writes a project's sources: a
+//! second Claude Code session attaches to this server over HTTP. The lock refuses no start (the
+//! administrator's decision D139: "There should be no project lock"): a second `serve --project`
+//! or a `manytalk mcp --project` for the project serves it read-only, naming this process — what
+//! it is and its port, from `<dir>/build/mcp.writer` — in its banner, `image_info` and every
+//! refusal of a write; when this process ends, the next start writes. The clean stop releases
+//! it, and so do a start that fails and a standard output whose reader went away at the serving
+//! line (slice WS-K38); a process that ends otherwise leaves its pid, and the system's lock goes
+//! with it.
 //!
 //! # Signals (D134; slice WS-MC3b)
 //!
@@ -756,19 +758,46 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     // under `--project --mcp`, the project's lock.
     let tokens = Tokens::make(args.mcp)?;
     let project = crate::project::resolve(&args.project)?;
-    // C.3's lock (slice WS-MC3b; n6 of WS-MC3's review): one MCP endpoint writes a project's
-    // sources, whether `manytalk mcp` serves it over stdio or this command over HTTP — a second
-    // Claude Code session attaches to this server, or is refused by the lock as `manytalk mcp`
-    // refuses it. A browser-only server takes none (the administrator's decision D139).
-    let lock = match (&project, args.mcp) {
-        (Some(project), true) => Some(crate::mcp::ProjectLock::take(
+    // C.3's lock (slice WS-MC3b; n6 of WS-MC3's review), since slice WS-MV5 a marker taken under
+    // every `--project`, a browser-only server's included, that refuses no start (ADR-035 K.7,
+    // K6 (b); the administrator's decisions D139 and D140): the process that takes it writes the
+    // project — a second Claude Code session attaches to it —, one that finds it held serves the
+    // project read-only, naming the writer, and keeps no journal.
+    let (lock, read_only) = match &project {
+        Some(project) => match crate::mcp::ProjectLock::take_or_mark(
             &project.project.dir.join("build"),
             "serve",
-        )?),
-        _ => None,
+        )? {
+            crate::mcp::Floor::Writer(lock) => {
+                lock.describe(if args.mcp {
+                    "manytalk serve --mcp, starting"
+                } else {
+                    "manytalk serve, the browser tools, starting"
+                });
+                (Some(lock), None)
+            }
+            crate::mcp::Floor::ReadOnly(writer) => {
+                errln!(
+                    "manytalk serve: {writer} writes this project; this process serves it read-only (ADR-035 K.7): it browses, evaluates and tests, and refuses every write"
+                );
+                (None, Some(writer))
+            }
+        },
+        None => (None, None),
     };
     if let Some(project) = &project {
         crate::mcp::remove_readonly_leftovers(&project.project.dir.join("build"), "serve");
+        // The writer removes the temporaries an interrupted write left (C.3), as `manytalk mcp`
+        // does; a read-only process removes none.
+        if lock.is_some() {
+            for removed in crate::mcp::remove_leftover_temporaries(&project.project.sources_root())
+            {
+                errln!(
+                    "manytalk serve: removed {}, a temporary file an interrupted write left",
+                    removed.display()
+                );
+            }
+        }
     }
     let mut files = TokenFiles::catching_signals();
     // A reader of standard output or standard error that goes away from here on ends the process
@@ -785,7 +814,13 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
             release(&lock);
         })));
     }
-    let result = serve_with(args, project.as_ref(), None, &tokens, &mut files);
+    let result = serve_with(
+        args,
+        project.as_ref(),
+        read_only.as_deref(),
+        &tokens,
+        &mut files,
+    );
     // A start that failed leaves no token file behind; a clean stop removes them too, and so does
     // a serving line whose reader went away (slice WS-K38); each releases the lock when there is
     // one.
@@ -968,6 +1003,22 @@ fn serve_with(
     // The token files (D.3), before the serving line, so that a script that read it finds them.
     let port = port_of(&url)
         .ok_or_else(|| "the server could not start: no port in its URL".to_string())?;
+    // The writer says how to reach it, for a second process that serves the project read-only
+    // (ADR-035 K6 (b); slice WS-MV5): attach to this server.
+    if let (Some(project), None) = (project, read_only) {
+        crate::mcp::describe_writer(
+            &project.project.dir.join("build"),
+            &if args.mcp {
+                format!(
+                    "manytalk serve --mcp on port {port}: attach to its server to write (http://127.0.0.1:{port}/mcp; manytalk mcp header --port {port} gives its MCP token)"
+                )
+            } else {
+                format!(
+                    "manytalk serve on port {port}, the browser tools: write in its page, or stop it"
+                )
+            },
+        );
+    }
     if let Some(path) = &args.token_file {
         files.write(path, "--token-file", &url)?;
     }
