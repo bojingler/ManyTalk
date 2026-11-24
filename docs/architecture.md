@@ -2514,3 +2514,11 @@ WS-K38 `SIGHUP` too) has set the flag of D127's handler, removes the token files
 process as the signal would have (the administrator's decision D134); `NetSocket` reads in time
 proportional to a read's length — its buffer slides or doubles, and a long count is read in chunks
 kept as they arrive, so that its memory follows what arrived —, and only `/mcp` reads a body.
+
+*The Claude Code plugin (ADR-035 H; slice WS-CC1, 2026-11-24).* Nothing of the runtime:
+`claude-code/` is a marketplace of one plugin, `manytalk`, whose server `image` is
+`manytalk mcp --project` for the session's project, with six skills and the evals, shipped in the
+release archive. It is held to the release by `tools/plugin_check.py` in `scripts/check.sh`: the
+manifests at the workspace's version, the tools the skills name in the image's table
+(`manytalk mcp --list-tools`), the skills' examples evaluated, the server's instructions within
+their bound ([Claude Code](claude-code.md)).

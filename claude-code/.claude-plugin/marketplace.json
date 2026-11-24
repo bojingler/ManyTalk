@@ -1,0 +1,16 @@
+{
+  "name": "manytalk",
+  "owner": {
+    "name": "ManyTalk"
+  },
+  "description": "ManyTalk's own marketplace, read in place from a release's claude-code directory: the plugin manytalk.",
+  "version": "0.5.0",
+  "plugins": [
+    {
+      "name": "manytalk",
+      "source": "./plugins/manytalk",
+      "description": "Develop ManyTalk applications with a live image: the image's MCP server and the skills for its workflow, language, concurrency, testing, diagnostics and converting.",
+      "category": "development"
+    }
+  ]
+}

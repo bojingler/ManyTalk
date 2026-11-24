@@ -1,0 +1,564 @@
+"""Tests for tools/plugin_check.py, the check of the Claude Code plugin ``manytalk`` (ADR-035 H.5;
+slice WS-CC1): the repository's own plugin through the checks that need no binary, and a small
+plugin in a temporary tree through every check, against a stand-in for the ``manytalk`` binary
+(a Python script answering ``mcp --list-tools``, ``run --eval``, ``mcp --project``, ``inspect``
+and ``build`` from a table) — the plugin passing, and each failure the check must report. The
+``claude plugin validate`` step is tested with a stand-in ``claude`` on ``PATH``: skipped without
+``MT_PLUGIN_VALIDATE=1``, run over the marketplace and the plugin with it. No test runs the real
+``claude``."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import stat
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from helpers import REPO
+
+import plugin_check
+
+WINDOWS = os.name == "nt"
+PREFIX = "mcp__plugin_manytalk_image__"
+
+LISTING = [
+    {"name": "image_info", "title": "Image information", "description": "What this image is.",
+     "annotations": {"readOnlyHint": True, "idempotentHint": True, "destructiveHint": False,
+                     "openWorldHint": False},
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "save_method", "title": "Save a method", "description": "Compile and save a method.",
+     "annotations": {"readOnlyHint": False, "idempotentHint": True, "destructiveHint": True,
+                     "openWorldHint": False},
+     "inputSchema": {"type": "object", "required": ["class", "source"],
+                     "properties": {"source": {"type": "string", "description": "The source."},
+                                    "class": {"type": "string", "description": "The class."},
+                                    "epoch": {"type": "integer", "description": "The epoch."}}}},
+    {"name": "export_tonel", "title": "Export Tonel", "description": "A class's text.",
+     "annotations": {"readOnlyHint": True, "idempotentHint": True, "destructiveHint": False,
+                     "openWorldHint": False},
+     "_meta": {"anthropic/maxResultSizeChars": 200000},
+     "inputSchema": {"type": "object", "properties": {
+         "class": {"type": "string", "description": "A class name."}}}},
+]
+INSTRUCTIONS = ("This server is a live ManyTalk image of the application project PluginCheck. "
+                "With the ManyTalk plugin, use the manytalk:workflow skill first. Toolset 1.")
+
+# The stand-in binary: its answers come from the JSON file PLUGIN_CHECK_STUB names.
+STUB = textwrap.dedent('''
+    import json, os, sys
+    from pathlib import Path
+    config = json.loads(Path(os.environ["PLUGIN_CHECK_STUB"]).read_text(encoding="utf-8"))
+    args = sys.argv[1:]
+    if args[:2] == ["mcp", "--list-tools"]:
+        for definition in config["listing"]:
+            print(json.dumps(definition))
+        sys.exit(0)
+    if args[:1] == ["run"]:
+        source = args[args.index("--eval") + 1]
+        status, out, err = config["evals"].get(source, [1, "", "unknown doit " + source])
+        sys.stdout.write(out)
+        sys.stderr.write(err)
+        sys.exit(status)
+    if args[:2] == ["mcp", "--project"]:
+        for line in sys.stdin:
+            message = json.loads(line)
+            if "id" not in message:
+                continue
+            if message["method"] == "initialize":
+                result = {"instructions": config["instructions"],
+                          "serverInfo": {"name": "manytalk", "version": config["version"]}}
+            elif message["method"] == "resources/list":
+                result = {"resources": [{"uri": "manytalk://image", "name": "image",
+                                         "description": "What image_info answers."}]}
+            else:
+                result = {"resourceTemplates": [{"uriTemplate": "manytalk://class/{name}",
+                                                 "name": "class", "title": "A class's text"}]}
+            print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}))
+        sys.exit(0)
+    if args[:1] == ["inspect"]:
+        broken = any("BROKEN" in p.read_text(encoding="utf-8")
+                     for p in Path(args[1]).rglob("*.st"))
+        sys.exit(1 if broken else 0)
+    if args[:2] == ["build", "--project"]:
+        sys.exit(0 if (Path(args[2]) / "project.st").is_file() else 1)
+    if args[:1] == ["build"]:
+        Path(args[args.index("-o") + 1]).write_text("image", encoding="utf-8")
+        sys.exit(0)
+    sys.exit(2)
+''').lstrip("\n")
+
+SKILL = textwrap.dedent('''
+    ---
+    name: {name}
+    description: >-
+      What {name} teaches, front-loaded. Use when it fits.
+    {extra}---
+
+    # {name}
+
+    Use `save_method` through the tools; see [the details](references/details.md).
+
+    ```smalltalk run
+    3 + 4
+    "=> 7"
+    ```
+''').lstrip("\n")
+
+GRADER = "---\ntype: tool_used\ntool: Skill\ninput_match: '\"skill\"'\n---\n"
+
+
+class Fixture:
+    """A tree with a small plugin that passes every check, and the stand-in's table."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.write("Cargo.toml", '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "0.6.0"\n')
+        self.write(".gitignore", "# Claude Code artifacts (decision D7)\n.claude/\n.remember/\n"
+                                 "CLAUDE.md\nplans/\n\n# Build outputs\n/target/\n")
+        self.write("claude-code/.claude-plugin/marketplace.json", json.dumps({
+            "name": "manytalk", "owner": {"name": "ManyTalk"}, "version": "0.6.0",
+            "plugins": [{"name": "manytalk", "source": "./plugins/manytalk"}]}))
+        self.write("claude-code/plugins/manytalk/.claude-plugin/plugin.json", json.dumps({
+            "name": "manytalk", "version": "0.6.0", "description": "The plugin.",
+            "author": {"name": "ManyTalk"},
+            "userConfig": {"manytalk": {"type": "string", "title": "The binary",
+                                        "description": "The binary.", "default": "manytalk"}}}))
+        self.write("claude-code/plugins/manytalk/.mcp.json", json.dumps({"mcpServers": {"image": {
+            "command": "${user_config.manytalk}",
+            "args": ["mcp", "--project", "${CLAUDE_PROJECT_DIR}"], "timeout": 1560000}}}))
+        read_only = "".join(f"  - {PREFIX}{name}\n" for name in ("image_info", "export_tonel"))
+        for name in plugin_check.SKILLS:
+            extra = f"allowed-tools:\n{read_only}" if name == "workflow" else ""
+            text = SKILL.format(name=name, extra=extra)
+            if name == "workflow":
+                text += "\nEvery tool: [references/tools.md](references/tools.md).\n"
+            self.write(f"{plugin_check.SKILLS_DIR.as_posix()}/{name}/SKILL.md", text)
+            self.write(f"{plugin_check.SKILLS_DIR.as_posix()}/{name}/references/details.md",
+                       f"# Details\n\nThe `export_tonel` tool.\n")
+        self.write("docs/claude-code.md", "# The plugin\n\nCall `image_info` first.\n")
+        evals = plugin_check.EVALS_DIR.as_posix()
+        self.write(f"{evals}/first-case/prompt.md", "---\ntags: [mock]\nmax_turns: 10\n---\n\n"
+                                                    "Add a method.\n")
+        self.write(f"{evals}/first-case/case.yaml", 'schema_version: "1.1"\nname: first-case\n'
+                                                    "context:\n  scaffold_script: scratch-project.sh\n")
+        self.write(f"{evals}/first-case/graders/skill.md", GRADER)
+        self.write(f"{evals}/first-case/graders/saved.md",
+                   f"---\ntype: tool_used\ntool: {PREFIX}save_method\n---\n")
+        self.write(f"{evals}/mocks/image/image_info.md", '{"release": "0.6.0"}\n')
+        self.write(f"{evals}/mocks/image/_server.md", "---\ntype: agent\ntools: [save_method]\n---\n\n"
+                   f"Answer as the image.\n\n{plugin_check.SOURCES_BEGIN}\n{plugin_check.SOURCES_END}\n")
+        self.write("examples/shapes/project.st", "Project { #name : 'Shapes' }\n")
+        self.write("examples/shapes/src/Shapes/package.st", "Package { #name : #Shapes }\n")
+        self.write("corpus/Kernel-Objects/package.st", "Package { #name : #'Kernel-Objects' }\n")
+        self.stub = self.write("stub/manytalk.py", STUB)
+        self.config = {"listing": LISTING, "instructions": INSTRUCTIONS, "version": "0.6.0",
+                       "evals": {"3 + 4": [0, "7\n", ""],
+                                 "McpEndpoint stdioTimeoutMaximum": [0, "1500\n", ""]}}
+        self.save_config()
+
+    def write(self, rel: str, text: str) -> Path:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        return path
+
+    def save_config(self) -> None:
+        self.write("stub/config.json", json.dumps(self.config))
+
+    def check(self, *extra: str) -> tuple[int, str]:
+        out = io.StringIO()
+        environ = {"PLUGIN_CHECK_STUB": str(self.root / "stub" / "config.json")}
+        with mock.patch.dict(os.environ, environ), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(out):
+            status = plugin_check.main(["--root", str(self.root), "--manytalk", str(self.stub),
+                                        "--kernel", str(self.root / "corpus"), "--jobs", "2",
+                                        *extra])
+        return status, out.getvalue()
+
+    def generate(self) -> None:
+        status, out = self.check("--write")
+        assert "generated: written" in out, out
+
+
+class PluginCheckTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.fixture = Fixture(self.tmp)
+        self.environ = mock.patch.dict(os.environ)
+        self.environ.start()
+        os.environ.pop("MT_PLUGIN_VALIDATE", None)
+
+    def tearDown(self) -> None:
+        self.environ.stop()
+        self._tmp.cleanup()
+
+    def assertFails(self, needle: str, *extra: str) -> str:
+        status, out = self.fixture.check(*extra)
+        self.assertEqual(status, 1, out)
+        self.assertIn(needle, out)
+        return out
+
+    # --- The repository's own plugin ---------------------------------------------------------
+
+    def test_the_repositorys_plugin_passes_the_static_checks(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = plugin_check.main(["--root", str(REPO), "--static"])
+        self.assertEqual(status, 0, out.getvalue())
+        self.assertIn("plugin_check: validate: skipped", out.getvalue())
+
+    def test_the_repositorys_workflow_skill_grants_read_only_tools_alone(self):
+        text = (REPO / plugin_check.SKILLS_DIR / "workflow" / "SKILL.md").read_text(encoding="utf-8")
+        front, _ = plugin_check.parse_front_matter(text)
+        listing = json.loads((REPO / plugin_check.TOOLS_JSON).read_text(encoding="utf-8"))["tools"]
+        read_only = {PREFIX + d["name"] for d in listing if d["annotations"].get("readOnlyHint")}
+        self.assertEqual(set(front["allowed-tools"]), read_only)
+        self.assertNotIn(PREFIX + "evaluate", front["allowed-tools"])
+
+    # --- A fixture plugin --------------------------------------------------------------------
+
+    def test_a_complete_plugin_passes_every_check(self):
+        self.fixture.generate()
+        status, out = self.fixture.check()
+        self.assertEqual(status, 0, out)
+        for check in ("manifests", "layout", "skills", "instructions", "generated", "tools",
+                      "examples", "scratch", "evals"):
+            self.assertIn(f"plugin_check: {check}: ok", out)
+        self.assertIn("plugin_check: validate: skipped: MT_PLUGIN_VALIDATE=1", out)
+        tools_md = (self.tmp / plugin_check.TOOLS_MD).read_text(encoding="utf-8")
+        self.assertIn("| `save_method` | `class`, `source`, `epoch`? | destructive, idempotent |",
+                      tools_md)
+        self.assertIn("- Its result may hold up to 200000 characters", tools_md)
+        self.assertIn("| `manytalk://class/{name}` | class | A class's text |", tools_md)
+        tools = json.loads((self.tmp / plugin_check.TOOLS_JSON).read_text(encoding="utf-8"))
+        self.assertEqual([d["name"] for d in tools["tools"]], ["image_info", "save_method",
+                                                                "export_tonel"])
+        script = (self.tmp / plugin_check.SCAFFOLD).read_text(encoding="utf-8")
+        self.assertIn("cat > 'src/Shapes/package.st' <<'MANYTALK_EOF'", script)
+        case_copy = self.tmp / plugin_check.EVALS_DIR / "first-case" / "scratch-project.sh"
+        self.assertEqual(case_copy.read_text(encoding="utf-8"), script)
+        server = (self.tmp / plugin_check.SERVER_MOCK).read_text(encoding="utf-8")
+        self.assertIn("### `src/Shapes/package.st`", server)
+
+    def test_without_the_binary_the_check_says_so(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            status = plugin_check.main(["--root", str(self.tmp), "--manytalk",
+                                        str(self.tmp / "missing" / "manytalk")])
+        self.assertEqual(status, 2)
+        self.assertIn("no manytalk binary at", err.getvalue())
+
+    def test_a_version_other_than_the_workspaces_fails(self):
+        self.fixture.generate()
+        self.fixture.write("Cargo.toml", '[workspace.package]\nversion = "0.7.0"\n')
+        self.fixture.config["version"] = "0.7.0"
+        self.fixture.save_config()
+        out = self.assertFails("version '0.6.0', not the workspace's '0.7.0'")
+        self.assertIn("marketplace.json", out)
+        self.assertIn("plugin.json", out)
+
+    def test_a_timeout_outside_the_bounds_fails(self):
+        self.fixture.generate()
+        self.fixture.write("claude-code/plugins/manytalk/.mcp.json", json.dumps({"mcpServers": {
+            "image": {"command": "${user_config.manytalk}",
+                      "args": ["mcp", "--project", "${CLAUDE_PROJECT_DIR}"],
+                      "timeout": 1500000}}}))
+        self.assertFails("must exceed the image's stdio bound of a call, 1500 s")
+
+    def test_an_undeclared_user_config_option_fails(self):
+        self.fixture.generate()
+        self.fixture.write("claude-code/plugins/manytalk/.mcp.json", json.dumps({"mcpServers": {
+            "image": {"command": "${user_config.binary}",
+                      "args": ["mcp", "--project", "${CLAUDE_PROJECT_DIR}"], "timeout": 1560000}}}))
+        self.assertFails("${user_config.binary} names no userConfig option")
+
+    def test_a_file_a_guard_entry_names_fails(self):
+        self.fixture.generate()
+        self.fixture.write("claude-code/plugins/manytalk/CLAUDE.md", "# no\n")
+        self.fixture.write("claude-code/plugins/manytalk/skills/workflow/.claude/settings.json", "{}")
+        out = self.assertFails("a guard entry of .gitignore names 'CLAUDE.md'")
+        self.assertIn("names '.claude'", out)
+
+    def test_a_long_skill_and_a_long_description_fail(self):
+        self.fixture.generate()
+        path = self.tmp / plugin_check.SKILLS_DIR / "language" / "SKILL.md"
+        path.write_text(path.read_text(encoding="utf-8") + "line\n" * 500, encoding="utf-8")
+        long = "x" * 1600
+        self.fixture.write(f"{plugin_check.SKILLS_DIR.as_posix()}/testing/SKILL.md",
+                           SKILL.format(name="testing", extra="").replace(
+                               "What testing teaches, front-loaded. Use when it fits.", long))
+        out = self.assertFails("lines; a SKILL.md stays under 500")
+        self.assertIn("the listing cuts at 1536", out)
+
+    def test_a_skill_named_otherwise_and_an_unlinked_reference_fail(self):
+        self.fixture.generate()
+        self.fixture.write(f"{plugin_check.SKILLS_DIR.as_posix()}/converting/SKILL.md",
+                           SKILL.format(name="convert", extra=""))
+        self.fixture.write(f"{plugin_check.SKILLS_DIR.as_posix()}/diagnostics/references/more.md",
+                           "# More\n")
+        out = self.assertFails("name 'convert', not its directory's 'converting'")
+        self.assertIn("references/more.md is not linked from it", out)
+
+    def test_the_workflow_skills_allowed_tools_must_be_the_read_only_tools(self):
+        self.fixture.generate()
+        self.fixture.write(f"{plugin_check.SKILLS_DIR.as_posix()}/workflow/SKILL.md",
+                           SKILL.format(name="workflow",
+                                        extra=f"allowed-tools: {PREFIX}image_info "
+                                              f"{PREFIX}save_method\n"))
+        out = self.assertFails("allowed-tools must be the image's read-only tools")
+        self.assertIn("missing ['mcp__plugin_manytalk_image__export_tonel']", out)
+        self.assertIn("extra ['mcp__plugin_manytalk_image__save_method']", out)
+
+    def test_a_tool_the_image_lacks_fails_wherever_it_is_named(self):
+        self.fixture.generate()
+        self.fixture.write(f"{plugin_check.SKILLS_DIR.as_posix()}/testing/references/details.md",
+                           "# Details\n\nCall `run_all_tests`, then `mcp__plugin_manytalk_image__"
+                           "load_sources`.\n\n```text\nnot_a_tool inside a block\n```\n")
+        self.fixture.write("docs/claude-code.md", "# The plugin\n\nNo `user_config` here, "
+                                                  "but `old_tool` is gone.\n")
+        self.fixture.write(f"{plugin_check.EVALS_DIR.as_posix()}/mocks/image/load_sources.md", "x\n")
+        out = self.assertFails("names the tool 'run_all_tests'")
+        self.assertIn("names the tool 'load_sources'", out)
+        self.assertIn("docs/claude-code.md:3: names the tool 'old_tool'", out)
+        self.assertIn("mocks 'load_sources'", out)
+        self.assertNotIn("not_a_tool", out)
+        self.assertNotIn("'user_config'", out)
+
+    def test_a_stale_tools_md_fails_until_it_is_written(self):
+        self.fixture.generate()
+        changed = json.loads(json.dumps(LISTING))
+        changed[1]["description"] = "Compile a method, install it and write it to the files."
+        self.fixture.config["listing"] = changed
+        self.fixture.save_config()
+        out = self.assertFails("tools.md: not the rendering of the image's table")
+        self.assertIn("_tools.json: not the rendering", out)
+        self.fixture.generate()
+        status, out = self.fixture.check()
+        self.assertEqual(status, 0, out)
+
+    def test_a_tool_removed_from_the_image_fails_the_skills_that_name_it(self):
+        self.fixture.generate()
+        self.fixture.config["listing"] = LISTING[:2]
+        self.fixture.save_config()
+        self.fixture.generate()
+        out = self.assertFails("names the tool 'export_tonel', which the image's table lacks")
+        self.assertIn("allowed-tools must be the image's read-only tools", out)
+
+    def test_an_example_that_prints_something_else_fails(self):
+        self.fixture.generate()
+        self.fixture.config["evals"]["3 + 4"] = [0, "8\n", ""]
+        self.fixture.save_config()
+        self.assertFails("printed ['8'], the example shows ['7']")
+
+    def test_refused_and_tonel_examples(self):
+        self.fixture.generate()
+        body = textwrap.dedent('''
+            # Details
+
+            ```smalltalk refused
+            | x | x := 1. x := 2
+            "=> is assigned more than once"
+            ```
+
+            ```smalltalk refused
+            3 + 4
+            "=> anything"
+            ```
+
+            ```tonel
+            Class {
+            	#name : #Fine,
+            	#superclass : #IdentityObject
+            }
+            ```
+
+            ```tonel
+            Class { BROKEN
+            ```
+
+            ```smalltalk run
+            ""Hello"" , ""World""
+            "=> 'say ""hi""'"
+            ```
+        ''').lstrip("\n")
+        self.fixture.write(f"{plugin_check.SKILLS_DIR.as_posix()}/language/references/details.md",
+                           body)
+        self.fixture.config["evals"]["| x | x := 1. x := 2"] = [
+            1, "", "1:15: `x` is assigned more than once, but …\n"]
+        self.fixture.config["evals"]['""Hello"" , ""World""'] = [0, "'say \"hi\"'\n", ""]
+        self.fixture.save_config()
+        out = self.assertFails("evaluated (exit 0, '7'); the example shows it refused")
+        self.assertIn("the Tonel example does not read", out)
+        self.assertEqual(out.count("details.md:"), 2, out)
+
+    def test_an_example_without_a_result_fails(self):
+        self.fixture.generate()
+        self.fixture.write(f"{plugin_check.SKILLS_DIR.as_posix()}/language/references/details.md",
+                           "# Details\n\n```smalltalk run\n3 + 4\n```\n")
+        self.assertFails("shows no \"=> …\" line")
+
+    def test_instructions_over_the_bound_cut_or_without_the_workflow_skill_fail(self):
+        self.fixture.generate()
+        self.fixture.config["instructions"] = "x" * 1600 + " Toolset 1."
+        self.fixture.save_config()
+        out = self.assertFails("E.9's bound is 1500")
+        self.assertIn("do not name the manytalk:workflow skill", out)
+        self.fixture.config["instructions"] = INSTRUCTIONS.replace(" Toolset 1.", " Tool")
+        self.fixture.save_config()
+        self.assertFails("do not end with their toolset")
+        self.fixture.config["instructions"] = INSTRUCTIONS.replace("workflow", "setup")
+        self.fixture.save_config()
+        self.assertFails("name the skill manytalk:setup, which the plugin lacks")
+
+    def test_an_eval_case_without_a_grader_or_with_an_unknown_type_fails(self):
+        self.fixture.generate()
+        evals = plugin_check.EVALS_DIR.as_posix()
+        self.fixture.write(f"{evals}/second-case/prompt.md", "---\nturns: 3\n---\n\nHello.\n")
+        self.fixture.write(f"{evals}/first-case/graders/odd.md", "---\ntype: script\n---\n")
+        out = self.assertFails("second-case: no grader")
+        self.assertIn("unknown front matter keys ['turns']", out)
+        self.assertIn("type 'script' is not one of", out)
+
+    def test_a_case_copy_of_the_scratch_script_that_differs_fails(self):
+        self.fixture.generate()
+        copy = self.tmp / plugin_check.EVALS_DIR / "first-case" / "scratch-project.sh"
+        copy.write_text(copy.read_text(encoding="utf-8") + "echo edited\n", encoding="utf-8")
+        self.assertFails("first-case/scratch-project.sh: not the rendering of examples/shapes")
+        self.fixture.write("examples/shapes/src/Shapes/Extra.class.st", "Class { #name : #Extra }\n")
+        self.fixture.generate()
+        self.assertIn("Extra.class.st", copy.read_text(encoding="utf-8"))
+
+    def test_a_mock_or_grader_naming_what_the_image_lacks_fails(self):
+        self.fixture.generate()
+        evals = plugin_check.EVALS_DIR.as_posix()
+        self.fixture.write(f"{evals}/mocks/image/_server.md",
+                           "---\ntype: agent\ntools: [save_method, list_klasses]\n---\n\n"
+                           f"Answer.\n\n{plugin_check.SOURCES_BEGIN}\n{plugin_check.SOURCES_END}\n")
+        self.fixture.write(f"{evals}/mocks/image/image_info.md",
+                           "---\nexpect:\n  verbose: boolean\n---\n\n{}\n")
+        self.fixture.write(f"{evals}/first-case/graders/saved.md",
+                           f"---\ntype: tool_used\ntool: {PREFIX}save_method\n"
+                           "input_match: '\"klass\"\\s*:\\s*\"Square\"|\"source\":'\n---\n")
+        self.fixture.generate()
+        out = self.assertFails("its tools: name 'list_klasses', which the image's table lacks")
+        self.assertIn("expect: guards 'verbose', which image_info does not take", out)
+        self.assertIn("input_match names the argument 'klass', which save_method does not take",
+                      out)
+        self.assertNotIn("'source', which", out)
+
+    # --- The binary and the scaffold on Windows ----------------------------------------------
+
+    def test_the_binary_resolves_with_windows_extensions(self):
+        directory = self.tmp / "target" / "debug"
+        directory.mkdir(parents=True)
+        named = directory / "manytalk"
+        self.assertIsNone(plugin_check.resolve_binary(named, windows=False))
+        self.assertIsNone(plugin_check.resolve_binary(named, windows=True))
+        exe = directory / "manytalk.exe"
+        exe.write_bytes(b"MZ")
+        with mock.patch.dict(os.environ, {"PATHEXT": ".COM;.EXE;.BAT;.CMD"}):
+            self.assertEqual(plugin_check.resolve_binary(named, windows=True), exe)
+            self.assertEqual(plugin_check.resolve_binary(exe, windows=True), exe)
+        self.assertIsNone(plugin_check.resolve_binary(named, windows=False),
+                          "POSIX takes the path as given")
+        named.write_bytes(b"#!/bin/sh\n")
+        self.assertEqual(plugin_check.resolve_binary(named, windows=False), named)
+
+    def test_the_scaffolds_environment(self):
+        home, temporary = self.tmp / "home", self.tmp / "t"
+        shell = {"PATH": "/usr/bin", "SECRET": "x", "SystemRoot": "C:\\Windows",
+                 "WINDIR": "C:\\Windows", "COMSPEC": "C:\\Windows\\system32\\cmd.exe",
+                 "PATHEXT": ".EXE"}
+        posix = plugin_check.scaffold_env(home, temporary, windows=False, environ=shell)
+        self.assertEqual(posix, {"PATH": "/usr/bin", "HOME": str(home), "TERM": "dumb",
+                                 "TMPDIR": str(temporary)})
+        windows = plugin_check.scaffold_env(home, temporary, windows=True, environ=shell)
+        self.assertEqual(windows["SYSTEMROOT"], "C:\\Windows")
+        self.assertEqual(windows["COMSPEC"], "C:\\Windows\\system32\\cmd.exe")
+        self.assertEqual((windows["USERPROFILE"], windows["TEMP"], windows["TMP"]),
+                         (str(home), str(temporary), str(temporary)))
+        self.assertNotIn("SECRET", windows)
+
+    # --- claude plugin validate: the administrator's opt-in ------------------------------------
+
+    @unittest.skipIf(WINDOWS, "the stand-in claude is a POSIX shell script")
+    def test_validate_runs_only_under_the_opt_in(self):
+        self.fixture.generate()
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        log = self.tmp / "claude.log"
+        claude = bin_dir / "claude"
+        claude.write_text(f'#!/bin/sh\necho "$*" >> {log}\nexit "${{CLAUDE_EXIT:-0}}"\n',
+                          encoding="utf-8")
+        claude.chmod(claude.stat().st_mode | stat.S_IXUSR)
+        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+        status, out = self.fixture.check()
+        self.assertEqual(status, 0, out)
+        self.assertIn("validate: skipped", out)
+        self.assertFalse(log.exists(), "claude ran without the opt-in")
+        os.environ["MT_PLUGIN_VALIDATE"] = "1"
+        status, out = self.fixture.check()
+        self.assertEqual(status, 0, out)
+        lines = log.read_text(encoding="utf-8").splitlines()
+        root = self.tmp.resolve()
+        self.assertEqual(lines, [f"plugin validate --strict {root / 'claude-code'}",
+                                 f"plugin validate --strict {root / 'claude-code/plugins/manytalk'}"])
+        os.environ["CLAUDE_EXIT"] = "1"
+        self.assertFails("claude plugin validate --strict claude-code: exit status 1")
+
+    def test_validate_under_the_opt_in_without_claude_fails(self):
+        self.fixture.generate()
+        os.environ["MT_PLUGIN_VALIDATE"] = "1"
+        with mock.patch.object(plugin_check.shutil, "which", return_value=None):
+            self.assertFails("MT_PLUGIN_VALIDATE=1, and no claude on PATH")
+
+    # --- The readers ---------------------------------------------------------------------------
+
+    def test_the_front_matter_reader(self):
+        front, body = plugin_check.parse_front_matter(textwrap.dedent('''
+            ---
+            name: workflow
+            description: >-
+              One line,
+              and its continuation.
+            allowed-tools:
+              - a
+              - b
+            target:
+              source: file
+              path: 'src/x.st'
+            pattern: '#''\\*Shapes'' \\}'
+            tools: [one, two]
+            max: 0
+            ---
+            Body.
+        ''').lstrip("\n"))
+        self.assertEqual(front["description"], "One line, and its continuation.")
+        self.assertEqual(front["allowed-tools"], ["a", "b"])
+        self.assertEqual(front["target"], {"source": "file", "path": "src/x.st"})
+        self.assertEqual(front["pattern"], "#'\\*Shapes' \\}")
+        self.assertEqual(front["tools"], ["one", "two"])
+        self.assertEqual(front["max"], 0)
+        self.assertEqual(body.strip(), "Body.")
+        self.assertEqual(plugin_check.parse_front_matter("# No front matter\n")[0], None)
+
+    def test_the_examples_reader(self):
+        root = self.tmp
+        self.fixture.write(f"{plugin_check.SKILLS_DIR.as_posix()}/testing/references/details.md",
+                           "# D\n\n```smalltalk run\n| s |\ns := 'a'.\ns\n\"=> 'a'\"\n"
+                           "\"=> ''quoted\"\" text\"\n```\n\n```smalltalk\nnot run\n```\n")
+        examples = [e for e in plugin_check.examples_in(root) if "testing/references" in e.file]
+        self.assertEqual(len(examples), 1)
+        self.assertEqual(examples[0].source, "| s |\ns := 'a'.\ns")
+        self.assertEqual(examples[0].expected, ["'a'", "''quoted\" text"])
+
+
+if __name__ == "__main__":
+    unittest.main()
