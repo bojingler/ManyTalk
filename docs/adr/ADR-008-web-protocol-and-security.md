@@ -1444,7 +1444,10 @@ through the pipe pair to it, never on a command line or in the environment.
   parent's and the child's greeting. On every connection the adopted listener accepts, `mt-net`
   first reads the parent's secret (within a second, compared in constant time) and only then
   writes the greeting, before the image reads anything; a connection that sends anything else is
-  closed unanswered. The parent forwards **nothing** until it has read the greeting and compared
+  closed unanswered. The check is off the serial accept (as fixed after the re-check): a
+  connection whose secret is there passes at once, any other waits among at most 64 pending ones,
+  looked at without blocking and dropped after its second, the oldest first when the set is full,
+  so that a process that connects and sends nothing delays no genuine connection. The parent forwards **nothing** until it has read the greeting and compared
   it in constant time. So no local process that connects to the private port learns the greeting,
   and one that binds a dead child's private port — or, on Windows, takes it with `SO_REUSEADDR` —
   receives at most that dead child's parent secret, which opens nothing, and never a client's

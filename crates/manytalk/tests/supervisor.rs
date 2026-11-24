@@ -1230,6 +1230,92 @@ fn many_connections_at_once_are_all_served() {
     assert!(!errors.contains("hung"), "{errors}");
 }
 
+/// The re-check's M: silent connections to the private port at a steady rate — four a second, each
+/// left open without a byte — neither slow a genuine request through the held port beyond two
+/// seconds (its latency alone is a tenth of one; the bound stated in turns: a silent connection
+/// holds a pending handshake for at most a second and is looked at without blocking, so a genuine
+/// one waits for no silent one) nor make the parent take the image for hung.
+#[test]
+fn silent_connections_to_the_private_port_neither_slow_nor_restart_the_server() {
+    use std::net::{Ipv4Addr, TcpStream};
+    let Some(project) = shapes("silent") else {
+        return;
+    };
+    let served = Served::start(&project, Some("accept=5"));
+    let private = served.private_port(1);
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flood = {
+        let done = Arc::clone(&done);
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            while !done.load(std::sync::atomic::Ordering::Acquire) {
+                if let Ok(stream) = TcpStream::connect((Ipv4Addr::LOCALHOST, private)) {
+                    held.push(stream);
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            held.len()
+        })
+    };
+    let mut slowest = Duration::ZERO;
+    let until = Instant::now() + Duration::from_secs(12);
+    while Instant::now() < until {
+        let started = Instant::now();
+        let (status, _) = http(
+            served.port,
+            "GET",
+            "/mcp",
+            &[("Authorization", format!("Bearer {}", served.token))],
+            "",
+        );
+        assert_eq!(status, 405);
+        slowest = slowest.max(started.elapsed());
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    done.store(true, std::sync::atomic::Ordering::Release);
+    let silent = flood.join().unwrap();
+    assert!(silent >= 30, "{silent} silent connections");
+    assert!(
+        slowest < Duration::from_secs(2),
+        "a genuine request took {slowest:?} beside {silent} silent connections"
+    );
+    let errors = served.errors();
+    assert!(
+        !errors.contains("hung") && !errors.contains("restarting"),
+        "{errors}"
+    );
+    let (status, errors) = served.stop();
+    assert!(status.success(), "{errors}");
+}
+
+/// The re-check's n: a child that fails before it serves — here its project does not build — is
+/// no restart, but the call the client made meanwhile is answered, and standard error says why.
+#[test]
+fn a_first_start_that_fails_answers_the_call_in_flight() {
+    let Some(project) = shapes("broken") else {
+        return;
+    };
+    let file = std::fs::read_dir(project.join("src"))
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .flat_map(|dir| std::fs::read_dir(dir.path()).unwrap().flatten())
+        .find(|entry| entry.file_name().to_string_lossy().ends_with(".class.st"))
+        .expect("a class file")
+        .path();
+    std::fs::write(&file, "Class { #name : 'Broken' ] this is no Tonel").unwrap();
+    let mut mcp = Mcp::start(&project_args(&project));
+    mcp.send(INITIALIZE);
+    let answer = mcp.response(0);
+    assert!(
+        answer.contains("\"error\"") && answer.contains("did not start"),
+        "{answer}"
+    );
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(120));
+    assert_eq!(status.code(), Some(1), "{errors}");
+    assert!(errors.contains("before it served"), "{errors}");
+}
+
 /// The batch's seam with WS-MV5 (ADR-035 K.7, K6 (b); J.6): a second supervised `manytalk mcp` on
 /// a project another supervised one writes serves read-only, and stays so across its child's
 /// restart — the parent's decision reaching every child through the start line, the dead child's

@@ -814,7 +814,9 @@ is in <file>`. A project's `.mcp.json` entry for Claude Code, with `manytalk mcp
   forwards every connection to after a handshake of two secrets of 16 bytes of entropy per child:
   the command's, sent first, without which the child's listener answers nothing, and the child's
   greeting, without which the command forwards nothing — no process that connects to the private
-  port learns the greeting, and none that takes a dead child's port receives a request. Standard
+  port learns the greeting, and none that takes a dead child's port receives a request; a
+  connection that sends nothing waits among at most 64 pending handshakes for a second, off the
+  serial accept, and delays no genuine one. Standard
   error names the private port (`the image's process <pid> serves on its private port <n>`). The
   serving line comes once the first child serves. A child that crashes or hangs (as
   [`mcp`](#mcp) tells it: the health lines, a request's deadline and the endpoint's ping, here a
@@ -929,7 +931,9 @@ session goes on (its `initialize` is sent to the new image again), and a workspa
 old image answers `closed`, "the image restarted"; `image_info` names the restart (`restarted`).
 **Three restarts within ten minutes stop the restarting**: the requests in flight are answered so
 and the command exits 1, and Claude Code's **Reconnect** starts it afresh. A first start that never
-served (a build that fails) is no restart: the command fails as before. The stops above are the
+served (a build that fails) is no restart: the command fails as before, the calls the client
+made meanwhile answered with the start's failure and standard error saying why (`… before it
+served`); an image that answered its client serves, ready line or not. The stops above are the
 supervisor's: a signal or the end of standard input is passed to the child, which stops cleanly
 within the same limits. A supervisor killed outright (`SIGKILL`) ends its child at once too, with
 no clean stop, as a killed `manytalk mcp` always ended. Under `--web-port` the browser tools'

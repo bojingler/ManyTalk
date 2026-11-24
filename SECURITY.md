@@ -331,7 +331,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   greeting, which the parent compares in constant time before it forwards a byte — so no process
   that connects to the private port learns the greeting, and one that took a dead child's private
   port receives at most that dead child's parent secret, which opens nothing, never a request or a
-  token; the parent stops routing to a child before it kills or stops it. A request the parent
+  token; a connection that sends nothing holds one of at most 64 pending handshakes for a second
+  and delays no other; the parent stops routing to a child before it kills or stops it. A request the parent
   answers itself (one a dead child left unanswered, and only one the image would take: the MCP
   token presented, `Host` the held port) carries the restart's text alone, never a token. A crash or a hang is answered by killing the
   child (`SIGKILL`, `TerminateProcess`) and starting another, three times within ten minutes at

@@ -1591,6 +1591,10 @@ impl Parent {
                     self.watch.heard(now);
                     match frame {
                         Frame::Message(message) => {
+                            // An image that answered its client serves, whether or not its ready
+                            // line came yet: from now on its death is a crash, restarted (the
+                            // re-check's n).
+                            self.ever_ready = true;
                             if self.tracker.child_message(&message, now) {
                                 let _ = client.output.write_line(&message);
                             }
@@ -1704,8 +1708,24 @@ impl Parent {
         let status = running.kill();
         remove_child_leftovers(self.build.as_deref(), running.child.id());
         if !self.ever_ready {
-            // A first start that failed (a build error, a project that does not load): no restart.
-            return Some(Ending::Code(exit_code_of(status)));
+            // A first start that failed (a build error, a project that does not load): no restart,
+            // but the calls the client made meanwhile are answered and the reason said (the
+            // re-check's n).
+            self.tracker.child_gone(running.generation);
+            errln!(
+                "manytalk {}: the image {what} before it served; a first start is not restarted (its messages above say why)",
+                self.role.name()
+            );
+            let text = format!(
+                "The image did not start: it {what} before it served. The server's standard error says why; fix the cause and reconnect the server (in Claude Code, /mcp)."
+            );
+            for request in self.tracker.take_held() {
+                let _ = client.output.write_line(&answer_line(&request, &text));
+            }
+            return Some(Ending::Code(match exit_code_of(status) {
+                code if code == ExitCode::SUCCESS => ExitCode::from(1),
+                code => code,
+            }));
         }
         self.tracker.child_gone(running.generation);
         errln!("manytalk {}: the image {what}", self.role.name());
@@ -1999,9 +2019,21 @@ pub(crate) fn serve_http(
             Ok(Event::ChildEnd(generation)) if generation == running.generation => {
                 let status = running.child.wait().ok();
                 proxy.update(|state| state.route = None);
-                if stop_sent || running.stopped_cleanly || !parent.ever_ready {
-                    // A clean stop — the stop line, Stop server… —, or a first start that failed.
+                if stop_sent || running.stopped_cleanly {
+                    // A clean stop — the stop line, Stop server… —: the command ends so.
                     break Ok(exit_code_of(status));
+                }
+                if !parent.ever_ready {
+                    // A first start that failed: no restart, the reason said (the re-check's n).
+                    errln!(
+                        "manytalk serve: the image's process ended before it served ({}); a first start is not restarted (its messages above say why)",
+                        status.map_or_else(|| "its status unknown".to_string(), |s| s.to_string())
+                    );
+                    proxy.update(|state| state.given_up = Some("did not start".to_string()));
+                    break Ok(match exit_code_of(status) {
+                        code if code == ExitCode::SUCCESS => ExitCode::from(1),
+                        code => code,
+                    });
                 }
                 let what = match status {
                     Some(status) => format!("crashed (its process ended: {status})"),

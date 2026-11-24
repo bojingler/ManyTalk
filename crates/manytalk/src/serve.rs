@@ -1238,10 +1238,10 @@ fn serve_with(
                     })?;
                 let (handle, private_port) = session.adopt_listener(
                     private,
-                    Some(mt_net::Handshake {
-                        expect: child.expect.clone(),
-                        greeting: child.greeting.clone(),
-                    }),
+                    Some(mt_net::Handshake::new(
+                        child.expect.clone(),
+                        child.greeting.clone(),
+                    )),
                 )?;
                 child
                     .ready
