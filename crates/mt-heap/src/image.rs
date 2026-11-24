@@ -1005,7 +1005,9 @@ fn validate(
                     && shape.len == mt_core::layout::stand_in::SIZE
                     && mt_core::Header1::from_raw(words[i + 1]).tag() == mt_core::Tag::VALUE)
             {
-                return Err(ImageError::Corrupt("REMOTE on an object that is not a stand-in"));
+                return Err(ImageError::Corrupt(
+                    "REMOTE on an object that is not a stand-in",
+                ));
             }
             if h0.ascii()
                 && !(h0.completed()

@@ -611,7 +611,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // No third column: inside a speculative attempt each is a guard (ADR-022 C.4).
     entry("standInNew", E::ManagedReadWrite, remote::stand_in_new),
     entry("standInOid", E::ImmutableRead, remote::stand_in_oid),
-    entry("standInTimeline", E::ImmutableRead, remote::stand_in_timeline),
+    entry(
+        "standInTimeline",
+        E::ImmutableRead,
+        remote::stand_in_timeline,
+    ),
     // Values
     // Inside an attempt only the attempt's own construction storage completes (ADR-019 C.11).
     entry(
@@ -1692,9 +1696,12 @@ mod tests {
         // WS-FC3's `collectCodeGarbage`, the region's re-form on request (ADR-033 G.7, H.9); slice
         // WS-RJ1's six of the change journal (ADR-035 J.3, J.4, J.7): `fileAppend`,
         // `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`.
+        // On the branch TESSERA, slice tessera-hood-standin's three of the stand-in (ADR-T01
+        // D.1-D.3): `standInNew`, `standInOid` and `standInTimeline`.
+        const STAND_IN_ROWS: usize = 3;
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + STAND_IN_ROWS
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

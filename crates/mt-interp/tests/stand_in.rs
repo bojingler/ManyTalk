@@ -230,8 +230,7 @@ struct Session {
 
 /// The stand-in every doit makes: the fixture's class, an OID whose last four bytes are
 /// `0C 0D 0E 0F`, timeline 7.
-const STAND_IN: &str =
-    "(RemoteStandIn for: RemoteStandInFixture oid: #[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15] timeline: 7)";
+const STAND_IN: &str = "(RemoteStandIn for: RemoteStandInFixture oid: #[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15] timeline: 7)";
 
 impl Session {
     /// A session over the booted image under the reference executor, Level 0 in `form` when one
@@ -387,7 +386,10 @@ fn a_send_to_a_stand_in_hits_the_protocol_or_forwards_in_every_mode() {
         // Misses: forwarded to the class side with the selector and the arguments.
         (format!("({STAND_IN} deposit: 5) first"), "#deposit:"),
         (format!("(({STAND_IN} deposit: 5) at: 2) first"), "5"),
-        (format!("| s | s := {STAND_IN}. ((s deposit: 5) at: 3) == s"), "true"),
+        (
+            format!("| s | s := {STAND_IN}. ((s deposit: 5) at: 3) == s"),
+            "true",
+        ),
         // What `Object` defines is no part of the protocol: never an inherited method.
         (format!("({STAND_IN} shallowCopy) first"), "#shallowCopy"),
         (format!("({STAND_IN} instVarAt: 1) first"), "#instVarAt:"),
@@ -452,10 +454,22 @@ fn the_maker_refuses_before_any_effect() {
     let mut s = Session::open(None);
     for (class, oid, timeline) in [
         ("Object", "#[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]", "1"),
-        ("RemoteObject", "#[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]", "1"),
-        ("RemoteStandIn", "#[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]", "1"),
+        (
+            "RemoteObject",
+            "#[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]",
+            "1",
+        ),
+        (
+            "RemoteStandIn",
+            "#[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]",
+            "1",
+        ),
         ("RemoteStandInFixture", "#[0 1 2]", "1"),
-        ("RemoteStandInFixture", "#[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]", "-1"),
+        (
+            "RemoteStandInFixture",
+            "#[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]",
+            "-1",
+        ),
         (
             "RemoteStandInFixture",
             "#[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]",

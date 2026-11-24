@@ -43,7 +43,11 @@ pub fn stand_in_new(
     call: &PrimCall,
 ) -> Out {
     let receiver = call.receiver(process);
-    let (class, oid, timeline) = (call.arg(process, 0), call.arg(process, 1), call.arg(process, 2));
+    let (class, oid, timeline) = (
+        call.arg(process, 0),
+        call.arg(process, 1),
+        call.arg(process, 2),
+    );
     let (Some(protocol), Some(root)) = (
         interp.well_known_class(well_known_classes::REMOTE_STAND_IN),
         interp.well_known_class(well_known_classes::REMOTE_OBJECT),
@@ -145,12 +149,7 @@ fn timeline_value(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<u64> {
 }
 
 /// Whether the class object `class` has `root`'s class among its superclasses.
-fn inherits_from(
-    interp: &Interpreter,
-    heap: &Heap,
-    class: Oop,
-    root: mt_core::ClassIndex,
-) -> bool {
+fn inherits_from(interp: &Interpreter, heap: &Heap, class: Oop, root: mt_core::ClassIndex) -> bool {
     let Ok(root) = interp.class_object(heap, root) else {
         return false;
     };

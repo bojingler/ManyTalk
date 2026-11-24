@@ -59,7 +59,11 @@ fn stand_in(heap: &mut Heap, roots: &mut RootSet, serial: u8, timeline: u64) -> 
 
 /// What a stand-in is: its two header words and its body.
 fn shape(heap: &Heap, oop: Oop) -> (Header0, Header1, Vec<u8>) {
-    (heap.header0(oop), heap.header1(oop), heap.bytes(oop).to_vec())
+    (
+        heap.header0(oop),
+        heap.header1(oop),
+        heap.bytes(oop).to_vec(),
+    )
 }
 
 fn assert_stand_in(heap: &Heap, oop: Oop, serial: u8, timeline: u64) {
@@ -67,7 +71,12 @@ fn assert_stand_in(heap: &Heap, oop: Oop, serial: u8, timeline: u64) {
     assert!(h0.remote() && heap.is_remote(oop), "{h0:?}");
     assert_eq!(
         (h0.class_index(), h0.format(), h0.branch(), h0.completed()),
-        (pointer_class(), Some(Format::Bytes), Branch::Identity, false)
+        (
+            pointer_class(),
+            Some(Format::Bytes),
+            Branch::Identity,
+            false
+        )
     );
     assert_eq!(bytes, body(serial, timeline));
     let oid: [u8; stand_in::OID_SIZE] = bytes[..stand_in::OID_SIZE].try_into().unwrap();
@@ -154,7 +163,9 @@ fn the_verifier_refuses_remote_on_another_shape() {
     shared.active_space().store(i, h0 | Header0::REMOTE);
     let fault = shared.verify_heap().unwrap_err();
     assert!(
-        fault.to_string().contains("REMOTE on an object that is not a stand-in"),
+        fault
+            .to_string()
+            .contains("REMOTE on an object that is not a stand-in"),
         "{fault}"
     );
     shared.active_space().store(i, h0);

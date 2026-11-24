@@ -2092,7 +2092,11 @@ mod tests {
         assert_eq!(crate::Header0::REMOTE, 1 << 6);
         assert_eq!(
             (stand_in::OID, stand_in::TIMELINE, stand_in::SIZE),
-            (0, stand_in::OID_SIZE, stand_in::OID_SIZE + stand_in::TIMELINE_SIZE)
+            (
+                0,
+                stand_in::OID_SIZE,
+                stand_in::OID_SIZE + stand_in::TIMELINE_SIZE
+            )
         );
         assert_eq!(stand_in::SIZE, 24);
         assert_eq!(

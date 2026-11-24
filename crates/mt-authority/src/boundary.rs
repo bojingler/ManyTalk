@@ -1196,8 +1196,8 @@ mod tests {
         let mut w = World::new();
         let tag_a = w.tag_a();
         let make = |w: &mut World, remote: bool| -> Oop {
-            let req = AllocRequest::bytes(class(THING), mt_core::layout::stand_in::SIZE)
-                .with_tag(tag_a);
+            let req =
+                AllocRequest::bytes(class(THING), mt_core::layout::stand_in::SIZE).with_tag(tag_a);
             let oop = w.heap.alloc(WorkerId(0), &mut w.roots, req).unwrap();
             w.heap.set_bytes(oop, &[7; mt_core::layout::stand_in::SIZE]);
             if remote {
@@ -1243,10 +1243,7 @@ mod tests {
             Recipient::Shared,
             Mode::RepeatedSharing,
         );
-        assert_eq!(
-            (decided.verdict, decided.decider),
-            (Ok(()), Decider::Own)
-        );
+        assert_eq!((decided.verdict, decided.decider), (Ok(()), Decider::Own));
     }
 
     #[test]
