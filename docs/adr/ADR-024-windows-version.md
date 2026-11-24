@@ -2426,3 +2426,13 @@ the integrator): "(a) Keep 63 (Recommended)", and for the workers past one proce
 - options (b) and (c) stay in `WorkerDefault`, not chosen; ADR-032 D.3's amendment, ADR-028 M row
   3b, `docs/cli.md`, `docs/development.md`, `docs/architecture.md`, the CHANGELOG and the roadmap's
   row say so. The Windows tests of this build wait for a window on the administrator's machine.
+
+## Amendment (ADR-033 slice WS-FC3: the frozen region's reservation, 2026-11-24)
+
+ADR-033 H.9 reserves the frozen code region beyond its load's words, so that a re-form's fold-in
+can grow it (the administrator's decision D136). On macOS and Linux slice WS-FC3 maps four times
+the load's selected words, at least 64 MiB, of address space (`frozen::region::reservation_words`),
+whose pages a re-form touches as it fills them and gives back above the region's new top. B.6's
+arm on Windows — the reservation committed as the load fills it and as each re-form adds to it,
+counted once in the commit charge (D124, D125) — is slice WS-FC2's, which adapts to this bound
+(ADR-033 H.4: whichever merges second).

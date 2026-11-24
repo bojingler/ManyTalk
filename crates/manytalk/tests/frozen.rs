@@ -512,10 +512,10 @@ fn a_request_reforms_the_region_reclaiming_replaced_code_and_folding_new_code() 
         return;
     };
     let doit = recompile(
-        "Kernel-Numbers",
+        "Kernel-Values",
         2,
         "collectCodeGarbage",
-        "((3 / 4) + (1 / 4)) printString",
+        "(3 -> 4) value printString",
     );
     for executor in [&[][..], &["--parallel", "--workers", "4"]] {
         let (ok, out, err) = run(
@@ -526,7 +526,7 @@ fn a_request_reforms_the_region_reclaiming_replaced_code_and_folding_new_code() 
         );
         assert!(ok, "{err}");
         assert!(
-            out.contains("#('1' #(#(#on "),
+            out.contains("#('4' #(#(#on "),
             "the recompiled code runs: {out}"
         );
         let r = records(&out);
@@ -542,17 +542,16 @@ fn a_request_reforms_the_region_reclaiming_replaced_code_and_folding_new_code() 
         );
         let second = r[2].reclaimed - r[1].reclaimed;
         assert!(
-            second > 1_000 && second <= r[1].folded,
+            second > 1_000 && second <= r[1].folded && r[2].folded - r[1].folded > 1_000,
             "the second reclaims what the first folded: {out}"
         );
         assert!(
             r[2].words.abs_diff(r[0].words) * 100 <= r[0].words,
             "the region holds about its load's words: {out}"
         );
-        assert_eq!(
+        assert!(
             r[2].objects.abs_diff(r[0].objects) * 100 <= r[0].objects,
-            true,
-            "{out}"
+            "and about its load's objects: {out}"
         );
         assert!(
             r[2].last.iter().all(|&ms| ms > 0.0),
@@ -565,7 +564,7 @@ fn a_request_reforms_the_region_reclaiming_replaced_code_and_folding_new_code() 
             &[],
         );
         assert!(ok, "{err}");
-        assert!(out.contains("#('1' #(#(#off 0 0 0 0.0 "), "{out}");
+        assert!(out.contains("#('4' #(#(#off 0 0 0 0.0 "), "{out}");
         assert!(records(&out).iter().all(|r| r.reforms == 0), "{out}");
     }
 }
@@ -686,9 +685,9 @@ fn the_verifiers_pass_re_forms_under_gc_stress() {
 /// it: a binding folded whatever its tag (the write guard at its next store), a folded object's
 /// forwarding header not followed (the heap verifier), an outward slot kept after its target was
 /// folded (the outward list's exactness), a folded Symbol dropped from the symbol table (the region
-/// verifier's count); and the reclaim's two: the copy's references to the slid objects left at their
-/// old addresses (the heap verifier) and the region's IDs carried at their old keys (its IdTable
-/// check).
+/// verifier's count); and the reclaim's two: the copy's references to the slid objects left at
+/// their old addresses (the heap verifier) and the region's IDs carried at their old keys (its
+/// IdTable check).
 #[cfg(feature = "frozen-verify")]
 #[test]
 fn every_seeded_defect_of_the_re_form_is_caught_by_its_verifier() {

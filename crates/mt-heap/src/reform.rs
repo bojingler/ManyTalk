@@ -655,8 +655,8 @@ impl SharedHeap {
         let pressed = match cause {
             Cause::CodeGarbage => false,
             Cause::Full | Cause::Requested => {
-                let knob =
-                    crate::frozen::region::reform_every().is_some_and(|every| n % every == 0);
+                let knob = crate::frozen::region::reform_every()
+                    .is_some_and(|every| n.is_multiple_of(every));
                 if knob {
                     false
                 } else if self.config.ceiling_words.is_some()

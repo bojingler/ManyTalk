@@ -137,8 +137,9 @@ fn head(space: &Space, i: usize) -> Head {
     }
 }
 
-/// The word index of `oop` in `space` when it is a reference below `top` to an object that is
-/// no discarded one (a re-form's mark forwards those to address 0 before the fold-in walks).
+/// The word index of `oop` in `space` when it is a reference below `top` to an object whose header
+/// is no forwarding one (a discarded chunk's object at the load, a copied one; the fold-in excludes
+/// the discarded chunks by their ranges).
 fn index_of(space: &Space, top: usize, oop: Oop) -> Option<usize> {
     if !oop.is_reference() || !space.covers(oop.raw()) {
         return None;
@@ -406,7 +407,7 @@ pub(crate) struct Fold {
 /// replaced and still running, one the lowering is still building) — reached through a slot, it is
 /// left where it is —; any binding, the globals' and the class variables' (G.1's exclusion by
 /// name); an object whose tag is not 0 or 1; one in an open attempt's chunk (`chunks`' labels, as
-/// `Heap::attempt_of` reads them); one in a discarded chunk (the mark forwarded those to address 0).
+/// `Heap::attempt_of` reads them); one in a discarded chunk (§28.4).
 /// What the walk takes is folded in address order while it fits `room`, the words the region's
 /// reservation leaves above the slid region's top; the rest is counted and stays.
 ///

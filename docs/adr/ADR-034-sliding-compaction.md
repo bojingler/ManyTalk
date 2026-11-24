@@ -3791,3 +3791,21 @@ C′ and the copying bound are computed from it so. The region's slide is slice 
 summary and slide over its range); E.4's oracles, the layout oracle among them, are taught the
 region by slice WS-FC4 — until then `MANYTALK_SLIDE_ORACLE` refuses a heap with one by an
 assertion. At `off`, the default until WS-FC4, nothing changes.
+
+## Amendment (ADR-033 slice WS-FC3: the region's slide in the re-form, 2026-11-24)
+
+ADR-033 G.7's re-form (H.9; the administrator's decision D136) slides the frozen code region by
+this record's summary and slide over the region's range, inside a copy's stop, never a
+compaction's: **A.3's formula** with a block of 64 words — the live words before the block (an
+exclusive prefix over the blocks) and a popcount of the block's live bits below the address, so
+that `new(A) = prefix(b) + popcount(bits of b below A)` — the region's dense prefix, the words
+below its first dead object, mapped to themselves, and A.3's guard, the mapped reference's
+first-word bit, asserted in every build; then **A.4's one-thread order**, the live objects in
+address order, each moved down and its references into the region mapped
+(`mt_heap::reform::RegionMap`). The stop's copy maps every other reference into the region —
+the semispace's slots, the roots, the weak pass's referents and the symbol table's entries — through
+the same map. Neither a compaction nor B.2's test changes: B.2's test (`fits_under`) counts the
+region's words as they stand since the re-form (`SharedHeap::region_words`), and a re-form under a
+ceiling first asks it with the region's garbage counted (ADR-033 H.9's trigger). The region's slide
+runs at one thread: about 1.7 M words of the kernel image in 5 to 7 ms on the release machine,
+untimed (slice WS-FC3's notes).

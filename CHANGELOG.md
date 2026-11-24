@@ -102,6 +102,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   alternative read move to the measuring build `frozen-knobs`, and `frozen-verify` keeps the
   region verifier. At `off` the collector behaves as before: the image suite's counts, the
   fixpoint and C.4's determinism are main's.
+- The frozen code region's re-form (ADR-033 G.7, H.9; the administrator's decision D136; slice
+  WS-FC3): `RuntimeDiagnostics collectCodeGarbage` (primitive `collectCodeGarbage`) re-forms the
+  region in one stop — a full mark from the roots with the region traced and its outward list no
+  root, the methods replaced since the load or the last re-form and what only they reached
+  reclaimed by a slide over the region, the code installed since folded in above it, then the
+  collection's copy, which no longer copies what was folded; under a ceiling and `auto` a
+  collection the region's garbage could keep from compacting tries one, and a re-form whose copy
+  B.2's test still refuses is declined. Re-saving `Kernel-Compiler` whole, then a re-form: 102 057
+  words reclaimed and 102 053 folded, the region at its load's words, each later collection
+  copying 106 568 words where it copied 208 621. `RuntimeDiagnostics frozenCode` adds `reforms.
+  declined. reclaimedWords. foldedWords. lastReform` (the last one's pause by phase); `gc-log`
+  records a re-form's phases (`cause=code-garbage`, `reform=1`); the measuring build
+  `frozen-knobs` re-forms every n-th collection under `MANYTALK_FROZEN_REFORM=<n>`, and
+  `frozen-verify` seeds six defects of the re-form (`MANYTALK_FROZEN_DEFECT=fold-tag`,
+  `fold-forward`, `fold-outward`, `fold-symbols`, `reform-map`, `reform-ids`), each caught by its
+  verifier. The region is reserved beyond its load's words, four times them and at least 64 MiB of
+  address space.
 
 ### Changed
 

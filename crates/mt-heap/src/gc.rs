@@ -614,7 +614,8 @@ pub(crate) fn settle_symbols(
 /// weak object's slots were forwarded when it was decided. Answers the slots cleared.
 ///
 /// In a re-form's copy (ADR-033 G.7; slice WS-FC3) a referent in the region is mapped through the
-/// region's slide (`map`): the re-form's mark traced every weak object strongly, so that it is live.
+/// region's slide (`map`): the re-form's mark traced every weak object strongly, so that it is
+/// live.
 pub(crate) fn process_weak(
     from: View<'_>,
     to: View<'_>,
@@ -2632,7 +2633,11 @@ impl SharedHeap {
         }
         // ADR-033 G.7, H.9 (slice WS-FC3): the re-form's selection, slide and fold before the
         // copy, which maps the region's references through the slide and follows the folded
-        // objects' forwarding headers.
+        // objects' forwarding headers; its mark, before the copy's branch, counted in the stop.
+        #[cfg(not(windows))]
+        let reform_marking = marked.as_ref().map_or(Duration::ZERO, |m| {
+            started.saturating_duration_since(m.started)
+        });
         #[cfg(not(windows))]
         let reform = marked.map(|marked| self.reform_before_copy(marked, &from_chunks));
         #[cfg(not(windows))]
@@ -2751,8 +2756,12 @@ impl SharedHeap {
             placed.given_back.1 += ns;
         }
         // The stop's pause: the copy's and the pages given back in it (ADR-034 B.2's switch, the
-        // side tables' share on the return); the rule and the observer read the copy's alone.
+        // side tables' share on the return); the rule and the observer read the copy's alone. A
+        // re-form's mark before the copy's branch is the stop's too (ADR-033 H.9; slice WS-FC3):
+        // the rule reads the copy alone, so that a re-form moves no budget.
         let stop = pause + Duration::from_nanos(placed.given_back.1);
+        #[cfg(not(windows))]
+        let stop = stop + reform_marking;
         let mut stats = lock(&self.stats);
         stats.compaction_switches += u64::from(placed.switched);
         stats.compaction_returns += u64::from(placed.returned);
