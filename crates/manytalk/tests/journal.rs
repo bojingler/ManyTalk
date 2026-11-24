@@ -555,7 +555,7 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
     // A hand edit of Square's file: a save of Square refused, one of Integer goes on, reported.
     let square = project.join("src/Shapes/Square.class.st");
     let mut text = read(&square);
-    text.push_str("\n");
+    text.push('\n');
     std::fs::write(&square, text).unwrap();
     let refused = mcp.call(
         "save_method",
