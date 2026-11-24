@@ -201,9 +201,8 @@ SystemChangeNotifier class >> conflictOfEvaluationIn: aBehavior selector: aSymbo
 	| writer session last lastSession side className |
 	"Inside a transaction the install itself is refused before any effect (TransactionEffectError)."
 	Transaction isActive ifTrue: [ ^ nil ].
+	ChangeJournal isWorkspaceEvaluation ifFalse: [ ^ nil ].
 	writer := ChangeJournal writer.
-	(writer isKindOf: String) ifFalse: [ ^ nil ].
-	(writer beginsWith: 'evaluation in workspace ') ifFalse: [ ^ nil ].
 	session := writer copyFrom: 'evaluation in ' size + 1 to: writer size.
 	side := aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ].
 	className := aBehavior instanceSide name.

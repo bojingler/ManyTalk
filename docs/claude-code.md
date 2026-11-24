@@ -816,12 +816,16 @@ class an evaluation used — it registers with `watch` and drops with `unwatch`.
 read ones go, and the next notice says so. The registrations end with the workspace. An
 evaluation, a test run and an inspection register nothing.
 
-**Evaluations do not replace others' work.** An evaluation or a test run in a workspace that
-would install or remove a method another writer changed last — you in the browser, another
-workspace — is refused inside the evaluation with `CodeChangeConflict`, naming the method and its
-writer, before anything changes; Claude reads the method and saves it with `save_method` on that
-base, which asks you (below). A method the workspace itself changed last, the image's build and a
-recovery are not affected.
+**An evaluation does not replace another writer's methods.** An evaluation or a test run in a
+workspace that would install or remove a method another writer changed last — you in the browser,
+another workspace — is refused inside the evaluation with `CodeChangeConflict`, naming the method
+and its writer, before anything changes; Claude reads the method and saves it with `save_method`
+on that base, which asks you (below). Nor can an evaluation name another writer or workspace for
+what it changes (`ChangeJournal writer:during:`, `origin:during:`). A method the workspace itself
+changed last, the image's build and a recovery are not affected. What is refused is methods: an
+evaluation's change of a class — a definition, a binding, a removal — over another writer's
+version, and a method installed by an actor the evaluation started, are not refused yet (a
+follow-up slice); the notices still tell every other workspace of them.
 
 **Notices.** When another writer changes something a workspace registered, the next reply to a
 call naming that workspace begins with `Notices:` — what changed, who changed it (the browser by
@@ -871,7 +875,11 @@ asked about again.
   `bypassPermissions` mode lets Claude write one. The image cannot tell its answer from yours, so
   **your approval holds only where no such hook or callback answers**: look for `Elicitation` and
   `ElicitationResult` hooks in `/hooks` and in your settings and plugins, and never run Claude Code
-  with `bypassPermissions` (`--dangerously-skip-permissions`) while this plugin is enabled. An
+  with `bypassPermissions` (`--dangerously-skip-permissions`) while this plugin is enabled. In
+  **auto mode** a classifier model, not you, decides on writes to protected paths such as
+  `.claude/` ([permission modes](https://code.claude.com/docs/en/permission-modes), read
+  2026-11-24), so a write that installs such a hook may pass unasked: prefer the default mode, or
+  start auto-mode sessions with `--restricted`, where the classifier cannot approve those writes. An
   approval in the browser page (`serve --mcp`, `manytalk mcp --web-port`), which no Claude Code
   hook can answer, is coming in a follow-up slice, with a per-image setting that requires it (the
   administrator's decision D142).

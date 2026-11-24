@@ -295,9 +295,12 @@ changes to the code it took into account, and asks the user before you replace t
   `dependenciesChanged`, the notices heading that refusal. Read them, re-read what you depend on,
   and call again: the next call goes on. Many notices come in batches: while a reply says more
   wait (`noticesWaiting`), the next call is refused again with the next batch.
-- **Evaluations change only what is yours.** An evaluation or a test run that installs or
-  removes a method another writer changed last fails with `CodeChangeConflict` and changes
-  nothing: save it with `save_method` on its base, which asks the user.
+- **An evaluation does not replace another writer's methods.** An evaluation or a test run that
+  installs or removes a method another writer changed last fails with `CodeChangeConflict` and
+  changes nothing: save it with `save_method` on its base, which asks the user. Never name another
+  writer or workspace in an evaluation (`ChangeJournal writer:during:`, `origin:during:`): it is
+  refused. Change a class another writer changed through `define_class` or `remove_class`, never
+  by evaluating a definition.
 - **`watch` what you used without reading it** — code seen in a test's failure, a class an
   evaluation used: `watch` with `items` (`{class, side, selector}`, `{class}`, `{package}`);
   `unwatch` what no longer matters (`all: true` drops everything).

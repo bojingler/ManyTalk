@@ -44,9 +44,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   gate again, a cancelled call's approval is dropped, an accept is bound to the files' contents,
   the dialog shows every target, re-creating what another writer removed asks, replays keep their
   writer, the record of latest writers survives a restart, tasks answer only their client, and
-  every write's base is compared again in the package manager's turn. The approval dialog holds
-  only where no Claude Code `Elicitation` hook or SDK callback answers it (SECURITY.md); an
-  approval in the browser page is to follow (the administrator's decision D142).
+  every write's base is compared again in the package manager's turn — in one form with the
+  browser's class pane's base, an expectation list. An evaluation cannot rebind the change
+  journal's writer or origin to pose as another writer; only methods are guarded so far, an
+  evaluation's class-level changes not yet. The approval dialog holds only where no Claude Code
+  `Elicitation` hook or SDK callback answers it, and auto mode's classifier may approve a write
+  that installs one (SECURITY.md); an approval in the browser page is to follow (the
+  administrator's decision D142).
 
 - The image's stream of code changes and its dependency registry (ADR-035 K.2, K.3; the
   administrator's decision D140; slice WS-MV1). `SystemChangeNotifier` numbers every change it

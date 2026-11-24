@@ -1664,6 +1664,7 @@ McpEndpointTest >> testAnEvaluationDoesNotReplaceAnotherWritersVersion [
 	self browserChange: 'mcpLaundered ^ 1'.
 	base := self baseOf: #mcpLaundered in: b.
 	refused := self change: 'mcpLaundered ^ 2' by: b.
+	self assert: true equals: (refused at: 'isError').
 	self assert: ((self text: refused) includesSubstring: 'CodeChangeConflict').
 	self assert: ((self text: refused) includesSubstring: 'McpEndpointFixture >> mcpLaundered was changed last by browser session 99').
 	self assert: 1 equals: McpEndpointFixture new mcpLaundered.
@@ -1850,4 +1851,32 @@ McpEndpointTest >> testAWritesBaseIsComparedInTheManagersTurn [
 	self assert: 3 equals: McpEndpointFixture new mcpTurn.
 	self assert: 'absent' equals: (PackageManager stateTextOf: 'method McpEndpointFixture instance mcpNoSuchMethod') ]
 		ensure: [ self removeFixtureSelector: #mcpTurn ]
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testAnEvaluationCannotPoseAsAnotherWriter [
+	"The re-review of slice WS-MV3 (its probe): B's evaluation that names another writer — ChangeJournal writer: 'tools' during: […], the binding reached through reflection, or another origin — is refused before its block runs (ChangeJournalBinding: CodeChangeConflict), nothing installed over A's method; B's save on its base then asks the user."
+	| a b |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpMasked.
+	[ | install posed reflected origin asked |
+	self browserChange: 'mcpMasked ^ 1'.
+	self baseOf: #mcpMasked in: b.
+	install := '[ McpEndpointFixture addSelector: #mcpMasked withMethod: (Compiler compile: ''mcpMasked ^ 2'' in: McpEndpointFixture classified: nil) ]'.
+	posed := self evaluate: 'ChangeJournal writer: ''tools'' during: ', install, '. 0' in: b.
+	self assert: true equals: (posed at: 'isError').
+	self assert: ((self text: posed) includesSubstring: 'cannot name another writer').
+	reflected := self evaluate: '(ChangeJournal classVarNamed: ''Writer'') value: ''browser session 99'' during: ', install, '. 0' in: b.
+	self assert: ((self text: reflected) includesSubstring: 'cannot name another writer').
+	origin := self evaluate: 'ChangeJournal origin: nil during: ', install, '. 0' in: b.
+	self assert: ((self text: origin) includesSubstring: 'cannot name another writer').
+	self assert: 1 equals: McpEndpointFixture new mcpMasked.
+	capabilities := self asking.
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpMasked ^ 3' in: b base: (self baseOf: #mcpMasked in: b)).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: 1 equals: McpEndpointFixture new mcpMasked ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpMasked ]
 ]

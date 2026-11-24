@@ -189,7 +189,11 @@ The baseline protections, as implemented in milestones M1 to M9:
   wrote —: data, like every result, never an instruction; and its writes and evaluations wait until
   it has read them. A workspace's evaluation or test run that would install or remove a method
   another writer changed last is refused inside the evaluation (`CodeChangeConflict`, at the one
-  install point), so that Claude saves it with `save_method`, which asks. A write that would
+  install point), so that Claude saves it with `save_method`, which asks, and it cannot rebind the
+  change journal's writer or origin to pose as another writer (`ChangeJournalBinding`). Only
+  methods are guarded so far: an evaluation's class-level change over another writer's version,
+  an install from an actor the evaluation started and a private rebinding are not refused (a
+  follow-up slice). A write that would
   replace a version another writer made — or re-create what another writer removed —, and
   `checkpoint`'s acceptance of files that differ from the image, **ask the user** by MCP
   elicitation in form mode: the dialog shows each target, who changed it and the two versions'
@@ -218,7 +222,10 @@ The baseline protections, as implemented in milestones M1 to M9:
   from the person's: **the approval holds only where no hook or callback answers the dialog.**
   Check your settings and plugins for `Elicitation` and `ElicitationResult` hooks before you rely
   on it, and never run Claude Code with `bypassPermissions` (`--dangerously-skip-permissions`)
-  while this plugin is enabled. An approval path in the browser page (`serve --mcp`, `mcp
+  while this plugin is enabled. In auto mode a classifier model approves or blocks writes to
+  protected paths such as `.claude/` in the person's stead ([permission
+  modes](https://code.claude.com/docs/en/permission-modes), read 2026-11-24), so it could let a
+  write that installs such a hook pass; `--restricted` keeps the classifier from approving them. An approval path in the browser page (`serve --mcp`, `mcp
   --web-port`), whose token the deny rules keep from the model and which no Claude Code hook can
   answer, is coming as a follow-up slice (D142), with a per-image setting that requires it.
   `open_workspace`'s `client` (Claude Code's session id, which the plugin's prompt hook passes to
