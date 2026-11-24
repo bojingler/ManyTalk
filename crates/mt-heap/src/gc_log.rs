@@ -586,6 +586,19 @@ mod tests {
                 .any(|r| r.cause == "runner"),
             "the runner's record"
         );
+        // Slice WS-FC5's probe: the rule's trace of a requested collection of a heap without a
+        // clock — the initial 64 Ki words kept above the floor, no rate, no cost, no B*.
+        let traces = RULES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        assert!(
+            traces.iter().any(|t| t.clock == "off"
+                && t.kind == "requested"
+                && t.budget == 64 * 1024
+                && t.floor <= t.budget
+                && t.rate < 0.0
+                && t.cost < 0.0
+                && t.wanted == 0),
+            "the rule's trace: {traces:?}"
+        );
     }
 
     /// ADR-034 B.4 (slice WS-RC2): a copy's record says `method=copy`; a compaction's says
