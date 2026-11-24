@@ -5777,8 +5777,12 @@ The administrator decided the question above as D143, "Mistake guard + protect i
   printed over MCP, a tab's own process, the Transcript, the listener and its board, the sources
   writer, the journal's recorder, `PackageManager apply:` of a program's change object, the
   endpoint's workspaces' bookkeeping —, and the residue of `privateSpawn:spec:`, an actor spawned
-  with no writer, whose install passes the install point; hardened as far as the readings show is
-  worth it (D143).
+  with no writer, whose install passes the install point; and, from the re-check of 2026-11-24
+  23:37 (probes phase_j and phase_k), the routes by which an evaluation gets the image's code
+  counted as its own before replacing it — `notify:` of a plain `#methodChanged` or
+  `#classChanged` record for an image method or class (`remember:at:` takes the image's empty
+  entry as no other writer's), and a direct `applicationPackages:` request to the notifier's
+  service, under `--project` too; hardened as far as the readings show is worth it (D143).
 
 Checks of D143's change (23:15): `Mcp-Server`, `Web-Server` and `Web-Tools` under the reference and
 the parallel executor (327 each, 0 failed); the image suite once on a fresh image (2 039, 0
