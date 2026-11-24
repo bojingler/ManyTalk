@@ -3926,3 +3926,47 @@ region's dead objects and folding surviving new code in (`mt_heap::reform`, `fro
   the reference executor, eight threads joining): 30 ms at one thread before the parallel mark,
   5 ms with it; at 1 GiB, four threads joining, 69 ms, the selection 41 ms before its iteration
   over the selection's bits skipped empty words.
+
+**The readings** (untimed, the release machine shared with other slices' builds; the
+measuring build `gc-log,frozen-knobs` of the branch, the kernel image of its corpus).
+
+| Workload | Re-forms | Reclaimed words | Folded words | The region's words | Words a requested collection copies, before → after one re-form |
+|---|---:|---|---|---|---|
+| `Kernel-Collections` re-saved whole, five passes, a request after each | 5 | 26 553, then 26 549 each | 26 549 each | 1 727 944 → 1 727 940 | 126 574 → 100 025 (−21 %; one re-form after five passes) |
+| `Kernel-Compiler` re-saved whole, three passes, a request after each | 3 | 102 053 to 102 057 each | 102 053 each | 1 727 940 | 208 621 → 106 568 (−49 %; one re-form after three passes) |
+| `serve` soak, 3 minutes, 4 sessions, 15 workers, `MANYTALK_FROZEN_REFORM=25` | 3 of 90 collections | 4, 1 376, 1 376 | 1 431, 1 376, 1 376 | 1 729 371 after the first | 104 315 → 102 983 (the collections just before and after) |
+| Rung 10's retained heap, 128 MiB, no new code, a request between three requested collections | 1 | 4 | 0 | 1 727 940 | 17 825 712 both |
+
+The re-form's pause by phase on rung 10's heaps (untimed, other builds running; the reference
+executor, eight threads joining at 128 MiB): 26 ms at 128 MiB (mark 5.3, selection 5.1, slide
+6.0, fold 1.1, copy 8.7), 108 ms at 512 MiB (36.4, 0.8, 6.5, 1.2, 63.6), 124 ms at 1 GiB (42.1,
+1.9, 7.0, 1.3, 72.2): the selection's 5.1 ms at 128 MiB was read before its iteration over set
+bits, which brought it to 0.8 and 1.9 ms on the larger heaps. On the kernel image alone a re-form
+takes about 9 ms (mark 1 to 2.5, slide 6.2 to 6.4, the copy 0.4). G.7's upper bound is WS-Z5r's
+requested compaction, 41.37, 63.30 and 116.04 ms under the reference executor: the timed hold
+below reads the re-form against it.
+
+**The planned timed hold** (one, at most 60 minutes and planned at about 40; under the round's
+rules — the measuring lock and `HOLD`, a start after 60 s below 5 % total CPU, the driver's floor
+and a 60 s settle a part; not run by this slice, its start the administrator's). Binaries from a
+`git archive` of the final commit, each in a target directory of its own, SHA-256 recorded: the
+default build and `gc-log,frozen-knobs`, the layout L0 (no ADR asks for two here); the kernel
+image of that commit's corpus.
+
+1. *The reclaim alone, against G.7's upper bound*: rung 10's retained heaps of 128, 512 and
+   1 024 MiB (gc_costs' `requested_compaction_doit` with the request replaced by
+   `RuntimeDiagnostics collectCodeGarbage`: three requested collections, the request, three
+   requested collections), the reference executor and 15 workers, five runs each under `gc-log`:
+   the re-form's pause by phase against WS-Z5r's requested compaction, and the requested
+   collections after it against those before. About 30 runs of 2 to 4 s: 6 minutes.
+2. *With new code*: G.6's workloads — `Kernel-Collections` re-saved whole five times and
+   `Kernel-Compiler` three, a request after each pass; and the same with `collectGarbage` after
+   each pass and one request at the end — the reference executor and 15 workers, five runs each:
+   the phases, the words reclaimed and folded, and the words each collection copies before and
+   after a re-form. About 40 runs of 3 to 6 s: 6 minutes.
+3. *The `serve` soak with requests between its passes*: ten minutes, four sessions, 15 workers,
+   `MANYTALK_FROZEN_REFORM=25` under `gc-log`, and its base without the knob: 22 minutes.
+
+About 34 minutes with the settles. Rung 11's program S with a request (H.9) is left to WS-P12.1,
+whose readings of the candidate take it in gc_costs' `g11` grid; the bench has no request inside
+S's loop today.
