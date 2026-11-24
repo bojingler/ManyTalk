@@ -157,7 +157,9 @@ pub const CODE_MODIFYING_CLASSES: [&str; 5] = [
 /// methods `privateAddSelector:withMethod:`, `privateDefine:`, `privateAt:put:` and kin, which
 /// announce nothing — changes code only inside the build's load step
 /// ([`Interpreter::set_load_step`], the host's alone) or when the method sending it is one of
-/// [`CODE_MODIFYING_CLASSES`]' — the sender's frame, a block's home method's class. Anywhere else
+/// [`CODE_MODIFYING_CLASSES`]' — the sender's frame, a block's home method's class, compared by
+/// its class index with the kernel's own classes, read from the globals at the run's first
+/// code-modification primitive (a class merely named `Behavior` does not pass). Anywhere else
 /// the primitive fails before any effect and the method's body runs, which announces the change
 /// as the primitive's own selector does (`primAddSelector:withMethod:`). A primitive method of
 /// another name, which a program may compile, is left to the notifier's backstop, which counts
@@ -169,7 +171,10 @@ pub fn code_change_permitted(
     call: &PrimCall,
 ) -> bool {
     use mt_bytecode::layout::{block, method};
+    use mt_core::layout::class_object;
     use mt_process::FrameKind;
+    // Read the kernel's classes before anything this primitive could change rebinds a name.
+    let kernel = interp.code_modifying_indices(heap);
     if interp.load_step() {
         return true;
     }
@@ -202,14 +207,26 @@ pub fn code_change_permitted(
     if !home.is_reference() || !heap.format(home).holds_oops() || heap.len(home) <= method::CLASS {
         return false;
     }
-    let class = heap.slot(home, method::CLASS);
-    match crate::compiled_code::behavior_name(interp, heap, class) {
-        Ok(name) => {
-            let base = name.strip_suffix(" class").unwrap_or(&name);
-            CODE_MODIFYING_CLASSES.contains(&base)
-        }
-        Err(_) => false,
+    let mut class = heap.slot(home, method::CLASS);
+    if !class.is_reference()
+        || !heap.format(class).holds_oops()
+        || heap.len(class) < class_object::SLOT_COUNT
+    {
+        return false;
     }
+    // A metaclass names no class: its instance side's index is the class's.
+    let name = heap.slot(class, class_object::NAME);
+    if name.is_null() || name == interp.nil {
+        class = heap.slot(class, class_object::THIS_CLASS);
+        if !class.is_reference()
+            || !heap.format(class).holds_oops()
+            || heap.len(class) < class_object::SLOT_COUNT
+        {
+            return false;
+        }
+    }
+    crate::runtime::rt_int(heap, class, class_object::CLASS_INDEX)
+        .is_ok_and(|index| kernel.contains(&index))
 }
 
 /// A primitive implementation. `Err` is fatal to the process.
