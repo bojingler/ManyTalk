@@ -728,7 +728,7 @@ def open_tab(page_url):
     cdp.call("Runtime.enable"); cdp.call("Log.enable"); cdp.call("Page.enable")
     return cdp
 
-ELEMENTS = ["mt-transcript", "mt-workspace", "mt-browser", "mt-processes", "mt-regions", "mt-inspector",
+ELEMENTS = ["mt-transcript", "mt-workspace", "mt-browser", "mt-changes", "mt-processes", "mt-regions", "mt-inspector",
             "mt-system"]
 
 def wait_connected(cdp, seconds=15):

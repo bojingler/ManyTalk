@@ -17,6 +17,9 @@
       <button type="button" class="mt-menu-item" role="tab" id="menu-browser" data-view="browser"
               aria-controls="view-browser" aria-selected="true"
               title="System browser: packages, classes, protocols and method sources; methods are edited, saved and removed here, classes and packages exported as Tonel">Browser</button>
+      <button type="button" class="mt-menu-item" role="tab" id="menu-changes" data-view="changes"
+              aria-controls="view-changes" aria-selected="false" tabindex="-1"
+              title="Changes: the image's code changes as they happen, newest first, by who made them — Claude's workspaces, the other tabs, this one —, each with its difference to the version before; Follow a workspace opens what it saves in the Browser">Changes</button>
       <button type="button" class="mt-menu-item" role="tab" id="menu-workspace" data-view="workspace"
               aria-controls="view-workspace" aria-selected="false" tabindex="-1"
               title="Workspace next to the transcript">Workspace</button>
@@ -56,6 +59,12 @@
       <section class="mt-pane mt-pane-full" aria-labelledby="browser-heading">
         <h2 id="browser-heading" class="mt-pane-title">Browser</h2>
         <mt-browser></mt-browser>
+      </section>
+    </section>
+    <section id="view-changes" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-changes" data-view="changes" hidden>
+      <section class="mt-pane mt-pane-full" aria-labelledby="changes-heading">
+        <h2 id="changes-heading" class="mt-pane-title">Changes</h2>
+        <mt-changes></mt-changes>
       </section>
     </section>
     <section id="view-workspace" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-workspace" data-view="workspace" hidden>
@@ -102,6 +111,7 @@
   <script type="module" src="/web/mt-transcript.js"></script>
   <script type="module" src="/web/mt-workspace.js"></script>
   <script type="module" src="/web/mt-browser.js"></script>
+  <script type="module" src="/web/mt-changes.js"></script>
   <script type="module" src="/web/mt-processes.js"></script>
   <script type="module" src="/web/mt-regions.js"></script>
   <script type="module" src="/web/mt-inspector.js"></script>

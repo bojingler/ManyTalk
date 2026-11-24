@@ -1639,3 +1639,182 @@ mt-inspector[data-busy="true"] * {
     border-right: 0;
   }
 }
+
+/* Several writers on one image (ADR-035 K.3; slice WS-MV2): the compare view, the marks on what
+   Claude depends on, Follow's banner, the Changes view and the Processes view's activity. */
+
+.mt-browser-compare[hidden],
+.mt-browser-follow[hidden],
+.mt-changes-detail[hidden],
+.mt-browser-compare .mt-button[hidden] {
+  display: none;
+}
+
+/* The compare view sits between the heading and the editor: the conflict's sentence and its
+   choices, then the base, theirs and yours side by side, each scrolling on its own. */
+.mt-browser-compare {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  border-bottom: 1px solid var(--mt-border);
+  background: color-mix(in srgb, var(--mt-warn) 8%, var(--mt-bg));
+}
+
+.mt-browser-compare-bar {
+  align-items: center;
+  padding: 4px 12px;
+}
+
+.mt-browser-compare-heading {
+  flex: 1;
+  font: 600 12px/1.4 var(--mt-mono);
+  color: var(--mt-warn);
+}
+
+.mt-browser-compare-note {
+  margin: 0;
+  padding: 0 12px 4px;
+  color: var(--mt-muted);
+  font-size: 12px;
+}
+
+.mt-browser-compare-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 0 12px 8px;
+}
+
+.mt-browser-compare-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mt-browser-compare-title {
+  margin: 0 0 2px;
+  font: 600 11px/1.4 var(--mt-font);
+  color: var(--mt-muted);
+}
+
+.mt-diff {
+  margin: 0;
+  max-height: 14em;
+  overflow: auto;
+  padding: 4px 6px;
+  border: 1px solid var(--mt-border);
+  border-radius: 4px;
+  background: var(--mt-pane);
+  font: 12px/1.4 var(--mt-mono);
+  white-space: pre;
+}
+
+.mt-diff-line[data-op="add"] {
+  background: color-mix(in srgb, var(--mt-ok) 18%, transparent);
+}
+
+.mt-diff-line[data-op="del"] {
+  background: color-mix(in srgb, var(--mt-error) 15%, transparent);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--mt-error) 60%, transparent);
+}
+
+/* A list item an MCP workspace depends on (changes.marks): a diamond after its label, who in its
+   title. */
+.mt-list-item[data-watched="true"] .mt-list-label::after {
+  content: " ◆";
+  color: var(--mt-warn);
+}
+
+.mt-list-item[data-watched="true"][aria-selected="true"] .mt-list-label::after {
+  color: inherit;
+}
+
+.mt-browser-follow {
+  align-items: center;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--mt-border);
+  background: color-mix(in srgb, var(--mt-accent) 10%, var(--mt-bg));
+}
+
+.mt-browser-follow-text {
+  flex: 1;
+  font-size: 12px;
+}
+
+/* The Changes view: the filter and Follow, the list of the stream newest first, the chosen
+   change's difference to the version before. */
+.mt-changes {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.mt-changes-bar {
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--mt-border);
+}
+
+.mt-changes-bar select {
+  margin-left: 4px;
+}
+
+.mt-changes-list {
+  flex: 1 1 50%;
+  min-height: 8em;
+  background: var(--mt-pane);
+}
+
+.mt-changes-detail {
+  display: flex;
+  flex: 1 1 50%;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid var(--mt-border);
+}
+
+.mt-changes-heading {
+  flex: 1;
+  font: 600 12px/1.4 var(--mt-mono);
+  color: var(--mt-muted);
+}
+
+.mt-changes-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 12px 8px;
+}
+
+.mt-changes-body .mt-diff {
+  max-height: none;
+}
+
+.mt-changes-note {
+  margin: 4px 0;
+  color: var(--mt-muted);
+  font-size: 12px;
+}
+
+.mt-changes-status {
+  padding: 4px 12px;
+  border-top: 1px solid var(--mt-border);
+  color: var(--mt-muted);
+  font-size: 12px;
+}
+
+.mt-activity-list {
+  margin: 0;
+  max-height: 9em;
+  overflow: auto;
+  padding: 0 0 0 1.5em;
+  font: 12px/1.5 var(--mt-mono);
+}
+
+.mt-activity-item[data-kind="evaluationCancelled"],
+.mt-activity-item[data-kind="gap"] {
+  color: var(--mt-warn);
+}
