@@ -300,7 +300,8 @@ impl Violation {
 
 /// The well-known positions of the owner-bound classes (ADR-011 C.5), which fail with
 /// [`Violation::OwnerBound`]; `RegionControl` is not well known and is added by name
-/// ([`BoundaryKinds::add_owner_bound`]). [`Violation::describe`] names every one.
+/// ([`BoundaryKinds::add_owner_bound`]) — by the interpreter, `mt_interp::Interpreter::new`, the
+/// second of the runtime's two lists (slice WS-K41). [`Violation::describe`] names every one.
 const OWNER_BOUND_WELL_KNOWN: [usize; 9] = [
     w::TASK,
     w::SHARED_STORAGE_CONTROL,
@@ -1108,6 +1109,12 @@ mod tests {
     fn owner_bound_text_names_every_owner_bound_class() {
         // Slice WS-K39: the refusal named four classes, not the `ActorControl` it refused in a
         // capture. Every well-known owner-bound class, and `RegionControl`, added by name.
+        // Slice WS-K41 (the K39 review's n1): the runtime builds its owner-bound classes from two
+        // lists, so the test cannot derive the whole list from one: `OWNER_BOUND_WELL_KNOWN`
+        // here, which `BoundaryKinds::from_well_known` reads, and the classes the interpreter
+        // resolves by name and adds with `add_owner_bound` — `RegionControl` alone, in
+        // `mt_interp::Interpreter::new` (`crates/mt-interp/src/lib.rs`), which this crate, below
+        // `mt-interp`, cannot read. A class added there is added to the text and here.
         let text = Violation::OwnerBound(class(TASK)).describe();
         assert!(text.starts_with("an owner-bound capability ("));
         let listed = text["an owner-bound capability (".len()..]
