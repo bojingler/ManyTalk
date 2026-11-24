@@ -3634,3 +3634,117 @@ No Rust changed.
 - **n3**: the wait-chain example of the diagnostics skill looks until both processes wait,
   yielding between looks, instead of sleeping 150 ms against 2 s.
 - **n4**: ADR-021 G.1's amended paragraph within 100 columns.
+
+## Implementation notes of slice WS-CC2 (2026-11-24)
+
+ADR-035 I's row for WS-CC2: the documentation of G, on branch `ws-cc2` from main b71d1aeb (the
+integrator's brief of 2026-11-24, kept outside the repository, on the administrator's word to work
+on the roadmap's next items), started 11:31, paused at 11:40 while the release machine slept and
+resumed; these notes written at 12:19. Documents only, but for the check of the guide's generated
+table.
+
+**What was built.**
+
+- **The guide**, `docs/claude-code.md`, "Developing applications with Claude Code", grown from
+  WS-CC1's page, whose plugin, check and evals sections it keeps: G item 1 its section 1 (A, with
+  today's lock and section K), item 2 section 3, item 3 section 4, item 4 section 5, item 5
+  section 6 (F), item 6 section 7, item 7 section 8 (D), item 8 section 9, item 9 section 10; J's
+  guide section a heading of one line (section 11), to come with WS-RJ1.
+- **The walk-through** on the release machine: an archive of `scripts/package.sh` at b71d1aeb
+  (0.5.0, 882 files, `claude-code/` among them, its smoke test passed), unpacked under a scratch
+  home directory — `HOME` set to a scratch directory, so that `~` was never the administrator's
+  home —, every command of section 3 run as printed but for the version's value (0.5.0) and the
+  git identity of the scratch: the archive checked, unpacked, linked and on `PATH`; the project
+  `Greetings` written, committed, tested (1 passed) and run; `manytalk mcp --project` driven as the
+  plugin's `.mcp.json` starts it by a scripted client of the slice (no Claude Code): a legacy
+  `initialize`, the instructions naming the workflow skill, `image_info` naming the project, its
+  two packages and the write grant, `tools/list` 28 tools; a first session's calls — `save_method`
+  writing `Greetings/Greeter.class.st`, `open_workspace`, `evaluate`, `run_tests` (1 passed),
+  `close_workspace` — and `git diff` showing the method; the attach mode on the throw-away port
+  8796 — the serving line, the MCP token's file 0600 in a directory 0700, `manytalk mcp header
+  --port 8796`, a legacy session over `/mcp`, 401 for a wrong token and for the page's, the page
+  200, `manytalk mcp --project` refused by the lock with the text section 5 quotes, a second server
+  on the port refused (`Unhandled NetError: cannot listen on 127.0.0.1 port 8796`), `stop` exiting
+  0 and removing the token file —; the read-only profile on 8797, 13 tools; a leftover temporary
+  of a gone pid removed at a start and named; and section 10's trace wrapper, a `SIGINT` through
+  its `exec` a clean stop (exit 0), the trace 0600. No token was printed (the slice's client
+  redacted them). The archive and the scratch home were removed afterwards.
+- **The generated table** (G item 6, H.5): `tools/plugin_check.py` renders the region of the
+  guide between `<!-- tools: … -->` and `<!-- /tools -->` from the image — the tool table as
+  `tools.md` has it (name, arguments, hints, title) and the resources —, `--write` writing it and
+  the check failing a stale or missing region; three assertions and one test in
+  `tools/tests/test_plugin_check.py`.
+- **The same change set** (G's last paragraph): the README (its status row, its documents' list,
+  the archive's `claude-code/` from the release after 0.5), `getting-started.md` (a pointer after
+  section 7's project, an entry in section 15), `docs/cli.md` (a pointer in `mcp` and in `/mcp`;
+  its options were complete), `docs/web-tools.md` (a pointer; `test.run`, `/mcp`, the `Host` and
+  `Origin` checks and the `mcp` role were there), `SECURITY.md` (the profile no sandbox, the
+  guide's allow and deny rules), the glossary (MCP endpoint, MCP token, toolset, MCP workspace;
+  the application project was there), the development guide (`plugin_check.py`'s row, the guide's
+  anchor, stream H's files), the architecture's paragraph of the plugin, the roadmap and the
+  CHANGELOG.
+
+**G's points read differently, each with its reason.**
+
+1. *The stable place* is `~/manytalk/current`, a relative link beside the releases unpacked under
+   `~/manytalk`, and `manytalk` is linked into `~/.local/bin`, put on `PATH` in `~/.zshrc`: the
+   README names no directory for its symlink, and a system directory may need an administrator's
+   rights. On Windows a junction plays the link's part, needing none, and `PATH` names it.
+2. *The version is a shell variable* (`version=0.6.0`, the roadmap's next release), so that every
+   command works as printed with the archive's own version.
+3. *The table is in the guide*, rendered as `tools.md` is, rather than linked alone; the tools'
+   descriptions and arguments stay in `tools.md`, which the guide links.
+4. *The attach entry is named `manytalk`*, its tools `mcp__manytalk__<tool>`, so that the allow
+   rules for it are the plugin's twins. With the plugin installed in the project, its stdio server
+   is refused by the lock the attached server holds and shows failed in `/mcp`: the guide states it
+   as expected, says to start the server before `claude`, and leaves to the administrator's
+   walk-through whether `/mcp` can switch the plugin's server off.
+5. *The port* of the examples is 8796, a throw-away port of the walk-through, so that the commands
+   ran as printed beside the administrator's servers; any free port, fixed per project since
+   `.mcp.json` names it.
+6. *The deny rules* (D.5, G item 7) are Claude Code's `Bash`, `Edit`, `Write` and
+   `Read(~/.manytalk/**)` in the settings the agent runs under, with the server under
+   `--mcp-tools read`, its serving line out of the agent's reach and no `--token-file`.
+7. *Testing ManyTalk this way* gains a wrapper for `--trace-file`, named as the plugin's option,
+   whose `exec` keeps the signals Claude Code sends the server (WS-MC1b's departure 5 warned of a
+   wrapper that takes them; verified with a `SIGINT`).
+8. *Recovery* is a heading with one line until WS-RJ1 merges.
+
+**Left for the administrator's walk-through on macOS** (Claude Code, which no agent runs; H.5):
+section 3.4's `claude plugin marketplace add`; 3.5's `claude plugin install … --scope project`,
+its option's prompt and what it writes to `.claude/settings.json`; 3.7's first session — `/mcp`
+showing `plugin:manytalk:image` connected, a first prompt, `/exit`; section 5's approval of the
+project's `.mcp.json`, `manytalk` connected through its `headersHelper`, the plugin's server failed
+with the lock's text and whether `/mcp` can switch it off, **Reconnect** after a restart; section
+7's `@` mention; section 8's deny rules holding; section 10's wrapper as the plugin's option.
+
+**Left for WS-MC4's Windows visit**: section 4 whole — the PowerShell commands, the junction and
+`PATH`, whether the option's default `manytalk` starts `manytalk.exe`, Tonel files saved by an
+editor (a byte-order mark among them), the 300 ms stop, `mcp.held`, the console's Ctrl-C once
+`SetConsoleCtrlHandler` is built (sections 4, 5 and 9 then change), the token directory's access
+and the shell that runs the helper.
+
+**What other slices change in the guide** (documents only here): WS-RJ1 its section 11, section
+2's "No hooks and no commands yet" and new troubleshooting entries; WS-MV1 to WS-MV5 (K) section
+1's one writer per project, section 5's editing beside Claude, section 6's files on disk, section
+9's lock entry, and with toolset 2 (`base` and `workspace` required) section 7's table, which
+`--write` regenerates, and the skills; WS-K40 (`mt-runtime`) nothing.
+
+**Findings, for the integrator.**
+
+- *The plugin and the attach mode in one project*: each session's plugin server is refused while a
+  `serve --project --mcp` holds the lock and shows failed. A plugin option that skips the stdio
+  server, or K's second process served read-only (WS-MV5), would end it; until then the guide
+  explains it.
+- *The workflow skill* describes the server as the plugin's `image`, started by Claude Code; under
+  the attach mode the tools are the project's `manytalk` server's, which the skill's text does not
+  name (its rules hold, its `allowed-tools` grant the plugin's names alone). A sentence for the
+  skill's next change.
+- *`image_info` under `--mcp-tools read`* names the browser's write grant (`writeGrant`), which the
+  agent cannot use: correct, but an agent may read it as its own; the tool's text could say whose.
+
+**Checks** (targeted, the release machine, 2026-11-24): `tools/plugin_check.py` with the release
+binary over a fresh image, all ten checks (its `generated` check over the guide's region among
+them), and `--write` changing nothing else; `tools/tests/test_plugin_check.py`, 28 tests;
+`scripts/package.sh` once, its smoke test passed; `tools/docs_check.py` and
+`tools/cli_doc_check.py`. No Rust and no corpus changed.

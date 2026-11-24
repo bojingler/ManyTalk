@@ -2519,6 +2519,8 @@ kept as they arrive, so that its memory follows what arrived —, and only `/mcp
 `claude-code/` is a marketplace of one plugin, `manytalk`, whose server `image` is
 `manytalk mcp --project` for the session's project, with six skills and the evals, shipped in the
 release archive. It is held to the release by `tools/plugin_check.py` in `scripts/check.sh`: the
-manifests at the workspace's version, the tools the skills name in the image's table
-(`manytalk mcp --list-tools`), the skills' examples evaluated, the server's instructions within
-their bound ([Claude Code](claude-code.md)).
+manifests at the workspace's version, the tools the skills and the guide name in the image's
+table (`manytalk mcp --list-tools`), the tables rendered from it (the workflow skill's
+`references/tools.md` and, since slice WS-CC2, the guide's), the skills' examples evaluated, the
+server's instructions within their bound ([Claude Code](claude-code.md), the guide to developing
+applications with Claude Code).

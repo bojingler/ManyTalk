@@ -83,6 +83,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `MT_PLUGIN_VALIDATE=1`. The evals — a case per skill and per rule, mocks of the server, three
   cases against a real server on a scratch project — are the administrator's to run on their own
   account, their scores advisory. `scripts/package.sh` carries `claude-code/` in the archive.
+- The guide **Developing applications with Claude Code**, `docs/claude-code.md` (ADR-035 G; the
+  administrator's decision D119; slice WS-CC2), grown from the plugin's page: what it is and is
+  not; setup on macOS from the release archive — `~/manytalk/current` linked to the release,
+  `manytalk` linked into `PATH`, a first project, the marketplace and the plugin, the read-only
+  tools allowed, the first session —, and on Windows in PowerShell (to be walked through in slice
+  WS-MC4's visit); attaching to a running image with `manytalk serve --project . --mcp` and a
+  project's `.mcp.json` whose `headersHelper` is `manytalk mcp header --port`; the workflow; the
+  tools and resources in a table generated from the image, which `tools/plugin_check.py --write`
+  renders and the check holds to the image; security and permissions — the two tokens and their
+  paths, the allow rules, the read-only profile and the deny rules that keep an attached agent
+  read-only —; troubleshooting; testing ManyTalk this way, with a wrapper that traces a session.
+  The project's lock is stated as today's behaviour, to be replaced by ADR-035 K (D139, D140).
+  The README, `getting-started.md`, `docs/cli.md`, `docs/web-tools.md`, `SECURITY.md` and the
+  glossary (MCP endpoint, MCP token, toolset, MCP workspace) point to it.
 - Zoning's readings and outcome, documents only (ADR-033 D.4, D.5; slices WS-Z3r and WS-Z4; nothing
   of zoning ships, the store site stays a no-op): in `crates/mt-conformance/benches/RESULTS.md` the
   release machine's readings of the prototype's two stages, an image zone and then tenuring, each
