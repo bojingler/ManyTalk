@@ -1,0 +1,1754 @@
+//! The host's half of recovery (ADR-035 J.3 to J.8; the administrator's decision D122; slice
+//! WS-RJ1): a project's change journal and its snapshots under `<project>/build/journal/`, the
+//! journal's primitives, and recovery's file work — reading the journal as untrusted data,
+//! restoring the sources root to a unit's snapshot — before the image is built afresh.
+//!
+//! # The layout (J.3, J.8)
+//!
+//! | Path under `build/journal/` | What |
+//! |---|---|
+//! | `journal.jsonl` | the session's journal: JSON Lines, appended through `fileAppend`, never rewritten |
+//! | `units/<n>.json` | unit *n*'s manifest: every Tonel file of the sources root with its SHA-256 |
+//! | `store/<sha256>` | a file's contents, kept once however many units share it |
+//! | `previous/1/` to `previous/4/` | the four sessions before this one, each a `journal.jsonl` and its `units/` |
+//!
+//! Every directory is created owner-only (0700 on POSIX) and every file 0600; a symbolic link on
+//! the journal's path, or where a directory or the journal is expected, is refused. On Windows a
+//! project outside the user's profile does not inherit its owner-only ACL, which WS-MC4 verifies.
+//!
+//! # Sessions
+//!
+//! A session's journal ends with a `stop` line when the endpoint stopped cleanly. A start that
+//! finds such a journal, or none, begins a new session: the old one moves to `previous/1` (the
+//! older ones shift, the fifth is removed: five sessions kept, J.8), the store keeps only what a
+//! kept manifest or recovery names, and the units and sequence numbers start afresh. A start that
+//! finds a journal **without** its `stop` — the image's process crashed, was killed or did not
+//! finish its stop — continues that session: it recovers to the last closed unit (J.4) and goes on
+//! appending, its units and sequence numbers going on, so that what follows the unit stays offered
+//! by the numbers the agent saw. A rewind (`rewind_image`, J.7) is a recovery within the session
+//! too. A torn last line is dropped before anything is appended; a line that fails validation
+//! stops the reading at it, and the journal from it on is moved aside (`journal.rest-<ms>`) and
+//! reported.
+//!
+//! # The primitives (`corpus/Web-Server/PRIMITIVES.md`)
+//!
+//! | Name | Arguments | Answer |
+//! |---|---|---|
+//! | `fileAppend` | the journal's path, one line ending in a line feed, `sync` (0 or 1) | the journal's size after it |
+//! | `sourcesSnapshot` | the unit | the snapshot's JSON: `unit`, `manifest`, `files`, `bytes`, `stored` |
+//! | `sourcesCompare` | — | JSON: `matches`, and when not the files `changed`, `added`, `removed` and the `unit` they match |
+//! | `sourcesWritten` | a path relative to the sources root | the SHA-256 of the bytes this process last wrote there, or `nil` |
+//! | `journalRecovery` | — | the start's record (JSON): the journal's path and cap, the next sequence number and unit, the recovery's report |
+//! | `journalEntry` | a sequence number | the offered entry's lines (JSON), read and validated again, or `nil` |
+//!
+//! `fileAppend` is confined to one file, the journal, opened once at the start (a link put on its
+//! path later reaches nothing), and capped at [`CAP`]: an append past it is refused, and the
+//! image's recorder closes the journal before, with a last line saying so (J.3).
+//!
+//! # The rewind's detection (J.7)
+//!
+//! The host follows every `fileWrite` into the sources root — its new hash noted before the write
+//! starts, kept once it succeeded —, so that `sourcesCompare` knows what the root should hold: the
+//! last snapshot and the writer's writes since. Sizes and modification times first; a file whose
+//! differ is hashed. A root that no longer matches is compared with every unit's manifest, the
+//! latest first, to name the unit the files are.
+
+mod json;
+mod read;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use mt_boot::sha256::{hex, sha256};
+
+pub use json::Value;
+use read::{Kind, MethodState, Reading};
+
+/// The journal's directory under a project's `build/`.
+pub const JOURNAL_DIR: &str = "journal";
+/// The session's journal file.
+pub const JOURNAL_FILE: &str = "journal.jsonl";
+/// The size cap of a journal (J.3): 256 MiB.
+pub const CAP: u64 = 256 << 20;
+/// How many sessions are kept, this one included (J.8).
+pub const SESSIONS_KEPT: usize = 5;
+/// The largest source file a snapshot copies (as `fileRead`'s limit).
+pub const MAX_FILE: u64 = 16 << 20;
+/// How many offered entries the start's record lists (the rest counted).
+pub const OFFERED_LISTED: usize = 2000;
+/// How many files a comparison lists of each kind (the rest counted).
+const LISTED_FILES: usize = 50;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn now_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// The paths of a project's journal directory.
+#[derive(Clone, Debug)]
+pub struct Layout {
+    dir: PathBuf,
+}
+
+impl Layout {
+    /// The layout under `build`, a project's build directory.
+    pub fn under(build: &Path) -> Layout {
+        Layout {
+            dir: build.join(JOURNAL_DIR),
+        }
+    }
+
+    /// `build/journal/`.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// `journal.jsonl`.
+    pub fn journal(&self) -> PathBuf {
+        self.dir.join(JOURNAL_FILE)
+    }
+
+    /// `units/`.
+    pub fn units(&self) -> PathBuf {
+        self.dir.join("units")
+    }
+
+    /// Unit `n`'s manifest.
+    pub fn unit(&self, n: u64) -> PathBuf {
+        self.units().join(format!("{n}.json"))
+    }
+
+    /// `store/`.
+    pub fn store(&self) -> PathBuf {
+        self.dir.join("store")
+    }
+
+    /// The stored contents of `hash`.
+    pub fn stored(&self, hash: &str) -> PathBuf {
+        self.store().join(hash)
+    }
+
+    /// `previous/`.
+    pub fn previous(&self) -> PathBuf {
+        self.dir.join("previous")
+    }
+}
+
+/// A directory that must be a real one: created owner-only when missing, made owner-only when it
+/// exists, refused when a link or something else is there.
+fn private_dir(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_dir() => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+                    .map_err(|error| format!("cannot make {} owner-only: {error}", path.display()))?;
+            }
+            Ok(())
+        }
+        Ok(_) => Err(format!(
+            "{} is not a directory (a link or a file is there); the change journal refuses it",
+            path.display()
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder
+                .create(path)
+                .map_err(|error| format!("cannot create {}: {error}", path.display()))
+        }
+        Err(error) => Err(format!("cannot use {}: {error}", path.display())),
+    }
+}
+
+/// Opens `path` for writing as a new owner-only file.
+fn create_private(path: &Path) -> std::io::Result<File> {
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+static WRITES: AtomicU64 = AtomicU64::new(0);
+
+/// The temporary file a write of `path` goes through: `.<name>.writing-<pid>-<n>` beside it, the
+/// name `manytalk mcp`'s start removes when its writer is gone.
+fn temporary_beside(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned());
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    path.with_file_name(format!(".{name}.writing-{}-{n}", std::process::id()))
+}
+
+/// Writes `bytes` to `path` owner-only and atomically: a temporary file beside it, synced and
+/// renamed over it.
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let temporary = temporary_beside(path);
+    let written = (|| -> std::io::Result<()> {
+        let mut file = create_private(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, path)
+    })();
+    if let Err(error) = written {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!("cannot write {}: {error}", path.display()));
+    }
+    Ok(())
+}
+
+/// A Tonel file of the sources root as a listing finds it.
+#[derive(Clone, Debug)]
+struct Listed {
+    rel: String,
+    path: PathBuf,
+    size: u64,
+    modified: Option<SystemTime>,
+}
+
+/// The Tonel files of the sources root, as the build reads them: every regular file whose name
+/// ends in `.st` in a directory one level below the root. Links are not followed.
+fn list_sources(root: &Path) -> Result<Vec<Listed>, String> {
+    let mut listed = Vec::new();
+    let entries =
+        fs::read_dir(root).map_err(|error| format!("cannot read the sources root: {error}"))?;
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let Some(package) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if !kind.is_dir() {
+            continue;
+        }
+        let Ok(files) = fs::read_dir(entry.path()) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let Some(name) = file.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            let Ok(meta) = fs::symlink_metadata(file.path()) else {
+                continue;
+            };
+            if !meta.file_type().is_file() || !name.ends_with(".st") {
+                continue;
+            }
+            listed.push(Listed {
+                rel: format!("{package}/{name}"),
+                path: file.path(),
+                size: meta.len(),
+                modified: meta.modified().ok(),
+            });
+        }
+    }
+    listed.sort_by(|a, b| a.rel.cmp(&b.rel));
+    Ok(listed)
+}
+
+fn read_limited(path: &Path) -> Result<Vec<u8>, String> {
+    let meta = fs::symlink_metadata(path).map_err(|error| format!("cannot read: {error}"))?;
+    if !meta.file_type().is_file() {
+        return Err("not a regular file".to_string());
+    }
+    if meta.len() > MAX_FILE {
+        return Err(format!("larger than {MAX_FILE} bytes"));
+    }
+    fs::read(path).map_err(|error| format!("cannot read: {error}"))
+}
+
+/// A unit's manifest: every file's path and SHA-256.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Manifest {
+    /// The files, by relative path.
+    pub files: BTreeMap<String, String>,
+}
+
+impl Manifest {
+    fn render(&self, unit: u64, sizes: &BTreeMap<String, u64>) -> String {
+        let files = self
+            .files
+            .iter()
+            .map(|(path, hash)| {
+                Value::object([
+                    ("path", Value::str(path)),
+                    ("sha256", Value::str(hash)),
+                    ("size", Value::count(sizes.get(path).copied().unwrap_or(0))),
+                ])
+            })
+            .collect();
+        json::render(&Value::object([
+            ("format", Value::Int(1)),
+            ("unit", Value::count(unit)),
+            ("files", Value::Array(files)),
+        ]))
+    }
+
+    /// Reads a manifest as untrusted data: its format, its unit, every path a Tonel file of a
+    /// package and every hash one, no path twice.
+    fn parse(bytes: &[u8], unit: u64) -> Result<Manifest, String> {
+        let value = json::parse(bytes).map_err(|error| format!("not JSON: {error}"))?;
+        if value.get("format") != Some(&Value::Int(1)) {
+            return Err("not a manifest of format 1".to_string());
+        }
+        if value.get("unit").and_then(Value::as_int) != i64::try_from(unit).ok() {
+            return Err(format!("not unit {unit}'s manifest"));
+        }
+        let files = value
+            .get("files")
+            .and_then(Value::as_array)
+            .ok_or("no files")?;
+        let mut manifest = Manifest::default();
+        for file in files {
+            let path = file.get("path").and_then(Value::as_str).ok_or("a file without a path")?;
+            let hash = file
+                .get("sha256")
+                .and_then(Value::as_str)
+                .ok_or("a file without a hash")?;
+            if !read::is_source_path(path) || !read::is_hash(hash) {
+                return Err(format!("{path:?} is no Tonel file of a package, or its hash none"));
+            }
+            if manifest.files.insert(path.to_string(), hash.to_string()).is_some() {
+                return Err(format!("{path} is named twice"));
+            }
+        }
+        Ok(manifest)
+    }
+}
+
+/// What the host expects a file of the sources root to be.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Expected {
+    size: u64,
+    modified: Option<SystemTime>,
+    hash: String,
+}
+
+/// A `fileWrite` into the sources root in progress.
+#[derive(Clone, Debug)]
+struct PendingWrite {
+    rel: String,
+    hash: String,
+}
+
+/// What the host keeps of an open journal, behind one lock.
+#[derive(Default)]
+struct State {
+    expected: BTreeMap<String, Expected>,
+    pending: BTreeMap<u64, PendingWrite>,
+    operations: BTreeMap<u64, u64>,
+    written: BTreeMap<String, String>,
+    record: String,
+    offsets: BTreeMap<u64, Vec<(u64, usize)>>,
+}
+
+/// Why a recovery runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// A start that found the session's journal without its `stop`.
+    Crash,
+    /// `rewind_image`, in the running session.
+    Rewind,
+}
+
+impl Reason {
+    fn name(self) -> &'static str {
+        match self {
+            Reason::Crash => "crash",
+            Reason::Rewind => "rewind",
+        }
+    }
+}
+
+/// A project's open change journal, shared by the hosts of every worker
+/// ([`crate::host::HostSettings::journal`]) and kept across the restarts of a rewind.
+pub struct Journal {
+    layout: Layout,
+    sources: PathBuf,
+    path_text: String,
+    file: Mutex<File>,
+    state: Mutex<State>,
+    tokens: AtomicU64,
+}
+
+impl std::fmt::Debug for Journal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Journal")
+            .field("dir", &self.layout.dir)
+            .field("sources", &self.sources)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a start found and did, for standard error.
+#[derive(Debug)]
+pub struct Opened {
+    /// The journal.
+    pub journal: Arc<Journal>,
+    /// One sentence per thing worth telling: a session rotated, a recovery, a journal unreadable.
+    pub notes: Vec<String>,
+}
+
+impl Journal {
+    /// Opens the journal of the project whose build directory is `build` and whose sources root
+    /// is `sources` (the module documentation): a new session, or the crashed one continued after
+    /// its recovery to the last closed unit, the sources root restored as J.4 says.
+    pub fn open(build: &Path, sources: &Path) -> Result<Opened, String> {
+        match fs::symlink_metadata(build) {
+            Ok(meta) if meta.file_type().is_dir() => {}
+            _ => {
+                return Err(format!(
+                    "{} is not a directory; the change journal needs it",
+                    build.display()
+                ));
+            }
+        }
+        let sources = sources
+            .canonicalize()
+            .map_err(|error| format!("cannot use the sources root: {error}"))?;
+        let layout = Layout::under(build);
+        for dir in [
+            layout.dir().to_path_buf(),
+            layout.units(),
+            layout.store(),
+            layout.previous(),
+        ] {
+            private_dir(&dir)?;
+        }
+        let mut notes = Vec::new();
+        let path = layout.journal();
+        let existing = match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_file() => Some(
+                fs::read(&path)
+                    .map_err(|error| format!("cannot read {}: {error}", path.display()))?,
+            ),
+            Ok(_) => {
+                return Err(format!(
+                    "{} is not a regular file (a link or a directory is there); the change journal refuses it",
+                    path.display()
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
+        };
+        let continued = match &existing {
+            None => None,
+            Some(bytes) => {
+                let reading = read::read(bytes);
+                if let Some((line, reason)) = &reading.stopped {
+                    notes.push(format!(
+                        "the journal's line {line} did not read ({reason}): the reading stopped there"
+                    ));
+                }
+                if reading.ended_cleanly() || reading.closed_units().is_empty() {
+                    if reading.lines.is_empty() && reading.stopped.is_some() {
+                        notes.push(
+                            "the journal could not be read: it is kept as the previous session's and a new session begins".to_string(),
+                        );
+                    }
+                    None
+                } else {
+                    Some(reading)
+                }
+            }
+        };
+        if continued.is_none() {
+            if existing.is_some() {
+                rotate(&layout)?;
+                notes.push(format!(
+                    "a new session of the change journal begins; the {} sessions before it are kept under {}",
+                    SESSIONS_KEPT - 1,
+                    layout.previous().display()
+                ));
+            }
+            create_private(&path)
+                .map_err(|error| format!("cannot create {}: {error}", path.display()))?;
+        }
+        if let Some(reading) = &continued
+            && (reading.torn || reading.stopped.is_some())
+        {
+            set_aside_rest(&path, reading.valid_bytes, &mut notes)?;
+        }
+        let file = File::options()
+            .append(true)
+            .open(&path)
+            .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_file() => {}
+            _ => return Err(format!("{} is no regular file", path.display())),
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+                .map_err(|error| format!("cannot make {} owner-only: {error}", path.display()))?;
+        }
+        let path_text = path
+            .to_str()
+            .ok_or_else(|| format!("{} is not valid UTF-8", path.display()))?
+            .to_string();
+        let journal = Arc::new(Journal {
+            layout,
+            sources,
+            path_text,
+            file: Mutex::new(file),
+            state: Mutex::new(State::default()),
+            tokens: AtomicU64::new(1),
+        });
+        match continued {
+            None => {
+                let record = journal.record_of(1, 0, "new", None, Value::Null, &notes);
+                lock(&journal.state).record = record;
+            }
+            Some(reading) => {
+                let unit = *reading.closed_units().last().expect("a closed unit");
+                let report = journal.recover(&reading, unit, Reason::Crash, false, Value::Null)?;
+                notes.push(report);
+            }
+        }
+        Ok(Opened { journal, notes })
+    }
+
+    /// The journal's directory.
+    pub fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
+    /// Recovers to `unit` — the last closed one when `None` — within the running session
+    /// (`rewind_image`, J.7): the journal read again, the sources root restored (J.4 item 1),
+    /// and the record the next image reads made, carrying `pending`, the call the image that
+    /// asked left for the next one to answer. Answers a sentence for standard error.
+    pub fn rewind(&self, unit: Option<u64>, force: bool, pending: Value) -> Result<String, String> {
+        let path = self.layout.journal();
+        let bytes =
+            fs::read(&path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let reading = read::read(&bytes);
+        let unit = match unit {
+            Some(unit) => unit,
+            None => *reading
+                .closed_units()
+                .last()
+                .ok_or("no unit is closed: there is nothing to rewind to")?,
+        };
+        if reading.unit_line(unit).is_none() {
+            return Err(format!("no unit {unit} is closed in this session's journal"));
+        }
+        self.recover(&reading, unit, Reason::Rewind, force, pending)
+    }
+
+    /// J.4 to `unit` over `reading`: the files restored, the record made.
+    fn recover(
+        &self,
+        reading: &Reading,
+        unit: u64,
+        reason: Reason,
+        force: bool,
+        pending: Value,
+    ) -> Result<String, String> {
+        let walk = read::walk(reading, unit).ok_or_else(|| format!("no unit {unit} to recover to"))?;
+        let unit_line = reading.unit_line(unit).expect("the walk found it");
+        let manifest_hash = unit_line
+            .value
+            .get("manifest")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let manifest = fs::read(self.layout.unit(unit))
+            .map_err(|error| format!("unit {unit}'s manifest cannot be read: {error}"))
+            .and_then(|bytes| {
+                if hex(&sha256(&bytes)) == manifest_hash {
+                    Manifest::parse(&bytes, unit)
+                } else {
+                    Err(format!(
+                        "unit {unit}'s manifest is not the one its unit closed with"
+                    ))
+                }
+            });
+        let files = match &manifest {
+            Ok(manifest) => self.restore(manifest, &walk, force),
+            Err(reason) => Value::object([("unavailable", Value::str(reason))]),
+        };
+        let mut reinstall = Vec::new();
+        for ((class, side, selector), state) in &walk.state.methods {
+            let item = match state {
+                MethodState::Installed {
+                    seq,
+                    kind,
+                    source,
+                    category,
+                } => Value::object([
+                    ("seq", Value::count(*seq)),
+                    ("kind", Value::str(kind)),
+                    ("className", Value::str(class)),
+                    ("side", Value::str(side)),
+                    ("selector", Value::str(selector)),
+                    (
+                        "category",
+                        category.as_ref().map_or(Value::Null, Value::str),
+                    ),
+                    ("source", Value::str(source)),
+                ]),
+                MethodState::Removed { seq } => Value::object([
+                    ("seq", Value::count(*seq)),
+                    ("kind", Value::str("methodRemoved")),
+                    ("className", Value::str(class)),
+                    ("side", Value::str(side)),
+                    ("selector", Value::str(selector)),
+                ]),
+                MethodState::Tools => continue,
+            };
+            reinstall.push(item);
+        }
+        let not_recovered = walk
+            .state
+            .others
+            .iter()
+            .map(|(seq, change)| {
+                Value::object([
+                    ("seq", Value::count(*seq)),
+                    (
+                        "kind",
+                        change.get("kind").cloned().unwrap_or(Value::Null),
+                    ),
+                    (
+                        "className",
+                        change.get("className").cloned().unwrap_or(Value::Null),
+                    ),
+                ])
+            })
+            .collect();
+        let mut offered = Vec::new();
+        let mut offsets: BTreeMap<u64, Vec<(u64, usize)>> = BTreeMap::new();
+        for index in &walk.offered {
+            let line = &reading.lines[*index];
+            for part in reading.lines_of(line.seq) {
+                offsets
+                    .entry(line.seq)
+                    .or_default()
+                    .push((part.offset, part.len));
+            }
+            if offered.len() < OFFERED_LISTED {
+                offered.push(offer_of(reading, line, walk.untracked.contains(&line.seq)));
+            }
+        }
+        let offered_more = walk.offered.len().saturating_sub(offered.len());
+        let reading_report = Value::object([
+            ("lines", Value::count(reading.lines.len())),
+            (
+                "stoppedAt",
+                reading
+                    .stopped
+                    .as_ref()
+                    .map_or(Value::Null, |(line, why)| {
+                        Value::object([("line", Value::count(*line)), ("reason", Value::str(why))])
+                    }),
+            ),
+            ("torn", Value::Bool(reading.torn)),
+        ]);
+        let restored_count = count_of(&files, "restored");
+        let kept_count = count_of(&files, "kept");
+        let recovered = Value::object([
+            ("unit", Value::count(unit)),
+            ("reason", Value::str(reason.name())),
+            ("force", Value::Bool(force)),
+            ("files", files),
+            ("reinstall", Value::Array(reinstall.clone())),
+            ("notRecovered", Value::Array(not_recovered)),
+            ("offered", Value::Array(offered)),
+            ("offeredMore", Value::count(offered_more)),
+            (
+                "untracked",
+                Value::Array(walk.untracked.iter().map(|s| Value::count(*s)).collect()),
+            ),
+            ("reading", reading_report),
+        ]);
+        let next_seq = reading.last_seq() + 1;
+        let next_unit = reading.last_unit().map_or(0, |u| u + 1);
+        let record = self.record_of(next_seq, next_unit, "continued", Some(recovered), pending, &[]);
+        {
+            let mut state = lock(&self.state);
+            state.record = record;
+            state.offsets = offsets;
+            state.expected.clear();
+        }
+        Ok(format!(
+            "recovered to unit {unit} ({}): {restored_count} files restored, {kept_count} kept as they were, {} methods to install again, {} entries offered",
+            reason.name(),
+            reinstall.len(),
+            walk.offered.len()
+        ))
+    }
+
+    fn record_of(
+        &self,
+        next_seq: u64,
+        next_unit: u64,
+        session: &str,
+        recovered: Option<Value>,
+        pending: Value,
+        notes: &[String],
+    ) -> String {
+        let size = lock(&self.file).metadata().map_or(0, |m| m.len());
+        json::render(&Value::object([
+            ("format", Value::Int(1)),
+            ("path", Value::str(&self.path_text)),
+            ("cap", Value::count(CAP)),
+            ("size", Value::count(size)),
+            ("nextSeq", Value::count(next_seq)),
+            ("nextUnit", Value::count(next_unit)),
+            ("session", Value::str(session)),
+            (
+                "notes",
+                Value::Array(notes.iter().map(Value::str).collect()),
+            ),
+            ("recovered", recovered.unwrap_or(Value::Null)),
+            ("pending", pending),
+        ]))
+    }
+
+    /// J.4 item 1 over the sources root against `manifest`: a file that differs is restored when
+    /// the image wrote its present contents after the unit (or `force`), else kept as found —
+    /// copied into the store — and listed; a file the manifest lacks is removed (into the store)
+    /// when the image made it after the unit, else listed as found; a file the root lacks is
+    /// restored when a recovery after the unit removed it, else listed as missing.
+    fn restore(&self, manifest: &Manifest, walk: &read::Walk, force: bool) -> Value {
+        let mut restored = Vec::new();
+        let mut kept = Vec::new();
+        let mut missing = Vec::new();
+        let mut found = Vec::new();
+        let mut removed = Vec::new();
+        let mut failed = Vec::new();
+        let fail = |failed: &mut Vec<Value>, path: &str, reason: String| {
+            failed.push(Value::object([
+                ("path", Value::str(path)),
+                ("reason", Value::str(reason)),
+            ]));
+        };
+        let listed = match list_sources(&self.sources) {
+            Ok(listed) => listed,
+            Err(reason) => return Value::object([("unavailable", Value::str(reason))]),
+        };
+        let mut present: BTreeMap<String, (String, Vec<u8>)> = BTreeMap::new();
+        for file in &listed {
+            match read_limited(&file.path) {
+                Ok(bytes) => {
+                    present.insert(file.rel.clone(), (hex(&sha256(&bytes)), bytes));
+                }
+                Err(reason) => fail(&mut failed, &file.rel, reason),
+            }
+        }
+        let written_after = |path: &str, hash: &str| {
+            walk.written_after
+                .get(path)
+                .is_some_and(|hashes| hashes.contains(hash))
+        };
+        for (path, hash) in &manifest.files {
+            let entry = |path: &str, hash: &str| {
+                Value::object([("path", Value::str(path)), ("sha256", Value::str(hash))])
+            };
+            match present.get(path) {
+                Some((current, _)) if current == hash => {}
+                Some((current, bytes)) => {
+                    if force || written_after(path, current) {
+                        // A hand edit forced over is kept in the store first.
+                        if !written_after(path, current)
+                            && let Err(reason) = self.store_bytes(current, bytes)
+                        {
+                            fail(&mut failed, path, reason);
+                            continue;
+                        }
+                        match self.restore_file(path, hash) {
+                            Ok(()) => restored.push(entry(path, hash)),
+                            Err(reason) => fail(&mut failed, path, reason),
+                        }
+                    } else {
+                        match self.store_bytes(current, bytes) {
+                            Ok(()) => kept.push(entry(path, current)),
+                            Err(reason) => fail(&mut failed, path, reason),
+                        }
+                    }
+                }
+                None => {
+                    if force || walk.removed_after.contains(path) {
+                        match self.restore_file(path, hash) {
+                            Ok(()) => restored.push(entry(path, hash)),
+                            Err(reason) => fail(&mut failed, path, reason),
+                        }
+                    } else {
+                        missing.push(Value::object([("path", Value::str(path))]));
+                    }
+                }
+            }
+        }
+        for (path, (current, bytes)) in &present {
+            if manifest.files.contains_key(path) {
+                continue;
+            }
+            let entry = Value::object([("path", Value::str(path)), ("sha256", Value::str(current))]);
+            if force || written_after(path, current) {
+                match self
+                    .store_bytes(current, bytes)
+                    .and_then(|()| self.remove_file(path))
+                {
+                    Ok(()) => removed.push(entry),
+                    Err(reason) => fail(&mut failed, path, reason),
+                }
+            } else {
+                found.push(entry);
+            }
+        }
+        Value::object([
+            ("restored", Value::Array(restored)),
+            ("kept", Value::Array(kept)),
+            ("missing", Value::Array(missing)),
+            ("found", Value::Array(found)),
+            ("removed", Value::Array(removed)),
+            ("failed", Value::Array(failed)),
+        ])
+    }
+
+    /// Puts `bytes`, whose SHA-256 is `hash`, into the store unless it holds them.
+    fn store_bytes(&self, hash: &str, bytes: &[u8]) -> Result<(), String> {
+        let target = self.layout.stored(hash);
+        match fs::symlink_metadata(&target) {
+            Ok(meta) if meta.file_type().is_file() => Ok(()),
+            Ok(_) => Err("the store holds something that is no file under that hash".to_string()),
+            Err(_) => write_private(&target, bytes),
+        }
+    }
+
+    /// The stored contents of `hash`, checked against it (J.3: a store file is untrusted too).
+    fn stored_bytes(&self, hash: &str) -> Result<Vec<u8>, String> {
+        let bytes = read_limited(&self.layout.stored(hash))
+            .map_err(|reason| format!("the store's copy {hash}: {reason}"))?;
+        if hex(&sha256(&bytes)) != hash {
+            return Err(format!("the store's copy {hash} does not match its hash"));
+        }
+        Ok(bytes)
+    }
+
+    /// The sources root's file `rel` under `mt_net::sources`' rules.
+    fn source_path(&self, rel: &str) -> Result<mt_net::SourceFile, String> {
+        let mut relative = PathBuf::new();
+        for part in rel.split('/') {
+            relative.push(part);
+        }
+        mt_net::source_file(&self.sources, &relative).map_err(|error| error.to_string())
+    }
+
+    fn restore_file(&self, rel: &str, hash: &str) -> Result<(), String> {
+        let bytes = self.stored_bytes(hash)?;
+        let file = self.source_path(rel)?;
+        if !file.directory_exists
+            && let Some(dir) = file.path.parent()
+        {
+            fs::create_dir(dir).map_err(|error| format!("cannot create its package: {error}"))?;
+        }
+        let temporary = temporary_beside(&file.path);
+        let written = (|| -> std::io::Result<()> {
+            let mut out = File::create(&temporary)?;
+            out.write_all(&bytes)?;
+            out.sync_all()?;
+            drop(out);
+            fs::rename(&temporary, &file.path)
+        })();
+        if let Err(error) = written {
+            let _ = fs::remove_file(&temporary);
+            return Err(format!("cannot write it: {error}"));
+        }
+        Ok(())
+    }
+
+    fn remove_file(&self, rel: &str) -> Result<(), String> {
+        let file = self.source_path(rel)?;
+        fs::remove_file(&file.path).map_err(|error| format!("cannot remove it: {error}"))?;
+        if let Some(dir) = file.path.parent()
+            && fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
+        {
+            let _ = fs::remove_dir(dir);
+        }
+        Ok(())
+    }
+
+    // The primitives.
+
+    /// `fileAppend`: one line, ending in a line feed, appended to the journal — synced to its
+    /// device when `sync` — and the journal's size after it.
+    pub fn append(&self, path: &str, bytes: &[u8], sync: bool) -> Result<u64, String> {
+        if path != self.path_text {
+            return Err("fileAppend appends to the change journal alone".to_string());
+        }
+        let Some((last, body)) = bytes.split_last() else {
+            return Err("fileAppend appends one line".to_string());
+        };
+        if *last != b'\n' || body.contains(&b'\n') {
+            return Err("fileAppend appends one line, ending in a line feed".to_string());
+        }
+        let mut file = lock(&self.file);
+        let size = file.metadata().map_err(|error| error.to_string())?.len();
+        if size + bytes.len() as u64 > CAP {
+            return Err(format!("the change journal is full ({CAP} bytes)"));
+        }
+        file.write_all(bytes).map_err(|error| error.to_string())?;
+        if sync {
+            file.sync_data().map_err(|error| error.to_string())?;
+        }
+        Ok(size + bytes.len() as u64)
+    }
+
+    /// `sourcesSnapshot`: unit `unit`'s snapshot (J.3) — every Tonel file hashed, each the store
+    /// does not hold copied into it, the manifest written atomically —, after which the files are
+    /// what the host expects. Answers the snapshot as JSON.
+    pub fn snapshot(&self, unit: u64) -> Result<String, String> {
+        let target = self.layout.unit(unit);
+        if fs::symlink_metadata(&target).is_ok() {
+            return Err(format!("unit {unit} has a manifest already"));
+        }
+        let listed = list_sources(&self.sources)?;
+        let mut manifest = Manifest::default();
+        let mut sizes = BTreeMap::new();
+        let mut expected = BTreeMap::new();
+        let mut bytes_total = 0u64;
+        let mut stored = 0u64;
+        for file in &listed {
+            let bytes = read_limited(&file.path).map_err(|reason| format!("{}: {reason}", file.rel))?;
+            let hash = hex(&sha256(&bytes));
+            if fs::symlink_metadata(self.layout.stored(&hash)).is_err() {
+                stored += 1;
+            }
+            self.store_bytes(&hash, &bytes)?;
+            bytes_total += bytes.len() as u64;
+            sizes.insert(file.rel.clone(), bytes.len() as u64);
+            expected.insert(
+                file.rel.clone(),
+                Expected {
+                    size: file.size,
+                    modified: file.modified,
+                    hash: hash.clone(),
+                },
+            );
+            manifest.files.insert(file.rel.clone(), hash);
+        }
+        let text = manifest.render(unit, &sizes);
+        write_private(&target, text.as_bytes())?;
+        lock(&self.state).expected = expected;
+        Ok(json::render(&Value::object([
+            ("unit", Value::count(unit)),
+            ("manifest", Value::str(hex(&sha256(text.as_bytes())))),
+            ("files", Value::count(listed.len())),
+            ("bytes", Value::count(bytes_total)),
+            ("stored", Value::count(stored)),
+        ])))
+    }
+
+    /// `sourcesCompare`: the sources root against the last snapshot and the writes since (J.7).
+    pub fn compare(&self) -> Result<String, String> {
+        let listed = list_sources(&self.sources)?;
+        let mut changed = Vec::new();
+        let mut added = Vec::new();
+        let mut current: BTreeMap<String, String> = BTreeMap::new();
+        let mut state = lock(&self.state);
+        let pending: BTreeMap<String, Vec<String>> =
+            state
+                .pending
+                .values()
+                .fold(BTreeMap::new(), |mut map, write| {
+                    map.entry(write.rel.clone())
+                        .or_insert_with(Vec::new)
+                        .push(write.hash.clone());
+                    map
+                });
+        let mut seen = BTreeSet::new();
+        for file in &listed {
+            seen.insert(file.rel.clone());
+            let known = state.expected.get(&file.rel).cloned();
+            if let Some(known) = &known
+                && known.size == file.size
+                && known.modified.is_some()
+                && known.modified == file.modified
+            {
+                current.insert(file.rel.clone(), known.hash.clone());
+                continue;
+            }
+            let Ok(bytes) = read_limited(&file.path) else {
+                changed.push(file.rel.clone());
+                continue;
+            };
+            let hash = hex(&sha256(&bytes));
+            current.insert(file.rel.clone(), hash.clone());
+            let in_flight = pending.get(&file.rel).is_some_and(|h| h.contains(&hash));
+            match known {
+                Some(known) if known.hash == hash => {
+                    state.expected.insert(
+                        file.rel.clone(),
+                        Expected {
+                            size: file.size,
+                            modified: file.modified,
+                            hash,
+                        },
+                    );
+                }
+                _ if in_flight => {}
+                Some(_) => changed.push(file.rel.clone()),
+                None => added.push(file.rel.clone()),
+            }
+        }
+        let removed: Vec<String> = state
+            .expected
+            .keys()
+            .filter(|rel| !seen.contains(*rel))
+            .cloned()
+            .collect();
+        drop(state);
+        if changed.is_empty() && added.is_empty() && removed.is_empty() {
+            return Ok(json::render(&Value::object([("matches", Value::Bool(true))])));
+        }
+        let unit = self.unit_matching(&current);
+        let listed_of = |paths: &[String]| {
+            Value::Array(paths.iter().take(LISTED_FILES).map(Value::str).collect())
+        };
+        let more = [&changed, &added, &removed]
+            .iter()
+            .map(|paths| paths.len().saturating_sub(LISTED_FILES))
+            .sum::<usize>();
+        Ok(json::render(&Value::object([
+            ("matches", Value::Bool(false)),
+            ("changed", listed_of(&changed)),
+            ("added", listed_of(&added)),
+            ("removed", listed_of(&removed)),
+            ("more", Value::count(more)),
+            ("unit", unit.map_or(Value::Null, Value::count)),
+        ])))
+    }
+
+    /// The latest unit whose manifest is exactly `current`.
+    fn unit_matching(&self, current: &BTreeMap<String, String>) -> Option<u64> {
+        let mut units: Vec<u64> = fs::read_dir(self.layout.units())
+            .ok()?
+            .flatten()
+            .filter_map(|entry| {
+                entry
+                    .file_name()
+                    .to_str()?
+                    .strip_suffix(".json")?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        units.sort_unstable_by(|a, b| b.cmp(a));
+        units.into_iter().find(|unit| {
+            fs::read(self.layout.unit(*unit))
+                .ok()
+                .and_then(|bytes| Manifest::parse(&bytes, *unit).ok())
+                .is_some_and(|manifest| manifest.files == *current)
+        })
+    }
+
+    /// `sourcesWritten`: the SHA-256 of what this process last wrote to `rel`.
+    pub fn written(&self, rel: &str) -> Option<String> {
+        lock(&self.state).written.get(rel).cloned()
+    }
+
+    /// `journalRecovery`: the start's record.
+    pub fn recovery(&self) -> String {
+        lock(&self.state).record.clone()
+    }
+
+    /// `journalEntry`: the lines of the offered entry `seq`, read from the journal and validated
+    /// again, as `{ seq, lines }`; `None` for a sequence number that was not offered.
+    pub fn entry(&self, seq: u64) -> Result<Option<String>, String> {
+        let Some(parts) = lock(&self.state).offsets.get(&seq).cloned() else {
+            return Ok(None);
+        };
+        let mut file = File::open(self.layout.journal()).map_err(|error| error.to_string())?;
+        let mut lines = Vec::new();
+        for (offset, len) in parts {
+            let mut bytes = vec![0u8; len];
+            file.seek(SeekFrom::Start(offset))
+                .and_then(|_| file.read_exact(&mut bytes))
+                .map_err(|error| error.to_string())?;
+            lines.push(read::check_alone(&bytes)?);
+        }
+        Ok(Some(json::render(&Value::object([
+            ("seq", Value::count(seq)),
+            ("lines", Value::Array(lines)),
+        ]))))
+    }
+
+    // `fileWrite` into the sources root, followed.
+
+    /// A token for a write about to start.
+    pub fn write_token(&self) -> u64 {
+        self.tokens.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// A `fileWrite` of `bytes` to `path` is about to start under `token`: its hash is noted,
+    /// so that a comparison meanwhile takes the new contents for the image's.
+    pub fn write_starting(&self, token: u64, path: &Path, bytes: &[u8]) {
+        let Ok(rel) = path.strip_prefix(&self.sources) else {
+            return;
+        };
+        let rel = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/");
+        lock(&self.state).pending.insert(
+            token,
+            PendingWrite {
+                rel,
+                hash: hex(&sha256(bytes)),
+            },
+        );
+    }
+
+    /// The write of `token` was submitted as the pool's operation `operation`.
+    pub fn write_submitted(&self, token: u64, operation: u64) {
+        let mut state = lock(&self.state);
+        if state.pending.contains_key(&token) {
+            state.operations.insert(operation, token);
+        }
+    }
+
+    /// The pool's operation `operation` completed, `ok` or not.
+    pub fn operation_ended(&self, operation: u64, ok: bool) {
+        let token = lock(&self.state).operations.remove(&operation);
+        if let Some(token) = token {
+            self.write_ended(token, ok);
+        }
+    }
+
+    /// The write of `token` ended: when it succeeded, the file is what the host expects.
+    pub fn write_ended(&self, token: u64, ok: bool) {
+        let mut state = lock(&self.state);
+        let Some(write) = state.pending.remove(&token) else {
+            return;
+        };
+        if !ok {
+            return;
+        }
+        let mut path = self.sources.clone();
+        for part in write.rel.split('/') {
+            path.push(part);
+        }
+        if let Ok(meta) = fs::symlink_metadata(&path) {
+            state.expected.insert(
+                write.rel.clone(),
+                Expected {
+                    size: meta.len(),
+                    modified: meta.modified().ok(),
+                    hash: write.hash.clone(),
+                },
+            );
+        }
+        state.written.insert(write.rel, write.hash);
+    }
+}
+
+fn count_of(files: &Value, key: &str) -> usize {
+    files
+        .get(key)
+        .and_then(Value::as_array)
+        .map_or(0, <[Value]>::len)
+}
+
+/// An offered entry as the record lists it: enough for the agent to choose, the whole through
+/// `journalEntry`.
+fn offer_of(reading: &Reading, line: &read::Line, untracked: bool) -> Value {
+    let cut = |text: &str, max: usize| {
+        if text.chars().count() <= max {
+            text.to_string()
+        } else {
+            let mut cut: String = text.chars().take(max).collect();
+            cut.push('…');
+            cut
+        }
+    };
+    let mut members = vec![
+        ("seq".to_string(), Value::count(line.seq)),
+        ("unit".to_string(), Value::count(line.unit)),
+        ("kind".to_string(), Value::str(line.kind.name())),
+        ("line".to_string(), Value::count(line.number)),
+        (
+            "workspace".to_string(),
+            line.value.get("workspace").cloned().unwrap_or(Value::Null),
+        ),
+    ];
+    match line.kind {
+        Kind::CodeChange => {
+            let change = line.value.get("change").cloned().unwrap_or(Value::Null);
+            let mut summary = Vec::new();
+            for key in ["kind", "className", "side", "selector", "name", "package"] {
+                if let Some(value) = change.get(key) {
+                    summary.push((key.to_string(), value.clone()));
+                }
+            }
+            if let Some(source) = change.get("source").and_then(Value::as_str)
+                && let Some(selector) = read::selector_of(source)
+            {
+                summary.push(("selector".to_string(), Value::str(selector)));
+            }
+            members.push(("change".to_string(), Value::Object(summary)));
+            let files: Vec<Value> = reading
+                .lines_of(line.seq)
+                .iter()
+                .filter(|l| l.kind == Kind::FilesWritten)
+                .flat_map(|l| {
+                    l.value
+                        .get("files")
+                        .and_then(Value::as_array)
+                        .unwrap_or(&[])
+                        .iter()
+                        .filter_map(|f| f.get("path").cloned())
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            members.push(("files".to_string(), Value::Array(files)));
+        }
+        Kind::Evaluation => {
+            let source = line.value.get("source").and_then(Value::as_str).unwrap_or("");
+            members.push(("source".to_string(), Value::str(cut(source, 2000))));
+            members.push((
+                "outcome".to_string(),
+                line.value.get("outcome").cloned().unwrap_or(Value::Null),
+            ));
+            members.push(("untracked".to_string(), Value::Bool(untracked)));
+        }
+        Kind::Installed => {
+            let change = line.value.get("change").cloned().unwrap_or(Value::Null);
+            let mut summary = Vec::new();
+            for key in ["kind", "className", "side", "selector"] {
+                if let Some(value) = change.get(key) {
+                    summary.push((key.to_string(), value.clone()));
+                }
+            }
+            members.push(("change".to_string(), Value::Object(summary)));
+        }
+        _ => {}
+    }
+    Value::Object(members)
+}
+
+/// Moves the bytes of `path` after `valid` — a torn line, or the lines from one that failed — to
+/// `journal.rest-<ms>` beside it and cuts the journal there, so that nothing is appended after
+/// them (J.3).
+fn set_aside_rest(path: &Path, valid: u64, notes: &mut Vec<String>) -> Result<(), String> {
+    let bytes = fs::read(path).map_err(|error| error.to_string())?;
+    let start = usize::try_from(valid).unwrap_or(bytes.len()).min(bytes.len());
+    if start == bytes.len() {
+        return Ok(());
+    }
+    let aside = path.with_file_name(format!("journal.rest-{}", now_millis()));
+    write_private(&aside, &bytes[start..])?;
+    let file = File::options()
+        .write(true)
+        .open(path)
+        .map_err(|error| error.to_string())?;
+    file.set_len(valid).map_err(|error| error.to_string())?;
+    file.sync_all().map_err(|error| error.to_string())?;
+    notes.push(format!(
+        "{} bytes after the journal's last whole line were set aside in {}",
+        bytes.len() - start,
+        aside.display()
+    ));
+    Ok(())
+}
+
+/// Moves this session's journal and units to `previous/1`, the older sessions one further, the
+/// oldest beyond [`SESSIONS_KEPT`] removed; then the store keeps what the kept sessions name.
+fn rotate(layout: &Layout) -> Result<(), String> {
+    let previous = layout.previous();
+    private_dir(&previous)?;
+    let slot = |k: usize| previous.join(k.to_string());
+    let oldest = slot(SESSIONS_KEPT - 1);
+    if fs::symlink_metadata(&oldest).is_ok() {
+        fs::remove_dir_all(&oldest)
+            .map_err(|error| format!("cannot remove {}: {error}", oldest.display()))?;
+    }
+    for k in (1..SESSIONS_KEPT - 1).rev() {
+        if fs::symlink_metadata(slot(k)).is_ok() {
+            fs::rename(slot(k), slot(k + 1)).map_err(|error| error.to_string())?;
+        }
+    }
+    let first = slot(1);
+    private_dir(&first)?;
+    for name in [JOURNAL_FILE, "units"] {
+        let from = layout.dir().join(name);
+        if fs::symlink_metadata(&from).is_ok() {
+            fs::rename(&from, first.join(name)).map_err(|error| error.to_string())?;
+        }
+    }
+    for entry in fs::read_dir(layout.dir()).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("journal.rest-") {
+            let _ = fs::rename(entry.path(), first.join(name));
+        }
+    }
+    private_dir(&layout.units())?;
+    collect_store(layout);
+    Ok(())
+}
+
+/// Removes the store's files that no kept manifest and no kept recovery names.
+fn collect_store(layout: &Layout) {
+    let mut named = BTreeSet::new();
+    let mut sessions = vec![layout.dir().to_path_buf()];
+    for k in 1..SESSIONS_KEPT {
+        sessions.push(layout.previous().join(k.to_string()));
+    }
+    for session in &sessions {
+        for entry in fs::read_dir(session.join("units")).into_iter().flatten().flatten() {
+            let Ok(bytes) = fs::read(entry.path()) else {
+                continue;
+            };
+            let Ok(value) = json::parse(&bytes) else {
+                continue;
+            };
+            for file in value.get("files").and_then(Value::as_array).unwrap_or(&[]) {
+                if let Some(hash) = file.get("sha256").and_then(Value::as_str) {
+                    named.insert(hash.to_string());
+                }
+            }
+        }
+        let Ok(bytes) = fs::read(session.join(JOURNAL_FILE)) else {
+            continue;
+        };
+        for line in bytes.split(|b| *b == b'\n') {
+            if !line.windows(11).any(|w| w == b"\"recovered\"") {
+                continue;
+            }
+            let Ok(value) = json::parse(line) else {
+                continue;
+            };
+            let files = value.get("report").and_then(|r| r.get("files"));
+            for key in ["kept", "removed", "found"] {
+                for file in files
+                    .and_then(|f| f.get(key))
+                    .and_then(Value::as_array)
+                    .unwrap_or(&[])
+                {
+                    if let Some(hash) = file.get("sha256").and_then(Value::as_str) {
+                        named.insert(hash.to_string());
+                    }
+                }
+            }
+        }
+    }
+    for entry in fs::read_dir(layout.store()).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if read::is_hash(&name) && !named.contains(&name) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read::tests::{H, line};
+    use super::*;
+
+    /// A scratch project: `build/` and a sources root with one package.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let dir = std::env::temp_dir().join(format!(
+                "manytalk-journal-{name}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(dir.join("build")).unwrap();
+            fs::create_dir_all(dir.join("src/Shapes")).unwrap();
+            fs::write(dir.join("src/Shapes/package.st"), "Package { #name : #Shapes }\n").unwrap();
+            fs::write(dir.join("src/Shapes/Square.class.st"), "square v1\n").unwrap();
+            Scratch(dir.canonicalize().unwrap())
+        }
+
+        fn build(&self) -> PathBuf {
+            self.0.join("build")
+        }
+
+        fn src(&self) -> PathBuf {
+            self.0.join("src")
+        }
+
+        fn file(&self, rel: &str) -> PathBuf {
+            self.src().join(rel)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn record(journal: &Journal) -> Value {
+        json::parse(journal.recovery().as_bytes()).unwrap()
+    }
+
+    fn append(journal: &Journal, text: &str, sync: bool) {
+        let path = journal.path_text.clone();
+        journal
+            .append(&path, format!("{text}\n").as_bytes(), sync)
+            .unwrap();
+    }
+
+    fn snapshot_line(journal: &Journal, seq: u64, unit: u64, intent: &str) -> String {
+        let snapshot = json::parse(journal.snapshot(unit).unwrap().as_bytes()).unwrap();
+        let manifest = snapshot.get("manifest").and_then(Value::as_str).unwrap().to_string();
+        line(
+            seq,
+            unit,
+            "unitClosed",
+            &format!(r#""manifest":"{manifest}","files":2,"intents":["{intent}"]"#),
+        )
+    }
+
+    /// The image's write of a file through `fileWrite`, followed as the host follows it.
+    fn image_writes(journal: &Journal, scratch: &Scratch, rel: &str, text: &str) -> String {
+        let token = journal.write_token();
+        let path = scratch.file(rel);
+        journal.write_starting(token, &path, text.as_bytes());
+        fs::write(&path, text).unwrap();
+        journal.write_ended(token, true);
+        journal.written(rel).unwrap()
+    }
+
+    #[test]
+    fn a_new_session_is_owner_only_and_its_primitives_are_confined() {
+        let scratch = Scratch::new("new");
+        let opened = Journal::open(&scratch.build(), &scratch.src()).unwrap();
+        let journal = opened.journal;
+        let rec = record(&journal);
+        assert_eq!(rec.get("session").and_then(Value::as_str), Some("new"));
+        assert_eq!(rec.get("nextSeq"), Some(&Value::Int(1)));
+        assert_eq!(rec.get("nextUnit"), Some(&Value::Int(0)));
+        assert_eq!(rec.get("recovered"), Some(&Value::Null));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(journal.layout().dir()), 0o700);
+            assert_eq!(mode(&journal.layout().units()), 0o700);
+            assert_eq!(mode(&journal.layout().store()), 0o700);
+            assert_eq!(mode(&journal.layout().journal()), 0o600);
+        }
+        // fileAppend: the journal alone, one line at a time.
+        let elsewhere = scratch.0.join("elsewhere.jsonl");
+        assert!(journal.append(elsewhere.to_str().unwrap(), b"{}\n", false).is_err());
+        let path = journal.path_text.clone();
+        assert!(journal.append(&path, b"{}", false).is_err());
+        assert!(journal.append(&path, b"{}\n{}\n", false).is_err());
+        assert_eq!(journal.append(&path, b"{}\n", true).unwrap(), 3);
+        // A snapshot stores each file once and refuses to write a unit twice.
+        let snapshot = json::parse(journal.snapshot(0).unwrap().as_bytes()).unwrap();
+        assert_eq!(snapshot.get("files"), Some(&Value::Int(2)));
+        assert_eq!(snapshot.get("stored"), Some(&Value::Int(2)));
+        assert!(journal.snapshot(0).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let stored = fs::read_dir(journal.layout().store()).unwrap().next().unwrap().unwrap();
+            assert_eq!(fs::metadata(stored.path()).unwrap().permissions().mode() & 0o777, 0o600);
+            let unit = journal.layout().unit(0);
+            assert_eq!(fs::metadata(unit).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let again = json::parse(journal.snapshot(1).unwrap().as_bytes()).unwrap();
+        assert_eq!(again.get("stored"), Some(&Value::Int(0)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_refused_where_the_journal_lives() {
+        let scratch = Scratch::new("links");
+        let elsewhere = scratch.0.join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, scratch.build().join(JOURNAL_DIR)).unwrap();
+        let error = Journal::open(&scratch.build(), &scratch.src()).unwrap_err();
+        assert!(error.contains("not a directory"), "{error}");
+        fs::remove_file(scratch.build().join(JOURNAL_DIR)).unwrap();
+        fs::create_dir(scratch.build().join(JOURNAL_DIR)).unwrap();
+        std::os::unix::fs::symlink(
+            elsewhere.join("j"),
+            scratch.build().join(JOURNAL_DIR).join(JOURNAL_FILE),
+        )
+        .unwrap();
+        let error = Journal::open(&scratch.build(), &scratch.src()).unwrap_err();
+        assert!(error.contains("not a regular file"), "{error}");
+        assert!(!elsewhere.join("j").exists());
+    }
+
+    #[test]
+    fn the_comparison_follows_the_image_s_writes_and_names_the_unit_the_files_match() {
+        let scratch = Scratch::new("compare");
+        let journal = Journal::open(&scratch.build(), &scratch.src()).unwrap().journal;
+        let matches = |journal: &Journal| {
+            json::parse(journal.compare().unwrap().as_bytes()).unwrap()
+        };
+        journal.snapshot(0).unwrap();
+        assert_eq!(matches(&journal).get("matches"), Some(&Value::Bool(true)));
+        // The image's own write matches; so does a write in flight.
+        image_writes(&journal, &scratch, "Shapes/Square.class.st", "square v2\n");
+        assert_eq!(matches(&journal).get("matches"), Some(&Value::Bool(true)));
+        let token = journal.write_token();
+        let path = scratch.file("Shapes/Square.class.st");
+        journal.write_starting(token, &path, b"square v3\n");
+        fs::write(&path, "square v3\n").unwrap();
+        assert_eq!(matches(&journal).get("matches"), Some(&Value::Bool(true)));
+        journal.write_ended(token, true);
+        journal.snapshot(1).unwrap();
+        // A hand edit back to unit 0's contents: the files are unit 0's.
+        fs::write(&path, "square v1\n").unwrap();
+        let answer = matches(&journal);
+        assert_eq!(answer.get("matches"), Some(&Value::Bool(false)));
+        assert_eq!(
+            answer.get("changed"),
+            Some(&Value::Array(vec![Value::str("Shapes/Square.class.st")]))
+        );
+        assert_eq!(answer.get("unit"), Some(&Value::Int(0)));
+        // A file no unit has: changed, added, no unit.
+        fs::write(scratch.file("Shapes/Circle.class.st"), "circle\n").unwrap();
+        let answer = matches(&journal);
+        assert_eq!(answer.get("added"), Some(&Value::Array(vec![Value::str("Shapes/Circle.class.st")])));
+        assert_eq!(answer.get("unit"), Some(&Value::Null));
+        fs::remove_file(scratch.file("Shapes/Circle.class.st")).unwrap();
+        fs::remove_file(&path).unwrap();
+        let answer = matches(&journal);
+        assert_eq!(answer.get("removed"), Some(&Value::Array(vec![Value::str("Shapes/Square.class.st")])));
+    }
+
+    #[test]
+    fn a_crash_continues_the_session_and_recovers_to_the_last_unit() {
+        let scratch = Scratch::new("crash");
+        let square = "Shapes/Square.class.st";
+        {
+            let journal = Journal::open(&scratch.build(), &scratch.src()).unwrap().journal;
+            append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+            // Unit 1: a method installed by evaluation, a code change written by the image.
+            append(
+                &journal,
+                &line(
+                    2,
+                    1,
+                    "installed",
+                    r#""change":{"kind":"methodAdded","className":"Integer","side":"instance","selector":"double","category":"*Shapes","source":"double ^ self * 2"}"#,
+                ),
+                false,
+            );
+            let hash = image_writes(&journal, &scratch, square, "square v2\n");
+            append(
+                &journal,
+                &line(
+                    3,
+                    1,
+                    "codeChange",
+                    r#""change":{"kind":"methodSave","className":"Square","side":"instance","source":"area ^ 4","category":"accessing"},"prior":"absent","sequence":1,"files":"follow""#,
+                ),
+                false,
+            );
+            append(
+                &journal,
+                &line(
+                    3,
+                    1,
+                    "filesWritten",
+                    &format!(r#""sequence":1,"files":[{{"path":"{square}","sha256":"{hash}"}}]"#),
+                ),
+                false,
+            );
+            append(&journal, &snapshot_line(&journal, 4, 1, "checkpoint"), true);
+            // Unit 2, never closed: another write of the image, a new class file, a hand edit,
+            // an evaluation; then the crash, mid-line.
+            let hash = image_writes(&journal, &scratch, square, "square v3\n");
+            let circle = image_writes(&journal, &scratch, "Shapes/Circle.class.st", "circle\n");
+            append(
+                &journal,
+                &line(
+                    5,
+                    2,
+                    "codeChange",
+                    r#""change":{"kind":"methodSave","className":"Square","side":"instance","source":"area ^ 9","category":"accessing"},"prior":"source:area ^ 4","sequence":2,"files":"follow""#,
+                ),
+                false,
+            );
+            append(
+                &journal,
+                &line(
+                    5,
+                    2,
+                    "filesWritten",
+                    &format!(
+                        r#""sequence":2,"files":[{{"path":"{square}","sha256":"{hash}"}},{{"path":"Shapes/Circle.class.st","sha256":"{circle}"}}]"#
+                    ),
+                ),
+                false,
+            );
+            fs::write(scratch.file("Shapes/package.st"), "Package { #name : #Shapes } \"edited\"\n").unwrap();
+            append(
+                &journal,
+                &line(
+                    6,
+                    2,
+                    "evaluation",
+                    r#""source":"Square new area","handles":0,"outcome":"succeeded","printed":"9","since":5"#,
+                ),
+                false,
+            );
+            let path = journal.path_text.clone();
+            journal.append(&path, b"{\"seq\":7,\"tor", false).unwrap_err();
+            let mut raw = File::options().append(true).open(&path).unwrap();
+            raw.write_all(b"{\"seq\":7,\"tor").unwrap();
+        }
+        let opened = Journal::open(&scratch.build(), &scratch.src()).unwrap();
+        let rec = record(&opened.journal);
+        assert_eq!(rec.get("session").and_then(Value::as_str), Some("continued"));
+        assert_eq!(rec.get("nextSeq"), Some(&Value::Int(7)));
+        assert_eq!(rec.get("nextUnit"), Some(&Value::Int(3)));
+        let recovered = rec.get("recovered").unwrap();
+        assert_eq!(recovered.get("unit"), Some(&Value::Int(1)));
+        assert_eq!(recovered.get("reason").and_then(Value::as_str), Some("crash"));
+        // The image's own write after unit 1 restored, its new file removed, the hand edit kept.
+        assert_eq!(fs::read_to_string(scratch.file(square)).unwrap(), "square v2\n");
+        assert!(!scratch.file("Shapes/Circle.class.st").exists());
+        assert!(fs::read_to_string(scratch.file("Shapes/package.st")).unwrap().contains("edited"));
+        let files = recovered.get("files").unwrap();
+        assert_eq!(count_of(files, "restored"), 1);
+        assert_eq!(count_of(files, "removed"), 1);
+        assert_eq!(count_of(files, "kept"), 1);
+        // The method installed by evaluation in unit 1 is installed again; unit 2's code change and
+        // evaluation are offered, by their numbers.
+        let reinstall = recovered.get("reinstall").and_then(Value::as_array).unwrap();
+        assert_eq!(reinstall.len(), 1);
+        assert_eq!(reinstall[0].get("selector").and_then(Value::as_str), Some("double"));
+        let offered: Vec<i64> = recovered
+            .get("offered")
+            .and_then(Value::as_array)
+            .unwrap()
+            .iter()
+            .filter_map(|o| o.get("seq").and_then(Value::as_int))
+            .collect();
+        assert_eq!(offered, vec![5, 6]);
+        // The torn line was set aside; the journal ends with its last whole line.
+        assert!(fs::read(opened.journal.layout().journal()).unwrap().ends_with(b"\n"));
+        assert!(opened.notes.iter().any(|n| n.contains("set aside")), "{:?}", opened.notes);
+        // An offered entry is served whole, its files entry with it; another is not.
+        let entry = json::parse(opened.journal.entry(5).unwrap().unwrap().as_bytes()).unwrap();
+        assert_eq!(entry.get("lines").and_then(Value::as_array).map(<[Value]>::len), Some(2));
+        assert!(opened.journal.entry(3).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_rewind_restores_a_unit_and_a_forced_one_overwrites_a_hand_edit() {
+        let scratch = Scratch::new("rewind");
+        let square = "Shapes/Square.class.st";
+        let journal = Journal::open(&scratch.build(), &scratch.src()).unwrap().journal;
+        append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+        let hash = image_writes(&journal, &scratch, square, "square v2\n");
+        append(
+            &journal,
+            &line(
+                2,
+                1,
+                "codeChange",
+                r#""change":{"kind":"methodSave","className":"Square","side":"instance","source":"area ^ 4","category":"accessing"},"prior":"absent","sequence":1,"files":"follow""#,
+            ),
+            false,
+        );
+        append(
+            &journal,
+            &line(
+                2,
+                1,
+                "filesWritten",
+                &format!(r#""sequence":1,"files":[{{"path":"{square}","sha256":"{hash}"}}]"#),
+            ),
+            false,
+        );
+        append(&journal, &snapshot_line(&journal, 3, 1, "checkpoint"), true);
+        // Rewind to unit 0: the image's write of unit 1 is taken back, and offered.
+        let pending = Value::object([("id", Value::Int(41))]);
+        journal.rewind(Some(0), false, pending.clone()).unwrap();
+        assert_eq!(fs::read_to_string(scratch.file(square)).unwrap(), "square v1\n");
+        let rec = record(&journal);
+        assert_eq!(rec.get("pending"), Some(&pending));
+        assert_eq!(rec.get("nextUnit"), Some(&Value::Int(2)));
+        let recovered = rec.get("recovered").unwrap();
+        assert_eq!(recovered.get("reason").and_then(Value::as_str), Some("rewind"));
+        assert_eq!(
+            recovered.get("offered").and_then(Value::as_array).map(<[Value]>::len),
+            Some(1)
+        );
+        // The rewound session goes on: its recovery and start unit; then back to unit 1.
+        let report = json::render(recovered);
+        append(
+            &journal,
+            &line(4, 2, "recovered", &format!(r#""to":0,"reason":"rewind","report":{report}"#)),
+            false,
+        );
+        append(&journal, &snapshot_line(&journal, 5, 2, "recovered"), true);
+        journal.rewind(Some(1), false, Value::Null).unwrap();
+        assert_eq!(fs::read_to_string(scratch.file(square)).unwrap(), "square v2\n");
+        // A hand edit is kept by a rewind, overwritten by a forced one — and kept in the store.
+        fs::write(scratch.file(square), "by hand\n").unwrap();
+        journal.rewind(Some(0), false, Value::Null).unwrap();
+        assert_eq!(fs::read_to_string(scratch.file(square)).unwrap(), "by hand\n");
+        journal.rewind(Some(0), true, Value::Null).unwrap();
+        assert_eq!(fs::read_to_string(scratch.file(square)).unwrap(), "square v1\n");
+        assert!(journal.layout().stored(&hex(&sha256(b"by hand\n"))).is_file());
+        assert!(journal.rewind(Some(9), false, Value::Null).is_err());
+    }
+
+    #[test]
+    fn a_clean_stop_begins_a_new_session_and_five_are_kept() {
+        let scratch = Scratch::new("sessions");
+        for round in 0..7 {
+            let journal = Journal::open(&scratch.build(), &scratch.src()).unwrap().journal;
+            assert_eq!(record(&journal).get("session").and_then(Value::as_str), Some("new"));
+            append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+            fs::write(scratch.file("Shapes/Square.class.st"), format!("square {round}\n")).unwrap();
+            append(&journal, &line(2, 1, "stop", ""), true);
+        }
+        let previous = Layout::under(&scratch.build()).previous();
+        let kept: BTreeSet<String> = fs::read_dir(&previous)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(kept, BTreeSet::from(["1", "2", "3", "4"].map(String::from)));
+        // The store keeps what the kept manifests name: package.st and the five squares of the
+        // kept sessions (each session snapshotted the square the round before it wrote).
+        let stored = fs::read_dir(Layout::under(&scratch.build()).store()).unwrap().count();
+        assert_eq!(stored, 1 + SESSIONS_KEPT);
+        // A journal that does not read from its first line begins a new session, kept as the
+        // previous one.
+        let path = Layout::under(&scratch.build()).journal();
+        fs::write(&path, b"garbage\n").unwrap();
+        let opened = Journal::open(&scratch.build(), &scratch.src()).unwrap();
+        assert!(opened.notes.iter().any(|n| n.contains("could not be read")), "{:?}", opened.notes);
+        assert_eq!(fs::read(previous.join("1").join(JOURNAL_FILE)).unwrap(), b"garbage\n");
+        let _ = H;
+    }
+}

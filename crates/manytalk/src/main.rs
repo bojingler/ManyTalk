@@ -54,6 +54,7 @@ mod cli;
 mod convert;
 mod fixpoint;
 mod host;
+mod journal;
 mod lint;
 mod mcp;
 mod packages;
