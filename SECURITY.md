@@ -190,10 +190,20 @@ The baseline protections, as implemented in milestones M1 to M9:
   it has read them. A workspace's evaluation or test run that would install or remove a method
   another writer changed last is refused inside the evaluation (`CodeChangeConflict`, at the one
   install point), so that Claude saves it with `save_method`, which asks, and it cannot rebind the
-  change journal's writer or origin to pose as another writer (`ChangeJournalBinding`). Only
-  methods are guarded so far: an evaluation's class-level change over another writer's version,
-  an install from an actor the evaluation started and a private rebinding are not refused (a
-  follow-up slice). A write that would
+  change journal's writer or origin to pose as another writer (`ChangeJournalBinding`, its
+  `privateBind:` and `privateUnbind` included since slice WS-MV3b). Since slice WS-MV3b classes and
+  globals are guarded as methods are: an evaluation's declaration, binding, header change, rebinding
+  or removal of a class or a global another writer changed last — through the primitives' own
+  selectors or its own `PackageManager apply:` —, or of a class one of whose methods another writer
+  changed last, is refused with `CodeChangeConflict` before effect; and an actor an evaluation
+  spawns carries its writer and workspace into every turn, as a future or a task inherits them, so
+  that what it installs is checked as the evaluation's is. What stays outside: a method an
+  evaluation installs into the kernel classes the exemption names (`Behavior`, `Class`,
+  `ValueClass`, `SystemDictionary`, `PackageManager`, and `DynamicBinding` for the binding), a
+  primitive method a program compiles under a name of its own, an actor spawned through the spawn
+  primitive's own method, and an actor or service the evaluation did not start that installs code
+  on its request — each announced, or a gap at the next flush, and none of it an authority: these
+  guard against an agent's mistakes, as everything here does. A write that would
   replace a version another writer made — or re-create what another writer removed —, and
   `checkpoint`'s acceptance of files that differ from the image, **ask the user** by MCP
   elicitation in form mode: the dialog shows each target, who changed it and the two versions'
@@ -225,9 +235,22 @@ The baseline protections, as implemented in milestones M1 to M9:
   while this plugin is enabled. In auto mode a classifier model approves or blocks writes to
   protected paths such as `.claude/` in the person's stead ([permission
   modes](https://code.claude.com/docs/en/permission-modes), read 2026-11-24), so it could let a
-  write that installs such a hook pass; `--restricted` keeps the classifier from approving them. An approval path in the browser page (`serve --mcp`, `mcp
-  --web-port`), whose token the deny rules keep from the model and which no Claude Code hook can
-  answer, is coming as a follow-up slice (D142), with a per-image setting that requires it.
+  write that installs such a hook pass; `--restricted` keeps the classifier from approving them.
+  **The browser page's approval** (the administrator's decision D142; slice WS-MV3b): where the
+  browser tools serve the same image (`serve --mcp`, `mcp --web-port`), every approval is listed in
+  each tab and may be answered there. The page's answer goes from the tab's session to the
+  listener, which takes it only from a live tab presenting its session id (128 bits of entropy,
+  compared in constant time), and from there to the endpoint, which settles it as the dialog's
+  answer would; the first answer decides. The page needs its token, which the plugin's deny rules
+  keep from the model, and no tool takes an answer, so no Claude Code hook and no tool call of the
+  model's can give it; an evaluation reaches neither the endpoint's record nor a tab's session id
+  (§28.2). An approval's number, which the page and an `approvalPending` reply show, is a name, not
+  a credential; its `requestState` never leaves the protocol. **`--approve-in browser`** makes the
+  page's answer the only yes: the dialog then offers `continue`, which holds the call up to a
+  minute for the page's answer, and `keep`, so that a hook answering the dialog can decline or
+  wait, never approve. Its limits: whoever holds the page's token holds the image (the baseline
+  above) and can answer, and under `any`, the default, the dialog's limit stays as stated. Approvals expire after ten minutes, in the
+  page too.
   `open_workspace`'s `client` (Claude Code's session id, which the plugin's prompt hook passes to
   `notices`) is a name, no credential: it chooses which workspaces the hook's count covers, and
   that count — numbers alone, no text — is all a hook adds to Claude's context.

@@ -821,11 +821,18 @@ workspace that would install or remove a method another writer changed last — 
 another workspace — is refused inside the evaluation with `CodeChangeConflict`, naming the method
 and its writer, before anything changes; Claude reads the method and saves it with `save_method`
 on that base, which asks you (below). Nor can an evaluation name another writer or workspace for
-what it changes (`ChangeJournal writer:during:`, `origin:during:`). A method the workspace itself
-changed last, the image's build and a recovery are not affected. What is refused is methods: an
-evaluation's change of a class — a definition, a binding, a removal — over another writer's
-version, and a method installed by an actor the evaluation started, are not refused yet (a
-follow-up slice); the notices still tell every other workspace of them.
+what it changes (`ChangeJournal writer:during:`, `origin:during:`, nor the binding's own
+`privateBind:` or `privateUnbind`). Since slice WS-MV3b the same holds for classes and globals: an
+evaluation that would define a class under the name of one another writer changed last, bind a new
+version over it, change its header, rebind or remove its name (`Behavior primDefine:`, `primBind`,
+`primUpdate:`, `Smalltalk at:put:`, `removeKey:`, `ValueClass named:…`, and its own `PackageManager
+apply:` of a class definition, a header change, a class's or a package's removal), or replace a
+class one of whose methods another writer changed last, is refused with `CodeChangeConflict`
+naming the class, the global or the method; Claude changes it with `define_class` or
+`remove_class`, which ask you. An actor an evaluation spawns changes code for that evaluation in
+every turn, and so does a future or a task it starts: their installs are checked as the
+evaluation's own. A method the workspace itself changed last, the image's build and a recovery are
+not affected; the notices still tell every other workspace of what an evaluation changes.
 
 **Notices.** When another writer changes something a workspace registered, the next reply to a
 call naming that workspace begins with `Notices:` — what changed, who changed it (the browser by
@@ -879,10 +886,21 @@ asked about again.
   **auto mode** a classifier model, not you, decides on writes to protected paths such as
   `.claude/` ([permission modes](https://code.claude.com/docs/en/permission-modes), read
   2026-11-24), so a write that installs such a hook may pass unasked: prefer the default mode, or
-  start auto-mode sessions with `--restricted`, where the classifier cannot approve those writes. An
-  approval in the browser page (`serve --mcp`, `manytalk mcp --web-port`), which no Claude Code
-  hook can answer, is coming in a follow-up slice, with a per-image setting that requires it (the
-  administrator's decision D142).
+  start auto-mode sessions with `--restricted`, where the classifier cannot approve those writes.
+- **Approve in the browser** (the administrator's decision D142; slice WS-MV3b). Where the browser
+  tools serve the same image — `manytalk serve --project --mcp`, or `manytalk mcp --web-port <n>
+  --token-file <file>` — every approval Claude asks for is listed in each tab too: a banner over the
+  tools says how many wait, and **Approvals** shows each one with the dialog's text, the
+  difference, how long it stays answerable and **Replace** and **Keep** (**Accept the files** and
+  **Keep** for `checkpoint`'s accept). Answer in either place; the first answer decides, and the
+  other is passed over. The page's answer needs the page's token, which the plugin's deny rules
+  keep from Claude, and comes from your tab's own session, which the image checks: no Claude Code
+  hook and no tool call of Claude's can give it. With **`--approve-in browser`** (on `manytalk mcp`,
+  with `--web-port`, and on `serve --mcp`) the page's answer is the only yes: the dialog then
+  offers `continue`, which waits up to a minute for your answer in the page, and `keep`, and a hook
+  that answers the dialog can only decline. The dialog stays either way; the plugin's own server
+  serves no page, so the setting belongs in a project whose `.mcp.json` attaches to `serve --mcp`
+  ([section 5](#5-attaching-to-a-running-image)) or starts `manytalk mcp` with `--web-port`.
 
 - **How it is asked.** On the call itself: under revision 2026-07-28 Claude Code's v2 runtime is
   answered with `input_required` and retries the call with your answer; in the legacy revisions the
@@ -894,7 +912,10 @@ asked about again.
 - **Where no dialog can be shown** — a client that declares no elicitation (under `--approval
   task` too), or `claude -p`, which never answers one — nothing is written: the write is refused
   `approvalUnavailable`, or its question expires after ten minutes, and Claude tells you what it
-  would change.
+  would change. Where the browser page serves the image, such a write is refused `approvalPending`
+  instead, the approval waiting in the page under its number: Claude asks you to answer it there
+  and then calls again with the same arguments, which finds your answer. An approval nobody
+  answers expires after ten minutes, in the page too, and the next call asks again.
 
 **The watch task** (opt-in: the plugin's `watch` option, `on`; `manytalk mcp --watch on`). Where
 Claude Code runs MCP tasks — its interactive terminal sessions, for the main conversation, on

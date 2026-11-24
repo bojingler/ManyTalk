@@ -4710,7 +4710,8 @@ The review's n3 (a merge commit's subject) is the coordinator's. Tests now: `Mcp
 - **What is refused is methods.** The install point's check covers a method's install and removal.
   An evaluation's class-level change over another writer's version is not refused yet (below).
 
-**Follow-ups** (for WS-MV3b, with D142's browser approval):
+**Follow-ups** (for WS-MV3b, with D142's browser approval; all three closed by it, its notes
+below):
 
 1. *Class-level changes from an evaluation* over another writer's version — `primDefine:`,
    `primBind`, `primUpdate:`, `Smalltalk at:put:` and `removeKey:`, a `PackageManager apply:` of a
@@ -4822,3 +4823,109 @@ servers "**MUST NOT** provide a URL which is pre-authenticated to access a prote
 a link Claude Code opens would land on the page without its token — a new tab, not the one the
 user keeps open —, and the URL would pass through the client and its hooks. Form mode's `continue`
 keeps the user in the tab they have.
+
+### What was built (19:30)
+
+**WS-MV3's follow-ups, each with a test that failed on main** (`McpEndpointTest`, over real
+workspace evaluations).
+
+1. *Class-level changes from an evaluation.* The notifier keeps the writer of every class-level
+   and global record under `{ name. nil. nil }` (`SystemChangeNotifier class >> nameChangeKinds`:
+   a class defined, changed, versioned or removed, a global bound or unbound), and
+   `conflictOfEvaluationForName:methods:` refuses a workspace's evaluation, as
+   `conflictOfEvaluationIn:selector:` does at the method install point, when the name's latest
+   change — and, for a change that replaces the class bound to it, the latest change of any of its
+   methods (`lastWritersOfName:methods:`, a request) — was another writer's. The primitives' own
+   selectors ask it before any effect: `Behavior class >> primDefine:` (the definition's name,
+   `nameInDefinition:`), `Class >> primBind` and `primUpdate:`, `SystemDictionary >> primAt:put:`
+   and `primRemoveKey:`, `ValueClass class >> primNamed:…`; so does `PackageManager class >>
+   conflictOfEvaluation:` for an evaluation's own `apply:` of a `ClassSave` (whose methods the
+   manager installs by its private sequence), `ClassUpdate`, `ClassRemoval` and `PackageRemoval`
+   (`classConflictOfEvaluation:`). `testAnEvaluationDoesNotReplaceAnotherWritersClassOrGlobal`,
+   `testAnEvaluationsApplyDoesNotReplaceAnotherWritersClass`.
+2. *An actor or a process an evaluation starts.* A future, a Task or a scope's fork inherits the
+   change journal's bindings as a child does (tested). An actor's turns start fresh (§13.3: "dynamic
+   bindings from the actor's declared initialization environment", which ADR-017's open question 5
+   left empty "when a use appears"); so `Actor class >> spawn:with:`, when the spawner runs an
+   evaluation (`ChangeJournal isEvaluation`), spawns `ChangeJournalCarrier` for the init turn with
+   the real class, its arguments, the writer and the workspace as its arguments: its init turn binds
+   them, registers them with the notifier (`carry:origin:intoActor:`, a one-way message accepted
+   before the init turn ends, so before any later turn starts) and makes the real behaviour under
+   them; a later turn binds nothing, and `ChangeJournal writer` and `origin` answer the carried
+   values (`ChangeJournalBinding >> effectiveValue`, `ChangeJournal class >> carriedValueOf:`,
+   `SystemChangeNotifier class >> carriedOf:`, a request, the table bounded at 256 with terminated
+   actors dropped). `testAnActorOrAProcessAnEvaluationStartsCarriesItsWriter`.
+3. *A direct `privateBind:`.* `ChangeJournalBinding >> privateBind:` and `privateUnbind` refuse a
+   workspace's evaluation with `CodeChangeConflict` unless `DynamicBinding`'s own methods send them
+   (`isBindingsOwnCaller:`, by the sender's home method's class, compared by identity), as the
+   private code-modification methods are closed. `testAnEvaluationsPrivateBindCannotPoseAsAnotherWriter`.
+4. *n1, a task tied to its client.* The stdio transport is one client already. Over HTTP the
+   revision 2026-07-28 has no session (SEP-2663: SEP-2567 "removes sessions from the protocol";
+   "task IDs can be unguessable handles"), and every holder of the MCP token is one authorization
+   context (D.3), so nothing stronger than the token binds a task to a client. The task id becomes
+   its bearer handle, 128 bits of operating-system entropy (`McpTask class >> newId`; SEP-2663's
+   Security Implications: "A server **MAY** use task IDs as bearer tokens … Servers **MUST**
+   generate them with sufficient entropy"), delivered only in the response that created the task,
+   the owner pair (transport, `clientInfo` name) kept as a second check. **The limit**: over HTTP a
+   holder of the MCP token who learns a task's id from that client can follow it.
+
+**D142, as designed above.** `McpApproval` gains its number, the page's choices and the dialog's
+(`dialogChoices`, `dialogMessage`), its board record (`boardRecord`), whose answer decided it
+(`decide:by:`), browser-only (`beBrowserOnly`, `#continue` from `decisionIn:`) and a hold
+(`holdUntil:`). The endpoint keeps every approval it asks (`keep:`, `drop:how:`), publishes it to
+the listener and gives the listener a queue for the answers (`adoptBrowserApprovals`,
+`withdrawBrowserApprovals` at its stop), takes the page's answers (`takeBrowserAnswer:`) and finds
+them for a retry (`answeredApprovalOf:`), the model's repeated call (`matchingApprovalOf:`) and a
+held call (`holdFor:approval:`, `browserHoldMillis` 60 000); a client without a dialog is answered
+`approvalPending` where a page serves (`pending:approval:`). The listener side is Web-Server's
+`ApprovalBoard` in `HttpServer` (`adoptMcpApprovals:`, `approvalAsked:`, `approvalSettled:how:`,
+`pendingApprovals`, `subscribeApprovals:`, `answerApproval:decision:presenting:`, which checks a
+live tab's session id); the session's side is `ToolSession`'s `approvals.subscribe`,
+`approvals.list`, `approvals.answer` and the `approval` events; the page's is `web/mt-approvals.js`
+(the banner, the view, the menu's count), embedded as a thirteenth asset. The host's
+`--approve-in any|browser` (`NoticeOptions::approve_in_browser`, the host pair `approveIn`) on
+`manytalk mcp` (with `--web-port`) and `serve` (with `--mcp`); `image_info` names it. Tests:
+`McpEndpointTest`'s `testABrowserAnswerApprovesTheRetry` (the page's yes kept for the retry, which
+it decides whatever the dialog said; a presenter that is no live tab refused),
+`testTheModelsRetryFindsTheBrowsersAnswer` (`approvalPending`, the same approval again, the page's
+yes applied by the model's repeated call, its no declined), `testAnExpiredBrowserApprovalAsksAgain`
+and `testUnderTheBrowserSettingTheDialogAloneIsRefused` (the dialog's `replace` declined, `keep`
+declined, `continue` held and applied by the page's yes, a hold past its time asked again with the
+same `requestState`), over `ToolSessionListenerFixture`, the listener's stand-in;
+`HttpServerTest >> testAnApprovalIsAnsweredOnlyByALiveTab`; `ToolSessionTest >>
+testApprovalsAreListedAndAnsweredFromTheTab`; the host's parser tests.
+
+**WS-MV2's two nits.** `changes.marks` answers `wholeClasses` and `wholePackages` as a name to the
+coarse registration's own owners, and the browser's `markOf` (with its mirror in
+`tools/browser_check.py`) unites a method's owners with its whole class's and its whole package's,
+each once — before, a method under a whole class was marked with every owner of anything in the
+class (`testMarksWhatTheWorkspacesDependOn`, `test_the_marks_name_who_depends_on_an_item`).
+`activity.subscribe` is described as what it does: a one-way message, `true` answered at once, the
+subscription taking effect in the listener's next turn.
+
+**Departures and readings, each with its reason.**
+
+1. *The dialog's `continue` holds the retry; any other answer under `browser` is a no.* The design
+   first let a `replace` sent anyway hold too; a no is the safe reading of an answer that is not
+   the dialog's own choice, and a hook can then only decline.
+2. *A model's repeated call is asked again by the dialog for the same approval under `any`*,
+   rather than refused `approvalPending`, where the client can show a dialog: Claude Code's own
+   flow stays the dialog, and the page still lists the one approval. `approvalPending` is for a
+   client without one.
+3. *A foreign or reused `requestState` still consumes the approval it names*, as before
+   (`approvalExpired`), and withdraws it from the page.
+4. *The actor's carried writer is looked up per call of `ChangeJournal writer` in a turn that
+   binds none* (a request to the notifier), not bound into the turn: the runtime's turns have no
+   prologue the corpus could run, and §13.3's declared environment would be a runtime change of
+   stream A's (`ActorRecord.environment`); the lookup costs one request where code changes, and
+   the notifier's own turns never ask themselves (`isActive`).
+5. *An actor spawned through `Actor privateSpawn:spec:` directly carries nothing*, as a primitive
+   method a program compiles under a name of its own announces nothing (WS-MV1's residue): stated
+   in SECURITY.md with the others.
+6. *`testAFullFeedLeavesAGapEntryAndTheReplySaysSo` holds the endpoint while the evaluation binds*:
+   each bind of an evaluation now asks the notifier who changed the name last, which paces the
+   binds to its turns, and under the parallel executor the endpoint served meanwhile drained the
+   feed as fast, so the feed overflowed no more.
+7. *The record of class writers lives in the notifier's `methodWriters` under the name with nil
+   side and selector*, beside the method writers, rather than in a table of its own: one request
+   answers both.

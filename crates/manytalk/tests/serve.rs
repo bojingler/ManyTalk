@@ -701,6 +701,7 @@ fn serves_the_assets_from_a_directory() {
         "mt-regions.js",
         "mt-inspector.js",
         "mt-system.js",
+        "mt-approvals.js",
         "style.css",
     ] {
         std::fs::copy(web.join(name), dir.join(name)).unwrap();

@@ -164,6 +164,7 @@ below): on the page or `/ws` it is a wrong token.
 |---|---|---|---|---|
 | Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event (since WS-MV1 also `changes.subscribe`/`changes.unsubscribe`, the numbered stream, with `changes.changed` and `changes.gap`); classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage`; since M8 the method menu (WS-E9.1): `code.implementors`, `code.senders`; the pane menus (WS-E10.1): `code.findClass`, `code.references`, `code.removeProtocol`; since WS-MV2 `changes.watch` (what the view shows, registered: its notices `changes.changed` and `changes.gap` with `view`), `changes.marks` and the editors' bases (`absent`, `base`) of `code.save` and `code.defineClass` | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
 | Changes (since WS-MV2) | `<mt-changes>` | `web/mt-changes.js` | `changes.subscribe { since, life }` with `changes.changed` and `changes.gap` (the stream, no `view`), `changes.list`, `changes.versions` | logical reflection (§28.1): the records `SystemChangeNotifier` published, kept in its ring — who made a change (the change journal's writer), what and when, and the sources of the method it installed and of the one it replaced —; nothing changed |
+| Approvals (since WS-MV3b) | `<mt-approvals>` | `web/mt-approvals.js` | `approvals.subscribe` with the `approval` events, `approvals.list`, `approvals.answer`; the banner over the tools (`#approvals-banner`) | *lifecycle* of the user's own approvals: the MCP endpoint's questions to the user (ADR-035 K.4 item 6 as amended; the administrator's decision D142), answered by the tab's own session, never by the model |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J); under `serve`, also the report of a callback's unhandled error (ADR-021 D.5; since WS-E8.4) |
 | Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in a turn of the session's evaluator actor (since slice WS-E9.0; before it, in the connection's own task, §9), with the turn's authority and the actor's allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line; since M7 **Inspect it** (Ctrl/Cmd-I) opens the result's handle (`object`) in the Inspector, and a failed evaluation's logical stack — class, selector, block or not, of the evaluating process — is listed under the status line (ADR-021 D.5; since WS-E8.4); while the evaluation runs the workspace does not react and shows the busy cursor, and its text is kept across a reload (since WS-E9.0) |
 | Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.elements` (since WS-E9.2), `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the session reads of an object it holds, in a turn of its evaluator actor under that turn's authority (since WS-E9.0), through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`, and since WS-E9.2 `basicSize` and `basicAt:` a page at a time; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
@@ -423,6 +424,24 @@ Browser that writer (above) and switches to it. The page keeps the latest 1 024 
 last `seq` it saw (`changes.subscribe { since, life }`), the image replaying what it missed from
 its ring, and it reads the ring again (`changes.list`) when it has nothing yet, after a gap of the
 stream, or when the image is a new one.
+
+### The Approvals view (slice WS-MV3b; ADR-035 K.4 item 6, the administrator's decision D142)
+
+When Claude, through the image's MCP endpoint, would replace a version another writer made — or
+close a unit of the change journal over project files that differ from the image (`checkpoint`'s
+accept) —, the endpoint asks the user, and where a listener serves browser tabs on the same image
+(`manytalk serve --mcp`, `manytalk mcp --web-port`) every tab lists the question too. While one
+waits a banner over the tools says how many (**Review** opens the view) and the menu item reads
+**Approvals (n)**. The **Approvals** view (`<mt-approvals>`, `web/mt-approvals.js`) shows each
+approval: its number, the tool and the asking workspace's session, the dialog's text — who asks,
+each target with who changed it and when, the line difference from their version (`-`) to
+Claude's (`+`) —, how long it stays answerable (ten minutes from asking), and its two choices,
+**Replace** and **Keep** (**Accept the files** and **Keep** for the files). The first answer —
+this page's, another tab's or Claude Code's dialog — decides; an answered approval shows who
+answered until the endpoint settles it, and a settled, expired or withdrawn one leaves the list.
+The page keeps the list from its subscription (`approvals.subscribe` when the tab's session
+attaches) and the `approval` events, and reads it again after a gap. Under `--approve-in browser`
+this page's answer is the only yes the image takes ([the command line](cli.md#mcp)).
 
 ### The processes tool
 
@@ -1611,8 +1630,11 @@ records (200 by default, at most 1 024) newest first as `changes.changed` descri
 installed and of the one it replaced or removed (`null` where there is none), `notFound` for a
 `seq` the ring does not hold; `changes.marks {}` what the MCP workspaces' registrations name —
 `workspaces`, the owners; `packages`, `classes` and `methods` (`"Class side selector"`) from a name
-to its owners, a class's package counting for the package; `wholeClasses` and `wholePackages`, what
-a coarse registration covers whole —, which the browser marks. The editors' **bases**:
+to its owners, a class's package counting for the package; `wholeClasses` and `wholePackages` from
+what a coarse registration covers whole to that registration's own owners (since slice WS-MV3b,
+WS-MV2's review: before it, the names alone, and a method under a whole class was marked with every
+owner of something in the class) —, which the browser marks, a method with its own owners and
+those of the whole class and the whole package covering it, each once. The editors' **bases**:
 `code.save { …, absent: true }` — a New method pane's — is refused `stale { exists: true }` when the
 method exists by the time the manager applies it, and `code.defineClass { …, absent: true }` — a New
 class pane's — when a class is bound to the header's name (both compared in `PackageManager`'s turn,
@@ -1636,6 +1658,22 @@ then on it puts on the queue a record of what happens to its sessions, which the
 `evaluationCancelled` for an evaluation or a test run of a session — and as `activity { kind: gap,
 lost }` for what the queue had no room for (since slice WS-MV3b, WS-MV2's review: the wording);
 `unavailable` without a listener; `activity.unsubscribe` answers `true`.
+**The approvals** (slice WS-MV3b; ADR-035 K.4 item 6 as amended, the administrator's decision
+D142): `approvals.subscribe {}` hands the listener the session's queue (64 changes) in a one-way
+message and answers `{ approvals }`, the approvals pending now, each `{ approval, kind, workspace,
+session, tool, message, choices: { yes, no, yesMeans, noMeans }, askedAt, expiresAt, state,
+decision?, answeredBy? }` — `kind` `write` or `accept`, the times the wall clock's milliseconds,
+`state` `pending` or `answered` —; every later change is pushed as `approval { kind: asked,
+approval }`, `{ kind: answered, approval, decision: yes|no, session }`, `{ kind: settled,
+approval, how }` (`applied`, `declined`, `expired`, `withdrawn`, `closed`, `dropped`) or `{ kind:
+gap, lost }`; `approvals.unsubscribe` answers `true`. `approvals.list {}` answers `{ approvals }`.
+`approvals.answer { approval, decision }`, `decision` one of the approval's two choice words,
+answers `{ approval, decision }` once the listener took it — only from a live tab's session, whose
+id it presents —, else `badRequest` (another word), `notFound` (no longer pending), `answered` (a
+tab answered it already), `refused` (a session that is no live tab's, an MCP workspace's among
+them) or `unavailable` (no listener, or no endpoint takes answers now). The listener's records come
+from the MCP endpoint (`HttpServer >> approvalAsked:`, `approvalSettled:how:`), which settles a
+taken answer by the one path of the dialog's (`McpEndpoint >> settle:decision:answer:for:`).
 `code.export { name }` or `{ package }` answers
 `{ tonel, files: [{ path, tonel }] }`: the Tonel text of one class in the corpus's file form (the
 comment, the header, every own method under its category, the class side first) or of every class of

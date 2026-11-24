@@ -9,6 +9,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- The user's approval in the browser page, beside Claude Code's dialog (ADR-035 K.4 item 6 as
+  amended; the administrator's decision D142; slice WS-MV3b). Where the browser tools serve the
+  same image (`manytalk serve --mcp`, `manytalk mcp --web-port`), every approval the MCP endpoint
+  asks is listed in every tab: a banner over the tools while one waits and the new **Approvals**
+  view (`web/mt-approvals.js`) with the dialog's text, the difference, the time left and Replace or
+  Keep (Accept the files or Keep). The page's answer (`approvals.subscribe`, `approvals.list`,
+  `approvals.answer`, the `approval` events) goes from the tab's session to the listener, which
+  takes it only from a live tab presenting its session id (`ApprovalBoard`, `HttpServer >>
+  answerApproval:decision:presenting:`), and on to the endpoint, which settles it by the dialog's
+  one path; the first answer decides. A 2026-07-28 retry finds the page's answer by its
+  `requestState`, and the model's repeated call by its tool, arguments and workspace; a client that
+  shows no dialog is refused `approvalPending`, the approval waiting in the page, where no page
+  meant `approvalUnavailable`. `--approve-in any|browser` (both `mcp`, which then needs
+  `--web-port`, and `serve --mcp`; `image_info`'s `approveIn`) makes the page's answer the only
+  yes: the dialog offers `continue`, which holds the call up to a minute for the page, and `keep`,
+  so that a hook answering the dialog can decline, never approve. SECURITY.md, the guide's section
+  12, the workflow skill, `docs/web-tools.md` and `docs/cli.md` describe it.
+
 - Claude Code told of other writers' changes, and the user asked before their work is replaced
   (ADR-035 K.4; the administrator's decision D140; slice WS-MV3). A read that names a workspace
   registers what it read with the dependency registry (`method_source` the method, `describe_class`
@@ -46,11 +64,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   writer, the record of latest writers survives a restart, tasks answer only their client, and
   every write's base is compared again in the package manager's turn — in one form with the
   browser's class pane's base, an expectation list. An evaluation cannot rebind the change
-  journal's writer or origin to pose as another writer; only methods are guarded so far, an
-  evaluation's class-level changes not yet. The approval dialog holds only where no Claude Code
-  `Elicitation` hook or SDK callback answers it, and auto mode's classifier may approve a write
-  that installs one (SECURITY.md); an approval in the browser page is to follow (the
-  administrator's decision D142).
+  journal's writer or origin to pose as another writer. The approval dialog holds only where no
+  Claude Code `Elicitation` hook or SDK callback answers it, and auto mode's classifier may approve
+  a write that installs one (SECURITY.md); the approval in the browser page (D142) is slice
+  WS-MV3b's, above. Since slice WS-MV3b (WS-MV3's follow-ups) an evaluation's class-level and
+  global changes over another writer's version — `primDefine:`, `primBind`, `primUpdate:`,
+  `Smalltalk at:put:` and `removeKey:`, `ValueClass named:…`, its own `PackageManager apply:` of a
+  class change or a package's removal —, and a class one of whose methods another writer changed
+  last, are refused with `CodeChangeConflict` too; an actor an evaluation spawns carries its writer
+  and workspace into every turn (`ChangeJournalCarrier`), a future or a task inheriting them; the
+  binding's `privateBind:` and `privateUnbind` refuse a workspace's evaluation; and an MCP task's
+  id is 128 bits of entropy, its bearer handle. The browser's marks name a coarse registration's
+  own owners (WS-MV2's review).
 
 - The image's stream of code changes and its dependency registry (ADR-035 K.2, K.3; the
   administrator's decision D140; slice WS-MV1). `SystemChangeNotifier` numbers every change it

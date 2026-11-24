@@ -218,9 +218,10 @@ something unexpected.
 | `baseRequired`, or a write refused for its `workspace` or `base` | Toolset 2: pass the workspace's handle and the base the read answered (`absent` for a new target). |
 | a reply beginning `Notices:` | Other writers changed code this workspace read: read the notices first, re-read before building on it (section 10). |
 | `dependenciesChanged` | The gate: this call was not carried out; its reply delivered the notices. Read them, re-read, call again. |
-| `CodeChangeConflict` in an evaluation's or a test run's error | It would install or remove a method another writer changed last: nothing changed. Read the method (`method_source`) and save it with `save_method` on that base, which asks the user. |
+| `CodeChangeConflict` in an evaluation's or a test run's error | It would change a method, a class or a global another writer changed last — an actor or a future it started counts as the evaluation: nothing changed. Read it (`method_source`, `describe_class`) and change it with `save_method`, `define_class` or `remove_class` on that base, which ask the user. |
 | `declined` | The user kept the other writer's version (`theirs`): nothing written. Tell the user; merge only if they want. |
-| `approvalUnavailable` | This client cannot show the approval dialog: nothing written. Tell the user what you would change. |
+| `approvalUnavailable` | This client cannot show the approval dialog and no browser page serves the image: nothing written. Tell the user what you would change. |
+| `approvalPending` | The approval waits for the user in the image's browser page (Approvals, its number): nothing written. Tell the user what you would change and ask them to answer it there; when they say they did, call again with the same arguments. |
 | `approvalExpired`, `approvalTimedOut` | The user's answer is gone or never came: nothing written; ask again by calling again. |
 | `awaitingApproval` | A write of this workspace waits for the user's answer in a dialog: tell the user, and wait. |
 | `refused` | A kernel change under a project: the text names the fix (a selector of your own, `*<Package>`). |
@@ -295,12 +296,12 @@ changes to the code it took into account, and asks the user before you replace t
   `dependenciesChanged`, the notices heading that refusal. Read them, re-read what you depend on,
   and call again: the next call goes on. Many notices come in batches: while a reply says more
   wait (`noticesWaiting`), the next call is refused again with the next batch.
-- **An evaluation does not replace another writer's methods.** An evaluation or a test run that
-  installs or removes a method another writer changed last fails with `CodeChangeConflict` and
-  changes nothing: save it with `save_method` on its base, which asks the user. Never name another
-  writer or workspace in an evaluation (`ChangeJournal writer:during:`, `origin:during:`): it is
-  refused. Change a class another writer changed through `define_class` or `remove_class`, never
-  by evaluating a definition.
+- **An evaluation does not replace another writer's code.** An evaluation or a test run — and an
+  actor or a future it starts — that would change a method, a class or a global another writer
+  changed last fails with `CodeChangeConflict` and changes nothing: save the method with
+  `save_method` on its base, change the class with `define_class` or `remove_class`, which ask the
+  user. Never name another writer or workspace in an evaluation (`ChangeJournal writer:during:`,
+  `origin:during:`, the binding's `privateBind:`): it is refused.
 - **`watch` what you used without reading it** — code seen in a test's failure, a class an
   evaluation used: `watch` with `items` (`{class, side, selector}`, `{class}`, `{package}`);
   `unwatch` what no longer matters (`all: true` drops everything).
@@ -316,9 +317,12 @@ changes to the code it took into account, and asks the user before you replace t
   would: the answer goes to the image. Never write, change or suggest an `Elicitation` or
   `ElicitationResult` hook, or a permission mode that skips the user's prompts: they would answer
   the dialog for the user. `replace` applies your write; `keep` answers `declined`
-  with their version under `theirs`: tell the user, and merge only if they want. Where the client
-  shows no dialog the write is refused `approvalUnavailable` and nothing is written: tell the user
-  what you would change.
+  with their version under `theirs`: tell the user, and merge only if they want. Where the image's
+  browser page serves it, the user may answer there instead (Approvals); an image started with
+  `--approve-in browser` takes the yes from the page alone, its dialog offering `continue`. Where
+  the client shows no dialog the write is refused `approvalPending` — tell the user what you would
+  change, ask them to answer approval N in the browser page, and call again with the same arguments
+  once they did — or, with no page, `approvalUnavailable`, nothing written: tell the user.
 - **`awaitingApproval`**: a write of this workspace waits for the user's answer (it was answered
   as a task); other code changes and evaluations of the workspace wait too. Tell the user a
   dialog is waiting.
