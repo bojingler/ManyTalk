@@ -346,8 +346,18 @@ cancellation rule.
   loads it, grants the project's sources root (B.5) and starts the endpoint. The build's messages go
   to standard error: standard output carries MCP messages alone, one per line. Without a
   `project.st` the command serves the kernel image with no write grant and takes no lock, and
-  `image_info` says so; it never fails for want of a project. (Section K, proposed on 2026-11-24,
-  designs what replaces or changes the lock, D139; the lock stays until K is decided and built.)
+  `image_info` says so; it never fails for want of a project. *Amended as built by WS-MV5 (K.7,
+  K6 (b); the administrator's decisions D139 and D140):* the lock is a **marker that refuses no
+  start**. The process that takes it writes the project and says what it is in
+  `<dir>/build/mcp.writer` (`manytalk mcp` over stdio, `manytalk serve` and its port); a second
+  `manytalk mcp --project` — a second Claude Code session in it — or `serve --project` finds it
+  held and **serves the project read-only**: it names the writer on standard error, in
+  `image_info` (`readOnly`), at the page (a banner) and in the refusal of every write (`readOnly`,
+  before any effect), keeps no journal, removes no temporary, and builds and loads an image of its
+  own (`build/<name>.readonly-<pid>.mtimage`, removed at its stop). It browses, evaluates and tests,
+  and sees the writer's writes as files changed on disk (K.8). When the writer ends — killed or
+  not, the system releases its lock — the next start writes, taking the lock over; a read-only
+  process does not take writing over while it runs (K.7's take-over is not built).
 - *The channel* (amended as built by WS-MC1b). The host reads standard input in its watcher thread
   and queues each line; the endpoint's carrier (`McpStdio`) takes them one at a time between its
   slices through a read primitive, and writes each outgoing message through a write primitive,
@@ -453,10 +463,11 @@ it for an authenticated server.
   the listener routes `POST /mcp` beside the page and `/ws`, and the endpoint starts with the
   server, with no workspace open. Under `--project` the command first takes C.3's project lock, as
   `manytalk mcp --project` does (amended as built by WS-MC3b): one endpoint writes a project's
-  sources, and a second Claude Code session in the project attaches to the running server. A
-  `serve --project` without `--mcp` takes none (the administrator's decision D139: "There should be
-  no "project lock""; WS-K38's notes), and the lock itself is to be replaced by a design of its own
-  (slice WS-MV0, an amendment of this record).
+  sources, and a second Claude Code session in the project attaches to the running server.
+  *Amended as built by WS-MV5 (K.7, K6 (b)):* every `serve --project` takes it, `--mcp` or not —
+  the marker D140 re-instated for a browser-only server, which D139 had withdrawn as a refusing
+  lock —, and it refuses no start: a server that finds it held serves the project read-only, as
+  C.3 says, naming the writer and how to attach to it (its port, from `build/mcp.writer`).
 - *An exchange* (amended as built by WS-MC3). Each `POST` is a connection task, as every request is
   today (one request per connection, `Connection: close`). It checks the request (D.3) and, for a
   modern request, the protocol headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` against
@@ -780,6 +791,15 @@ deliberately.
 loaded package through the tools; after editing its files by hand, **Reconnect** the server (a fresh
 image from the files). A tool that takes edited files into the running image was question 7: not now
 (D119). Section K, proposed on 2026-11-24, notices them and offers to take them in (K.8).
+*Amended as built by WS-MV5 (K.7, K.8; the administrator's decision D140, K7 (a)):* the image now
+sees them. The host keeps each Tonel file's base — what the image last read, wrote or took in
+there — and refuses a write over a file that changed since (`conflict`, never overwritten); the
+image polls the files before every MCP call and every two seconds while a tab is connected, and a
+file that differs is a change of the writer `disk`, target by target, that notifies whoever
+registered the target, `image_info` listing it under `diverged`; a write of its class waits until
+it is taken in — `adopt_changes` on the user's approval by elicitation, **Load from disk…** in the
+browser — or the file is the image's again. Reconnect still works, and is the way for a package's
+record and for a file the poll cannot read.
 
 **F.5 A stop or a crash** loses the in-image state alone (C.3, C.5); the next start is a fresh image
 from the files, and its build reports a change a kill left half renamed (C.3).
@@ -1614,7 +1634,8 @@ code-changing call while the sources root differs from the last snapshot (`refus
 WS-RJ1's branch, each file already attributed); it should refuse only a call whose target differs,
 so that a hand edit of another file does not stop Claude — a small change for WS-RJ1 itself.
 
-**K.7 The secondary case: two processes on one project.** Two images writing one sources root lose
+**K.7 The secondary case: two processes on one project.** *(Built by slice WS-MV5 under K6 (b): see
+its notes.)* Two images writing one sources root lose
 each other's work: the `SourcesWriter` reads a file, replaces one chunk and renames the whole file
 over it, `syncClass:` renders every chunk from its image, and `stale` compares one image's epochs.
 C.3's lock prevents it by refusing the second start. Two ways (question K6):
@@ -1648,7 +1669,7 @@ loads the image it built, not the path `<dir>/build/<name>.mtimage`, which anoth
 safe (each name carries its writer's pid; only a gone writer's is removed), and the token files are
 a process's and a port's (D.3, WS-MC3's m2), as today.
 
-**K.8 Files changed under a running image** (question K7). F.4 says the image does not see them, and
+**K.8 Files changed under a running image** (question K7). *(Built by slice WS-MV5: see its notes.)* F.4 says the image does not see them, and
 question 7 of D119 decided "not now" for a tool that takes edited files in; this reverses both, and
 J6's option (b) (D122). By polling: before every MCP call (J.7's comparison per file) and every 2
 seconds while a tab is connected — std alone; a file watcher (FSEvents, inotify,
@@ -4699,3 +4720,208 @@ its delivery are unchanged (the notice is the same, with its source). WS-MV2's `
 in this branch since the merge, read the ring's light records' `method` and `previous`: it answers
 their texts now (`sourceText`, `previousSourceText`). `testTheGateHoldsACodeCall…` asserts the
 source.
+
+## Implementation notes of slice WS-MV5 (2026-11-24)
+
+K.9's WS-MV5 row under K6 (b) and K7 (a) (the administrator's decision D140): the base and the
+compare before every write, the poll that feeds the registry, `adopt_changes` and **Load from
+disk…**, and two processes on one project — C.3's lock a marker, the second process read-only.
+Begun 2026-11-24 18:42 on main 78c41bb6; these notes 19:39. C.3, C.5 and F.4 are amended above
+as built, and ADR-021 D.6.
+
+**What was built.**
+
+- **The bases and the compare** (`crates/manytalk/src/sources.rs`, K.7). Under every sources root
+  a command grants (`--project`, `--sources-dir`) the host keeps each Tonel file's base: its bytes
+  when the grant was made — every file read right before the build reads them —, then each write of
+  the image's and each file the image took in. Before every `fileWrite` into the root, synchronous
+  or submitted, the file is compared with its base: one that changed, appeared or went is refused
+  (`conflict: …`), never overwritten; a read-only process refuses every write (`readOnly: …`). A
+  write in flight is noted and becomes the base once it succeeded, as the journal's follow does.
+- **The poll's host half**: two host primitives, std alone (no file watcher, no foreign function;
+  `corpus/Web-Server/PRIMITIVES.md`, `SystemSources`): `sourcesDiverged` answers the files that
+  differ from their bases with both texts, at most 8 MiB of texts a poll (the rest listed without
+  them; since the review 16 files and 2 MiB, the rest deferred), and the read-only floor's words; `sourcesRebase` makes a file the image took in its base
+  again when it still holds the bytes the image read — and the journal's J.7 expectation with it
+  (`Journal::rebase`).
+- **The poll in the image** (`SourcesWriter`, K.8). In the sources writer's turns, so that a poll
+  never meets the writer's own write: each differing file cut into chunks — its base's and the
+  disk's — and compared with the image target by target: a method (the chunk's source and
+  category), a class's header (its comment and definition), a package's record. A target whose
+  disk version differs from its base and from the image is a change on disk — `disk` when the image
+  still holds the base's version, `both` when the image changed it too —, published once per disk
+  version as a record of the writer `disk` (`SystemChange onDisk:…`, the kinds `methodOnDisk`,
+  `classOnDisk`, `packageOnDisk`: no method change, no epoch, no last writer, no journal entry), so
+  that the registry notifies every workspace and view that registered the target (`CodeAspect
+  class >> aspectsTouchedBy:packageOf:`'s branch for them). A file whose differences are none of
+  the image's is its base again. The MCP endpoint polls before every call (`pollDisk`, waited for,
+  the notices settled when it published any, so that they head that call's reply); a connected
+  tab's session sends the writer `pollIfDue` every two seconds, which polls at most every two
+  seconds per image whatever the tabs.
+- **The refusal before effect.** Every code change of a session — the browser's and the MCP
+  endpoint's own — first asks the writer (`refusalForTargets:`): `readOnly` in a read-only process,
+  `conflict { files }` for a class or package whose file changed on disk, polled now.
+- **Taking files in.** `code.diskChanges { paths? }` lists what differs; `code.loadFromDisk
+  { files: [{ path, hash, keep? }] }` takes the disk's versions in through PackageManager under the
+  session's rules (B.5's refusals) and the writer `disk` — classes defined or changed first, then
+  the methods saved, then those removed (not one the same load saves in another file), then the
+  classes removed — for a file still holding the bytes the caller saw (else `changedAgain`), keeping
+  as the image's the targets changed in both that `keep` names, which are then written over the
+  file; the writer takes the file as its base again (`adopted:hash:keep:`). `adopt_changes
+  { workspace, paths?, keep? }` (a new tool, toolset 2 kept) asks the user first, by elicitation on
+  WS-MV3's path (`McpApproval`, `ask:for:`; answered through `settle:…`), the dialog naming each
+  target, what is taken and the difference from the image's version to the disk's, bound to the
+  files' hashes; it is held by the notice gate (K.4 item 2) and its reply heads the notices the
+  adoption made. `image_info` lists `diverged` and `readOnly`.
+- **The page** (`web/mt-browser.js`): a bar above the browser's status line names the files changed
+  on disk, read again whenever the stream brings a record of the writer `disk`; **Load from disk…**
+  opens a dialog of each target's difference, a target changed in both kept when ticked, Load
+  taking the rest in. A server that serves the project read-only shows a banner naming the writer
+  (`session.attached`'s `readOnly`).
+- **The lock as a marker** (C.3, C.5 as amended; the slice's last commit, as K.9 asks):
+  `ProjectLock::take_or_mark` under every `--project` of `manytalk mcp` and `manytalk serve`, a
+  browser-only server's included; the holder writes; another start serves read-only (`Floor`): no
+  journal, no removal of temporaries, an image of its own, the sources' bases refusing every
+  write. The holder describes itself in `build/mcp.writer` — `manytalk mcp` over stdio, `manytalk
+  serve` and its port —, which a read-only process names.
+- **Tests.** Rust: `sources.rs`' three (the compare after the image's own writes, a hand edit, an
+  appeared and a removed file; the poll's two texts and the rebase; the read-only floor), the lock's
+  (`the_lock_is_held_once_and_marks_a_second_process_read_only`), `project.rs`' read-only image;
+  `tests/mcp.rs`: `a_file_changed_on_disk_is_noticed_refuses_writes_and_is_adopted_only_on_the_users_yes`
+  (the notice, J.7's refusal naming `adopt_changes`, a write through an evaluation refused by the
+  host, `diverged`, `keep` and `adopt`, a later save asking the user and written) and
+  `two_processes_one_writes_one_reads_and_a_killed_writer_frees_the_lock` (`readOnly` in
+  `image_info` and in a save's refusal, an evaluation running, the writer's write seen as
+  `diverged`, the writer killed, the next start writing and taking the lock over naming it, the
+  reader still read-only, its own image removed); the locked project's leg updated (a second start
+  read-only, exit 0); `tests/serve.rs`: `a_hand_edit_refuses_the_browsers_save_until_load_from_disk_takes_it_in`
+  and the lock's leg (a browser-only second server read-only — its session says so, its save
+  refused —, a `manytalk mcp` read-only), the serving line's leg (a browser-only server takes the
+  marker). Corpus: `SourcesWriterTest` (6: the poll target by target and its announcement once, a
+  write refused and the warning's words, a target of both, a file taken in and a kept target
+  written, the read-only floor, the header's and the metadata's reading), `ToolSessionTest` (2: a
+  save refused `conflict` and Load from disk's operations; every change refused `readOnly`),
+  `McpEndpointTest` (1: the notice, the refusal, `diverged`, `adopt_changes`' dialog, keep and
+  adopt). The browser check's leg `--disk` (a scratch sources directory `browser_legs.py` makes).
+
+**Readings of K and departures, each with its reason.**
+
+1. *The compare is per file, the targets per chunk.* Under K6 (b) K.7 compares a file with its base;
+   (a)'s chunk merge is not built. A file changed on disk refuses every write of it — J.7's refusal
+   is per file too —, while its notices, `diverged` and the adoption name targets.
+2. *The base is read at the grant, right before the build*, not from the bytes the build read
+   (which the build does not keep): a file changed between the two shows as a difference whose
+   targets the image holds already, and the first poll takes it as its base.
+3. *Under the change journal the refusal is J.7's* (`filesChanged`, which runs first), whose text
+   now names `adopt_changes` for files no unit holds; without a journal (a browser-only server, a
+   read-only process) it is the session's `conflict`. A rewind's files keep `rewind_image` (K.8).
+4. *A change on disk is no code change*: new record kinds, not `#methodChanged` with the writer
+   `disk`, since the image did not change — an epoch, a last writer or a journal entry would be
+   false. The adoption's own changes are ordinary code changes of the writer `disk`.
+5. *The adoption's writer is `disk`*, so that a later write over an adopted target asks the user as
+   over any other writer's version (K.4 item 6) — the safe side, also when the file was Claude
+   Code's own `Edit`.
+6. *"Chosen one by one" over MCP is `keep`*, the targets changed in both whose image version stays,
+   shown per target in the one dialog the user answers: WS-MV3's approval asks one choice, and its
+   path is WS-MV3b's to change. The page ticks them one by one.
+7. *Not taken in*: a package's record (no PackageManager change for an existing package's record)
+   and a file the poll could not hand over (past 8 MiB, no UTF-8, no Tonel) — refused, "restart from
+   the files".
+8. *A class header's image version is its rendering*: a header the image never wrote may count as
+   changed in both for its formatting alone; the choice shows both.
+9. *A read-only process may take files in* (it writes none), never `keep` there. It does not take
+   writing over when the writer ends — K.7's take-over is not built —: the next start writes.
+10. *`mcp.lock` keeps the pid alone*; what the holder is goes to `mcp.writer` beside it, so that the
+    lock's readers, WS-K35's Windows arm and the documents stay as they were.
+11. *A host primitive's failure carries no reason into the image*: the sources writer asks the floor
+    and the poll why a write failed, for its warning.
+12. *The writer's image path is unchanged*; a read-only process builds and loads
+    `build/<name>.readonly-<pid>.mtimage`, removed at its stop and, after a kill, by a later start.
+13. *`adopt_changes` joins the notice gate's tools* (K.4 item 2 names it): one word in
+    `McpEndpoint class >> gatedTools`, WS-MV3b's.
+14. *The browser has no menu entry*: the bar shows Load from disk… whenever something differs.
+
+**The poll's cost, untimed** (no timed runs this round). A poll lists the root and each package
+directory and `lstat`s every Tonel file; a file whose size or modification time differs from its
+base is read and hashed (SHA-256); a differing file's two texts, at most 8 MiB a poll, cross into
+the image, which cuts both into chunks and compares each changed chunk with the image's method. It
+runs before every MCP call — under the journal beside J.7's own walk, two walks a call — and every
+two seconds per image while a tab is connected. A code change's check polls the class's file and
+its extension file in every known package directory, two paths a package, a missing one a failed
+`lstat`. The bases hold the sources root's bytes in memory. A large root's reading on a quiet
+machine is left to WS-MC4's Windows visit and a later round.
+
+**Checks** (the release machine, 2026-11-24 19:50, shared with other slices; no timed runs):
+`cargo test -p manytalk` — the binary's 109 unit tests, `tests/mcp.rs` 18, `tests/serve.rs` 37,
+`tests/journal.rs` 5, `tests/project.rs` 5, `tests/cli.rs` 4 —, `mt-interp`'s primitive table and
+`mt-tx`'s effect classes; the image suite once on a fresh image under the reference executor
+(2 035 tests, 1 905 passed, 130 skipped, none failed), `Web-Tools`, `Mcp-Server`, `Web-Server` and
+the notifier's, registry's and manager's tests under `--parallel` (376 passed); `manytalk lint
+corpus`; the browser legs default, `--edit`, `--menus` and `--disk` on the release binary; clippy
+(`-D warnings`, all targets) of `manytalk`, `mt-interp` and `mt-tx` for macOS and of `manytalk` for
+`x86_64-pc-windows-msvc`, rustdoc (`-D warnings`) of `manytalk` for both, rustfmt;
+`tools/docs_check.py`, `tools/cli_doc_check.py`, `tools/plugin_check.py` (all ten checks) and the
+tools' tests of the browser check, the release gate, the plugin check and the documents' checks.
+
+**For the others.** WS-RJ2's supervisor wraps the body as it is: `Body` gains `read_only`, which the
+front sets from the lock's floor; a read-only child opens no journal. WS-MV3b's browser approval
+answers `adopt_changes`' approval through `settle:…` as it answers a write's.
+
+### After the review (2026-11-24)
+
+The review asked for M1 and M2 before the merge, strongly advised m1 and m2, and noted n1 to n4 and
+m3, the seam with WS-RJ2. What changed (these lines 20:2x):
+
+- **M1, an adoption the journal did not follow.** `adopted:hash:keep:` polled first, and the poll's
+  own rebase of a file whose code the image now held — which leaves the journal where it was, since
+  42b174e8 — answered `adopted`, so that under the change journal the next save of the class was
+  refused `filesChanged`, pointing back to `adopt_changes`. The adoption now always takes the file
+  in as an adoption (`adopt:hash:`, `sourcesRebase` with its journal flag), whether the poll found
+  something left or not; `tests/mcp.rs`' disk leg passes at HEAD again, and `SourcesWriterTest`
+  checks the adoption is recorded.
+- **M2, the compare's cost.** The per-file compare files every chunk once — dictionaries keyed by a
+  method's side and selector, the image's methods too — and compares each key once: linear in the
+  file's methods, where a `detect:` per key and an `includes:` per chunk made it quadratic. A poll
+  asks the host for hashes first (`sourcesDiverged` without texts) and for texts only of the files
+  not compared at the same file hash, base hash and code-modification epoch, which it keeps; the
+  host hands over at most 16 files' and 2 MiB of texts a call beyond its first file, the rest
+  `deferred` — listed, their writes refused, compared at a later poll. An unadopted edit then costs
+  a poll a read and a hash on the host's side and no comparison until something changes.
+  `SourcesWriterTest` bounds it by operation counts (`compareSteps`): a 300-method file with one
+  edit compared in at most 4n + 20 steps, a second and a third poll in none; a poll of two files
+  under a one-file bound compares one, the next poll the other.
+- **m1, the compare's window.** Under a sources root's bases the host writes the file itself
+  (`Sources::write_checked`; a submitted `fileWrite` falls back to the synchronous path for it):
+  compared, the temporary written and synced, compared **again right before the rename** with the
+  replaced file kept open, renamed, and the replaced bytes read again through that handle — put
+  back, and the write refused, when they changed in place. The review's editor probe, which saves
+  the moment the image's temporary appears, keeps its edit now. What remains is a rename by another
+  process in the moment between the last compare (a read of the file) and this rename; SECURITY.md
+  and ADR-021 D.6's amendment say so instead of "microseconds".
+- **m2, a class file moved.** A class file moved to another package directory (`git mv`) and taken
+  in is one change: the class's removal and the removals of the methods its file holds where it went
+  are kept (`ToolSession >> movesIn:`, the writer's `classFileOf:except:` after a full poll and
+  `methodKeysIn:`) and count as taken in (`adopted:hash:keep:taken:`); a method saved from another
+  file of the same load is no longer removed after it (the keys were Arrays, which a Set did not
+  match; they are Strings now). `ToolSessionTest >>
+  testAClassFileMovedToAnotherPackageDirectoryIsOneChange`.
+- **n1**: on a file system that ignores case (probed at the grant) a path is its base's whatever
+  its case, so a case-only rename leaves no phantom. **n2**: a file's stamp is its size, its time
+  and on POSIX its inode and change time, which `cp -p`, `rsync -t` and `touch -r` cannot set back;
+  on Windows std gives the size and the time alone, a stated limit; a write's stamp is read through
+  the temporary's own handle after the rename, never from the path. **n3**: only the writer removes
+  the images of gone read-only processes, and the temporaries; a read-only process removes no file
+  but its own image, as SECURITY.md now says. **n4**: `adopt_changes`' `approvalUnavailable` says
+  "to take what changed on disk into the image" (one clause in `ask:for:`, WS-MV3b's).
+- **m3, WS-RJ2's seam**: a note for WS-RJ2's author, kept outside the repository — `take_or_mark`
+  and `Floor` for the supervisor's parent, the read-only word on the child's start line into
+  `Body.read_only` and `serve_with`'s `read_only`, the child's own image named by its pid and removed
+  at its stop, a dead child's removed by the parent at the restart (`project::readonly_image_of`).
+
+Checks after the review (the release machine, 2026-11-24 20:39; no timed runs): `cargo test -p
+manytalk`, every binary (the unit tests 111, `tests/mcp.rs` 18, `tests/serve.rs` 37,
+`tests/journal.rs` 5 among them); `Web-Tools`, `Mcp-Server`, `Web-Server` and the notifier's,
+registry's and manager's tests under both executors (379 each); the image suite once on a fresh
+image (2 038 tests, 1 908 passed, 130 skipped, none failed); `manytalk lint corpus`; the browser
+legs `--disk` and `--edit`; clippy (`-D warnings`, all targets) of `manytalk` for macOS and
+`x86_64-pc-windows-msvc`, rustdoc for both, rustfmt; `tools/docs_check.py`, `tools/cli_doc_check.py`.

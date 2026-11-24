@@ -82,8 +82,10 @@
 //! evaluation, the recovery) so that whose change is whose stays readable when K.6 lets several
 //! sessions share a project.
 
-mod json;
+pub(crate) mod json;
 mod read;
+
+pub(crate) use read::is_listed_path;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -260,16 +262,16 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// A Tonel file of the sources root as a listing finds it.
 #[derive(Clone, Debug)]
-struct Listed {
-    rel: String,
-    path: PathBuf,
-    size: u64,
-    modified: Option<SystemTime>,
+pub(crate) struct Listed {
+    pub(crate) rel: String,
+    pub(crate) path: PathBuf,
+    pub(crate) size: u64,
+    pub(crate) modified: Option<SystemTime>,
 }
 
 /// The Tonel files of the sources root, as the build reads them: every regular file whose name
 /// ends in `.st` in a directory one level below the root. Links are not followed.
-fn list_sources(root: &Path) -> Result<Vec<Listed>, String> {
+pub(crate) fn list_sources(root: &Path) -> Result<Vec<Listed>, String> {
     let mut listed = Vec::new();
     let entries =
         fs::read_dir(root).map_err(|error| format!("cannot read the sources root: {error}"))?;
@@ -311,7 +313,7 @@ fn list_sources(root: &Path) -> Result<Vec<Listed>, String> {
     Ok(listed)
 }
 
-fn read_limited(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_limited(path: &Path) -> Result<Vec<u8>, String> {
     let meta = fs::symlink_metadata(path).map_err(|error| format!("cannot read: {error}"))?;
     if !meta.file_type().is_file() {
         return Err("not a regular file".to_string());
@@ -1249,6 +1251,37 @@ impl Journal {
                     .map(|manifest| (unit, manifest))
             })
             .collect()
+    }
+
+    /// The image took in the file `rel` as it holds the bytes of `hash` (`adopt_changes`, the
+    /// browser's **Load from disk…**; ADR-035 K.8, slice WS-MV5): when the file holds them still
+    /// it is what the host expects, so that the rewind's detection (J.7) no longer reports it; a
+    /// file gone, taken in as gone (`absent`), is expected gone.
+    pub fn rebase(&self, rel: &str, hash: &str) {
+        let mut path = self.sources.clone();
+        for part in rel.split('/') {
+            path.push(part);
+        }
+        let mut state = lock(&self.state);
+        if hash == crate::sources::ABSENT {
+            if fs::symlink_metadata(&path).is_err() {
+                state.expected.remove(rel);
+            }
+            return;
+        }
+        let (Ok(meta), Ok(bytes)) = (fs::symlink_metadata(&path), read_limited(&path)) else {
+            return;
+        };
+        if hex(&sha256(&bytes)) == hash {
+            state.expected.insert(
+                rel.to_string(),
+                Expected {
+                    size: meta.len(),
+                    modified: meta.modified().ok(),
+                    hash: hash.to_string(),
+                },
+            );
+        }
     }
 
     /// `sourcesWritten`: the SHA-256 of what this process last wrote to `rel`.

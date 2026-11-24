@@ -506,6 +506,16 @@ if (form && input && status) {
   });
 
   client.events.on('session.attached', (session) => {
+    // ADR-035 K6 (b) (slice WS-MV5): a server on a project another process writes serves it read-only.
+    const floor = document.getElementById('floor-notice');
+    if (floor) {
+      const writer = typeof session.readOnly === 'string' ? session.readOnly : null;
+      floor.hidden = writer === null;
+      const text = floor.querySelector('.mt-floor-notice-text');
+      if (text) {
+        text.textContent = writer === null ? '' : `Read-only: ${writer}. This server browses, evaluates and tests; every save is refused.`;
+      }
+    }
     if (client.isConnected && Number.isInteger(session.number)) {
       status.textContent = `Connected, session ${session.number}`;
       status.title = session.resumed

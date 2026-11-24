@@ -1883,3 +1883,80 @@ McpEndpointTest >> testAnEvaluationCannotPoseAsAnotherWriter [
 			capabilities := nil.
 			self removeFixtureSelector: #mcpMasked ]
 ]
+
+{ #category : #support }
+McpEndpointTest >> replace: anOldString with: aNewString in: aText [
+	"aText with its first anOldString made aNewString."
+	| at |
+	at := aText indexOfSubstring: anOldString.
+	self assert: at > 0.
+	^ (aText copyFrom: 1 to: at - 1), aNewString, (aText copyFrom: at + anOldString size to: aText size)
+]
+
+{ #category : #support }
+McpEndpointTest >> retryTool: aTool arguments: someArguments state: aState decision: aDecision [
+	"The retry of a tools/call asked for the user's approval: its arguments again, the requestState and the dialog's answer in params; its result."
+	| id |
+	id := self nextId.
+	self request: 'tools/call' params: (Dictionary new
+		at: 'name' put: aTool;
+		at: 'arguments' put: someArguments;
+		at: 'requestState' put: aState;
+		at: 'inputResponses' put: (Dictionary new at: 'approval' put: (self answer: aDecision); yourself);
+		yourself) id: id.
+	^ (self awaitResponse: id) at: 'result'
+]
+
+{ #category : #'tests - disk' }
+McpEndpointTest >> testAChangeOnDiskIsANoticeRefusesAWriteAndIsTakenInOnTheUsersYes [
+	"ADR-035 K.7, K.8 (the administrator's decision D140, K7 (a); slice WS-MV5): with a sources writer whose bases are taken (RecordingFiles), a method a workspace read and then edited on disk is polled before the next call and heads its reply as a notice — changed on disk, by a file on disk, its source on disk, the image unchanged —; a save of it is refused conflict before any effect; image_info lists the file under diverged; adopt_changes asks the user (input_required, the dialog naming the target and the difference), keep takes nothing in, adopt takes the disk's version — the image's method now the file's, nothing differing any more."
+	| files path |
+	files := RecordingFiles new.
+	path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
+	self removeFixtureSelector: #mcpDisk.
+	[ | writer w base noticed notice refused info arguments var id asked state kept adopted |
+	McpEndpointFixture addSelector: #mcpDisk withMethod: (Compiler compile: 'mcpDisk
+	^ #image' in: McpEndpointFixture classified: #checks).
+	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
+	files takeBases.
+	writer := SourcesWriter on: '/sources' files: files.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	w := self open: 'disk'.
+	base := self baseOf: #mcpDisk in: w.
+	files at: path put: (self replace: '^ #image' with: '^ #disk' in: (files textAt: path)).
+	noticed := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	notice := ((self structured: noticed) at: 'notices' ifAbsent: [ self fail: 'no notices: ', ((Json render: noticed) copyFrom: 1 to: ((Json render: noticed) size min: 600)) ]) detect: [ :each | (each at: 'selector') = 'mcpDisk' ] ifNone: [ nil ].
+	self assert: notice notNil.
+	self assert: 'methodOnDisk' equals: (notice at: 'change').
+	self assert: true equals: (notice at: 'onDisk').
+	self assert: ((notice at: 'source') includesSubstring: '^ #disk').
+	self assert: ((self text: noticed) includesSubstring: 'changed on disk by a file on disk').
+	refused := self save: 'mcpDisk ^ #mine' in: w base: base.
+	self assert: 'conflict' equals: (self tagOf: refused).
+	self assert: #image equals: McpEndpointFixture new mcpDisk.
+	info := self structured: (self call: 'image_info' arguments: Dictionary new).
+	self assert: #('Mcp-Server/McpEndpointFixture.class.st') equals: ((info at: 'diverged') collect: [ :each | each at: 'path' ]) asArray.
+	capabilities := self asking.
+	arguments := Dictionary new at: 'workspace' put: w; yourself.
+	id := self nextId.
+	self callAsync: 'adopt_changes' arguments: arguments id: id.
+	asked := (self awaitResponse: id) at: 'result'.
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	state := asked at: 'requestState'.
+	self assert: (((((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'message') includesSubstring: 'McpEndpointFixture >> mcpDisk').
+	self assert: (((((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'message') includesSubstring: '+ ').
+	kept := self retryTool: 'adopt_changes' arguments: arguments state: state decision: 'keep'.
+	self assert: 'declined' equals: (self tagOf: kept).
+	self assert: #image equals: McpEndpointFixture new mcpDisk.
+	id := self nextId.
+	self callAsync: 'adopt_changes' arguments: arguments id: id.
+	adopted := self retryTool: 'adopt_changes' arguments: arguments state: (((self awaitResponse: id) at: 'result') at: 'requestState') decision: 'adopt'.
+	self assert: false equals: (adopted at: 'isError').
+	self assert: 'adopted' equals: ((((self structured: adopted) at: 'files') at: 1) at: 'state').
+	self assert: #disk equals: McpEndpointFixture new mcpDisk.
+	self assert: #() equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'diverged') ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpDisk ]
+]

@@ -4266,10 +4266,11 @@ fn output_within(mut command: Command, limit: Duration) -> std::process::Output 
 }
 
 /// Slice WS-MC3b (n6 of the review of slice WS-MC3): `serve --project --mcp` takes C.3's project
-/// lock, `build/mcp.lock`, holding its pid, as `manytalk mcp --project` does — one MCP endpoint
-/// writes a project's sources —, so that a second `serve --project --mcp` and a `manytalk mcp
-/// --project` for the project are refused at once, naming the holder, before they build; the clean
-/// stop releases the lock.
+/// lock, `build/mcp.lock`, holding its pid, as `manytalk mcp --project` does — one process writes
+/// a project's sources —; since slice WS-MV5 (ADR-035 K.7, K6 (b)) the lock refuses no start: a
+/// browser-only `serve --project` and a `manytalk mcp --project` for the project serve it
+/// read-only, naming the holder and how to attach to it (its port, from `build/mcp.writer`) — the
+/// browser's session says so and its save is refused `readOnly`; the clean stop releases the lock.
 #[test]
 fn serve_project_mcp_takes_the_projects_lock() {
     let corpus = repo_root().join("corpus");
@@ -4301,38 +4302,44 @@ fn serve_project_mcp_takes_the_projects_lock() {
     let lock = project.join("build/mcp.lock");
     let holder = server.child.id().to_string();
     assert_eq!(std::fs::read_to_string(&lock).unwrap().trim(), holder);
-    let second_file = dir.join("second.mcp.token");
-    let mut second = manytalk();
-    second
-        .args([
-            "serve",
-            "--port",
-            "0",
-            "--project",
-            p,
-            "--kernel",
-            k,
-            "--mcp",
-        ])
-        .args(["--mcp-token-file", second_file.to_str().unwrap()]);
+    let described = std::fs::read_to_string(project.join("build/mcp.writer")).unwrap();
+    assert!(
+        described.contains(&format!("manytalk serve --mcp on port {}", server.port)),
+        "{described}"
+    );
+    // A browser-only second server serves the project read-only: its session says so, its save
+    // is refused before any effect.
+    let second = Server::start_args(&["--project", p, "--kernel", k], false);
+    let (mut socket, attached) = upgrade_presenting(second.port, &second.token, None);
+    assert!(
+        attached.contains(&format!("\"readOnly\":\"process {holder}")),
+        "{attached}"
+    );
+    assert!(attached.contains("attach to its server"), "{attached}");
+    send_text(
+        &mut socket,
+        r#"{"id": 1, "op": "code.save", "args": {"class": "Square", "side": "instance", "source": "isSquare\n\t^ false", "category": "testing"}}"#,
+    );
+    let refused = reply_to(&mut socket, 1);
+    assert!(refused.contains("\"tag\":\"readOnly\""), "{refused}");
+    assert!(
+        std::fs::read_to_string(project.join("src/Shapes/Square.class.st"))
+            .unwrap()
+            .contains("^ true")
+    );
+    drop(socket);
+    drop(second);
+    // A manytalk mcp for the project serves it read-only too (standard input empty: it stops).
     let mut stdio = manytalk();
     stdio.args(["mcp", "--project", p, "--kernel", k]);
-    let refused = [
-        output_within(second, PATIENCE),
-        output_within(stdio, PATIENCE),
-    ];
-    for output in &refused {
-        let err = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{err}");
-        assert!(
-            err.contains(&format!("is held by process {holder}")) && err.contains("refused"),
-            "{err}"
-        );
-    }
+    let output = output_within(stdio, PATIENCE);
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{err}");
     assert!(
-        !second_file.exists(),
-        "a refused start writes no token file"
+        err.contains(&format!("process {holder} ")) && err.contains("serves it read-only"),
+        "{err}"
     );
+    assert_eq!(std::fs::read_to_string(&lock).unwrap().trim(), holder);
     let mut server = server;
     let mut stdin = server.stdin.take().unwrap();
     writeln!(stdin, "stop").unwrap();
@@ -4379,8 +4386,8 @@ fn serve_without_a_reader(args: &[&str]) -> (ExitStatus, String) {
 /// Slice WS-K38: a standard output whose reader went away before the serving line still ends
 /// `serve` quietly with 141 (slice WS-K7), now through the command's own return, so that the token
 /// files it wrote are removed — before, the process ended where it stood and left them — and,
-/// under `--project --mcp`, the project's lock is released (its pid cleared). A browser-only
-/// `serve --project` takes no lock (the administrator's decision D139): no lock file appears.
+/// under `--project`, the project's lock is released (its pid cleared). Since slice WS-MV5 a
+/// browser-only `serve --project` takes the lock too, as a marker (ADR-035 K.7, K6 (b)).
 #[test]
 fn a_serving_line_without_a_reader_removes_the_token_files_and_releases_the_lock() {
     let corpus = repo_root().join("corpus");
@@ -4410,8 +4417,13 @@ fn a_serving_line_without_a_reader_removes_the_token_files_and_releases_the_lock
     assert_eq!(status.code(), Some(141), "{err}");
     assert!(!page_file.exists(), "the page's token file is removed");
     assert!(
-        project.join("build/Shapes.mtimage").is_file() && !lock.exists(),
-        "a browser-only serve --project takes no lock (D139)"
+        project.join("build/Shapes.mtimage").is_file(),
+        "the writer builds the project's image"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap(),
+        "",
+        "a browser-only serve --project takes the marker and releases it (slice WS-MV5)"
     );
 
     let (page_file, mcp_file) = (dir.join("mcp.page.token"), dir.join("mcp.mcp.token"));
@@ -4604,4 +4616,87 @@ fn a_declared_payload_holds_no_memory_before_it_arrives() {
     drop(sockets);
     let _ = server.finish();
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// ADR-035 K.7, K.8 (the administrator's decision D140, K7 (a); slice WS-MV5) under a
+/// browser-only `serve --project`: a class file edited by hand refuses the browser's save of the
+/// class before any effect (`conflict`, the file named and kept), `code.diskChanges` lists the
+/// method with the disk's source, `code.loadFromDisk` with another hash takes nothing
+/// (`changedAgain`) and with the hash it answered takes the disk's version in, writing nothing;
+/// the save after it is written, over the hand edit's other text kept.
+#[test]
+fn a_hand_edit_refuses_the_browsers_save_until_load_from_disk_takes_it_in() {
+    let corpus = repo_root().join("corpus");
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let corpus = corpus.canonicalize().unwrap();
+    let dir = std::env::temp_dir().join(format!("manytalk-serve-disk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let project = dir.join("shapes");
+    copy_tree(&repo_root().join("examples/shapes"), &project);
+    let _ = std::fs::remove_dir_all(project.join("build"));
+    let project = project.canonicalize().unwrap();
+    let (p, k) = (project.to_str().unwrap(), corpus.to_str().unwrap());
+    let server = Server::start_args(&["--project", p, "--kernel", k], false);
+    let mut socket = upgrade(server.port, &server.token);
+    let file = project.join("src/Shapes/Square.class.st");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        text.replace("^ side * side\n", "^ side * side * 1\n"),
+    )
+    .unwrap();
+    send_text(
+        &mut socket,
+        r#"{"id": 1, "op": "code.save", "args": {"class": "Square", "side": "instance", "source": "isSquare\n\t^ false", "category": "testing"}}"#,
+    );
+    let refused = reply_to(&mut socket, 1);
+    assert!(refused.contains("\"tag\":\"conflict\""), "{refused}");
+    assert!(refused.contains("Shapes/Square.class.st"), "{refused}");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("^ true"));
+    send_text(
+        &mut socket,
+        r#"{"id": 2, "op": "code.diskChanges", "args": {}}"#,
+    );
+    let listed = reply_to(&mut socket, 2);
+    assert!(listed.contains("Square >> area"), "{listed}");
+    assert!(listed.contains("side * side * 1"), "{listed}");
+    let hash = json_string(&listed, "hash").expect("a hash");
+    send_text(
+        &mut socket,
+        r#"{"id": 3, "op": "code.loadFromDisk", "args": {"files": [{"path": "Shapes/Square.class.st", "hash": "0000"}]}}"#,
+    );
+    assert!(reply_to(&mut socket, 3).contains("changedAgain"));
+    send_text(
+        &mut socket,
+        &format!(
+            r#"{{"id": 4, "op": "code.loadFromDisk", "args": {{"files": [{{"path": "Shapes/Square.class.st", "hash": "{hash}"}}]}}}}"#
+        ),
+    );
+    let loaded = reply_to(&mut socket, 4);
+    assert!(loaded.contains("\"state\":\"adopted\""), "{loaded}");
+    send_text(
+        &mut socket,
+        r#"{"id": 5, "op": "code.source", "args": {"class": "Square", "side": "instance", "selector": "area"}}"#,
+    );
+    assert!(reply_to(&mut socket, 5).contains("side * side * 1"));
+    send_text(
+        &mut socket,
+        r#"{"id": 6, "op": "code.save", "args": {"class": "Square", "side": "instance", "source": "isSquare\n\t^ false", "category": "testing"}}"#,
+    );
+    let saved = reply_to(&mut socket, 6);
+    assert!(
+        saved.contains("\"written\":[\"Shapes/Square.class.st\"]"),
+        "{saved}"
+    );
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        written.contains("side * side * 1") && written.contains("^ false"),
+        "{written}"
+    );
+    drop(socket);
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
 }

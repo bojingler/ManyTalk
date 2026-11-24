@@ -118,6 +118,20 @@ CodeAspect class >> aspectsTouchedBy: aSystemChange packageOf: aBlock [
 	add := [ :anAspect | (aspects includes: anAspect) ifFalse: [ aspects add: anAspect ] ].
 	kind := aSystemChange kind.
 	class := aSystemChange className.
+	"A file on disk that differs from the image (ADR-035 K.8; slice WS-MV5): its target's own aspects, the whole class and the package; no list, since the image's code did not change."
+	aSystemChange isOnDisk ifTrue: [
+		kind == #methodOnDisk ifTrue: [ add value: (self method: aSystemChange selector class: class side: aSystemChange side) ].
+		kind == #classOnDisk ifTrue: [
+			add value: (self definitionOf: class).
+			add value: (self commentOf: class) ].
+		kind == #packageOnDisk
+			ifTrue: [
+				add value: (self packageRecordOf: class).
+				add value: (self wholePackage: class) ]
+			ifFalse: [
+				add value: (self wholeClass: class).
+				aSystemChange package isNil ifFalse: [ add value: (self wholePackage: aSystemChange package) ] ].
+		^ aspects asArray ].
 	aSystemChange isMethodChange ifTrue: [ | names |
 		names := aSystemChange previousNames.
 		add value: (self method: aSystemChange selector class: class side: aSystemChange side).

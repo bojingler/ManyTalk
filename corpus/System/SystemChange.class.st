@@ -21,6 +21,8 @@ Since the review of slice WS-MV1 (m2, m3):
 - lists: for a class's definition, declaration, new version or removal the implementors, senders and references lists (CodeAspects) of the methods it added, replaced or removed — the new class's, a new version's replaced one's, a removal's removed one's —, read as the record is built (CodeAspect class >> listsOfMethodsOf:do:), never the classes themselves; nil otherwise, which lists answers as an empty Array (the review of slice WS-MV1, m2);
 - time: when the change was made, the wall clock's milliseconds read as the record is built (SystemChange clockMillis, the clockWallMillis primitive SystemClock wraps in Web-Server), nil where the host serves no clock — K.4's when. It is no part of my equality (#equalityKey), nor of any output the reference executor's runs compare.
 
+Since slice WS-MV5 (ADR-035 K.8; the administrator's decision D140, K7 (a)) a record may tell of a file on disk instead: #methodOnDisk, #classOnDisk and #packageOnDisk (SystemChange diskKinds; onDisk:className:side:selector:package:source:category:imageSource:) — a method's chunk, a class's header or a package's record in the sources root differs from the image and from what the image last read or wrote there (a hand edit, a checkout, Claude Code's own Edit of a Tonel file, another process). The image did not change: the writer is 'disk', the epoch now's, no advance, source and category the disk's version (nil for a target removed on disk) and previousSource the image's. SourcesWriter's poll publishes one per version, so that the dependency registry notifies every workspace and view that registered the target (isOnDisk; no method change: the notifier keeps no method epoch or writer for it, and the change journal records nothing).
+
 A record the notifier keeps — its ring, a dependent's notice — is lightened (lightened:; the batch check of slice WS-MV1): method nil, and instead source and category, the installed method's, the source a fresh copy — never the method's own String, which the frozen code region holds with it — and touched, the aspects it touched (CodeAspect class >> aspectsTouchedBy:packageOf:), which the registry matches the ring's records by. sourceText and categoryName answer them for a full record and a light one alike. A subscriber's record keeps the installed method (the change journal's #installed entry takes its source from it), and its queue is drained as the change happens.
 
 { className. side. selector } is the browser's addressing of a method (code.source), so a tool that subscribes can refresh exactly what changed. The code-modification methods (System's extensions of Behavior and ValueClass, SystemDictionary >> at:put:) build me after their primitive succeeded and hand me to SystemChangeNotifier notify:. Holding a CompiledMethod (a protocol object, admissible at every boundary) I am no longer reference-free when method is set, so a subscriber's queue validates that one slot as I cross."
@@ -102,6 +104,32 @@ SystemChange class >> kind: aKind ofClass: aClass named: aSymbol replacing: anOl
 		listsOfMethodsOf: (anOldClassOrNil isNil ifTrue: [ { aClass } ] ifFalse: [ { aClass. anOldClassOrNil } ])
 		do: [ :aspect | (lists includes: aspect) ifFalse: [ lists add: aspect ] ].
 	^ change withLists: lists asArray asReadOnlyCopy
+]
+
+{ #category : #'instance creation' }
+SystemChange class >> onDisk: aKind className: aName side: aSideOrNil selector: aSelectorOrNil package: aPackageOrNil source: aDiskTextOrNil category: aCategoryOrNil imageSource: anImageTextOrNil [
+	"A file on disk that differs from the image (ADR-035 K.8; slice WS-MV5; the class comment): aKind one of diskKinds, aName the class — or for #packageOnDisk the package —, aSideOrNil and aSelectorOrNil a method's, aDiskTextOrNil the disk's version — a method's source, a class's header with its comment, a package's record; nil when the target was removed on disk —, aCategoryOrNil a method's category on disk, anImageTextOrNil the image's version or nil. The writer is 'disk', the epoch now's, no advance: the image did not change."
+	| epoch |
+	(self diskKinds includes: aKind) ifFalse: [ ^ InvalidArgument signal: 'a change on disk is one of ', self diskKinds printString ].
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	^ self basicNew
+		setKind: aKind className: aName asSymbol side: (aSideOrNil ifNotNil: [ :side | side asSymbol ]) selector: (aSelectorOrNil ifNotNil: [ :selector | selector asSymbol ]) epoch: epoch;
+		setMethod: nil origin: nil tools: false;
+		setSeq: nil package: aPackageOrNil writer: 'disk' since: epoch advances: 0;
+		setLists: nil time: self clockMillis;
+		setSource: (self freshText: aDiskTextOrNil)
+			category: (aCategoryOrNil ifNotNil: [ :category | category asSymbol ])
+			previousSource: (self freshText: anImageTextOrNil)
+			previousCategory: nil
+			previousNames: nil
+			touched: nil;
+		complete
+]
+
+{ #category : #accessing }
+SystemChange class >> diskKinds [
+	"The kinds of a record that tells of a file on disk (ADR-035 K.8; slice WS-MV5): a method's chunk, a class's header, a package's record differing from the image. No code modification: kinds leaves them out."
+	^ #(#methodOnDisk #classOnDisk #packageOnDisk)
 ]
 
 { #category : #constants }
@@ -508,7 +536,14 @@ SystemChange >> isThroughTools [
 
 { #category : #testing }
 SystemChange >> isMethodChange [
-	^ selector notNil
+	"Whether the change installed or removed a method: one naming a selector — not a file on disk (isOnDisk; slice WS-MV5), which changed nothing in the image."
+	^ selector notNil and: [ self isOnDisk not ]
+]
+
+{ #category : #testing }
+SystemChange >> isOnDisk [
+	"Whether I tell of a file on disk that differs from the image (diskKinds; ADR-035 K.8, slice WS-MV5) rather than of a change the image made."
+	^ self class diskKinds includes: kind
 ]
 
 { #category : #printing }

@@ -695,7 +695,7 @@ not on the terminal.
 | `--port <n>` | The port to bind, 0 to 65535: default 8765; 0 picks a free port; a port that cannot be bound exits 1 |
 | `--assets-dir <dir>` | Serves the page, scripts and styles from the files of the directory (the repository's `web/` while developing them) instead of the copies embedded in the image; the image may then read that directory |
 | `--sources-dir <dir>` | Lets the browser's edits rewrite the Tonel files of the directory, a working copy of `corpus/` ([ADR-021 D.6](adr/ADR-021-m7-first-outcome.md); [web-tools.md](web-tools.md)) |
-| `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and serves it, the browser's write-back granted the project's sources root and confined to the application's packages ([below](#serving-a-project)); with `--mcp` it first takes the project's lock, as `manytalk mcp --project` does ([below](#the-mcp-endpoint-at-mcp)); not with `--image` or `--sources-dir` |
+| `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and serves it, the browser's write-back granted the project's sources root and confined to the application's packages ([below](#serving-a-project)); it first takes the project's lock, as `manytalk mcp --project` does, and serves the project read-only while another process holds it (slice WS-MV5; [below](#the-mcp-endpoint-at-mcp)); not with `--image` or `--sources-dir` |
 | `--open` | After the serving line, launches the default browser on the URL: `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows (ADR-021 G.4, slice WS-E8.1; ADR-024 B.3). Off by default: the URL carries the session token ([SECURITY.md](../SECURITY.md)), so opening it is opt-in |
 | `--token-file <file>` | Also writes the URL with the page's token to the file, for a script (ADR-035 D.3; slice WS-MC3): created afresh, readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the serving line and removed at a clean stop and at `SIGHUP`, `SIGINT` and `SIGTERM` — only while it is still the file this server wrote, so that a second server given the same path keeps its own. It replaces only an empty file or one manytalk wrote; a link, a directory or another file at the path is refused, exit 1, and so is the path of `--mcp-token-file`: each token has a file of its own |
 | `--mcp` | Also serves the image's MCP endpoint at `/mcp` ([below](#the-mcp-endpoint-at-mcp)) |
@@ -749,9 +749,18 @@ superclass already defines, an override in effect (only a selector the class doe
 from the kernel may be added); removing a kernel method or a protocol holding one; defining a
 class into a kernel package, moving one into it, changing a kernel class's header or making a new
 version of it, removing a kernel class or a kernel package; a class named like a global the image
-binds (`Transcript`). Without `--project` nothing changes. A browser-only `serve --project` takes no
-project lock (the administrator's decision D139): several may serve one project, each writing its
-sources.
+binds (`Transcript`). Without `--project` nothing changes. Since slice WS-MV5 every `serve
+--project` takes the project's lock as a marker ([below](#the-mcp-endpoint-at-mcp)): one process
+writes a project's sources, and a second serves it read-only.
+
+**Files changed on disk** ([ADR-035 K.7, K.8](adr/ADR-035-claude-code-mcp.md); slice WS-MV5), under
+`--project` and `--sources-dir` alike. The host keeps each Tonel file as the image last read, wrote
+or took it in, and refuses a write over a file that changed since — a hand edit, a checkout,
+another process —, never overwriting it; the browser's save of such a class is refused `conflict`
+before any effect. While a tab is connected the image polls the files every two seconds (a directory
+listing and an `lstat` per file; std alone, no file watcher), and the page names what changed on
+disk with **Load from disk…**, which shows each change's difference and takes the files' versions
+into the image (`code.diskChanges`, `code.loadFromDisk`; [web-tools.md](web-tools.md)).
 
 #### The MCP endpoint at `/mcp`
 
@@ -798,16 +807,19 @@ is in <file>`. A project's `.mcp.json` entry for Claude Code, with `manytalk mcp
   before, and remove both files first (D134; [above](#serve)); what ends it otherwise — `SIGKILL`,
   a crash, a Windows console's Ctrl-C — leaves them, and until the next start on that port
   `manytalk mcp header --port` prints a token no server accepts.
-- **The project's lock** (slice WS-MC3b): under `--project` the command takes `<dir>/build/mcp.lock`
-  before it builds, as `manytalk mcp --project` does, so that one MCP endpoint writes the project's
-  sources: a second Claude Code session in the project attaches to this server, and a `manytalk mcp
-  --project` or a second `serve --project --mcp` for it is refused at once, exit 1, naming the
-  holder's pid. The clean stop releases it, and so do a start that fails and a standard output
-  whose reader went away at the serving line (exit 141, the token files removed; slice WS-K38). On
-  Windows the system's lock is held on `<dir>/build/mcp.held` beside it, so that the pid in
-  `mcp.lock` stays readable while the lock holds (slice WS-K35). `serve --project` without `--mcp`
-  takes none (the administrator's decision D139, which also has the lock replaced by a design of
-  its own, slice WS-MV0).
+- **The project's lock** (slice WS-MC3b; since slice WS-MV5 a marker, ADR-035 K.7, K6 (b)): under
+  every `--project`, `--mcp` or not, the command takes `<dir>/build/mcp.lock` before it builds, as
+  `manytalk mcp --project` does, so that one process writes the project's sources: a second Claude
+  Code session in the project attaches to this server. The lock refuses no start: a second `serve
+  --project` or a `manytalk mcp --project` for the project **serves it read-only** — it names this
+  process and its port (from `<dir>/build/mcp.writer`) on standard error, in `image_info`'s
+  `readOnly`, in a banner of the page and in the refusal of every write (`readOnly`), keeps no change
+  journal, and builds and loads an image of its own, `<dir>/build/<name>.readonly-<pid>.mtimage`,
+  removed at its stop. When this process ends the next start writes. The clean stop releases the
+  lock, and so do a start that fails and a standard output whose reader went away at the serving
+  line (exit 141, the token files removed; slice WS-K38). On Windows the system's lock is held on
+  `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock
+  holds (slice WS-K35).
 
 ### `mcp`
 
@@ -826,7 +838,7 @@ session's project ([Developing applications with Claude Code](claude-code.md)).
 
 | Option | What it does |
 |---|---|
-| `--project <dir>`, `--kernel <dir>` | With a `project.st` in the directory: takes the project's lock, `<dir>/build/mcp.lock` — a second `manytalk mcp` for the project, or one while `manytalk serve --project --mcp` holds the lock, is refused at once, exit 1, naming the holder's pid on standard error; a lock whose holder is gone is taken over, since the operating system releases it with its process (on Windows the system's lock is held on `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock holds; slice WS-K35) —, removes the temporary files an interrupted write left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone, each named on standard error), builds the project's image afresh from both roots ([application projects](#application-projects)) and grants the endpoint's code tools the project's sources root, confined as `serve --project` confines the browser's ([serving a project](#serving-a-project)). Without a `project.st` there, the kernel image with no write grant and no lock, which `image_info`'s `note` says; never a failure for want of a project. Not with `--image` |
+| `--project <dir>`, `--kernel <dir>` | With a `project.st` in the directory: takes the project's lock, `<dir>/build/mcp.lock` — since slice WS-MV5 a marker that refuses no start (ADR-035 K.7, K6 (b)): while another `manytalk mcp` or a `manytalk serve --project` holds it, this one serves the project read-only, naming that process on standard error, in `image_info`'s `readOnly` and in the refusal of every write, keeps no change journal and builds and loads an image of its own (`<dir>/build/<name>.readonly-<pid>.mtimage`); a lock whose holder is gone is taken over, since the operating system releases it with its process (on Windows the system's lock is held on `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock holds; slice WS-K35) —, removes the temporary files an interrupted write left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone, each named on standard error), builds the project's image afresh from both roots ([application projects](#application-projects)) and grants the endpoint's code tools the project's sources root, confined as `serve --project` confines the browser's ([serving a project](#serving-a-project)). Without a `project.st` there, the kernel image with no write grant and no lock, which `image_info`'s `note` says; never a failure for want of a project. Not with `--image` |
 | `--image <image>` | Without `--project`: the image to serve, found otherwise as `run` finds it ([where the image comes from](#where-the-image-comes-from)) |
 | `--web-port <n>` | Also serves the browser tools on 127.0.0.1 at the port (0 picks a free one) on the same image, sharing its sources writer, so that the developer watches the agent's work; a tab's **Cancel…** of a workspace's evaluation reaches the endpoint. Needs `--token-file` |
 | `--token-file <file>` | With `--web-port`: the file the browser tools' URL, with the page's token, is written to — created afresh, readable by its user alone (mode 0600 on POSIX), removed at a clean stop; standard error names the file, never the token ([SECURITY.md](../SECURITY.md)). It replaces only an empty file or one it wrote; a link, a directory or another file at the path is a usage error |

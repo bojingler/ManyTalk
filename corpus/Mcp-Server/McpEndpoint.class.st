@@ -770,7 +770,7 @@ McpEndpoint >> send: aDictionary exchange: anExchange [
 
 { #category : #calls }
 McpEndpoint >> callTool: anId params: someParams era: anEra version: aVersion scope: aScope exchange: anExchange [
-	"tools/call: a tool of the profile with an arguments object, else -32602; arguments that do not fit the tool's schema are a tool execution error; then the tool's handler, which answers the call now or once its workspace's session replied. A handler that fails answers a tool error with the failure's text. Since slice WS-MV3 (ADR-035 K.4) the call keeps the client's capabilities as this request declared them — a modern request's _meta, a legacy session's initialize — and a multi round-trip retry's requestState and inputResponses, read from the request's params and never from the tool's arguments, and the notice gate holds a call that changes or runs code while its workspace has notices not yet delivered (gate:)."
+	"tools/call: a tool of the profile with an arguments object, else -32602; arguments that do not fit the tool's schema are a tool execution error; then the tool's handler, which answers the call now or once its workspace's session replied. A handler that fails answers a tool error with the failure's text. Since slice WS-MV3 (ADR-035 K.4) the call keeps the client's capabilities as this request declared them — a modern request's _meta, a legacy session's initialize — and a multi round-trip retry's requestState and inputResponses, read from the request's params and never from the tool's arguments, and the notice gate holds a call that changes or runs code while its workspace has notices not yet delivered (gate:). Since slice WS-MV5 (ADR-035 K.8) the sources writer polls the files before every call (pollDisk), so that what changed on disk reaches the workspaces' notices before the gate settles them."
 	| name arguments row meta call problem |
 	name := someParams at: 'name' ifAbsent: [ nil ].
 	(name isKindOf: String) ifFalse: [ ^ self respondError: anId code: -32602 message: 'Invalid params: tools/call needs a tool name' data: nil exchange: anExchange ].
@@ -798,6 +798,7 @@ McpEndpoint >> callTool: anId params: someParams era: anEra version: aVersion sc
 	calls add: call.
 	problem := McpTools problemOf: arguments for: row.
 	problem isNil ifFalse: [ ^ self fail: call tag: 'badRequest' text: problem ].
+	self pollDisk.
 	(self refusesForFiles: call) ifTrue: [ ^ self ].
 	(self gate: call) ifTrue: [ ^ self ].
 	self runHandlerOf: call
@@ -1195,7 +1196,7 @@ McpEndpoint >> imageInfo: aCall [
 
 { #category : #tools }
 McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
-	"What image_info answers (E.2): the release and the formats the host named, the statement, the executor, its workers and Level 0's mode, the project, its packages and the write grant — since slice WS-MV3 with whose it is (writeGrantHolder: under the read-only profile the browser tabs' alone, WS-CC2's review, n1) —, the changes not written (F.3), the open workspaces, the toolset, the profile, the protocol, the calls in flight, whether the journal records, and whether the watch task is on and how an approval is asked (watch, approval; K.4 items 5 and 6)."
+	"What image_info answers (E.2) — since slice WS-MV5 also readOnly, the process that writes the project when this one serves it read-only (ADR-035 K6 (b)), and diverged, the files that changed on disk with their targets (K.8) —: the release and the formats the host named, the statement, the executor, its workers and Level 0's mode, the project, its packages and the write grant — since slice WS-MV3 with whose it is (writeGrantHolder: under the read-only profile the browser tabs' alone, WS-CC2's review, n1) —, the changes not written (F.3), the open workspaces, the toolset, the profile, the protocol, the calls in flight, whether the journal records, and whether the watch task is on and how an approval is asked (watch, approval; K.4 items 5 and 6)."
 	| workers application |
 	workers := self answerOf: (self ask: 'diag.workers' args: Dictionary new origin: nil).
 	application := session applicationPackages.
@@ -1210,7 +1211,12 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 		at: 'project' put: (host at: 'project' ifAbsent: [ nil ]);
 		at: 'applicationPackages' put: (application isNil ifTrue: [ nil ] ifFalse: [ (application collect: [ :each | each asString ]) asArray ]);
 		at: 'writeGrant' put: (sourcesWriter isNil ifTrue: [ nil ] ifFalse: [ host at: 'sourcesRoot' ifAbsent: [ 'granted' ] ]);
-		at: 'writeGrantHolder' put: (sourcesWriter isNil ifTrue: [ nil ] ifFalse: [ profile == #read ifTrue: [ 'the browser tabs alone: this endpoint''s read-only profile changes no code' ] ifFalse: [ 'this endpoint and the browser tabs' ] ]);
+		at: 'writeGrantHolder' put: (sourcesWriter isNil ifTrue: [ nil ] ifFalse: [
+			(host at: 'readOnly' ifAbsent: [ nil ])
+				ifNil: [ profile == #read ifTrue: [ 'the browser tabs alone: this endpoint''s read-only profile changes no code' ] ifFalse: [ 'this endpoint and the browser tabs' ] ]
+				ifNotNil: [ :writer | 'nobody in this process: it serves the project read-only, and ', writer, ' writes it' ] ]);
+		at: 'readOnly' put: (host at: 'readOnly' ifAbsent: [ nil ]);
+		at: 'diverged' put: self divergedInformation;
 		at: 'watch' put: watchOn;
 		at: 'approval' put: approvalMode asString;
 		at: 'changesNotWritten' put: self changesNotWritten;
@@ -1993,6 +1999,8 @@ McpEndpoint >> takeGap: anInteger [
 McpEndpoint >> takeChange: aSystemChange [
 	"One change record: its writer noted as its target's latest (noteWriterOf:, the approval's question since slice WS-MV3 — the workspaces learn of it as notices, from the dependency registry, K.4 item 1); one the tools did not make — the direct path, an evaluation's own PackageManager apply: — recorded through the journal's one seam as an #installed entry and listed as not written (F.3), one the tools made taking the same method off that list. WS-RJ1's seam under ADR-035 K.9 (slice WS-MV1): since the code-modification primitives' own selectors announce (primAddSelector:withMethod:, primDefine:, primBind, …), what an evaluation changes through them, which the journal's reader found by the epoch's advances alone, arrives here as a record and becomes an #installed entry naming its writer (ChangeJournalEntry installed:); what the private primitive methods change, announcing nothing, arrives as the notifier's gap mark (takeGap:, a #gap entry), and the reader's comparison of an evaluation's epochs with the entries stays the backstop."
 	| description |
+	"Since slice WS-MV5 (ADR-035 K.8) a record of a file on disk (SystemChange >> isOnDisk) changed nothing in the image: no writer is noted and the journal records nothing; the workspaces learn of it as notices, from the registry."
+	aSystemChange isOnDisk ifTrue: [ ^ self ].
 	description := self describeChange: aSystemChange.
 	self noteWriterOf: aSystemChange.
 	aSystemChange isThroughTools
@@ -2545,12 +2553,12 @@ McpEndpoint >> textOfFiles: aComparison conflicts: someConflicts [
 	(aComparison at: 'more' ifAbsent: [ 0 ]) > 0 ifTrue: [ text nextPutAll: ' and '; nextPutAll: (aComparison at: 'more') printString; nextPutAll: ' more;' ].
 	matched := aComparison at: 'unit' ifAbsent: [ nil ].
 	matched isNil
-		ifTrue: [ text nextPutAll: ' they match no unit. rewind_image rebuilds the image from the last unit, keeping these files as they are (force restores them).' ]
+		ifTrue: [ text nextPutAll: ' they match no unit. adopt_changes takes their changes into the image (the user approves; ADR-035 K.8), and rewind_image rebuilds the image from the last unit, keeping these files as they are (force restores them).' ]
 		ifFalse: [ text nextPutAll: ' the files are unit '; nextPutAll: matched printString; nextPutAll: '''s. rewind_image { unit: '; nextPutAll: matched printString; nextPutAll: ' } rebuilds the image from them, and replay_unit undoes it.' ].
 	someConflicts isEmpty
 		ifTrue: [ text nextPutAll: ' A code change of another target goes on; no unit closes until the files and the image agree: tell the user which files differ and ask how to go on.' ]
 		ifFalse: [
-			text nextPutAll: ' Refused before any effect: this call writes '; nextPutAll: (someConflicts inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]); nextPutAll: ', which differ from the image. Tell the user which files differ and ask how to go on: rewind_image rebuilds the image from the files (under manytalk serve --mcp a restart of the server does); calls of other classes go on meanwhile.' ].
+			text nextPutAll: ' Refused before any effect: this call writes '; nextPutAll: (someConflicts inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]); nextPutAll: ', which differ from the image. Tell the user which files differ and ask how to go on: adopt_changes takes the files'' changes into the image on the user''s yes, rewind_image rebuilds the image from the files (under manytalk serve --mcp a restart of the server does); calls of other classes go on meanwhile.' ].
 	^ text contents
 ]
 
@@ -2798,7 +2806,7 @@ McpEndpoint >> textOfReplays: someResults [
 { #category : #constants }
 McpEndpoint class >> gatedTools [
 	"The tools the notice gate holds (ADR-035 K.4 item 2; the administrator's decision D140, K2 (a)): every call that changes or runs code — an evaluation and a test run install methods as a save does. replay_entry and replay_unit are held too when they name a workspace."
-	^ #('save_method' 'remove_method' 'remove_protocol' 'define_class' 'remove_class' 'define_package' 'remove_package' 'evaluate' 'run_tests')
+	^ #('save_method' 'remove_method' 'remove_protocol' 'define_class' 'remove_class' 'define_package' 'remove_package' 'adopt_changes' 'evaluate' 'run_tests')
 ]
 
 { #category : #constants }
@@ -2894,7 +2902,12 @@ McpEndpoint >> noticeOf: anItem [
 
 { #category : #notices }
 McpEndpoint >> addNewVersionOf: aChange to: aNotice [
-	"A notice's new version: a method added or changed its source (within noticeSourceLimit) and the method's base now; a class defined, changed or versioned its definition and base. A removal has none."
+	"A notice's new version: a method added or changed its source (within noticeSourceLimit) and the method's base now; a class defined, changed or versioned its definition and base. A removal has none. Since slice WS-MV5 (ADR-035 K.8) a change on disk carries the disk's version — the image's unchanged, its base too — and onDisk: true; none for a target removed on disk."
+	aChange isOnDisk ifTrue: [
+		aNotice at: 'onDisk' put: true.
+		(aChange sourceText notNil and: [ aChange sourceText size <= self class noticeSourceLimit ]) ifTrue: [
+			aNotice at: (aChange kind == #methodOnDisk ifTrue: [ 'source' ] ifFalse: [ 'definition' ]) put: aChange sourceText ].
+		^ self ].
 	(aChange isMethodChange and: [ aChange kind ~~ #methodRemoved ]) ifTrue: [ ^ self addMethodVersionOf: aChange to: aNotice ].
 	(#(#classDefined #classChanged #classVersioned) includes: aChange kind) ifTrue: [ ^ self addClassVersionOf: aChange to: aNotice ]
 ]
@@ -2980,6 +2993,12 @@ McpEndpoint >> textOfNotice: aNotice [
 	text := StringBuilder new.
 	text nextPutAll: '  '; nextPutAll: (self wordsOfNoticeTarget: aNotice); nextPutAll: ' '; nextPutAll: (self wordsOfChange: (aNotice at: 'change')); nextPutAll: ' by '; nextPutAll: (aNotice at: 'by'); nextPutAll: ' at '; nextPutAll: (McpTask clockOf: (aNotice at: 'at')); nextPutAll: ' (seq '; nextPutAll: (aNotice at: 'seq') printString; nextPutAll: ')'.
 	(aNotice at: 'base' ifAbsent: [ nil ]) ifNotNil: [ :base | text nextPutAll: ', base now '; nextPutAll: base asString ].
+	(aNotice at: 'onDisk' ifAbsent: [ false ]) == true ifTrue: [
+		text nextPutAll: ' — the image is unchanged: adopt_changes takes it in (the user approves), and a write of it is refused conflict until then'.
+		(aNotice at: 'source' ifAbsent: [ nil ]) ifNotNil: [ :source | text nextPutAll: '; its source on disk:'; nextPutAll: (self indented: source) ].
+		(aNotice at: 'definition' ifAbsent: [ nil ]) ifNotNil: [ :definition | text nextPutAll: '; on disk:'; nextPutAll: (self indented: definition) ].
+		((aNotice at: 'source' ifAbsent: [ nil ]) isNil and: [ (aNotice at: 'definition' ifAbsent: [ nil ]) isNil ]) ifTrue: [ text nextPutAll: '; removed on disk, or too long for a notice' ].
+		^ text contents ].
 	(aNotice at: 'source' ifAbsent: [ nil ]) ifNotNil: [ :source | text nextPutAll: '; its source now:'; nextPutAll: (self indented: source) ].
 	(aNotice at: 'definition' ifAbsent: [ nil ]) ifNotNil: [ :definition | text nextPutAll: '; its definition now:'; nextPutAll: (self indented: definition) ].
 	(aNotice at: 'cut' ifAbsent: [ false ]) == true ifTrue: [ text nextPutAll: '; too long for this reply: read it again' ].
@@ -3000,10 +3019,10 @@ McpEndpoint >> wordsOfNoticeTarget: aNotice [
 McpEndpoint >> wordsOfChange: aKind [
 	"A change's kind as a verb."
 	| kinds index |
-	kinds := #('methodAdded' 'methodChanged' 'methodRemoved' 'classDeclared' 'globalBound' 'classDefined' 'classChanged' 'classVersioned' 'classRemoved' 'packageDefined' 'packageRemoved').
+	kinds := #('methodAdded' 'methodChanged' 'methodRemoved' 'classDeclared' 'globalBound' 'classDefined' 'classChanged' 'classVersioned' 'classRemoved' 'packageDefined' 'packageRemoved' 'methodOnDisk' 'classOnDisk' 'packageOnDisk').
 	index := kinds indexOf: aKind asString.
 	index = 0 ifTrue: [ ^ 'changed' ].
-	^ #('added' 'changed' 'removed' 'declared' 'bound' 'defined' 'changed' 'given a new version' 'removed' 'defined' 'removed') at: index
+	^ #('added' 'changed' 'removed' 'declared' 'bound' 'defined' 'changed' 'given a new version' 'removed' 'defined' 'removed' 'changed on disk' 'changed on disk' 'changed on disk') at: index
 ]
 
 { #category : #notices }
@@ -3521,7 +3540,9 @@ McpEndpoint >> ask: anApproval for: aCall [
 	aCall declaresElicitation ifFalse: [
 		^ self fail: aCall error: (Dictionary new
 			at: 'tag' put: 'approvalUnavailable';
-			at: 'text' put: aCall toolName, ' needs the user''s approval — ', (anApproval kind == #accept ifTrue: [ 'to take the project''s files as they are' ] ifFalse: [ 'it would replace a version another writer made' ]), ' —, and this client shows no approval dialog (it declares no elicitation): nothing was done. Tell the user what you would change and why; they can make the change in the browser, or approve it from a client that asks, Claude Code''s interactive session';
+			at: 'text' put: aCall toolName, ' needs the user''s approval — ', (anApproval kind == #accept
+				ifTrue: [ 'to take the project''s files as they are' ]
+				ifFalse: [ anApproval kind == #adopt ifTrue: [ 'to take what changed on disk into the image' ] ifFalse: [ 'it would replace a version another writer made' ] ]), ' —, and this client shows no approval dialog (it declares no elicitation): nothing was done. Tell the user what you would change and why; they can make the change in the browser, or approve it from a client that asks, Claude Code''s interactive session';
 			at: 'theirs' put: anApproval theirs;
 			yourself) ].
 	(approvalMode == #task and: [ aCall era == #modern and: [ aCall declaresTasks and: [ aCall workspace notNil ] ] ]) ifTrue: [
@@ -3930,4 +3951,127 @@ McpEndpoint >> restoreWriters: someEntries [
 				at: 'kind' put: ((each at: 'kind' ifAbsent: [ nil ]) ifNil: [ 'methodChanged' ]);
 				at: 'restored' put: true;
 				yourself) ] ]
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> pollDisk [
+	"Before every tool call (ADR-035 K.8: the poll before every MCP call; slice WS-MV5): the sources writer polls the files against what the image last read or wrote there and publishes what changed on disk as records of the writer disk, which the registry turns into the workspaces' notices — waited for, and when it published any the notices settled (settleNotices), so that they head the reply of this call. Nothing without a sources writer."
+	| published |
+	sourcesWriter isNil ifTrue: [ ^ self ].
+	published := [ (sourcesWriter isKindOf: ActorReference)
+		ifTrue: [ (sourcesWriter request: #pollCounting) value ]
+		ifFalse: [ sourcesWriter pollCounting ] ]
+		on: Error
+		do: [ :error | error return: 0 ].
+	(published isInteger and: [ published > 0 ]) ifTrue: [ self settleNotices ]
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> divergedFiles [
+	"What differs on disk as the sources writer last polled it (SourcesWriter >> divergedFiles), or none."
+	sourcesWriter isNil ifTrue: [ ^ #() ].
+	^ [ (sourcesWriter isKindOf: ActorReference)
+		ifTrue: [ (sourcesWriter request: #divergedFiles) value ]
+		ifFalse: [ sourcesWriter divergedFiles ] ]
+		on: Error
+		do: [ :error | error return: #() ]
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> divergedInformation [
+	"image_info's diverged (ADR-035 K.8): each file that changed on disk with the keys and states of its targets — disk, changed on disk; both, in the image too —, which adopt_changes takes in."
+	^ (self divergedFiles collect: [ :entry |
+		Dictionary new
+			at: 'path' put: (entry at: 1);
+			at: 'targets' put: ((entry at: 3) collect: [ :target |
+				Dictionary new at: 'key' put: (target at: 1); at: 'state' put: (target at: 6) asString; yourself ]) asArray;
+			yourself ]) asArray
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> adoptChanges: aCall [
+	"adopt_changes { workspace, paths?, keep? } (ADR-035 K.8; the administrator's decision D140, K7 (a); slice WS-MV5): take into the image what changed on disk in the project's files — those paths names, or every file that differs —, after the user's approval by elicitation, the answer reaching the image, never the model (K4 (a); WS-MV3's path, ask:for: and settle:decision:answer:for:). The dialog shows each target, what of it is taken and the difference from the image's version to the disk's, cut to the dialog's lines, and binds the answer to the files' hashes as shown: a file changed after it asks again. A target changed in both takes the file's version unless keep names its key, whose image version is then written over the file. On yes my session's code.loadFromDisk applies the disk's versions under the writer disk — so that a later write over them asks the user again, as over any other writer's version — and the reply heads the notices they make. Held by the notice gate (K.4 item 2)."
+	| workspace var reply files keep digest joined approval request |
+	(self prepare: aCall) ifFalse: [ ^ self ].
+	workspace := self workspaceOf: aCall required: true.
+	workspace isNil ifTrue: [ ^ self ].
+	sourcesWriter isNil ifTrue: [ ^ self fail: aCall tag: 'unavailable' text: 'no sources root is granted to this image: there are no files to take in (manytalk mcp --project, manytalk serve --project --mcp)' ].
+	reply := self ask: 'code.diskChanges' args: (Dictionary new at: 'paths' put: (aCall argument: 'paths'); yourself) for: aCall.
+	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
+	files := (reply at: 'result') at: 'files'.
+	files isEmpty ifTrue: [
+		^ self finish: aCall structured: (Dictionary new at: 'files' put: #(); yourself) text: (filesState isNil
+			ifTrue: [ 'Nothing differs on disk: the files are what the image read or wrote (adopt_changes took nothing).' ]
+			ifFalse: [ 'No code differs on disk, but the files'' bytes differ from the last unit''s snapshot (blank lines, comments outside methods, a rewind of no code): adopt_changes took nothing. checkpoint { accept: true } asks the user to close the unit over the files as they are.' ]) ].
+	keep := (aCall argument: 'keep') ifNil: [ #() ].
+	joined := (files collect: [ :file | file at: 'path' ]) inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ].
+	digest := files inject: '' into: [ :all :file | all, (file at: 'path'), '@', ((file at: 'hash') ifNil: [ 'absent' ]), ';' ].
+	approval := self answeredApprovalOf: aCall.
+	approval == #refused ifTrue: [ ^ self ].
+	(approval notNil and: [ ((approval targets first) at: 3) = digest ]) ifFalse: [
+		self ask: (McpApproval
+				kind: #adopt
+				tool: 'adopt_changes'
+				arguments: aCall arguments
+				workspace: (aCall argument: 'workspace')
+				targets: { { 'files'. joined. digest } }
+				message: (self messageOfAdopting: files keep: keep)
+				choices: { 'adopt'. 'keep'. 'take the files'' versions into the image'. 'leave the image as it is' }
+				theirs: nil)
+			for: aCall.
+		^ self ].
+	request := Dictionary new
+		at: 'files' put: (files collect: [ :file |
+			Dictionary new
+				at: 'path' put: (file at: 'path');
+				at: 'hash' put: (file at: 'hash');
+				at: 'keep' put: (((file at: 'targets') collect: [ :target | target at: 'key' ]) select: [ :key | keep includes: key ]) asArray;
+				yourself ]) asArray;
+		yourself.
+	reply := self ask: 'code.loadFromDisk' args: request for: aCall.
+	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
+	"The adoption's change records — the writer disk — head this reply, which delivers them."
+	self settleNoticesOf: workspace.
+	self finish: aCall structured: (reply at: 'result') text: (self textOfAdopting: (reply at: 'result'))
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> messageOfAdopting: someFiles keep: someKeys [
+	"The approval dialog's text for adopt_changes: who asks, each file's targets with what is taken — the file's version, or the image's kept — and the difference from the image's version to the disk's, at most the dialog's lines in all."
+	| text var budget |
+	text := StringBuilder new.
+	text nextPutAll: 'Claude asks to take into the image what changed on disk in the project''s files (a hand edit, a checkout, another process). adopt: the image takes the files'' versions below, writing nothing; keep: the image stays as it is, and its writes of these targets stay refused until the files are taken in or are the image''s again.'.
+	budget := McpApproval diffLineLimit.
+	someFiles do: [ :file |
+		text lf; lf; nextPutAll: (file at: 'path'), ':'.
+		(file at: 'targets') do: [ :target | | kept var lines |
+			kept := someKeys includes: (target at: 'key').
+			text lf; nextPutAll: '- '; nextPutAll: (target at: 'key'); nextPutAll: ': '.
+			text nextPutAll: ((target at: 'state') = 'both' ifTrue: [ 'changed on disk and in the image; ' ] ifFalse: [ 'changed on disk; ' ]).
+			text nextPutAll: (kept ifTrue: [ 'the image''s version is kept and written over the file' ] ifFalse: [ (target at: 'disk') isNil ifTrue: [ 'removed from the image, as on disk' ] ifFalse: [ 'the file''s version is taken' ] ]).
+			(kept or: [ budget <= 0 ]) ifFalse: [
+				lines := McpApproval diffFrom: (target at: 'image') to: (target at: 'disk') limit: (budget max: 1).
+				budget := budget - lines size.
+				lines do: [ :line | text lf; nextPutAll: '    '; nextPutAll: line ] ] ] ].
+	^ text contents
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> textOfAdopting: aResult [
+	"adopt_changes' reply as text: each file's state, what was refused and what remains."
+	| text |
+	text := StringBuilder new.
+	(aResult at: 'files') do: [ :file |
+		text nextPutAll: (file at: 'path'); nextPutAll: ': '.
+		text nextPutAll: ((file at: 'state') = 'adopted'
+			ifTrue: [ 'taken into the image' ]
+			ifFalse: [ (file at: 'state') = 'changedAgain'
+				ifTrue: [ 'changed again after it was read: nothing taken — call adopt_changes again' ]
+				ifFalse: [ (file at: 'state') = 'inSync' ifTrue: [ 'differs no more' ] ifFalse: [ 'partly taken in: some of it could not be (below)' ] ] ]).
+		text lf ].
+	(aResult at: 'refused') do: [ :each |
+		text nextPutAll: (each at: 'target'); nextPutAll: ' was not taken in: '; nextPutAll: (each at: 'text'); lf ].
+	(aResult at: 'warnings') do: [ :each | text nextPutAll: 'warning: '; nextPutAll: each; lf ].
+	text nextPutAll: 'Read again what you build on: the image now holds the files'' versions, whose writer is the disk (a write over them asks the user).'.
+	^ text contents
 ]
