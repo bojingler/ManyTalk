@@ -167,7 +167,8 @@ since the review of slice WS-MV1 (ADR-035 K.2, M1): for a method whose selector 
 inside the build's load step (`Interpreter::set_load_step`, the host's) or when the sending method
 (a block's home method) is one of `Behavior`'s, `Class`'s, `ValueClass`'s, `SystemDictionary`'s or
 `PackageManager`'s, either side — the kernel's own classes, compared by their class indices, read
-at the run's first code-modification primitive (`mt_interp::primitives::code_change_permitted`); anywhere else
+at the run's first code-modification primitive
+(`mt_interp::primitives::code_change_permitted`); anywhere else
 they fail before effect, and the method's body announces the change as the primitive's own
 selector (`primAddSelector:withMethod:` and kin, System's) does.
 

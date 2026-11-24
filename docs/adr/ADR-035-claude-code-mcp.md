@@ -4036,7 +4036,8 @@ Checks of the fixes: the image suite once under the reference executor, the chan
 - *The exemption goes by identity.* `code_change_permitted` compares the sending method's class —
   a metaclass's instance side — by its class index with the kernel's own five classes, read from
   the globals at the run's first code-modification primitive, before anything could rebind one of
-  their names; a class merely named `Behavior` is refused (`testAClassMerelyNamedBehaviorIsNotExempt`).
+  their names; a class merely named `Behavior` is refused
+  (`testAClassMerelyNamedBehaviorIsNotExempt`).
   The bodies' `isCodeModifyingCaller:` still goes by name, so such a sender ends in the body's
   error: refused, never unannounced.
 - *What still reaches the exemption*: an application's extension methods on those kernel classes,

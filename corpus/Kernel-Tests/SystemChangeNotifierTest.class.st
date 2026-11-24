@@ -293,7 +293,7 @@ SystemChangeNotifierTest >> testAChangeNoRecordAnnouncesIsAGapAtTheFirstFlush [
 { #category : #'tests - primitives' }
 SystemChangeNotifierTest >> testALateRecordDoesNotHideALaterSilentChange [
 	"The re-check of slice WS-MV1's review: a flush inside a class sequence — three advances made, their one record still on its way, here on a notifier of the test's own — publishes them as a gap; when the record comes, the advances it made before that flush are taken off that gap, not counted again, so that a later change no record announces is still a gap at the gate's next flush."
-	| notifier queue before items |
+	| var notifier var queue var before var items |
 	self sneakInstall: #unannounced.
 	[ notifier := SystemChangeNotifier new.
 	  queue := SharedQueue new: 16.
@@ -315,7 +315,7 @@ SystemChangeNotifierTest >> testALateRecordDoesNotHideALaterSilentChange [
 { #category : #'tests - primitives' }
 SystemChangeNotifierTest >> testAClassMerelyNamedBehaviorIsNotExempt [
 	"The re-check of slice WS-MV1's review: the primitives' exemption compares the sender's class with the kernel's own classes by identity (their class indices), so a method of a class defined at run time under the name Behavior that sends a private method does not change code silently: the change is refused (or announced), never made unannounced."
-	| fake queue outcome items |
+	| fake queue var outcome var items |
 	fake := Behavior primDefine: { #name -> #Behavior. #superclass -> #IdentityObject. #category -> #'Kernel-Tests'. #package -> #'Kernel-Tests' }.
 	fake addSelector: #sneak:with: withMethod: (Compiler compile: 'sneak: aSelector with: aMethod ^ SystemChangeFixture privateAddSelector: aSelector withMethod: aMethod' in: fake classified: #probes).
 	queue := SharedQueue new: 16.

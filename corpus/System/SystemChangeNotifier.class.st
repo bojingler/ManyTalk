@@ -272,7 +272,7 @@ SystemChangeNotifier >> isListened [
 { #category : #backstop }
 SystemChangeNotifier >> account: aSystemChange [
 	"Count the advances aSystemChange covers — less those a gap already published counted, when the record comes late: its epoch before older than the last check's, at most the advances it made before that check (the re-check of slice WS-MV1's review: a flush inside PackageManager's class sequence, whose advances come before its one record, published them as a gap, and counting them again would let a later change no record announces net to nothing at the gate's flush)."
-	| since take |
+	| since var take |
 	self epochNow.
 	since := aSystemChange since ifNil: [ aSystemChange epoch - aSystemChange advances ].
 	take := 0.
