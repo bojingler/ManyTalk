@@ -130,6 +130,8 @@ pub struct ReformLog {
     pub folded_words: u64,
     /// The region's words after the re-form.
     pub region_words: u64,
+    /// The threads that scanned an object in its mark.
+    pub mark_threads: u64,
 }
 
 /// What a compaction (`crate::compact`; ADR-034) did, for its record (B.4): the threads that did
@@ -363,7 +365,8 @@ pub fn line(n: usize, r: &GcRecord) -> String {
     if let Some(f) = &r.reform {
         line.push_str(&format!(
             " reform=1 reform_mark_ns={} reform_select_ns={} reform_slide_ns={} reform_fold_ns={} \
-             reform_copy_ns={} reclaimed_words={} folded_words={} region_words={}",
+             reform_copy_ns={} reclaimed_words={} folded_words={} region_words={} \
+             reform_mark_threads={}",
             f.mark_ns,
             f.select_ns,
             f.slide_ns,
@@ -371,7 +374,8 @@ pub fn line(n: usize, r: &GcRecord) -> String {
             f.copy_ns,
             f.reclaimed_words,
             f.folded_words,
-            f.region_words
+            f.region_words,
+            f.mark_threads
         ));
     }
     // Slice WS-RC4 (ADR-034 C.6): the commit charge on Windows' reservation arm.

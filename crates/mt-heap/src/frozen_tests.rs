@@ -284,7 +284,7 @@ fn load(image: &Image, config: HeapConfig) -> (Heap, RootSet) {
 /// method's among them, which `copy_tests::fingerprint` does not follow: the objects numbered by
 /// their first visit in a depth-first walk from the roots, each as its format, class, branch,
 /// length, H1, ID bit, contents and its slots' targets by number.
-fn fingerprint(heap: &Heap, roots: &RootSet) -> Vec<u64> {
+pub(crate) fn fingerprint(heap: &Heap, roots: &RootSet) -> Vec<u64> {
     let mut number = std::collections::HashMap::new();
     let mut order = Vec::new();
     let mut stack: Vec<Oop> = roots.iter().rev().copied().collect();

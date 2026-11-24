@@ -757,6 +757,10 @@ pub(crate) mod region {
         /// The ceiling's trigger's back-off (H.9; slice WS-FC3's judgement): after a declined
         /// attempt the collection count before which the next is not made.
         pub(crate) retry_at: std::sync::atomic::AtomicU64,
+        /// The words of the region's methods replaced or removed at an install since the load or
+        /// the last re-form (`SharedHeap::note_code_replaced`): the ceiling's trigger's estimate
+        /// of the region's garbage (the integrator's ruling on the batch review's m4).
+        pub(crate) replaced_words: AtomicU64,
         /// The collections that traced the outward list, and the nanoseconds it took them (the
         /// measuring build `frozen-knobs`).
         #[cfg(feature = "frozen-knobs")]
@@ -804,6 +808,9 @@ pub(crate) mod region {
         pub(crate) last_folded_words: u64,
         pub(crate) last_phases_ns: [u64; 5],
         pub(crate) last_pause_ns: u64,
+        /// The threads that scanned an object in the last re-form's mark, and the most in one.
+        pub(crate) last_mark_threads: u64,
+        pub(crate) most_mark_threads: u64,
     }
 
     impl Region {
@@ -963,7 +970,7 @@ pub(crate) mod region {
              reclaimed_objects={} folded_words={} folded_objects={} cut_words={} \
              last_reclaimed_words={} last_folded_words={} last_mark_ns={mark} \
              last_select_ns={select} last_slide_ns={slide} last_fold_ns={fold} \
-             last_copy_ns={copy} last_reform_ns={}",
+             last_copy_ns={copy} last_reform_ns={} last_mark_threads={} most_mark_threads={}",
             region.top(),
             state.objects(),
             state.outward_len(),
@@ -987,6 +994,8 @@ pub(crate) mod region {
             r.last_reclaimed_words,
             r.last_folded_words,
             r.last_pause_ns,
+            r.last_mark_threads,
+            r.most_mark_threads,
         )
     }
 

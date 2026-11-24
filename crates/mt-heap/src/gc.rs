@@ -986,6 +986,19 @@ thread_local! {
     static IDLE_AT_COMPACTION: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The pause the last collection this thread led gave the heap rule (the batch review's m2:
+    /// a re-form's phases are the stop's, not the rule's).
+    static RULE_PAUSE: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+/// The pause the last collection this thread led gave the heap rule (the tests).
+#[cfg(test)]
+pub(crate) fn rule_pause_here() -> Option<Duration> {
+    RULE_PAUSE.with(std::cell::Cell::take)
+}
+
 /// The idle semispace's touched or planned words as the last compaction this thread led began (the
 /// tests), taken: `None` when none began since the last read.
 #[cfg(test)]
@@ -2634,9 +2647,20 @@ impl SharedHeap {
             started.saturating_duration_since(m.started)
         });
         #[cfg(not(windows))]
+        let reform_started = Instant::now();
+        #[cfg(not(windows))]
         let reform = marked.map(|marked| self.reform_before_copy(marked, &from_chunks));
         #[cfg(not(windows))]
         let copy_started = Instant::now();
+        // The batch review's m2: what the re-form adds inside the copy's branch — the selection,
+        // the slide, the fold and the bookkeeping after the copy — is the stop's, never the
+        // rule's, which reads the copy's own pause, so that a re-form moves no budget.
+        #[cfg(not(windows))]
+        let mut reform_extra = if reform.is_some() {
+            copy_started.saturating_duration_since(reform_started)
+        } else {
+            Duration::ZERO
+        };
         let collected = self.copy(
             from,
             to,
@@ -2684,7 +2708,9 @@ impl SharedHeap {
             #[cfg(feature = "gc-log")]
             let reformed = reform.is_some();
             if let Some(reform) = reform {
+                let after = Instant::now();
                 self.reform_after_copy(reform, &old_ids, &mut collected.ids, copy_started);
+                reform_extra += after.elapsed();
             } else if keep && self.region_space().top() > 0 {
                 for (o, id) in old_ids.iter() {
                     if self.in_region(o) {
@@ -2716,7 +2742,14 @@ impl SharedHeap {
         // ADR-032 C.3: the live words, exactly, and the chunks' tails above them.
         let live = usize::try_from(collected.live_words).unwrap_or(usize::MAX);
         let top = to.top();
-        let pause = started.elapsed();
+        let whole = started.elapsed();
+        // The copy's own pause, which the rule, the observer and the probe read (m2 above).
+        #[cfg(not(windows))]
+        let pause = whole.saturating_sub(reform_extra);
+        #[cfg(windows)]
+        let pause = whole;
+        #[cfg(test)]
+        RULE_PAUSE.with(|p| p.set(Some(pause)));
         #[cfg(feature = "gc-log")]
         let workers = self.worker_count() as usize;
         // ADR-032 E: the rule's logical threshold, L + B, and the work between rounds; ADR-034
@@ -2754,7 +2787,7 @@ impl SharedHeap {
         // side tables' share on the return); the rule and the observer read the copy's alone. A
         // re-form's mark before the copy's branch is the stop's too (ADR-033 H.9; slice WS-FC3):
         // the rule reads the copy alone, so that a re-form moves no budget.
-        let stop = pause + Duration::from_nanos(placed.given_back.1);
+        let stop = whole + Duration::from_nanos(placed.given_back.1);
         #[cfg(not(windows))]
         let stop = stop + reform_marking;
         let mut stats = lock(&self.stats);

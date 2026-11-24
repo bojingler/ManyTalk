@@ -1006,6 +1006,10 @@ pub fn behavior_install_method(
             }
         }
         if let Some(i) = found {
+            // ADR-033 H.9 (the batch review's m4): the replaced method, if frozen, is the region's
+            // garbage the ceiling's trigger estimates.
+            let replaced = rt_slot(&stop, methods, i)?;
+            stop.note_code_replaced(replaced);
             rt_set_slot(&mut stop, methods, i, new_method)?;
         } else {
             if size >= stop.len(selectors) {
@@ -1125,6 +1129,10 @@ pub fn behavior_remove_selector(
     let size = rt_int(&stop, dictionary, method_dictionary::SIZE)? as usize;
     for i in 0..size {
         if rt_slot(&stop, selectors, i)? == selector {
+            // ADR-033 H.9 (the batch review's m4): the removed method, if frozen, is the region's
+            // garbage the ceiling's trigger estimates.
+            let removed = rt_slot(&stop, methods, i)?;
+            stop.note_code_replaced(removed);
             let last = size - 1;
             let (s, m) = (
                 rt_slot(&stop, selectors, last)?,

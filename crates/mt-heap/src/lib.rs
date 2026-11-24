@@ -154,6 +154,10 @@ mod reform;
 // parallel copy, the layout oracle against `Copier` and the compaction against the layout oracle.
 #[cfg(all(test, not(windows)))]
 mod frozen_tests;
+// ADR-033 G.7, H.9 (the review of the batch of slices WS-FC3 and WS-FC4): the re-form across the
+// serial and the parallel copy, its mark's threads, its pause and the ceiling's trigger.
+#[cfg(all(test, not(windows)))]
+mod reform_tests;
 // ADR-032 G.4 (slices WS-R1P.1, WS-R1P.2): the parallel copy against the oracle, `Copier`, on every
 // platform.
 #[cfg(test)]
@@ -349,6 +353,11 @@ pub struct FrozenReforms {
     pub last_phases_nanos: [u64; 5],
     /// The last re-form's whole stop, in nanoseconds.
     pub last_pause_nanos: u64,
+    /// The threads that scanned an object in the last re-form's mark, and the most in one
+    /// (the leader and the helpers that took the job slot's seats).
+    pub last_mark_threads: u64,
+    /// The most threads that scanned an object in one re-form's mark.
+    pub most_mark_threads: u64,
 }
 
 #[cfg(not(windows))]
@@ -364,6 +373,8 @@ impl From<&frozen::region::Reforms> for FrozenReforms {
             last_folded_words: r.last_folded_words,
             last_phases_nanos: r.last_phases_ns,
             last_pause_nanos: r.last_pause_ns,
+            last_mark_threads: r.last_mark_threads,
+            most_mark_threads: r.most_mark_threads,
         }
     }
 }
@@ -1484,6 +1495,24 @@ impl SharedHeap {
             region_words: self.region_words(),
             ..self.config
         }
+    }
+
+    /// Notes that a method dictionary's install replaced `method`, or its removal took it out
+    /// (ADR-033 H.9's trigger under a ceiling; the integrator's ruling on the review of slices
+    /// WS-FC3 and WS-FC4, m4): where `method` lies in the frozen region its words are added to the
+    /// estimate of the region's garbage, which the ceiling's trigger compares with B.2's shortfall
+    /// before it marks; a re-form starts the estimate again. Called by the install and removal
+    /// primitives with the world stopped; nothing where the load formed no region, or on Windows.
+    pub fn note_code_replaced(&self, method: Oop) {
+        #[cfg(not(windows))]
+        if self.in_region(method) {
+            let words = self.object_words(method) as u64;
+            self.frozen
+                .replaced_words
+                .fetch_add(words, Ordering::Relaxed);
+        }
+        #[cfg(windows)]
+        let _ = method;
     }
 
     /// The frozen region's space (ADR-033 stage C).

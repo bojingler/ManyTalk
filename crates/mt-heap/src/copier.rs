@@ -25,6 +25,10 @@
 //! class table and stores each slot back, keeps a referent, a key and a Symbol in the region as
 //! reached, and leaves the region's `IdTable` entries to the collection, which carries them over.
 //! At an image's load it relocates the region's slots, the load's roots, as the parallel copy does.
+//! In a re-form's copy (ADR-033 G.7, H.9; slice WS-FC3, the batch review's M1) it maps every
+//! reference into the region through the slide — `fwd`, the symbol table, the weak pass — and
+//! follows the folded objects' forwarding headers, as the parallel copy does, so that the oracle
+//! compares across a re-form.
 
 use std::sync::atomic::Ordering;
 
@@ -53,6 +57,9 @@ pub(crate) struct Copier<'a> {
     #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
     to_space: &'a Space,
     from_chunks: &'a [Chunk],
+    /// A re-form's map through the region's slide (ADR-033 G.7; slices WS-FC3, the review of the
+    /// batch WS-FC3 and WS-FC4, M1), `None` in every other copy: as the parallel copy's.
+    region_map: Option<&'a crate::reform::RegionMap>,
     has_attempts: bool,
     chunk_words: usize,
     /// Under a heap limit (ADR-031 J.2) the words of chunk tails this copy may still leave, `None`
@@ -218,10 +225,11 @@ impl Copier<'_> {
             return w;
         }
         // ADR-033 stage C (G.2; slice WS-FC4, H.3): a reference into the frozen region, which no
-        // collection copies, is left as it is — the address test, as the parallel copy's.
+        // collection copies, is left as it is — the address test, as the parallel copy's —, and
+        // mapped through the region's slide in a re-form's copy (G.7).
         #[cfg(not(windows))]
         if crate::space::in_region_range(self.from.base, w.raw()) {
-            return w;
+            return self.region_map.map_or(w, |m| m.map(w));
         }
         let i = self.from.index(w);
         let h0 = Header0::from_raw(self.from.load(i));
@@ -536,7 +544,8 @@ impl Copier<'_> {
     /// meets a hole. Copies nothing. A Symbol is a value with no lifetime of its own: interned
     /// again later, it is `==` to every Symbol of its spelling (§1.1) and hashes alike.
     fn settle_symbols(&mut self, table: SymbolTable, at: usize) {
-        self.symbols_dropped += settle_symbols(self.from, self.to, self.nil, table, at, None);
+        self.symbols_dropped +=
+            settle_symbols(self.from, self.to, self.nil, table, at, self.region_map);
     }
 
     /// The weak pass (ADR-023 B.2) over the allocation-weak and application-weak objects: a
@@ -545,7 +554,13 @@ impl Copier<'_> {
     /// chunk (§28.4: a discarded allocation is never exposed). A strong weak object's slots were
     /// forwarded when it was decided.
     fn process_weak(&mut self) {
-        self.weak_cleared += process_weak(self.from, self.to, self.nil, &self.weak_pass, None);
+        self.weak_cleared += process_weak(
+            self.from,
+            self.to,
+            self.nil,
+            &self.weak_pass,
+            self.region_map,
+        );
     }
 }
 
@@ -618,9 +633,16 @@ impl SharedHeap {
         let mut new_ids =
             std::mem::take(&mut *self.spare_ids.lock().unwrap_or_else(|e| e.into_inner()));
         new_ids.clear_for(old_ids.len());
+        // ADR-033 G.7 (the batch review's M1): a re-form's map, held for this copy alone.
+        #[cfg(not(windows))]
+        let region_map = crate::lock(&self.region_state().map);
         let mut cp = Copier {
             from,
             to,
+            #[cfg(not(windows))]
+            region_map: region_map.as_ref(),
+            #[cfg(windows)]
+            region_map: None,
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
             to_space,
             has_attempts: from_chunks

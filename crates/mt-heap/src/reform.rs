@@ -210,8 +210,9 @@ pub(crate) struct Marked {
     live_objects: usize,
     pub(crate) dead_words: usize,
     dead_objects: usize,
-    /// The mark's nanoseconds and its start.
+    /// The mark's nanoseconds, the threads that scanned an object, and its start.
     mark_ns: u64,
+    mark_threads: usize,
     pub(crate) started: Instant,
 }
 
@@ -275,6 +276,27 @@ fn oop_slots(space: &Space, i: usize) -> std::ops::Range<usize> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A delay this thread's re-forms spend in their fold and in their bookkeeping after the copy
+    /// (the batch review's m2: the rule must not read them).
+    static DELAY: std::cell::Cell<Option<std::time::Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Has this thread's re-forms sleep `delay` in their fold and after their copy (the tests).
+#[cfg(test)]
+pub(crate) fn delay_reforms_here(delay: Option<std::time::Duration>) {
+    DELAY.with(|d| d.set(delay));
+}
+
+#[cfg(test)]
+fn delay_here() {
+    if let Some(d) = DELAY.with(std::cell::Cell::get) {
+        std::thread::sleep(d);
+    }
+}
+
 /// A word index of the mark's work, the region's with the top bit.
 #[cfg(not(windows))]
 const IN_REGION: usize = 1 << (usize::BITS - 1);
@@ -304,8 +326,12 @@ struct MarkJob<'a> {
     pool: std::sync::Mutex<Vec<Vec<usize>>>,
     /// The pool's batches, read without its lock.
     pooled: AtomicUsize,
-    /// The threads that joined, and of them those idle.
+    /// The threads that joined — the leader counted before the job is offered (the batch review's
+    /// m1: a helper that found no work and the pool empty ended the mark before the leader had
+    /// joined, which then marked alone) —, and of them those idle.
     joined: AtomicUsize,
+    /// The threads that scanned an object (the record's `mark_threads`).
+    marked_by: AtomicUsize,
     idle: AtomicUsize,
     finished: AtomicBool,
 }
@@ -357,12 +383,20 @@ impl MarkJob<'_> {
         }
     }
 
-    /// One thread's part, from `work`, until the mark ends.
-    fn run(&self, mut work: Vec<usize>) {
-        self.joined.fetch_add(1, Ordering::AcqRel);
+    /// One thread's part, from `work`, until the mark ends; a helper joins here, the leader is
+    /// counted before the job is offered.
+    fn run(&self, mut work: Vec<usize>, helper: bool) {
+        if helper {
+            self.joined.fetch_add(1, Ordering::AcqRel);
+        }
         let mut backoff = crate::handshake::Backoff::new();
+        let mut scanned = false;
         loop {
             while let Some(w) = work.pop() {
+                if !scanned {
+                    scanned = true;
+                    self.marked_by.fetch_add(1, Ordering::Relaxed);
+                }
                 let (space, i) = if w & IN_REGION != 0 {
                     (self.region, w & !IN_REGION)
                 } else {
@@ -408,7 +442,7 @@ impl crate::gc_par::Helpable for MarkJob<'_> {
         if self.finished.load(Ordering::Acquire) {
             return false;
         }
-        self.run(Vec::new());
+        self.run(Vec::new(), true);
         true
     }
 }
@@ -424,7 +458,7 @@ impl SharedHeap {
         symbol_array: Option<Oop>,
         lent: &[&WorkerSlot],
         threads: usize,
-    ) -> (Bits, Bits) {
+    ) -> (Bits, Bits, usize) {
         let from = self.active_space();
         let region = self.region_space();
         let zeroed = |n: usize| (0..n.div_ceil(64)).map(|_| AtomicU64::new(0)).collect();
@@ -438,7 +472,8 @@ impl SharedHeap {
             frozen: zeroed(region.top()),
             pool: std::sync::Mutex::new(Vec::new()),
             pooled: AtomicUsize::new(0),
-            joined: AtomicUsize::new(0),
+            joined: AtomicUsize::new(1),
+            marked_by: AtomicUsize::new(0),
             idle: AtomicUsize::new(0),
             finished: AtomicBool::new(false),
         };
@@ -468,9 +503,12 @@ impl SharedHeap {
             for slot in lent {
                 slot.unpark_if_held();
             }
-            crate::gc_par::or_abort("re-form mark", || job.run(work));
+            // The tests: a leader late to its own job, its helpers in first (m1's case).
+            #[cfg(test)]
+            delay_here();
+            crate::gc_par::or_abort("re-form mark", || job.run(work, false));
         } else {
-            job.run(work);
+            job.run(work, false);
         }
         let plain = |bits: Box<[AtomicU64]>| {
             Bits(
@@ -480,7 +518,8 @@ impl SharedHeap {
                     .collect(),
             )
         };
-        (plain(job.semi), plain(job.frozen))
+        let marked_by = job.marked_by.load(Ordering::Relaxed);
+        (plain(job.semi), plain(job.frozen), marked_by)
     }
     /// **The re-form's mark** (phase 1; see the module documentation), the world stopped and
     /// nothing moved, over the active semispace and the region, the chunk table as it stands.
@@ -505,11 +544,12 @@ impl SharedHeap {
             slot.trace_lent(Visit::Read, &mut |o| handed.push(*o));
         }
         let threads = threads.clamp(1, crate::MAX_COPY_THREADS as usize);
-        let (semi, frozen) = self.mark_from(&handed, &discarded, symbol_array, lent, threads);
+        let (semi, frozen, mark_threads) =
+            self.mark_from(&handed, &discarded, symbol_array, lent, threads);
         // The test build `frozen-verify`: the mark at several threads is the mark at one.
         #[cfg(feature = "frozen-verify")]
         if threads > 1 {
-            let (semi1, frozen1) = self.mark_from(&handed, &discarded, symbol_array, lent, 1);
+            let (semi1, frozen1, _) = self.mark_from(&handed, &discarded, symbol_array, lent, 1);
             assert!(
                 semi1.0 == semi.0 && frozen1.0 == frozen.0,
                 "frozen-verify (ADR-033 H.9): the re-form's mark at {threads} threads differs from \
@@ -524,6 +564,7 @@ impl SharedHeap {
             dead_words: 0,
             dead_objects: 0,
             mark_ns: 0,
+            mark_threads,
             started,
         };
         for &k in lock(&self.frozen.starts).iter() {
@@ -672,6 +713,8 @@ impl SharedHeap {
         // Phase 4, the fold (H.9): the selection copied above the slid top in address order, its
         // references into the region mapped, its semispace headers forwarding ones.
         let t = Instant::now();
+        #[cfg(test)]
+        delay_here();
         let new_top = slid_top + fold.words;
         if new_top > old_top {
             region.take_back(old_top, new_top);
@@ -794,6 +837,8 @@ impl SharedHeap {
         ids: &mut IdTable,
         copy_started: Instant,
     ) {
+        #[cfg(test)]
+        delay_here();
         let from = self.active_space();
         let region = self.region_space();
         let state = self.region_state();
@@ -832,6 +877,10 @@ impl SharedHeap {
         }
         *lock(&state.outward) = outward.into_boxed_slice();
         *lock(&state.starts) = reform.starts;
+        // The estimate of the region's garbage starts again (m4): the re-form reclaimed it.
+        state
+            .replaced_words
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         self.rule
             .set_floor_extra(crate::frozen::region::floor_extra(reform.new_top));
         #[cfg(feature = "frozen-verify")]
@@ -854,8 +903,29 @@ impl SharedHeap {
         let [mark, select, slide, fold] = reform.phases;
         record.last_phases_ns = [mark, select, slide, fold, copy_ns];
         record.last_pause_ns = ns_since(reform.marked.started);
+        record.last_mark_threads = reform.marked.mark_threads as u64;
+        record.most_mark_threads = record.most_mark_threads.max(record.last_mark_threads);
         debug_assert_eq!(region.top(), reform.new_top);
         let _ = reform.old_top;
+    }
+
+    /// The words of the re-form's own tables (the batch review's n2), counted against a ceiling as
+    /// the compaction's side tables are: the mark's bitmap and the selection's over the
+    /// semispace's carved words, the mark's and the map's two over the region's (with its
+    /// prefix, half a word a block).
+    pub(crate) fn reform_table_words(&self) -> usize {
+        let semi = self.active_space().top().div_ceil(64);
+        let region = self.region_space().top().div_ceil(64);
+        2 * semi + 3 * region + region.div_ceil(2) + 2
+    }
+
+    /// The estimate of the region's garbage (the integrator's ruling on the batch review's m4):
+    /// the words of the region's methods an install replaced or a removal took out of a method
+    /// dictionary since the load or the last re-form ([`SharedHeap::note_code_replaced`]) — a
+    /// lower bound, their blocks, inner objects and literals dying with them.
+    pub(crate) fn replaced_region_words(&self) -> usize {
+        usize::try_from(self.region_state().replaced_words.load(Ordering::Relaxed))
+            .unwrap_or(usize::MAX)
     }
 
     /// The last re-form's record for its collection's `gc-log` line (the measuring build).
@@ -872,6 +942,7 @@ impl SharedHeap {
             reclaimed_words: r.last_reclaimed_words,
             folded_words: r.last_folded_words,
             region_words: self.region_words() as u64,
+            mark_threads: r.last_mark_threads,
         }
     }
 
@@ -919,7 +990,11 @@ impl SharedHeap {
                     && self.compaction() == crate::Compaction::Auto
                     && n >= self.region_state().retry_at.load(Ordering::Relaxed)
                     && !self.copy_fits_with_region(threads, words)
-                    && self.copy_fits_with_region(threads, 0)
+                    && self.copy_fits_with_region(
+                        threads,
+                        (words + self.reform_table_words())
+                            .saturating_sub(self.replaced_region_words()),
+                    )
                 {
                     true
                 } else {
@@ -931,7 +1006,10 @@ impl SharedHeap {
         let marked = self.reform_mark(roots, lent, threads);
         let tested =
             self.config.ceiling_words.is_some() && self.compaction() != crate::Compaction::Never;
-        if tested && !self.copy_fits_with_region(threads, words.saturating_sub(marked.dead_words)) {
+        // The re-form's own tables — the mark's and the selection's bitmaps, the map's —
+        // counted against the ceiling as the compaction's side tables are (the batch review's n2).
+        let counted = (words + self.reform_table_words()).saturating_sub(marked.dead_words);
+        if tested && !self.copy_fits_with_region(threads, counted) {
             lock(&self.region_state().reforms).declined += 1;
             if pressed {
                 self.region_state()
