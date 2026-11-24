@@ -658,7 +658,10 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
         r#"{{"jsonrpc":"2.0","id":900,"method":"tools/call","params":{{"name":"checkpoint","arguments":{{"accept":true}},{asking}}}}}"#
     ));
     let asked = mcp.response(900);
-    assert!(asked.contains(r#""resultType":"input_required""#), "{asked}");
+    assert!(
+        asked.contains(r#""resultType":"input_required""#),
+        "{asked}"
+    );
     assert!(asked.contains("Shapes/Square.class.st"), "{asked}");
     let state = asked
         .split(r#""requestState":""#)
@@ -672,7 +675,11 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
     let accepted = mcp.response(901);
     assert!(accepted.contains(r#""accept":true"#), "{accepted}");
     mcp.call("image_info", "{}");
-    assert_eq!(units_closed(&project), before + 1, "accepted, the unit closed");
+    assert_eq!(
+        units_closed(&project),
+        before + 1,
+        "accepted, the unit closed"
+    );
     let journal = read(&project.join("build/journal/journal.jsonl"));
     assert!(journal.contains("accepted"), "{journal}");
     mcp.stop();
