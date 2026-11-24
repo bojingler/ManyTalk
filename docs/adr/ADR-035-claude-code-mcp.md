@@ -1300,6 +1300,9 @@ The unconfirmed facts are marked (J.11).
   the writer confined to the application's packages, B.5's refusals; G.1 (WS-CC1): the archive
   carries `claude-code/`.
 - **ADR-007** (WS-MC1a): a note that the endpoint adds no dependency.
+- **ADR-008** (WS-RJ1): what a rewind's restart in place does to the listener and the tokens under
+  `manytalk mcp --web-port`; **ADR-021** C.1 and D.6 (WS-RJ1): the manager's journal turn with its
+  writer and a replay's expectation, the writer's snapshot and the host's restoration.
 - `docs/cli.md`, `docs/web-tools.md`, `SECURITY.md`, `docs/development.md`, the glossary, the
   README, `getting-started.md` and the CHANGELOG with each slice (G).
 
@@ -2773,3 +2776,145 @@ image suite under both executors and LevelZero's legs; in its quiet tail the ima
 request, and under GC stress at 15 workers a collection may fall between — not this slice's code,
 which none of the suite's heaps reaches. The same suite passed on main in WS-W1's run and twice
 more at 15b8b944 (1 828 passed each), so the test's race is left to its own follow-up.
+
+## Implementation notes of slice WS-RJ1 (2026-11-24)
+
+J.9's row for WS-RJ1, the image side (J.1 to J.8; the administrator's decision D122: J1 (d), J2
+(a), J3 (b), J6 (a), J7): snapshots and the change journal, units, `checkpoint`, recovery with
+its offered entries and replays, the rewind's detection and `rewind_image`, the journal read as
+untrusted data, owner-only files. The plugin part — the hooks file, `/manytalk:rewind-image`, the
+skills' recovery units — waits for WS-CC1's merge. Begun 2026-11-24 09:40; these notes 10:37.
+
+**What was built.**
+
+- **The host's half** (`crates/manytalk/src/journal.rs`, with `journal/json.rs`, a strict JSON
+  reader and writer, and `journal/read.rs`, the validation and J.4's walk; standard library only,
+  ADR-007). Under `<project>/build/journal/`: `journal.jsonl`, `units/<n>.json` (each Tonel file's
+  path, SHA-256 and size), `store/<sha256>` (contents kept once) and `previous/1` to `previous/4`
+  (the sessions before; five kept, J.8), every directory 0700 and every file 0600 on POSIX, a link
+  where a directory or the journal is expected refused, the journal opened once at the start and
+  appended through that handle. The format is version 1 (`"format":1` in every manifest and in the
+  start's record); the lines' fields are those `read.rs` checks.
+- **Sessions.** A start that finds no journal, or one ending with `stop`, begins a new session:
+  the old one rotated, the store keeping what a kept manifest or recovery names, sequence numbers
+  from 1, units from 0, a session id of 16 hexadecimal digits of entropy. A start that finds a
+  journal **without** its `stop` — a crash, a kill, a stop that did not finish — continues that
+  session (same id, numbers going on) after recovering it to its last closed unit; a torn last
+  line is set aside, and so is everything from a line that does not validate (`journal.rest-<ms>`),
+  so that nothing is appended after it. `manytalk mcp --project` and `serve --project --mcp` open
+  the journal before their build (`journal::open_for`); `rewind_image` is a recovery within the
+  session.
+- **Six host primitives** (`corpus/Web-Server/PRIMITIVES.md`; `SystemJournal`), the CLI host's as
+  `stdioReadLine` is, external effects, refused in a transaction: `fileAppend` (one line, confined
+  to the journal, `sync` 0 or 1, capped at 256 MiB), `sourcesSnapshot` (a unit's manifest; every
+  file hashed, the store filled, the manifest renamed into place, a unit's manifest never
+  overwritten), `sourcesCompare` (J.7), `sourcesWritten` (the hash of this process's last write of
+  a file), `journalRecovery` (the start's record: path, cap, size, next seq and unit, the session's
+  id and state, a recovery's report, a rewind's pending call) and `journalEntry` (an offered entry's
+  lines, read at their offsets and validated again). The host follows every `fileWrite` into the
+  sources root — its hash noted before the write starts, kept when it succeeded —, which is what
+  `sourcesCompare` compares against and `sourcesWritten` answers.
+- **The recorder** (`McpJournal`, `Mcp-Server`): the actor the endpoint spawns and installs as
+  `ChangeJournal`'s recorder, answering `record:` once the line is appended (J.3's durability),
+  syncing a unit's close and the stop, translating the manager's sequence number into the line's
+  `seq` so that a files entry repeats its code change's, closing the journal 64 KiB below its cap
+  with a `journalClosed` line (every reply and `image_info` then say that recovery is down to the
+  snapshots). Every line: `seq`, `session`, `time`, `unit`, `kind`, `workspace`, `writer`, `epoch`
+  and its kind's fields. `ChangeJournalEntry` gained `#unitClosed`, `#recovered`, `#stop`, `note`,
+  `since` (an evaluation's epoch at its start) and `writer`.
+- **Units** (J.5). Unit 0 closes at the start with the intent `start` (`recovered` after a
+  recovery); `checkpoint { backgroundTasks?, intent?, label? }` arms an end intent — one with
+  background tasks holds it — and the unit closes at the next quiet point when anything was
+  journaled since: the snapshot in the sources writer's turn (`SourcesWriter >> snapshotUnit:`),
+  then the `unitClosed` line with the manifest's hash, the intents and the label (its first line,
+  80 characters). `checkpoint` answers no content, only `structuredContent`.
+- **Recovery** (J.4). The host restores the files (item 1: a file whose hash the image wrote after
+  the unit, or that a later recovery restored, is restored from the store; any other is kept and
+  copied into the store; a file the image made after the unit is moved into the store and removed;
+  a missing one listed; `force` restores and removes the rest too) and builds the image; the
+  endpoint records `recovered`, installs again the methods evaluations installed up to the unit
+  (item 3, unwritten, the origin `recovery`, B.5's and D121's refusals applied, a method whose
+  class or selector the files no longer have as the entry found it skipped), closes the start unit
+  and keeps the offered entries (item 4: code changes, evaluations and methods installed by
+  evaluation after the unit, but not a recovery's own reinstalls). The report goes into the next
+  reply and `image_info`.
+- **Replays.** `replay_entry { seq }` and `replay_unit { unit }` fetch the entry from the host and
+  make a code change again through the endpoint's session — the same operation a tool's call uses,
+  so the files are written and journaled — expecting its target in the prior state the entry
+  recorded (`ToolSession >> expecting:during:`, `PackageManager apply:origin:writer:filesFollow:
+  expecting:ifRefused:`, refused as `stale` naming then and now); an installed method is installed
+  again unwritten; an evaluation is answered with its source, never run (J2 (a)).
+- **The rewind** (J.7). Before every tool call the endpoint asks `sourcesCompare`: sizes and times
+  first, hashes where they differ, each differing file attributed to the latest unit whose manifest
+  holds it as it is, and the whole root to the unit it matches. A difference refuses the code tools
+  and the replays (`filesChanged`, naming the files and the unit) and is reported in every other
+  reply. `rewind_image { unit?, force? }` — by default the unit the files match, else the last
+  closed one — answers every other call in flight with `restarted`, ends the serving with a restart
+  request (`McpStdio >> serve` answers it); `manytalk mcp`'s body recovers the files, rebuilds and
+  serves a new image over the same channel, which carries on the legacy sessions, answers the old
+  workspaces' handles `closed` and answers the call with the report in the client's era.
+- **Untracked changes** (J.9): an evaluation whose epoch advanced from `since` with no code change
+  or installed entry in its span is listed `untracked` in the recovery and its offer.
+- **Tests.** `journal.rs`' 13 unit tests (the JSON reader; the validation: torn line, every
+  refusal, the order rules; the walk through recoveries; owner-only modes, links refused, the
+  append's confinement; the comparison with writes in flight; a crash's recovery; rewinds, forced
+  and not; five sessions kept and the store collected). `tests/journal.rs`: a process killed
+  mid-unit recovered at the next start — the image's write taken back, the evaluation's method
+  there again, the later save offered and replayed — **and the recovered image byte for byte a
+  `build --project` of a copy of the restored files**; a hand rewind of a file detected, a save
+  refused, `rewind_image` answering in the legacy era, `replay_unit` undoing it; a tampered line
+  stopping the reading, set aside, the modes 0700 and 0600. `McpJournalTest` (7): every entry's
+  line, the files pairing, the cap, the prior state's text, the replay's expectation, the writer,
+  the tools without a journal. `McpEndpointTest>>testTheSeamHasNoSecondPath` names the new turn.
+
+**Departures and decisions of the slice, each with its reason.**
+
+1. *The prior state is kept as text, not as its hash* (J.3 says the method's source hash). The
+   check is the same equality, a text tells the agent what was overwritten, and the image needs no
+   SHA-256 of its own. `ChangeJournal textOfState:` writes one text per state.
+2. *A method's prior source is compared by its words* (`ChangeJournal state:matches:`): a method
+   saved through the tools and the same method read back from its Tonel file after a rebuild differ
+   in the whitespace between pattern and body, so an exact comparison refused every replay after a
+   recovery. Whitespace inside a string literal alone is not told apart.
+3. *A crash continues its session.* J.3 numbers units from 0 at a session's start; a restart after
+   a crash keeps the session's numbers, so that the entries a recovery offers keep the `seq` and
+   unit the agent saw, and a supervised restart (WS-RJ2) is the same case. A clean stop ends it.
+4. *`rewind_image` restarts the image in the same process under `manytalk mcp`*; under `serve
+   --mcp` it is refused with the fix (restart the server: its start recovers a session a crash
+   left), since the listener would be bound again — WS-RJ2's held listener. With `--web-port` the
+   new image binds the port again with a new page token in `--token-file` (ADR-008's amendment).
+5. *The files entry's hashes come from the host* (`sourcesWritten`): the host performed the write.
+6. *A recovery also removes a file the image made after the unit* (copied into the store first) and
+   restores one a later recovery removed: without it the rebuilt image is not the unit's.
+7. *The unit closes right after the reply that made the quiet point*: a file edited between that
+   reply and the snapshot belongs to the closed unit. The tests send a call after `checkpoint`
+   before they edit.
+8. *Names in a journal's code change are checked for control characters only*: a stricter check
+   would stop the reading at a name the image allows; the replay compiles them under the image's
+   rules. Paths keep `mt_net::sources`' rules.
+9. *Each entry names its writer and its session* (the coordinator, for D139 and ADR-035 K,
+   proposed): `writer` is `workspace w…`, `browser session n`, `mcp`, `evaluation …` or `recovery`.
+10. *J.11's snapshot and detection costs are not read here*: this round's rules allow no timed runs
+    on the shared machine. Per call the detection is one directory walk and a `stat` per file, a
+    hash only where a size or a time differs; per unit the snapshot reads and hashes every file and
+    writes only contents the store lacks. A quiet machine's reading over a large root is left open.
+
+**Relies on the lock** (D139: no lock once ADR-035 K is built; collected in `journal.rs`' module
+documentation, "What relies on the lock"): one journal per project (`Layout::session_dir`, the one
+place K.6's journal per session changes); a journal without its `stop` taken for a crash; the
+rotation moving the last session's journal; recovery restoring and removing files on the
+assumption that no other process writes the root; the rewind's detection knowing this process's
+writes alone and refusing every code change on any difference (each file is attributed already);
+unit numbers and manifests one session's.
+
+**For the plugin part and WS-RJ2.** WS-CC1's plugin gains the hooks (`Stop` and
+`UserPromptSubmit`, type `mcp_tool`, calling `checkpoint` with `intent` and, where it can,
+`backgroundTasks`), `/manytalk:rewind-image` and the skills' recovery units after WS-CC1 merges.
+WS-RJ2 adds the supervisor; the child it starts opens the journal as `manytalk mcp` does now and
+continues the session after a crash.
+
+**What the record does not settle, read by the administrator's Claude Code session.** J.11's three
+facts about hooks — whether an `mcp_tool` hook's call passes the permission rules, whether a
+plugin's hooks need the workspace trust dialog, whether a hook's input substitutes
+`background_tasks` into a tool's argument — are read in one session whose steps the slice wrote
+(kept outside the repository); no agent ran Claude Code.

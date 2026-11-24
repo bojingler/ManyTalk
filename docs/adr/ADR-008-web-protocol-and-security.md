@@ -1364,3 +1364,17 @@ diagnostics alone. No route, token or header changes here: `/mcp`, its token of 
 Unchanged: the loopback binding, the page's token flow, the one task per connection, the bound of
 a body (1 MiB), the security headers of every ordinary response. The protocol, the process model
 and what the slice verified are ADR-035's implementation notes of slice WS-MC3.
+
+## Amendment (ADR-035 J.6, J.7, J.9; D122; slice WS-RJ1, 2026-11-24): the listener and tokens across a restart in place
+
+Only what WS-RJ1 needs; supervision is WS-RJ2's. `rewind_image` (J.7) rebuilds the image and
+serves a new one in the same `manytalk mcp` process, the stdio channel kept: the MCP session needs
+no token and none is made. With `--web-port`, the old image's listener stops with its image and the
+new image binds the same port again with a **new page token**, written afresh to `--token-file`
+(mode 0600) — a tab reconnects with the new URL, and between the two a local process could bind the
+port: J.6's held listener (the parent binding once, handing it to each child) is WS-RJ2's. Under
+`serve --project --mcp` the listener and both tokens are the server's for its whole life, so
+`rewind_image` is refused there with the fix (restart the server; its start recovers a session a
+crash left), until WS-RJ2 holds the listener and the tokens across a restart. The change journal
+keeps no token: a line holds a workspace's handle (a name, C.4) and the session's id, never the
+page's or the MCP token, and its directory is owner-only (SECURITY.md).

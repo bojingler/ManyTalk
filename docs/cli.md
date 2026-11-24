@@ -820,6 +820,22 @@ written to it passes a writer thread through a queue of at most 1 MiB, and what 
 client that does not read standard error — is dropped and counted in a last line; a standard error
 whose reader went away ends nothing, and the clean stop runs.
 
+**Recovery: the change journal and the snapshots** ([ADR-035 J](adr/ADR-035-claude-code-mcp.md);
+the administrator's decision D122; slice WS-RJ1). Under `--project` the command keeps the project's
+change journal in `<dir>/build/journal/` (owner-only, [SECURITY.md](../SECURITY.md)): every code
+change, evaluation, test run and method an evaluation installed, appended before its reply, and at
+each unit's close — a `checkpoint` call followed by a moment with no call in flight — a snapshot of
+the sources root's Tonel files. A start that finds the last session's journal without its clean
+stop (the process crashed or was killed) recovers it before the build, said on standard error: the
+image's own writes since the last closed unit are taken back, hand edits kept, the methods
+evaluations installed are installed again and everything after the unit is offered to the agent
+(`replay_entry`, `replay_unit`); a start after a clean stop begins a new session, five kept. Before
+every call the endpoint compares the sources root with its last snapshot and its writes since; files
+that no longer match (Claude Code's rewind, a checkout, a hand edit) refuse the code tools until
+`rewind_image` rebuilds the image from them in the same process, the channel kept. `manytalk serve
+--project --mcp` keeps the journal and recovers at its start in the same way; its `rewind_image`
+asks for a restart of the server. Nothing of `build/journal/` is committed.
+
 **`manytalk mcp header --token-file <file>`** (or **`--port <n>`**, the default file of the server
 on that port, `~/.manytalk/tokens/<n>.mcp.token`; [ADR-035 D.3](adr/ADR-035-claude-code-mcp.md);
 slice WS-MC3) prints `{"Authorization": "Bearer <token>"}` from the MCP token's file of a

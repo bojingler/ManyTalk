@@ -1,4 +1,4 @@
-"I am the change journal's one seam (ADR-035 J.3, J.9; slice WS-MC1a): every party that changes code or evaluates on a tool's behalf records it through ChangeJournal record:, and nothing else reaches the journal. Until slice WS-RJ1 builds the journal itself — an actor appending JSON Lines through a confined fileAppend, snapshots, recovery — I am a no-op recorder: with no recorder installed, record: answers its entry and records nothing.
+"I am the change journal's one seam (ADR-035 J.3, J.9; slice WS-MC1a): every party that changes code or evaluates on a tool's behalf records it through ChangeJournal record:, and nothing else reaches the journal. With no recorder installed, record: answers its entry and records nothing; since slice WS-RJ1 the MCP endpoint installs, under a project, the journal's recorder — McpJournal (Mcp-Server), an actor appending each entry as a JSON line through the host's confined fileAppend — and records its own entries through me too: a unit's close, a recovery, the stop.
 
 The parties, each through record: (ChangeJournalEntry builds the entries):
 - PackageManager's turn, after each apply that changed something (PackageManager >> apply:origin:filesFollow:): the request, its target's prior state, the epoch after it, the workspace handle and whether a files entry follows — the journal's order is the manager's apply order;
@@ -12,7 +12,9 @@ Every entry carries the workspace handle it was made for: the origin, a dynamic 
 
 The recorder (install:, a var class variable whose writers are my class-side initialize, install: and uninstall): nil — the default — records nothing; an ActorReference records each entry as a request #record: (and #settle) that its turn answers once the entry is appended, WS-RJ1's ChangeJournal actor; the SharedReference of a SharedQueue of many producers puts each entry on the queue, the tests' recorder. A recorder that fails never fails the change: record: reports nothing and goes on, as J.3's capped journal lets a session go on without one. A recorder actor must never ask PackageManager, whose turn waits on it.
 
-Reading (J.4; WS-RJ1 owns the reader, these are its stub's rules): attributionIn: tells, over a sequence of entries, which written files are the image's own work — a code change's files entry found — and which code changes left their files unattributed — an entry saying files #follow whose files entry is missing, the crash between the two —, whose files J.4 keeps and lists rather than restores."
+The texts recovery compares (slice WS-RJ1): textOfState: writes a change's prior state one way only, the text a journal's code change keeps and a replay expects (PackageManager's expecting:), and state:matches: compares two, a method's source by its words; writerFor:throughTools: names a change's writer where its maker named none.
+
+Reading (J.4; the host reads the journal, crates/manytalk/src/journal/read.rs; these are the in-image stub's rules): attributionIn: tells, over a sequence of entries, which written files are the image's own work — a code change's files entry found — and which code changes left their files unattributed — an entry saying files #follow whose files entry is missing, the crash between the two —, whose files J.4 keeps and lists rather than restores."
 Class {
 	#name : #ChangeJournal,
 	#superclass : #IdentityObject,

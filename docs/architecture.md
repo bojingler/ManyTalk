@@ -2454,15 +2454,29 @@ evaluates nothing, and `evaluate`, `inspect` and `release` by the durable sessio
 their handle names — a tab's two processes over an in-image channel instead of a WebSocket, its
 front process named `session <n> mcp <name>`, bounded and closed when idle. Every change made
 through the tools and the package manager, every evaluation and every change record passes one
-seam, `ChangeJournal record:` (a no-op until WS-RJ1): `PackageManager`'s turn records each change in
+seam, `ChangeJournal record:`: `PackageManager`'s turn records each change in
 apply order under a sequence number of its own, the session the files its writer wrote for it under
 that number (the writer's turns ask the manager, so the manager's turn cannot wait on it) and every
 evaluation with its source and outcome, the endpoint each change record the tools did not make and
 a gap entry for any its feed missed, and every reply waits for its entries. What an evaluation
 changes through a code-modification primitive (`primAt:put:`, `primRemoveKey:`,
 `primAddSelector:withMethod:`, `primRemoveSelector:`, `primDefine:`, `primBind`, `primUpdate:`,
-`ValueClass primNamed:…`) announces nothing and is not itemized; WS-RJ1 detects it by the
-code-modification epoch.
+`ValueClass primNamed:…`) announces nothing and is not itemized; recovery lists such an evaluation
+by the code-modification epoch.
+
+*Recovery: snapshots and the change journal (ADR-035 J; the administrator's decision D122; slice
+WS-RJ1).* Under a project the endpoint installs a recorder actor, `McpJournal`, which appends each
+entry of the seam as one line of `build/journal/journal.jsonl` through the host's confined
+`fileAppend` before the call that made it is answered. A unit closes at a quiet point after an end
+intent (`checkpoint`; the plugin's hooks as hints): the sources writer takes its snapshot in its own
+turn — every Tonel file hashed into a content store and a manifest per unit —, and the journal
+records the close. The host's half (`crates/manytalk/src/journal.rs`) reads the journal as
+untrusted data at a start that finds a session without its clean stop, restores the image's own
+writes since the last unit from the store, and builds the image; the image installs again the
+methods evaluations installed and offers what followed (`replay_entry`, `replay_unit`, each
+checked against its target's prior state). The host follows every write into the sources root, so
+that a comparison before each call finds files that no longer match — Claude Code's rewind — and
+`rewind_image` rebuilds the image from a unit's files in the same process, the channel kept.
 
 *The stdio host (ADR-035 C.3, J.9; the administrator's decision D127; slice WS-MC1b).* `manytalk
 mcp` is a front — the project's lock, the leftover temporaries, `SIGINT` and `SIGTERM` caught by

@@ -9,6 +9,27 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- Recovery: snapshots and the change journal (ADR-035 J; the administrator's decision D122; slice
+  WS-RJ1). Under `manytalk mcp --project` and `serve --project --mcp` the project's
+  `build/journal/` keeps every code change, evaluation, test run and method an evaluation
+  installed, one JSON line each appended before its reply through a recorder actor (`McpJournal`)
+  and a confined `fileAppend`, and a snapshot of the sources root at each unit's close: the new
+  MCP tool `checkpoint` (no content in its answer) arms an end intent, and the unit closes at the
+  next moment no call is in flight. A start that finds the last session without its clean stop
+  recovers it before the build: the image's own writes since the last unit taken back from the
+  store, hand edits kept, the methods evaluations installed installed again (unwritten, reported),
+  and what followed offered to `replay_entry` and `replay_unit`, each change made again only if its
+  target is as the entry found it. Before every call the endpoint compares the sources root with
+  its last snapshot and its writes: files that no longer match — Claude Code's rewind, a checkout,
+  a hand edit — refuse the code tools, naming the unit they match, and `rewind_image` rebuilds the
+  image from that unit in the same process, the channel kept (under `serve --mcp` it asks for a
+  restart). The journal is read as untrusted data (every line validated, a line that fails set
+  aside), owner-only (0700 and 0600 on POSIX), capped at 256 MiB, five sessions kept; every line
+  names its session and its writer. Six host primitives (`SystemJournal`: `fileAppend`,
+  `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`), four
+  tools added to toolset 1 (`checkpoint`, `replay_entry`, `replay_unit`, `rewind_image`); the
+  plugin's hooks and `/manytalk:rewind-image` follow with the plugin.
+
 - `manytalk mcp`, the stdio host of the MCP endpoint (ADR-035 C.3, J.9; the administrator's
   decisions D119, D122 and D127; slice WS-MC1b): Claude Code — or any MCP client — starts the
   command and talks to the image over standard input and output, one JSON-RPC message a line,
