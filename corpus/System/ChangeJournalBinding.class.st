@@ -1,6 +1,6 @@
 "I am one of ChangeJournal's dynamic bindings — the writer, the origin, whether a change is the tools' (ChangeJournal writer:during:, origin:during:, origin:throughTools:during:) — guarded against a workspace's evaluation (the re-review of slice WS-MV3; ADR-035 K.3, K.4 item 6): while the current writer is an MCP workspace's evaluation or test run ('evaluation in workspace w…', ChangeJournal isWorkspaceEvaluation), value:during: refuses to bind another value, before the block runs, with CodeChangeConflict, so that an evaluation cannot pose as another writer — the tools, a browser tab, another workspace — and install over another writer's method unasked. The same value is bound as before; the host's and the endpoint's own code, the tools' turn (PackageManager's process) and a browser tab's evaluation are never refused. Since the guard is in the binding, reading it through reflection (classVarNamed:) gives no way around value:during:.
 
-Since slice WS-MV3b (WS-MV3's follow-ups): my primitive methods privateBind: and privateUnbind refuse the same way when anything but DynamicBinding's own methods — value:during:, which checked first, and the restore its ensure: block makes — sends them (isBindingsOwnCaller:), as the private code-modification methods are closed (WS-MV1's review, M1), so that a direct send cannot rebind or unbind the writer either; and my value is the effective one (effectiveValue): in a turn of an actor an evaluation spawned, which binds nothing, the evaluation's writer and workspace the actor carries (ChangeJournal carriedValueOf:). What stays outside the guard: a method an evaluation installs into DynamicBinding itself, the class the exemption names (announced, as WS-MV1's residue is)."
+Since slice WS-MV3b (WS-MV3's follow-ups): my primitive methods privateBind: and privateUnbind refuse the same way when anything but DynamicBinding's own methods — value:during:, which checked first, and the restore its ensure: block makes — sends them (isBindingsOwnCaller:), as the private code-modification methods are closed (WS-MV1's review, M1), so that a direct send cannot rebind or unbind the writer either; An actor an evaluation spawned starts every turn with the evaluation's values bound (its initialization environment, ChangeJournalCarrier), so the guard holds there too. What stays outside the guard: a method an evaluation installs into DynamicBinding itself, the class the exemption names (announced, as WS-MV1's residue is)."
 Class {
 	#name : #ChangeJournalBinding,
 	#superclass : #DynamicBinding,
@@ -10,20 +10,14 @@ Class {
 { #category : #accessing }
 ChangeJournalBinding >> value: anObject during: aBlock [
 	"As DynamicBinding's, refused with CodeChangeConflict when a workspace's evaluation would bind another value than the current one."
-	(anObject ~= self effectiveValue and: [ ChangeJournal isWorkspaceEvaluation ]) ifTrue: [ ^ self refuse ].
+	(anObject ~= self value and: [ ChangeJournal isWorkspaceEvaluation ]) ifTrue: [ ^ self refuse ].
 	^ super value: anObject during: aBlock
-]
-
-{ #category : #accessing }
-ChangeJournalBinding >> effectiveValue [
-	"The current process's binding, or — unbound — the value an actor an evaluation spawned carries for me (ChangeJournal carriedValueOf:; slice WS-MV3b), else my default."
-	^ self isBound ifTrue: [ self value ] ifFalse: [ ChangeJournal carriedValueOf: self ]
 ]
 
 { #category : #private }
 ChangeJournalBinding >> privateBind: anObject [
 	"DynamicBinding's primitive method, refused with CodeChangeConflict, before any effect, when a workspace's evaluation sends it from anywhere but DynamicBinding's own methods to bind another value (slice WS-MV3b: closed as the private code-modification methods are)."
-	((self isBindingsOwnCaller: thisContext sender) not and: [ anObject ~= self effectiveValue and: [ ChangeJournal isWorkspaceEvaluation ] ]) ifTrue: [ ^ self refuse ].
+	((self isBindingsOwnCaller: thisContext sender) not and: [ anObject ~= self value and: [ ChangeJournal isWorkspaceEvaluation ] ]) ifTrue: [ ^ self refuse ].
 	^ super privateBind: anObject
 ]
 

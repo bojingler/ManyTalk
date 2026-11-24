@@ -1956,7 +1956,7 @@ McpEndpointTest >> testAnActorOrAProcessAnEvaluationStartsCarriesItsWriter [
 	a := self open: 'theirs'.
 	b := self open: 'mine'.
 	self removeFixtureSelector: #mcpActed.
-	[ | spawned forked |
+	[ | spawned forked inTurn |
 	self browserChange: 'mcpActed ^ 1'.
 	spawned := self evaluate: '| actor | actor := (Actor spawn: McpActorFixture) reference. { (actor request: #initWriter) value. (actor request: #writer) value. (actor request: #install: with: ''mcpActed ^ 2'') value }' in: b.
 	self assert: false equals: (spawned at: 'isError').
@@ -1965,6 +1965,13 @@ McpEndpointTest >> testAnActorOrAProcessAnEvaluationStartsCarriesItsWriter [
 	self assert: 1 equals: McpEndpointFixture new mcpActed.
 	forked := self evaluate: '[ [ McpEndpointFixture addSelector: #mcpActed withMethod: (Compiler compile: ''mcpActed ^ 3'' in: McpEndpointFixture classified: nil). nil ] on: CodeChangeConflict do: [ :error | error return: error messageText asString ] ] future value' in: b.
 	self assert: ((self text: forked) includesSubstring: 'McpEndpointFixture >> mcpActed was changed last by browser session 99').
+	self assert: 1 equals: McpEndpointFixture new mcpActed.
+	"The review of slice WS-MV3b, m3: a future a turn of that actor starts inherits the writer; m2: the actor's environment is declared once, by its init turn — a later turn's declaration naming the tools is refused, and the writer stays."
+	inTurn := self evaluate: '| actor | actor := (Actor spawn: McpActorFixture) reference. { (actor request: #futureWriter) value. (actor request: #futureInstall: with: ''mcpActed ^ 4'') value. (actor request: #redeclare) value. (actor request: #writer) value }' in: b.
+	self assert: false equals: (inTurn at: 'isError').
+	self assert: 2 equals: (self count: 'evaluation in workspace ', b in: (self text: inTurn)).
+	self assert: ((self text: inTurn) includesSubstring: 'McpEndpointFixture >> mcpActed was changed last by browser session 99').
+	self assert: ((self text: inTurn) includesSubstring: '#refused').
 	self assert: 1 equals: McpEndpointFixture new mcpActed ]
 		ensure: [ self removeFixtureSelector: #mcpActed ]
 ]
@@ -2243,4 +2250,23 @@ McpEndpointTest >> testUnderTheBrowserSettingTheDialogAloneIsRefused [
 		ensure: [
 			capabilities := nil.
 			self removeFixtureSelector: #mcpBrowserOnly ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testAnEvaluationIsRefusedTheToolsFormsOfApply [
+	"The review of slice WS-MV3b, m1: B's evaluation that applies a change through the tools' forms of PackageManager apply: — apply:origin:writer:filesFollow:expecting:ifRefused: naming any writer, apply:origin:filesFollow:ifRefused: — is refused with CodeChangeConflict before its request, nothing replaced; through apply: its change is checked as its installs are."
+	| a b |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpToolsForm.
+	[ | named plain checked |
+	self browserChange: 'mcpToolsForm ^ 1'.
+	named := self evaluate: 'PackageManager apply: (MethodSave className: #McpEndpointFixture side: #instance source: ''mcpToolsForm ^ 2'' category: nil epoch: nil) origin: nil writer: ''tools'' filesFollow: false expecting: nil ifRefused: [ :x | x ]. 0' in: b.
+	self assert: ((self text: named) includesSubstring: 'CodeChangeConflict') description: (self text: named).
+	plain := self evaluate: 'PackageManager apply: (MethodSave className: #McpEndpointFixture side: #instance source: ''mcpToolsForm ^ 3'' category: nil epoch: nil) origin: nil filesFollow: false ifRefused: [ :x | x ]. 0' in: b.
+	self assert: ((self text: plain) includesSubstring: 'CodeChangeConflict') description: (self text: plain).
+	checked := self evaluate: 'PackageManager apply: (MethodSave className: #McpEndpointFixture side: #instance source: ''mcpToolsForm ^ 4'' category: nil epoch: nil). 0' in: b.
+	self assert: ((self text: checked) includesSubstring: 'was changed last by browser session 99') description: (self text: checked).
+	self assert: 1 equals: McpEndpointFixture new mcpToolsForm ]
+		ensure: [ self removeFixtureSelector: #mcpToolsForm ]
 ]

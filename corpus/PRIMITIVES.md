@@ -118,7 +118,7 @@ Conventions:
   `taskCancel`, `taskSetPriority`, `cancellationCancel`, the lifecycle observations
   `futureState`, `transferState`, `actorState`, `scopeState`, `scopedResultState`, `leaseState`,
   `regionGrants`, `taskPriority`, `cancellationIsActive`, `cancellationIsRequested`, and
-  `actorMessageRun`; transactional `allocationDomainSelect`, `actorCurrentControl`,
+  `actorMessageRun`, `actorDeclareEnvironment`; transactional `allocationDomainSelect`, `actorCurrentControl`,
   `processYield`, `sharedAwaitAt`, `sharedAwaitAtPut` and, since WS-F4.1 (ADR-020 H.1, O),
   `collectionRun`, `reductionRun` and `callbackLeaseGranted`, since WS-A10.2 (H.5, H.7, O)
   `leaseTemporaryFootprints` and `leaseReturn`, each with an attempt function that refuses an
@@ -517,6 +517,7 @@ the host's transcript device.
 | `actorControlReference` | `ActorControl >> reference` | The actor's `ActorReference`; the control's principal only (the spawning process, or a turn of the actor holding `Actor currentControl`). | not the principal → body signals `OwnershipError` | process state |
 | `actorCurrent` | `Actor class >> current` | The reference of the actor whose turn the current process runs, or `nil` outside a turn. | never | process state |
 | `actorCurrentControl` | `Actor class >> currentControl` | A fresh `ActorControl` of the running turn's actor whose principal is the turn (ADR-017 E.2). | outside a turn → body signals `OwnershipError` | authority |
+| `actorDeclareEnvironment` | `Actor class >> privateDeclareEnvironment: anArray` | §13.3's declared initialization environment (ADR-017 C.3, open question 5; slice WS-MV3b): the running init turn's actor declares, once, a flat Array of `DynamicBinding`, value pairs, which every later turn receives as its dynamic bindings — and so every child such a turn creates —; answers the Array. | outside an init turn, a second declaration, no Array of pairs → body signals `InvalidArgument` | authority |
 | `actorMessageRun` | `ActorMessage >> privateRunOn: aTarget` | The entry send of a turn (ADR-017 C.5): a flat re-dispatch of the message's selector with its runtime-protected arguments to `aTarget` (the behaviour, or the behaviour class for the init message), like `performWithArguments`. | not an `ActorMessage` | (that of the method) |
 | `actorsSnapshot` | `RuntimeDiagnostics class >> actors` | One read-only record per actor whose record exists — accepting, closing, or terminated and not yet reclaimed — in spawn order, `{ name. state. activeTurn. queued. capacity. pendingSenders. turns. failures. referenceHash }` (§31.1; ADR-017 F.1): counts and pids, never contents. Reclaimed actors are not listed (`actorCounts` counts them). | never | diagnostics |
 | `actorCounts` | `RuntimeDiagnostics class >> actorCounts` | A read-only `{ existing. reclaimed. capacity }` (ADR-017 F.1 as amended in M4 slice 0): the actor records that exist, those reclaimed in this session — since slice WS-W2.3 the idle actors a collection reclaimed included (ADR-023 D.4) —, and the actor table's capacity (`--ledger-actors`, the actors that may exist at once). | never | diagnostics |

@@ -714,6 +714,21 @@ impl Interpreter {
             rt_set_slot(heap, object, process_object::BAND, small(i64::from(band)))?;
             process.object = object;
         }
+        // §13.3: a turn receives the dynamic bindings of its actor's declared initialization
+        // environment (ADR-017 C.3, open question 5's "when a use appears"; slice WS-MV3b): the
+        // pairs `{ binding. value }` the init turn declared (`prim_declare_environment`), read
+        // afresh after the allocation above, so that a child the turn creates inherits them too.
+        let environment = self
+            .ledger
+            .with_actor(aid, |r| r.environment)
+            .unwrap_or(Oop::NULL);
+        if environment.is_reference() && environment != self.nil {
+            for i in 0..heap.len(environment) / 2 {
+                let key = rt_slot(heap, environment, 2 * i)?;
+                let value = rt_slot(heap, environment, 2 * i + 1)?;
+                process.bind(key, value);
+            }
+        }
         // The entry activation `message runOn: target` (C.5): read afresh from the record —
         // the allocation above is a GC point — and activated without a send that could
         // allocate, so the caller's roots need no further protection.
@@ -2286,6 +2301,50 @@ pub fn prim_current(
         .and_then(|aid| interp.ledger.with_actor(aid, |r| r.reference))
         .unwrap_or(interp.nil);
     Ok(PrimResult::Return(reference))
+}
+
+/// `Actor class >> privateDeclareEnvironment: anArray` (§13.3; ADR-017 C.3 and its open question
+/// 5; slice WS-MV3b, its review's m2 and m3): the actor's declared initialization environment,
+/// declared once, by its own init turn — the spawn path's last step —, a flat Array of
+/// `DynamicBinding`, value pairs that every later turn receives as its dynamic bindings
+/// ([`Interpreter::materialise_turn`]), and so the children those turns create. Fails outside an
+/// init turn, when the actor declared one already, and for anything but an Array of pairs.
+pub fn prim_declare_environment(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(turn) = process.turn else {
+        return Ok(PrimResult::Fail);
+    };
+    if turn.kind != MessageKind::Init || interp.turn_actor(process) != Some(turn.actor) {
+        return Ok(PrimResult::Fail);
+    }
+    let environment = call.arg(process, 0);
+    if !environment.is_reference()
+        || heap.format(environment) != mt_core::Format::Pointers
+        || heap.len(environment) % 2 != 0
+    {
+        return Ok(PrimResult::Fail);
+    }
+    let nil = interp.nil;
+    let declared = interp
+        .ledger
+        .with_actor(turn.actor, |r| {
+            if r.environment.is_null() || r.environment == nil {
+                r.environment = environment;
+                true
+            } else {
+                false
+            }
+        })
+        .unwrap_or(false);
+    Ok(if declared {
+        PrimResult::Return(environment)
+    } else {
+        PrimResult::Fail
+    })
 }
 
 /// `Actor class >> currentControl`: a fresh control of the running turn's actor whose principal

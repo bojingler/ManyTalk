@@ -47,7 +47,9 @@ Actor class >> spawn: aBehaviourClass with: anActorSpec [
 	a browser tab's or an MCP workspace's (ChangeJournal isEvaluation) — carries the
 	evaluation's writer and workspace into every turn, so that the code it changes is the
 	evaluation's and checked as the evaluation's is: its init turn runs through System's
-	ChangeJournalCarrier, which makes the behaviour from aBehaviourClass as before."
+	ChangeJournalCarrier, which makes the behaviour from aBehaviourClass as before and declares
+	the evaluation's writer and workspace as the actor's initialization environment
+	(declareEnvironment:, spec §13.3)."
 	| spec |
 	spec := self withDefaultReporter: anActorSpec.
 	(aBehaviourClass isClass and: [ (spec isNil or: [ spec isKindOf: ActorSpec ]) and: [ ChangeJournal isEvaluation ] ])
@@ -99,6 +101,27 @@ Actor class >> currentControl [
 	turn only (OwnershipError otherwise)."
 	<primitive: #actorCurrentControl>
 	^ OwnershipError signal: 'Actor currentControl is available inside a turn of the actor only'
+]
+
+{ #category : #environment }
+Actor class >> declareEnvironment: somePairs [
+	"Declare the running actor's initialization environment (spec §13.3; slice WS-MV3b): somePairs, an Array of { aDynamicBinding. aValue } pairs, become the dynamic bindings every later turn of the actor starts with — and every child such a turn creates inherits them. Only the actor's init turn declares, once (privateDeclareEnvironment:); InvalidArgument otherwise. Answers somePairs."
+	| flat |
+	(somePairs isKindOf: Array) ifFalse: [ ^ InvalidArgument signal: 'an initialization environment is an Array of { binding. value } pairs' ].
+	flat := OrderedCollection new.
+	somePairs do: [ :each |
+		((each isKindOf: Array) and: [ each size = 2 and: [ (each at: 1) isKindOf: DynamicBinding ] ])
+			ifFalse: [ ^ InvalidArgument signal: 'an initialization environment is an Array of { binding. value } pairs' ].
+		flat add: (each at: 1); add: (each at: 2) ].
+	self privateDeclareEnvironment: flat asArray.
+	^ somePairs
+]
+
+{ #category : #private }
+Actor class >> privateDeclareEnvironment: anArray [
+	"The actorDeclareEnvironment primitive (slice WS-MV3b): the init turn's one declaration of its actor's environment, a flat Array of binding, value pairs."
+	<primitive: #actorDeclareEnvironment>
+	^ InvalidArgument signal: 'only an actor''s init turn declares its initialization environment, once'
 ]
 
 { #category : #private }

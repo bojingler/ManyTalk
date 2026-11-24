@@ -88,9 +88,9 @@ ChangeJournal class >> uninstall [
 
 { #category : #origin }
 ChangeJournal class >> origin [
-	"The handle of the MCP workspace the current process works for — the innermost origin:during: of this process, inherited by the children it creates, and since slice WS-MV3b carried into the turns of an actor an evaluation spawned (carriedValueOf:) —, or nil (also before the boot phase made the binding)."
+	"The handle of the MCP workspace the current process works for — the innermost origin:during: of this process, inherited by the children it creates, and since slice WS-MV3b by the turns of an actor an evaluation spawned (environmentOf:origin:) —, or nil (also before the boot phase made the binding)."
 	Origin isNil ifTrue: [ ^ nil ].
-	^ Origin effectiveValue
+	^ Origin value
 ]
 
 { #category : #origin }
@@ -116,9 +116,9 @@ ChangeJournal class >> origin: aHandleOrNil writer: aWriterOrNil throughTools: a
 
 { #category : #origin }
 ChangeJournal class >> writer [
-	"Who the current process changes code for, in the journal's words — 'workspace w…', 'browser session 3', 'mcp', 'evaluation in …', 'recovery' — or nil: the innermost writer:during: of this process, inherited by the children it creates (slice WS-MV1; ADR-035 K.3: each change of the stream carries its origin) and, since slice WS-MV3b, carried into every turn of an actor an evaluation spawned (carriedValueOf:). What SystemChange records as its writer."
+	"Who the current process changes code for, in the journal's words — 'workspace w…', 'browser session 3', 'mcp', 'evaluation in …', 'recovery' — or nil: the innermost writer:during: of this process, inherited by the children it creates (slice WS-MV1; ADR-035 K.3: each change of the stream carries its origin) and, since slice WS-MV3b, by every turn of an actor an evaluation spawned, its initialization environment (environmentOf:origin:). What SystemChange records as its writer."
 	Writer isNil ifTrue: [ ^ nil ].
-	^ Writer effectiveValue
+	^ Writer value
 ]
 
 { #category : #origin }
@@ -145,15 +145,9 @@ ChangeJournal class >> isEvaluation [
 ]
 
 { #category : #origin }
-ChangeJournal class >> carriedValueOf: aBinding [
-	"The value aBinding — my writer or my origin — has in a turn that binds it not: in a turn of an actor an evaluation spawned, the evaluation's, which the actor's init turn registered with SystemChangeNotifier (ChangeJournalCarrier; slice WS-MV3b, ADR-035 K.4 item 6: an actor or a process an evaluation starts changes code for the evaluation, so that its installs are checked as the evaluation's are); otherwise aBinding's default. Outside an actor's turn the default at once; a child process inherits the bindings themselves (DynamicBinding)."
-	| actor pair |
-	(aBinding == Writer or: [ aBinding == Origin ]) ifFalse: [ ^ aBinding default ].
-	actor := Actor current.
-	actor isNil ifTrue: [ ^ aBinding default ].
-	pair := SystemChangeNotifier carriedOf: actor.
-	pair isNil ifTrue: [ ^ aBinding default ].
-	^ aBinding == Writer ifTrue: [ pair at: 1 ] ifFalse: [ pair at: 2 ]
+ChangeJournal class >> environmentOf: aWriter origin: anOriginOrNil [
+	"The initialization environment of an actor an evaluation spawned (slice WS-MV3b; spec §13.3; ChangeJournalCarrier): my writer and origin bindings with the evaluation's values, which every later turn of the actor starts with bound — and every child such a turn creates inherits —, so that the actor changes code for the evaluation."
+	^ { { Writer. aWriter }. { Origin. anOriginOrNil } }
 ]
 
 { #category : #origin }
