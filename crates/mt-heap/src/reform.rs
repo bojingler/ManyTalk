@@ -239,11 +239,7 @@ fn oop_slots(space: &Space, i: usize) -> std::ops::Range<usize> {
 impl SharedHeap {
     /// **The re-form's mark** (phase 1; see the module documentation), the world stopped and
     /// nothing moved, over the active semispace and the region, the chunk table as it stands.
-    pub(crate) fn reform_mark(
-        &self,
-        roots: &mut [&mut dyn Roots],
-        lent: &[&WorkerSlot],
-    ) -> Marked {
+    pub(crate) fn reform_mark(&self, roots: &mut [&mut dyn Roots], lent: &[&WorkerSlot]) -> Marked {
         let started = Instant::now();
         let from = self.active_space();
         let region = self.region_space();
@@ -437,10 +433,7 @@ impl SharedHeap {
                     region.store(s, map.map(o).raw());
                 }
             }
-            from.store(
-                i,
-                Header0::forwarding(region.address(at).raw()).raw(),
-            );
+            from.store(i, Header0::forwarding(region.address(at).raw()).raw());
             starts.push(at as u32);
             folded.push((i, at));
             at += words;
@@ -511,10 +504,10 @@ impl SharedHeap {
             }
             None => 0,
         };
-        // The test build's seeded defect `reform-map` (the reclaim's half): the references to the
-        // objects that lay above the new top left at their old addresses.
+        // The test build's seeded defect `reform-map` (the reclaim's half): the copy's references
+        // to the objects the slide moved left at their old addresses.
         if crate::frozen::region::seeded("reform-map") {
-            map.unmapped_from = new_top;
+            map.unmapped_from = map.dense;
         }
         *lock(&state.map) = Some(map);
         let fold_ns = ns_since(t);
@@ -567,29 +560,19 @@ impl SharedHeap {
             }
         }
         drop(map);
-        let mut outward: Vec<u32> = lock(&state.outward)
-            .iter()
-            .copied()
-            .filter(|&s| {
-                let o = Oop::from_raw(region.load(s as usize));
-                o.is_reference() && !region.covers(o.raw())
-            })
-            .collect();
+        let refers_out = |s: u32| {
+            let o = Oop::from_raw(region.load(s as usize));
+            o.is_reference() && !region.covers(o.raw())
+        };
+        let roots: Box<[u32]> = lock(&state.outward).clone();
+        let mut outward: Vec<u32> = roots.iter().copied().filter(|&s| refers_out(s)).collect();
         // The test build's seeded defect `fold-outward` (H.9): a slot kept in the list after its
         // target was folded.
         if crate::frozen::region::seeded("fold-outward")
-            && let Some(&(_, at)) = reform.folded.first()
+            && let Some(&s) = roots.iter().find(|&&s| !refers_out(s))
         {
-            let slot = reform.starts.iter().find_map(|&k| {
-                oop_slots(region, k as usize).find(|&s| {
-                    let o = Oop::from_raw(region.load(s));
-                    o.is_reference() && o == region.address(at)
-                })
-            });
-            if let Some(s) = slot {
-                outward.push(s as u32);
-                outward.sort_unstable();
-            }
+            outward.push(s);
+            outward.sort_unstable();
         }
         *lock(&state.outward) = outward.into_boxed_slice();
         *lock(&state.starts) = reform.starts;
@@ -655,7 +638,8 @@ impl SharedHeap {
         let pressed = match cause {
             Cause::CodeGarbage => false,
             Cause::Full | Cause::Requested => {
-                let knob = crate::frozen::region::reform_every().is_some_and(|every| n % every == 0);
+                let knob =
+                    crate::frozen::region::reform_every().is_some_and(|every| n % every == 0);
                 if knob {
                     false
                 } else if self.config.ceiling_words.is_some()
@@ -672,8 +656,8 @@ impl SharedHeap {
             Cause::Save | Cause::CountUp(_) | Cause::Compacting => return None,
         };
         let marked = self.reform_mark(roots, lent);
-        let tested = self.config.ceiling_words.is_some()
-            && self.compaction() != crate::Compaction::Never;
+        let tested =
+            self.config.ceiling_words.is_some() && self.compaction() != crate::Compaction::Never;
         if tested && !self.copy_fits_with_region(threads, words.saturating_sub(marked.dead_words)) {
             lock(&self.region_state().reforms).declined += 1;
             if pressed {

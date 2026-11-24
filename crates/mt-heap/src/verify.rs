@@ -515,7 +515,8 @@ impl SharedHeap {
             .load(std::sync::atomic::Ordering::Relaxed);
         if symbols < at_load {
             fault(format!(
-                "the symbol table holds {symbols} region Symbols, {at_load} at the load"
+                "the symbol table holds {symbols} region Symbols, {at_load} at the load or the \
+                 last re-form"
             ));
         }
     }

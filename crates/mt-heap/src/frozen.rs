@@ -144,7 +144,11 @@ fn index_of(space: &Space, top: usize, oop: Oop) -> Option<usize> {
         return None;
     }
     let i = ((oop.raw() - space.base) >> 3) as usize;
-    (i < top && Header0::from_raw(space.load(i)).forwarding_address().is_none()).then_some(i)
+    (i < top
+        && Header0::from_raw(space.load(i))
+            .forwarding_address()
+            .is_none())
+    .then_some(i)
 }
 
 /// The slot `k` of the pointer object at `i`, when it has one.
@@ -277,7 +281,8 @@ fn rule_step(
         && th.tag == 1
         && !binding
         && (Some(th.class) == rc.array || Some(th.class) == rc.plan);
-    (completed_value || inner_object || read_only_literal).then_some(header_inner || inner || literal)
+    (completed_value || inner_object || read_only_literal)
+        .then_some(header_inner || inner || literal)
 }
 
 /// The rule over the objects of `chunks` in `space` (every word below `top` an object's), the
@@ -436,7 +441,11 @@ pub(crate) fn fold_select(
     // Whether the object at `i` may fold at all: a live object's first word (never a discarded
     // one's forwarded header), outside the closed chunks, of tag 0 or 1.
     let eligible = |i: usize, binding_ok: bool| -> bool {
-        if Header0::from_raw(from.load(i)).forwarding_address().is_some() || in_closed(i) {
+        if Header0::from_raw(from.load(i))
+            .forwarding_address()
+            .is_some()
+            || in_closed(i)
+        {
             return false;
         }
         if !marked(i) {

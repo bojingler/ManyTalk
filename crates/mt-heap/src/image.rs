@@ -712,7 +712,8 @@ impl Heap {
                 );
                 #[cfg(all(feature = "frozen-verify", not(windows)))]
                 {
-                    *lock(&state.snapshot) = Some((0..region.top()).map(|k| region.load(k)).collect());
+                    *lock(&state.snapshot) =
+                        Some((0..region.top()).map(|k| region.load(k)).collect());
                     state
                         .table_symbols
                         .store(shared.region_table_symbols(), Ordering::Relaxed);

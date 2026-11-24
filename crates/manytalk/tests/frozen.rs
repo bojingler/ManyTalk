@@ -75,26 +75,75 @@ fn run(image: &Path, doit: &str, args: &[&str], env: &[(&str, &str)]) -> (bool, 
     )
 }
 
-/// The region's record, `RuntimeDiagnostics frozenCode`, parsed from the doit's last printed
-/// Array `#(#on 1727628 165899 19535 12.9 21.4)`: the setting, the three counts and the two times.
-type Record = (String, u64, u64, u64, f64, f64);
+/// The region's record, `RuntimeDiagnostics frozenCode`, as the doit printed it:
+/// `#(#on 1727628 165899 19535 12.9 21.4 1 0 26553 26549 #(13.2 3.0 0.1 7.5 1.4 1.2))` — the
+/// setting, the three counts, the two times, and since slice WS-FC3 the re-forms, the declined,
+/// the words reclaimed and folded, and the last re-form's pause and phases.
+#[derive(Clone, Debug, PartialEq)]
+struct Record {
+    setting: String,
+    words: u64,
+    objects: u64,
+    outward: u64,
+    form: f64,
+    load: f64,
+    reforms: u64,
+    declined: u64,
+    reclaimed: u64,
+    folded: u64,
+    /// The last re-form's `{ pause. mark. select. slide. fold. copy }` in milliseconds.
+    last: Vec<f64>,
+}
 
-fn record(stdout: &str) -> Record {
+/// Every record of the doit's last printed line, in order.
+fn records(stdout: &str) -> Vec<Record> {
     let line = stdout.lines().last().unwrap_or_default();
-    let start = line
-        .rfind("#(#")
-        .unwrap_or_else(|| panic!("no record in {stdout}"));
-    let inner = line[start + 2..].trim_end_matches(')');
-    let fields: Vec<&str> = inner.split_whitespace().collect();
-    assert_eq!(fields.len(), 6, "{line}");
-    (
-        fields[0].trim_start_matches('#').to_owned(),
-        fields[1].parse().unwrap(),
-        fields[2].parse().unwrap(),
-        fields[3].parse().unwrap(),
-        fields[4].parse().unwrap(),
-        fields[5].trim_end_matches(')').parse().unwrap(),
-    )
+    let mut out = Vec::new();
+    let mut rest = line;
+    while let Some(at) = ["#(#on ", "#(#off "]
+        .iter()
+        .filter_map(|p| rest.find(p))
+        .min()
+    {
+        let tail = &rest[at + 2..];
+        let tokens: Vec<&str> = tail.split_whitespace().take(16).collect();
+        assert!(tokens.len() >= 16, "a short record in {line}");
+        let n = |k: usize| -> u64 {
+            tokens[k]
+                .trim_end_matches(')')
+                .parse()
+                .unwrap_or_else(|_| panic!("field {k} of {line}"))
+        };
+        let f = |k: usize| -> f64 {
+            tokens[k]
+                .trim_start_matches("#(")
+                .trim_end_matches(')')
+                .parse()
+                .unwrap_or_else(|_| panic!("field {k} of {line}"))
+        };
+        out.push(Record {
+            setting: tokens[0].trim_start_matches('#').to_owned(),
+            words: n(1),
+            objects: n(2),
+            outward: n(3),
+            form: f(4),
+            load: f(5),
+            reforms: n(6),
+            declined: n(7),
+            reclaimed: n(8),
+            folded: n(9),
+            last: (10..16).map(f).collect(),
+        });
+        rest = &tail[1..];
+    }
+    out
+}
+
+/// The last record of the doit's last printed line.
+fn record(stdout: &str) -> Record {
+    records(stdout)
+        .pop()
+        .unwrap_or_else(|| panic!("no record in {stdout}"))
 }
 
 /// H.1, H.3: off by default — `#off`, no words, the region's cost 0.0, the whole load's time —,
@@ -111,8 +160,9 @@ fn the_option_forms_the_region_and_the_record_reads_it() {
         let (ok, out, err) = run(&image, DOIT, executor, &[]);
         assert!(ok, "{err}");
         assert!(out.contains("#(3000 #(#off 0 0 0 0.0 "), "{out}");
-        let (_, _, _, _, form, load) = record(&out);
-        assert!(form == 0.0 && load > 0.0, "{out}");
+        let r = record(&out);
+        assert!(r.form == 0.0 && r.load > 0.0, "{out}");
+        assert_eq!((r.reforms, r.reclaimed, r.folded), (0, 0, 0), "{out}");
         let explicit = run(
             &image,
             DOIT,
@@ -129,15 +179,20 @@ fn the_option_forms_the_region_and_the_record_reads_it() {
         );
         assert!(ok, "{err}");
         assert!(out.contains("#(3000 #(#on "), "{out}");
-        let (setting, words, objects, outward, form, load) = record(&out);
-        assert_eq!(setting, "on");
+        let r = record(&out);
+        assert_eq!(r.setting, "on");
         assert!(
-            words > 1_000_000,
+            r.words > 1_000_000,
             "the region holds most of the image: {out}"
         );
-        assert!(objects > 100_000, "{out}");
-        assert!(outward > 1_000, "{out}");
-        assert!(form > 0.0 && load > form, "{out}");
+        assert!(r.objects > 100_000, "{out}");
+        assert!(r.outward > 1_000, "{out}");
+        assert!(r.form > 0.0 && r.load > r.form, "{out}");
+        assert_eq!(
+            r.reforms, 0,
+            "a requested collection re-forms nothing: {out}"
+        );
+        assert!(r.last.iter().all(|&ms| ms == 0.0), "{out}");
     }
 }
 
@@ -414,6 +469,246 @@ fn every_seeded_defect_is_caught_by_its_verifier() {
         let (ok, out, err) = run(
             &image,
             DOIT,
+            &["--gc-frozen-code", "on"],
+            &[("MANYTALK_FROZEN_DEFECT", defect)],
+        );
+        assert!(!ok, "the defect {defect} went unnoticed: {out}{err}");
+        assert!(
+            err.contains(caught),
+            "the defect {defect} caught by another check: {err}"
+        );
+    }
+}
+
+/// The re-compile workload of ADR-033 G.6 and H.9 over the package `package`: every method of its
+/// classes, both sides, saved again from its own source `passes` times through `PackageManager`,
+/// each pass followed by `collect` (a `RuntimeDiagnostics` selector), the region's record after
+/// each; then `tail`, an expression whose answer the doit prints first.
+fn recompile(package: &str, passes: u32, collect: &str, tail: &str) -> String {
+    format!(
+        "| names report | report := OrderedCollection new. \
+         report add: RuntimeDiagnostics frozenCode. \
+         names := PackageManager classNamesInPackage: #'{package}'. \
+         1 to: {passes} do: [ :pass | \
+           names do: [ :n | | cls | cls := Smalltalk at: n. \
+             (Array with: cls with: cls class) do: [ :beh | \
+               beh methodDictionary keysAndValuesDo: [ :sel :m | \
+                 PackageManager apply: (MethodSave behavior: beh source: m sourceCode \
+                   category: m category) ifRefused: [ :answer | ^ answer ] ] ] ]. \
+           RuntimeDiagnostics {collect}. \
+           report add: RuntimeDiagnostics frozenCode ]. \
+         {{ {tail}. report asArray }}"
+    )
+}
+
+/// G.7, H.9 (slice WS-FC3; the administrator's decision D136): `RuntimeDiagnostics
+/// collectCodeGarbage` re-forms the region — the methods a recompile replaced reclaimed, the
+/// methods it installed folded in —, so that after two passes the region holds about the words it
+/// held at the load and the second re-form reclaims what the first folded; the recompiled code
+/// runs; under both executors. At `off` the request is a requested collection.
+#[test]
+fn a_request_reforms_the_region_reclaiming_replaced_code_and_folding_new_code() {
+    let Some(image) = kernel("reform") else {
+        return;
+    };
+    let doit = recompile(
+        "Kernel-Numbers",
+        2,
+        "collectCodeGarbage",
+        "((3 / 4) + (1 / 4)) printString",
+    );
+    for executor in [&[][..], &["--parallel", "--workers", "4"]] {
+        let (ok, out, err) = run(
+            &image,
+            &doit,
+            &[executor, &["--gc-frozen-code", "on"]].concat(),
+            &[],
+        );
+        assert!(ok, "{err}");
+        assert!(
+            out.contains("#('1' #(#(#on "),
+            "the recompiled code runs: {out}"
+        );
+        let r = records(&out);
+        assert_eq!(r.len(), 3, "{out}");
+        assert_eq!(
+            (r[0].reforms, r[1].reforms, r[2].reforms),
+            (0, 1, 2),
+            "{out}"
+        );
+        assert!(
+            r[1].reclaimed > 1_000 && r[1].folded > 1_000,
+            "the first re-form reclaims the replaced methods and folds the new ones: {out}"
+        );
+        let second = r[2].reclaimed - r[1].reclaimed;
+        assert!(
+            second > 1_000 && second <= r[1].folded,
+            "the second reclaims what the first folded: {out}"
+        );
+        assert!(
+            r[2].words.abs_diff(r[0].words) * 100 <= r[0].words,
+            "the region holds about its load's words: {out}"
+        );
+        assert_eq!(
+            r[2].objects.abs_diff(r[0].objects) * 100 <= r[0].objects,
+            true,
+            "{out}"
+        );
+        assert!(
+            r[2].last.iter().all(|&ms| ms > 0.0),
+            "every phase timed: {out}"
+        );
+        let (ok, out, err) = run(
+            &image,
+            &doit,
+            &[executor, &["--gc-frozen-code", "off"]].concat(),
+            &[],
+        );
+        assert!(ok, "{err}");
+        assert!(out.contains("#('1' #(#(#off 0 0 0 0.0 "), "{out}");
+        assert!(records(&out).iter().all(|r| r.reforms == 0), "{out}");
+    }
+}
+
+/// G.7, H.9: under a ceiling the region's garbage is counted in ADR-034 B.2's test — the ceiling's
+/// pressure tries a re-form where the copy fails the test with the region counted and would pass
+/// without it, and a re-form whose copy still fails it with the garbage counted is declined,
+/// counted, and the collection compacts as it would have; a request is declined so too. The run
+/// completes.
+#[test]
+fn under_a_ceiling_a_re_form_the_copy_cannot_hold_is_declined() {
+    let Some(image) = kernel("ceiling") else {
+        return;
+    };
+    let doit = recompile(
+        "Kernel-Processes",
+        1,
+        "collectGarbage. 1 to: 200 do: [ :k | Array new: 20000 ]. \
+         RuntimeDiagnostics collectCodeGarbage",
+        "3 + 4",
+    );
+    let (ok, out, err) = run(
+        &image,
+        &doit,
+        &["--gc-frozen-code", "on", "--heap-limit", "20M"],
+        &[],
+    );
+    assert!(ok, "{err}");
+    let r = record(&out);
+    assert_eq!(r.reforms, 0, "{out}");
+    assert!(
+        r.declined >= 2,
+        "the ceiling's tries and the request declined: {out}"
+    );
+}
+
+/// H.9's checks (the measuring build `frozen-knobs`, `MANYTALK_FROZEN_REFORM`): GC stress with a
+/// re-form every third collection, under both executors, copying and under `--gc-compact always`.
+#[cfg(feature = "frozen-knobs")]
+#[test]
+fn a_run_under_gc_stress_with_re_forms_passes() {
+    let Some(image) = kernel("stress-reform") else {
+        return;
+    };
+    for executor in [&[][..], &["--parallel", "--workers", "4"]] {
+        for compact in ["auto", "always"] {
+            let (ok, out, err) = run(
+                &image,
+                DOIT,
+                &[
+                    executor,
+                    &["--gc-frozen-code", "on", "--gc-compact", compact],
+                ]
+                .concat(),
+                &[
+                    ("MANYTALK_GC_STRESS", "100"),
+                    ("MANYTALK_FROZEN_REFORM", "3"),
+                ],
+            );
+            assert!(ok, "{compact}: {err}");
+            let r = record(&out);
+            assert!(r.reforms >= 10, "{compact}: {out}");
+        }
+    }
+}
+
+/// The doit of H.9's seeded defects: IDs on region methods late in the region, a global, a method
+/// replaced and a new one that reads the global installed, a re-form, the global assigned, the new
+/// method sent.
+#[cfg(feature = "frozen-verify")]
+const DEFECTS: &str = "| y | \
+    ((Smalltalk at: #ToolSession) methodDictionary values) do: [ :each | each objectId ]. \
+    Smalltalk at: #FcThreeGlobal put: 0. \
+    y := Object >> #yourself. \
+    PackageManager apply: (MethodSave behavior: Object source: y sourceCode category: y category) \
+      ifRefused: [ :a | ^ a ]. \
+    PackageManager apply: (MethodSave behavior: Object source: 'fcThreeRead ^ FcThreeGlobal' \
+      category: #fc3) ifRefused: [ :a | ^ a ]. \
+    RuntimeDiagnostics collectCodeGarbage. \
+    Smalltalk at: #FcThreeGlobal put: 1. \
+    { 3 fcThreeRead. RuntimeDiagnostics frozenCode }";
+
+/// H.9's checks (the test build `frozen-verify`): the heap and region verifiers pass a recompile
+/// with re-forms under GC stress, both executors, and the doit of the seeded defects without one.
+#[cfg(feature = "frozen-verify")]
+#[test]
+fn the_verifiers_pass_re_forms_under_gc_stress() {
+    let Some(image) = kernel("verify-reform") else {
+        return;
+    };
+    let doit = recompile("Kernel-Processes", 2, "collectCodeGarbage", "3 + 4");
+    for executor in [&[][..], &["--parallel", "--workers", "4"]] {
+        let (ok, out, err) = run(
+            &image,
+            &doit,
+            &[executor, &["--gc-frozen-code", "on"]].concat(),
+            &[
+                ("MANYTALK_GC_STRESS", "100"),
+                ("MANYTALK_FROZEN_REFORM", "4"),
+            ],
+        );
+        assert!(ok, "{err}");
+        assert!(record(&out).reforms >= 2, "{out}");
+        let (ok, out, err) = run(
+            &image,
+            DEFECTS,
+            &[executor, &["--gc-frozen-code", "on"]].concat(),
+            &[],
+        );
+        assert!(ok, "{err}");
+        let r = record(&out);
+        assert!(out.contains("#(1 #(#on "), "{out}");
+        assert!(r.reforms == 1 && r.folded > 0, "{out}");
+    }
+}
+
+/// H.9's seeded defects (the test build `frozen-verify`), each caught by the verifier that names
+/// it: a binding folded whatever its tag (the write guard at its next store), a folded object's
+/// forwarding header not followed (the heap verifier), an outward slot kept after its target was
+/// folded (the outward list's exactness), a folded Symbol dropped from the symbol table (the region
+/// verifier's count); and the reclaim's two: the copy's references to the slid objects left at their
+/// old addresses (the heap verifier) and the region's IDs carried at their old keys (its IdTable
+/// check).
+#[cfg(feature = "frozen-verify")]
+#[test]
+fn every_seeded_defect_of_the_re_form_is_caught_by_its_verifier() {
+    let Some(image) = kernel("reform-defects") else {
+        return;
+    };
+    for (defect, caught) in [
+        ("fold-tag", "a store into"),
+        ("fold-forward", "outside the active semispace"),
+        ("fold-outward", "refers into the region"),
+        ("fold-symbols", "region Symbols"),
+        (
+            "reform-map",
+            "not an object's first word in the frozen region",
+        ),
+        ("reform-ids", "the IdTable"),
+    ] {
+        let (ok, out, err) = run(
+            &image,
+            DEFECTS,
             &["--gc-frozen-code", "on"],
             &[("MANYTALK_FROZEN_DEFECT", defect)],
         );
