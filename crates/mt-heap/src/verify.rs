@@ -459,11 +459,19 @@ impl SharedHeap {
         let fault = |text: String| -> ! {
             panic!("frozen-verify (ADR-033 stage C, G.8) after {what}: {text}");
         };
-        let outward: HashSet<u32> = state.outward().iter().copied().collect();
-        let starts: HashSet<u32> = state
-            .starts
-            .get()
-            .map_or_else(HashSet::new, |s| s.iter().copied().collect());
+        // The outward slots and the objects' first words as bits over the region's words, read
+        // once for each of its 1.7 million words in the kernel image after every collection
+        // (slice WS-FC4: two hash sets made this check about ten times dearer than the heap
+        // verifier's, a parallel test past its 10 s limit under GC stress).
+        let words = region.top().max(snapshot.len());
+        let mut outward = Starts::new(words);
+        for &k in state.outward() {
+            outward.set(k as usize);
+        }
+        let mut starts = Starts::new(words);
+        for &k in state.starts.get().map_or(&[][..], |s| s) {
+            starts.set(k as usize);
+        }
         if region.top() != snapshot.len() {
             fault(format!(
                 "{} words, {} at the load",
@@ -485,15 +493,14 @@ impl SharedHeap {
         }
         for (k, &was) in snapshot.iter().enumerate() {
             let now = region.load(k);
-            let k32 = k as u32;
-            if outward.contains(&k32) {
+            if outward.get(k) {
                 let o = Oop::from_raw(now);
                 if o.is_reference() && region.covers(now) {
                     fault(format!("outward slot {k} refers into the region: {o:?}"));
                 }
                 continue;
             }
-            let same = if starts.contains(&k32) {
+            let same = if starts.get(k) {
                 (now ^ was) & !Header0::HAS_ID == 0
             } else {
                 now == was
