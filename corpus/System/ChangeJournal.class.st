@@ -127,6 +127,14 @@ ChangeJournal class >> textOfState: aPriorState [
 ]
 
 { #category : #reading }
+ChangeJournal class >> state: aStateText matches: anotherStateText [
+	"Whether two prior states' texts (textOfState:) name one state (slice WS-RJ1; J.4 item 4): equal texts, or two methods' sources with the same words — whitespace apart, since a method saved through the tools and the same method read back from its Tonel file after a rebuild differ in the whitespace between its pattern and its body (the file's form). Whitespace inside a string literal is compared as whitespace too: such a difference alone is taken for none."
+	aStateText = anotherStateText ifTrue: [ ^ true ].
+	((aStateText beginsWith: 'source:') and: [ anotherStateText beginsWith: 'source:' ]) ifFalse: [ ^ false ].
+	^ aStateText substrings = anotherStateText substrings
+]
+
+{ #category : #reading }
 ChangeJournal class >> partsText: anObject [
 	"The parts of a prior state written one way only (textOfState:)."
 	| out |

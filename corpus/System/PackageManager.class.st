@@ -762,7 +762,7 @@ PackageManager >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil 
 	prior := (ChangeJournal isRecording or: [ aPriorStateTextOrNil notNil ]) ifTrue: [ self priorStateOf: aCodeChange ] ifFalse: [ nil ].
 	aPriorStateTextOrNil isNil ifFalse: [ | now |
 		now := ChangeJournal textOfState: prior.
-		now = aPriorStateTextOrNil ifFalse: [
+		(ChangeJournal state: now matches: aPriorStateTextOrNil) ifFalse: [
 			^ CodeChangeRefusal tag: #stale text: 'the target of ', aCodeChange printString, ' is no longer as the change journal''s entry found it — then: ', (self briefState: aPriorStateTextOrNil), '; now: ', (self briefState: now) ] ].
 	writer := aWriterOrNil ifNil: [ ChangeJournal writerFor: anOriginOrNil throughTools: aToolBoolean ].
 	result := ChangeJournal origin: anOriginOrNil throughTools: aToolBoolean during: [

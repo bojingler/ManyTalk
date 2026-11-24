@@ -567,7 +567,7 @@ impl Journal {
             .map(|bytes| read::read(&bytes))
             .unwrap_or_default();
         let next_seq = reading.last_seq() + 1;
-        let next_unit = reading.last_unit().map_or(0, |u| u + 1);
+        let next_unit = self.next_unit(&reading);
         let mut record = self.record_of(next_seq, next_unit, "continued", None, pending, &[]);
         // `failed`, read by the next image's endpoint: the rewind's call answered with it.
         if let Ok(Value::Object(mut members)) = json::parse(record.as_bytes()) {
@@ -577,6 +577,28 @@ impl Journal {
         let mut state = lock(&self.state);
         state.record = record;
         state.expected.clear();
+    }
+
+    /// The next unit's number: above every unit a line names and every manifest the session's
+    /// `units/` holds (a reading stopped early, or a unit whose line a crash cut, leaves one).
+    fn next_unit(&self, reading: &Reading) -> u64 {
+        let lines = reading.last_unit().map_or(0, |u| u + 1);
+        let manifests = fs::read_dir(self.layout.units())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                entry
+                    .file_name()
+                    .to_str()?
+                    .strip_suffix(".json")?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .map(|u| u + 1)
+            .max()
+            .unwrap_or(0);
+        lines.max(manifests)
     }
 
     /// J.4 to `unit` over `reading`: the files restored, the record made.
@@ -705,7 +727,7 @@ impl Journal {
             ("reading", reading_report),
         ]);
         let next_seq = reading.last_seq() + 1;
-        let next_unit = reading.last_unit().map_or(0, |u| u + 1);
+        let next_unit = self.next_unit(reading);
         let record = self.record_of(next_seq, next_unit, "continued", Some(recovered), pending, &[]);
         {
             let mut state = lock(&self.state);
