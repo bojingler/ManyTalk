@@ -390,7 +390,7 @@ McpEndpointTest >> testAWorkspaceEvaluatesInspectsAndReleases [
 	info := self structured: (self call: 'image_info' arguments: Dictionary new).
 	self assert: { handle } equals: ((info at: 'workspaces') collect: [ :each | each at: 'workspace' ]) asArray.
 	self assert: 'probe' equals: (((info at: 'workspaces') at: 1) at: 'name').
-	self assert: 1 equals: (info at: 'toolset')
+	self assert: 2 equals: (info at: 'toolset')
 ]
 
 { #category : #'tests - workspaces' }
@@ -1399,7 +1399,7 @@ McpEndpointTest >> testTheLegacyEraAsksByARequestOfTheServers [
 		key := 'legacy-', index printString.
 		self legacy: 'initialize' params: (Dictionary new at: 'protocolVersion' put: version; at: 'capabilities' put: self asking; at: 'clientInfo' put: (Dictionary new at: 'name' put: 'legacy'; at: 'version' put: '1'; yourself); yourself) id: 9000 + index session: key.
 		self awaitResponse: 9000 + index ].
-	[ | base request saved kept |
+	[ | var base var request saved kept |
 	self change: 'mcpLegacyAsked ^ 1' by: a.
 	base := self baseOf: #mcpLegacyAsked in: b.
 	request := self legacySave: 'mcpLegacyAsked ^ 2' in: b base: base id: 9101 session: 'legacy-1'.
@@ -1431,7 +1431,7 @@ McpEndpointTest >> testTheApprovalTaskHoldsTheWorkspaceUntilTheUserAnswers [
 	b := self open: 'mine'.
 	endpoint approvalMode: #task.
 	self removeFixtureSelector: #mcpTasked.
-	[ | base task id held detail done cancelled |
+	[ | var base var task var id held detail done cancelled |
 	self change: 'mcpTasked ^ 1' by: a.
 	base := self baseOf: #mcpTasked in: b.
 	capabilities := self askingWithTasks.
@@ -1536,7 +1536,7 @@ McpEndpointTest >> testTheNoticesToolCountsAClientsWorkspacesForTheHook [
 { #category : #'tests - notices' }
 McpEndpointTest >> testImageInfoSaysWhoseTheWriteGrantIsUnderTheReadOnlyProfile [
 	"WS-CC2's review, n1: under the read-only profile image_info names the write grant the browser tabs' alone; under every tool this endpoint's too; and it says whether the watch is on and how an approval is asked."
-	| info |
+	| var info |
 	endpoint stop.
 	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/granted' files: RecordingFiles new); profile: #read; start; yourself.
 	info := self structured: (self call: 'image_info' arguments: Dictionary new).

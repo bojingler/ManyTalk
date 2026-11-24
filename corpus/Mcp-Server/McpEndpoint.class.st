@@ -1246,7 +1246,7 @@ McpEndpoint >> openWorkspace: aCall [
 			^ self fail: aCall tag: 'refused' text: 'this endpoint holds ', workspaceLimit printString, ' workspaces, none of them idle (', (self listOfWorkspaces: open), '): close one (close_workspace) or wait for one to be idle' ].
 		self close: (idle inject: idle first into: [ :oldest :each | each lastUsed < oldest lastUsed ifTrue: [ each ] ifFalse: [ oldest ] ]) ].
 	number := self nextSessionNumber.
-	workspace := McpWorkspace open: number named: (McpWorkspace safeName: (aCall argument: 'name') number: number) sourcesWriter: sourcesWriter.
+	workspace := McpWorkspace open: number named: (McpWorkspace safeName: (aCall argument: 'name') number: number) sourcesWriter: ((sourcesWriter isKindOf: ActorReference) ifTrue: [ sourcesWriter ] ifFalse: [ nil ]).
 	workspace client: (self clientOf: (aCall argument: 'client')).
 	handleNumbers at: workspace handle put: number.
 	workspaces addLast: workspace.
@@ -3719,8 +3719,8 @@ McpEndpoint >> noticesTool: aCall [
 			count > 0 ifTrue: [ counts add: { each number. count } ] ] ].
 	counts isEmpty ifTrue: [ ^ self finishForHook: aCall text: '{}' structured: (Dictionary new at: 'workspaces' put: #(); yourself) ].
 	context := StringBuilder new.
-	counts do: [ :pair |
-		context isEmpty ifFalse: [ context nextPutAll: '; ' ].
+	counts doWithIndex: [ :pair :index |
+		index > 1 ifTrue: [ context nextPutAll: '; ' ].
 		context nextPutAll: (pair at: 2) printString; nextPutAll: ((pair at: 2) = 1 ifTrue: [ ' change' ] ifFalse: [ ' changes' ]); nextPutAll: ' by other writers to code that workspace '; nextPutAll: (pair at: 1) printString; nextPutAll: ' depends on' ].
 	context nextPutAll: ': call a manytalk tool naming the workspace'.
 	text := Json render: (Dictionary new
