@@ -1,0 +1,2997 @@
+//! Supervision (ADR-035 J.6, J.9; the administrator's decision D122: J4 (a), J5 (b); slice
+//! WS-RJ2): `manytalk mcp` runs its image in a child process of the same binary and restarts it
+//! when it crashes or hangs, and `manytalk serve --project --mcp` does the same while it holds the
+//! listening socket and both tokens across the restart.
+//!
+//! # Two processes of one binary
+//!
+//! The process the client or the person starts is the **parent**. It re-executes its own binary
+//! ([`std::env::current_exe`]) with the same arguments and [`ENV`] set to `mcp` or `serve`, and
+//! that **child** runs the body (`crate::mcp::body`, WS-MC1b's seam; `serve`'s body likewise). The
+//! parent holds what outlives an image: the client's channel, the project's lock, the signals,
+//! `--trace-file`, and under `serve` the listening socket, the tokens and their files. The child
+//! takes none of them, ignores `SIGHUP`, `SIGINT` and `SIGTERM` — D127's handler, its flag unread:
+//! a terminal's Ctrl-C reaches the whole process group, and the parent decides — and stops when
+//! its standard input ends, so that a parent's death leaves no image behind.
+//!
+//! # The pipe pair
+//!
+//! The child's standard input and output carry lines with a two-byte prefix ([`Frame`]): `m ` a
+//! message (the client's, or one for it), `t ` the length of a client's line that was too long
+//! and dropped, `c ` a control line (JSON), `h ` a health line (JSON). The first line to a child
+//! is `c {"start":…}` — under `serve` with the tokens, the port and the greeting, through the pipe
+//! and never on a command line —; the child answers `c {"ready":…}` once it serves, naming the
+//! unit its change journal recovered to, and `c {"stopped":…}` at a clean stop. The child's
+//! standard error is the parent's.
+//!
+//! # The watchdog (J.6)
+//!
+//! The child's reporter thread writes a health line every [`HEALTH_EVERY`] from its first moment:
+//! the body's phase, its slices, how long ago the last ended ([`crate::mcp::HostProgress`]),
+//! whether a collection is under way and whether the host does work of its own ([`host_work`]).
+//! The parent takes the child for hung ([`Watch::verdict`]) when no line came for
+//! [`Limits::silence`]; while it serves, when no slice ended for [`Limits::slice`] with nothing
+//! under way ([`Limits::round`] with something); and ([`Tracker::check`]) when a request passed its
+//! own deadline — [`Limits::call`] for a browsing call, `evaluate`'s `timeoutSeconds` and
+//! [`Limits::margin`], `run_tests`' cap and the margin, a call naming a workspace counted from the
+//! moment the workspace begins it (C.4), every deadline held while the child builds or loads and
+//! while a request of the server's to the client is unanswered — **and** the endpoint then answered
+//! no ping within [`Limits::probe`]: a passed deadline is a question to the endpoint, which answers
+//! whatever a call waits for. A cancelled request leaves the tracker. The limits are
+//! [`LIMITS_ENV`]'s.
+//!
+//! # A crash or a hang
+//!
+//! A child that exits without its clean `stopped` line, or a hung one, is killed
+//! ([`Child::kill`]: `SIGKILL`, `TerminateProcess` on Windows; the signal before its input is
+//! closed) and waited for, and a new child starts: its body opens the change journal, which
+//! recovers the session to the last closed unit (J.4), and serves. The requests the old child had
+//! in flight are answered by the parent once the new child is ready ([`answer_line`]): a
+//! `tools/call` with a tool error, tag `restarted`, any other request with JSON-RPC's internal
+//! error. A legacy client's `initialize` and `notifications/initialized` reach the new child
+//! first, the response to the parent's copy swallowed, so that its session goes on.
+//! [`Limits::restarts`] restarts within [`Limits::window`] stop the restarting: the requests in
+//! flight are answered so, and the parent exits 1. A first child that never got ready is no
+//! restart: its status is the command's. A child whose parent vanished without a word — killed,
+//! crashed — ends at once, with no clean stop, as a killed `manytalk mcp` always ended; every
+//! orderly stop is a control line.
+//!
+//! # The held port (`serve --project --mcp`, J5 (b))
+//!
+//! The parent binds 127.0.0.1:`<port>` once and keeps it, with both tokens, across every restart
+//! ([`serve_http`]). Each child binds a private listener on 127.0.0.1 at a free port, which its
+//! host adopts into `mt-net` with a [`mt_net::Handshake`] of two secrets of 16 bytes of entropy,
+//! fresh for each child and handed to it in the start line: every connection must first send the
+//! parent's, which `mt-net` reads before it writes the child's greeting, and any other connection
+//! is closed unanswered (`mt_net::ServicePool::adopt_listener`). The parent accepts each connection
+//! on the held port, waits for a child that serves, connects to its private port, sends its secret
+//! and forwards nothing before it read the greeting and compared it in constant time — so no
+//! process that connects to the private port learns the greeting, and none that takes a dead
+//! child's port receives a request; the parent stops routing to a child before it kills or stops
+//! it. Then it copies the bytes both ways, a half-close passed on, so that a closed stream still
+//! cancels its request. A connection waits for its greeting as long as its child is the route, and
+//! a connection that waited [`Limits::accept`] while the child accepted none is a hang. A `POST
+//! /mcp` the endpoint would take (its `Host`, `Origin` and MCP token checked as D.3 has it) is
+//! tracked for its deadline and, when its child died before its answer was whole, answered by the
+//! parent once the next child serves, or the restarting stopped: a JSON response, or the last event
+//! of its event stream. Standard library alone: no foreign function, the same code on every system.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::ffi::OsString;
+use std::io::{BufReader, Read, Write};
+use std::process::{Child, ChildStdin, Command, ExitCode, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use crate::channel::{self, Channel, Feeder, MAX_LINE, Read1, Trace};
+use crate::journal::Value;
+use crate::journal::json;
+use crate::mcp::{HostProgress, Phase};
+
+/// The environment variable that makes a process a supervised child: `mcp` or `serve`, the
+/// command whose body it runs. The parent sets it; nothing else should.
+pub const ENV: &str = "MANYTALK_SUPERVISED";
+
+/// The environment variable that sets the watchdog's limits ([`Limits`]).
+pub const LIMITS_ENV: &str = "MANYTALK_SUPERVISOR_LIMITS";
+
+/// How often the child writes a health line.
+pub const HEALTH_EVERY: Duration = Duration::from_millis(200);
+/// `evaluate`'s limit when the call names none (E.4: 60 seconds).
+const EVALUATE_DEFAULT: Duration = Duration::from_secs(60);
+
+/// The watchdog's limits (J.6, J.11: judgements, each default with its reason), set by
+/// [`LIMITS_ENV`] as `name=seconds` pairs separated by commas — `silence`, `slice`, `round`,
+/// `call`, `margin`, `probe`, `accept`, `window`, and `restarts` a count —, the defaults otherwise;
+/// a debug build, which the tests run under load and Claude Code does not, triples every default
+/// time, never a time the variable sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Limits {
+    /// No line at all from the child for this long: hung (5 s: the reporter writes five lines a
+    /// second from a thread of its own, so 25 lines went missing).
+    pub silence: Duration,
+    /// While it serves, no slice of its host loop ended for this long with no collection and no
+    /// host work under way: hung (10 s: a slice is 20 ms under `mcp`, 100 ms under `serve`).
+    pub slice: Duration,
+    /// As `slice` while a collection or the host's own work — a unit's snapshot, the rewind's
+    /// comparison, the poll of the sources root — runs inside the slice (120 s: a full collection
+    /// of a large heap; hashing a large sources root).
+    pub round: Duration,
+    /// A browsing call's deadline before the parent asks the endpoint whether it is alive (30 s,
+    /// J.6).
+    pub call: Duration,
+    /// What `evaluate`'s and `run_tests`' deadlines add to their own limits (30 s).
+    pub margin: Duration,
+    /// How long the endpoint has to answer the parent's ping once a deadline passed (30 s: a
+    /// browsing call's).
+    pub probe: Duration,
+    /// How long a connection waits for the image to accept it, while no other connection is
+    /// accepted either, before the server is hung (30 s).
+    pub accept: Duration,
+    /// How many restarts within `window` stop the restarting (3, J.6).
+    pub restarts: usize,
+    /// The window `restarts` counts in (600 s, J.6's ten minutes).
+    pub window: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        let scale = if cfg!(debug_assertions) { 3 } else { 1 };
+        let seconds = |n: u64| Duration::from_secs(n * scale);
+        Limits {
+            silence: seconds(5),
+            slice: seconds(10),
+            round: seconds(120),
+            call: seconds(30),
+            margin: seconds(30),
+            probe: seconds(30),
+            accept: seconds(30),
+            restarts: 3,
+            window: Duration::from_secs(600),
+        }
+    }
+}
+
+impl Limits {
+    /// The limits [`LIMITS_ENV`] sets over the defaults; a malformed value is reported on standard
+    /// error and the defaults kept.
+    pub(crate) fn from_env() -> Limits {
+        match std::env::var(LIMITS_ENV) {
+            Ok(text) if !text.trim().is_empty() => Limits::parse(&text).unwrap_or_else(|error| {
+                errln!("manytalk: {LIMITS_ENV}: {error}; the defaults stay");
+                Limits::default()
+            }),
+            _ => Limits::default(),
+        }
+    }
+
+    /// Reads `name=seconds,…` over the defaults.
+    pub(crate) fn parse(text: &str) -> Result<Limits, String> {
+        let mut limits = Limits::default();
+        for pair in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            let (name, value) = pair
+                .split_once('=')
+                .ok_or_else(|| format!("`{pair}` is no name=value"))?;
+            let number: f64 = value
+                .trim()
+                .parse()
+                .ok()
+                .filter(|n: &f64| n.is_finite() && *n > 0.0)
+                .ok_or_else(|| format!("`{value}` is no positive number"))?;
+            let time = Duration::from_secs_f64(number);
+            match name.trim() {
+                "silence" => limits.silence = time,
+                "slice" => limits.slice = time,
+                "round" => limits.round = time,
+                "call" => limits.call = time,
+                "margin" => limits.margin = time,
+                "probe" => limits.probe = time,
+                "accept" => limits.accept = time,
+                "window" => limits.window = time,
+                "restarts" if number.fract() == 0.0 => limits.restarts = number as usize,
+                other => return Err(format!("`{other}` names no limit")),
+            }
+        }
+        Ok(limits)
+    }
+}
+
+/// Work of the host's own inside a slice — a unit's snapshot, the rewind's comparison of the
+/// sources root (and WS-MV5's poll) —, which the child's reporter tells its parent, so that a
+/// slice spent hashing a large sources root is not taken for a stuck host loop ([`host_work`]).
+static HOST_WORK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Runs `f` as host work ([`HOST_WORK`]).
+pub(crate) fn host_work<T>(f: impl FnOnce() -> T) -> T {
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            HOST_WORK.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+    HOST_WORK.fetch_add(1, Ordering::AcqRel);
+    let _done = Done;
+    f()
+}
+
+/// How long a child waits for its start line.
+const START_LIMIT: Duration = Duration::from_secs(30);
+/// The longest line from a child: the image's replies are bounded (E.6), far below it.
+const CHILD_LINE: usize = 64 << 20;
+
+/// Which command's body a child runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// `manytalk mcp`'s.
+    Mcp,
+    /// `manytalk serve --project --mcp`'s.
+    Serve,
+}
+
+impl Role {
+    /// The value of [`ENV`].
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Mcp => "mcp",
+            Role::Serve => "serve",
+        }
+    }
+}
+
+/// The role this process plays as a supervised child, read from [`ENV`]; `None` for the process
+/// a person or a client started.
+pub fn child_role() -> Option<Role> {
+    match std::env::var(ENV).ok().as_deref() {
+        Some("mcp") => Some(Role::Mcp),
+        Some("serve") => Some(Role::Serve),
+        _ => None,
+    }
+}
+
+// ----------------------------------------------------------------------------------------------
+// The frames of the pipe pair.
+
+const MESSAGE: &[u8] = b"m ";
+const TOO_LONG: &[u8] = b"t ";
+const CONTROL: &[u8] = b"c ";
+const HEALTH: &[u8] = b"h ";
+
+/// One line of the pipe pair, its prefix read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Frame {
+    /// `m `: a message.
+    Message(Vec<u8>),
+    /// `t `: the length of a client's line too long, which the parent dropped.
+    TooLong(usize),
+    /// `c `: a control line.
+    Control(Value),
+    /// `h `: a health line.
+    Health(Value),
+}
+
+impl Frame {
+    /// Reads one line (its line end dropped); `None` for a line no frame starts.
+    pub(crate) fn read(line: &[u8]) -> Option<Frame> {
+        let (prefix, rest) = (line.get(..2)?, &line[2..]);
+        match prefix {
+            MESSAGE => Some(Frame::Message(rest.to_vec())),
+            TOO_LONG => std::str::from_utf8(rest)
+                .ok()?
+                .trim()
+                .parse()
+                .ok()
+                .map(Frame::TooLong),
+            CONTROL => json::parse(rest).ok().map(Frame::Control),
+            HEALTH => json::parse(rest).ok().map(Frame::Health),
+            _ => None,
+        }
+    }
+}
+
+/// Drops a line's line end.
+fn trimmed(mut line: Vec<u8>) -> Vec<u8> {
+    while line.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+        line.pop();
+    }
+    line
+}
+
+/// A child's standard output, shared by its channel's writer thread, its reporter and its control
+/// lines: each frame written whole under the lock.
+#[derive(Clone)]
+pub(crate) struct FramedOut {
+    out: Arc<Mutex<Box<dyn Write + Send>>>,
+    broken: Arc<AtomicBool>,
+}
+
+impl FramedOut {
+    /// Over this process's standard output.
+    pub(crate) fn stdout() -> FramedOut {
+        FramedOut::over(Box::new(std::io::stdout()))
+    }
+
+    fn over(out: Box<dyn Write + Send>) -> FramedOut {
+        FramedOut {
+            out: Arc::new(Mutex::new(out)),
+            broken: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn frame(&self, prefix: &[u8], line: &[u8]) -> std::io::Result<()> {
+        let mut out = self.out.lock().unwrap_or_else(PoisonError::into_inner);
+        let written = out
+            .write_all(prefix)
+            .and_then(|()| out.write_all(line))
+            .and_then(|()| out.write_all(b"\n"))
+            .and_then(|()| out.flush());
+        if written.is_err() {
+            self.broken.store(true, Ordering::Release);
+        }
+        written
+    }
+
+    /// Writes a control line.
+    pub(crate) fn control(&self, value: &Value) {
+        let _ = self.frame(CONTROL, json::render(value).as_bytes());
+    }
+
+    fn health(&self, value: &Value) -> std::io::Result<()> {
+        self.frame(HEALTH, json::render(value).as_bytes())
+    }
+
+    /// A writer for the child's channel: each line written becomes a message frame.
+    pub(crate) fn messages(&self) -> MessageWriter {
+        MessageWriter {
+            out: self.clone(),
+            buffer: Vec::new(),
+        }
+    }
+}
+
+/// The child channel's writer ([`FramedOut::messages`]): what the channel's writer thread writes —
+/// a message, its line feed, a flush — sent as one message frame per line.
+pub(crate) struct MessageWriter {
+    out: FramedOut,
+    buffer: Vec<u8>,
+}
+
+impl Write for MessageWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.buffer.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        while let Some(at) = self.buffer.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = self.buffer.drain(..=at).collect();
+            self.out.frame(MESSAGE, &line[..line.len() - 1])?;
+        }
+        Ok(())
+    }
+}
+
+// ----------------------------------------------------------------------------------------------
+// The child's side.
+
+/// The flag D127's handler sets in a child; nothing reads it (the parent decides).
+static IGNORED: AtomicBool = AtomicBool::new(false);
+
+/// The flag the parent's `stop` control line sets in a child: its channel's input ends at once,
+/// as a signal ends it (the signal's limit for the stop, `crate::mcp::STOP_AFTER_SIGNAL`).
+pub(crate) static CHILD_STOP: AtomicBool = AtomicBool::new(false);
+
+/// What a child's control lines from its parent do, besides the start.
+#[derive(Clone, Default)]
+pub(crate) struct ChildControl {
+    /// Set by `{"stop":…}`.
+    pub stop: Arc<AtomicBool>,
+}
+
+/// A child's link to its parent: its framed standard output, the start line, its controls.
+pub(crate) struct ChildLink {
+    /// The start line's object.
+    pub start: Value,
+    /// The child's standard output.
+    pub out: FramedOut,
+    /// What the control lines set.
+    pub control: ChildControl,
+}
+
+/// The child's start: D127's handler installed with its flag unread, its standard input read by
+/// a demultiplexer thread — messages to `feeder` when there is one (an `mcp` child), control lines
+/// to [`ChildControl`] — and the start line waited for.
+pub(crate) fn child_start(feeder: Option<Feeder>) -> Result<ChildLink, String> {
+    if cfg!(unix) && !mt_platform::on_termination(&IGNORED) {
+        errln!("manytalk: the supervised child cannot ignore SIGHUP, SIGINT and SIGTERM");
+    }
+    let out = FramedOut::stdout();
+    let control = ChildControl::default();
+    let (started, start) = mpsc::channel::<Value>();
+    let stop = Arc::clone(&control.stop);
+    let spawned = std::thread::Builder::new()
+        .name("supervised-input".to_string())
+        .spawn(move || demultiplex(std::io::stdin(), feeder.as_ref(), &started, &stop));
+    if spawned.is_err() {
+        return Err("cannot read the parent's pipe".to_string());
+    }
+    let start = start
+        .recv_timeout(START_LIMIT)
+        .map_err(|_| "no start line came from the supervisor".to_string())?;
+    Ok(ChildLink {
+        start,
+        out,
+        control,
+    })
+}
+
+/// The child's demultiplexer: every line of its standard input read, its frame handed on; the end
+/// of the input (the parent closed the pipe, or died) ends the channel's input and stops.
+fn demultiplex<R: Read>(
+    reader: R,
+    feeder: Option<&Feeder>,
+    started: &Sender<Value>,
+    stop: &AtomicBool,
+) {
+    let mut reader = BufReader::new(reader);
+    let mut told = false;
+    loop {
+        match channel::read_line(&mut reader, MAX_LINE + MESSAGE.len()) {
+            Ok(Some(Read1::Line(line))) => match Frame::read(&trimmed(line)) {
+                Some(Frame::Message(message)) => {
+                    if let Some(feeder) = feeder {
+                        feeder.line(message);
+                    }
+                }
+                Some(Frame::TooLong(length)) => {
+                    if let Some(feeder) = feeder {
+                        feeder.too_long(length);
+                    }
+                }
+                Some(Frame::Control(value)) => {
+                    if let Some(start) = value.get("start") {
+                        let _ = started.send(start.clone());
+                    } else if let Some(how) = value.get("stop") {
+                        // The parent's word: a signal's stop ends the input at once, the end
+                        // of the client's input after what was queued.
+                        told = true;
+                        if how.as_str() == Some("signal") {
+                            CHILD_STOP.store(true, Ordering::Release);
+                        }
+                        stop.store(true, Ordering::Release);
+                        if let Some(feeder) = feeder {
+                            feeder.end();
+                        }
+                    }
+                }
+                Some(Frame::Health(_)) | None => {}
+            },
+            Ok(Some(Read1::TooLong(length))) => {
+                if let Some(feeder) = feeder {
+                    feeder.too_long(length.saturating_sub(MESSAGE.len()));
+                }
+            }
+            Ok(None) | Err(_) => break,
+        }
+    }
+    if !told {
+        // The parent is gone without a word — killed or crashed —: the image ends at once, as its
+        // parent did, with no clean stop, as a killed `manytalk mcp` or `serve` always ended (the
+        // journal keeps no stop line, so the next start recovers the session, J.4); a child left
+        // stopping would write on while the next start takes the project.
+        errln!("manytalk: the supervising process is gone; the image ends at once");
+        std::process::exit(1);
+    }
+    stop.store(true, Ordering::Release);
+    if let Some(feeder) = feeder {
+        feeder.end();
+    }
+}
+
+/// What a child's `ready` line carries beside its unit — `serve`'s private port —, set by the body
+/// before it serves.
+pub(crate) type ReadyExtra = Arc<Mutex<Vec<(String, Value)>>>;
+
+/// Starts the child's reporter thread, from the child's first moment: a health line every
+/// [`HEALTH_EVERY`] from `progress`, and the `ready` line once the body serves; it ends when the
+/// body stopped or the parent is gone.
+pub(crate) fn report_health(
+    out: &FramedOut,
+    progress: &Arc<HostProgress>,
+    ready_extra: ReadyExtra,
+) {
+    let out = out.clone();
+    let progress = Arc::clone(progress);
+    let _ = std::thread::Builder::new()
+        .name("supervised-health".to_string())
+        .spawn(move || {
+            let mut ready = false;
+            // A collection seen in the last two seconds counts as one under way: the 200 ms
+            // sampling never reads the gap between two collections of one slice as a stuck loop.
+            let mut last_round: Option<Instant> = None;
+            loop {
+                let reading = progress.reading();
+                if reading.round_open || progress.collections_now() != reading.collections {
+                    last_round = Some(Instant::now());
+                }
+                let round = last_round.is_some_and(|at| at.elapsed() < Duration::from_secs(2));
+                let host = HOST_WORK.load(Ordering::Acquire) > 0;
+                if !ready && reading.phase == Phase::Serving {
+                    ready = true;
+                    let mut fields = vec![(
+                        "unit".to_string(),
+                        progress.recovered_unit().map_or(Value::Null, Value::count),
+                    )];
+                    fields.extend(
+                        ready_extra
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .iter()
+                            .cloned(),
+                    );
+                    out.control(&Value::object([("ready", Value::Object(fields))]));
+                }
+                let line = Value::object([
+                    ("phase", Value::str(phase_name(reading.phase))),
+                    ("slices", Value::count(reading.slices)),
+                    (
+                        "sinceSlice",
+                        reading
+                            .since_last_slice
+                            .map_or(Value::Null, |d| Value::count(d.as_millis())),
+                    ),
+                    ("round", Value::Bool(round)),
+                    ("hostWork", Value::Bool(host)),
+                ]);
+                if out.health(&line).is_err() || reading.phase == Phase::Stopped {
+                    return;
+                }
+                std::thread::sleep(HEALTH_EVERY);
+            }
+        });
+}
+
+fn phase_name(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Starting => "starting",
+        Phase::Building => "building",
+        Phase::Loading => "loading",
+        Phase::Serving => "serving",
+        Phase::Stopping => "stopping",
+        Phase::Stopped => "stopped",
+    }
+}
+
+fn phase_of(name: &str) -> Phase {
+    match name {
+        "building" => Phase::Building,
+        "loading" => Phase::Loading,
+        "serving" => Phase::Serving,
+        "stopping" => Phase::Stopping,
+        "stopped" => Phase::Stopped,
+        _ => Phase::Starting,
+    }
+}
+
+/// The `manytalk mcp` child: the body over a channel fed from the parent's pipe (WS-MC1b's seam),
+/// its health reported, its stop told.
+pub(crate) fn mcp_child(
+    config: impl FnOnce(&Value) -> Result<crate::mcp::Body, String>,
+) -> ExitCode {
+    let out = FramedOut::stdout();
+    let (channel, feeder) = Channel::fed(out.messages(), Some(&CHILD_STOP), None);
+    let link = match child_start(Some(feeder)) {
+        Ok(link) => link,
+        Err(message) => {
+            errln!("manytalk mcp: {message}");
+            return ExitCode::from(1);
+        }
+    };
+    let body = match config(&link.start) {
+        Ok(body) => body,
+        Err(message) => {
+            errln!("manytalk mcp: {message}");
+            return ExitCode::from(1);
+        }
+    };
+    let progress = Arc::new(HostProgress::default());
+    report_health(&link.out, &progress, ReadyExtra::default());
+    let code = crate::mcp::body(&body, &channel, &progress);
+    link.out.control(&Value::object([(
+        "stopped",
+        Value::object([("clean", Value::Bool(code == ExitCode::SUCCESS))]),
+    )]));
+    code
+}
+
+/// The start line's floor (the batch's seam with WS-MV5; ADR-035 K.7, K6 (b)): the parent took the
+/// project's marker and says whether its child writes — `"writes": true` when it holds the marker,
+/// else `"writes": false` and `"readOnly"`, the writer in words.
+pub(crate) fn floor_fields(read_only: Option<&str>) -> Vec<(String, Value)> {
+    match read_only {
+        None => vec![("writes".to_string(), Value::Bool(true))],
+        Some(writer) => vec![
+            ("writes".to_string(), Value::Bool(false)),
+            ("readOnly".to_string(), Value::str(writer)),
+        ],
+    }
+}
+
+/// Fail-safe (the batch's re-check): a child writes only when its start line says, explicitly,
+/// `"writes": true` and names no writer; anything else — the field missing, another value, a
+/// `readOnly` beside it — serves read-only, naming the writer the line names, or saying that the
+/// line named none. Answers the read-only words, `None` for a child that writes.
+pub(crate) fn read_only_word(start: &Value) -> Option<String> {
+    let writes = matches!(start.get("writes"), Some(Value::Bool(true)));
+    if writes && start.get("readOnly").is_none() {
+        return None;
+    }
+    Some(start.get("readOnly").and_then(Value::as_str).map_or_else(
+        || "the supervisor did not say that this process writes the project".to_string(),
+        str::to_string,
+    ))
+}
+
+/// The `restarted` word a start line carries for the host's words (`image_info`), if any.
+pub(crate) fn restarted_word(start: &Value) -> Option<String> {
+    start
+        .get("restarted")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+// ----------------------------------------------------------------------------------------------
+// The parent's side: the children.
+
+/// What the threads of the parent tell its loop.
+enum Event {
+    /// A line of the client's (`mcp`).
+    Client(Read1),
+    /// The client's input ended (or broke).
+    ClientEnd,
+    /// A frame of child `generation`.
+    Child(u64, Frame),
+    /// Child `generation`'s standard output ended.
+    ChildEnd(u64),
+    /// Child `generation`'s endpoint answered the parent's ping `key` over HTTP (`serve`).
+    Pong(u64, String),
+}
+
+/// A child the parent started.
+struct Running {
+    generation: u64,
+    child: Child,
+    /// The queue of its standard input's writer thread; dropping it closes the pipe.
+    input: Option<Sender<Vec<u8>>>,
+    ready: bool,
+    stopped_cleanly: bool,
+    /// What the parent sends first on a connection to its private listener (`serve`; empty for
+    /// `mcp`).
+    secret: Vec<u8>,
+    /// What its private listener answers it with (`serve`; empty for `mcp`).
+    greeting: Vec<u8>,
+}
+
+impl Running {
+    /// Sends one frame to the child's standard input (through its writer thread, so that a hung
+    /// child never holds the parent up).
+    fn send(&self, prefix: &[u8], line: &[u8]) {
+        if let Some(input) = &self.input {
+            let mut framed = Vec::with_capacity(prefix.len() + line.len() + 1);
+            framed.extend_from_slice(prefix);
+            framed.extend_from_slice(line);
+            framed.push(b'\n');
+            let _ = input.send(framed);
+        }
+    }
+
+    fn control(&self, value: &Value) {
+        self.send(CONTROL, json::render(value).as_bytes());
+    }
+
+    /// Closes the child's standard input: its stop.
+    fn close_input(&mut self) {
+        self.input = None;
+    }
+
+    /// Kills the child and waits for it: the signal first, then its input closed, so that the
+    /// child never reads the end of its input as its parent's death and says so (the review's
+    /// n10).
+    fn kill(&mut self) -> Option<ExitStatus> {
+        let _ = self.child.kill();
+        self.input = None;
+        self.child.wait().ok()
+    }
+}
+
+/// Starts child `generation` of `role` with `start`: the same binary and arguments, [`ENV`] set,
+/// its standard input and output piped to two threads of the parent's, its standard error the
+/// parent's.
+fn spawn_child(
+    role: Role,
+    generation: u64,
+    start: &Value,
+    events: &Sender<Event>,
+) -> Result<Running, String> {
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("cannot find this program to start its child: {error}"))?;
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let mut command = Command::new(exe);
+    command
+        .args(args)
+        .env(ENV, role.name())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    // On Windows the child is a process group of its own (`CREATE_NEW_PROCESS_GROUP`, std's
+    // `creation_flags`), so that a console's Ctrl-C, which reaches every process attached to the
+    // console, reaches the parent alone, as the child's ignored `SIGINT` does elsewhere; untested
+    // until slice WS-MC4's visit.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("cannot start the image's process: {error}"))?;
+    let stdin = child.stdin.take().expect("piped");
+    let stdout = child.stdout.take().expect("piped");
+    let (input, lines) = mpsc::channel::<Vec<u8>>();
+    let _ = std::thread::Builder::new()
+        .name("supervisor-to-child".to_string())
+        .spawn(move || write_child(stdin, &lines));
+    let sender = events.clone();
+    let _ = std::thread::Builder::new()
+        .name("supervisor-from-child".to_string())
+        .spawn(move || read_child(stdout, generation, &sender));
+    let running = Running {
+        generation,
+        child,
+        input: Some(input),
+        ready: false,
+        stopped_cleanly: false,
+        secret: start
+            .get("expect")
+            .and_then(Value::as_str)
+            .map(|g| g.as_bytes().to_vec())
+            .unwrap_or_default(),
+        greeting: start
+            .get("greeting")
+            .and_then(Value::as_str)
+            .map(|g| g.as_bytes().to_vec())
+            .unwrap_or_default(),
+    };
+    running.control(&Value::object([("start", start.clone())]));
+    Ok(running)
+}
+
+fn write_child(mut stdin: ChildStdin, lines: &Receiver<Vec<u8>>) {
+    for line in lines {
+        if stdin.write_all(&line).and_then(|()| stdin.flush()).is_err() {
+            return;
+        }
+    }
+}
+
+fn read_child<R: Read>(stdout: R, generation: u64, events: &Sender<Event>) {
+    let mut reader = BufReader::new(stdout);
+    loop {
+        match channel::read_line(&mut reader, CHILD_LINE) {
+            Ok(Some(Read1::Line(line))) => {
+                if let Some(frame) = Frame::read(&trimmed(line))
+                    && events.send(Event::Child(generation, frame)).is_err()
+                {
+                    return;
+                }
+            }
+            Ok(Some(Read1::TooLong(length))) => {
+                errln!(
+                    "manytalk: a line of {length} bytes from the image's process is longer than {CHILD_LINE}; it is dropped"
+                );
+            }
+            Ok(None) | Err(_) => break,
+        }
+    }
+    let _ = events.send(Event::ChildEnd(generation));
+}
+
+// ----------------------------------------------------------------------------------------------
+// The watchdog.
+
+/// What the parent knows of a child's health.
+#[derive(Debug)]
+pub(crate) struct Watch {
+    limits: Limits,
+    last_line: Instant,
+    phase: Phase,
+    since_slice: Option<Duration>,
+    round: bool,
+    host_work: bool,
+}
+
+impl Watch {
+    fn new(limits: Limits, now: Instant) -> Watch {
+        Watch {
+            limits,
+            last_line: now,
+            phase: Phase::Starting,
+            since_slice: None,
+            round: false,
+            host_work: false,
+        }
+    }
+
+    /// Any line from the child: it is alive.
+    fn heard(&mut self, now: Instant) {
+        self.last_line = now;
+    }
+
+    /// A health line.
+    fn health(&mut self, line: &Value, now: Instant) {
+        self.last_line = now;
+        self.phase = phase_of(line.get("phase").and_then(Value::as_str).unwrap_or(""));
+        self.since_slice = line
+            .get("sinceSlice")
+            .and_then(Value::as_int)
+            .and_then(|ms| u64::try_from(ms).ok())
+            .map(Duration::from_millis);
+        self.round = matches!(line.get("round"), Some(Value::Bool(true)));
+        self.host_work = matches!(line.get("hostWork"), Some(Value::Bool(true)));
+    }
+
+    /// Whether the child serves: the deadlines of the requests run.
+    fn serving(&self) -> bool {
+        self.phase == Phase::Serving
+    }
+
+    /// Why the child is hung, if it is (the module documentation).
+    pub(crate) fn verdict(&self, now: Instant) -> Option<String> {
+        let silent = now.saturating_duration_since(self.last_line);
+        if silent > self.limits.silence {
+            return Some(format!(
+                "no line came from its process for {} s",
+                silent.as_secs()
+            ));
+        }
+        if self.phase == Phase::Serving
+            && let Some(since) = self.since_slice
+        {
+            let busy = self.round || self.host_work;
+            let limit = if busy {
+                self.limits.round
+            } else {
+                self.limits.slice
+            };
+            if since > limit {
+                return Some(format!(
+                    "no slice of its host loop ended for {} s{}",
+                    since.as_secs(),
+                    if self.round {
+                        " (a collection's pause included)"
+                    } else if self.host_work {
+                        " (the host's own work included)"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+        }
+        None
+    }
+}
+
+// ----------------------------------------------------------------------------------------------
+// The requests in flight.
+
+/// A request of the client's that the parent forwarded and no response answered yet.
+#[derive(Clone, Debug)]
+pub(crate) struct Request {
+    /// What names the request: its id as JSON text over stdio, its connection over HTTP.
+    key: String,
+    /// The id.
+    id: Value,
+    /// The method.
+    method: String,
+    /// A `tools/call`'s tool.
+    tool: Option<String>,
+    /// The workspace a `tools/call` names.
+    workspace: Option<String>,
+    /// Whether the request is of the modern revision (its `_meta` names one).
+    modern: bool,
+    /// Its progress token as JSON text.
+    progress: Option<String>,
+    /// How long it may take once started.
+    limit: Duration,
+    /// The child it went to.
+    generation: u64,
+    /// When its deadline started counting; `None` while a call before it in its workspace waits
+    /// (C.4: one call at a time is in a workspace's session).
+    started: Option<Instant>,
+    /// Whether its answer began (an event stream over HTTP): alive, its deadline no longer runs,
+    /// and it holds its workspace until its answer ends.
+    answering: bool,
+}
+
+impl Request {
+    /// A request's line read: `None` for a notification, a response or what does not read.
+    fn of(line: &[u8], generation: u64, limits: &Limits, cap: Duration) -> Option<Request> {
+        let value = json::parse(line).ok()?;
+        let id = value.get("id")?.clone();
+        let method = value.get("method")?.as_str()?.to_string();
+        let params = value.get("params");
+        let arguments = params.and_then(|p| p.get("arguments"));
+        let tool = (method == "tools/call")
+            .then(|| params.and_then(|p| p.get("name")).and_then(Value::as_str))
+            .flatten()
+            .map(str::to_string);
+        let workspace = arguments
+            .and_then(|a| a.get("workspace"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let meta = params.and_then(|p| p.get("_meta"));
+        let modern = meta
+            .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
+            .is_some();
+        let progress = meta.and_then(|m| m.get("progressToken")).map(json::render);
+        let limit = match tool.as_deref() {
+            Some("evaluate") => {
+                arguments
+                    .and_then(|a| a.get("timeoutSeconds"))
+                    .and_then(Value::as_int)
+                    .and_then(|s| u64::try_from(s).ok())
+                    .map_or(EVALUATE_DEFAULT, Duration::from_secs)
+                    + limits.margin
+            }
+            Some("run_tests") => cap + limits.margin,
+            _ => limits.call,
+        };
+        Some(Request {
+            key: json::render(&id),
+            id,
+            method,
+            tool,
+            workspace,
+            modern,
+            progress,
+            limit,
+            generation,
+            started: None,
+            answering: false,
+        })
+    }
+
+    fn describe(&self) -> String {
+        match &self.tool {
+            Some(tool) => format!("tools/call {tool}"),
+            None => self.method.clone(),
+        }
+    }
+}
+
+/// What the deadlines say ([`Tracker::check`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Check {
+    /// Nothing is overdue, or the endpoint was asked and may still answer.
+    Fine,
+    /// A request is past its deadline: ask the endpoint whether it is alive (a ping), for this
+    /// reason.
+    Probe(String),
+    /// The endpoint answered no ping within its limit: hung, for this reason.
+    Hung(String),
+}
+
+/// The requests in flight and what the client's session needs carried to a new child (the
+/// module documentation). A request past its deadline does not kill the image by itself: the
+/// parent asks the endpoint whether it is alive — a `ping` it answers whatever a call waits for,
+/// a workspace's earlier call, an approval in Claude Code's dialog or the browser page, a long
+/// evaluation —, and only an endpoint that does not answer within [`Limits::probe`] is hung;
+/// one that answers starts the overdue deadlines again.
+#[derive(Debug, Default)]
+pub(crate) struct Tracker {
+    limits: Limits,
+    requests: Vec<Request>,
+    /// The requests a dead child left, answered once a new one is ready.
+    held: Vec<Request>,
+    /// The ids, as JSON text, of the server's requests to the client not yet answered.
+    server_requests: BTreeSet<String>,
+    /// The client's `initialize` line, and its `notifications/initialized`.
+    initialize: Option<Vec<u8>>,
+    initialized: Option<Vec<u8>>,
+    /// The ids of responses to swallow: those to the parent's copies of `initialize` and its
+    /// pings.
+    swallow: BTreeSet<String>,
+    /// Since when the deadlines are held.
+    held_since: Option<Instant>,
+    /// `run_tests`' cap of a whole run (E.4).
+    cap: Duration,
+    /// The parent's ping in flight: its key, when it was sent, and why.
+    probe: Option<(String, Instant, String)>,
+    /// The pings sent so far.
+    probes: u64,
+}
+
+impl Tracker {
+    fn new(limits: Limits, cap: Duration) -> Tracker {
+        Tracker {
+            limits,
+            cap,
+            ..Tracker::default()
+        }
+    }
+
+    /// A request goes in at `now`: its deadline counts from now unless an earlier call of its
+    /// workspace is still in flight.
+    fn add(&mut self, mut request: Request, now: Instant) {
+        let waits = request.workspace.is_some()
+            && self
+                .requests
+                .iter()
+                .any(|r| r.workspace == request.workspace);
+        request.started = (!waits).then_some(now);
+        self.requests.retain(|r| r.key != request.key);
+        self.requests.push(request);
+    }
+
+    /// The request `key` ended — answered, cancelled, its connection gone —: it leaves, and the
+    /// next call of its workspace starts counting now (C.4).
+    fn finish(&mut self, key: &str, now: Instant) {
+        if let Some(at) = self.requests.iter().position(|r| r.key == key) {
+            let finished = self.requests.remove(at);
+            if finished.workspace.is_some()
+                && let Some(next) = self
+                    .requests
+                    .iter_mut()
+                    .find(|r| r.workspace == finished.workspace && r.started.is_none())
+            {
+                next.started = Some(now);
+            }
+        }
+        self.held.retain(|r| r.key != key);
+    }
+
+    /// The answer of request `key` began: alive; it keeps its workspace until it ends.
+    fn answering(&mut self, key: &str) {
+        if let Some(request) = self.requests.iter_mut().find(|r| r.key == key) {
+            request.answering = true;
+        }
+    }
+
+    /// A line of the client's, about to go to child `generation`.
+    fn client_line(&mut self, line: &[u8], generation: u64, now: Instant) {
+        let Ok(value) = json::parse(line) else {
+            return;
+        };
+        match (value.get("method").and_then(Value::as_str), value.get("id")) {
+            (Some("initialize"), Some(_)) => self.initialize = Some(line.to_vec()),
+            (Some("notifications/initialized"), None) => self.initialized = Some(line.to_vec()),
+            (Some("notifications/cancelled"), None) => {
+                // The client gave the request up: nothing more is sent for it, by the image (E.4)
+                // or by the parent at a crash, and its deadline is gone (the review's M2).
+                if let Some(id) = value.get("params").and_then(|p| p.get("requestId")) {
+                    self.finish(&json::render(id), now);
+                }
+                return;
+            }
+            (None, Some(id)) => {
+                // The client's answer to a request of the server's (an elicitation).
+                self.server_requests.remove(&json::render(id));
+                return;
+            }
+            _ => {}
+        }
+        if let Some(request) = Request::of(line, generation, &self.limits, self.cap) {
+            self.add(request, now);
+        }
+    }
+
+    /// A message of the child's for the client: whether it goes on to the client (a response to the
+    /// parent's own `initialize` or ping does not).
+    fn child_message(&mut self, line: &[u8], now: Instant) -> bool {
+        let Ok(value) = json::parse(line) else {
+            return true;
+        };
+        match (value.get("method").and_then(Value::as_str), value.get("id")) {
+            (None, Some(id)) => {
+                let key = json::render(id);
+                if self.probe.as_ref().is_some_and(|(probe, ..)| *probe == key) {
+                    self.probe_answered(now);
+                    return false;
+                }
+                if self.swallow.remove(&key) {
+                    return false;
+                }
+                self.finish(&key, now);
+            }
+            (Some("notifications/progress"), None) => {
+                let token = value
+                    .get("params")
+                    .and_then(|p| p.get("progressToken"))
+                    .map(json::render);
+                if let Some(request) = self
+                    .requests
+                    .iter_mut()
+                    .find(|r| r.progress.is_some() && r.progress == token)
+                    && let Some(started) = &mut request.started
+                {
+                    // A progress notification: the call is alive; its deadline counts from now.
+                    *started = (*started).max(now);
+                }
+            }
+            (Some(_), Some(id)) => {
+                self.server_requests.insert(json::render(id));
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Holds or releases the deadlines: held while the child does not serve or a request of the
+    /// server's waits for the client, the time held added back when they run again.
+    fn hold(&mut self, serving: bool, now: Instant) {
+        let held = !serving || !self.server_requests.is_empty();
+        match (held, self.held_since) {
+            (true, None) => self.held_since = Some(now),
+            (false, Some(since)) => {
+                let paused = now.saturating_duration_since(since);
+                for request in &mut self.requests {
+                    if let Some(started) = &mut request.started {
+                        *started += paused;
+                    }
+                }
+                self.held_since = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// The request past its deadline, if one is.
+    pub(crate) fn overdue(&self, now: Instant) -> Option<String> {
+        if self.held_since.is_some() {
+            return None;
+        }
+        self.requests.iter().find_map(|request| {
+            let started = request.started.filter(|_| !request.answering)?;
+            (now.saturating_duration_since(started) > request.limit).then(|| {
+                format!(
+                    "{} got no answer within {} s",
+                    request.describe(),
+                    request.limit.as_secs()
+                )
+            })
+        })
+    }
+
+    /// What the deadlines say at `now`: a ping wanted, the endpoint hung, or nothing.
+    pub(crate) fn check(&mut self, now: Instant) -> Check {
+        if let Some((_, sent, why)) = &self.probe {
+            if self.held_since.is_none() && now.saturating_duration_since(*sent) > self.limits.probe
+            {
+                return Check::Hung(format!(
+                    "{why}, and the endpoint answered no ping within {} s",
+                    self.limits.probe.as_secs()
+                ));
+            }
+            return Check::Fine;
+        }
+        match self.overdue(now) {
+            Some(why) => Check::Probe(why),
+            None => Check::Fine,
+        }
+    }
+
+    /// The parent's ping went out at `now` for `why`: its key, whose answer is swallowed.
+    fn probe_sent(&mut self, key: String, now: Instant, why: String) {
+        self.probes += 1;
+        self.probe = Some((key, now, why));
+    }
+
+    /// The next ping's key.
+    fn probe_key(&self, generation: u64) -> String {
+        format!("manytalk-supervisor-ping-{generation}-{}", self.probes + 1)
+    }
+
+    /// The endpoint answered the ping: alive; every deadline that passed counts again from now.
+    fn probe_answered(&mut self, now: Instant) {
+        self.probe = None;
+        for request in &mut self.requests {
+            if let Some(started) = &mut request.started
+                && now.saturating_duration_since(*started) > request.limit
+            {
+                *started = now;
+            }
+        }
+    }
+
+    /// Child `generation` is gone: its requests are held for the answer.
+    fn child_gone(&mut self, generation: u64) {
+        let (gone, kept): (Vec<Request>, Vec<Request>) = self
+            .requests
+            .drain(..)
+            .partition(|r| r.generation <= generation);
+        self.held.extend(gone);
+        self.requests = kept;
+        self.server_requests.clear();
+        self.swallow.clear();
+        self.held_since = None;
+        self.probe = None;
+    }
+
+    /// The lines a new child is sent first, so that a legacy client's session goes on: its
+    /// `initialize` under an id of the parent's (whose response is swallowed) and its
+    /// `notifications/initialized`.
+    fn replay(&mut self, generation: u64) -> Vec<Vec<u8>> {
+        let mut lines = Vec::new();
+        if let Some(initialize) = &self.initialize
+            && let Ok(Value::Object(mut members)) = json::parse(initialize)
+        {
+            let id = Value::str(format!("manytalk-supervisor-initialize-{generation}"));
+            for (key, value) in &mut members {
+                if key == "id" {
+                    *value = id.clone();
+                }
+            }
+            self.swallow.insert(json::render(&id));
+            lines.push(json::render(&Value::Object(members)).into_bytes());
+            if let Some(initialized) = &self.initialized {
+                lines.push(initialized.clone());
+            }
+        }
+        lines
+    }
+
+    /// The held requests, taken.
+    fn take_held(&mut self) -> Vec<Request> {
+        std::mem::take(&mut self.held)
+    }
+}
+
+/// The answer to `request`, which a dead child left in flight: a tool error for a `tools/call`
+/// (tag `restarted`), JSON-RPC's internal error for any other request (J.6).
+pub(crate) fn answer_line(request: &Request, text: &str) -> Vec<u8> {
+    let message = if request.method == "tools/call" {
+        let mut result = vec![
+            (
+                "content".to_string(),
+                Value::Array(vec![Value::object([
+                    ("type", Value::str("text")),
+                    ("text", Value::str(text)),
+                ])]),
+            ),
+            (
+                "structuredContent".to_string(),
+                Value::object([(
+                    "error",
+                    Value::object([("tag", Value::str("restarted")), ("text", Value::str(text))]),
+                )]),
+            ),
+            ("isError".to_string(), Value::Bool(true)),
+        ];
+        if request.modern {
+            result.push(("resultType".to_string(), Value::str("complete")));
+            result.push((
+                "_meta".to_string(),
+                Value::object([(
+                    "io.modelcontextprotocol/serverInfo",
+                    Value::object([
+                        ("name", Value::str("manytalk")),
+                        ("version", Value::str(env!("CARGO_PKG_VERSION"))),
+                    ]),
+                )]),
+            ));
+        }
+        Value::object([
+            ("jsonrpc", Value::str("2.0")),
+            ("id", request.id.clone()),
+            ("result", Value::Object(result)),
+        ])
+    } else {
+        Value::object([
+            ("jsonrpc", Value::str("2.0")),
+            ("id", request.id.clone()),
+            (
+                "error",
+                Value::object([("code", Value::Int(-32603)), ("message", Value::str(text))]),
+            ),
+        ])
+    };
+    json::render(&message).into_bytes()
+}
+
+/// What the answers to the held requests say: what happened, and how the image came back.
+fn restart_text(what: &str, unit: Option<u64>, project: bool) -> String {
+    let recovery = match (unit, project) {
+        (Some(unit), _) => format!(
+            "its session was recovered to unit {unit} of the change journal — the files as they \
+             were then, the methods evaluations installed installed again, what followed offered \
+             (replay_entry, replay_unit); the next reply carries the recovery's report"
+        ),
+        (None, true) => "it was built afresh from the project's files".to_string(),
+        (None, false) => "it was started afresh: what lived only in the image is gone".to_string(),
+    };
+    format!(
+        "The image {what}; it was restarted and {recovery}. Every workspace was closed: open a \
+         workspace (open_workspace). This call was not completed: make it again if it is still \
+         wanted."
+    )
+}
+
+/// What the answers say when the restarting stopped.
+fn given_up_text(what: &str, limits: &Limits) -> String {
+    format!(
+        "The image {what} and was not restarted: {} restarts within {} s stop the restarting \
+         (ADR-035 J.6). Reconnect the server (in Claude Code, /mcp) to start it afresh; its start \
+         recovers the session from the change journal.",
+        limits.restarts,
+        limits.window.as_secs()
+    )
+}
+
+/// A restart's count within the window, and whether the restarting stops: [`Limits::restarts`]
+/// restarts within [`Limits::window`].
+#[derive(Debug, Default)]
+pub(crate) struct Restarts(VecDeque<Instant>);
+
+impl Restarts {
+    /// Asks for one more restart at `now`: `true` when it may be made (and counts it).
+    pub(crate) fn allow(&mut self, limits: &Limits, now: Instant) -> bool {
+        while self
+            .0
+            .front()
+            .is_some_and(|at| now.saturating_duration_since(*at) >= limits.window)
+        {
+            self.0.pop_front();
+        }
+        if self.0.len() >= limits.restarts {
+            return false;
+        }
+        self.0.push_back(now);
+        true
+    }
+
+    fn count(&self) -> usize {
+        self.0.len()
+    }
+}
+
+/// Removes what a gone child left under the project's build directory: a read-only process's
+/// image, which WS-MV5 names by its process's pid (`<name>.readonly-<pid>.mtimage`) and which a
+/// child that was killed never removed (the review's seam with WS-MV5).
+fn remove_child_leftovers(build: Option<&std::path::Path>, pid: u32) {
+    let Some(build) = build else {
+        return;
+    };
+    let suffix = format!(".readonly-{pid}.mtimage");
+    if let Ok(entries) = std::fs::read_dir(build) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().ends_with(&suffix) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------------------------
+// `manytalk mcp`'s parent.
+
+/// What the parent of `manytalk mcp` serves with.
+pub(crate) struct McpParent {
+    /// The flag `SIGHUP`, `SIGINT` and `SIGTERM` set (D127).
+    pub termination: &'static AtomicBool,
+    /// `--trace-file`'s trace.
+    pub trace: Option<Arc<Trace>>,
+    /// The project's build directory, when a project is served (its journal recovers).
+    pub build: Option<std::path::PathBuf>,
+    /// What the start line carries beside the restart — WS-MV5's `readOnly`, the parent's word on
+    /// whether the child writes.
+    pub start: Vec<(String, Value)>,
+}
+
+/// How the parent's loop ends.
+enum Ending {
+    /// With this code.
+    Code(ExitCode),
+}
+
+/// The parent of `manytalk mcp` (the module documentation): the client's channel over standard
+/// input and output, the child started and restarted. Answers the command's exit code.
+pub(crate) fn mcp(parent: &McpParent) -> ExitCode {
+    let limits = Limits::from_env();
+    let (events, inbox) = mpsc::channel::<Event>();
+    // The client's output: a writer thread, as the unsupervised command's.
+    let (client, _) = Channel::fed(std::io::stdout(), None, parent.trace.clone());
+    {
+        let events = events.clone();
+        let trace = parent.trace.clone();
+        let spawned = std::thread::Builder::new()
+            .name("mcp-input".to_string())
+            .spawn(move || read_client(std::io::stdin(), &events, trace.as_ref()));
+        if spawned.is_err() {
+            errln!("manytalk mcp: cannot read standard input");
+            return ExitCode::from(1);
+        }
+    }
+    let mut state = Parent {
+        role: Role::Mcp,
+        events,
+        limits,
+        tracker: Tracker::new(limits, Duration::from_secs(1500)),
+        restarts: Restarts::default(),
+        generation: 0,
+        project: parent.build.is_some(),
+        build: parent.build.clone(),
+        start: parent.start.clone(),
+        ever_ready: false,
+        watch: Watch::new(limits, Instant::now()),
+        restarting: None,
+    };
+    let mut running = match state.spawn(None) {
+        Ok(running) => running,
+        Err(message) => {
+            errln!("manytalk mcp: {message}");
+            return ExitCode::from(1);
+        }
+    };
+    let Ending::Code(code) = state.serve(&mut running, &inbox, &client, parent.termination);
+    let _ = client.output.close(Duration::from_millis(500));
+    code
+}
+
+/// The parent's reader of the client's standard input: each line, at most [`MAX_LINE`] kept, as an
+/// event, traced; the end as one.
+fn read_client<R: Read>(reader: R, events: &Sender<Event>, trace: Option<&Arc<Trace>>) {
+    let mut reader = BufReader::new(reader);
+    loop {
+        match channel::read_line(&mut reader, MAX_LINE) {
+            Ok(Some(Read1::Line(line))) => {
+                let line = trimmed(line);
+                if line.iter().all(u8::is_ascii_whitespace) {
+                    continue;
+                }
+                if let Some(trace) = trace {
+                    trace.note('<', &line);
+                }
+                if events.send(Event::Client(Read1::Line(line))).is_err() {
+                    return;
+                }
+            }
+            Ok(Some(Read1::TooLong(length))) => {
+                errln!(
+                    "manytalk mcp: an input line of {length} bytes is longer than {MAX_LINE}; it is dropped and answered as a parse error"
+                );
+                if events.send(Event::Client(Read1::TooLong(length))).is_err() {
+                    return;
+                }
+            }
+            Ok(None) | Err(_) => break,
+        }
+    }
+    let _ = events.send(Event::ClientEnd);
+}
+
+/// The parent's state across its children.
+struct Parent {
+    role: Role,
+    events: Sender<Event>,
+    limits: Limits,
+    tracker: Tracker,
+    restarts: Restarts,
+    generation: u64,
+    project: bool,
+    build: Option<std::path::PathBuf>,
+    start: Vec<(String, Value)>,
+    ever_ready: bool,
+    watch: Watch,
+    /// What the last restart was for, until its child is ready.
+    restarting: Option<String>,
+}
+
+/// How long the parent waits for its child's stop after the client went away: the child's own
+/// limit and a margin.
+fn stop_wait(signal: bool) -> Duration {
+    if signal {
+        crate::mcp::STOP_AFTER_SIGNAL + Duration::from_millis(150)
+    } else {
+        crate::mcp::STOP_AFTER_INPUT + Duration::from_secs(1)
+    }
+}
+
+/// A fresh secret of 16 bytes of operating-system entropy, as hex.
+fn fresh_secret() -> Result<String, String> {
+    mt_net::entropy::session_token().map_err(|error| format!("cannot draw a secret: {error}"))
+}
+
+impl Parent {
+    /// Starts the next child, after `restarted` (why) for a restart.
+    fn spawn(&mut self, restarted: Option<&str>) -> Result<Running, String> {
+        self.generation += 1;
+        let mut start: Vec<(String, Value)> = self.start.clone();
+        if self.role == Role::Serve {
+            // Two secrets of this child's alone (the module documentation, "The held port"): the
+            // parent's, which proves the parent to the child's listener, and the child's
+            // greeting, which proves the child to the parent.
+            start.push(("expect".to_string(), Value::str(fresh_secret()?)));
+            start.push(("greeting".to_string(), Value::str(fresh_secret()?)));
+        }
+        if let Some(why) = restarted {
+            start.push((
+                "restarted".to_string(),
+                Value::str(format!(
+                    "after the image {why} (restart {} of at most {} within {} s)",
+                    self.restarts.count(),
+                    self.limits.restarts,
+                    self.limits.window.as_secs()
+                )),
+            ));
+        }
+        let running = spawn_child(
+            self.role,
+            self.generation,
+            &Value::Object(start),
+            &self.events,
+        )?;
+        for line in self.tracker.replay(self.generation) {
+            running.send(MESSAGE, &line);
+        }
+        errln!(
+            "manytalk {}: the image runs in process {} (supervised by process {})",
+            self.role.name(),
+            running.child.id(),
+            std::process::id()
+        );
+        self.watch = Watch::new(self.limits, Instant::now());
+        Ok(running)
+    }
+
+    fn serve(
+        &mut self,
+        running: &mut Running,
+        inbox: &Receiver<Event>,
+        client: &Channel,
+        termination: &AtomicBool,
+    ) -> Ending {
+        // `Some((deadline, signal))` once the client went away and the child was told to stop.
+        let mut stopping: Option<(Instant, bool)> = None;
+        loop {
+            let event = inbox.recv_timeout(Duration::from_millis(100));
+            let now = Instant::now();
+            if stopping.is_none() && termination.load(Ordering::Acquire) {
+                running.control(&Value::object([("stop", Value::str("signal"))]));
+                running.close_input();
+                stopping = Some((now + stop_wait(true), true));
+            }
+            // The client's reader of standard output went away: a stop, as the end of the input.
+            if stopping.is_none() && client.output.is_broken() {
+                running.control(&Value::object([("stop", Value::str("input"))]));
+                running.close_input();
+                stopping = Some((now + stop_wait(false), false));
+            }
+            match event {
+                Ok(Event::Client(Read1::Line(line))) => {
+                    if stopping.is_none() {
+                        self.tracker.client_line(&line, running.generation, now);
+                        running.send(MESSAGE, &line);
+                    }
+                }
+                Ok(Event::Client(Read1::TooLong(length))) => {
+                    if stopping.is_none() {
+                        running.send(TOO_LONG, length.to_string().as_bytes());
+                    }
+                }
+                Ok(Event::ClientEnd) => {
+                    if stopping.is_none() {
+                        running.control(&Value::object([("stop", Value::str("input"))]));
+                        running.close_input();
+                        stopping = Some((now + stop_wait(false), false));
+                    }
+                }
+                Ok(Event::Child(generation, frame)) if generation == running.generation => {
+                    self.watch.heard(now);
+                    match frame {
+                        Frame::Message(message) => {
+                            if self.tracker.child_message(&message, now) {
+                                let _ = client.output.write_line(&message);
+                            }
+                        }
+                        Frame::Health(line) => self.watch.health(&line, now),
+                        Frame::Control(control) => {
+                            if let Some(ready) = control.get("ready") {
+                                running.ready = true;
+                                self.ever_ready = true;
+                                let unit = ready
+                                    .get("unit")
+                                    .and_then(Value::as_int)
+                                    .and_then(|u| u64::try_from(u).ok());
+                                if let Some(why) = self.restarting.take() {
+                                    let text = restart_text(&why, unit, self.project);
+                                    for request in self.tracker.take_held() {
+                                        let _ =
+                                            client.output.write_line(&answer_line(&request, &text));
+                                    }
+                                }
+                            } else if let Some(stopped) = control.get("stopped") {
+                                // A body that failed (its endpoint stopped serving) is a crash.
+                                running.stopped_cleanly =
+                                    matches!(stopped.get("clean"), Some(Value::Bool(true)));
+                            }
+                        }
+                        Frame::TooLong(_) => {}
+                    }
+                }
+                Ok(Event::Child(..)) => {}
+                Ok(Event::ChildEnd(generation)) if generation == running.generation => {
+                    let status = running.child.wait().ok();
+                    if stopping.is_some() || running.stopped_cleanly {
+                        // The client's stop, or the image stopped on its own cleanly.
+                        return Ending::Code(exit_code_of(status));
+                    }
+                    let what = match status {
+                        Some(status) => format!("crashed (its process ended: {status})"),
+                        None => "crashed".to_string(),
+                    };
+                    match self.restart(running, &what, client) {
+                        Some(ending) => return ending,
+                        None => continue,
+                    }
+                }
+                Ok(Event::ChildEnd(_) | Event::Pong(..)) => {}
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Ending::Code(ExitCode::from(1)),
+            }
+            if let Some((deadline, signal)) = &mut stopping {
+                // C.3: a stop during the start acts between its steps — the build and the load
+                // run to their end first —, so the signal's limit counts once the child serves.
+                // The end of the input lets the child answer what was queued before it: its own
+                // limit counts from its input's end, which the parent sees as its phase
+                // `stopping`. A child that falls silent meanwhile is hung all the same.
+                let hung = self.watch.verdict(now);
+                let started_stop = matches!(self.watch.phase, Phase::Stopping | Phase::Stopped);
+                if hung.is_none() && (!running.ready || (!*signal && !started_stop)) {
+                    *deadline = (*deadline).max(now + stop_wait(*signal));
+                }
+                let (deadline, signal) = (*deadline, *signal);
+                if let Some(why) = hung {
+                    running.kill();
+                    errln!("manytalk mcp: the image hung during its stop ({why})");
+                    return Ending::Code(ExitCode::from(1));
+                }
+                if now >= deadline {
+                    running.kill();
+                    errln!(
+                        "manytalk mcp: the image did not finish its stop within {} ms",
+                        stop_wait(signal).as_millis()
+                    );
+                    return Ending::Code(ExitCode::from(1));
+                }
+                continue;
+            }
+            self.tracker.hold(self.watch.serving(), now);
+            let hung = match self.watch.verdict(now) {
+                Some(why) => Some(why),
+                None => match self.tracker.check(now) {
+                    Check::Fine => None,
+                    Check::Probe(why) => {
+                        // A deadline passed: is the endpoint alive? Its answer is swallowed.
+                        errln!("manytalk mcp: {why}; asking the endpoint whether it is alive");
+                        let key = self.tracker.probe_key(running.generation);
+                        let ping = Value::object([
+                            ("jsonrpc", Value::str("2.0")),
+                            ("id", Value::str(&key)),
+                            ("method", Value::str("ping")),
+                        ]);
+                        running.send(MESSAGE, json::render(&ping).as_bytes());
+                        self.tracker
+                            .probe_sent(json::render(&Value::str(&key)), now, why);
+                        None
+                    }
+                    Check::Hung(why) => Some(why),
+                },
+            };
+            if let Some(why) = hung {
+                let what = format!("hung ({why})");
+                if let Some(ending) = self.restart(running, &what, client) {
+                    return ending;
+                }
+            }
+        }
+    }
+
+    /// After child `running` crashed or hung: killed — a crashed one is gone already —, and a new
+    /// child, or the end when the restarting stops or the first start failed.
+    fn restart(&mut self, running: &mut Running, what: &str, client: &Channel) -> Option<Ending> {
+        let status = running.kill();
+        remove_child_leftovers(self.build.as_deref(), running.child.id());
+        if !self.ever_ready {
+            // A first start that failed (a build error, a project that does not load): no restart.
+            return Some(Ending::Code(exit_code_of(status)));
+        }
+        self.tracker.child_gone(running.generation);
+        errln!("manytalk {}: the image {what}", self.role.name());
+        if !self.restarts.allow(&self.limits, Instant::now()) {
+            errln!(
+                "manytalk {}: {} restarts within {} s: the restarting stops",
+                self.role.name(),
+                self.limits.restarts,
+                self.limits.window.as_secs()
+            );
+            let text = given_up_text(what, &self.limits);
+            for request in self.tracker.take_held() {
+                let _ = client.output.write_line(&answer_line(&request, &text));
+            }
+            return Some(Ending::Code(ExitCode::from(1)));
+        }
+        match self.spawn(Some(what)) {
+            Ok(next) => {
+                errln!(
+                    "manytalk {}: restarting it (restart {} of at most {} within {} s)",
+                    self.role.name(),
+                    self.restarts.count(),
+                    self.limits.restarts,
+                    self.limits.window.as_secs()
+                );
+                *running = next;
+                // The held requests are answered once this child is ready, naming the latest
+                // cause.
+                self.restarting = Some(what.to_string());
+                None
+            }
+            Err(message) => {
+                errln!("manytalk {}: {message}", self.role.name());
+                let text = given_up_text(what, &self.limits);
+                for request in self.tracker.take_held() {
+                    let _ = client.output.write_line(&answer_line(&request, &text));
+                }
+                Some(Ending::Code(ExitCode::from(1)))
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------------------------
+// `manytalk serve --project --mcp`'s parent: the held port.
+
+/// What the caller announced once the first child was ready ([`serve_http`]).
+pub(crate) enum Announced {
+    /// Serving: the flag a watched standard input sets for a clean stop, if one is watched.
+    Serving(Option<Arc<AtomicBool>>),
+    /// The command ends with this code (the serving line's reader went away).
+    End(ExitCode),
+}
+
+/// How long a connection on the held port waits for a child that serves.
+const ROUTE_WAIT: Duration = Duration::from_secs(300);
+/// How long an answer to a request a dead child left waits for the next child.
+const ANSWER_WAIT: Duration = Duration::from_secs(600);
+/// How long one attempt to connect to, or to read the greeting of, the private port lasts before
+/// the parent looks at its route again.
+const HOP_STEP: Duration = Duration::from_secs(1);
+/// The most of a `POST /mcp` the proxy keeps to answer it should its child die: a head and the
+/// 1 MiB body bound (D.3).
+const CAPTURE: usize = (1 << 20) + (16 << 10);
+
+/// The child a connection goes to.
+#[derive(Clone, Debug)]
+struct Route {
+    port: u16,
+    /// What the parent sends first.
+    secret: Vec<u8>,
+    /// What the child's listener answers with.
+    greeting: Vec<u8>,
+    generation: u64,
+    unit: Option<u64>,
+}
+
+/// What the proxy's connections share with the parent's loop.
+#[derive(Debug, Default)]
+struct ProxyState {
+    /// The child that serves, once ready; cleared before a kill and at a stop (the review's M1).
+    route: Option<Route>,
+    /// Whether it serves now (its deadlines run).
+    serving: bool,
+    /// What happened to each child that is gone.
+    gone: std::collections::BTreeMap<u64, String>,
+    /// Why the restarting stopped, once it did.
+    given_up: Option<String>,
+    /// The parent stops: no connection waits any more.
+    closed: bool,
+    /// The `POST /mcp` requests in flight, by connection: their deadlines, one call at a time per
+    /// workspace (C.4; the review's M4).
+    tracker: Tracker,
+    /// The connections waiting for the child to accept them, by number, since when (m8).
+    waiting: std::collections::BTreeMap<u64, Instant>,
+    /// When the child last accepted a connection (its greeting read).
+    last_accept: Option<Instant>,
+    /// The connections' numbers.
+    connections: u64,
+}
+
+#[derive(Debug, Default)]
+struct Proxy {
+    state: Mutex<ProxyState>,
+    changed: std::sync::Condvar,
+}
+
+impl Proxy {
+    fn update<T>(&self, change: impl FnOnce(&mut ProxyState) -> T) -> T {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let answer = change(&mut state);
+        self.changed.notify_all();
+        answer
+    }
+
+    /// Waits up to `limit` for a state `pick` answers something for.
+    fn wait<T>(
+        &self,
+        limit: Duration,
+        mut pick: impl FnMut(&ProxyState) -> Option<T>,
+    ) -> Option<T> {
+        let deadline = Instant::now() + limit;
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(found) = pick(&state) {
+                return Some(found);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            state = self
+                .changed
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// Whether `route` is still the one connections go to.
+    fn current(&self, route: &Route) -> bool {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        !state.closed
+            && state
+                .route
+                .as_ref()
+                .is_some_and(|now| now.generation == route.generation)
+    }
+}
+
+/// What the held port checks of a request (D.3) before the parent tracks or answers it: its port,
+/// for `Host` and `Origin`, and the MCP token.
+#[derive(Clone, Debug)]
+struct Gate {
+    port: u16,
+    token: Option<String>,
+}
+
+/// The parent of `manytalk serve --project --mcp` (J5 (b); the module documentation): `listener`
+/// the port it holds, `start` what every child's start line carries (the port, the tokens), each
+/// child given two secrets of its own; `announce` called once, when the first child is ready —
+/// the token files, the serving line —, answers how the command goes on. Answers the exit code.
+pub(crate) fn serve_http(
+    listener: std::net::TcpListener,
+    start: Vec<(String, Value)>,
+    build: Option<std::path::PathBuf>,
+    token: Option<String>,
+    mut announce: impl FnMut() -> Result<Announced, String>,
+) -> Result<ExitCode, String> {
+    let limits = Limits::from_env();
+    let gate = Gate {
+        port: listener
+            .local_addr()
+            .map_err(|error| error.to_string())?
+            .port(),
+        token,
+    };
+    let (events, inbox) = mpsc::channel::<Event>();
+    let proxy = Arc::new(Proxy::default());
+    proxy.update(|state| state.tracker = Tracker::new(limits, Duration::from_secs(240)));
+    let mut parent = Parent {
+        role: Role::Serve,
+        events: events.clone(),
+        limits,
+        tracker: Tracker::new(limits, Duration::from_secs(240)),
+        restarts: Restarts::default(),
+        generation: 0,
+        project: build.is_some(),
+        build,
+        start,
+        ever_ready: false,
+        watch: Watch::new(limits, Instant::now()),
+        restarting: None,
+    };
+    let mut running = parent.spawn(None)?;
+    {
+        let proxy = Arc::clone(&proxy);
+        let gate = gate.clone();
+        let project = parent.project;
+        std::thread::Builder::new()
+            .name("supervisor-accept".to_string())
+            .spawn(move || accept(&listener, &proxy, &gate, project, limits))
+            .map_err(|error| format!("cannot accept on the held port: {error}"))?;
+    }
+    let mut stop: Option<Arc<AtomicBool>> = None;
+    let mut stop_sent = false;
+    let result = loop {
+        let event = inbox.recv_timeout(Duration::from_millis(100));
+        let now = Instant::now();
+        if !stop_sent
+            && stop
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Acquire))
+        {
+            // No new connection goes to a child that stops (the review's M1).
+            proxy.update(|state| state.route = None);
+            running.control(&Value::object([("stop", Value::str("input"))]));
+            stop_sent = true;
+        }
+        let mut hung: Option<String> = None;
+        match event {
+            Ok(Event::Child(generation, frame)) if generation == running.generation => {
+                parent.watch.heard(now);
+                match frame {
+                    Frame::Health(line) => {
+                        parent.watch.health(&line, now);
+                        let serving = parent.watch.serving();
+                        proxy.update(|state| state.serving = serving);
+                    }
+                    Frame::Control(control) => {
+                        if let Some(ready) = control.get("ready") {
+                            running.ready = true;
+                            let port = ready
+                                .get("privatePort")
+                                .and_then(Value::as_int)
+                                .and_then(|p| u16::try_from(p).ok());
+                            let Some(port) = port else {
+                                break Err("the image's child named no private port".to_string());
+                            };
+                            errln!(
+                                "manytalk serve: the image's process {} serves on its private port {port}",
+                                running.child.id()
+                            );
+                            let route = Route {
+                                port,
+                                secret: running.secret.clone(),
+                                greeting: running.greeting.clone(),
+                                generation: running.generation,
+                                unit: ready
+                                    .get("unit")
+                                    .and_then(Value::as_int)
+                                    .and_then(|u| u64::try_from(u).ok()),
+                            };
+                            proxy.update(|state| {
+                                if !stop_sent {
+                                    state.route = Some(route);
+                                }
+                                state.serving = true;
+                                state.last_accept = Some(now);
+                            });
+                            parent.restarting = None;
+                            if !parent.ever_ready {
+                                parent.ever_ready = true;
+                                match announce() {
+                                    Ok(Announced::Serving(flag)) => stop = flag,
+                                    Ok(Announced::End(code)) => {
+                                        running.control(&Value::object([(
+                                            "stop",
+                                            Value::str("input"),
+                                        )]));
+                                        running.close_input();
+                                        let _ = running.child.wait();
+                                        break Ok(code);
+                                    }
+                                    Err(message) => {
+                                        running.kill();
+                                        break Err(message);
+                                    }
+                                }
+                            }
+                        } else if let Some(stopped) = control.get("stopped") {
+                            // A server that failed (its listener's serving chain ended) is a
+                            // crash; a clean stop — the stop line, Stop server… — ends the command.
+                            running.stopped_cleanly =
+                                matches!(stopped.get("clean"), Some(Value::Bool(true)));
+                        }
+                    }
+                    Frame::Message(_) | Frame::TooLong(_) => {}
+                }
+            }
+            Ok(Event::ChildEnd(generation)) if generation == running.generation => {
+                let status = running.child.wait().ok();
+                proxy.update(|state| state.route = None);
+                if stop_sent || running.stopped_cleanly || !parent.ever_ready {
+                    // A clean stop — the stop line, Stop server… —, or a first start that failed.
+                    break Ok(exit_code_of(status));
+                }
+                let what = match status {
+                    Some(status) => format!("crashed (its process ended: {status})"),
+                    None => "crashed".to_string(),
+                };
+                if let Some(code) = parent.restart_http(&mut running, &what, &proxy)? {
+                    break Ok(code);
+                }
+                continue;
+            }
+            Ok(Event::Pong(generation, key)) if generation == running.generation => {
+                proxy.update(|state| {
+                    if state
+                        .tracker
+                        .probe
+                        .as_ref()
+                        .is_some_and(|(probe, ..)| *probe == key)
+                    {
+                        state.tracker.probe_answered(now);
+                    }
+                });
+            }
+            Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break Ok(ExitCode::from(1)),
+        }
+        if let Some(why) = parent.watch.verdict(now) {
+            if !parent.ever_ready || stop_sent {
+                // Hung at its start or in its stop: the command ends.
+                proxy.update(|state| state.route = None);
+                running.kill();
+                errln!("manytalk serve: the image hung ({why})");
+                break Ok(ExitCode::from(1));
+            }
+            hung = Some(why);
+        }
+        if hung.is_none() && !stop_sent && running.ready {
+            let serving = parent.watch.serving();
+            let check = proxy.update(|state| {
+                // m8: a connection waited for the child to accept it while it accepted none.
+                if serving
+                    && let Some(oldest) = state.waiting.values().min()
+                    && now.saturating_duration_since(*oldest) > limits.accept
+                    && state
+                        .last_accept
+                        .is_none_or(|at| now.saturating_duration_since(at) > limits.accept)
+                {
+                    return Check::Hung(format!(
+                        "it accepted no connection for {} s while one waited",
+                        limits.accept.as_secs()
+                    ));
+                }
+                state.tracker.hold(serving, now);
+                state.tracker.check(now)
+            });
+            match check {
+                Check::Fine => {}
+                Check::Probe(why) => {
+                    errln!("manytalk serve: {why}; asking the endpoint whether it is alive");
+                    let key = proxy.update(|state| {
+                        let key = state.tracker.probe_key(running.generation);
+                        state.tracker.probe_sent(key.clone(), now, why);
+                        key
+                    });
+                    let route = proxy.update(|state| state.route.clone());
+                    if let Some(route) = route {
+                        let (gate, events) = (gate.clone(), events.clone());
+                        let _ = std::thread::Builder::new()
+                            .name("supervisor-ping".to_string())
+                            .spawn(move || ping(&route, &gate, &key, limits, &events));
+                    }
+                }
+                Check::Hung(why) => hung = Some(why),
+            }
+        }
+        if let Some(why) = hung {
+            let what = format!("hung ({why})");
+            if let Some(code) = parent.restart_http(&mut running, &what, &proxy)? {
+                break Ok(code);
+            }
+        }
+    };
+    proxy.update(|state| {
+        state.closed = true;
+        state.route = None;
+    });
+    result
+}
+
+impl Parent {
+    /// After the `serve` child `running` crashed or hung: the route cleared before the kill — no
+    /// new connection goes to its port, which another process could take once it is free (the
+    /// review's M1) —, killed, and a new child, or the end when the restarting stops (`Some` exit
+    /// code). The requests its connections held are answered by those connections once the next
+    /// child is ready, or the restarting stopped.
+    fn restart_http(
+        &mut self,
+        running: &mut Running,
+        what: &str,
+        proxy: &Proxy,
+    ) -> Result<Option<ExitCode>, String> {
+        proxy.update(|state| {
+            state.route = None;
+            state.serving = false;
+        });
+        running.kill();
+        remove_child_leftovers(self.build.as_deref(), running.child.id());
+        let gone = running.generation;
+        proxy.update(|state| {
+            state.gone.insert(gone, what.to_string());
+            state.tracker.child_gone(gone);
+            let _ = state.tracker.take_held();
+            state.last_accept = None;
+        });
+        errln!("manytalk serve: the image {what}");
+        if !self.restarts.allow(&self.limits, Instant::now()) {
+            errln!(
+                "manytalk serve: {} restarts within {} s: the restarting stops",
+                self.limits.restarts,
+                self.limits.window.as_secs()
+            );
+            proxy.update(|state| state.given_up = Some(what.to_string()));
+            return Ok(Some(ExitCode::from(1)));
+        }
+        *running = self.spawn(Some(what))?;
+        errln!(
+            "manytalk serve: restarting it (restart {} of at most {} within {} s); the port and both tokens stay",
+            self.restarts.count(),
+            self.limits.restarts,
+            self.limits.window.as_secs()
+        );
+        Ok(None)
+    }
+}
+
+/// The held port's acceptor: each connection handed to a thread of its own.
+fn accept(
+    listener: &std::net::TcpListener,
+    proxy: &Arc<Proxy>,
+    gate: &Gate,
+    project: bool,
+    limits: Limits,
+) {
+    for connection in listener.incoming() {
+        let Ok(client) = connection else {
+            continue;
+        };
+        let number = proxy.update(|state| {
+            state.connections += 1;
+            state.connections
+        });
+        if proxy_closed(proxy) {
+            return;
+        }
+        let proxy = Arc::clone(proxy);
+        let gate = gate.clone();
+        let _ = std::thread::Builder::new()
+            .name("supervisor-connection".to_string())
+            .spawn(move || forward(client, number, &proxy, &gate, project, limits));
+    }
+}
+
+fn proxy_closed(proxy: &Proxy) -> bool {
+    proxy
+        .state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .closed
+}
+
+/// Whether two byte strings are equal, compared in time that does not depend on where they differ.
+fn same_secret(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// The hop's handshake with `route`'s private listener: connected, the parent's secret sent, the
+/// child's greeting read and compared — or `None` once `route` is no longer current. A connection
+/// that fails is made again while the route holds, so that no genuine connection is dropped under
+/// load (the review's m8): the child closes a connection whose secret it did not read within its
+/// limit, and the backlog may refuse one for a moment.
+fn handshake(route: &Route, proxy: &Proxy) -> Option<std::net::TcpStream> {
+    let address = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, route.port));
+    while proxy.current(route) {
+        let Ok(mut upstream) = std::net::TcpStream::connect_timeout(&address, HOP_STEP) else {
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        };
+        if upstream.write_all(&route.secret).is_err() {
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        }
+        let _ = upstream.set_read_timeout(Some(HOP_STEP));
+        let mut greeting = Vec::with_capacity(route.greeting.len());
+        let mut buffer = vec![0u8; route.greeting.len()];
+        let greeted = loop {
+            let want = route.greeting.len() - greeting.len();
+            match upstream.read(&mut buffer[..want]) {
+                Ok(0) => break false,
+                Ok(n) => {
+                    greeting.extend_from_slice(&buffer[..n]);
+                    if greeting.len() == route.greeting.len() {
+                        break true;
+                    }
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    // The image has not accepted it yet: wait while this child is the route.
+                    if !proxy.current(route) {
+                        return None;
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => break false,
+            }
+        };
+        if greeted && same_secret(&greeting, &route.greeting) {
+            let _ = upstream.set_read_timeout(None);
+            return Some(upstream);
+        }
+        if greeted {
+            errln!(
+                "manytalk serve: the image's private port {} answered a wrong greeting; the connection is refused",
+                route.port
+            );
+            return None;
+        }
+        // Closed before its greeting: made again while the route holds.
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    None
+}
+
+/// The parent's ping over the hop (`serve`): a modern `server/discover` to `/mcp` with the MCP
+/// token, which the endpoint answers whatever a call waits for; its answer told as
+/// [`Event::Pong`].
+fn ping(route: &Route, gate: &Gate, key: &str, limits: Limits, events: &Sender<Event>) {
+    let Some(token) = &gate.token else {
+        return;
+    };
+    let deadline = Instant::now() + limits.probe;
+    let address = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, route.port));
+    let Ok(mut upstream) = std::net::TcpStream::connect_timeout(&address, limits.probe) else {
+        return;
+    };
+    let mut greeting = vec![0u8; route.greeting.len()];
+    let greeted = upstream.write_all(&route.secret).is_ok()
+        && upstream.set_read_timeout(Some(limits.probe)).is_ok()
+        && upstream.read_exact(&mut greeting).is_ok()
+        && same_secret(&greeting, &route.greeting);
+    if !greeted {
+        return;
+    }
+    let body = json::render(&Value::object([
+        ("jsonrpc", Value::str("2.0")),
+        ("id", Value::str(key)),
+        ("method", Value::str("server/discover")),
+        (
+            "params",
+            Value::object([(
+                "_meta",
+                Value::object([
+                    (
+                        "io.modelcontextprotocol/protocolVersion",
+                        Value::str("2026-07-28"),
+                    ),
+                    (
+                        "io.modelcontextprotocol/clientCapabilities",
+                        Value::object([]),
+                    ),
+                ]),
+            )]),
+        ),
+    ]));
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: server/discover\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        gate.port,
+        body.len()
+    );
+    if upstream.write_all(request.as_bytes()).is_err() {
+        return;
+    }
+    let left = deadline.saturating_duration_since(Instant::now());
+    let _ = upstream.set_read_timeout(Some(left.max(Duration::from_millis(1))));
+    let mut head = [0u8; 12];
+    if upstream.read_exact(&mut head).is_ok() && head.starts_with(b"HTTP/1.1 200") {
+        let _ = events.send(Event::Pong(
+            route.generation,
+            json::render(&Value::str(key)),
+        ));
+    }
+}
+
+/// What a connection's client sent of a `POST /mcp`: its head and body, kept to answer it should
+/// the child die before it answered.
+#[derive(Debug, Default)]
+struct Capture {
+    bytes: Vec<u8>,
+    /// `Some(false)` once the request is known not to be a `POST /mcp`.
+    mcp: Option<bool>,
+    /// When the request was whole.
+    complete: Option<Instant>,
+}
+
+impl Capture {
+    fn take(&mut self, chunk: &[u8]) {
+        if self.mcp == Some(false) || self.complete.is_some() {
+            return;
+        }
+        if self.bytes.len() + chunk.len() > CAPTURE {
+            self.mcp = Some(false);
+            self.bytes = Vec::new();
+            return;
+        }
+        self.bytes.extend_from_slice(chunk);
+        if self.mcp.is_none() && self.bytes.len() >= 10 {
+            self.mcp = Some(
+                self.bytes.starts_with(b"POST /mcp ") || self.bytes.starts_with(b"POST /mcp?"),
+            );
+        }
+        if self.whole().is_some() {
+            self.complete = Some(Instant::now());
+        }
+    }
+
+    /// The head and the JSON-RPC body, once the head and its `Content-Length` of body are in.
+    fn whole(&self) -> Option<(&str, &[u8])> {
+        if self.mcp != Some(true) {
+            return None;
+        }
+        let end = self.bytes.windows(4).position(|w| w == b"\r\n\r\n")? + 4;
+        let head = std::str::from_utf8(&self.bytes[..end]).ok()?;
+        let length: usize = header(head, "content-length")?.parse().ok()?;
+        Some((head, self.bytes.get(end..end + length)?))
+    }
+
+    /// The JSON-RPC body of a request the endpoint would take (D.3, the review's m9): `Host` names
+    /// the held port, `Origin` is absent or the server's own, and the MCP token is presented —
+    /// what the image refuses (403, 401) the parent neither tracks nor answers.
+    fn request(&self, gate: &Gate) -> Option<&[u8]> {
+        let (head, body) = self.whole()?;
+        let own = |value: &str| {
+            let value = value.to_ascii_lowercase();
+            value == format!("127.0.0.1:{}", gate.port)
+                || value == format!("localhost:{}", gate.port)
+        };
+        if !header(head, "host").is_some_and(own) {
+            return None;
+        }
+        if let Some(origin) = header(head, "origin") {
+            let origin = origin.to_ascii_lowercase();
+            let rest = origin.strip_prefix("http://")?;
+            if !own(rest) {
+                return None;
+            }
+        }
+        let presented = header(head, "authorization")?.strip_prefix("Bearer ")?;
+        let token = gate.token.as_deref()?;
+        same_secret(presented.trim().as_bytes(), token.as_bytes()).then_some(body)
+    }
+}
+
+/// The value of header `name` (in any case) in `head`.
+fn header<'h>(head: &'h str, name: &str) -> Option<&'h str> {
+    head.lines().skip(1).find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+    })
+}
+
+/// What the parent saw of a response going back to a client: whether it began, whether it is an
+/// event stream, and whether the stream carried its final response (m5).
+#[derive(Debug, Default)]
+struct Response {
+    began: bool,
+    head: Vec<u8>,
+    head_done: bool,
+    stream: bool,
+    line: Vec<u8>,
+    final_seen: bool,
+    lost: bool,
+}
+
+impl Response {
+    fn take(&mut self, chunk: &[u8]) {
+        self.began = true;
+        let mut rest = chunk;
+        if !self.head_done {
+            self.head.extend_from_slice(chunk);
+            let Some(end) = self.head.windows(4).position(|w| w == b"\r\n\r\n") else {
+                return;
+            };
+            let head = String::from_utf8_lossy(&self.head[..end]).to_ascii_lowercase();
+            self.stream = head.contains("content-type: text/event-stream");
+            self.head_done = true;
+            let body_start = end + 4;
+            let already = self.head.len() - chunk.len();
+            rest = &chunk[body_start.saturating_sub(already).min(chunk.len())..];
+            self.head = Vec::new();
+        }
+        if !self.stream || self.lost {
+            return;
+        }
+        for byte in rest {
+            if *byte == b'\n' {
+                let line = std::mem::take(&mut self.line);
+                if let Some(data) = line.strip_prefix(b"data: ")
+                    && let Ok(message) = json::parse(trimmed(data.to_vec()).as_slice())
+                    && message.get("id").is_some()
+                    && message.get("method").is_none()
+                {
+                    self.final_seen = true;
+                }
+            } else if self.line.len() < CHILD_LINE {
+                self.line.push(*byte);
+            } else {
+                self.lost = true;
+                return;
+            }
+        }
+    }
+}
+
+/// One connection on the held port: a child that serves waited for, the hop's handshake made —
+/// nothing forwarded before —, then the bytes copied both ways, a half-close passed on; a `POST
+/// /mcp` the endpoint would take is tracked for its deadline (one call at a time per workspace)
+/// and, should its child die before its answer was complete, answered by the parent: a JSON
+/// response when nothing of the answer was sent, a last event when an event stream was (J.6).
+fn forward(
+    client: std::net::TcpStream,
+    number: u64,
+    proxy: &Arc<Proxy>,
+    gate: &Gate,
+    project: bool,
+    limits: Limits,
+) {
+    use std::net::Shutdown;
+    let key = format!("connection {number}");
+    let opened = Instant::now();
+    let (route, mut upstream) = loop {
+        let Some(route) = proxy
+            .wait(ROUTE_WAIT, |state| {
+                if state.closed || state.given_up.is_some() {
+                    return Some(None);
+                }
+                state.route.clone().map(Some)
+            })
+            .flatten()
+        else {
+            proxy.update(|state| state.waiting.remove(&number));
+            return;
+        };
+        proxy.update(|state| {
+            state.waiting.entry(number).or_insert(opened);
+        });
+        if let Some(upstream) = handshake(&route, proxy) {
+            break (route, upstream);
+        }
+        if opened.elapsed() > ROUTE_WAIT {
+            proxy.update(|state| state.waiting.remove(&number));
+            return;
+        }
+    };
+    proxy.update(|state| {
+        state.waiting.remove(&number);
+        state.last_accept = Some(Instant::now());
+    });
+    let _ = client.set_nodelay(true);
+    let _ = upstream.set_nodelay(true);
+    let capture = Arc::new(Mutex::new(Capture::default()));
+    let (Ok(mut from_client), Ok(mut to_upstream)) = (client.try_clone(), upstream.try_clone())
+    else {
+        return;
+    };
+    let inbound = {
+        let captured = Arc::clone(&capture);
+        let (proxy, gate, key) = (Arc::clone(proxy), gate.clone(), key.clone());
+        let generation = route.generation;
+        std::thread::spawn(move || {
+            let mut buffer = vec![0u8; 64 << 10];
+            let mut tracked = false;
+            loop {
+                match from_client.read(&mut buffer) {
+                    Ok(0) => {
+                        let _ = to_upstream.shutdown(Shutdown::Write);
+                        break;
+                    }
+                    Ok(n) => {
+                        let request = {
+                            let mut capture =
+                                captured.lock().unwrap_or_else(PoisonError::into_inner);
+                            capture.take(&buffer[..n]);
+                            if tracked {
+                                None
+                            } else {
+                                capture.request(&gate).and_then(|body| {
+                                    Request::of(body, generation, &limits, Duration::from_secs(240))
+                                })
+                            }
+                        };
+                        if let Some(mut request) = request {
+                            tracked = true;
+                            request.key = key.clone();
+                            proxy.update(|state| state.tracker.add(request, Instant::now()));
+                        }
+                        if to_upstream.write_all(&buffer[..n]).is_err() {
+                            break;
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => {
+                        let _ = to_upstream.shutdown(Shutdown::Both);
+                        break;
+                    }
+                }
+            }
+            // The client's side ended: a closed stream cancels its request (C.5), and no deadline
+            // runs for it any more.
+            proxy.update(|state| state.tracker.finish(&key, Instant::now()));
+        })
+    };
+    let mut to_client = client;
+    let mut response = Response::default();
+    let mut buffer = vec![0u8; 64 << 10];
+    loop {
+        match upstream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => {
+                if !response.began {
+                    proxy.update(|state| state.tracker.answering(&key));
+                }
+                response.take(&buffer[..n]);
+                if to_client.write_all(&buffer[..n]).is_err() {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    proxy.update(|state| state.tracker.finish(&key, Instant::now()));
+    let unanswered = !response.began || (response.stream && !response.final_seen && !response.lost);
+    if unanswered {
+        let request = {
+            let capture = capture.lock().unwrap_or_else(PoisonError::into_inner);
+            capture
+                .request(gate)
+                .and_then(|body| Request::of(body, route.generation, &limits, Duration::ZERO))
+        };
+        // Answered by the parent only when this connection's child is gone (J.6); the parent's
+        // loop learns of it within moments of the connection's end.
+        let gone = request.as_ref().and_then(|_| {
+            proxy.wait(Duration::from_secs(5), |state| {
+                state.gone.get(&route.generation).cloned()
+            })
+        });
+        if let (Some(request), Some(what)) = (request, gone) {
+            let text = proxy
+                .wait(ANSWER_WAIT, |state| {
+                    if state.given_up.is_some() || state.closed {
+                        return Some(given_up_text(&what, &limits));
+                    }
+                    state
+                        .route
+                        .as_ref()
+                        .filter(|next| next.generation > route.generation)
+                        .map(|next| restart_text(&what, next.unit, project))
+                })
+                .unwrap_or_else(|| given_up_text(&what, &limits));
+            let body = answer_line(&request, &text);
+            let written = if response.began {
+                // The event stream goes on with the answer as its last event (m5).
+                let mut event = b"event: message\ndata: ".to_vec();
+                event.extend_from_slice(&body);
+                event.extend_from_slice(b"\n\n");
+                to_client.write_all(&event)
+            } else {
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                to_client
+                    .write_all(head.as_bytes())
+                    .and_then(|()| to_client.write_all(&body))
+            };
+            let _ = written.and_then(|()| to_client.flush());
+        }
+    }
+    let _ = to_client.shutdown(Shutdown::Both);
+    let _ = upstream.shutdown(Shutdown::Both);
+    let _ = inbound.join();
+}
+
+/// A child's status as the command's exit code: its code, or 1 for one a signal ended.
+fn exit_code_of(status: Option<ExitStatus>) -> ExitCode {
+    match status.and_then(|status| status.code()) {
+        Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        None => ExitCode::from(1),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_read_their_prefixes() {
+        assert_eq!(
+            Frame::read(b"m {\"a\":1}"),
+            Some(Frame::Message(b"{\"a\":1}".to_vec()))
+        );
+        assert_eq!(Frame::read(b"t 2000000"), Some(Frame::TooLong(2_000_000)));
+        assert_eq!(
+            Frame::read(b"c {\"stop\":\"signal\"}"),
+            Some(Frame::Control(Value::object([(
+                "stop",
+                Value::str("signal")
+            )])))
+        );
+        assert!(matches!(
+            Frame::read(b"h {\"phase\":\"serving\"}"),
+            Some(Frame::Health(_))
+        ));
+        assert_eq!(Frame::read(b"x what"), None);
+        assert_eq!(Frame::read(b"c not json"), None);
+        assert_eq!(Frame::read(b"m"), None);
+    }
+
+    /// A writer the tests read back.
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_message_writer_frames_each_line_and_control_lines_interleave_whole() {
+        let sink = Sink::default();
+        let out = FramedOut::over(Box::new(sink.clone()));
+        let mut writer = out.messages();
+        writer.write_all(br#"{"id":1}"#).unwrap();
+        writer.write_all(b"\n").unwrap();
+        writer.flush().unwrap();
+        out.control(&Value::object([("ready", Value::Null)]));
+        writer.write_all(b"{\"id\":2}\n{\"id\":3}\n").unwrap();
+        writer.flush().unwrap();
+        let text = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(
+            text,
+            "m {\"id\":1}\nc {\"ready\":null}\nm {\"id\":2}\nm {\"id\":3}\n"
+        );
+    }
+
+    fn line(text: &str) -> Vec<u8> {
+        text.as_bytes().to_vec()
+    }
+
+    fn limits() -> Limits {
+        Limits::default()
+    }
+
+    #[test]
+    fn the_tracker_follows_requests_their_workspaces_and_deadlines() {
+        let t0 = Instant::now();
+        let limits = limits();
+        let mut tracker = Tracker::new(limits, Duration::from_secs(1500));
+        tracker.client_line(&line(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#), 1, t0);
+        assert!(tracker.child_message(&line(r#"{"jsonrpc":"2.0","id":0,"result":{}}"#), t0));
+        tracker.client_line(
+            &line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
+            1,
+            t0,
+        );
+        // Two evaluations in one workspace: the second counts from the first's answer.
+        tracker.client_line(&line(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"evaluate","arguments":{"workspace":"w1","source":"1","timeoutSeconds":5}}}"#), 1, t0);
+        tracker.client_line(&line(r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"evaluate","arguments":{"workspace":"w1","source":"2"}}}"#), 1, t0);
+        tracker.client_line(
+            &line(r#"{"jsonrpc":"2.0","id":"b","method":"tools/list"}"#),
+            1,
+            t0,
+        );
+        tracker.hold(true, t0);
+        assert!(
+            tracker
+                .overdue(t0 + limits.call + Duration::from_secs(1))
+                .is_some_and(|why| why.contains("tools/list"))
+        );
+        // The browsing call answered; the first evaluation's own limit and the margin.
+        assert!(tracker.child_message(&line(r#"{"jsonrpc":"2.0","id":"b","result":{}}"#), t0));
+        let limit = Duration::from_secs(5) + limits.margin;
+        assert_eq!(tracker.overdue(t0 + limit - Duration::from_secs(1)), None);
+        assert!(
+            tracker
+                .overdue(t0 + limit + Duration::from_secs(1))
+                .is_some_and(|why| why.contains("evaluate"))
+        );
+        // The first evaluation answered: the second starts now.
+        let t1 = t0 + Duration::from_secs(2);
+        assert!(tracker.child_message(&line(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#), t1));
+        let second = EVALUATE_DEFAULT + limits.margin;
+        assert_eq!(tracker.overdue(t1 + second - Duration::from_secs(1)), None);
+        assert!(
+            tracker
+                .overdue(t1 + second + Duration::from_secs(1))
+                .is_some()
+        );
+        // An elicitation of the server's holds every deadline until the client answers it.
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":7,"method":"elicitation/create","params":{}}"#),
+            t1
+        ));
+        tracker.hold(true, t1);
+        assert_eq!(tracker.overdue(t1 + second * 3), None);
+        tracker.client_line(
+            &line(r#"{"jsonrpc":"2.0","id":7,"result":{"action":"accept"}}"#),
+            1,
+            t1 + second * 3,
+        );
+        tracker.hold(true, t1 + second * 3);
+        assert_eq!(
+            tracker.overdue(t1 + second * 3 + Duration::from_secs(1)),
+            None
+        );
+        // The child is gone: the request is held, and a new child is sent the session's start
+        // under an id of the parent's, whose response is swallowed.
+        tracker.child_gone(1);
+        let held = tracker.take_held();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].key, "2");
+        let replay = tracker.replay(2);
+        assert_eq!(replay.len(), 2);
+        assert!(
+            String::from_utf8_lossy(&replay[0]).contains("\"manytalk-supervisor-initialize-2\"")
+        );
+        assert!(!tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":"manytalk-supervisor-initialize-2","result":{}}"#),
+            t1
+        ));
+    }
+
+    /// The review's M2: a cancelled request leaves the tracker — no deadline, no answer at a crash.
+    #[test]
+    fn a_cancelled_request_is_forgotten() {
+        let t0 = Instant::now();
+        let limits = limits();
+        let mut tracker = Tracker::new(limits, Duration::from_secs(1500));
+        tracker.client_line(&line(r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"evaluate","arguments":{"workspace":"w1","source":"x"}}}"#), 1, t0);
+        tracker.client_line(&line(r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"inspect","arguments":{"workspace":"w1"}}}"#), 1, t0);
+        tracker.client_line(
+            &line(
+                r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5}}"#,
+            ),
+            1,
+            t0,
+        );
+        tracker.hold(true, t0);
+        // The queued call starts once the cancelled one left.
+        assert_eq!(
+            tracker.overdue(t0 + limits.call - Duration::from_secs(1)),
+            None
+        );
+        assert!(
+            tracker
+                .overdue(t0 + limits.call + Duration::from_secs(1))
+                .is_some_and(|why| why.contains("inspect"))
+        );
+        tracker.child_gone(1);
+        let held: Vec<String> = tracker.take_held().into_iter().map(|r| r.key).collect();
+        assert_eq!(held, vec!["6".to_string()]);
+    }
+
+    /// The review's m6 and M4: a deadline passed is a question to the endpoint, not a kill; an
+    /// endpoint that answers starts the deadlines again, one that does not is hung.
+    #[test]
+    fn a_passed_deadline_asks_the_endpoint_first() {
+        let t0 = Instant::now();
+        let limits = Limits::parse("call=2,probe=3").unwrap();
+        let mut tracker = Tracker::new(limits, Duration::from_secs(1500));
+        tracker.client_line(&line(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"save_method","arguments":{"workspace":"w1"}}}"#), 1, t0);
+        tracker.hold(true, t0);
+        assert_eq!(tracker.check(t0 + Duration::from_secs(1)), Check::Fine);
+        let Check::Probe(why) = tracker.check(t0 + Duration::from_secs(3)) else {
+            panic!("a probe is wanted");
+        };
+        assert!(why.contains("save_method"), "{why}");
+        let key = tracker.probe_key(1);
+        tracker.probe_sent(
+            json::render(&Value::str(&key)),
+            t0 + Duration::from_secs(3),
+            why,
+        );
+        assert_eq!(
+            tracker.check(t0 + Duration::from_secs(5)),
+            Check::Fine,
+            "waiting for it"
+        );
+        // The endpoint answers (its answer swallowed): the call waits on, its deadline again.
+        let pong = format!(r#"{{"jsonrpc":"2.0","id":"{key}","result":{{}}}}"#);
+        assert!(!tracker.child_message(pong.as_bytes(), t0 + Duration::from_secs(5)));
+        assert_eq!(tracker.check(t0 + Duration::from_secs(6)), Check::Fine);
+        let Check::Probe(why) = tracker.check(t0 + Duration::from_secs(8)) else {
+            panic!("a second probe is wanted");
+        };
+        tracker.probe_sent("other".to_string(), t0 + Duration::from_secs(8), why);
+        assert!(matches!(
+            tracker.check(t0 + Duration::from_secs(12)),
+            Check::Hung(why) if why.contains("answered no ping")
+        ));
+    }
+
+    #[test]
+    fn the_limits_read_from_their_variable() {
+        let limits = Limits::parse("silence=1.5, call=7,restarts=5").unwrap();
+        assert_eq!(limits.silence, Duration::from_millis(1500));
+        assert_eq!(limits.call, Duration::from_secs(7));
+        assert_eq!(limits.restarts, 5);
+        assert_eq!(limits.window, Limits::default().window);
+        assert!(Limits::parse("nothing=1").is_err());
+        assert!(Limits::parse("call=-1").is_err());
+        assert!(Limits::parse("restarts=1.5").is_err());
+        assert!(Limits::parse("call").is_err());
+    }
+
+    #[test]
+    fn answers_are_tool_errors_for_calls_and_errors_for_the_rest() {
+        let limits = limits();
+        let call = Request::of(br#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"evaluate","arguments":{}}}"#, 1, &limits, limits.margin).unwrap();
+        let text = String::from_utf8(answer_line(&call, "gone")).unwrap();
+        assert!(
+            text.contains(r#""isError":true"#)
+                && text.contains(r#""tag":"restarted""#)
+                && text.contains(r#""id":3"#),
+            "{text}"
+        );
+        assert!(!text.contains("resultType"));
+        let modern = Request::of(br#"{"jsonrpc":"2.0","id":"x","method":"tools/call","params":{"name":"image_info","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}"#, 1, &limits, limits.margin).unwrap();
+        let text = String::from_utf8(answer_line(&modern, "gone")).unwrap();
+        assert!(text.contains(r#""resultType":"complete""#), "{text}");
+        let list = Request::of(
+            br#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+            1,
+            &limits,
+            limits.margin,
+        )
+        .unwrap();
+        let text = String::from_utf8(answer_line(&list, "gone")).unwrap();
+        assert!(text.contains(r#""code":-32603"#), "{text}");
+    }
+
+    #[test]
+    fn the_watchdog_tells_silence_and_a_stuck_host_loop() {
+        let t0 = Instant::now();
+        let limits = limits();
+        let mut watch = Watch::new(limits, t0);
+        assert_eq!(watch.verdict(t0 + limits.silence / 2), None);
+        assert!(
+            watch
+                .verdict(t0 + limits.silence + Duration::from_secs(1))
+                .is_some()
+        );
+        let serving = |since: u64, round: bool, host: bool| {
+            Value::object([
+                ("phase", Value::str("serving")),
+                ("slices", Value::Int(10)),
+                ("sinceSlice", Value::count(since)),
+                ("round", Value::Bool(round)),
+                ("hostWork", Value::Bool(host)),
+            ])
+        };
+        let stuck = u64::try_from((limits.slice + Duration::from_secs(1)).as_millis()).unwrap();
+        watch.health(&serving(stuck, false, false), t0);
+        assert!(
+            watch
+                .verdict(t0)
+                .is_some_and(|why| why.contains("host loop"))
+        );
+        watch.health(&serving(stuck, true, false), t0);
+        assert_eq!(watch.verdict(t0), None, "a collection's pause extends it");
+        watch.health(&serving(stuck, false, true), t0);
+        assert_eq!(watch.verdict(t0), None, "the host's own work extends it");
+        watch.health(
+            &Value::object([
+                ("phase", Value::str("building")),
+                ("sinceSlice", Value::count(stuck)),
+            ]),
+            t0,
+        );
+        assert_eq!(watch.verdict(t0), None, "no slice deadline while it builds");
+    }
+
+    #[test]
+    fn a_post_to_mcp_is_kept_whole_and_tracked_only_when_the_endpoint_would_take_it() {
+        let gate = Gate {
+            port: 1,
+            token: Some("t0k3n".to_string()),
+        };
+        let body = r#"{"jsonrpc":"2.0","id":9,"method":"tools/list"}"#;
+        let post = |headers: &str| {
+            format!(
+                "POST /mcp HTTP/1.1\r\n{headers}content-length: {}\r\n\r\n{body}",
+                body.len()
+            )
+        };
+        let request = post("Host: 127.0.0.1:1\r\nAuthorization: Bearer t0k3n\r\n");
+        let mut capture = Capture::default();
+        let (head, tail) = request.as_bytes().split_at(30);
+        capture.take(head);
+        assert_eq!(capture.request(&gate), None, "not whole yet");
+        capture.take(tail);
+        assert_eq!(capture.request(&gate), Some(body.as_bytes()));
+        assert!(capture.complete.is_some());
+        // The review's m9: what the image refuses is neither tracked nor answered.
+        for refused in [
+            "Host: 127.0.0.1:1\r\nAuthorization: Bearer wrong\r\n",
+            "Host: 127.0.0.1:1\r\n",
+            "Host: evil.example:1\r\nAuthorization: Bearer t0k3n\r\n",
+            "Host: 127.0.0.1:1\r\nOrigin: http://evil.example\r\nAuthorization: Bearer t0k3n\r\n",
+        ] {
+            let mut capture = Capture::default();
+            capture.take(post(refused).as_bytes());
+            assert_eq!(capture.request(&gate), None, "{refused:?}");
+        }
+        let mut page = Capture::default();
+        page.take(b"GET /?token=aa HTTP/1.1\r\nHost: 127.0.0.1:1\r\n\r\n");
+        assert_eq!(page.request(&gate), None);
+        assert_eq!(page.mcp, Some(false));
+        assert!(same_secret(b"0123", b"0123"));
+        assert!(!same_secret(b"0123", b"0124") && !same_secret(b"0123", b"012"));
+    }
+
+    /// The review's m5: an event stream's final response is seen, so that the parent answers only
+    /// a stream its child left without one.
+    #[test]
+    fn an_event_streams_final_response_is_seen() {
+        let mut response = Response::default();
+        response.take(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\n\n");
+        assert!(response.began && response.stream && !response.final_seen);
+        response.take(b"event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"res");
+        assert!(!response.final_seen);
+        response.take(b"ult\":{}}\n\n");
+        assert!(response.final_seen);
+        let mut json = Response::default();
+        json.take(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"id\":1}");
+        assert!(json.began && !json.stream);
+    }
+
+    /// The batch's seam, fail-safe: only an explicit `"writes": true` writes.
+    #[test]
+    fn a_child_writes_only_when_its_start_line_says_so() {
+        let line = |fields: Vec<(String, Value)>| Value::Object(fields);
+        assert_eq!(read_only_word(&line(floor_fields(None))), None);
+        assert_eq!(
+            read_only_word(&line(floor_fields(Some("process 7 — manytalk mcp")))).as_deref(),
+            Some("process 7 — manytalk mcp")
+        );
+        for fields in [
+            vec![],
+            vec![("writes".to_string(), Value::str("true"))],
+            vec![("writes".to_string(), Value::Int(1))],
+            vec![("writes".to_string(), Value::Bool(false))],
+            vec![
+                ("writes".to_string(), Value::Bool(true)),
+                ("readOnly".to_string(), Value::str("process 8")),
+            ],
+        ] {
+            assert!(
+                read_only_word(&line(fields.clone())).is_some(),
+                "{fields:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn three_restarts_within_ten_minutes_stop_the_restarting() {
+        let t0 = Instant::now();
+        let limits = limits();
+        let mut restarts = Restarts::default();
+        assert!(restarts.allow(&limits, t0));
+        assert!(restarts.allow(&limits, t0 + Duration::from_secs(60)));
+        assert!(restarts.allow(&limits, t0 + Duration::from_secs(120)));
+        assert!(!restarts.allow(&limits, t0 + Duration::from_secs(180)));
+        assert!(restarts.allow(&limits, t0 + limits.window + Duration::from_secs(1)));
+    }
+}

@@ -2568,13 +2568,31 @@ read-only), the leftover temporaries, `SIGINT` and `SIGTERM` (since
 slice WS-K38 `SIGHUP` too) caught by `mt-platform`'s `on_termination`, the line channel — and a
 body, which builds and loads the image
 and serves until the channel's input ends, knowing nothing of the process that started it, so that
-a supervisor can run it as a child (WS-RJ2). The channel's reader and writer threads move lines and
-nothing else; the image takes and puts them through two host primitives, `stdioReadLine` and
+a supervisor can run it as a child (WS-RJ2, below). The channel's reader and writer threads move
+lines and nothing else; the image takes and puts them through two host primitives, `stdioReadLine` and
 `stdioWriteLine`, which the host grants to the process that serves the endpoint alone
 (`Host::admits`). That process first runs the setup — the sources writer and, with `--web-port`,
 the listener — and is then re-armed with the carrier's `serve`, so that the process-owned endpoint
 and its workspaces are its own. Standard error passes a bounded writer thread, so that a client that
 does not read it never holds the interpreter up.
+
+*Supervision (ADR-035 J.6; the administrator's decision D122, J4 (a), J5 (b); slice WS-RJ2,
+2026-11-24).* `manytalk mcp` and `manytalk serve --project --mcp` are a parent and a child of one
+binary (`crate::supervisor`; the child marked by `MANYTALK_SUPERVISED`): the parent keeps the
+client's channel, the lock, the signals and, under `serve`, the port and both tokens; the child runs
+the body over a framed pipe pair — `m ` messages, `c ` control lines (the start, `ready`,
+`stopped`, `stop`), `h ` health lines its reporter thread writes from `HostProgress` and the shared
+heap's open safepoint round. The parent's watchdog takes a child for hung on silence, on a host
+loop whose slices stopped ending, or on a request past its own deadline (a `Tracker` of the
+requests in flight, per workspace); a crash or a hang is a kill and a new child, whose journal
+recovers the session (WS-RJ1), the requests in flight answered by the parent, three restarts within
+ten minutes the limit. Under `serve` the parent forwards each connection on the held port to the
+child's private listener, which the host binds and `mt-net` adopts (`ServicePool::adopt_listener`)
+with a `Handshake` — the parent's secret read first, the child's greeting sent then, which the
+parent checks before it forwards a byte —; a passed deadline makes the parent ping the endpoint,
+and only one that does not answer is hung; the image
+serves the adopted handle (`McpHttp serveOn:listenerHandle:…`). A child whose parent vanished ends
+at once.
 
 *Tests in the running image (ADR-035 E.3, E.4; slice WS-MC2, 2026-11-20).* `ToolSession`'s
 `test.run`, the MCP tool `run_tests`, runs SUnit tests in a turn of the session's evaluator, so

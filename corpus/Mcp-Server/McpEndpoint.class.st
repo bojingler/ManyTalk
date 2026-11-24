@@ -12,7 +12,7 @@ Changes made by evaluation (F.3, the administrator's decision D119 question 6 (b
 
 The change journal's seam (J.9; ChangeJournal). Every such record is recorded through ChangeJournal record: as an #installed entry (the method from the record itself), and a gap mark of the feed — records it had no room for — as a #gap entry, which every workspace's next report and the next reply's notWritten tell, so that no record is lost silently (takeGap:); PackageManager's turn records the tools' code changes, my session the files written and the evaluations. Before I answer a call, the feed is drained, SystemChangeNotifier flushed — so every record published before, or its gap mark, is on the feed —, the feed drained again and the journal settled (ChangeJournal settle): every tool reply waits for its journal entries. What an evaluation changes through a code-modification primitive's own selector announces itself since slice WS-MV1 and is an #installed entry like any record (takeChange:); a private primitive method's change announces nothing, and reaches the journal as the notifier's gap mark, a #gap entry (ChangeJournal's class comment). I count my calls in flight (callsInFlight) and know my quiet points: each moment the count falls to none (quietPoints, lastQuietMillis, isQuiet).
 
-Recovery (ADR-035 J.3 to J.7; the administrator's decision D122; slice WS-RJ1). Under a project whose host keeps a change journal (SystemJournal recovery answers its record), my start spawns the recorder (McpJournal) and installs it, and closes the start unit — after a recovery, once the #recovered entry is recorded and the methods evaluations installed are installed again (reinstall:), their records journaled. checkpoint arms an end intent (one with background tasks is held) and a quiet point after one closes the unit when anything was journaled since (closeUnitIfDue: the snapshot in the sources writer's turn, then a #unitClosed entry); its answer carries no content. Before every tool call the sources root is compared with the last snapshot and my writes since (refusesForFiles:): a file that no longer matches refuses the calls that write its target alone — a class's file or extension files, a package's directory (targetsOf:; J.7 per target, ADR-035 K.6, D140) — naming the unit the files match, and every other reply reports it; a file a removal's reply asked to delete is expected absent (expectDeletion:), and no unit closes over a difference: the model is told to ask the user, and accepting the files as they are waits for WS-MV3's approval by MCP elicitation (D140, K4). rewind_image ends my serving with a restart request (restartRequest, which McpStdio >> serve answers): the host recovers the files and serves a new image, which answers the call with the report (adoptPending:). replay_entry and replay_unit make an offered entry again (replay:for:): a code change through my session expecting its target's prior state, an installed method unwritten, an evaluation never. The report goes into the next reply and image_info; a journal closed at its cap is said in every reply.
+Recovery (ADR-035 J.3 to J.7; the administrator's decision D122; slice WS-RJ1). Under a project whose host keeps a change journal (SystemJournal recovery answers its record), my start spawns the recorder (McpJournal) and installs it, and closes the start unit — after a recovery, once the #recovered entry is recorded and the methods evaluations installed are installed again (reinstall:), their records journaled. checkpoint arms an end intent (one with background tasks is held) and a quiet point after one closes the unit when anything was journaled since (closeUnitIfDue: the snapshot in the sources writer's turn, then a #unitClosed entry); its answer carries no content. Before every tool call the sources root is compared with the last snapshot and my writes since (refusesForFiles:): a file that no longer matches refuses the calls that write its target alone — a class's file or extension files, a package's directory (targetsOf:; J.7 per target, ADR-035 K.6, D140) — naming the unit the files match, and every other reply reports it; a file a removal's reply asked to delete is expected absent (expectDeletion:), and no unit closes over a difference: the model is told to ask the user, and accepting the files as they are waits for WS-MV3's approval by MCP elicitation (D140, K4). rewind_image ends my serving with a restart request (restartRequest, which McpStdio >> serve answers): the host recovers the files and serves a new image, which answers the call with the report (adoptPending:). replay_entry and replay_unit make an offered entry again (replay:for:): a code change through my session expecting its target's prior state, an installed method unwritten, an evaluation never. The report goes into the next reply and image_info; a journal closed at its cap is said in every reply. Under the supervisor (ADR-035 J.6; slice WS-RJ2) an image the supervisor started after a crash or a hang knows why (restarted, the host's word, which image_info shows): every handle of the image before is closed with it (failUnknown:for:); and a stop whose recovery's offer no reply carried, with nothing journaled since, keeps the session for the next start (keepsOffer), so that the offer survives until a reply carries it.
 
 Browser tabs on the same image (manytalk mcp --web-port; slice WS-MC1b, m5 of WS-MC1a's review): with a listener I give it a queue for my workspaces' cancels and announce each workspace — its session number and control cell — and withdraw it at its close; a tab's Cancel… of a workspace's evaluation goes on that queue, and serveSlice hands it to the workspace's session (takeBrowserCancel:), which cancels its own evaluation.
 
@@ -955,9 +955,7 @@ McpEndpoint >> workspaceOf: aCall required: aBoolean [
 		^ nil ].
 	workspace := self workspaceAt: handle.
 	workspace isNil ifTrue: [
-		(closedHandles includes: handle)
-			ifTrue: [ self fail: aCall tag: 'closed' text: 'the workspace ', handle, ' is closed: open a workspace (open_workspace)' ]
-			ifFalse: [ self fail: aCall tag: 'notFound' text: 'no workspace ', handle, ' is open here: open a workspace (open_workspace)' ].
+		self failUnknown: handle for: aCall.
 		^ nil ].
 	workspace touch.
 	aCall workspace: workspace.
@@ -1236,6 +1234,7 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 		at: 'recovery' put: (recovery ifNotNil: [ :report | self summaryOfRecovery: report ]);
 		at: 'filesChanged' put: filesState;
 		at: 'note' put: (host at: 'note' ifAbsent: [ nil ]);
+		at: 'restarted' put: self restarted;
 		yourself
 ]
 
@@ -1293,6 +1292,20 @@ McpEndpoint >> listOfWorkspaces: someWorkspaces [
 	^ (someWorkspaces inject: '' into: [ :text :each | (text isEmpty ifTrue: [ '' ] ifFalse: [ text, ', ' ]), each handle, ' ', each name ])
 ]
 
+{ #category : #workspaces }
+McpEndpoint >> failUnknown: aHandle for: aCall [
+	"Answer aCall's handle aHandle, which names no open workspace, with a tool error naming the fix: closed — one I closed, or, after the supervisor restarted the image (restarted; ADR-035 J.6, slice WS-RJ2), any handle, since the restart closed every workspace the image before had open —, else not found."
+	(closedHandles includes: aHandle) ifTrue: [ ^ self fail: aCall tag: 'closed' text: 'the workspace ', aHandle, ' is closed: open a workspace (open_workspace)' ].
+	self restarted isNil ifFalse: [ ^ self fail: aCall tag: 'closed' text: 'the workspace ', aHandle, ' is closed: the image restarted ', self restarted, ', which closed every workspace — open a workspace (open_workspace)' ].
+	^ self fail: aCall tag: 'notFound' text: 'no workspace ', aHandle, ' is open here: open a workspace (open_workspace)'
+]
+
+{ #category : #accessing }
+McpEndpoint >> restarted [
+	"Why the image restarted, when the supervisor started it after a crash or a hang of the image before (the host's word restarted; ADR-035 J.6, slice WS-RJ2), else nil."
+	^ host at: 'restarted' ifAbsent: [ nil ]
+]
+
 { #category : #tools }
 McpEndpoint >> closeWorkspace: aCall [
 	"close_workspace { workspace } (C.4): idempotent — a closed handle answers closed again."
@@ -1300,7 +1313,7 @@ McpEndpoint >> closeWorkspace: aCall [
 	handle := aCall argument: 'workspace'.
 	workspace := self workspaceAt: handle.
 	workspace isNil ifTrue: [
-		(closedHandles includes: handle) ifFalse: [ ^ self fail: aCall tag: 'notFound' text: 'no workspace ', handle, ' is open here: open a workspace (open_workspace)' ].
+		((closedHandles includes: handle) or: [ self restarted notNil ]) ifFalse: [ ^ self failUnknown: handle for: aCall ].
 		^ self finish: aCall structured: (Dictionary new at: 'workspace' put: handle; at: 'closed' put: true; yourself) text: 'workspace ', handle, ' is closed' ].
 	self close: workspace.
 	self finish: aCall structured: (Dictionary new at: 'workspace' put: handle; at: 'closed' put: true; yourself) text: 'workspace ', handle, ' closed'
@@ -2132,11 +2145,21 @@ McpEndpoint >> startJournal [
 
 { #category : #journal }
 McpEndpoint >> stopJournal [
-	"The journal's end: a #stop entry, synced, at a clean stop — so that the next start begins a new session —, none when the image stops for a rewind's restart, whose session goes on; the recorder the endpoint found put back."
+	"The journal's end: a #stop entry, synced, at a clean stop — so that the next start begins a new session —, none when the image stops for a rewind's restart, whose session goes on; the recorder the endpoint found put back. Since slice WS-RJ2 (WS-CC2's finding) none either while a recovery's offer was not taken (keepsOffer): the next start then continues the session and offers the same entries again."
 	journal isNil ifTrue: [ ^ self ].
-	restartRequest isNil ifTrue: [ ChangeJournal record: ChangeJournalEntry stop ].
+	(restartRequest isNil and: [ self keepsOffer not ]) ifTrue: [ ChangeJournal record: ChangeJournalEntry stop ].
 	ChangeJournal install: previousRecorder.
 	journal := nil
+]
+
+{ #category : #journal }
+McpEndpoint >> keepsOffer [
+	"Whether my stop keeps the session open for the next start (slice WS-RJ2; WS-CC2's finding: a start by hand after a crash recovered the session and ended it, and the entries the recovery offered were offered no more): true when my start recovered with entries offered, no reply carried the recovery's report, and nothing was journaled since the start unit closed — the image did nothing, so the next start recovers to the same unit and offers them again (the host's journal reads it so, J.4)."
+	| status |
+	(recovery isNil or: [ recoveryReported ~~ false ]) ifTrue: [ ^ false ].
+	(offered isEmpty and: [ (recovery at: 'offeredMore' ifAbsent: [ 0 ]) = 0 ]) ifTrue: [ ^ false ].
+	status := self journalStatus.
+	^ status notNil and: [ (status at: 3) == false ]
 ]
 
 { #category : #journal }

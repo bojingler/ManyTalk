@@ -213,6 +213,29 @@ impl Mcp {
         self.child.id()
     }
 
+    /// The pid of the `n`-th child of this supervised `manytalk mcp` (from 1), once standard error
+    /// names it (ADR-035 J.6; slice WS-RJ2).
+    fn child_pid(&self, n: usize) -> u32 {
+        let marker = "the image runs in process ";
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let errors = self.stderr.lock().unwrap().clone();
+            if let Some(pid) = errors.match_indices(marker).nth(n - 1).and_then(|(at, _)| {
+                errors[at + marker.len()..]
+                    .split(|c: char| !c.is_ascii_digit())
+                    .next()
+                    .and_then(|digits| digits.parse().ok())
+            }) {
+                return pid;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "child {n} was never started:\n{errors}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn send(&mut self, message: &str) {
         let stdin = self.stdin.as_mut().expect("standard input is open");
         stdin.write_all(message.as_bytes()).unwrap();
@@ -1714,7 +1737,12 @@ fn two_processes_one_writes_one_reads_and_a_killed_writer_frees_the_lock() {
     );
     assert!(info.contains("manytalk mcp, over stdio"), "{info}");
     reader.stderr_until("serves it read-only");
-    let own = project.join(format!("build/Shapes.readonly-{}.mtimage", reader.pid()));
+    // The read-only image is named by the process that builds it: since the batch with WS-RJ2,
+    // the supervised child (ADR-035 J.6), whose pid the parent names on standard error.
+    let own = project.join(format!(
+        "build/Shapes.readonly-{}.mtimage",
+        reader.child_pid(1)
+    ));
     assert!(
         own.is_file(),
         "the read-only process loads an image of its own"

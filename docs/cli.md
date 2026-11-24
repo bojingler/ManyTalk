@@ -807,6 +807,27 @@ is in <file>`. A project's `.mcp.json` entry for Claude Code, with `manytalk mcp
   before, and remove both files first (D134; [above](#serve)); what ends it otherwise — `SIGKILL`,
   a crash, a Windows console's Ctrl-C — leaves them, and until the next start on that port
   `manytalk mcp header --port` prints a token no server accepts.
+- **Supervised under `--project`** ([ADR-035 J.6](adr/ADR-035-claude-code-mcp.md), the
+  administrator's decision D122, J5 (b); slice WS-RJ2): the command binds the port once and keeps
+  it, with both tokens, their files and the lock, and runs the image in a child process of the same
+  binary (`MANYTALK_SUPERVISED=serve`), whose private listener on a port of its own the command
+  forwards every connection to after a handshake of two secrets of 16 bytes of entropy per child:
+  the command's, sent first, without which the child's listener answers nothing, and the child's
+  greeting, without which the command forwards nothing — no process that connects to the private
+  port learns the greeting, and none that takes a dead child's port receives a request. Standard
+  error names the private port (`the image's process <pid> serves on its private port <n>`). The
+  serving line comes once the first child serves. A child that crashes or hangs (as
+  [`mcp`](#mcp) tells it: the health lines, a request's deadline and the endpoint's ping, here a
+  `server/discover`; and a connection waiting `accept` while the image accepts none) is killed and
+  a new one starts, which recovers the session from the change journal: the tabs reconnect on the
+  same URL with the same page token, Claude Code's next request reaches the new image with the
+  same MCP token, a `POST /mcp` the endpoint would take whose image died before its answer was
+  whole is answered by the command (a tool error, tag `restarted`: the response, or the last event
+  of its stream), and the token files are not rewritten. A request the image would refuse (no
+  token, another `Host`) is neither tracked nor answered by the command. Three restarts
+  within ten minutes stop it, exit 1. A `stop` line, the end of a watched standard input and the
+  page's Stop server stop the child cleanly, and then the command; a signal ends the command as
+  before (D134) and its child at once.
 - **The project's lock** (slice WS-MC3b; since slice WS-MV5 a marker, ADR-035 K.7, K6 (b)): under
   every `--project`, `--mcp` or not, the command takes `<dir>/build/mcp.lock` before it builds, as
   `manytalk mcp --project` does, so that one process writes the project's sources: a second Claude
@@ -865,6 +886,55 @@ standard input longer than 1 MiB are dropped and answered as a parse error; blan
 skipped. A signal during the start is acted on between its steps — the build and the image's load
 run to their end first —, and the command then stops before serving, exit 0.
 
+**Supervision** ([ADR-035 J.6](adr/ADR-035-claude-code-mcp.md); the administrator's decision D122,
+J4 (a); slice WS-RJ2). The process the client starts is a supervisor: it keeps the channel, the
+project's lock, the signals and `--trace-file`, and runs the image in a child process of the same
+binary (`MANYTALK_SUPERVISED=mcp` in its environment), joined by a pipe pair; standard error names
+it once, `manytalk mcp: the image runs in process <pid> (supervised by process <pid>)`. The child
+writes a health line five times a second from its first moment. It is taken for **hung** when no
+line comes for `silence`; when, while it serves, no slice of its host loop ended for `slice` with
+no collection and no work of the host's own under way (a unit's snapshot, the comparison of the
+sources root; `round` with one); or when a request passed its own deadline — `call` for a browsing
+call, `evaluate`'s `timeoutSeconds` and `margin`, `run_tests`' cap and `margin`, a call in a
+workspace counted from the moment the workspace begins it, every deadline held while the image
+builds or loads and while a request of the server's waits for the client — **and** the endpoint
+then answered no ping within `probe`: a passed deadline is a question to the endpoint (said on
+standard error, `… got no answer within N s; asking the endpoint whether it is alive`), which it
+answers whatever a call waits for — its workspace, an approval in Claude Code's dialog or in the
+browser page, a long evaluation —, its answer starting the deadlines again. A cancelled request
+(`notifications/cancelled`) is forgotten: no deadline, no answer. The limits, defaults first
+(`MANYTALK_SUPERVISOR_LIMITS`, `name=seconds` pairs, e.g. `call=60,probe=60`; a debug build, which
+the tests run and Claude Code does not, triples every default, never a value the variable sets):
+
+| Limit | Default | Why |
+|---|---|---|
+| `silence` | 5 s | the child writes five health lines a second from a thread of its own |
+| `slice` | 10 s | a slice is 20 ms under `mcp`, 100 ms under `serve` |
+| `round` | 120 s | a full collection of a large heap; hashing a large sources root |
+| `call` | 30 s | J.6's browsing call |
+| `margin` | 30 s | over `evaluate`'s and `run_tests`' own limits |
+| `probe` | 30 s | a browsing call's: the endpoint's answer to the ping |
+| `accept` | 30 s | `serve`: a connection waiting while the image accepts none |
+| `restarts`, `window` | 3, 600 s | J.6: three restarts within ten minutes stop the restarting |
+
+A child that **crashes** (exits without its clean stop) or hangs is killed — `SIGKILL`,
+`TerminateProcess` on Windows — and a new one starts, said on standard error (`manytalk mcp: the
+image crashed (…)`, `restarting it (restart 1 of at most 3 within 600 s)`): under `--project` its
+start recovers the session from the change journal (below), so the files go back to the last closed
+unit and what followed is offered. Every request the old image had in flight is answered once the
+new one serves — a `tools/call` with a tool error, tag `restarted`, naming the crash or the hang
+and the unit recovered to; any other request with JSON-RPC's internal error —, a legacy client's
+session goes on (its `initialize` is sent to the new image again), and a workspace handle of the
+old image answers `closed`, "the image restarted"; `image_info` names the restart (`restarted`).
+**Three restarts within ten minutes stop the restarting**: the requests in flight are answered so
+and the command exits 1, and Claude Code's **Reconnect** starts it afresh. A first start that never
+served (a build that fails) is no restart: the command fails as before. The stops above are the
+supervisor's: a signal or the end of standard input is passed to the child, which stops cleanly
+within the same limits. A supervisor killed outright (`SIGKILL`) ends its child at once too, with
+no clean stop, as a killed `manytalk mcp` always ended. Under `--web-port` the browser tools'
+listener is the child's: a restart binds the port again, with a new page token in `--token-file`
+(as a rewind does).
+
 **The channel is the serving process's alone**: the endpoint's process reads and writes the lines,
 and every other process of the image — an evaluation, a browser tab's session, a test — is refused
 both host primitives before effect, so that none forges a message to the client or takes one of its
@@ -882,14 +952,19 @@ the sources root's Tonel files. A start that finds the last session's journal wi
 stop (the process crashed or was killed) recovers it before the build, said on standard error: the
 image's own writes since the last closed unit are taken back, hand edits kept, the methods
 evaluations installed are installed again and everything after the unit is offered to the agent
-(`replay_entry`, `replay_unit`); a start after a clean stop begins a new session, five kept. Before
+(`replay_entry`, `replay_unit`); a start after a clean stop begins a new session, five kept. Since
+slice WS-RJ2 a recovery's offer survives until a reply carries it: a clean stop whose start
+recovered with entries offered, before any reply carried the report and with nothing journaled
+since — a start by hand after a crash, say —, keeps the session, and the next start recovers to the
+same unit and offers the same entries again. Before
 every call the endpoint compares the sources root with its last snapshot and its writes since; a
 file that no longer matches (Claude Code's rewind, a checkout, a hand edit) refuses the code tools
 that write its class or package — a file a removal's reply asked to delete is expected —, and no
 unit closes until `rewind_image` rebuilds the image from the files in the same process, the channel
 kept (taking the files as they are needs the user's approval, which WS-MV3 brings). `manytalk serve
---project --mcp` keeps the journal and recovers at its start in the same way; its `rewind_image`
-asks for a restart of the server. Nothing of `build/journal/` is committed.
+--project --mcp` keeps the journal and recovers at its start in the same way — and at its child's
+restart (slice WS-RJ2) —; its `rewind_image` asks for a restart of the server. Nothing of
+`build/journal/` is committed.
 
 **`manytalk mcp header --token-file <file>`** (or **`--port <n>`**, the default file of the server
 on that port, `~/.manytalk/tokens/<n>.mcp.token`; [ADR-035 D.3](adr/ADR-035-claude-code-mcp.md);
@@ -968,6 +1043,8 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_GC_STRESS=N` | — | every session, `build`'s boot included | Ignored unless a whole number | [development.md](development.md#debugging-and-fault-injection) |
 | `MANYTALK_GC_EAGER=1` | — | all four sessions | Any other value is off | ADR-032 B.4, G.4 |
 | `MANYTALK_LEDGER_WATCH` | — | `test` | Any value turns it on | development.md |
+| `MANYTALK_SUPERVISED` | — | `mcp`, `serve --project --mcp` | Set by the supervisor for the child it starts, `mcp` or `serve` (slice WS-RJ2); not for people: a process started with it waits for its parent's start line and exits 1 without one; any other value is unset | ADR-035 J.6 |
+| `MANYTALK_SUPERVISOR_LIMITS` | — | `mcp`, `serve --project --mcp` (the supervisor) | `name=seconds` pairs, separated by commas, over the defaults ([`mcp`](#mcp), "Supervision"); a malformed value is reported on standard error and the defaults kept | ADR-035 J.6, J.11 |
 | `SystemRoot` | — | `serve --open` on Windows | Unset: `C:\Windows` | ADR-024 B.3 |
 
 The option wins over its variable. `MANYTALK_GC_STRESS`, `MANYTALK_GC_EAGER` and
@@ -1064,7 +1141,7 @@ and what it measures). The default build compiles none of them.
 | Status | When |
 |---|---|
 | 0 | Success; `help`; `serve` or `mcp` stopped cleanly |
-| 1 | The command ran and failed: compile errors, a mismatch, a fixpoint difference, an unreadable or missing image, an unhandled exception, a deadlock, the step budget, a failing or erroring test, lint findings, heap exhaustion; `mcp`'s project lock held by another `manytalk mcp`, or a stop the image did not finish in time |
+| 1 | The command ran and failed: compile errors, a mismatch, a fixpoint difference, an unreadable or missing image, an unhandled exception, a deadlock, the step budget, a failing or erroring test, lint findings, heap exhaustion; `mcp`'s project lock held by another `manytalk mcp`, or a stop the image did not finish in time; `mcp` or `serve --project --mcp` after three restarts of their image within ten minutes (slice WS-RJ2) |
 | 2 | A usage error — since slice WS-K25 also an option that would change nothing: a runtime option given to a command that opens no session, `--seeds` or `--timeout` given to a command other than `test`, `-o` without `--coverage` ([section 2](#2-the-runtime-options)); an image with no entry point (`run` without `--eval`); a command not implemented yet (`pack`); `--coverage` without `-o`; a heap size the image or the system refuses |
 | 141 | The reader of standard output or standard error went away before the command finished printing (`manytalk inspect <image> \| head`; slice WS-K7): what a shell reports for a process `SIGPIPE` stopped, nothing printed, on Windows too. Never `mcp`'s: its standard output's reader going away is a stop, exit 0, and its standard error ends nothing ([`mcp`](#mcp)) |
 

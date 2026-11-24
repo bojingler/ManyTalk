@@ -594,7 +594,7 @@ impl Journal {
                 lock(&journal.state).record = record;
             }
             Some(reading) => {
-                let unit = *reading.closed_units().last().expect("a closed unit");
+                let unit = reading.recovery_target().expect("a closed unit");
                 let report = journal.recover(&reading, unit, Reason::Crash, false, Value::Null)?;
                 notes.push(report);
             }
@@ -1292,6 +1292,19 @@ impl Journal {
     /// `journalRecovery`: the start's record.
     pub fn recovery(&self) -> String {
         lock(&self.state).record.clone()
+    }
+
+    /// The unit the start's record says the session recovered to, if it recovered (slice WS-RJ2:
+    /// what a supervised child's `ready` line names, and so the answers to the calls a crash
+    /// left in flight).
+    pub fn recovered_unit(&self) -> Option<u64> {
+        let record = self.recovery();
+        json::parse(record.as_bytes())
+            .ok()?
+            .get("recovered")?
+            .get("unit")?
+            .as_int()
+            .and_then(|unit| u64::try_from(unit).ok())
     }
 
     /// `journalEntry`: the lines of the offered entry `seq`, read from the journal and validated

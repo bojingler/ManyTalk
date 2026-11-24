@@ -5,20 +5,25 @@
 //!
 //! # The two parts (J.9)
 //!
-//! The command is a **front** and a **body**, so that WS-RJ2's supervisor can put a process
-//! between them and the body runs unchanged as the supervisor's child (ADR-035 J.6):
+//! The command is a **front** and a **body**, and since slice WS-RJ2 they are two processes: the
+//! front is the supervisor's parent and the body runs unchanged as its child (ADR-035 J.6;
+//! [`crate::supervisor`]):
 //!
 //! - *The front* ([`run`]) holds what outlives an image: the project's lock
 //!   (`<dir>/build/mcp.lock`, [`ProjectLock`]), the removal of the temporary files an interrupted
 //!   write left in the sources root ([`remove_leftover_temporaries`]), the termination signals
-//!   ([`mt_platform::on_termination`], D127) and the [`Channel`] over standard input and standard
-//!   output.
+//!   ([`mt_platform::on_termination`], D127), `--trace-file` and the client's channel over standard
+//!   input and standard output; it starts the child, watches it and restarts it when it crashes or
+//!   hangs, answering the requests it left in flight.
 //! - *The body* ([`body`]) builds the image afresh from both roots, loads it, grants the sources
 //!   root and runs the endpoint over the channel until the channel's input ends, then stops it
 //!   cleanly. It knows nothing of the lock, the signals or the process that started it: its stop
-//!   is the end of its channel's input, which under a supervisor is the parent closing the pipe.
-//!   Its host loop reports its progress through [`HostProgress`] — the phase, the slices that
-//!   ended and when the last one did, the collections so far —, what WS-RJ2's watchdog reads.
+//!   is the end of its channel's input, which under the supervisor is the parent's word on the
+//!   pipe. Its host loop reports its progress through [`HostProgress`] — the phase, the slices
+//!   that ended and when the last one did, the collections so far, whether a safepoint round is
+//!   open, the unit the journal recovered to —, which the child's reporter thread writes to its
+//!   parent as health lines for the watchdog. The child (`MANYTALK_SUPERVISED=mcp`) runs the body
+//!   over a channel its parent's pipe feeds ([`Channel::fed`]).
 //!
 //! # Start (C.3)
 //!
@@ -110,6 +115,8 @@ use mt_sched::Clock;
 use crate::channel::{Channel, Ended};
 use crate::project::{ProjectArgs, ResolvedProject};
 use crate::session::{Outcome, RuntimeOptions, Session, ensure_image};
+#[cfg(doc)]
+use crate::supervisor;
 
 /// How long one slice of the executor runs before the host loop looks at the channel again: short,
 /// since a signal's stop has [`STOP_AFTER_SIGNAL`] in all.
@@ -361,6 +368,13 @@ pub struct HostProgress {
     slices: AtomicU64,
     last_slice_micros: AtomicU64,
     collections: AtomicU64,
+    /// The heap whose safepoint round — a collection's — the reading reports open (slice WS-RJ2:
+    /// the host loop's thread holds the heap through a collection, so another thread reads the
+    /// shared heap's handshake instead, `mt_heap::SharedHeap::in_progress`).
+    heap: std::sync::Mutex<Option<Arc<mt_heap::SharedHeap>>>,
+    /// The unit the change journal recovered to at the body's start, `u64::MAX` for none (slice
+    /// WS-RJ2: what a supervised child's `ready` line names).
+    recovered: AtomicU64,
 }
 
 /// One reading of [`HostProgress`].
@@ -374,6 +388,8 @@ pub struct ProgressReading {
     pub since_last_slice: Option<Duration>,
     /// The heap's collections when the last slice ended.
     pub collections: u64,
+    /// Whether a safepoint round of the heap — a collection's — is open now (slice WS-RJ2).
+    pub round_open: bool,
 }
 
 impl Default for HostProgress {
@@ -384,6 +400,8 @@ impl Default for HostProgress {
             slices: AtomicU64::new(0),
             last_slice_micros: AtomicU64::new(0),
             collections: AtomicU64::new(0),
+            heap: std::sync::Mutex::new(None),
+            recovered: AtomicU64::new(u64::MAX),
         }
     }
 }
@@ -398,14 +416,53 @@ impl HostProgress {
             slices,
             since_last_slice: (slices > 0).then(|| self.origin.elapsed().saturating_sub(at)),
             collections: self.collections.load(Ordering::Acquire),
+            round_open: self
+                .heap
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|heap| heap.in_progress()),
         }
     }
 
-    fn enter(&self, phase: Phase) {
+    /// The heap's collections now, read from the shared heap (slice WS-RJ2: the reporter's
+    /// collections' latch), or the last slice's count before the heap is watched.
+    pub fn collections_now(&self) -> u64 {
+        self.heap
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map_or_else(
+                || self.collections.load(Ordering::Acquire),
+                |heap| heap.collections(),
+            )
+    }
+
+    /// The unit the change journal recovered to at the start, if it recovered (slice WS-RJ2).
+    pub fn recovered_unit(&self) -> Option<u64> {
+        let unit = self.recovered.load(Ordering::Acquire);
+        (unit != u64::MAX).then_some(unit)
+    }
+
+    /// Notes the unit the journal recovered to (slice WS-RJ2).
+    pub(crate) fn recovered_to(&self, unit: Option<u64>) {
+        self.recovered
+            .store(unit.unwrap_or(u64::MAX), Ordering::Release);
+    }
+
+    /// Reads the safepoint rounds of `heap` from now on (slice WS-RJ2).
+    pub(crate) fn watch_heap(&self, heap: &Arc<mt_heap::SharedHeap>) {
+        *self
+            .heap
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(heap));
+    }
+
+    pub(crate) fn enter(&self, phase: Phase) {
         self.phase.store(phase as u8, Ordering::Release);
     }
 
-    fn slice_ended(&self, collections: u64) {
+    pub(crate) fn slice_ended(&self, collections: u64) {
         let micros = u64::try_from(self.origin.elapsed().as_micros()).unwrap_or(u64::MAX);
         self.last_slice_micros.store(micros, Ordering::Release);
         self.collections.store(collections, Ordering::Release);
@@ -437,6 +494,10 @@ pub struct Body {
     pub read_only: Option<String>,
     /// The runtime flags.
     pub runtime: RuntimeOptions,
+    /// Under a supervisor, after a restart: why the image restarted, the host's word `restarted`
+    /// for `image_info`, which the endpoint also names when a workspace's handle is unknown
+    /// (ADR-035 J.6; slice WS-RJ2).
+    pub restarted: Option<String>,
 }
 
 /// The termination flag `SIGINT` and `SIGTERM` set (D127), and `SIGHUP` (slice WS-K38).
@@ -477,6 +538,10 @@ fn run_diverted(args: &McpArgs) -> ExitCode {
                 ExitCode::from(1)
             }
         };
+    }
+    // ADR-035 J.6 (slice WS-RJ2): a supervised child runs the body alone, over its parent's pipe.
+    if crate::supervisor::child_role() == Some(crate::supervisor::Role::Mcp) {
+        return child(args);
     }
     match front(args) {
         Ok(code) => code,
@@ -627,29 +692,50 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
         )?)),
         None => None,
     };
-    let channel = Channel::over(
-        std::io::stdin(),
-        std::io::stdout(),
-        Some(&TERMINATION),
+    // ADR-035 J.6 (slice WS-RJ2): the front is the supervisor's parent; the body runs in a child
+    // process of this binary (`child`), restarted when it crashes or hangs. The lock stays this
+    // process's across every restart.
+    let code = crate::supervisor::mcp(&crate::supervisor::McpParent {
+        termination: &TERMINATION,
         trace,
-    );
-    let progress = HostProgress::default();
-    let config = Body {
-        project,
-        image: args.image.clone(),
-        note,
-        web_port: args.web_port,
-        token_file: args.token_file.clone(),
-        tools: args.tools,
-        notices: args.notices,
-        read_only,
-        runtime: args.runtime.clone(),
-    };
-    let code = body(&config, &channel, &progress);
+        build: project
+            .as_ref()
+            .map(|project| project.project.dir.join("build")),
+        // The batch's seam with WS-MV5, fail-safe: the child writes only when this line says so
+        // (`crate::supervisor::floor_fields`, `read_only_word`).
+        start: crate::supervisor::floor_fields(read_only.as_deref()),
+    });
     if let Some(lock) = lock {
         lock.release();
     }
     Ok(code)
+}
+
+/// A supervised child's run (ADR-035 J.6; slice WS-RJ2): the body over the channel its parent's
+/// pipe feeds, with neither the lock nor the signals, which are the parent's; the start line says
+/// whether it writes — explicitly, else it serves read-only (the batch's seam with WS-MV5) — and
+/// why the image restarted, if it did.
+fn child(args: &McpArgs) -> ExitCode {
+    crate::supervisor::mcp_child(|start| {
+        let (project, note) = resolve_project(&args.project)?;
+        // Fail-safe: read-only unless the start line says, explicitly, that this child writes
+        // (the parent holds the marker; WS-MV5's K6 (b)).
+        let read_only = project
+            .as_ref()
+            .and_then(|_| crate::supervisor::read_only_word(start));
+        Ok(Body {
+            project,
+            image: args.image.clone(),
+            note,
+            web_port: args.web_port,
+            token_file: args.token_file.clone(),
+            tools: args.tools,
+            notices: args.notices,
+            read_only,
+            runtime: args.runtime.clone(),
+            restarted: crate::supervisor::restarted_word(start),
+        })
+    })
 }
 
 /// Who writes a project (ADR-035 K.7, K6 (b); slice WS-MV5): this process, holding C.3's lock,
@@ -1206,6 +1292,11 @@ pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> E
         .as_ref()
         .filter(|_| config.read_only.is_none())
         .and_then(|project| crate::journal::open_for(project, "mcp"));
+    progress.recovered_to(
+        journal
+            .as_ref()
+            .and_then(|journal| journal.recovered_unit()),
+    );
     let mut config = config.clone();
     let code = loop {
         match serve_body(&config, channel, progress, journal.as_ref()) {
@@ -1215,6 +1306,8 @@ pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> E
                     errln!("manytalk mcp: a restart was asked without a change journal; stopping");
                     break ExitCode::from(1);
                 };
+                // The rewind's file work is a start's step: no slice deadline (slice WS-RJ2).
+                progress.enter(Phase::Building);
                 errln!("manytalk mcp: {}", restart(journal, &request));
                 if let Some(project) = &mut config.project
                     && let Ok(names) =
@@ -1318,6 +1411,7 @@ fn serve_body(
     };
     let mut session =
         Session::open_with(&image, false, &options).map_err(|error| error.to_string())?;
+    progress.watch_heap(session.heap.shared());
     if let Some(ended) = channel.input.ended() {
         return Ok(Service::Exit(stopped_before_serving(ended)));
     }
@@ -1348,6 +1442,9 @@ fn serve_body(
     }
     if let Some(writer) = &config.read_only {
         host.push(("readOnly", writer.clone()));
+    }
+    if let Some(restarted) = &config.restarted {
+        host.push(("restarted", restarted.clone()));
     }
     host.extend(config.notices.host_pairs());
     let source = setup_source(

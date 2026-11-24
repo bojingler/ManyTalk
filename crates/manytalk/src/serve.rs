@@ -117,6 +117,17 @@
 //! project's lock too; slice WS-K38); standard error names the MCP token's file, never the token.
 //! `Host` is checked on every route and `Origin` on `/ws` and `/mcp` (`HttpRequestHandler`).
 //!
+//! **Supervised under `--project`** (ADR-035 J.6, the administrator's decision D122, J5 (b); slice
+//! WS-RJ2): `serve --project --mcp` is a supervisor ([`crate::supervisor::serve_http`]). This
+//! process binds the port once and keeps it, with both tokens, their files and the lock, writes the
+//! files and prints the serving line once its first child serves, and forwards every connection to
+//! the child's private listener — bound by the child's host on 127.0.0.1 at a free port and adopted
+//! into the image (`McpHttp serveOn:listenerHandle:…`), each connection greeted first with a secret
+//! of the child's, which the parent checks before it forwards a byte. A child that crashes or hangs
+//! is killed and a new one recovers the session; the tabs and Claude Code reconnect on the same URL
+//! with the same tokens. The child (`MANYTALK_SUPERVISED=serve`, `child`) takes the tokens and the
+//! port from its parent's start line, never a command line, and its stop from the parent's word.
+//!
 //! **The project's lock** (C.3; slice WS-MC3b, n6 of WS-MC3's review; since slice WS-MV5 a marker,
 //! ADR-035 K.7, K6 (b)): under every `--project`, `--mcp` or not, the command takes
 //! `<dir>/build/mcp.lock` before it builds, as `manytalk mcp --project` does
@@ -462,9 +473,12 @@ fn listener_source(
 }
 
 /// The doit of `--mcp` (ADR-035 C.5): `McpHttp serveOn:…`, the listener with the route of `/mcp`,
-/// the sources writer and the endpoint's carrier, answering `{ carrier. reference. url }`.
+/// the sources writer and the endpoint's carrier, answering `{ carrier. reference. url }`. The
+/// port is the one the URL and the `Host` and `Origin` rules name; with a handle, the listener
+/// the host bound and adopted, which the image serves instead of binding the port (a supervised
+/// child's private listener, `listenerHandle:`; ADR-035 J.6, slice WS-RJ2).
 fn mcp_setup_source(
-    port: u16,
+    (port, listener): (u16, Option<u32>),
     assets_dir: Option<&Path>,
     sources_dir: Option<&Path>,
     application: Option<&[String]>,
@@ -475,8 +489,9 @@ fn mcp_setup_source(
     let assets = directory_literal(assets_dir)?;
     let sources = directory_literal(sources_dir)?;
     let mcp = tokens.mcp.as_deref().unwrap_or("");
+    let listener = listener.map_or_else(String::new, |handle| format!(" listenerHandle: {handle}"));
     Ok(format!(
-        "McpHttp serveOn: {port} assetsDir: {assets} sourcesDir: {sources} applicationPackages: {} pageToken: {} mcpToken: {} profile: {} host: {}",
+        "McpHttp serveOn: {port}{listener} assetsDir: {assets} sourcesDir: {sources} applicationPackages: {} pageToken: {} mcpToken: {} profile: {} host: {}",
         crate::mcp::packages_literal(application),
         smalltalk_string(&tokens.page),
         smalltalk_string(mcp),
@@ -715,6 +730,11 @@ pub(crate) fn flush_reports(session: &Session) {
 
 /// Runs the command.
 pub fn run(args: &ServeArgs) -> ExitCode {
+    // ADR-035 J.6 (slice WS-RJ2): a supervised child serves the body alone, behind its parent's
+    // held port.
+    if crate::supervisor::child_role() == Some(crate::supervisor::Role::Serve) {
+        return child(args);
+    }
     match serve(args) {
         Ok(code) => code,
         Err(message) => {
@@ -815,13 +835,27 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
             release(&lock);
         })));
     }
-    let result = serve_with(
-        args,
-        project.as_ref(),
-        read_only.as_deref(),
-        &tokens,
-        &mut files,
-    );
+    // ADR-035 J.6 (J5 (b); slice WS-RJ2): `--project --mcp` is supervised — this process holds the
+    // port, both tokens, their files and the marker, and its child serves the image, told by its
+    // start line whether it writes (the batch's seam with WS-MV5, fail-safe).
+    let result = if project.is_some() && args.mcp {
+        supervised(
+            args,
+            project.as_ref().map(|p| p.project.dir.join("build")),
+            read_only.as_deref(),
+            &tokens,
+            &mut files,
+        )
+    } else {
+        serve_with(
+            args,
+            project.as_ref(),
+            read_only.as_deref(),
+            &tokens,
+            &mut files,
+            None,
+        )
+    };
     // A start that failed leaves no token file behind; a clean stop removes them too, and so does
     // a serving line whose reader went away (slice WS-K38); each releases the lock when there is
     // one.
@@ -840,18 +874,272 @@ fn release(lock: &Mutex<Option<crate::mcp::ProjectLock>>) {
     }
 }
 
+/// The writer's description for a read-only second process, under `writer`'s build directory
+/// (WS-MV5), the token files of `tokens` for `port` and `url`, written into `files` (D.3), the MCP
+/// token's file named on standard error, then the serving line with `stdin`'s hint and, with `--open`, the
+/// browser: what the command announces once the image serves — by the body itself, or under
+/// supervision by the parent once its child is ready (ADR-035 J.6, slice WS-RJ2). Answers the
+/// exit code of a standard output whose reader went away at the serving line.
+fn announce(
+    args: &ServeArgs,
+    tokens: &Tokens,
+    port: u16,
+    url: &str,
+    stdin: StdinKind,
+    files: &mut TokenFiles,
+    writer: Option<&Path>,
+) -> Result<Option<ExitCode>, String> {
+    // The writer says how to reach it, in `<build>/mcp.writer`, for a second process that serves
+    // the project read-only (ADR-035 K6 (b); slice WS-MV5): attach to this server.
+    if let Some(build) = writer {
+        crate::mcp::describe_writer(
+            build,
+            &if args.mcp {
+                format!(
+                    "manytalk serve --mcp on port {port}: attach to its server to write (http://127.0.0.1:{port}/mcp; manytalk mcp header --port {port} gives its MCP token)"
+                )
+            } else {
+                format!(
+                    "manytalk serve on port {port}, the browser tools: write in its page, or stop it"
+                )
+            },
+        );
+    }
+    if let Some(path) = &args.token_file {
+        files.write(path, "--token-file", url)?;
+    }
+    if let Some(token) = &tokens.mcp {
+        let path = match &args.mcp_token_file {
+            Some(path) => path.clone(),
+            None => {
+                let path = crate::mcp::default_mcp_token_file(port).ok_or_else(|| {
+                    "no home directory for the MCP token's file: name one with --mcp-token-file"
+                        .to_string()
+                })?;
+                crate::mcp::replaceable(&path, "--mcp-token-file", crate::mcp::Written::McpToken)?;
+                path
+            }
+        };
+        files.write(&path, "--mcp-token-file", token)?;
+        errln!(
+            "manytalk serve: the MCP endpoint serves http://127.0.0.1:{port}/mcp; its token is in {}",
+            path.display()
+        );
+    }
+    {
+        // A reader of standard output that went away ends the server quietly with the status of
+        // slice WS-K7 (`crate::output`), here through the command's own return, so that the token
+        // files are removed and, under `--project --mcp`, the project's lock released (slice
+        // WS-K38); any other failure is the start's error, as before.
+        let mut out = std::io::stdout().lock();
+        let written = writeln!(out, "serving {url}")
+            .and_then(|()| writeln!(out, "{}", stdin.hint()))
+            .and_then(|()| out.flush());
+        drop(out);
+        match written {
+            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+                return Ok(Some(ExitCode::from(
+                    crate::output::BROKEN_PIPE_STATUS as u8,
+                )));
+            }
+            written => written.map_err(|error| error.to_string())?,
+        }
+    }
+    // `--open` (ADR-021 G.4; off by default): launch the default browser on the printed URL, after
+    // the `serving …` line so the token is on standard output first. The URL carries the token and
+    // `open`'s argument is visible to local `ps` for a moment — the terminal's trust domain
+    // (SECURITY.md) — so it is opt-in. A launch failure is a note on standard error, not an error:
+    // the printed URL is opened by hand as without the flag.
+    if should_open(args)
+        && let Err(error) = open_in_browser(url)
+    {
+        errln!("manytalk serve: could not open the browser ({error}); open the URL above yourself");
+    }
+    Ok(None)
+}
+
+/// `serve --project --mcp` supervised (ADR-035 J.6, J5 (b); slice WS-RJ2): this process binds the
+/// port once and holds it, with both tokens, their files and the lock, across every restart of the
+/// child that serves the image ([`crate::supervisor::serve_http`]); it announces the URL once the
+/// first child is ready, and a `stop` line or the end of a watched standard input stops the child.
+fn supervised(
+    args: &ServeArgs,
+    build: Option<PathBuf>,
+    read_only: Option<&str>,
+    tokens: &Tokens,
+    files: &mut TokenFiles,
+) -> Result<ExitCode, String> {
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, args.port))
+        .map_err(|error| {
+            format!(
+                "the server could not start: cannot listen on 127.0.0.1 port {}: {error}",
+                args.port
+            )
+        })?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| error.to_string())?
+        .port();
+    let url = format!("http://127.0.0.1:{port}/?token={}", tokens.page);
+    let stdin = stdin_kind();
+    // The batch's seam with WS-MV5, fail-safe: the parent took the marker and decided; its child
+    // writes only when the start line says so (`crate::supervisor::floor_fields`).
+    let mut start = vec![
+        ("port".to_string(), crate::journal::Value::count(port)),
+        (
+            "tokens".to_string(),
+            crate::journal::Value::object([
+                ("page", crate::journal::Value::str(&tokens.page)),
+                (
+                    "mcp",
+                    tokens
+                        .mcp
+                        .as_deref()
+                        .map_or(crate::journal::Value::Null, crate::journal::Value::str),
+                ),
+            ]),
+        ),
+    ];
+    start.extend(crate::supervisor::floor_fields(read_only));
+    let writer = build.clone().filter(|_| read_only.is_none());
+    crate::supervisor::serve_http(listener, start, build, tokens.mcp.clone(), || {
+        Ok(
+            match announce(args, tokens, port, &url, stdin, files, writer.as_deref())? {
+                Some(code) => crate::supervisor::Announced::End(code),
+                None => crate::supervisor::Announced::Serving(stdin.is_watched().then(watch_stdin)),
+            },
+        )
+    })
+}
+
+/// A supervised child's run (ADR-035 J.6; slice WS-RJ2): the body behind its parent's held port —
+/// the tokens and the port from the start line, never a command line —, no lock, no token file,
+/// no serving line, its stop the parent's.
+fn child(args: &ServeArgs) -> ExitCode {
+    let link = match crate::supervisor::child_start(None) {
+        Ok(link) => link,
+        Err(message) => {
+            errln!("manytalk serve: {message}");
+            return ExitCode::from(1);
+        }
+    };
+    let start = &link.start;
+    let text = |value: Option<&crate::journal::Value>| {
+        value
+            .and_then(crate::journal::Value::as_str)
+            .map(str::to_string)
+    };
+    let tokens = start.get("tokens");
+    let (Some(page), Some(port), Some(expect), Some(greeting)) = (
+        text(tokens.and_then(|t| t.get("page"))),
+        start
+            .get("port")
+            .and_then(crate::journal::Value::as_int)
+            .and_then(|port| u16::try_from(port).ok()),
+        text(start.get("expect")),
+        text(start.get("greeting")),
+    ) else {
+        errln!("manytalk serve: the supervisor's start line is incomplete");
+        return ExitCode::from(1);
+    };
+    let tokens = Tokens {
+        page,
+        mcp: text(tokens.and_then(|t| t.get("mcp"))),
+    };
+    let project = match crate::project::resolve(&args.project) {
+        Ok(project) => project,
+        Err(message) => {
+            errln!("manytalk serve: {message}");
+            return ExitCode::from(1);
+        }
+    };
+    let context = ServeChild {
+        port,
+        expect: expect.into_bytes(),
+        greeting: greeting.into_bytes(),
+        ready: crate::supervisor::ReadyExtra::default(),
+        stop: Arc::clone(&link.control.stop),
+        out: link.out.clone(),
+        progress: Arc::new(crate::mcp::HostProgress::default()),
+        restarted: crate::supervisor::restarted_word(start),
+    };
+    // Health from the child's first moment — the journal's recovery, the build and the load
+    // included —, as `manytalk mcp`'s child reports it (the review's M3).
+    crate::supervisor::report_health(&context.out, &context.progress, Arc::clone(&context.ready));
+    // Fail-safe: read-only unless the start line says, explicitly, that this child writes (the
+    // parent holds the marker; WS-MV5's K6 (b)).
+    let read_only = project
+        .as_ref()
+        .and_then(|_| crate::supervisor::read_only_word(start));
+    let result = serve_with(
+        args,
+        project.as_ref(),
+        read_only.as_deref(),
+        &tokens,
+        &mut TokenFiles::default(),
+        Some(&context),
+    );
+    context.progress.enter(crate::mcp::Phase::Stopped);
+    let code = match result {
+        Ok(code) => code,
+        Err(message) => {
+            errln!("manytalk serve: {message}");
+            ExitCode::from(1)
+        }
+    };
+    link.out.control(&crate::journal::Value::object([(
+        "stopped",
+        crate::journal::Value::object([(
+            "clean",
+            crate::journal::Value::Bool(code == ExitCode::SUCCESS),
+        )]),
+    )]));
+    code
+}
+
+/// A supervised child's part of [`serve_with`] (ADR-035 J.6; slice WS-RJ2): the private
+/// listener's greeting and the port its parent holds, the stop its parent tells, its progress for
+/// the parent's watchdog, why it restarted.
+struct ServeChild {
+    /// The parent's port, which the URL and the `Host` and `Origin` rules name.
+    port: u16,
+    /// What a connection to the private listener must send first: the parent's secret.
+    expect: Vec<u8>,
+    /// What the private listener then sends it: the child's greeting.
+    greeting: Vec<u8>,
+    /// What the `ready` line carries beside the unit: the private port, set before it serves.
+    ready: crate::supervisor::ReadyExtra,
+    /// Set by the parent's `stop` line, or the end of the pipe.
+    stop: Arc<AtomicBool>,
+    /// The child's standard output, framed.
+    out: crate::supervisor::FramedOut,
+    /// The body's progress.
+    progress: Arc<crate::mcp::HostProgress>,
+    /// The host's word `restarted`, after a restart.
+    restarted: Option<String>,
+}
+
 /// The body: builds or finds the image, loads it, runs the setup doit with `tokens`, writes the
 /// token files into `files` once the port is known, and serves until the listener stops. With
 /// `read_only`, the process that writes the project in words (ADR-035 K.7, K6 (b); slice
 /// WS-MV5), it serves the project read-only: no journal, an image of its own, every write into
-/// the sources root refused, and `image_info` and the page say so.
+/// the sources root refused, and `image_info` and the page say so. As a supervised child
+/// (`child`) it binds a private listener instead, writes no file and prints no line: its parent
+/// holds the port and announces it.
 fn serve_with(
     args: &ServeArgs,
     project: Option<&crate::project::ResolvedProject>,
     read_only: Option<&str>,
     tokens: &Tokens,
     files: &mut TokenFiles,
+    child: Option<&ServeChild>,
 ) -> Result<ExitCode, String> {
+    let progress = child.map(|child| Arc::clone(&child.progress));
+    let phase = |phase: crate::mcp::Phase| {
+        if let Some(progress) = &progress {
+            progress.enter(phase);
+        }
+    };
     let assets_root = args.assets_dir.as_deref().map(assets_root).transpose()?;
     // ADR-035 B.5: under a project the grant is the project's sources root, confined by the host
     // as `--sources-dir` is, and the image is told the application's packages (B.4).
@@ -865,6 +1153,14 @@ fn serve_with(
         (Some(project), true, None) => crate::journal::open_for(project, "serve"),
         _ => None,
     };
+    if let Some(progress) = &progress {
+        progress.recovered_to(
+            journal
+                .as_ref()
+                .and_then(|journal| journal.recovered_unit()),
+        );
+    }
+    phase(crate::mcp::Phase::Building);
     // ADR-035 K.7, K.8 (slice WS-MV5): the files' bases, read right before the build reads them
     // (under `--sources-dir`, before the image is loaded): every write of the image's is compared
     // with them, and the poll lists the files that differ.
@@ -893,6 +1189,7 @@ fn serve_with(
         clock: Clock::Monotonic,
         ..args.runtime.clone()
     };
+    phase(crate::mcp::Phase::Loading);
     let mut session = match Session::open_with(&image, false, &options) {
         Ok(session) => session,
         Err(error) => {
@@ -900,6 +1197,9 @@ fn serve_with(
             return Ok(error.exit_code());
         }
     };
+    if let Some(progress) = &progress {
+        progress.watch_heap(session.heap.shared());
+    }
     session.warn_if_pre_boot("serve");
     session.settings.discard_transcript.set(true);
     *session.settings.file_root.borrow_mut() = assets_root.clone();
@@ -925,8 +1225,41 @@ fn serve_with(
             host.push(("readOnly", writer.to_string()));
         }
         host.extend(args.mcp_notices.unwrap_or_default().host_pairs());
+        // A supervised child: the private listener bound here and adopted, its port the parent's
+        // (ADR-035 J.6; slice WS-RJ2).
+        let adopted = match child {
+            Some(child) => {
+                if let Some(restarted) = &child.restarted {
+                    host.push(("restarted", restarted.clone()));
+                }
+                let private = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                    .map_err(|error| {
+                        format!("cannot bind the image's private listener: {error}")
+                    })?;
+                let (handle, private_port) = session.adopt_listener(
+                    private,
+                    Some(mt_net::Handshake {
+                        expect: child.expect.clone(),
+                        greeting: child.greeting.clone(),
+                    }),
+                )?;
+                child
+                    .ready
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((
+                        "privatePort".to_string(),
+                        crate::journal::Value::count(private_port),
+                    ));
+                Some((handle, child.port))
+            }
+            None => None,
+        };
         mcp_setup_source(
-            args.port,
+            (
+                adopted.map_or(args.port, |(_, port)| port),
+                adopted.map(|(handle, _)| handle),
+            ),
             assets_root.as_deref(),
             sources_root.as_deref(),
             application,
@@ -1001,76 +1334,27 @@ fn serve_with(
         }
         None => None,
     };
-    // The token files (D.3), before the serving line, so that a script that read it finds them.
-    let port = port_of(&url)
-        .ok_or_else(|| "the server could not start: no port in its URL".to_string())?;
-    // The writer says how to reach it, for a second process that serves the project read-only
-    // (ADR-035 K6 (b); slice WS-MV5): attach to this server.
-    if let (Some(project), None) = (project, read_only) {
-        crate::mcp::describe_writer(
-            &project.project.dir.join("build"),
-            &if args.mcp {
-                format!(
-                    "manytalk serve --mcp on port {port}: attach to its server to write (http://127.0.0.1:{port}/mcp; manytalk mcp header --port {port} gives its MCP token)"
-                )
-            } else {
-                format!(
-                    "manytalk serve on port {port}, the browser tools: write in its page, or stop it"
-                )
-            },
-        );
-    }
-    if let Some(path) = &args.token_file {
-        files.write(path, "--token-file", &url)?;
-    }
-    if let Some(token) = &tokens.mcp {
-        let path = match &args.mcp_token_file {
-            Some(path) => path.clone(),
-            None => {
-                let path = crate::mcp::default_mcp_token_file(port).ok_or_else(|| {
-                    "no home directory for the MCP token's file: name one with --mcp-token-file"
-                        .to_string()
-                })?;
-                crate::mcp::replaceable(&path, "--mcp-token-file", crate::mcp::Written::McpToken)?;
-                path
-            }
-        };
-        files.write(&path, "--mcp-token-file", token)?;
-        errln!(
-            "manytalk serve: the MCP endpoint serves http://127.0.0.1:{port}/mcp; its token is in {}",
-            path.display()
-        );
-    }
-
+    // The token files (D.3), before the serving line, so that a script that read it finds them;
+    // a supervised child's parent writes them and prints the line (ADR-035 J.6, slice WS-RJ2).
     let stdin = stdin_kind();
-    {
-        // A reader of standard output that went away ends the server quietly with the status of
-        // slice WS-K7 (`crate::output`), here through the command's own return, so that the token
-        // files are removed and, under `--project --mcp`, the project's lock released (slice
-        // WS-K38); any other failure is the start's error, as before.
-        let mut out = std::io::stdout().lock();
-        let written = writeln!(out, "serving {url}")
-            .and_then(|()| writeln!(out, "{}", stdin.hint()))
-            .and_then(|()| out.flush());
-        drop(out);
-        match written {
-            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
-                return Ok(ExitCode::from(crate::output::BROKEN_PIPE_STATUS as u8));
-            }
-            written => written.map_err(|error| error.to_string())?,
+    if child.is_none() {
+        let port = port_of(&url)
+            .ok_or_else(|| "the server could not start: no port in its URL".to_string())?;
+        // The writer says how to reach it, for a second process that serves the project
+        // read-only (ADR-035 K6 (b); slice WS-MV5): attach to this server.
+        let writes = project
+            .filter(|_| read_only.is_none())
+            .map(|project| project.project.dir.join("build"));
+        if let Some(code) = announce(args, tokens, port, &url, stdin, files, writes.as_deref())? {
+            return Ok(code);
         }
     }
-    // `--open` (ADR-021 G.4; off by default): launch the default browser on the printed URL, after
-    // the `serving …` line so the token is on standard output first. The URL carries the token and
-    // `open`'s argument is visible to local `ps` for a moment — the terminal's trust domain
-    // (SECURITY.md) — so it is opt-in. A launch failure is a note on standard error, not an error:
-    // the printed URL is opened by hand as without the flag.
-    if should_open(args)
-        && let Err(error) = open_in_browser(&url)
-    {
-        errln!("manytalk serve: could not open the browser ({error}); open the URL above yourself");
-    }
-    let stop = stdin.is_watched().then(watch_stdin);
+    let stop = match child {
+        // The parent's `stop` line, or the end of its pipe.
+        Some(child) => Some(Arc::clone(&child.stop)),
+        None => stdin.is_watched().then(watch_stdin),
+    };
+    phase(crate::mcp::Phase::Serving);
     // ADR-021 D.5: from now on an unhandled error's report goes to the Transcript tool.
     session.settings.report_to_transcript.set(true);
 
@@ -1096,16 +1380,22 @@ fn serve_with(
             let reference = session.interp.pinned_roots()[pin];
             match session.executor().send_to_actor(reference, "stop", &[]) {
                 // Accepted, or the actor is closing already and its own turns finish the stop.
-                Ok(Ok(())) | Ok(Err(Undelivered::Unavailable)) => stop_sent = true,
+                Ok(Ok(())) | Ok(Err(Undelivered::Unavailable)) => {
+                    stop_sent = true;
+                    phase(crate::mcp::Phase::Stopping);
+                }
                 // The ledger had no record left: try again after the next slice.
                 Ok(Err(_)) => {}
                 Err(error) => break Ended::Failed(format!("cannot send #stop: {error}")),
             }
         }
-        match session
+        let ran = session
             .executor()
-            .run_all_until(None, Some(Instant::now() + SLICE))
-        {
+            .run_all_until(None, Some(Instant::now() + SLICE));
+        if let Some(progress) = &progress {
+            progress.slice_ended(session.heap.collections());
+        }
+        match ran {
             Run::Timeout | Run::Done(_) => {}
             // While the listener serves, its turn waits on a service, so nothing is reported;
             // once it has terminated, work an evaluation left parked for good (a request cycle
@@ -1127,6 +1417,8 @@ fn serve_with(
         deliver_reports(&mut session, &mut deliveries);
     };
 
+    // The stop's grace from here on: no slice deadline for a supervised child's watchdog.
+    phase(crate::mcp::Phase::Stopping);
     // Under --mcp the listener's stop put the end of serving on the endpoint's inbox: the endpoint
     // closes every workspace and its process ends (C.5), within the grace.
     let endpoint_failed = match (endpoint, &ended) {
@@ -1264,7 +1556,7 @@ mod tests {
         };
         assert_eq!(
             mcp_setup_source(
-                0,
+                (0, None),
                 None,
                 Some(Path::new("/p/src")),
                 Some(&["Shapes".to_string()]),
@@ -1274,6 +1566,20 @@ mod tests {
             )
             .unwrap(),
             "McpHttp serveOn: 0 assetsDir: nil sourcesDir: '/p/src' applicationPackages: #(#'Shapes') pageToken: 'aa' mcpToken: 'bb' profile: #read host: #(#('transport' 'http'))"
+        );
+        // A supervised child's: the listener its host bound, the parent's port (slice WS-RJ2).
+        assert!(
+            mcp_setup_source(
+                (8796, Some(7)),
+                None,
+                None,
+                None,
+                &tokens,
+                crate::mcp::ToolProfile::All,
+                &[],
+            )
+            .unwrap()
+            .starts_with("McpHttp serveOn: 8796 listenerHandle: 7 assetsDir: nil ")
         );
         assert_eq!(format!("{tokens:?}"), "Tokens { .. }");
         let fresh = Tokens::make(true).unwrap();
