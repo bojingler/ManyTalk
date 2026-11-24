@@ -1,0 +1,437 @@
+"I am the behaviour of the actor that is one replica of a TESSERA home (§1.1.2, §1.2, §1.4, §2.2; ADR-T01 A, C), its turn the home's serialized admission slot. open publishes the home's root; recover rebuilds the applied state from the log, applying every entry of the home in order. submit: is one keyed request as one turn: key, binding and receiver checked (malformed otherwise), the request table consulted (a completion answers a retry exactly, or RequestIdConflict for another binding), the session's evidence checked (a recorded session, or a statement of issuance that verifies under the authority's credential and floor; NotAdmitted(SessionUnverified) otherwise), then the operation evaluated inside Transaction atomic:. An application failure is recorded as a rejection (REJ reason 1); a refusal (an effect, a bound passed, an exhausted allocation block) answers NotAdmitted and records nothing. The evaluation publishes the objects its result and the home's objects reach (T16), finds what changed by comparing every object's version with the one applied — Transaction writtenObjects (H2) narrows that later; a collection's write lands in its internal storage, so collections stay compared —, charges the transition (R5.5), and leaves the transaction by TesseraTurnLeft with the entry, every write rolled back. The entry is proposed to the log; once committed I apply it in a transaction of my own, as every replica does, and answer the completion's response. lookUp: and query: are logged observations (§2.3). One serial actor holding the slot across the commit: a retry queued behind its key's first attempt finds the completion (coalescing proper, §6.2, comes with TM2's replicas). Not yet: block operations and preconditions (NotAdmitted(Unsupported)), staging of other homes' objects (NotAdmitted(UnstagedDependency)), effects, retirement."
+Class {
+	#name : #TesseraHome,
+	#superclass : #IdentityObject,
+	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signer', 'floor' ],
+	#category : 'Tessera-Homes'
+}
+
+{ #category : #'instance creation' }
+TesseraHome class >> newActorBehaviour: anArray [
+	"anArray is { a TesseraHomeConfiguration. the ActorReference of the home's log }."
+	^ self new setConfiguration: anArray first log: (anArray at: 2)
+]
+
+{ #category : #'instance creation' }
+TesseraHome class >> spawnWith: aConfiguration log: aLogReference [
+	"A replica of the home, not yet open (open) or recovered (recover)."
+	^ (Actor spawn: self with: (ActorSpec build: [ :spec |
+		spec
+			name: 'tessera home ' , aConfiguration home printString;
+			arguments: { aConfiguration. aLogReference } asReadOnlyCopy ])) reference
+]
+
+{ #category : #applying }
+TesseraHome >> apply: someBytes [
+	"Apply a committed entry of the home, as every replica does."
+	| entry |
+	entry := TesseraTce decode: someBytes.
+	entry first = 64 ifTrue: [ ^ self applyTransition: entry ].
+	entry first = 65 ifTrue: [ ^ self applyGenesis: entry ].
+	entry first = 66 ifTrue: [ ^ revision := revision + 1 ].
+	^ TesseraEncodingError new signal: 'no home entry of type ' , entry first printString
+]
+
+{ #category : #applying }
+TesseraHome >> applyGenesis: anEntry [
+	self install: (anEntry at: 4) nextSerial: (anEntry at: 5).
+	root := table objectAt: (anEntry at: 3).
+	revision := revision + 1
+]
+
+{ #category : #applying }
+TesseraHome >> applyTransition: anEntry [
+	| key binding outcome |
+	key := anEntry at: 2.
+	binding := anEntry at: 3.
+	outcome := anEntry at: 4.
+	self install: (anEntry at: 5) nextSerial: (anEntry at: 7).
+	revision := revision + 1.
+	completions
+		at: (TesseraRecords digestOf: key)
+		put: (TesseraCompletion
+			binding: (TesseraRecords digestOf: binding)
+			outcome: outcome
+			revision: revision
+			receipt: (TesseraTce encode: (TesseraRecords receiptKey: key binding: binding revision: revision manifest: configuration manifest outcome: outcome effects: #()))).
+	(sessions includesKey: (key at: 5)) ifFalse: [ sessions at: (key at: 5) put: (key at: 4) ]
+]
+
+{ #category : #admission }
+TesseraHome >> argumentOf: aStructure [
+	| value |
+	value := TesseraValues valueOf: aStructure.
+	(value class == TesseraQualifiedReference and: [ self isOwnReference: aStructure ]) ifTrue: [ ^ (table objectAt: value oid) ifNil: [ value ] ].
+	^ value
+]
+
+{ #category : #admission }
+TesseraHome >> argumentsOf: aRecord [
+	"The arguments of a BIND or a QUERY as objects: values as they are, a live reference to a published object of this home as that object; nil when one is no value."
+	^ [ ((aRecord at: 4) collect: [ :each | self argumentOf: each ]) asArray ] on: TesseraEncodingError do: [ :e | e return: nil ]
+]
+
+{ #category : #admission }
+TesseraHome >> bindingFrom: someBytes [
+	someBytes class == ByteArray ifFalse: [ ^ nil ].
+	^ [ TesseraRecords bindingFromBytes: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ]
+]
+
+{ #category : #evaluating }
+TesseraHome >> changedVersions [
+	"{ version. its canonical bytes } of every object of the home whose encoding differs from the version applied, in the order of their OIDs, each encoded once; a field that cannot be persisted signals TesseraEncodingError."
+	| changed |
+	changed := OrderedCollection new.
+	table objectsInOidOrder do: [ :each | | version bytes |
+		version := codec versionOf: each.
+		bytes := TesseraTce encode: version.
+		(versionBytes at: (TesseraObjectVersions oidOf: version) ifAbsent: [ nil ]) = bytes ifFalse: [ changed add: { version. bytes } ] ].
+	^ changed asArray
+]
+
+{ #category : #evaluating }
+TesseraHome >> checkNoMutation [
+	"A query that stored into a published object stops (R5.6)."
+	| changed |
+	changed := [ self changedVersions ] on: TesseraEncodingError do: [ :e | e return: #(#unencodable) ].
+	changed isEmpty ifFalse: [ ^ TesseraNotAdmitted new signal: 'MutationRequiresRequest' ]
+]
+
+{ #category : #applying }
+TesseraHome >> commit: someBytes type: aType [
+	"Propose the entry to the log, wait in the turn for its commit (§1.2: the next entry waits until its predecessor is committed and applied), and apply it."
+	| position |
+	position := (log request: #propose:home:payload: withArguments: { aType. configuration home. someBytes } asReadOnlyCopy) observation value.
+	Transaction atomic: [ self apply: someBytes ].
+	^ position
+]
+
+{ #category : #evaluating }
+TesseraHome >> evaluateLeaving: aBlock [
+	"Run aBlock, a turn's evaluation, inside a transaction it leaves by TesseraTurnLeft; answer the entry's bytes, or the NotAdmitted response of a refusal. Any other failure is a fault of the port and goes on to the caller."
+	^ [ [ Transaction atomic: aBlock ] on: TesseraTurnLeft do: [ :e | e return: e entry ] ]
+		on: Error
+		do: [ :e | (self isRefusal: e) ifTrue: [ e return: (TesseraResponse notAdmitted: (self reasonOfRefusal: e)) ] ifFalse: [ e pass ] ]
+]
+
+{ #category : #evaluating }
+TesseraHome >> failureOf: anError [
+	"The REJ of an application-signalled failure (R5.3; the port's details, T17)."
+	(anError isKindOf: MessageNotUnderstood) ifTrue: [ ^ TesseraRecords applicationFailure: { #doesNotUnderstand. anError message selector } ].
+	^ TesseraRecords applicationFailure: { #signal. anError class name asSymbol. (anError messageText ifNil: [ '' ]) asString }
+]
+
+{ #category : #applying }
+TesseraHome >> install: someVersions nextSerial: aSerial [
+	codec applyAll: someVersions.
+	someVersions do: [ :each | versionBytes at: (TesseraObjectVersions oidOf: each) put: (TesseraTce encode: each) ].
+	table advanceSerialTo: aSerial
+]
+
+{ #category : #admission }
+TesseraHome >> isOwnReference: aStructure [
+	"Whether aStructure is a qualified reference [7, timeline, oid] of this home's timeline and OIDs."
+	(aStructure isArray and: [ aStructure size = 3 and: [ aStructure first = 7 ] ]) ifFalse: [ ^ false ].
+	((aStructure at: 3) class == ByteArray and: [ (aStructure at: 3) size = 16 ]) ifFalse: [ ^ false ].
+	^ (aStructure at: 2) = configuration timeline and: [ table isOwnOid: (aStructure at: 3) ]
+]
+
+{ #category : #evaluating }
+TesseraHome >> isRefusal: anError [
+	^ (anError isKindOf: TesseraNotAdmitted) or: [ (anError isKindOf: TesseraAllocationExhausted) or: [ anError isKindOf: TransactionEffectError ] ]
+]
+
+{ #category : #admission }
+TesseraHome >> keyFrom: someBytes [
+	"The KEY (R6) of an attempt, or nil when it is malformed, past the key bound, or of another timeline or home."
+	| key |
+	(someBytes class == ByteArray and: [ someBytes size <= TesseraProfile keyBound ]) ifFalse: [ ^ nil ].
+	key := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
+	(key isArray and: [ key size = 6 and: [ key first = 10 ] ]) ifFalse: [ ^ nil ].
+	((key at: 2) = configuration timeline and: [ (key at: 3) = configuration home ]) ifFalse: [ ^ nil ].
+	((key at: 4) class == ByteArray and: [ (key at: 5) isInteger and: [ (key at: 6) class == ByteArray ] ]) ifFalse: [ ^ nil ].
+	^ key
+]
+
+{ #category : #evaluating }
+TesseraHome >> leaveCommitting: anObject key: aKey binding: aBinding [
+	"Publish what the turn made reachable, encode its result and the versions of what it changed, charge the transition (R5.5: the objects' term from the bytes already encoded), and leave with it."
+	| fresh outcome changed charge |
+	fresh := codec reachableUnpublishedFrom: table objectsInOidOrder , (self resultRoots: anObject).
+	fresh do: [ :each | table register: each as: table allocateOid ].
+	outcome := self outcomeOf: anObject.
+	outcome first = 21 ifTrue: [ ^ self leaveRejecting: outcome key: aKey binding: aBinding ].
+	(TesseraRecords encode: outcome) size > TesseraProfile resultBound ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(resultBytes)' ].
+	changed := [ self changedVersions ] on: TesseraEncodingError do: [ :e | e return: e messageText ].
+	changed isString ifTrue: [ ^ self leaveRejecting: (TesseraRecords applicationFailure: { #notPersistable. changed }) key: aKey binding: aBinding ].
+	charge := (TesseraRecords chargeOfBinding: aBinding dependencies: (aBinding at: 6) size objects: #() outcome: outcome effects: #())
+		+ (changed inject: 0 into: [ :sum :pair | sum + pair last size ]).
+	charge > TesseraProfile transitionBound ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(transitionBytes)' ].
+	^ self leaveWith: (TesseraHomeEntries transitionKey: aKey binding: aBinding outcome: outcome versions: (changed collect: [ :pair | pair first ]) effects: #() nextSerial: table nextSerial)
+]
+
+{ #category : #evaluating }
+TesseraHome >> leaveFromQuery: aQuery arguments: someArguments [
+	"Inside the transaction: evaluate the query, refuse it if it stored into a published object, and leave with its RES or its REJ."
+	| receiver answer |
+	receiver := table objectAt: ((aQuery at: 2) at: 3).
+	receiver ifNil: [ ^ self leaveWith: (self unpublished: (aQuery at: 2)) ].
+	answer := self perform: (self selectorOf: aQuery) on: receiver with: someArguments.
+	answer first = #failure ifTrue: [ ^ self leaveWith: answer last ].
+	self checkNoMutation.
+	^ self leaveWith: (self outcomeOf: answer last)
+]
+
+{ #category : #evaluating }
+TesseraHome >> leaveFromRequest: aBinding arguments: someArguments key: aKey [
+	"Inside the transaction: evaluate the operation and leave with its transition."
+	| receiver answer |
+	receiver := table objectAt: ((aBinding at: 2) at: 3).
+	receiver ifNil: [ ^ self leaveRejecting: (self unpublished: (aBinding at: 2)) key: aKey binding: aBinding ].
+	answer := self perform: (self selectorOf: aBinding) on: receiver with: someArguments.
+	answer first = #failure ifTrue: [ ^ self leaveRejecting: answer last key: aKey binding: aBinding ].
+	^ self leaveCommitting: answer last key: aKey binding: aBinding
+]
+
+{ #category : #evaluating }
+TesseraHome >> leaveRejecting: aRejection key: aKey binding: aBinding [
+	"A recorded rejection writes no object and has no effect; it is charged the binding, its dependencies and the REJ (R5.5)."
+	(TesseraRecords chargeOfBinding: aBinding dependencies: (aBinding at: 6) size objects: #() outcome: aRejection effects: #()) > TesseraProfile transitionBound
+		ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(transitionBytes)' ].
+	^ self leaveWith: (TesseraHomeEntries transitionKey: aKey binding: aBinding outcome: aRejection versions: #() effects: #() nextSerial: table nextSerial)
+]
+
+{ #category : #evaluating }
+TesseraHome >> leaveWith: aStructure [
+	| bytes |
+	bytes := TesseraTce encode: aStructure.
+	bytes size > TesseraProfile entryBound ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(entryBytes)' ].
+	^ (TesseraTurnLeft entry: bytes) signal: 'the turn leaves its transaction'
+]
+
+{ #category : #evaluating }
+TesseraHome >> leaveWithGenesis [
+	| made fresh |
+	made := (Smalltalk at: configuration rootClass) new.
+	fresh := codec reachableUnpublishedFrom: { made }.
+	fresh do: [ :each | table register: each as: table allocateOid ].
+	^ self leaveWith: (TesseraHomeEntries
+		genesisHome: configuration home
+		root: (table oidOf: made)
+		versions: (fresh collect: [ :each | codec versionOf: each ])
+		nextSerial: table nextSerial)
+]
+
+{ #category : #evaluating }
+TesseraHome >> liveOutcomeOf: aRemoteObject [
+	| oid |
+	oid := table oidOf: aRemoteObject.
+	oid ifNil: [ ^ TesseraRecords applicationFailure: { #resultNotPublished. aRemoteObject class name asSymbol } ].
+	^ TesseraRecords result: (TesseraQualifiedReference timeline: configuration timeline oid: oid)
+]
+
+{ #category : #serving }
+TesseraHome >> lookUp: anAttempt [
+	"A status lookup (§1.4): the key's durable status, observed in the home's serial history as a logged observation (§2.3); never executed, and it needs no evidence of the session."
+	| key binding completion observation |
+	key := self keyFrom: anAttempt key.
+	key ifNil: [ ^ TesseraResponse malformed: 'a key that is malformed, past the key bound or not of this home' ].
+	binding := self bindingFrom: anAttempt binding.
+	binding ifNil: [ ^ TesseraResponse malformed: 'a binding that is malformed or past the binding bound' ].
+	completion := completions at: (TesseraRecords digestOf: key) ifAbsent: [ nil ].
+	observation := TesseraRecords statusObservationKey: key revision: revision + 1 answer: (completion ifNil: [ #unrecorded ] ifNotNil: [ :found | found status ]).
+	self commit: (TesseraTce encode: (TesseraHomeEntries observation: observation)) type: #strictObservation.
+	completion ifNil: [ ^ TesseraResponse unrecorded: revision ].
+	^ completion responseFor: (TesseraRecords digestOf: binding)
+]
+
+{ #category : #serving }
+TesseraHome >> open [
+	"Publish the home's root object (§1.1.2): its creation is evaluated in a transaction the turn abandons and its versions installed from the committed entry, as every turn's (ADR-T01 C)."
+	| entry |
+	root ifNotNil: [ ^ TesseraEncodingError new signal: 'the home is open already' ].
+	entry := [ Transaction atomic: [ self leaveWithGenesis ] ] on: TesseraTurnLeft do: [ :e | e return: e entry ].
+	self commit: entry type: #installation.
+	^ self rootReference
+]
+
+{ #category : #evaluating }
+TesseraHome >> outcomeOf: anObject [
+	"The RES of a result (R7): a published remote object as its live reference, a value as itself; the REJ of an application failure for anything else, which cannot leave the home (ADR-T01 B.3)."
+	(anObject isKindOf: TesseraObject) ifTrue: [ ^ self liveOutcomeOf: anObject ].
+	^ [ TesseraRecords result: anObject ] on: TesseraEncodingError do: [ :e | e return: (TesseraRecords applicationFailure: { #resultNotAValue. anObject class name asSymbol }) ]
+]
+
+{ #category : #evaluating }
+TesseraHome >> perform: aSelector on: aReceiver with: someArguments [
+	"{ #answer. the result } or { #failure. its REJ }: an application failure is recorded (R7 reason 1, R5.3's details), a refusal passes on."
+	^ [ { #answer. aReceiver perform: aSelector withArguments: someArguments } ]
+		on: Error
+		do: [ :e | (self isRefusal: e) ifTrue: [ e pass ] ifFalse: [ e return: { #failure. self failureOf: e } ] ]
+]
+
+{ #category : #serving }
+TesseraHome >> query: someBytes [
+	"A strict query (§1.1.4: a send from outside any turn; §2.3): evaluated in a transaction that is always abandoned, refused when it stored into a published object (R5.6, MutationRequiresRequest), and logged as a strict read whose observation embeds its result (OBS of kind 2)."
+	| query arguments answer outcome |
+	query := self queryFrom: someBytes.
+	query ifNil: [ ^ TesseraResponse malformed: 'a query that is malformed or not of this home' ].
+	arguments := self argumentsOf: query.
+	arguments ifNil: [ ^ TesseraResponse malformed: 'arguments that are not values' ].
+	answer := self evaluateLeaving: [ self leaveFromQuery: query arguments: arguments ].
+	(answer isKindOf: TesseraResponse) ifTrue: [
+		answer text = #MutationRequiresRequest ifTrue: [ ^ TesseraResponse mutationRequiresRequest ].
+		^ TesseraResponse unavailable: answer text ].
+	outcome := TesseraTce decode: answer.
+	outcome first = 21 ifTrue: [ ^ TesseraResponse queryFailed: answer ].
+	self commit: (TesseraTce encode: (TesseraHomeEntries observation: (TesseraRecords readObservationQuery: query revision: revision + 1 result: outcome))) type: #strictObservation.
+	^ TesseraResponse read: answer revision: revision
+]
+
+{ #category : #admission }
+TesseraHome >> queryFrom: someBytes [
+	"The QUERY (R6) of a strict query, or nil when it is malformed or names no object of this home."
+	| query operation |
+	(someBytes class == ByteArray and: [ someBytes size <= TesseraProfile bindingBound ]) ifFalse: [ ^ nil ].
+	query := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
+	(query isArray and: [ query size = 5 and: [ query first = 12 ] ]) ifFalse: [ ^ nil ].
+	(self isOwnReference: (query at: 2)) ifFalse: [ ^ nil ].
+	operation := query at: 3.
+	(operation isArray and: [ operation size = 2 and: [ operation first = 1 and: [ (operation at: 2) class == ByteArray ] ] ]) ifFalse: [ ^ nil ].
+	((query at: 4) isArray and: [ (query at: 5) isArray and: [ (query at: 5) isEmpty ] ]) ifFalse: [ ^ nil ].
+	^ query
+]
+
+{ #category : #evaluating }
+TesseraHome >> reasonOfRefusal: anError [
+	"An effect inside a turn has no instruction in TESSERA's set: as R5.7 says of one outside it, NotAdmitted(LimitExceeded(instructionSet))."
+	(anError isKindOf: TesseraNotAdmitted) ifTrue: [ ^ anError messageText asSymbol ].
+	(anError isKindOf: TesseraAllocationExhausted) ifTrue: [ ^ #AllocationExhausted ].
+	^ #'LimitExceeded(instructionSet)'
+]
+
+{ #category : #serving }
+TesseraHome >> recover [
+	"Rebuild the applied state from the log: every committed entry of the home, in order, applied in a transaction (§2.2: replicas apply, they do not rerun)."
+	| entries |
+	root ifNotNil: [ ^ TesseraEncodingError new signal: 'a home recovers before it serves' ].
+	entries := (log request: #entriesFrom: with: 1) observation value.
+	entries do: [ :entry | entry home = configuration home ifTrue: [ Transaction atomic: [ self apply: entry payload ] ] ].
+	^ revision
+]
+
+{ #category : #admission }
+TesseraHome >> refusalOfBinding: aBinding [
+	"What this build cannot admit yet: a block operation or preconditions (blocks need code identities, T1), and a declared dependency of another home (staging, TM5); a declared object of the turn's own home needs nothing (§1.2, rule 5)."
+	((aBinding at: 3) first = 1 and: [ (aBinding at: 5) isEmpty ]) ifFalse: [ ^ TesseraResponse notAdmitted: #Unsupported ].
+	((aBinding at: 6) allSatisfy: [ :each | self isOwnReference: (each at: 2) ]) ifFalse: [ ^ TesseraResponse notAdmitted: #UnstagedDependency ].
+	^ nil
+]
+
+{ #category : #admission }
+TesseraHome >> refusalOfSession: aKey statement: someBytes [
+	"nil when the key's session admits it here (§1.4, 'A session at a home'), or the response that refuses it."
+	| session caller statement |
+	session := aKey at: 5.
+	caller := aKey at: 4.
+	(sessions includesKey: session) ifTrue: [
+		(sessions at: session) = caller ifTrue: [ ^ nil ].
+		^ TesseraResponse unauthorized: 'the session belongs to another caller' ].
+	statement := self verifiedIssuance: someBytes.
+	(statement isNil or: [ statement body first ~= session ]) ifTrue: [ ^ TesseraResponse notAdmitted: #SessionUnverified ].
+	(statement body at: 2) = caller ifFalse: [ ^ TesseraResponse unauthorized: 'the statement of issuance names another caller' ].
+	^ nil
+]
+
+{ #category : #evaluating }
+TesseraHome >> resultRoots: anObject [
+	"A remote object a turn answers is published with it, as a strong root of its result (§1.4, 'Exact recorded results')."
+	^ (anObject isKindOf: TesseraObject) ifTrue: [ { anObject } ] ifFalse: [ #() ]
+]
+
+{ #category : #accessing }
+TesseraHome >> revision [
+	^ revision
+]
+
+{ #category : #accessing }
+TesseraHome >> rootReference [
+	"The live reference of the home's root object (§1.1.1), or nil before it is published."
+	root ifNil: [ ^ nil ].
+	^ TesseraQualifiedReference timeline: configuration timeline oid: (table oidOf: root)
+]
+
+{ #category : #admission }
+TesseraHome >> selectorOf: aRecord [
+	^ TesseraValues valueOf: { 3. (aRecord at: 3) at: 2 }
+]
+
+{ #category : #initialization }
+TesseraHome >> setConfiguration: aConfiguration log: aLogReference [
+	configuration := aConfiguration.
+	log := aLogReference.
+	table := TesseraHomeTable home: aConfiguration home.
+	table grantSerials: aConfiguration lowSerial to: aConfiguration highSerial.
+	codec := TesseraObjectCodec on: table classes: (aConfiguration classNames collect: [ :each | Smalltalk at: each ]).
+	revision := 0.
+	completions := Dictionary new.
+	sessions := Dictionary new.
+	versionBytes := Dictionary new.
+	suite := TesseraOpenSuite open.
+	signer := TesseraCredential fromSigned: aConfiguration credential.
+	floor := TesseraFloor fromSigned: aConfiguration floor
+]
+
+{ #category : #accessing }
+TesseraHome >> stateDigest [
+	"H over the applied state: the revision, the allocation counter, every object's version and every completion's receipt, each in the order of its key's bytes. Replicas that applied the same prefix answer the same digest (§2.2)."
+	| oids keys |
+	oids := versionBytes keys asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ].
+	keys := completions keys asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ].
+	^ TesseraRecords digestOf: {
+		revision.
+		table nextSerial.
+		(oids collect: [ :oid | { oid. versionBytes at: oid } ]) asArray.
+		(keys collect: [ :each | { each. (completions at: each) receipt } ]) asArray }
+]
+
+{ #category : #serving }
+TesseraHome >> submit: anAttempt [
+	"One keyed request as one turn (§1.2 serialized admission, steps 3 and 4; §1.4's outcome decision)."
+	| key binding arguments completion refusal entry |
+	key := self keyFrom: anAttempt key.
+	key ifNil: [ ^ TesseraResponse malformed: 'a key that is malformed, past the key bound or not of this home' ].
+	binding := self bindingFrom: anAttempt binding.
+	binding ifNil: [ ^ TesseraResponse malformed: 'a binding that is malformed or past the binding bound' ].
+	(self isOwnReference: (binding at: 2)) ifFalse: [ ^ TesseraResponse malformed: 'a receiver that is not an object of this home' ].
+	arguments := self argumentsOf: binding.
+	arguments ifNil: [ ^ TesseraResponse malformed: 'arguments that are not values' ].
+	completion := completions at: (TesseraRecords digestOf: key) ifAbsent: [ nil ].
+	completion ifNotNil: [ ^ completion responseFor: (TesseraRecords digestOf: binding) ].
+	refusal := (self refusalOfSession: key statement: anAttempt statement) ifNil: [ self refusalOfBinding: binding ].
+	refusal ifNotNil: [ ^ refusal ].
+	entry := self evaluateLeaving: [ self leaveFromRequest: binding arguments: arguments key: key ].
+	(entry isKindOf: TesseraResponse) ifTrue: [ ^ entry ].
+	self commit: entry type: #mutationCompletion.
+	^ (completions at: (TesseraRecords digestOf: key)) responseFor: (TesseraRecords digestOf: binding)
+]
+
+{ #category : #evaluating }
+TesseraHome >> unpublished: aReference [
+	"The REJ of a send to an OID of this home under which nothing is published (§1.2, rule 5): ObjectGone where the OID is spent, NotYetPublished where it is not."
+	| oid reference |
+	oid := aReference at: 3.
+	reference := TesseraQualifiedReference timeline: (aReference at: 2) oid: oid.
+	(TesseraOids serialOf: oid) < table nextSerial ifTrue: [ ^ TesseraRecords objectGone: reference home: configuration home position: revision ].
+	^ TesseraRecords notYetPublished: reference home: configuration home position: revision
+]
+
+{ #category : #admission }
+TesseraHome >> verifiedIssuance: someBytes [
+	"The statement of a session's issuance (type 1) that someBytes hold, if it verifies under the authority's credential and the floor (§6.5.5); nil otherwise."
+	| statement |
+	someBytes ifNil: [ ^ nil ].
+	statement := [ TesseraStatement fromSigned: someBytes ] on: TesseraTrustRefused, TesseraEncodingError do: [ :e | e return: nil ].
+	(statement notNil and: [ statement statementType = 1 ]) ifFalse: [ ^ nil ].
+	^ [ statement verifiedWith: suite signer: signer floor: floor roleKind: 2. statement ] on: TesseraTrustRefused, TesseraEncodingError do: [ :e | e return: nil ]
+]

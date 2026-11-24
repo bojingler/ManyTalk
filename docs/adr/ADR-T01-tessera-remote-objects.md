@@ -160,6 +160,23 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    over values, parallel collections where they pay; verified immutable closures and the routing
    tables are shared without copies.
 
+7. **As built in TM1** (`Tessera-Homes`; decision T17 of the TESSERA session within C,
+   2026-11-24). One actor per home, without C.4's queue actor yet: its turn holds the slot across
+   the commit, so a retry queued behind its key's first attempt finds the completion. The port's
+   entry records, type codes from 64 up, which edition 16 does not use (it leaves an entry's
+   framing to the implementation, R5.5, R8): TRN `[64, KEY, BIND, outcome, versions, effects,
+   nextSerial]`, GEN `[65, homeId, rootOid, versions, nextSerial]` (the root's publication), OBV
+   `[66, OBS]` (a status lookup or a strict read); every applied entry advances the home revision.
+   An application failure is REJ reason 1 with the detail `[#doesNotUnderstand, selector]` (R5.3)
+   or `[#signal, className, messageText]`; a result that is no value or live reference,
+   `[#resultNotAValue, className]`; a field that cannot be persisted, `[#notPersistable, text]`.
+   An effect inside the evaluation is `NotAdmitted(LimitExceeded(instructionSet))`, as R5.7 says
+   of an instruction outside the set. Changes are found by comparing every object's version with
+   the one applied: `Transaction writtenObjects` (H2) lists a collection's internal storage, not
+   the collection, so collections stay compared when it narrows the rest. Not yet:
+   `NotAdmitted(Unsupported)` for a block operation or preconditions (they need code identities,
+   T1), `NotAdmitted(UnstagedDependency)` for a declared object of another home (staging, TM5).
+
 ### D. Stand-ins and routing
 
 1. **A stand-in is the form of a remote object outside its home** (T10): an object whose header

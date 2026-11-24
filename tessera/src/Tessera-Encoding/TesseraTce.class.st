@@ -31,10 +31,10 @@ TesseraTce class >> decode: aByteArray [
 { #category : #encoding }
 TesseraTce class >> encode: aValue [
 	"The canonical bytes of aValue."
-	| stream |
-	stream := WriteStream on: (ByteBuffer new: 64).
-	self put: aValue on: stream.
-	^ stream contents asByteArray
+	| writer |
+	writer := TesseraByteWriter new.
+	self put: aValue on: writer.
+	^ writer contents
 ]
 
 { #category : #encoding }
@@ -54,8 +54,9 @@ TesseraTce class >> put: aValue on: aStream [
 
 { #category : #encoding }
 TesseraTce class >> putBytes: aByteArray on: aStream [
+	"A byte string's head, then its bytes in one copy (TesseraByteWriter, or any stream with nextPutAll:)."
 	self putHead: 2 count: aByteArray size on: aStream.
-	aByteArray do: [ :byte | aStream nextPut: byte ]
+	aStream nextPutAll: aByteArray
 ]
 
 { #category : #encoding }

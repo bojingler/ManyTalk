@@ -1,0 +1,229 @@
+"TesseraHome against TESSERA §1.2, §1.4 and §2.3, one home in one image: each test opens a home of its own over a fresh log, its session issued by a fresh identity authority, and sends it attempts and queries as a caller does, by their canonical bytes."
+Class {
+	#name : #TesseraHomeTest,
+	#superclass : #TestCase,
+	#instVars : [ 'authority', 'configuration', 'log', 'home', 'rootRef', 'caller', 'statement', 'session' ],
+	#category : 'Tessera-Homes-Tests'
+}
+
+{ #category : #helpers }
+TesseraHomeTest >> ask: anActor to: aSelector [
+	^ (anActor request: aSelector) observation value
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> ask: anActor to: aSelector with: anArgument [
+	^ (anActor request: aSelector with: anArgument) observation value
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> attempt: aSelector with: someArguments token: aToken [
+	^ TesseraAttempt key: (self keyOf: aToken caller: caller session: session) binding: (self bindingOf: aSelector with: someArguments) statement: statement attempt: 1
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> bindingOf: aSelector with: someArguments [
+	^ TesseraTce encode: (TesseraRecords bindingReceiver: rootRef operation: (TesseraRecords sendOperation: aSelector) arguments: someArguments preconditions: #() declared: (TesseraRecords declared: #()))
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> configurationOfHome: aHome [
+	^ TesseraHomeConfiguration
+		home: aHome
+		timeline: 1
+		group: 'group-1' utf8Encoded
+		root: #TesseraShopFixture
+		classes: #(#TesseraShopFixture #TesseraItemFixture)
+		serials: (authority request: #reserveOidsFor:incarnation: with: aHome with: 1) observation value
+		manifest: (TesseraSha384 digestOf: 'tessera-homes-test' utf8Encoded)
+		credential: (self ask: authority to: #credentialBytes)
+		floor: (self ask: authority to: #floorBytes)
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> entries [
+	^ self ask: log to: #committedIndex
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> keyOf: aToken caller: aCaller session: aSession [
+	^ TesseraTce encode: (TesseraRecords keyTimeline: 1 home: configuration home caller: aCaller session: aSession token: aToken utf8Encoded)
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> lookUp: aSelector with: someArguments token: aToken [
+	^ self ask: home to: #lookUp: with: (self attempt: aSelector with: someArguments token: aToken)
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> query: aSelector with: someArguments [
+	^ self ask: home to: #query: with: (TesseraTce encode: (TesseraRecords queryReceiver: rootRef operation: (TesseraRecords sendOperation: aSelector) arguments: someArguments declared: #()))
+]
+
+{ #category : #running }
+TesseraHomeTest >> setUp [
+	authority := (Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | spec name: 'tessera authority'; arguments: 'deployment-homes' utf8Encoded ])) reference.
+	configuration := self configurationOfHome: (self ask: authority to: #createHome).
+	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
+	home := TesseraHome spawnWith: configuration log: log.
+	rootRef := self ask: home to: #open.
+	caller := 'caller-A' utf8Encoded.
+	statement := self ask: authority to: #issueSessionTo: with: caller.
+	session := (TesseraStatement fromSigned: statement) body first
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> submit: aSelector with: someArguments token: aToken [
+	^ self ask: home to: #submit: with: (self attempt: aSelector with: someArguments token: aToken)
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAHomeRebuiltFromItsLogHasTheSameState [
+	| replica retry |
+	self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
+	self submit: #reserve:of: with: { 2. 'widget' } token: 't2'.
+	self submit: #reserve:of: with: { 9. 'widget' } token: 't3'.
+	self query: #countOf: with: { 'widget' }.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
+	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest).
+	self assert: (self ask: replica to: #rootReference) equals: rootRef.
+	retry := self ask: replica to: #submit: with: (self attempt: #reserve:of: with: { 2. 'widget' } token: 't2').
+	self assert: retry isCommitted.
+	self assert: retry receipt equals: (self submit: #reserve:of: with: { 2. 'widget' } token: 't2') receipt
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testARequestCommitsOnceAndItsRetryAnswersTheSameReceipt [
+	| first again |
+	first := self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
+	self assert: first isCommitted.
+	self assert: first result equals: 5.
+	self assert: first revision equals: 2.
+	self assert: first receiptRecord first equals: 22.
+	self assert: (first receiptRecord at: 4) equals: 2.
+	again := self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
+	self assert: again isCommitted.
+	self assert: again receipt = first receipt description: 'a retry answers the exact receipt (§1.4)'.
+	self assert: self entries = 2 description: 'and proposes nothing'.
+	self assert: (self query: #countOf: with: { 'widget' }) result equals: 5
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testATransitionPastTheBoundIsNotAdmitted [
+	| refused |
+	refused := self submit: #grow: with: { 1000000 } token: 't1'.
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #'LimitExceeded(transitionBytes)'.
+	self assert: (self lookUp: #grow: with: { 1000000 } token: 't1') kind equals: #unrecorded
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAnApplicationFailureIsRecordedAndStaysRejected [
+	| rejected again |
+	self submit: #stock:count: with: { 'widget'. 1 } token: 't1'.
+	rejected := self submit: #reserve:of: with: { 2. 'widget' } token: 't2'.
+	self assert: rejected isRejected.
+	self assert: rejected reason equals: 1.
+	self assert: rejected detail equals: #(#signal #Error 'not enough widget').
+	self submit: #stock:count: with: { 'widget'. 5 } token: 't3'.
+	again := self submit: #reserve:of: with: { 2. 'widget' } token: 't2'.
+	self assert: again isRejected.
+	self assert: again receipt = rejected receipt description: 'a recorded rejection closes the key (§1.4)'.
+	self assert: (self query: #countOf: with: { 'widget' }) result equals: 6.
+	self assert: (self query: #sold with: #()) result = 0 description: 'the rejected turn changed nothing'
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAnEffectInsideTheTurnIsNotAdmittedAndRecordsNothing [
+	| refused |
+	refused := self submit: #spawnSomething with: #() token: 't1'.
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #'LimitExceeded(instructionSet)'.
+	self assert: self entries equals: 1.
+	self assert: (self lookUp: #spawnSomething with: #() token: 't1') kind equals: #unrecorded
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAnotherBindingUnderTheKeyIsAConflict [
+	self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
+	self assert: (self submit: #stock:count: with: { 'widget'. 6 } token: 't1') kind equals: #requestIdConflict.
+	self assert: (self query: #countOf: with: { 'widget' }) result equals: 5
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testOpenPublishesTheRootAndLogsIt [
+	self assert: rootRef class equals: TesseraQualifiedReference.
+	self assert: (TesseraOids homeOf: rootRef oid) equals: configuration home.
+	self assert: (self ask: home to: #revision) equals: 1.
+	self assert: self entries equals: 1
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testResultsAreValuesOrLiveReferences [
+	| item refused |
+	self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
+	self submit: #stock:count: with: { 'gadget'. 2 } token: 't2'.
+	item := (self submit: #item: with: { 'widget' } token: 't3') result.
+	self assert: item class equals: TesseraQualifiedReference.
+	self assert: item timeline equals: 1.
+	self assert: (TesseraOids homeOf: item oid) equals: configuration home.
+	self deny: item oid = rootRef oid.
+	self assert: (self query: #labels with: #()) result equals: #('gadget' 'widget').
+	refused := self submit: #itemsCollection with: #() token: 't4'.
+	self assert: refused isRejected.
+	self assert: refused detail first equals: #resultNotAValue
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testSessionsAtTheHome [
+	| unverified first recorded other foreign |
+	unverified := self ask: home to: #submit: with: (TesseraAttempt key: (self keyOf: 't1' caller: caller session: session) binding: (self bindingOf: #stock:count: with: { 'widget'. 1 }) statement: nil attempt: 1).
+	self assert: unverified kind equals: #notAdmitted.
+	self assert: unverified text equals: #SessionUnverified.
+	self assert: self entries = 1 description: 'a refusal proposes nothing'.
+	first := self submit: #stock:count: with: { 'widget'. 1 } token: 't1'.
+	self assert: first isCommitted.
+	recorded := self ask: home to: #submit: with: (TesseraAttempt key: (self keyOf: 't2' caller: caller session: session) binding: (self bindingOf: #stock:count: with: { 'widget'. 1 }) statement: nil attempt: 1).
+	self assert: recorded isCommitted description: 'a recorded session needs no statement'.
+	other := self ask: home to: #submit: with: (TesseraAttempt key: (self keyOf: 't3' caller: 'caller-B' utf8Encoded session: session) binding: (self bindingOf: #stock:count: with: { 'widget'. 1 }) statement: statement attempt: 1).
+	self assert: other kind equals: #unauthorized.
+	foreign := self ask: home to: #submit: with: (TesseraAttempt key: (self keyOf: 't4' caller: caller session: session + 1) binding: (self bindingOf: #stock:count: with: { 'widget'. 1 }) statement: statement attempt: 1).
+	self assert: foreign text = #SessionUnverified description: 'a statement of another session is no evidence'
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testStatusLookupsAreLogged [
+	| before committed after |
+	before := self lookUp: #stock:count: with: { 'widget'. 1 } token: 't1'.
+	self assert: before kind equals: #unrecorded.
+	self assert: before revision equals: 2.
+	self assert: self entries = 2 description: 'a lookup is a logged observation (§2.3)'.
+	committed := self submit: #stock:count: with: { 'widget'. 1 } token: 't1'.
+	after := self lookUp: #stock:count: with: { 'widget'. 1 } token: 't1'.
+	self assert: after isCommitted.
+	self assert: after receipt equals: committed receipt.
+	self assert: (self lookUp: #stock:count: with: { 'widget'. 2 } token: 't1') kind equals: #requestIdConflict
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testStrictQueriesReadAndAMutatingQueryIsRefused [
+	| read |
+	self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
+	read := self query: #countOf: with: { 'widget' }.
+	self assert: read kind equals: #read.
+	self assert: read result equals: 5.
+	self assert: read revision equals: 3.
+	self assert: (self query: #bump with: #()) kind equals: #mutationRequiresRequest.
+	self assert: (self query: #sold with: #()) result = 0 description: 'the refused query changed nothing'.
+	self assert: (self query: #countOf: with: { 'gadget' }) kind = #queryFailed description: 'a failing query records nothing'
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testWhatCannotBePersistedIsRejected [
+	| refused |
+	refused := self submit: #storeBlock with: #() token: 't1'.
+	self assert: refused isRejected.
+	self assert: refused detail first equals: #notPersistable.
+	self assert: (self query: #sold with: #()) result equals: 0
+]

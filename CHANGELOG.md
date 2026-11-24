@@ -586,8 +586,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - The TESSERA extension's application project `tessera/` (ADR-T01): edition 16's canonical
   encoding with a float type of the port's own, SHA-384, the values and records of R2 and R6 to
   R8, the trust seam with its open stub suite, the Phase 0 identity authority as an actor, a
-  one-replica log, and the object codec of R3 with a home's object table, each package with its
-  tests against edition 16's vectors (milestone TM1, in progress).
+  one-replica log, the object codec of R3 with a home's object table, and a home as an actor whose
+  keyed requests run once as turns that evaluate in a transaction they abandon and apply the
+  committed transition, each package with its tests, against edition 16's vectors where it has
+  them (milestone TM1, in progress).
 - `Transaction writtenObjects` (ADR-T01 F row H2; the branch's decision T11; slice
   tessera-hood-tx-float): inside a transaction a fresh Array of the distinct objects the running
   attempt has written, read from its undo log and redo buffer — owned objects in the order of their

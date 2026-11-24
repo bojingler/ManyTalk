@@ -26,11 +26,12 @@ its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 | `Tessera-Authority` | the Phase 0 identity authority as an actor: homes, OID and effect-ID reservations, sessions |
 | `Tessera-Log` | log entries with their checksums and a one-replica local log |
 | `Tessera-Objects` | `TesseraObject` (under `IdentityObject` until the kernel's `RemoteObject` exists, hood item H1), a home's object table and allocation block, the object codec of R3 |
+| `Tessera-Homes` | a home as an actor: one keyed request as one turn that evaluates in a transaction it abandons and applies the committed transition, recorded rejections, refusals that record nothing, sessions verified by their statement of issuance, logged status lookups and strict queries, recovery from the log |
 | `Tessera-Spikes` | TM0's spikes, which tested the design's load-bearing assumptions |
 
 Edition 16's vectors TCE, VAL, OBJ, KEY, BIND, QRY, SKEY, RES, REJ, RCPT, CMP, OBS, OBX, JREG, CHG
 and the trust suite's records are reproduced byte for byte; the float tests wait for hood item H9.
-Homes and requests come next.
+The caller's side (`Tessera atomicOn:requestId:do:`, stand-ins, retries) comes next.
 
 | Milestone | What it brings |
 |---|---|

@@ -89,3 +89,9 @@ TesseraHomeTable >> setHome: aHome [
 TesseraHomeTable >> size [
 	^ objects size
 ]
+
+{ #category : #'looking up' }
+TesseraHomeTable >> objectsInOidOrder [
+	"The home's objects in the order of their OIDs' bytes, which within one home is the order of their serials: a turn's trace and its versions follow it, so that they do not depend on the image's hashes."
+	^ ((objects keys asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ]) collect: [ :oid | objects at: oid ]) asArray
+]
