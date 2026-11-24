@@ -191,6 +191,12 @@ pub fn inst_var_at_put<M: Mode>(
     let Some(index) = int_arg(call, process, 0) else {
         return Ok(PrimResult::Fail);
     };
+    // Slice WS-K40 (§6.8.1, §28.2): a closure's slots are the runtime's alone
+    // (`Interpreter::is_closure`); `BlockClosure` names no instance variable, so this is the
+    // refusal of every index, before the bound.
+    if interp.is_closure(heap, receiver) {
+        return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
+    }
     // D47 (ADR-023 A.3, A.6; slice WS-W2.1): a `#weak` class has no named instance variable —
     // every reader refuses one —, so the bound below fails every index of a weak object and this
     // never writes a weak slot: reflection places a value there only through `basicAt:put:`,
@@ -361,6 +367,12 @@ pub fn basic_at_put<M: Mode>(
         || index as usize > indexed_size(interp, heap, receiver)
     {
         return Ok(PrimResult::Fail);
+    }
+    // Slice WS-K40 (§6.8.1, §28.2): a closure's slots are the runtime's alone
+    // (`Interpreter::is_closure`) — a closure's copy given another context of its own process as
+    // its outer one wrote that context's argument slots.
+    if interp.is_closure(heap, receiver) {
+        return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
     }
     let i = index as usize - 1;
     let format = heap.format(receiver);
