@@ -4887,9 +4887,17 @@ m3, the seam with WS-RJ2. What changed (these lines 20:2x):
   host hands over at most 16 files' and 2 MiB of texts a call beyond its first file, the rest
   `deferred` — listed, their writes refused, compared at a later poll. An unadopted edit then costs
   a poll a read and a hash on the host's side and no comparison until something changes.
-  `SourcesWriterTest` bounds it by operation counts (`compareSteps`): a 300-method file with one
+  `SourcesWriterTest` bounds it by operation counts (`compareSteps`): a 50-method file with one
   edit compared in at most 4n + 20 steps, a second and a third poll in none; a poll of two files
-  under a one-file bound compares one, the next poll the other.
+  under a one-file bound compares one, the next poll the other. The file had 300 methods first,
+  which overflowed barrier-verify's log under `MANYTALK_GC_STRESS=10000` (ADR-033 B.8; batch E3's
+  full check): not the compare's scan, but its 300 selectors new to the image, each interned by
+  `asSymbol` with the sorted symbol table's later entries shifted by one (ADR-023 D.3) — up to the
+  whole table a Symbol, recorded stores with no allocation between them, so all in one interval
+  (with the selectors interned before, two cuts of the 300-method file and their compare stayed
+  under the test's own set-up interval). A real file's selectors are mostly the image's already (a
+  lookup, no store) and its new ones few; the test's size was the cause, so it shrank and its bound
+  stays.
 - **m1, the compare's window.** Under a sources root's bases the host writes the file itself
   (`Sources::write_checked`; a submitted `fileWrite` falls back to the synchronous path for it):
   compared, the temporary written and synced, compared **again right before the rename** with the
