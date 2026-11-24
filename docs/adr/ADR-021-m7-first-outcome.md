@@ -875,6 +875,18 @@ image made after the unit, as the host's work before the build, confined to the 
 root's package directories under `mt_net::sources`' rules, as `fileWrite` is; the writer itself
 still deletes nothing.
 
+*Amendment (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5,
+2026-11-24): the compare before a write.* Under every grant (`--sources-dir`, `--project`) the host
+keeps each Tonel file's base — the bytes the image last read there (every file at the grant, right
+before the build), wrote, or took in from disk — and compares the file with it before every
+`fileWrite`: a file that changed, appeared or went since is refused, never overwritten (a hand
+edit, a checkout, another process), and in a process that serves a project read-only every write is
+refused. The writer's warning says which and how to go on. The image polls the files against the
+same bases (`sourcesDiverged`), publishes what differs as changes of the writer `disk`, and takes a
+file in on the user's word (`code.loadFromDisk`, `sourcesRebase`); a session refuses a change of a
+class whose file differs before any effect (`conflict`). The compare and the rename are two steps:
+a change landing between them, microseconds apart, is overwritten.
+
 **D.7 Completeness of the process, actor and region inspectors**, against their documents
 (`docs/web-tools.md`, ADR-017 F, ADR-018 K, ADR-019 N, ADR-020 N): "complete" means the
 documents' "Planned for milestone M7" paragraph is empty. Concretely: `lifecycle.actors` — the

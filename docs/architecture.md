@@ -2535,6 +2535,19 @@ holds only where no Claude Code hook answers it; an approval in the browser page
 a notice, its result delivering nothing; `notices` counts a client's workspaces' notices for the
 plugin's prompt hook.
 
+*Files on disk and a second process (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b),
+K7 (a); slice WS-MV5).* The host keeps the base of every Tonel file of a granted sources root —
+what the image last read, wrote or took in (`crates/manytalk/src/sources.rs`) — and compares the
+file with it before every `fileWrite`, refusing a write over a file changed since. The sources
+writer polls the files against the bases (`sourcesDiverged`; before each MCP call, every two
+seconds while a tab is connected), cuts a differing file and its base into chunks, compares them
+with the image and publishes each change on disk as a record of the writer `disk`, which the
+registry delivers to the views and workspaces that registered the target; a session refuses a
+change of such a target before effect, and `code.loadFromDisk` (the page's Load from disk…, the
+endpoint's `adopt_changes` after the user's approval) takes the disk's versions in through the
+manager. The project's lock (C.3) is a marker: the process that takes it writes; another serves
+the project read-only (`Floor`: no journal, an image of its own, every write refused).
+
 *Recovery: snapshots and the change journal (ADR-035 J; the administrator's decision D122; slice
 WS-RJ1).* Under a project the endpoint installs a recorder actor, `McpJournal`, which appends each
 entry of the seam as one line of `build/journal/journal.jsonl` through the host's confined
@@ -2550,7 +2563,8 @@ that a comparison before each call finds files that no longer match — Claude C
 `rewind_image` rebuilds the image from a unit's files in the same process, the channel kept.
 
 *The stdio host (ADR-035 C.3, J.9; the administrator's decision D127; slice WS-MC1b).* `manytalk
-mcp` is a front — the project's lock, the leftover temporaries, `SIGINT` and `SIGTERM` (since
+mcp` is a front — the project's lock (since slice WS-MV5 a marker: a second process serves
+read-only), the leftover temporaries, `SIGINT` and `SIGTERM` (since
 slice WS-K38 `SIGHUP` too) caught by `mt-platform`'s `on_termination`, the line channel — and a
 body, which builds and loads the image
 and serves until the channel's input ends, knowing nothing of the process that started it, so that

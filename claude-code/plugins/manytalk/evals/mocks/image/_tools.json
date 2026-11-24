@@ -1286,6 +1286,45 @@
   },
   {
    "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Take in files changed on disk"
+   },
+   "description": "Take into the image what changed on disk in the project's files since the image read or wrote them — a hand edit, a checkout, your own Edit of a Tonel file, another process —, which notices name (changed on disk) and image_info lists under diverged. The user is asked in a dialog the image shows, with each change's difference; only on their yes is anything taken in, through the package manager, writing nothing. A target changed both on disk and in the image takes the file's version unless keep names its key (as diverged lists it: Shape >> area, class Shape), whose image version is then written over the file. Until a file is taken in, a write of its targets is refused conflict. Without paths every file that differs. Held while the workspace has notices not yet delivered.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "keep": {
+      "description": "Optional: the keys of targets changed in both whose image version stays and is written over the file.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "paths": {
+      "description": "Optional: the files, relative to the sources root (Shapes/Shape.class.st); every file that differs by default.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "workspace": {
+      "description": "The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "workspace"
+    ],
+    "type": "object"
+   },
+   "name": "adopt_changes",
+   "title": "Take in files changed on disk"
+  },
+  {
+   "annotations": {
     "destructiveHint": false,
     "idempotentHint": true,
     "openWorldHint": false,

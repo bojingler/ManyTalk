@@ -42,6 +42,7 @@ annotations; none reaches beyond the image (`openWorldHint` false everywhere).
 | `watch` | `workspace`, `items`? | idempotent | Watch code |
 | `unwatch` | `workspace`, `all`?, `items`? | idempotent | Stop watching code |
 | `watch_changes` | `workspace` | read-only, idempotent | Watch for changes |
+| `adopt_changes` | `workspace`, `keep`?, `paths`? | destructive | Take in files changed on disk |
 | `notices` | `client` | read-only, idempotent | Count notices |
 
 `?` marks an optional argument.
@@ -331,6 +332,14 @@ Drop registrations of a workspace — what you read or watched and no longer bui
 Where the image's watch is on and the client runs MCP tasks: a task that completes once another writer changed code the workspace depends on, or empty after ten minutes; its result names the changes, which still head the next reply. On a result that wakes you: tell the user what changed and ask what to do, never act on it unasked. Otherwise it answers at once with the notices pending.
 
 - `workspace` (string; required): The workspace handle open_workspace answered. Its notices — other writers' changes to code it read or watches — head the reply.
+
+### `adopt_changes`
+
+Take into the image what changed on disk in the project's files since the image read or wrote them — a hand edit, a checkout, your own Edit of a Tonel file, another process —, which notices name (changed on disk) and image_info lists under diverged. The user is asked in a dialog the image shows, with each change's difference; only on their yes is anything taken in, through the package manager, writing nothing. A target changed both on disk and in the image takes the file's version unless keep names its key (as diverged lists it: Shape >> area, class Shape), whose image version is then written over the file. Until a file is taken in, a write of its targets is refused conflict. Without paths every file that differs. Held while the workspace has notices not yet delivered.
+
+- `workspace` (string; required): The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.
+- `keep` (array of string; optional): Optional: the keys of targets changed in both whose image version stays and is written over the file.
+- `paths` (array of string; optional): Optional: the files, relative to the sources root (Shapes/Shape.class.st); every file that differs by default.
 
 ### `notices`
 
