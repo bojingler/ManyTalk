@@ -2465,8 +2465,9 @@ changes through a code-modification primitive (`primAt:put:`, `primRemoveKey:`,
 code-modification epoch.
 
 *The stdio host (ADR-035 C.3, J.9; the administrator's decision D127; slice WS-MC1b).* `manytalk
-mcp` is a front — the project's lock, the leftover temporaries, `SIGINT` and `SIGTERM` caught by
-`mt-platform`'s `on_termination`, the line channel — and a body, which builds and loads the image
+mcp` is a front — the project's lock, the leftover temporaries, `SIGINT` and `SIGTERM` (since
+slice WS-K38 `SIGHUP` too) caught by `mt-platform`'s `on_termination`, the line channel — and a
+body, which builds and loads the image
 and serves until the channel's input ends, knowing nothing of the process that started it, so that
 a supervisor can run it as a child (WS-RJ2). The channel's reader and writer threads move lines and
 nothing else; the image takes and puts them through two host primitives, `stdioReadLine` and
@@ -2506,8 +2507,10 @@ after its setup doit, as `manytalk mcp`'s does; the endpoint stays transport-fre
 message ends an exchange and which call its client gave up. Both tokens are made by the command,
 apart from the image's body, and handed in (J.9); the handler checks `Host` on every route and
 `Origin` on `/ws` and `/mcp` before any token. Since slice WS-MC3b the front also holds C.3's
-project lock under `--project --mcp`, and a watcher thread that, once `SIGINT` or `SIGTERM` has set
-the flag of D127's handler, removes the token files and ends the process as the signal would have
-(the administrator's decision D134); `NetSocket` reads in time proportional to a read's length —
+project lock under `--project --mcp` — since slice WS-K38 under every `--project`, the browser
+alone writing the project's sources too, with the leftover temporaries removed under it —, and a
+watcher thread that, once `SIGINT` or `SIGTERM` (since WS-K38 `SIGHUP` too) has set the flag of
+D127's handler, removes the token files and ends the process as the signal would have (the
+administrator's decision D134); `NetSocket` reads in time proportional to a read's length —
 its buffer slides or doubles, and a long count is read in chunks kept as they arrive, so that its
 memory follows what arrived —, and only `/mcp` reads a body.

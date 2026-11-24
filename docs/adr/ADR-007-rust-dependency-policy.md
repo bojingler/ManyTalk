@@ -6,8 +6,9 @@ its transaction design stays Proposed until M5; open questions as recommended");
 ADR-024, a third crate that may hold `unsafe`, `mt-platform` (D52), accepted as built on 2026-11-02
 (D53); that crate's macOS and Linux functions by D94 (ADR-032 D.8; the note of 2026-11-12),
 `signal` by D127 (ADR-035 C.3; the note of 2026-11-20), and its use by `manytalk serve` by D134
-(ADR-035 D.3; the second note of 2026-11-21), and `mmap` and `munmap` by D130 (ADR-032 D.8; the
-note of 2026-11-21)
+(ADR-035 D.3; the second note of 2026-11-21) — for `SIGHUP` too since slice WS-K38, no function
+added (the note of 2026-11-24) —, and `mmap` and `munmap` by D130 (ADR-032 D.8; the note of
+2026-11-21)
 Date: 2026-10-17
 
 ## Context
@@ -261,6 +262,18 @@ would write ourselves.
   locking and calling nothing. Nothing is added on Windows, where a console's Ctrl-C still ends
   the process (`SetConsoleCtrlHandler` would be a new foreign function, outside D127's scope). No
   slice, no `Send` or `Sync` and no dependency is added.*
+  *Note 2026-11-24 (ADR-035 C.3, C.5, D.3; slice WS-K38):* no foreign function and no `unsafe`
+  block joins `mt-platform`. D127's `signal` is called for a third signal, `SIGHUP` (1 on macOS
+  and Linux, a closed terminal), beside `SIGINT` and `SIGTERM`, which D127's and D134's rows name:
+  the blocks of `install` and `install_unless_ignored` take the three numbers where they took two,
+  and `restore_default`'s takes `SIGHUP`'s too, their `// SAFETY:` comments unchanged — a signal
+  number and the address of the same handler, or `SIG_IGN` or `SIG_DFL` —, and the handler still
+  makes its two atomic stores.
+  `manytalk mcp` stops cleanly on `SIGHUP`; `manytalk serve` removes its token files and ends by
+  `SIGHUP` (`end_by`, `/bin/kill -HUP`), an ignored one staying ignored (`nohup`). On Windows
+  nothing changes: a console's Ctrl-C, Ctrl-Break and closed window would need
+  `SetConsoleCtrlHandler` (`kernel32`), proposed in ADR-035's notes of slice WS-K38 for the
+  administrator's decision and not added.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

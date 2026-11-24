@@ -431,7 +431,8 @@ connection, closes the listener and exits with status 0 (`manytalk serve: stoppe
 - from the page: **Stop server…** in the Processes view (the `server.stop` operation).
 
 Ctrl-C still ends the process at once, and on macOS and Linux it first removes the token files a
-server with `--token-file` or `--mcp` wrote (the administrator's decision D134). On Windows the
+server with `--token-file` or `--mcp` wrote (the administrator's decision D134), as `SIGTERM` and,
+since slice WS-K38, the terminal's closing (`SIGHUP`) do. On Windows the
 hint says
 `type stop to stop the server cleanly; Ctrl-C ends it at once` — the end-of-input key differs
 between consoles (Ctrl-Z and Enter in a Windows console, Ctrl-D in Git Bash) —, `NUL` is Windows'
@@ -576,8 +577,10 @@ application's classes are initialised afterwards, in ordinary processes, so a cl
 `run`, `test` and `serve` build the image afresh each time. Under `serve --project` the browser
 writes the project's `src/` alone: changes of the kernel's classes and methods are refused before
 effect, and a new method on a kernel class — a selector it does not understand yet — is saved under
-the application's extension category (`*Shapes`) into `src/Shapes/<Class>.extension.st`.
-[cli.md](cli.md#application-projects) has the details.
+the application's extension category (`*Shapes`) into `src/Shapes/<Class>.extension.st`. One
+process writes a project's sources at a time: `serve --project` takes the project's lock
+(`build/mcp.lock`), so a second server for the project, or a `manytalk mcp --project`, is refused
+while it runs, naming its pid. [cli.md](cli.md#application-projects) has the details.
 
 ## 8. Futures
 
