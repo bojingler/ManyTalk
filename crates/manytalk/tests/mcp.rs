@@ -913,6 +913,63 @@ fn sighup_stops_cleanly_while_an_evaluation_runs() {
     a_signal_stops_cleanly("-HUP", "sighup");
 }
 
+/// The administrator's decision D139: `nohup` keeps `SIGHUP` ignored for `manytalk mcp` too (the
+/// slice review's m1). Started with `SIGHUP` ignored (`/bin/sh`'s `trap '' HUP`, which the
+/// `exec`'d command inherits), the command goes on serving through one — a call answered after
+/// it, the lock still its own — and then stops cleanly on `SIGTERM`, which it catches whatever its
+/// disposition (D127).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn an_ignored_sighup_stays_ignored_and_sigterm_still_stops_cleanly() {
+    let Some(project) = shapes("sighup-ignored") else {
+        return;
+    };
+    let kernel = repo_root().join("corpus");
+    let mut command = common::command_at("/bin/sh");
+    command
+        .arg("-c")
+        .arg("trap '' HUP; exec \"$@\"")
+        .arg("sh")
+        .arg(env!("CARGO_BIN_EXE_manytalk"))
+        .args(["mcp", "--project"])
+        .arg(&project)
+        .arg("--kernel")
+        .arg(&kernel);
+    let mut mcp = Mcp::spawn(command);
+    let info = mcp.ask(1, &modern_call(1, "image_info", "{}"));
+    assert!(info.contains("\"project\":\"Shapes\""), "{info}");
+    let lock = project.join("build/mcp.lock");
+    let holder = mcp.pid().to_string();
+    assert_eq!(std::fs::read_to_string(&lock).unwrap().trim(), holder);
+    let kill = |signal: &str| {
+        let sent = Command::new("/bin/kill")
+            .arg(signal)
+            .arg(&holder)
+            .status()
+            .unwrap();
+        assert!(sent.success(), "{signal}");
+    };
+    kill("-HUP");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        mcp.child.try_wait().unwrap().is_none(),
+        "an ignored SIGHUP ended the command"
+    );
+    let info = mcp.ask(2, &modern_call(2, "image_info", "{}"));
+    assert!(info.contains("\"project\":\"Shapes\""), "{info}");
+    assert_eq!(std::fs::read_to_string(&lock).unwrap().trim(), holder);
+    kill("-TERM");
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(10));
+    assert!(status.success(), "SIGTERM: {status:?}\n{errors}");
+    assert!(errors.contains("manytalk mcp: stopped"), "{errors}");
+    assert_only_messages(&lines);
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap(),
+        "",
+        "the lock is released"
+    );
+}
+
 /// A signal during the start (the slice review's m4): the build runs to its end, then the
 /// command stops before serving with the clean stop's exit, its lock released.
 #[cfg(any(target_os = "macos", target_os = "linux"))]

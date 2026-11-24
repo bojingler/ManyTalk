@@ -50,7 +50,8 @@
 //! # Stop (C.3)
 //!
 //! The end of standard input, `SIGINT`, `SIGTERM` and, since slice WS-K38, `SIGHUP` (the terminal
-//! closed) are a clean stop: the channel's input ends,
+//! closed; one the process started ignoring, under `nohup`, stays ignored: D139) are a clean
+//! stop: the channel's input ends,
 //! the endpoint closes every workspace — its evaluation cancelled — and withdraws its
 //! subscriptions, the carrier stops the listener, the `Transcript` service is drained, the
 //! messages handed to the output are written, the lock is released and the command exits 0. After
@@ -505,9 +506,10 @@ fn resolve_project(
 }
 
 fn front(args: &McpArgs) -> Result<ExitCode, String> {
-    // D127: SIGINT and SIGTERM, and since slice WS-K38 SIGHUP, end the channel's input instead of
-    // the process (nothing on Windows, where Claude Code closes standard input) — caught first, so
-    // that a signal during the start is a stop too (the review's m4).
+    // D127: SIGINT and SIGTERM, and since slice WS-K38 SIGHUP unless it is ignored (D139: `nohup`
+    // keeps it ignored), end the channel's input instead of the process (nothing on Windows, where
+    // Claude Code closes standard input) — caught first, so that a signal during the start is a
+    // stop too (the review's m4).
     if cfg!(unix) && !mt_platform::on_termination(&TERMINATION) {
         errln!(
             "manytalk mcp: cannot catch SIGHUP, SIGINT and SIGTERM; they end the process at once"
