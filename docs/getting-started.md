@@ -577,10 +577,8 @@ application's classes are initialised afterwards, in ordinary processes, so a cl
 `run`, `test` and `serve` build the image afresh each time. Under `serve --project` the browser
 writes the project's `src/` alone: changes of the kernel's classes and methods are refused before
 effect, and a new method on a kernel class — a selector it does not understand yet — is saved under
-the application's extension category (`*Shapes`) into `src/Shapes/<Class>.extension.st`. One
-process writes a project's sources at a time: `serve --project` takes the project's lock
-(`build/mcp.lock`), so a second server for the project, or a `manytalk mcp --project`, is refused
-while it runs, naming its pid. [cli.md](cli.md#application-projects) has the details.
+the application's extension category (`*Shapes`) into `src/Shapes/<Class>.extension.st`.
+[cli.md](cli.md#application-projects) has the details.
 
 ## 8. Futures
 

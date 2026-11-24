@@ -8,9 +8,9 @@
 //! Linux, on `SIGINT`, `SIGTERM` and (slice WS-K38) `SIGHUP` while an evaluation runs: exit 0, the
 //! lock released, the Transcript drained; a directory without `project.st` served as the kernel
 //! image with no lock; `--list-tools`; and `--web-port` with `--token-file`: the URL with its
-//! token in the file alone, a browser tab's `server.cancelEvaluation` of a workspace's evaluation reaching the
-//! endpoint (m5 of WS-MC1a's review), the file removed at the stop. Standard library only
-//! (ADR-007): JSON is matched as text, the WebSocket client is hand-rolled as in `serve.rs`.
+//! token in the file alone, a browser tab's `server.cancelEvaluation` of a workspace's evaluation
+//! reaching the endpoint (m5 of WS-MC1a's review), the file removed at the stop. Standard library
+//! only (ADR-007): JSON is matched as text, the WebSocket client is hand-rolled as in `serve.rs`.
 
 mod common;
 

@@ -3929,8 +3929,9 @@ fn still_serving(server: &mut Server, token: &str) -> bool {
 }
 
 /// The administrator's decision D134: `SIGINT` or `SIGTERM` — and since slice WS-K38 `SIGHUP`, the
-/// terminal closed — makes `manytalk serve` remove the token files it wrote and still holds — the page's `--token-file` and the MCP token's file — and end
-/// with the status the signal gave it before (that of a process that catches nothing). Two servers
+/// terminal closed — makes `manytalk serve` remove the token files it wrote and still holds — the
+/// page's `--token-file` and the MCP token's file — and end with the status the signal gave it
+/// before (that of a process that catches nothing). Two servers
 /// share one `--mcp-token-file`, the second replacing the first's file (the review of slice
 /// WS-MC3, m2): the first's signal removes its page file and leaves the second's live MCP token,
 /// which still opens `/mcp`; the second's signal removes both of its files. Neither token reaches

@@ -217,8 +217,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   the port could read them. Stop the server with `stop` or its Stop server button, or on macOS and
   Linux with Ctrl-C, each of which removes the file; in a Windows console Ctrl-C does not. Under
   `--project` the server takes the project's lock (`build/mcp.lock`), as `manytalk mcp --project`
-  does, with `--mcp` (slice WS-MC3b) or without it (slice WS-K38, since the browser alone writes
-  the project's sources too), so that one process writes a project's sources. A client without a
+  does, so that one MCP endpoint writes a project's sources (slice WS-MC3b); a browser-only
+  `serve --project` takes none (the administrator's decision D139). A client without a
   helper may set the header from the file by other means; keep the token out of the project's
   files and the client's configuration. The legacy revision's `Mcp-Session-Id` scopes a client's
   request ids and names no state: it is no credential (the MCP token is), and the image's state is
