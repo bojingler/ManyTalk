@@ -220,10 +220,13 @@ Behavior >> canUnderstand: aSymbol [
 { #category : #'code modification' }
 Behavior >> primAddSelector: aSymbol withMethod: aCompiledMethod [
 	"Install aCompiledMethod under aSymbol (§28.3): the code-modification primitive, without the
-	announcement. Rejected with ProtectedSemanticsError when aSymbol is a protected semantic
-	operation of a value class; TransactionEffectError inside a transaction. The public
-	addSelector:withMethod: (System) calls me and then announces the change to
-	SystemChangeNotifier (ADR-017 J)."
+	announcement. Rejected with InvalidArgument unless the receiver is the class aCompiledMethod
+	was compiled for or a subclass of it, so that every method a receiver runs was compiled for
+	an ancestor of its class and stores only into instance variables it has (§28.3: active
+	storage safety; the administrator's decision D141); with ProtectedSemanticsError when aSymbol
+	is a protected semantic operation of a value class; TransactionEffectError inside a
+	transaction. The public addSelector:withMethod: (System) calls me and then announces the
+	change to SystemChangeNotifier (ADR-017 J)."
 	<primitive: #behaviorInstallMethod>
 	^ self error: 'cannot install ', aSymbol printString, ' in ', self name
 ]
