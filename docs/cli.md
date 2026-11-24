@@ -293,7 +293,7 @@ under `--heap-fixed`, which has no ceiling.
 administrator's decision D138; slice WS-FC6): between collections a copying heap touches its idle
 semispace ahead of the next copy, up to the live words, their growth since the last collection and
 the copy's tails, so that the copy does not pay the first touch of its pages. After a requested
-collection (`RuntimeDiagnostics collectGarbage`, a save's) no growth is expected: a program that
+collection (`RuntimeDiagnostics collectGarbage` or `collectCodeGarbage`, a save's) no growth is expected: a program that
 asks for a collection after its setup is not given pages its next copy may never use (rung 10 at
 1 GiB under the reference executor with the frozen code region: a footprint of about 4 480 MiB
 where it was 5 000; ADR-033 H.5). A live set that grows after the request pays its new pages'

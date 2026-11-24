@@ -1012,7 +1012,7 @@ ahead within the room left (ADR-034 C.6, ADR-024 B.6 as amended).
    *Amended 2026-11-24 (the administrator's decision D138; ADR-033 H.5; slice WS-FC6):* the next
    copy's expected bound adds the live words' growth since the last collection after a full-space
    collection alone; after a requested one (a program's request, a save's, a requested
-   compaction's copy under `never`) it is the live words and the tails. A request falls where the
+   compaction's copy under `never`, a re-form's, `collectCodeGarbage`) it is the live words and the tails. A request falls where the
    program asked, not where its growth led, so its growth says nothing of the next interval's: at
    rung 10's 1 GiB under the reference executor with the frozen code region the setup's request
    touched 530 MiB that no copy used (ADR-033's notes of slice WS-FC5). A live set that grows

@@ -3408,7 +3408,11 @@ notes).
   decision D138 (1), 2026-11-24, confirmed after FC5H2 with the limit widened): B* stays as
   built, on the semispace's own L; rung 10 at 512 MiB and at 1 GiB at 15 workers may make one
   loop collection more than at `off` (about 0.5 or 1 GiB more copied, 19 to 50 ms more in
-  pauses), its share and pause number lower all the same. The release states it (WS-FCH).
+  pauses), each pause shorter but, at equal copy threads, its share higher where the extra
+  collection falls (FC5H2: 3.10 to 3.13 % against 1.94 to 1.96 % at 1 GiB and 8 threads, 2.32 to
+  2.44 % against 2.15 % at 512 MiB and 15 threads; the medians over mixed thread counts read it
+  lower, the batch review's m1); the administrator confirmed D138 (1) on that reading. WS-P12.1
+  reads it at equal thread counts. The release states it (WS-FCH).
 - *Rung 10 at 1 GiB under the reference executor*: the peak footprint 5 015 MiB against 4 537
   (+10.5 %), its setup copying 550 MiB more before its request, outside the counted loop; the same
   cause. WS-FC5's look. *Read by WS-FC5*: the setup copies less (656 against 1 248 MiB); the
@@ -4294,8 +4298,9 @@ collection gives it a share of 1.95 % against `on`'s 3.11 (its pause number 60.6
    collections in all five rounds at both builds. Per collection stage C copies 1.73 M words
    fewer, the region's (2.4 %). **But on one binary the effect is there** (FC5H2): `on` made four
    loop collections in 4 of 5 runs against `off`'s three in all five, 2 706.8 MiB against 2 218.2
-   by the medians (+22 %), the share and the pause number lower all the same (2.42 against
-   2.98 %, 19.23 against 31.82 ms). It is the mechanism of item 2: at 15 threads `on`'s cheaper
+   by the medians (+22 %), the pause number lower (19.23 against 31.82 ms) and the share's
+   median too (2.42 against 2.98 %), but that median mixes thread counts: at 15 threads both, `on`
+   reads 2.32 to 2.44 % against 2.15 % (the batch review's m1). It is the mechanism of item 2: at 15 threads `on`'s cheaper
    copy keeps B* below the floor (0.69 to 0.99) where `off`'s passes it (1.04, 1.18), and the
    loop collects at the floor once more. WS-Z5r's timed rounds had drawn 8 threads.
 2. *At 1 GiB and 15 workers: B*'s pause term at the floor's edge* (CONFIRMED as the mechanism).
@@ -4448,8 +4453,9 @@ request after it; the process's peak footprint by `/usr/bin/time -l`):
 | F (rung 11) | `off` | 125 (0); 125 (0) | 2 048.8; the same | 171 → 166 |
 | F (rung 11) | `on` | 125 (0); 125 (0) | 402.5; the same | 157 → 155 |
 
-- *The cell H.5 names reads below the base*: rung 10 at 1 GiB at `on` peaks at 4 484 MiB where
-  main peaks at 5 006 (−10.4 %), against main's 4 534 at `off`, as WS-FC5's `flat` read it (4 468);
+- *The cell H.5 names reads as the base does*: rung 10 at 1 GiB at `on` peaks at 4 484 MiB where
+  main peaks at 5 006 (−10.4 %), against 4 481 at `off` with the fix (main's 4 534; the batch
+  review's n4), as WS-FC5's `flat` read it (4 468);
   no collection point moves and the MiB copied are main's to the tenth.
 - *The base's own overshoot goes too*: at `off` 4 534 → 4 481 MiB, its last setup collection's
   growth (about 6 M words, WS-FC5's item 3) no longer touched ahead after the setup's request.

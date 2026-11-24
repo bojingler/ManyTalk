@@ -241,8 +241,8 @@ fn the_re_forms_mark_runs_at_more_than_one_thread() {
 
 /// m2 (the batch review): the heap rule reads the copy's own pause — the re-form's selection,
 /// slide, fold and its bookkeeping after the copy are the stop's —, so that a re-form moves no
-/// budget: the same re-form with 60 ms spent in the fold and 60 after the copy, against one
-/// without, gives the rule about the same reading and the stop's pause 120 ms more.
+/// budget: a re-form with 60 ms spent in the fold and 60 after the copy has a stop of at least
+/// 120 ms, and the rule's reading leaves both delays out of it.
 #[test]
 fn a_re_form_moves_no_budget() {
     let bytes = image(METHODS);
@@ -259,13 +259,16 @@ fn a_re_form_moves_no_budget() {
     let (rule0, stop0) = reform(None);
     let delay = Duration::from_millis(60);
     let (rule1, stop1) = reform(Some(delay));
+    // Each bound within one run (the batch review's n5): two runs' pauses compared moved apart by
+    // more than the delays on a loaded machine (194.65 ms without them, 245.33 ms with).
     assert!(
-        stop1 >= stop0 + 2 * delay - Duration::from_millis(5),
-        "the stop's pause holds the re-form's phases: {stop0:?}, {stop1:?}"
+        stop1 >= 2 * delay,
+        "the stop's pause holds the re-form's phases: {stop1:?} with two delays of {delay:?}"
     );
     assert!(
-        rule1 < rule0 + delay / 2,
-        "the rule read {rule1:?} with the delays, {rule0:?} without: the re-form's phases among it"
+        rule1 + 2 * delay <= stop1 + Duration::from_millis(5),
+        "the rule read {rule1:?} of a {stop1:?} stop with two delays of {delay:?}: the re-form's \
+         phases among it ({rule0:?} and {stop0:?} without the delays)"
     );
 }
 

@@ -2105,7 +2105,8 @@ impl SharedHeap {
             // ADR-032 F item 3 as amended (the administrator's decision D138; slice WS-FC6): the
             // live words' growth since the last collection is expected again after a full-space
             // collection alone. A requested one — a program's `collectGarbage`, a save's, the
-            // count-up's, a requested compaction's copy under `never` — falls where the program
+            // count-up's, a requested compaction's copy under `never`, a re-form's
+            // (`collectCodeGarbage`) — falls where the program
             // asked, not where its growth led, so its touch-ahead reaches the live words and the
             // tails (ADR-033 H.5's second effect, read by slice WS-FC5).
             let growth = match r.cause.kind() {
@@ -2996,7 +2997,12 @@ mod touch_ahead_tests {
         } else {
             0
         };
-        for cause in [Cause::Requested, Cause::Save, Cause::Compacting] {
+        for cause in [
+            Cause::Requested,
+            Cause::Save,
+            Cause::Compacting,
+            Cause::CodeGarbage,
+        ] {
             assert_eq!(
                 planned_after(cause).0,
                 flat,
