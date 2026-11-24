@@ -1568,6 +1568,39 @@ disk" — pull, the note with the next result. The image gives the same through 
    never act on it unasked; on notices, read again before building on what changed; on
    `dependenciesChanged`, `stale` or `declined`, read, merge and tell the user.
 
+*Amended 2026-11-24 19:10 by slice WS-MV3b: approval in the browser page* (the administrator's
+decision D142; the design in WS-MV3b's notes below). Item 6's dialog can be answered by Claude
+Code's `Elicitation` and `ElicitationResult` hooks and the Agent SDK's `onElicitation` callback, so
+that the image cannot tell their answer from the person's (WS-MV3's review, M3). The approval can
+therefore also be given in the browser page on the same image — `serve --mcp`, or `manytalk mcp`
+with `--web-port` —, which no hook answers and whose token the plugin's deny rules keep from the
+model:
+
+- every approval the endpoint asks is listed in every tab, under **Approvals** — a banner over the
+  tools while one waits —, with the dialog's text and difference, who asks and how long it stays
+  answerable, and **Replace** and **Keep** (**Accept the files** and **Keep** for `checkpoint`'s
+  accept); the approval's number is a name, never its `requestState`;
+- the page's answer goes from the tab's session to the listener, which takes it only from a live
+  tab presenting its session id, and from there to the endpoint, which settles it by the one path,
+  `settle:decision:answer:for:`: a held call — the legacy era's, an approval task — is applied or
+  declined at once; under 2026-07-28, where no call is held while the user answers, the decision is
+  kept in the approval for the retry;
+- the retry finds it by its `requestState` (Claude Code's dialog answered meanwhile: the first
+  answer decides), and the model's own repeated call, with the same tool, arguments and workspace,
+  by matching the approval — so that a client that shows no dialog (`-p`, or one that declares no
+  elicitation) is answered `approvalPending` while a page serves, where it was refused
+  `approvalUnavailable`;
+- an approval expires as before, ten minutes after it was asked, and goes from the page then, when
+  a retry consumed it, when the dialog's answer declined it, at its workspace's close and at the
+  endpoint's stop; a call after it asks again;
+- `--approve-in browser` (both commands; `any`, the default, takes either answer) makes the page's
+  answer the only yes: the dialog then offers `continue` and `keep`, its `keep` writes nothing, and
+  its `continue` holds the retry up to a minute for the page's answer — a hook that answers the
+  dialog can decline, never approve.
+
+The elicitation dialog stays. Nothing here gives the model an answer: no tool takes a decision, and
+the page's needs its token and a live tab's session id, which no evaluation reaches.
+
 *The test: does Claude learn of a change to something it took into account before it acts on it?*
 
 - **Before its next call that changes or runs code: yes**, for every change made before that call
@@ -4699,3 +4732,90 @@ its delivery are unchanged (the notice is the same, with its source). WS-MV2's `
 in this branch since the merge, read the ring's light records' `method` and `previous`: it answers
 their texts now (`sourceText`, `previousSourceText`). `testTheGateHoldsACodeCall…` asserts the
 source.
+
+## Implementation notes of slice WS-MV3b (2026-11-24)
+
+WS-MV3's follow-ups ("Merged with WS-MV2, and the re-review", above) and the administrator's
+decision D142, approval in the browser page beside the elicitation dialog. Begun 2026-11-24 18:42
+on main 78c41bb6; the design below written 19:10, before any of it was built, as the brief asks.
+The facts about MCP and Claude Code were read on 2026-11-24 from the multi round-trip page, the
+elicitation page of revision 2026-07-28, SEP-2663 (the tasks extension) and Claude Code's MCP page
+(K.12's sources).
+
+### The design of the browser's approval (19:10)
+
+WS-MV3's re-check found the difficulty: a browser answer fits a held call — the legacy era's
+`elicitation/create`, an approval task — through `settle:decision:answer:for:`, but not the default
+2026-07-28 retry, where no call is held while the user answers. Revision 2026-07-28 gives two
+things to build on. The multi round-trip page: "Servers **MAY** choose to return an
+`InputRequiredResult` on multiple attempts at the same request if they want to repeatedly prompt the
+user", and "Servers **MUST NOT** assume that clients will fulfill the `inputRequests` or retry the
+original request". The elicitation page's URL mode, an out-of-band interaction whose accept "does
+not mean that the interaction is complete": "When the client retries the original request, the
+server determines from the echoed `requestState` (or its own stored state) whether the out-of-band
+interaction has completed, and either returns the final result or responds with another
+`InputRequiredResult`", and its flow says the server "may need to block until the request is
+fulfilled". The browser's answer is such an out-of-band interaction.
+
+1. **The pending approval in the page.** Every approval the endpoint asks (`McpApproval`: a write
+   over another writer's version, `checkpoint`'s accept) gets a number, the endpoint's count, and
+   is published to the listener that serves the tabs (`serve --mcp`'s, `manytalk mcp --web-port`'s)
+   as a read-only record: its number, kind, the asking workspace and its session number, the tool,
+   the dialog's text — who asks, each target with who changed it and when, the difference —, the
+   choices and when it expires. The listener keeps the pending ones (`McpApprovalBoard`) and pushes
+   each change to the tabs that subscribed (`approvals.subscribe`, a counting queue as the activity
+   is); `approvals.list` answers them. The page subscribes at every connection, shows a banner over
+   the tools while one waits and an **Approvals** view with each approval's text, its difference,
+   the time left and **Replace** / **Keep** (**Accept the files** / **Keep**). The number is a name:
+   the `requestState` never leaves the endpoint's side of the protocol.
+2. **How the page's answer reaches the one answer path.** `approvals.answer { approval, decision }`
+   goes from the tab's session to the listener (`answerApproval:decision:presenting:`, a request)
+   with the tab's session id; the listener takes it only when a live tab's record presents that id
+   (`sessionPresenting:`, constant time), and only for a pending approval, marks it answered and
+   puts `{ number. decision. session }` on a queue the endpoint gave it at its start
+   (`adoptMcpApprovals:`, as `adoptMcpCancels:`). The endpoint drains the queue every slice and
+   settles the approval through `settle:decision:answer:for:`, the answer recorded as `browser
+   session <n>`: a held call is applied or declined at once — the legacy era's, an approval task's
+   (its task completes), a 2026-07-28 retry held for the page (item 3) —; an approval no call holds
+   keeps its decision for the retry.
+3. **How the retried call finds it.** (a) Claude Code's retry names the approval by its
+   `requestState`: an approval the page answered meanwhile is decided by the page's answer,
+   whatever the dialog said — the first answer decides —; otherwise the dialog's answer decides as
+   before, unless the image requires the browser (item 6). (b) The model's own repeated call — a
+   fresh `tools/call` with the same tool, arguments and workspace and no `requestState`, after the
+   client gave up on the dialog or where it shows none — finds the pending approval that matches
+   (`McpApproval >> matches:`): the page's yes applies it when its targets are as the page showed
+   them, the page's no declines it, and no answer yet is refused `approvalPending`, the approval
+   kept. A client that declares no elicitation is asked through the page alone where one serves
+   (`approvalPending`), and refused `approvalUnavailable`, nothing asked, where none does.
+4. **How it expires.** Ten minutes after it was asked (`McpApproval lifetimeMillis`), as before:
+   the endpoint forgets it and withdraws it from the page, a held call is answered
+   `approvalTimedOut`, the page's late answer is refused, and the model's next call asks again with
+   a new approval. It is withdrawn too when a retry consumed it, when the dialog's answer declined
+   it, when its call was cancelled, at its workspace's close and at the endpoint's stop.
+5. **What the model sees.** The call's results alone: the write applied, `declined` with theirs,
+   `approvalPending` with the approval's number and that the user answers it in the browser page
+   (Claude tells the user so and calls again when the user says it is answered), `approvalTimedOut`
+   and `approvalExpired`. Never a `requestState`, a tab's session id or the page's token.
+6. **The per-image setting** (`--approve-in any|browser` on `manytalk mcp`, which needs
+   `--web-port`, and on `serve`, which needs `--mcp`; `any` by default; `image_info`'s `approveIn`).
+   Under `browser` the page's answer is the only yes: the dialog's text names the approval in the
+   page and offers `continue` and `keep`; `keep`, decline and cancel write nothing and withdraw the
+   approval; `continue` — or a `replace` some client sends anyway — holds the retry up to
+   `browserHoldMillis` (60 s), answered as soon as the page answers, after which the retry is
+   answered with another `InputRequiredResult` for the same approval, as the multi round-trip page
+   allows; a legacy call and an approval task stay held for the page's answer. The hold bounds a
+   hook that answers the dialog over and over to one round a minute.
+7. **The model can never answer.** No tool takes a decision — the tool table is unchanged —; the
+   page's answer needs the page's token, which the plugin's deny rules keep from the model, and a
+   live tab's session id, 128 bits a tab holds, which the listener checks; an evaluation reaches
+   neither the endpoint's approvals (its process's objects) nor the listener's table or a tab's
+   session (the listener actor's and the tab's connection task's, §28.2). Under `any` the dialog's
+   limit stays as SECURITY.md states it; under `browser` a hook or the SDK's callback can only
+   decline or wait.
+
+URL mode was weighed and not taken: its URL must not be pre-authenticated (the elicitation page:
+servers "**MUST NOT** provide a URL which is pre-authenticated to access a protected resource"), so
+a link Claude Code opens would land on the page without its token — a new tab, not the one the
+user keeps open —, and the URL would pass through the client and its hooks. Form mode's `continue`
+keeps the user in the tab they have.

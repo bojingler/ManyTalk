@@ -1450,7 +1450,7 @@ McpEndpointTest >> testTheLegacyEraAsksByARequestOfTheServers [
 
 { #category : #'tests - approval' }
 McpEndpointTest >> testTheApprovalTaskHoldsTheWorkspaceUntilTheUserAnswers [
-	"K.4 item 6's fallback (--approval task, a request with the tasks extension): the save is answered as a task in input_required, the dialog among tasks/get's inputRequests; meanwhile the workspace's evaluate is refused awaitingApproval, its text naming no task id, and another client's tasks/get finds no such task (the review of slice WS-MV3, n1); tasks/update with replace applies it and the task completes with the save's result; a second one cancelled by tasks/cancel writes nothing and frees the workspace; tasks/get without the extension is -32021, of an unknown task -32602."
+	"K.4 item 6's fallback (--approval task, a request with the tasks extension): the save is answered as a task in input_required, the dialog among tasks/get's inputRequests; meanwhile the workspace's evaluate is refused awaitingApproval, its text naming no task id, and another client's tasks/get finds no such task (the review of slice WS-MV3, n1), and since slice WS-MV3b the task's id is 128 bits of entropy; tasks/update with replace applies it and the task completes with the save's result; a second one cancelled by tasks/cancel writes nothing and frees the workspace; tasks/get without the extension is -32021, of an unknown task -32602."
 	| a b |
 	a := self open: 'theirs'.
 	b := self open: 'mine'.
@@ -1462,6 +1462,8 @@ McpEndpointTest >> testTheApprovalTaskHoldsTheWorkspaceUntilTheUserAnswers [
 	capabilities := self askingWithTasks.
 	task := self taskOf: 'save_method' arguments: (self saveArguments: 'mcpTasked ^ 2' in: b base: base).
 	self assert: 'input_required' equals: (task at: 'status').
+	"Slice WS-MV3b (the review of WS-MV3, n1): the id is an unguessable handle, 128 bits of operating-system entropy (SEP-2663: a task id may be a bearer token)."
+	self assert: 33 equals: (task at: 'taskId') size.
 	held := self evaluate: '1' in: b.
 	self assert: 'awaitingApproval' equals: (self tagOf: held).
 	self deny: ((self text: held) includesSubstring: (task at: 'taskId')).
