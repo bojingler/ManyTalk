@@ -3687,7 +3687,10 @@ fn an_approval_is_answered_in_the_browser_page() {
     let (port, token) = (mcp.server.port, mcp.token.clone());
     let page = mcp.server.token.clone();
     let mut tab = upgrade(port, &page);
-    send_text(&mut tab, r#"{"id": 1, "op": "approvals.subscribe", "args": {}}"#);
+    send_text(
+        &mut tab,
+        r#"{"id": 1, "op": "approvals.subscribe", "args": {}}"#,
+    );
     let subscribed = reply_to(&mut tab, 1);
     assert!(subscribed.contains(r#""approvals":[]"#), "{subscribed}");
     send_text(
