@@ -181,8 +181,9 @@ fn the_environment_variable_stands_in_for_the_option() {
 
 /// The review's M1 (ADR-033 stage C, G.2): with the region's words counted in the floor the first
 /// collection after the load falls where a heap without the region puts it (`--gc-frozen-code
-/// off`, the base's placement), within an allocation or two; under the measuring build
-/// `frozen-knobs` with `MANYTALK_FROZEN_FLOOR=own`, the semispace's own L, earlier.
+/// off`, the base's placement), within an allocation or two. The measuring build `frozen-knobs`'
+/// `MANYTALK_FROZEN_FLOOR=own`, the floor on the semispace's own L, is retired (H.2; the
+/// administrator's decision D138; slice WS-FC6): in that build the variable moves nothing.
 #[test]
 fn the_first_collection_falls_where_the_base_puts_it() {
     let Some(image) = kernel("first") else {
@@ -209,13 +210,13 @@ fn the_first_collection_falls_where_the_base_puts_it() {
     );
     #[cfg(feature = "frozen-knobs")]
     {
-        let own = count(
+        let retired = count(
             &["--gc-frozen-code", "on"],
             &[("MANYTALK_FROZEN_FLOOR", "own")],
         );
-        assert!(
-            own < base,
-            "under its own L the first collection comes earlier: {own}, {base}"
+        assert_eq!(
+            retired, frozen,
+            "the retired variable moves the first collection: {retired}, {frozen}"
         );
     }
 }

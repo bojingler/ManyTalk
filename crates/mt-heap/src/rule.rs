@@ -50,14 +50,6 @@ pub const QUIET_INTERVALS: u32 = 4;
 /// at one thread (0.33 ms per MB) and about 23 ns a plain step (WS-P7.4's samples).
 pub const KAPPA: f64 = 0.11;
 
-/// Slice WS-FC5's probe (measuring build `gc-log`): whether `MANYTALK_FC5_BSTAR=region` asks B*'s
-/// pause term to count the frozen region's words (read once for the process).
-#[cfg(all(feature = "gc-log", not(windows)))]
-fn fc5_bstar_region() -> bool {
-    static REGION: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *REGION.get_or_init(|| std::env::var_os("MANYTALK_FC5_BSTAR").is_some_and(|v| v == "region"))
-}
-
 /// How the rule reads time (ADR-032 E.2, E.7; `HeapConfig::clock`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RuleClock {
@@ -237,7 +229,7 @@ impl Rule {
     /// The floor for `live` words (E.2): max(L, initial − L).
     pub(crate) fn floor(&self, live: usize) -> usize {
         // ADR-033 stage C (G.2): the frozen region's words counted with the live ones, so that
-        // collections fall where the base's do; none under `MANYTALK_FROZEN_FLOOR=own`.
+        // collections fall where the base's do.
         #[cfg(not(windows))]
         let live = live.saturating_add(self.floor_extra);
         live.max(self.initial.saturating_sub(live))
@@ -257,17 +249,10 @@ impl Rule {
     }
 
     /// B* for `live` words (E.2) in a heap in `method`: r̂ × ĉL × (1 − s*) ÷ s*, 0 without a rate
-    /// or a cost.
+    /// or a cost. L is the semispace's own: the frozen region's words, which the floor counts,
+    /// are in no pause, so they stay out of B* (ADR-033 G.2, H.5; the administrator's decision
+    /// D138, which keeps B* as built and its one loop collection more a known limit).
     fn wanted(&self, live: usize, method: Method) -> usize {
-        // Slice WS-FC5's probe (measuring build `gc-log`; ADR-033 H.5's first effect): under
-        // `MANYTALK_FC5_BSTAR=region` B*'s pause term counts the frozen region's words with the
-        // live ones, as the floor does (G.2) — the option the look reads, not a decision.
-        #[cfg(all(feature = "gc-log", not(windows)))]
-        let live = if fc5_bstar_region() {
-            live.saturating_add(self.floor_extra)
-        } else {
-            live
-        };
         match (self.rates.mean(), self.cost(method)) {
             (Some(rate), Some(cost)) => {
                 // Saturating: a float past `usize::MAX` (or NaN, never produced) converts to
