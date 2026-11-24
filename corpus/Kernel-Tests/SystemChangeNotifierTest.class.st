@@ -276,5 +276,6 @@ SystemChangeNotifierTest >> testAChangeNoRecordAnnouncesIsAGap [
 	  self assert: #(1) equals: items asArray ]
 		ensure: [
 			SystemChangeNotifier unsubscribe: queue reference.
-			(SystemChangeFixture includesSelector: #unannounced) ifTrue: [ SystemChangeFixture privateRemoveSelector: #unannounced ] ]
+			(SystemChangeFixture includesSelector: #unannounced) ifTrue: [ SystemChangeFixture privateRemoveSelector: #unannounced ].
+			SystemChangeNotifier flush ]
 ]

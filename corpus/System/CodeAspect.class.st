@@ -167,11 +167,11 @@ CodeAspect class >> selectorsNamedBy: aCompiledCode [
 
 { #category : #matching }
 CodeAspect class >> classesReferredToBy: aCompiledCode [
-	"The names of the classes whose global binding the literal frame of aCompiledCode, or of its blocks, holds — the binding Smalltalk bindingAt: answers, compared by identity (ToolSession's code.references), a read-only { name. class } pair whose class has that name —, a class removed since included (its binding keeps its value, §28.6.6)."
+	"The names of the classes whose global binding the literal frame of aCompiledCode, or of its blocks, holds — the binding Smalltalk bindingAt: answers, compared by identity (ToolSession's code.references), a read-only Array whose first two elements are the name and a class of that name —, a class removed since included (its binding keeps its value, §28.6.6)."
 	| found |
 	found := OrderedCollection new.
 	self literalsOf: aCompiledCode do: [ :each |
-		((each isKindOf: Array) and: [ each size = 2 and: [ (each at: 1) isKindOf: Symbol ] ]) ifTrue: [ | name |
+		((each isKindOf: Array) and: [ each size >= 2 and: [ (each at: 1) isKindOf: Symbol ] ]) ifTrue: [ | name |
 			name := each at: 1.
 			((found includes: name) not and: [ (each at: 2) isClass and: [ (each at: 2) name asSymbol == name and: [ (Smalltalk includesKey: name) not or: [ (Smalltalk bindingAt: name) == each ] ] ] ])
 				ifTrue: [ found add: name ] ] ].

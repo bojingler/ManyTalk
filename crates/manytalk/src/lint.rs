@@ -135,10 +135,13 @@ const MAX_PASSES: usize = 8;
 
 /// The code-modification primitives of ADR-021 C.2: the primitives that install or remove a
 /// method, define, seal, bind or update a class, or bind, seal or remove a global — each the body
-/// of a selector whose public form announces the change to `SystemChangeNotifier`
-/// (`addSelector:withMethod:`, `removeSelector:`, `Smalltalk at:put:`, `Smalltalk removeKey:`,
-/// `ValueClass named:…`) or of the boot phase's and `PackageManager`'s sequences. A method that
-/// declared one itself would change the image's code without that record. The primitives that
+/// of a private method (`privateAddSelector:withMethod:`, `privateDefine:`, …; since slice WS-MV1,
+/// ADR-035 K.2) whose announcing forms tell `SystemChangeNotifier` of the change
+/// (`primAddSelector:withMethod:` and `addSelector:withMethod:`, `primRemoveSelector:`,
+/// `primAt:put:` and `Smalltalk at:put:`, `primRemoveKey:`, `primDefine:`, `primBind`,
+/// `primUpdate:`, `ValueClass primNamed:…`), or of the boot phase's and `PackageManager`'s
+/// sequences. A method that declared one itself would change the image's code without that
+/// record, which the notifier then reports only as a gap. The primitives that
 /// compile or assemble a method without installing it (`compilerCompile`, `compilerEvaluate`,
 /// `compiledMethodAssemble`) are not among them.
 pub const CODE_MODIFICATION_PRIMITIVES: [&str; 10] = [
