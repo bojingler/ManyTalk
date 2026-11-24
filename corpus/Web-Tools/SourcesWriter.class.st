@@ -833,6 +833,12 @@ SourcesWriter >> rebase: aPath hash: aHashOrNil [
 ]
 
 { #category : #'disk changes' }
+SourcesWriter >> adopt: aPath hash: aHashOrNil [
+	"As rebase:hash:, for a file a session took in (adopted:hash:keep:): under the change journal it is what the rewind's detection expects too (J.7)."
+	^ [ self host adopt: aPath hash: (aHashOrNil ifNil: [ 'absent' ]) ] on: Error do: [ :error | error return: false ]
+]
+
+{ #category : #'disk changes' }
 SourcesWriter >> announce: someTargets in: aPath [
 	"Publish each target of aPath whose disk version I have not announced yet as a change on disk (ADR-035 K.8: the writer disk; changeOfTarget:in:), so that the dependency registry notifies what registered it; a target no longer among someTargets is forgotten."
 	| known now |
@@ -1056,7 +1062,7 @@ SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys [
 	(entry at: 1) = aHashOrNil ifFalse: [ ^ { #changedAgain. #(). #(). #() } asReadOnlyCopy ].
 	remaining := ((entry at: 2) reject: [ :target | someKeys includes: (target at: 1) ]) collect: [ :target | target at: 1 ].
 	remaining isEmpty ifFalse: [ ^ { #remaining. #(). #(). remaining asArray asReadOnlyCopy } asReadOnlyCopy ].
-	(self rebase: aPath hash: aHashOrNil) ifFalse: [ ^ { #changedAgain. #(). #(). #() } asReadOnlyCopy ].
+	(self adopt: aPath hash: aHashOrNil) ifFalse: [ ^ { #changedAgain. #(). #(). #() } asReadOnlyCopy ].
 	self forget: aPath.
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.

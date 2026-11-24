@@ -14,7 +14,7 @@ SystemSources class >> primDiverged: anArrayOrNil [
 ]
 
 { #category : #primitives }
-SystemSources class >> primRebase: aPathString hash: aHashString [
+SystemSources class >> primRebase: aPathString hash: aHashString journal: anInteger [
 	<primitive: #sourcesRebase>
 	^ self error: 'cannot take a source file in (manytalk serve --project or --sources-dir, and manytalk mcp --project, grant it; a Tonel file of a package, its path relative to the sources root)'
 ]
@@ -27,8 +27,14 @@ SystemSources class >> diverged: somePathsOrNil [
 
 { #category : #sources }
 SystemSources class >> rebase: aPathString hash: aHashString [
-	"Make the file aPathString names — relative to the sources root — what the image took in, the bytes whose SHA-256 is aHashString ('absent' for a file the image took in as gone): true when the file holds them still, false when it changed again (the next poll shows it). An Error when no sources root is granted."
-	^ (self primRebase: aPathString hash: aHashString) = 1
+	"Make the file aPathString names — relative to the sources root — its own base again, the bytes whose SHA-256 is aHashString ('absent' for a file gone), when the poll found it to hold the image's code in other bytes: true when the file holds them still, false when it changed again (the next poll shows it). The change journal's expectation stays (J.7: checkpoint's accept takes such bytes on the user's word). An Error when no sources root is granted."
+	^ (self primRebase: aPathString hash: aHashString journal: 0) = 1
+]
+
+{ #category : #sources }
+SystemSources class >> adopt: aPathString hash: aHashString [
+	"As rebase:hash:, for a file the image took in from disk (code.loadFromDisk): under a change journal it is what the rewind's detection expects too (J.7)."
+	^ (self primRebase: aPathString hash: aHashString journal: 1) = 1
 ]
 
 { #category : #sources }

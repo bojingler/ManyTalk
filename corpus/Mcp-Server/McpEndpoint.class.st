@@ -3998,7 +3998,9 @@ McpEndpoint >> adoptChanges: aCall [
 	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
 	files := (reply at: 'result') at: 'files'.
 	files isEmpty ifTrue: [
-		^ self finish: aCall structured: (Dictionary new at: 'files' put: #(); yourself) text: 'Nothing differs on disk: the files are what the image read or wrote (adopt_changes took nothing).' ].
+		^ self finish: aCall structured: (Dictionary new at: 'files' put: #(); yourself) text: (filesState isNil
+			ifTrue: [ 'Nothing differs on disk: the files are what the image read or wrote (adopt_changes took nothing).' ]
+			ifFalse: [ 'No code differs on disk, but the files'' bytes differ from the last unit''s snapshot (blank lines, comments outside methods, a rewind of no code): adopt_changes took nothing. checkpoint { accept: true } asks the user to close the unit over the files as they are.' ]) ].
 	keep := (aCall argument: 'keep') ifNil: [ #() ].
 	joined := (files collect: [ :file | file at: 'path' ]) inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ].
 	digest := files inject: '' into: [ :all :file | all, (file at: 'path'), '@', ((file at: 'hash') ifNil: [ 'absent' ]), ';' ].

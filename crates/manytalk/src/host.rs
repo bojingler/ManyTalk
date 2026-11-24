@@ -32,7 +32,7 @@
 //! | `journalRecovery` | — | [`crate::journal::Journal::recovery`] | `ByteArray` of JSON, or `nil` without a journal |
 //! | `journalEntry` | seq (SmallInteger) | [`crate::journal::Journal::entry`] | `ByteArray` of JSON, or `nil` |
 //! | `sourcesDiverged` | `nil`, or an Array of paths relative to the sources root | [`crate::sources::Sources::diverged`] (every sources root; ADR-035 K.8) | `ByteArray` of JSON |
-//! | `sourcesRebase` | path relative to the sources root (String), hash (String, or `absent`) | [`crate::sources::Sources::rebase`], and the journal's expectation ([`crate::journal::Journal::rebase`]) | SmallInteger 1 when taken in, 0 when the file changed again |
+//! | `sourcesRebase` | path relative to the sources root (String), hash (String, or `absent`), journal (0 or 1) | [`crate::sources::Sources::rebase`], and with journal 1 — a file taken in, not one the poll found the image's — the journal's expectation ([`crate::journal::Journal::rebase`]) | SmallInteger 1 when taken in, 0 when the file changed again |
 //! | `stdioReadLine` | — | the line channel's input ([`crate::channel::Inbox::take`]; `manytalk mcp` alone) | `ByteArray` of the next line, `nil` when none waits, a SmallInteger for a line too long that was dropped (its length), an empty `ByteArray` at the end of the input |
 //! | `stdioWriteLine` | message (String or ByteArray, no line end) | the line channel's output ([`crate::channel::Outbox::write_line`]; `manytalk mcp` alone) | `nil` |
 //!
@@ -1156,11 +1156,19 @@ impl Host for CliHost {
             "sourcesRebase" => {
                 let path = Self::text_of(heap, arg(1)?)?;
                 let hash = Self::text_of(heap, arg(2)?)?;
+                let adopted = integer(arg(3)?)? != 0;
                 let taken = self
                     .sources()?
                     .rebase(&path, &hash)
                     .map_err(HostError::Io)?;
-                if taken && let Some(journal) = self.settings.journal.borrow().as_ref() {
+                // A file the image took in is what the rewind's detection expects too (J.7); one
+                // the poll found to hold the image's code in other bytes (blank lines, comments
+                // outside methods) stays the journal's difference, which `checkpoint`'s accept
+                // takes on the user's word.
+                if taken
+                    && adopted
+                    && let Some(journal) = self.settings.journal.borrow().as_ref()
+                {
                     journal.rebase(&path, &hash);
                 }
                 small(u64::from(taken))

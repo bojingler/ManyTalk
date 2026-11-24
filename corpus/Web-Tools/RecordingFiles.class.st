@@ -133,6 +133,12 @@ RecordingFiles >> diverged: somePathsOrNil [
 ]
 
 { #category : #bases }
+RecordingFiles >> adopt: aRelativePath hash: aHash [
+	"As the host's sourcesRebase of a file taken in (no journal here): rebase:hash:."
+	^ self rebase: aRelativePath hash: aHash
+]
+
+{ #category : #bases }
 RecordingFiles >> rebase: aRelativePath hash: aHash [
 	"As the host's sourcesRebase: the file's bytes now are its base when they are those of aHash ('absent' for none) — true —, else false."
 	| path now |
