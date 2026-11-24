@@ -782,7 +782,8 @@ pub mod projected_description {
 
 /// The body of a **stand-in** (ADR-T01 D.1; the decision T10; runtime layout version 11): an
 /// object whose H0 has `REMOTE` (`crate::Header0::REMOTE`), its CLASS_INDEX the remote object's
-/// own class, identity branch, format `Bytes` of [`SIZE`] bytes and tag 1 (immutable contents).
+/// own class, identity branch, format `Bytes` of [`stand_in::SIZE`] bytes and tag 1 (immutable
+/// contents).
 /// Byte offsets into the body; written once by the `standInNew` primitive, read by
 /// `standInOid`, `standInTimeline` and `identityEqual` (two stand-ins are identical when their
 /// bodies are equal, D.4).

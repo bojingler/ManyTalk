@@ -322,10 +322,10 @@ fn a_stand_in_is_its_class_its_bit_its_hash_and_its_body() {
     // Bytes of 24, tag 1 (immutable contents), the identity hash the OID's last four bytes
     // big-endian modulo 2^30 (TESSERA edition 16 R5.4); the body the OID, then the timeline.
     let mut s = Session::open(None);
-    let oop = s.run(&format!(
+    let oop = s.run(
         "RemoteStandIn for: RemoteStandInFixture oid: #[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 255] \
-         timeline: 16r0102030405060708"
-    ));
+         timeline: 16r0102030405060708",
+    );
     let fixture = s
         .interp
         .global(&s.heap, "RemoteStandInFixture")
