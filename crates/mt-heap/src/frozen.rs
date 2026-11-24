@@ -98,12 +98,19 @@ impl Selection {
         self.bits[i / 64] |= 1 << (i % 64);
     }
 
-    /// The selected objects' first words, ascending.
+    /// The selected objects' first words, ascending: each word's set bits by their trailing zeros,
+    /// so that a re-form's selection over a large semispace skips its empty words at once (slice
+    /// WS-FC3).
     pub(crate) fn starts(&self) -> impl Iterator<Item = usize> + '_ {
         self.bits.iter().enumerate().flat_map(|(k, &w)| {
-            (0..64)
-                .filter(move |b| w & (1u64 << b) != 0)
-                .map(move |b| k * 64 + b)
+            let mut rest = w;
+            std::iter::from_fn(move || {
+                (rest != 0).then(|| {
+                    let b = rest.trailing_zeros() as usize;
+                    rest &= rest - 1;
+                    k * 64 + b
+                })
+            })
         })
     }
 }

@@ -489,7 +489,9 @@ pub struct HeapConfig {
     /// The frozen region's words, which a ceiling and a fixed heap count once (ADR-033 stage C,
     /// G.2): **the heap's own** — `SharedHeap`'s constructor sets it from the region the load
     /// formed, 0 without one (and always on Windows), and a caller's value is ignored (the review
-    /// of slice WS-FC1, n4). Read it from [`SharedHeap::config`].
+    /// of slice WS-FC1, n4). Read it from [`SharedHeap::config`]. It stays the load's: since
+    /// slice WS-FC3 a re-form changes the region's words (ADR-033 H.9), which the bounds read as
+    /// they stand and [`SharedHeap::frozen_code`] reports.
     pub region_words: usize,
 }
 
@@ -1497,7 +1499,8 @@ impl SharedHeap {
     /// region cost the load and what the whole load took. A heap no load gave a region — the
     /// option off, the library's heaps — answers no region and zero counts, with the whole load's
     /// time where a load made it; every heap on Windows until slice WS-FC2 answers
-    /// [`FrozenCode::default`]. Nothing of it changes after the load until slice WS-FC3's re-form.
+    /// [`FrozenCode::default`]. Its words, objects and outward slots change only at a re-form
+    /// (ADR-033 G.7, H.9; slice WS-FC3; [`Heap::collect_code_garbage`]), whose record it carries.
     pub fn frozen_code(&self) -> FrozenCode {
         #[cfg(not(windows))]
         {

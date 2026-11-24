@@ -36,6 +36,8 @@
 #![cfg_attr(windows, allow(dead_code))]
 
 #[cfg(not(windows))]
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+#[cfg(not(windows))]
 use std::time::Instant;
 
 #[cfg(not(windows))]
@@ -235,40 +237,227 @@ fn oop_slots(space: &Space, i: usize) -> std::ops::Range<usize> {
     }
 }
 
+/// A word index of the mark's work, the region's with the top bit.
+#[cfg(not(windows))]
+const IN_REGION: usize = 1 << (usize::BITS - 1);
+
+/// The work a thread hands to the pool at a time.
+#[cfg(not(windows))]
+const BATCH: usize = 256;
+
+/// **The re-form's mark at several threads** (phase 1; ADR-033 G.7): the leader and the helpers
+/// that take the seats of the heap's job slot — the stopped workers and the woken copy threads, as
+/// a copy's (ADR-032 B) — claim objects by an atomic or of their first word's bit in a bitmap of
+/// each space, scan what they claim from a stack of their own, and hand batches of it to a shared
+/// pool when it grows while the pool is short; a thread whose stack and the pool are empty is
+/// idle, and the mark ends when every thread that joined is idle with the pool empty — no thread
+/// then holds work, and one that joins later brings none. Which objects it marks is the reachable
+/// set whatever the interleaving, so that the re-form's layout is the same at any thread count
+/// (ADR-034 A.8's property; the test build checks it against one thread).
+#[cfg(not(windows))]
+struct MarkJob<'a> {
+    from: &'a Space,
+    region: &'a Space,
+    rtop: usize,
+    discarded: &'a [(usize, usize)],
+    symbol_array: Option<Oop>,
+    semi: Box<[AtomicU64]>,
+    frozen: Box<[AtomicU64]>,
+    pool: std::sync::Mutex<Vec<Vec<usize>>>,
+    /// The pool's batches, read without its lock.
+    pooled: AtomicUsize,
+    /// The threads that joined, and of them those idle.
+    joined: AtomicUsize,
+    idle: AtomicUsize,
+    finished: AtomicBool,
+}
+
+#[cfg(not(windows))]
+impl MarkJob<'_> {
+    /// Sets bit `i` of `bits` and answers whether this thread set it: a load first, so that the
+    /// bits every object's slots name — `nil`'s, a Symbol's — stay shared among the threads'
+    /// caches instead of passing from one to the next at each claim.
+    #[inline]
+    fn claim(bits: &[AtomicU64], i: usize) -> bool {
+        let bit = 1u64 << (i % 64);
+        let word = &bits[i / 64];
+        word.load(Ordering::Relaxed) & bit == 0 && word.fetch_or(bit, Ordering::Relaxed) & bit == 0
+    }
+
+    /// Marks the object `o` refers to, its first word onto `work` when this thread claimed it.
+    #[inline]
+    fn reach(&self, o: Oop, work: &mut Vec<usize>) {
+        if !o.is_reference() {
+            return;
+        }
+        let raw = o.raw();
+        if crate::space::in_region_range(self.from.base, raw) {
+            let i = ((raw - self.region.base) >> 3) as usize;
+            assert!(i < self.rtop, "{o:?} lies above the frozen region's top");
+            if Self::claim(&self.frozen, i) {
+                work.push(i | IN_REGION);
+            }
+        } else {
+            let i = self.from.index(o);
+            if !within(self.discarded, i) && Self::claim(&self.semi, i) {
+                work.push(i);
+            }
+        }
+    }
+
+    /// Takes a batch from the pool into `work`.
+    fn take(&self, work: &mut Vec<usize>) -> bool {
+        let mut pool = lock(&self.pool);
+        let batch = pool.pop();
+        self.pooled.store(pool.len(), Ordering::Release);
+        match batch {
+            Some(batch) => {
+                *work = batch;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// One thread's part, from `work`, until the mark ends.
+    fn run(&self, mut work: Vec<usize>) {
+        self.joined.fetch_add(1, Ordering::AcqRel);
+        let mut backoff = crate::handshake::Backoff::new();
+        loop {
+            while let Some(w) = work.pop() {
+                let (space, i) = if w & IN_REGION != 0 {
+                    (self.region, w & !IN_REGION)
+                } else {
+                    (self.from, w)
+                };
+                if w & IN_REGION != 0 || Some(self.from.address(i)) != self.symbol_array {
+                    for s in oop_slots(space, i) {
+                        self.reach(Oop::from_raw(space.load(s)), &mut work);
+                    }
+                }
+                if work.len() >= 2 * BATCH && self.pooled.load(Ordering::Relaxed) < 64 {
+                    let batch: Vec<usize> = work.drain(..BATCH).collect();
+                    let mut pool = lock(&self.pool);
+                    pool.push(batch);
+                    self.pooled.store(pool.len(), Ordering::Release);
+                }
+            }
+            if self.take(&mut work) {
+                continue;
+            }
+            // Idle only once the pool was seen empty under its lock: a thread that hands work out
+            // is not idle, so that every joined thread idle means no work is left.
+            self.idle.fetch_add(1, Ordering::AcqRel);
+            loop {
+                if self.pooled.load(Ordering::Acquire) > 0 {
+                    self.idle.fetch_sub(1, Ordering::AcqRel);
+                    break;
+                }
+                if self.idle.load(Ordering::Acquire) == self.joined.load(Ordering::Acquire) {
+                    self.finished.store(true, Ordering::Release);
+                    return;
+                }
+                backoff.snooze();
+            }
+            backoff.reset();
+        }
+    }
+}
+
+#[cfg(not(windows))]
+impl crate::gc_par::Helpable for MarkJob<'_> {
+    fn participate(&self) -> bool {
+        if self.finished.load(Ordering::Acquire) {
+            return false;
+        }
+        self.run(Vec::new());
+        true
+    }
+}
+
 #[cfg(not(windows))]
 impl SharedHeap {
+    /// The mark from the roots `handed` at `threads` threads (see [`MarkJob`]): each space's
+    /// marked first words.
+    fn mark_from(
+        &self,
+        handed: &[Oop],
+        discarded: &[(usize, usize)],
+        symbol_array: Option<Oop>,
+        lent: &[&WorkerSlot],
+        threads: usize,
+    ) -> (Bits, Bits) {
+        let from = self.active_space();
+        let region = self.region_space();
+        let zeroed = |n: usize| (0..n.div_ceil(64)).map(|_| AtomicU64::new(0)).collect();
+        let job = MarkJob {
+            from,
+            region,
+            rtop: region.top(),
+            discarded,
+            symbol_array,
+            semi: zeroed(from.top()),
+            frozen: zeroed(region.top()),
+            pool: std::sync::Mutex::new(Vec::new()),
+            pooled: AtomicUsize::new(0),
+            joined: AtomicUsize::new(0),
+            idle: AtomicUsize::new(0),
+            finished: AtomicBool::new(false),
+        };
+        let mut work = Vec::new();
+        for &o in handed {
+            job.reach(o, &mut work);
+        }
+        if threads > 1 {
+            let erased: &dyn crate::gc_par::Helpable = &job;
+            // SAFETY: only the trait object's lifetime bound changes; the reference is published
+            // to the heap's job slot and withdrawn by `retract` below (on an unwinding too, by the
+            // guard), which waits until no helper is inside the job, before `job` goes out of
+            // scope.
+            let erased: &'static dyn crate::gc_par::Helpable =
+                unsafe { std::mem::transmute(erased) };
+            let slot = self.copiers.slot();
+            /// Withdraws the job however the leader leaves.
+            struct Retract<'s>(&'s crate::gc_par::JobSlot);
+            impl Drop for Retract<'_> {
+                fn drop(&mut self) {
+                    self.0.retract();
+                }
+            }
+            // SAFETY: `erased` lives on this frame until `retract` returns.
+            unsafe { slot.publish(&erased, threads - 1) };
+            let _retract = Retract(slot);
+            for slot in lent {
+                slot.unpark_if_held();
+            }
+            crate::gc_par::or_abort("re-form mark", || job.run(work));
+        } else {
+            job.run(work);
+        }
+        let plain = |bits: Box<[AtomicU64]>| {
+            Bits(
+                bits.into_vec()
+                    .into_iter()
+                    .map(AtomicU64::into_inner)
+                    .collect(),
+            )
+        };
+        (plain(job.semi), plain(job.frozen))
+    }
     /// **The re-form's mark** (phase 1; see the module documentation), the world stopped and
     /// nothing moved, over the active semispace and the region, the chunk table as it stands.
-    pub(crate) fn reform_mark(&self, roots: &mut [&mut dyn Roots], lent: &[&WorkerSlot]) -> Marked {
+    pub(crate) fn reform_mark(
+        &self,
+        roots: &mut [&mut dyn Roots],
+        lent: &[&WorkerSlot],
+        threads: usize,
+    ) -> Marked {
         let started = Instant::now();
         let from = self.active_space();
         let region = self.region_space();
-        let (top, rtop) = (from.top(), region.top());
         let discarded = ranges(&lock(&self.chunks).chunks, |c| c.discarded);
         let symbol_array = SymbolTable::find(from, self.image_root()).map(|t| t.array);
-        let mut semi = Bits::new(top);
-        let mut frozen = Bits::new(rtop);
-        // The work: tagged word indices, the region's with the top bit.
-        const IN_REGION: usize = 1 << (usize::BITS - 1);
-        let mut work: Vec<usize> = Vec::new();
-        let reach = |o: Oop, work: &mut Vec<usize>, semi: &mut Bits, frozen: &mut Bits| {
-            if !o.is_reference() {
-                return;
-            }
-            let raw = o.raw();
-            if crate::space::in_region_range(from.base, raw) {
-                let i = ((raw - region.base) >> 3) as usize;
-                assert!(i < rtop, "{o:?} lies above the frozen region's top");
-                if frozen.set(i) {
-                    work.push(i | IN_REGION);
-                }
-            } else {
-                let i = from.index(o);
-                if !within(&discarded, i) && semi.set(i) {
-                    work.push(i);
-                }
-            }
-        };
+        // The roots, handed on the leader alone: a holder need not be shareable.
         let mut handed: Vec<Oop> = vec![self.nil(), self.image_root()];
         self.classes.trace(&mut |o| handed.push(*o));
         for r in roots.iter_mut() {
@@ -277,26 +466,17 @@ impl SharedHeap {
         for slot in lent {
             slot.trace_lent(Visit::Read, &mut |o| handed.push(*o));
         }
-        for o in handed {
-            reach(o, &mut work, &mut semi, &mut frozen);
-        }
-        while let Some(w) = work.pop() {
-            let (space, i) = if w & IN_REGION != 0 {
-                (region, w & !IN_REGION)
-            } else {
-                (from, w)
-            };
-            if w & IN_REGION == 0 && Some(from.address(i)) == symbol_array {
-                continue;
-            }
-            for s in oop_slots(space, i) {
-                reach(
-                    Oop::from_raw(space.load(s)),
-                    &mut work,
-                    &mut semi,
-                    &mut frozen,
-                );
-            }
+        let threads = threads.clamp(1, crate::MAX_COPY_THREADS as usize);
+        let (semi, frozen) = self.mark_from(&handed, &discarded, symbol_array, lent, threads);
+        // The test build `frozen-verify`: the mark at several threads is the mark at one.
+        #[cfg(feature = "frozen-verify")]
+        if threads > 1 {
+            let (semi1, frozen1) = self.mark_from(&handed, &discarded, symbol_array, lent, 1);
+            assert!(
+                semi1.0 == semi.0 && frozen1.0 == frozen.0,
+                "frozen-verify (ADR-033 H.9): the re-form's mark at {threads} threads differs from \
+                 its mark at one"
+            );
         }
         let mut marked = Marked {
             region: frozen,
@@ -672,7 +852,7 @@ impl SharedHeap {
             }
             Cause::Save | Cause::CountUp(_) | Cause::Compacting => return None,
         };
-        let marked = self.reform_mark(roots, lent);
+        let marked = self.reform_mark(roots, lent, threads);
         let tested =
             self.config.ceiling_words.is_some() && self.compaction() != crate::Compaction::Never;
         if tested && !self.copy_fits_with_region(threads, words.saturating_sub(marked.dead_words)) {
