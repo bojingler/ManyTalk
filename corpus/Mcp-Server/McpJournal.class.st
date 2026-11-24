@@ -1,6 +1,6 @@
 "The change journal's recorder (ADR-035 J.3, J.5, J.8; the administrator's decision D122; slice WS-RJ1): the actor the MCP endpoint spawns at its start under manytalk mcp --project (spawnPath:seq:unit:size:cap:, named change journal) and installs as ChangeJournal's recorder, so that every entry the seam's parties record — PackageManager's turn, the sessions, the endpoint — reaches me as a request record:, answered once the entry's line is appended: handed to the operating system before the call that made it is answered (J.3's durability). My turns never ask PackageManager, whose turn waits on me (ChangeJournal's class comment).
 
-A line is one JSON object (lineOf:), appended through SystemJournal append:line:sync: (the host's fileAppend, confined to the project's build/journal/journal.jsonl): seq — mine, one per entry, going on from the start's record, a files entry repeating its code change's (the manager's sequence number, which keys the pair, is mine to translate: sequences) —, time (wall-clock milliseconds), unit — the open unit, the next one after a #unitClosed —, kind, workspace (an MCP workspace's handle, or null), writer (who made it: 'workspace w…', 'browser session 3', 'mcp', 'evaluation …', 'recovery'; ChangeJournal writerFor:throughTools: where the maker named none — D139: several writers share one image), epoch, and the kind's fields: a code change's request (changeOf:) with its prior state as ChangeJournal textOfState: writes it, the manager's sequence number and files follow or []; a files entry's paths each with the SHA-256 the host wrote (SystemJournal writtenHashOf:); an evaluation's source, handles, outcome, print string and since; a test run's selection, counts and outcome; an installed method's record with its source and category; a gap's count; the endpoint's #unitClosed (manifest, files, intents, label), #recovered (to, reason, report) and #stop. The host's reader validates every one of these (crates/manytalk/src/journal/read.rs). A #unitClosed and a #stop are synced to the device (J.3: a machine's crash loses at most the open unit's tail).
+A line is one JSON object (lineOf:), appended through SystemJournal append:line:sync: (the host's fileAppend, confined to the project's build/journal/journal.jsonl): session — the session's id, 16 hexadecimal digits the host chose at its start and keeps through its recoveries, so that whose change is whose stays readable should several sessions share a project (ADR-035 K.6, proposed) —, seq — mine, one per entry, going on from the start's record, a files entry repeating its code change's (the manager's sequence number, which keys the pair, is mine to translate: sequences) —, time (wall-clock milliseconds), unit — the open unit, the next one after a #unitClosed —, kind, workspace (an MCP workspace's handle, or null), writer (who made it: 'workspace w…', 'browser session 3', 'mcp', 'evaluation …', 'recovery'; ChangeJournal writerFor:throughTools: where the maker named none — D139: several writers share one image), epoch, and the kind's fields: a code change's request (changeOf:) with its prior state as ChangeJournal textOfState: writes it, the manager's sequence number and files follow or []; a files entry's paths each with the SHA-256 the host wrote (SystemJournal writtenHashOf:); an evaluation's source, handles, outcome, print string and since; a test run's selection, counts and outcome; an installed method's record with its source and category; a gap's count; the endpoint's #unitClosed (manifest, files, intents, label), #recovered (to, reason, report) and #stop. The host's reader validates every one of these (crates/manytalk/src/journal/read.rs). A #unitClosed and a #stop are synced to the device (J.3: a machine's crash loses at most the open unit's tail).
 
 The cap (J.3): the host refuses an append past 256 MiB; I close the journal before, once a line would leave less than reserve bytes below the cap, with a last line journalClosed saying why, and drop every later entry — status says so, and the endpoint's replies and image_info say that recovery is down to snapshots. A line longer than lineLimit is recorded as a gap of one, and so is an append the host refuses (the journal is then closed: a write that failed once is not tried again). status answers { next seq. open unit. whether an entry came since the last unit closed. closed. size. why closed or nil }.
 
@@ -8,7 +8,7 @@ For the tests I am made over another host than SystemJournal (on:host:seq:unit:s
 Class {
 	#name : #McpJournal,
 	#superclass : #IdentityObject,
-	#instVars : [ 'path', 'host', 'seq', 'unit', 'size', 'cap', 'closed', 'dirty', 'sequences' ],
+	#instVars : [ 'path', 'host', 'session', 'seq', 'unit', 'size', 'cap', 'closed', 'dirty', 'sequences' ],
 	#category : 'Mcp-Server'
 }
 
@@ -31,28 +31,29 @@ McpJournal class >> lineLimit [
 ]
 
 { #category : #'instance creation' }
-McpJournal class >> on: aPath host: aHost seq: aSeq unit: aUnit size: aSize cap: aCap [
-	"A recorder appending to the journal at aPath through aHost — SystemJournal, or the tests' — from sequence number aSeq and unit aUnit on, the journal aSize bytes long and capped at aCap."
-	^ self basicNew setPath: aPath host: aHost seq: aSeq unit: aUnit size: aSize cap: aCap
+McpJournal class >> on: aPath host: aHost session: aSessionId seq: aSeq unit: aUnit size: aSize cap: aCap [
+	"A recorder appending to the journal at aPath through aHost — SystemJournal, or the tests' — for the session aSessionId (16 hexadecimal digits, the host's), from sequence number aSeq and unit aUnit on, the journal aSize bytes long and capped at aCap."
+	^ self basicNew setPath: aPath host: aHost session: aSessionId seq: aSeq unit: aUnit size: aSize cap: aCap
 ]
 
 { #category : #'instance creation' }
 McpJournal class >> newActorBehaviour: anArray [
-	"The init turn (ADR-017 E.1): { path. seq. unit. size. cap }, over SystemJournal."
-	^ self on: (anArray at: 1) host: SystemJournal seq: (anArray at: 2) unit: (anArray at: 3) size: (anArray at: 4) cap: (anArray at: 5)
+	"The init turn (ADR-017 E.1): { path. session. seq. unit. size. cap }, over SystemJournal."
+	^ self on: (anArray at: 1) host: SystemJournal session: (anArray at: 2) seq: (anArray at: 3) unit: (anArray at: 4) size: (anArray at: 5) cap: (anArray at: 6)
 ]
 
 { #category : #'instance creation' }
-McpJournal class >> spawnPath: aPath seq: aSeq unit: aUnit size: aSize cap: aCap [
+McpJournal class >> spawnPath: aPath session: aSessionId seq: aSeq unit: aUnit size: aSize cap: aCap [
 	"Spawn the recorder actor over the journal the start's record named and answer its reference."
 	^ (Actor spawn: self with: (ActorSpec build: [ :spec |
-		spec name: self actorName; arguments: { aPath. aSeq. aUnit. aSize. aCap } asReadOnlyCopy ])) reference
+		spec name: self actorName; arguments: { aPath. aSessionId. aSeq. aUnit. aSize. aCap } asReadOnlyCopy ])) reference
 ]
 
 { #category : #initialization }
-McpJournal >> setPath: aPath host: aHost seq: aSeq unit: aUnit size: aSize cap: aCap [
+McpJournal >> setPath: aPath host: aHost session: aSessionId seq: aSeq unit: aUnit size: aSize cap: aCap [
 	path := aPath.
 	host := aHost.
+	session := aSessionId.
 	seq := aSeq.
 	unit := aUnit.
 	size := aSize.
@@ -117,6 +118,7 @@ McpJournal >> close: aReason [
 	| line |
 	line := Dictionary new
 		at: 'seq' put: seq;
+		at: 'session' put: session;
 		at: 'time' put: SystemClock wallMillis;
 		at: 'unit' put: unit;
 		at: 'kind' put: 'journalClosed';
@@ -137,6 +139,7 @@ McpJournal >> lineOf: anEntry [
 	line := Dictionary new.
 	line
 		at: 'seq' put: lineSeq;
+		at: 'session' put: session;
 		at: 'time' put: SystemClock wallMillis;
 		at: 'unit' put: unit;
 		at: 'kind' put: kind asString;

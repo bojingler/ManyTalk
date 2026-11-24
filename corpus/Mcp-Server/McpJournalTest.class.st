@@ -31,7 +31,7 @@ McpJournalTest >> writtenHashOf: aPath [
 
 { #category : #support }
 McpJournalTest >> journalFrom: aSeq unit: aUnit cap: aCap [
-	^ McpJournal on: '/project/build/journal/journal.jsonl' host: self seq: aSeq unit: aUnit size: 0 cap: aCap
+	^ McpJournal on: '/project/build/journal/journal.jsonl' host: self session: '0123456789abcdef' seq: aSeq unit: aUnit size: 0 cap: aCap
 ]
 
 { #category : #support }
@@ -59,6 +59,7 @@ McpJournalTest >> testEveryEntryIsALineOfTheJournalsForm [
 	stop := self line: 6.
 	self assert: #(41 41 42 43 44 45) equals: ((1 to: 6) collect: [ :each | (self line: each) at: 'seq' ]) asArray.
 	self assert: #(3 3 3 3 3 4) equals: ((1 to: 6) collect: [ :each | (self line: each) at: 'unit' ]) asArray.
+	self assert: ((1 to: 6) allSatisfy: [ :each | ((self line: each) at: 'session') = '0123456789abcdef' ]).
 	self assert: { false. false. false. false. true. true } equals: syncs asArray.
 	self assert: 'codeChange' equals: (change at: 'kind').
 	self assert: 'methodSave' equals: ((change at: 'change') at: 'kind').

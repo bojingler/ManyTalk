@@ -777,6 +777,12 @@ fn serve_with(
         Some(project) => Some(sources_root(&project.project.sources_root())?),
         None => args.sources_dir.as_deref().map(sources_root).transpose()?,
     };
+    // ADR-035 J.3, J.4 (slice WS-RJ1): under `--project --mcp` the project's change journal,
+    // opened — a session a crash left recovered — before the build (`crate::journal`).
+    let journal = match (project, args.mcp) {
+        (Some(project), true) => crate::journal::open_for(project, "serve"),
+        _ => None,
+    };
     let image = match project {
         Some(project) => crate::project::build_for(project, "serve")?,
         None => ensure_image(args.image.as_deref(), "serve")?,
@@ -798,6 +804,7 @@ fn serve_with(
     session.settings.discard_transcript.set(true);
     *session.settings.file_root.borrow_mut() = assets_root.clone();
     *session.settings.sources_root.borrow_mut() = sources_root.clone();
+    *session.settings.journal.borrow_mut() = journal;
 
     let application = project.map(|p| p.application.as_slice());
     let source = if args.mcp {

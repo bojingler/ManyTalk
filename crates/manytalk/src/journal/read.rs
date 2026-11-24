@@ -120,6 +120,14 @@ impl Reading {
         self.lines.last().is_some_and(|line| line.kind == Kind::Stop)
     }
 
+    /// The session's id its lines carry (ADR-035 K.6), the first line's.
+    pub fn session(&self) -> Option<String> {
+        self.lines
+            .iter()
+            .find_map(|line| line.value.get("session").and_then(Value::as_str))
+            .map(str::to_string)
+    }
+
     /// The highest sequence number of the lines.
     pub fn last_seq(&self) -> u64 {
         self.lines.iter().map(|line| line.seq).max().unwrap_or(0)
@@ -244,6 +252,11 @@ impl Checker {
         // Who made the entry (the administrator's decision D139): `workspace w…`, `browser
         // session 3`, `mcp`, `evaluation …`, `recovery` — a word for the eye, never trusted.
         optional_text(&value, "writer", 128)?;
+        match value.get("session") {
+            None | Some(Value::Null) => {}
+            Some(Value::Str(id)) if id.len() == 16 && is_hash_digits(id) => {}
+            Some(_) => return Err("session is no session id".to_string()),
+        }
         let epoch = match value.get("epoch") {
             None | Some(Value::Null) => None,
             Some(Value::Int(n)) if *n >= 0 => Some(*n),
@@ -264,7 +277,7 @@ impl Checker {
         for (key, _) in members {
             let common = matches!(
                 key.as_str(),
-                "kind" | "seq" | "unit" | "time" | "workspace" | "epoch" | "writer"
+                "kind" | "seq" | "unit" | "time" | "workspace" | "epoch" | "writer" | "session"
             );
             if !common && !allowed.contains(&key.as_str()) {
                 return Err(format!("a {} line has no field {key:?}", kind.name()));
@@ -618,7 +631,12 @@ pub fn is_handle(text: &str) -> bool {
 
 /// Whether `text` is a SHA-256 in lower-case hexadecimal.
 pub fn is_hash(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    text.len() == 64 && is_hash_digits(text)
+}
+
+/// Whether `text` is lower-case hexadecimal digits.
+fn is_hash_digits(text: &str) -> bool {
+    text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Whether `path` names a Tonel file of a package directory, relative: `<Package>/<file>.st`

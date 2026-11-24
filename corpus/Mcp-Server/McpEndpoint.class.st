@@ -1918,7 +1918,7 @@ McpEndpoint >> startJournal [
 	text := [ journalHost recovery ] on: Error do: [ :error | error return: nil ].
 	text isNil ifTrue: [ ^ self ].
 	info := Json parse: text.
-	journal := McpJournal spawnPath: (info at: 'path') seq: (info at: 'nextSeq') unit: (info at: 'nextUnit') size: (info at: 'size') cap: (info at: 'cap').
+	journal := McpJournal spawnPath: (info at: 'path') session: (info at: 'session') seq: (info at: 'nextSeq') unit: (info at: 'nextUnit') size: (info at: 'size') cap: (info at: 'cap').
 	previousRecorder := ChangeJournal install: journal.
 	unit := info at: 'nextUnit'.
 	(info at: 'failed' ifAbsent: [ nil ]) ifNotNil: [ :reason | journalNote := 'rewind_image could not recover (', reason asString, '): the image was built from the files as they were' ].

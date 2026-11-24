@@ -1020,7 +1020,10 @@ enum Service {
 /// image over the same channel, which answers the call (J.7). `progress` is updated as the host
 /// loop goes.
 pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> ExitCode {
-    let journal = open_journal(config);
+    let journal = config
+        .project
+        .as_ref()
+        .and_then(|project| crate::journal::open_for(project, "mcp"));
     let mut config = config.clone();
     let code = loop {
         match serve_body(&config, channel, progress, journal.as_ref()) {
@@ -1048,29 +1051,6 @@ pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> E
     let _ = channel.output.close(Duration::from_millis(200));
     progress.enter(Phase::Stopped);
     code
-}
-
-/// The project's change journal (ADR-035 J.3), opened before the build: a new session, or the
-/// one a crash left recovered to its last unit, its files restored (J.4). Without a project there
-/// is none; a journal that cannot be opened leaves the session without one, said on standard
-/// error, as a capped journal does (J.3).
-fn open_journal(config: &Body) -> Option<Arc<crate::journal::Journal>> {
-    let project = config.project.as_ref()?;
-    let build = project.project.dir.join("build");
-    match crate::journal::Journal::open(&build, &project.project.sources_root()) {
-        Ok(opened) => {
-            for note in &opened.notes {
-                errln!("manytalk mcp: {note}");
-            }
-            Some(opened.journal)
-        }
-        Err(message) => {
-            errln!(
-                "manytalk mcp: the change journal is not kept this session ({message}); recovery has nothing to go on"
-            );
-            None
-        }
-    }
 }
 
 /// A restart request's recovery (J.7): `{ unit, force, pending }`, the unit to rewind to (the

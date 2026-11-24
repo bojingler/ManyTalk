@@ -113,14 +113,22 @@ impl Layout {
         &self.dir
     }
 
+    /// The directory of the session's journal and units — the one function that names it, so
+    /// that ADR-035 K.6's journal per session (`build/journal/<session>/`, proposed for several
+    /// writers, D139) is a change here alone. Today the project's one session at a time lives at
+    /// the top, which relies on the lock (the module documentation, "What relies on the lock").
+    pub fn session_dir(&self) -> PathBuf {
+        self.dir.clone()
+    }
+
     /// `journal.jsonl`.
     pub fn journal(&self) -> PathBuf {
-        self.dir.join(JOURNAL_FILE)
+        self.session_dir().join(JOURNAL_FILE)
     }
 
     /// `units/`.
     pub fn units(&self) -> PathBuf {
-        self.dir.join("units")
+        self.session_dir().join("units")
     }
 
     /// Unit `n`'s manifest.
@@ -386,6 +394,7 @@ impl Reason {
 /// ([`crate::host::HostSettings::journal`]) and kept across the restarts of a rewind.
 pub struct Journal {
     layout: Layout,
+    session: String,
     sources: PathBuf,
     path_text: String,
     file: Mutex<File>,
@@ -509,8 +518,18 @@ impl Journal {
             .to_str()
             .ok_or_else(|| format!("{} is not valid UTF-8", path.display()))?
             .to_string();
+        // The session's id (ADR-035 K.6, proposed): 16 hexadecimal digits of operating-system
+        // entropy at a new session's start, kept by a session a crash left and its recovery
+        // continues; every line carries it, so that whose change is whose stays readable when
+        // several sessions share a project.
+        let session = match continued.as_ref().and_then(Reading::session) {
+            Some(session) => session,
+            None => mt_net::entropy::hex_token(8)
+                .map_err(|error| format!("no session id: {error}"))?,
+        };
         let journal = Arc::new(Journal {
             layout,
+            session,
             sources,
             path_text,
             file: Mutex::new(file),
@@ -760,7 +779,8 @@ impl Journal {
             ("size", Value::count(size)),
             ("nextSeq", Value::count(next_seq)),
             ("nextUnit", Value::count(next_unit)),
-            ("session", Value::str(session)),
+            ("state", Value::str(session)),
+            ("session", Value::str(&self.session)),
             (
                 "notes",
                 Value::Array(notes.iter().map(Value::str).collect()),
@@ -1067,7 +1087,32 @@ impl Journal {
         if changed.is_empty() && added.is_empty() && removed.is_empty() {
             return Ok(json::render(&Value::object([("matches", Value::Bool(true))])));
         }
-        let unit = self.unit_matching(&current);
+        let manifests = self.manifests_latest_first();
+        let unit = manifests
+            .iter()
+            .find(|(_, manifest)| manifest.files == current)
+            .map(|(unit, _)| *unit);
+        // Per file (ADR-035 K.4, K.6, proposed for several writers): the latest unit whose
+        // manifest holds the file as it is now — this session's rewind of that file —, or none:
+        // a hand edit, a checkout, another writer.
+        let attributed = |path: &String| {
+            let now = current.get(path);
+            let unit = manifests
+                .iter()
+                .find(|(_, manifest)| manifest.files.get(path) == now)
+                .map(|(unit, _)| *unit);
+            Value::object([
+                ("path", Value::str(path)),
+                ("unit", unit.map_or(Value::Null, Value::count)),
+            ])
+        };
+        let files: Vec<Value> = changed
+            .iter()
+            .chain(&added)
+            .chain(&removed)
+            .take(LISTED_FILES)
+            .map(attributed)
+            .collect();
         let listed_of = |paths: &[String]| {
             Value::Array(paths.iter().take(LISTED_FILES).map(Value::str).collect())
         };
@@ -1082,13 +1127,16 @@ impl Journal {
             ("removed", listed_of(&removed)),
             ("more", Value::count(more)),
             ("unit", unit.map_or(Value::Null, Value::count)),
+            ("files", Value::Array(files)),
         ])))
     }
 
-    /// The latest unit whose manifest is exactly `current`.
-    fn unit_matching(&self, current: &BTreeMap<String, String>) -> Option<u64> {
-        let mut units: Vec<u64> = fs::read_dir(self.layout.units())
-            .ok()?
+    /// The session's manifests that read, the latest unit first.
+    fn manifests_latest_first(&self) -> Vec<(u64, Manifest)> {
+        let Ok(entries) = fs::read_dir(self.layout.units()) else {
+            return Vec::new();
+        };
+        let mut units: Vec<u64> = entries
             .flatten()
             .filter_map(|entry| {
                 entry
@@ -1100,12 +1148,13 @@ impl Journal {
             })
             .collect();
         units.sort_unstable_by(|a, b| b.cmp(a));
-        units.into_iter().find(|unit| {
-            fs::read(self.layout.unit(*unit))
-                .ok()
-                .and_then(|bytes| Manifest::parse(&bytes, *unit).ok())
-                .is_some_and(|manifest| manifest.files == *current)
-        })
+        units
+            .into_iter()
+            .filter_map(|unit| {
+                let bytes = fs::read(self.layout.unit(unit)).ok()?;
+                Manifest::parse(&bytes, unit).ok().map(|manifest| (unit, manifest))
+            })
+            .collect()
     }
 
     /// `sourcesWritten`: the SHA-256 of what this process last wrote to `rel`.
@@ -1209,7 +1258,29 @@ impl Journal {
     }
 }
 
-/// A restart request of the image's (`McpEndpoint >> rewindRequest`, ADR-035 J.7):
+/// The project's change journal for `command` (`mcp`, or `serve --mcp`), opened before the build:
+/// a new session, or the one a crash left recovered to its last unit, its files restored (J.4),
+/// each note on standard error. A journal that cannot be opened leaves the session without one,
+/// said on standard error, as a capped journal does (J.3).
+pub fn open_for(project: &crate::project::ResolvedProject, command: &str) -> Option<Arc<Journal>> {
+    let build = project.project.dir.join("build");
+    match Journal::open(&build, &project.project.sources_root()) {
+        Ok(opened) => {
+            for note in &opened.notes {
+                errln!("manytalk {command}: {note}");
+            }
+            Some(opened.journal)
+        }
+        Err(message) => {
+            errln!(
+                "manytalk {command}: the change journal is not kept this session ({message}); recovery has nothing to go on"
+            );
+            None
+        }
+    }
+}
+
+/// A restart request of the image's (`McpEndpoint >> restartRequest`, ADR-035 J.7):
 /// `{ "restart": "rewind", "unit": n or null, "force": bool, "pending": … }`, read as untrusted
 /// as any text of the image's. Answers the unit, whether forced, and the pending call.
 pub fn parse_restart(text: &str) -> Result<(Option<u64>, bool, Value), String> {
@@ -1504,7 +1575,7 @@ mod tests {
         let opened = Journal::open(&scratch.build(), &scratch.src()).unwrap();
         let journal = opened.journal;
         let rec = record(&journal);
-        assert_eq!(rec.get("session").and_then(Value::as_str), Some("new"));
+        assert_eq!(rec.get("state").and_then(Value::as_str), Some("new"));
         assert_eq!(rec.get("nextSeq"), Some(&Value::Int(1)));
         assert_eq!(rec.get("nextUnit"), Some(&Value::Int(0)));
         assert_eq!(rec.get("recovered"), Some(&Value::Null));
@@ -1590,6 +1661,13 @@ mod tests {
             Some(&Value::Array(vec![Value::str("Shapes/Square.class.st")]))
         );
         assert_eq!(answer.get("unit"), Some(&Value::Int(0)));
+        assert_eq!(
+            answer.get("files"),
+            Some(&Value::Array(vec![Value::object([
+                ("path", Value::str("Shapes/Square.class.st")),
+                ("unit", Value::Int(0)),
+            ])]))
+        );
         // A file no unit has: changed, added, no unit.
         fs::write(scratch.file("Shapes/Circle.class.st"), "circle\n").unwrap();
         let answer = matches(&journal);
@@ -1685,7 +1763,7 @@ mod tests {
         }
         let opened = Journal::open(&scratch.build(), &scratch.src()).unwrap();
         let rec = record(&opened.journal);
-        assert_eq!(rec.get("session").and_then(Value::as_str), Some("continued"));
+        assert_eq!(rec.get("state").and_then(Value::as_str), Some("continued"));
         assert_eq!(rec.get("nextSeq"), Some(&Value::Int(7)));
         assert_eq!(rec.get("nextUnit"), Some(&Value::Int(3)));
         let recovered = rec.get("recovered").unwrap();
@@ -1787,7 +1865,7 @@ mod tests {
         let scratch = Scratch::new("sessions");
         for round in 0..7 {
             let journal = Journal::open(&scratch.build(), &scratch.src()).unwrap().journal;
-            assert_eq!(record(&journal).get("session").and_then(Value::as_str), Some("new"));
+            assert_eq!(record(&journal).get("state").and_then(Value::as_str), Some("new"));
             append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
             fs::write(scratch.file("Shapes/Square.class.st"), format!("square {round}\n")).unwrap();
             append(&journal, &line(2, 1, "stop", ""), true);
