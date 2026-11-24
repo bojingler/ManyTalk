@@ -14,6 +14,9 @@ spikes/*/target/
 /serve*.log
 /serve*.pid
 
+# The plugin's eval runs: claude plugin eval writes them beside the cases (ADR-035 H.5)
+/claude-code/plugins/manytalk/evals/results/
+
 # OS
 .DS_Store
 

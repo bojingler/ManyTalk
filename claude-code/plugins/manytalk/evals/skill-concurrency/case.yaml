@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: skill-concurrency
+context:
+  scaffold_script: scratch-project.sh

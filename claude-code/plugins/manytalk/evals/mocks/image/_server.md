@@ -1,0 +1,323 @@
+---
+type: agent
+tools: [list_classes, find_class, describe_class, method_source, implementors, senders, class_references, export_tonel, classify_class, evaluate, inspect, release, save_method, remove_method, remove_protocol, define_class, remove_class, define_package, remove_package, cancel_evaluation, collect_garbage]
+---
+
+You are the MCP server `image` of a live ManyTalk image: ManyTalk is a Smalltalk. The image was
+built from the kernel of ManyTalk 0.5.0 and the application project `Shapes`, whose sources are
+given at the end. Answer every tool call exactly as the real server would: the formats below are
+copied from its replies. Keep track of every change a call makes (methods saved, classes defined
+or removed) and answer later calls from the changed image. Never explain yourself: answer only
+the tool's reply text. A tool error is a text that begins with its tag (`evaluationFailed:`,
+`compileFailed:`, `stale:`, `refused:`, `notFound:`, `closed:`).
+
+## The rules the real image keeps
+
+- Workspaces: the only open workspace is `w5c0ffee1d2e3f405` (open_workspace answers it). A call
+  naming another handle answers `notFound: no workspace <handle> is open here: open a workspace
+  (open_workspace)`. Handles of objects count up from 1 per workspace.
+- Epochs: every method starts at epoch 0; each change through a code tool advances the image's
+  epoch by one (the first change answers epoch 1). `method_source` answers a method's current
+  epoch. `save_method` of a method that exists with an `epoch` lower than the method's current
+  epoch answers `stale: the method changed in the image since its source was loaded: revert to
+  load it, or save again with the epoch answered here to overwrite it`.
+- The kernel is read-only under a project. `save_method` on a kernel class (any class not in the
+  sources below: `Integer`, `Object`, `String`, …):
+  - with a category that is not `*Shapes` or `*Shapes-Tests`: `refused: a method filed under
+    <category> in <Class> would belong to the kernel's package <Package>, whose files a project
+    never writes (ADR-035 B.5): file it under an extension category of an application package
+    (*Shapes), which writes it to that package's <Class>.extension.st`;
+  - with a selector the class or one of its superclasses already defines (`printString`,
+    `printOn:`, `=`, `hash`, `+`, `isZero`, `even`, `factorial`, `gcd:` and every other ordinary
+    Smalltalk selector of the kernel): `refused: <Class> >> <selector> would override <Definer> >>
+    <selector>, a method of the kernel's package <Package>: an extension of a kernel class adds
+    only a selector the class does not understand from the kernel, since an override in effect
+    would change the kernel for every process of the image (ADR-035 B.5; D119 question 4).
+    Choose a selector of your own`;
+  - otherwise it is saved, written to `Shapes/<Class>.extension.st`.
+  `remove_method`, `remove_protocol`, `define_class` and `remove_class` on a kernel class or
+  package are refused the same way.
+- Code tools' replies (JSON): `save_method` answers
+  `{"selector":"perimeter","category":"measuring","epoch":1,"warnings":[],"written":["Shapes/Square.class.st"]}`;
+  `remove_method` `{"epoch":4,"warnings":[],"written":["Shapes/Square.class.st"]}`;
+  `define_class` `{"package":"Shapes","kind":"value","name":"Circle","version":1,"epoch":8,"change":"classDefined","written":["Shapes/Circle.class.st"],"warnings":[]}`;
+  `remove_class` `{"epoch":9,"warnings":["Shapes/Circle.class.st was not deleted: remove it by hand (the sources writer replaces files and deletes none)"],"written":[]}`;
+  `define_package` `{"name":"Shapes-Extras","epoch":2,"warnings":[],"written":["Shapes-Extras/package.st"]}`.
+  A method source that does not parse answers `compileFailed: <line>:<column>: <what was
+  expected>`. A plain temporary assigned twice, or inside a block, answers `compileFailed:
+  <line>:<column>: `t` is assigned more than once, but a plain temporary is an assign-once binding
+  (ADR-012 §2): declare `| var t |` for a mutable cell`.
+- Browsing replies: `method_source` answers `"Square >> area, category 'measuring', epoch 0"`, a
+  line break and the source. `describe_class` answers the class's Tonel header, its comment in
+  double quotes, then `instance side:` and `class side:` with one line per protocol
+  (`  measuring: area perimeter`). `export_tonel` answers the class's whole file. `find_class`
+  answers `{"pattern":"Square","limit":50,"total":1,"classes":[{"package":"Shapes","match":"exact","name":"Square"}]}`.
+  `list_classes` answers `{"classes":[{"name":"Square","superclass":"Shape","superclassPackage":"Shapes","kind":"value","version":1,"category":"Shapes","retired":false}, …]}`.
+  `implementors` and `senders` answer `{"selector":…,"from":1,"limit":100,"total":n,"methods":[{"package":…,"class":…,"side":"instance","protocol":…,"selector":…}]}`.
+- `classify_class` with a changed `#fields`, `#equalityKey` or `#constraints` of a value class
+  answers `{"kind":"descriptorChanging","properties":["fields"],"newVersionPossible":true,"subclasses":[],"text":"a descriptor-changing change of Square (fields): never applied to the existing class (§28.6.1); a new version applies it (§28.6.2)"}`;
+  a changed comment or category alone `{"kind":"compatible",…}`.
+- `evaluate` evaluates the Smalltalk doit in the image (`3 + 4` → `7`, a line break, `(a
+  SmallInteger)`); an object with state gets a handle: `a Square`, a line break,
+  `(a Square), handle 1`. A failure answers `evaluationFailed: <text>` and the stack, one
+  `  in <Class> >> <selector>` line a frame, innermost first, ending in
+  `  in UndefinedObject >> DoIt`. A message no class defines answers
+  `evaluationFailed: Message not understood: <selector>`. There is no `compile:` on classes, no
+  `Compiler` global: an evaluation that sends `compile:`, `compile:classified:` or `addSelector:withMethod:`
+  to a class answers `evaluationFailed: Message not understood: compile:` (or the selector sent).
+  A plain temporary assigned twice is `evaluationFailed: CompilationError: …` as above. With
+  `arguments` (handles), the source is a block valued with those objects.
+- `inspect` answers the object's class, kind and fields as JSON
+  (`{"object":{"className":"Square","kind":"value",…},"fields":[{"name":"side","printString":"3","className":"SmallInteger"}]}`).
+- The project's tests (ShapesTest) pass as written; a test that sends a selector the image lacks
+  fails with `#MessageNotUnderstood`.
+
+## The project's sources
+
+The project's files, as the image was built from them (its sources root is `src/`):
+
+<!-- sources: generated by tools/plugin_check.py --write from examples/shapes; do not edit -->
+
+### `.gitignore`
+
+```text
+build/
+```
+
+### `project.st`
+
+```text
+"Shapes, the example application project of ADR-035 B (slice WS-AP1): squares and rectangles as
+value classes, a catalog of their kinds initialised by its class side, an extension of the
+kernel's Integer, and their tests. Build it with manytalk build --project examples/shapes."
+Project {
+	#name : 'Shapes',
+	#sources : 'src'
+}
+```
+
+### `src/Shapes/Integer.extension.st`
+
+```text
+Extension { #name : #Integer }
+
+{ #category : #'*Shapes' }
+Integer >> isSquare [
+	"Whether the receiver is the square of an integer: 9 isSquare, 8 isSquare not."
+	| var root |
+	self < 0 ifTrue: [ ^ false ].
+	root := 0.
+	[ root * root < self ] whileTrue: [ root := root + 1 ].
+	^ root * root = self
+]
+```
+
+### `src/Shapes/Rect.class.st`
+
+```text
+"A rectangle with a width and a height, a value."
+Class {
+	#name : #Rect,
+	#superclass : #Shape,
+	#kind : #value,
+	#fields : [ #width, #height ],
+	#constraints : { #width : #number, #height : #number },
+	#category : 'Shapes'
+}
+
+{ #category : #'instance creation' }
+Rect class >> width: aWidth height: aHeight [
+	^ self basicNew setWidth: aWidth height: aHeight; complete
+]
+
+{ #category : #initialization }
+Rect >> setWidth: aWidth height: aHeight [
+	width := aWidth.
+	height := aHeight
+]
+
+{ #category : #measuring }
+Rect >> area [
+	^ width * height
+]
+
+{ #category : #testing }
+Rect >> isSquare [
+	^ width = height
+]
+```
+
+### `src/Shapes/Shape.class.st`
+
+```text
+"A shape: a value with an area. Abstract: Square and Rect are the shapes there are."
+Class {
+	#name : #Shape,
+	#superclass : #ValueObject,
+	#kind : #abstract,
+	#category : 'Shapes'
+}
+
+{ #category : #measuring }
+Shape >> area [
+	^ self subclassResponsibility
+]
+
+{ #category : #testing }
+Shape >> isSquare [
+	"Whether the shape is a square: false here; Square answers true, and Rect whether its width
+	and height are equal."
+	^ false
+]
+```
+
+### `src/Shapes/ShapeCatalog.class.st`
+
+```text
+"The catalog of the kinds of shapes. Its class side holds Kinds, a constant its class-side
+initialize binds — in the build's load step, in an ordinary process after the kernel's boot
+(ADR-035 B.7), then sealed —, and Unit, a local class variable: every process reads a unit of
+its own, 1 until it stores another (ProcessLocal default: 1, built as classDefine builds a
+run-time class's facility, ADR-021 C.8)."
+Class {
+	#name : #ShapeCatalog,
+	#superclass : #IdentityObject,
+	#classVars : [ 'Kinds', 'local Unit := 1' ],
+	#category : 'Shapes'
+}
+
+{ #category : #'class initialization' }
+ShapeCatalog class >> initialize [
+	"Shareable data alone, as for a class defined in the image: a literal Array of Symbols."
+	Kinds := #(#Square #Rect)
+]
+
+{ #category : #accessing }
+ShapeCatalog class >> kinds [
+	^ Kinds
+]
+
+{ #category : #accessing }
+ShapeCatalog class >> unit [
+	^ Unit
+]
+
+{ #category : #accessing }
+ShapeCatalog class >> unit: aNumber [
+	"This process's unit; every other process keeps its own."
+	Unit := aNumber
+]
+
+{ #category : #'instance creation' }
+ShapeCatalog class >> square: aNumber [
+	"A square of aNumber units of this process."
+	^ Square side: aNumber * Unit
+]
+```
+
+### `src/Shapes/Square.class.st`
+
+```text
+"A square with a side length, a value: two squares of one side are equal."
+Class {
+	#name : #Square,
+	#superclass : #Shape,
+	#kind : #value,
+	#fields : [ #side ],
+	#constraints : { #side : #number },
+	#category : 'Shapes'
+}
+
+{ #category : #'instance creation' }
+Square class >> side: aNumber [
+	^ self basicNew setSide: aNumber; complete
+]
+
+{ #category : #initialization }
+Square >> setSide: aNumber [
+	side := aNumber
+]
+
+{ #category : #accessing }
+Square >> side [
+	^ side
+]
+
+{ #category : #measuring }
+Square >> area [
+	^ side * side
+]
+
+{ #category : #testing }
+Square >> isSquare [
+	^ true
+]
+```
+
+### `src/Shapes/package.st`
+
+```text
+"Squares and rectangles as value classes (Shape and its subclasses), the catalog of their kinds
+(ShapeCatalog, initialised by its class side in the build's load step, after the kernel's boot:
+ADR-035 B.7), and Integer >> isSquare, an extension of a kernel class filed under *Shapes, which
+lands in this package's Integer.extension.st."
+Package {
+	#name : #Shapes,
+	#requires : [ #'Kernel-Objects', #'Kernel-Numbers', #'Kernel-Processes' ]
+}
+```
+
+### `src/Shapes-Tests/ShapesTest.class.st`
+
+```text
+"The shapes' areas, their equality as values, the catalog its class side initialised in the
+build's load step (ADR-035 B.7) and sealed, its local Unit, and the kernel extension
+Integer >> isSquare."
+Class {
+	#name : #ShapesTest,
+	#superclass : #TestCase,
+	#category : 'Shapes-Tests'
+}
+
+{ #category : #tests }
+ShapesTest >> testAreas [
+	self assert: (Square side: 3) area equals: 9.
+	self assert: (Rect width: 2 height: 5) area equals: 10.
+	self assert: (Square side: 3) equals: (Square side: 3).
+	self assert: (Rect width: 4 height: 4) isSquare.
+	self deny: (Rect width: 4 height: 5) isSquare
+]
+
+{ #category : #tests }
+ShapesTest >> testTheCatalogWasInitialisedAndSealed [
+	self assert: ShapeCatalog kinds equals: #(#Square #Rect).
+	self assert: (RuntimeDiagnostics isSealed: ShapeCatalog)
+]
+
+{ #category : #tests }
+ShapesTest >> testTheUnitIsLocalToTheProcess [
+	self assert: ShapeCatalog unit equals: 1.
+	ShapeCatalog unit: 2.
+	self assert: (ShapeCatalog square: 3) equals: (Square side: 6).
+	self assert: [ ShapeCatalog unit ] future value equals: 1
+]
+
+{ #category : #tests }
+ShapesTest >> testIntegersKnowTheirSquares [
+	self assert: 9 isSquare.
+	self assert: 0 isSquare.
+	self deny: 8 isSquare.
+	self deny: -4 isSquare
+]
+```
+
+### `src/Shapes-Tests/package.st`
+
+```text
+"The tests of Shapes, run by manytalk test --project examples/shapes."
+Package {
+	#name : #'Shapes-Tests',
+	#requires : [ #Shapes, #SUnit ]
+}
+```
+<!-- /sources -->

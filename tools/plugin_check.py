@@ -1,0 +1,1180 @@
+#!/usr/bin/env python3
+"""Check the Claude Code plugin ``manytalk`` against the release it ships with (ADR-035 H.5; slice
+WS-CC1).
+
+The plugin lives in ``claude-code/``, a marketplace of one plugin (ADR-035 H.1):
+``claude-code/.claude-plugin/marketplace.json`` and ``claude-code/plugins/manytalk/`` with its
+``.claude-plugin/plugin.json``, ``.mcp.json``, ``skills/<name>/SKILL.md`` with ``references/``,
+and ``evals/``. The check is the half of H.5's rule ("a change that adds, removes or changes a tool,
+its arguments or results, a project option, or a language rule a skill states updates the skills
+and ``docs/claude-code.md`` in the same change") that a tool can see:
+
+- **manifests**: the three manifests read; their versions are the workspace's (``Cargo.toml``);
+  the marketplace ``manytalk`` lists the one plugin ``manytalk`` at ``./plugins/manytalk``; the
+  plugin's ``userConfig`` option ``manytalk`` (the binary) and every ``${user_config.…}`` the
+  server's configuration names; the server ``image`` starts ``mcp --project
+  ${CLAUDE_PROJECT_DIR}``, and its ``timeout`` (a call's wall clock, milliseconds) exceeds the
+  image's own stdio bound of a call and stays below Claude Code's stdio idle window (E.4, H.2);
+- **layout**: no file or directory of ``claude-code/`` that a guard entry of ``.gitignore`` names
+  (``.claude/``, ``.remember/``, ``CLAUDE.md``, ``plans/``), nothing but the manifest in a plugin's
+  ``.claude-plugin/`` (H.1);
+- **skills**: H.4's six skills, each ``SKILL.md`` with complete front matter — ``name`` its
+  directory's, a ``description`` that with ``when_to_use`` stays within the listing's cut of 1 536
+  characters —, under 500 lines, with ``references/``, every reference file linked from it; the
+  ``workflow`` skill's ``allowed-tools`` exactly the image's read-only tools (D.6);
+- **tools**: every tool a skill, ``docs/claude-code.md`` or an eval names is in the image's table,
+  which ``manytalk mcp --list-tools`` prints from a fresh image — a name is an
+  ``mcp__plugin_manytalk_image__<tool>`` anywhere, or an inline code span that is a snake_case word
+  (``save_method``) outside fenced blocks, a few words of Claude Code's own aside
+  (``NOT_TOOLS``) —, every mock (``evals/mocks/image/<tool>.md``) mocks a tool of the table;
+  ``workflow/references/tools.md`` is the table's rendering (``render_tools_md``) and
+  ``evals/mocks/image/_tools.json`` the listing as ``tools/list`` answers it;
+- **examples**: every Smalltalk example a skill marks to run evaluates under ``manytalk run
+  --eval`` to the result it shows — a fenced block ```` ```smalltalk run ```` whose trailing lines
+  ``"=> <line>"`` are its expected standard output (exit status 0), or ```` ```smalltalk refused
+  ```` whose ``"=> <text>"`` lines must appear in standard error (exit status not 0) —, and every
+  Tonel example (```` ```tonel ````) reads: ``manytalk inspect`` over a package of its own;
+- **instructions**: the server's instructions, as ``initialize`` answers them under ``--project``,
+  within E.9's bound of 1 500 characters and whole (ending with the toolset), naming the plugin's
+  ``manytalk:workflow`` skill; the server's resources and templates, which ``tools.md`` lists;
+- **evals**: every case has a ``prompt.md`` (or ``case.yaml``) with known front matter and at least
+  one grader of a known type; a case's scaffold script makes a project that builds with
+  ``manytalk build --project`` (the scratch project of the real-server cases);
+- **validate**: ``claude plugin validate --strict`` over the marketplace and over the plugin, only
+  when the administrator opts in with ``MT_PLUGIN_VALIDATE=1``, and reported skipped otherwise —
+  the integrator's ruling on H.5 (WS-CC1's notes): no agent and no automatic check runs ``claude``,
+  even where it is installed.
+
+Usage:
+    python3 -B tools/plugin_check.py [--manytalk BIN] [--image IMG] [--kernel DIR] [--root DIR]
+                                     [--write] [--static] [--jobs N]
+
+``--manytalk`` defaults to ``target/debug/manytalk`` under the root; ``--image`` to a fresh image
+built from ``--kernel`` (the root's ``corpus/``) into a scratch directory; ``--write`` regenerates
+``tools.md`` and ``_tools.json`` from the image before checking; ``--static`` runs the checks that
+need no binary alone. A ``--manytalk`` ending in ``.py`` runs under this interpreter (the tests'
+stand-in). ``scripts/check.sh`` runs it in lane I, beside the lint of the corpus.
+
+Exit codes: 0 every check passed, 1 a check failed, 2 a bad argument or a missing binary.
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import os
+import posixpath
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MARKETPLACE_DIR = Path("claude-code")
+MARKETPLACE = MARKETPLACE_DIR / ".claude-plugin" / "marketplace.json"
+PLUGIN_DIR = MARKETPLACE_DIR / "plugins" / "manytalk"
+PLUGIN_JSON = PLUGIN_DIR / ".claude-plugin" / "plugin.json"
+MCP_JSON = PLUGIN_DIR / ".mcp.json"
+SKILLS_DIR = PLUGIN_DIR / "skills"
+EVALS_DIR = PLUGIN_DIR / "evals"
+MOCKS_DIR = EVALS_DIR / "mocks" / "image"
+TOOLS_MD = SKILLS_DIR / "workflow" / "references" / "tools.md"
+TOOLS_JSON = MOCKS_DIR / "_tools.json"
+GUIDE = Path("docs") / "claude-code.md"
+# The evals' scratch project: the example project of the repository, written into a run's empty
+# workspace by every case's scaffold script, and the agent mock's copy of its sources.
+SCRATCH_SOURCE = Path("examples") / "shapes"
+SCAFFOLD = EVALS_DIR / "scratch-project.sh"
+SERVER_MOCK = MOCKS_DIR / "_server.md"
+SOURCES_BEGIN = ("<!-- sources: generated by tools/plugin_check.py --write from examples/shapes; "
+                 "do not edit -->")
+SOURCES_END = "<!-- /sources -->"
+
+NAME = "manytalk"
+SERVER = "image"
+TOOL_PREFIX = f"mcp__plugin_{NAME}_{SERVER}__"
+# H.4's skills.
+SKILLS = ("workflow", "language", "concurrency", "testing", "diagnostics", "converting")
+# Claude Code's limits (its skills and MCP pages, ADR-035's sources): the skill listing cuts a
+# description with its when_to_use at 1 536 characters; a SKILL.md stays under 500 lines; a stdio
+# server's call idles out after 30 minutes. E.9's bound of the server's instructions.
+DESCRIPTION_LIMIT = 1536
+SKILL_LINES = 500
+STDIO_IDLE_MS = 30 * 60 * 1000
+INSTRUCTIONS_LIMIT = 1500
+# The front matter keys Claude Code reads in a SKILL.md (its skills page).
+SKILL_KEYS = {"name", "description", "when_to_use", "argument-hint", "arguments",
+              "disable-model-invocation", "user-invocable", "allowed-tools", "disallowed-tools",
+              "model", "effort", "context", "agent", "background", "hooks", "paths", "shell",
+              "metadata", "license", "compatibility"}
+# The keys of a userConfig option (strict: an unknown one keeps the plugin from loading).
+USER_CONFIG_KEYS = {"type", "title", "description", "required", "default", "options", "multiple",
+                    "sensitive", "min", "max"}
+# Names Claude Code reserves for Anthropic's own plugins (the manifest reference).
+RESERVED_PREFIXES = ("claude-", "anthropic-", "anthropics-", "cc-plugin-")
+RESERVED_NAMES = {"claude", "anthropic", "anthropics", "claude-code", "claude-mods"}
+# The eval format (Claude Code's plugin-evals page): prompt.md's front matter keys, the graders'.
+PROMPT_KEYS = {"schema_version", "name", "description", "tags", "plugins", "runs",
+               "expected_outcome", "model", "max_turns", "timeout_seconds", "allowed_tools",
+               "append_system_prompt", "env"}
+GRADER_TYPES = {"regex", "tool_used", "tool_order", "file_exists", "llm", "baseline"}
+GRADER_KEYS = {"type", "weight", "arm", "pattern", "flags", "match", "target", "tool",
+               "input_match", "min", "max", "before", "after", "path", "exists", "criteria",
+               "focus", "baseline_file"}
+MOCK_KEYS = {"type", "expect", "error", "abort_when", "tools"}
+# Snake_case words of Claude Code's own that the guide and the evals name in code spans and that
+# are no tool of the image. Keep it short: every other snake_case code span must be a tool.
+NOT_TOOLS = {"user_config", "allowed_tools", "max_turns", "timeout_seconds", "tool_used",
+             "tool_order", "file_exists", "input_match", "mock_calls", "last_message",
+             "scaffold_script", "add_dirs", "schema_version", "expected_outcome"}
+
+SNAKE_RE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+")
+PREFIXED_RE = re.compile(re.escape(TOOL_PREFIX) + r"([A-Za-z0-9_*]+)")
+FENCE_RE = re.compile(r"^(\s*)(`{3,}|~{3,})(.*)$")
+CODE_SPAN_RE = re.compile(r"(`+)(.+?)\1")
+LINK_RE = re.compile(r"\]\(([^)\s]+)\)")
+EXPECT_RE = re.compile(r'^\s*"=> ?(.*)"\s*$')
+WORKSPACE_VERSION_RE = re.compile(r"Toolset (\d+)\.\s*$")
+
+
+@dataclass
+class Report:
+    """The checks' outcome: per check, its problems and a note."""
+
+    results: list[tuple[str, list[str], str]] = field(default_factory=list)
+
+    def add(self, check: str, problems: list[str], note: str = "") -> None:
+        self.results.append((check, problems, note))
+
+    @property
+    def failed(self) -> bool:
+        return any(problems for _, problems, _ in self.results)
+
+    def print(self, out=sys.stdout) -> None:
+        for check, problems, note in self.results:
+            if problems:
+                print(f"plugin_check: {check}: FAILED", file=out)
+                for problem in problems:
+                    print(f"  {problem}", file=out)
+            else:
+                print(f"plugin_check: {check}: {note or 'ok'}", file=out)
+        failed = sum(1 for _, problems, _ in self.results if problems)
+        if failed:
+            print(f"plugin_check: FAILED: {failed} of {len(self.results)} checks", file=out)
+        else:
+            print(f"plugin_check: all {len(self.results)} checks passed", file=out)
+
+
+# --- Reading -------------------------------------------------------------------------------------
+
+def read_json(root: Path, rel: Path, problems: list[str]) -> dict | None:
+    path = root / rel
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        problems.append(f"{rel}: missing")
+        return None
+    except json.JSONDecodeError as error:
+        problems.append(f"{rel}: not JSON: {error}")
+        return None
+    if not isinstance(value, dict):
+        problems.append(f"{rel}: not a JSON object")
+        return None
+    return value
+
+
+def workspace_version(root: Path) -> str:
+    """The workspace's version, ``[workspace.package] version`` of the root's Cargo.toml."""
+    data = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+    return data["workspace"]["package"]["version"]
+
+
+def guard_names(root: Path) -> set[str]:
+    """The names the guard entries of ``.gitignore`` hold out of git: the block under its first
+    comment that names Claude Code (decision D7), each entry's name without its slash."""
+    names: set[str] = set()
+    lines = (root / ".gitignore").read_text(encoding="utf-8").splitlines()
+    inside = False
+    for line in lines:
+        text = line.strip()
+        if text.startswith("#"):
+            if inside:
+                break
+            inside = "claude code" in text.lower()
+            continue
+        if not text:
+            if inside and names:
+                break
+            continue
+        if inside:
+            names.add(text.strip("/"))
+    return names or {".claude", ".remember", "CLAUDE.md", "plans"}
+
+
+def parse_front_matter(text: str) -> tuple[dict | None, str]:
+    """The YAML front matter of a Markdown file and its body: the subset the plugin's files use —
+    ``key: value`` (plain or quoted), folded and literal block scalars (``>-``, ``>``, ``|``),
+    lists of ``- item`` and one level of nested ``key: value`` maps. None when the file does not
+    begin with ``---``."""
+    lines = text.split("\n")
+    if not lines or lines[0].rstrip() != "---":
+        return None, text
+    try:
+        end = next(i for i in range(1, len(lines)) if lines[i].rstrip() == "---")
+    except StopIteration:
+        return None, text
+    return parse_yaml(lines[1:end]), "\n".join(lines[end + 1:])
+
+
+def _scalar(value: str):
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        inner = value[1:-1]
+        return inner.replace("''", "'") if value[0] == "'" else inner.replace('\\"', '"')
+    if value.startswith("[") and value.endswith("]"):
+        inner = value[1:-1].strip()
+        return [_scalar(item) for item in inner.split(",")] if inner else []
+    if value in ("true", "false"):
+        return value == "true"
+    if re.fullmatch(r"-?\d+", value):
+        return int(value)
+    return value
+
+
+def parse_yaml(lines: list[str]) -> dict:
+    """A mapping from the YAML subset of ``parse_front_matter``, also case.yaml's."""
+    result: dict = {}
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if not line.strip() or line.lstrip().startswith("#"):
+            i += 1
+            continue
+        match = re.match(r"^([A-Za-z_][\w.-]*):\s*(.*)$", line)
+        if not match or line[0].isspace():
+            raise ValueError(f"cannot read the YAML line {line!r}")
+        key, rest = match.group(1), match.group(2).strip()
+        i += 1
+        block: list[str] = []
+        while i < len(lines) and (not lines[i].strip() or lines[i][0].isspace()):
+            block.append(lines[i])
+            i += 1
+        while block and not block[-1].strip():
+            block.pop()
+        if rest in (">", ">-", "|", "|-"):
+            body = [b.strip() for b in block]
+            if rest.startswith(">"):
+                paragraphs, current = [], []
+                for b in body:
+                    if b:
+                        current.append(b)
+                    else:
+                        paragraphs.append(" ".join(current))
+                        current = []
+                paragraphs.append(" ".join(current))
+                result[key] = "\n".join(p for p in paragraphs if p)
+            else:
+                result[key] = "\n".join(body)
+        elif rest:
+            result[key] = _scalar(rest)
+        elif block and block[0].strip().startswith("- "):
+            result[key] = [_scalar(b.strip()[2:]) for b in block if b.strip()]
+        elif block:
+            width = len(block[0]) - len(block[0].lstrip())
+            result[key] = parse_yaml([b[width:] if len(b) >= width else b.strip() for b in block])
+        else:
+            result[key] = None
+    return result
+
+
+def fenced_blocks(text: str) -> list[tuple[str, str, int]]:
+    """Every fenced code block: its info string, its body and the line it opens on (1-based)."""
+    blocks = []
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        match = FENCE_RE.match(lines[i])
+        if not match:
+            i += 1
+            continue
+        indent, fence, info = match.group(1), match.group(2), match.group(3).strip()
+        start = i + 1
+        body = []
+        i += 1
+        while i < len(lines):
+            close = lines[i].strip()
+            if close.startswith(fence[0] * len(fence)) and close.strip(fence[0]) == "":
+                break
+            line = lines[i]
+            body.append(line[len(indent):] if line.startswith(indent) else line)
+            i += 1
+        blocks.append((info, "\n".join(body), start))
+        i += 1
+    return blocks
+
+
+def prose(text: str) -> str:
+    """The text outside fenced code blocks, its lines kept (blanked inside the blocks)."""
+    out = []
+    fence = None
+    for line in text.split("\n"):
+        match = FENCE_RE.match(line)
+        if fence is None and match:
+            fence = match.group(2)
+            out.append("")
+            continue
+        if fence is not None:
+            if line.strip().startswith(fence[0] * len(fence)) and line.strip().strip(fence[0]) == "":
+                fence = None
+            out.append("")
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
+# --- The binary ----------------------------------------------------------------------------------
+
+@dataclass
+class Binary:
+    """The manytalk binary the dynamic checks run (a ``.py`` stand-in under this interpreter)."""
+
+    path: Path
+
+    def command(self, *args: str) -> list[str]:
+        if self.path.suffix == ".py":
+            return [sys.executable, "-B", str(self.path), *args]
+        return [str(self.path), *args]
+
+    def run(self, *args: str, timeout: float = 120, cwd: Path | None = None,
+            stdin: str | None = None) -> subprocess.CompletedProcess:
+        env = dict(os.environ)
+        env.pop("MANYTALK_IMAGE", None)
+        return subprocess.run(self.command(*args), capture_output=True, text=True,
+                              timeout=timeout, cwd=cwd, env=env, input=stdin,
+                              encoding="utf-8", errors="replace")
+
+
+def tool_listing(binary: Binary, image: Path) -> list[dict]:
+    """``manytalk mcp --list-tools --image IMAGE``: the tool table, one definition a line."""
+    done = binary.run("mcp", "--list-tools", "--image", str(image))
+    if done.returncode != 0:
+        raise RuntimeError(f"manytalk mcp --list-tools failed ({done.returncode}): "
+                           f"{done.stderr.strip()[-500:]}")
+    return [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
+
+
+def evaluate(binary: Binary, image: Path, source: str) -> str:
+    done = binary.run("run", "--image", str(image), "--eval", source, timeout=60)
+    if done.returncode != 0:
+        raise RuntimeError(f"manytalk run --eval {source!r} failed: {done.stderr.strip()[-300:]}")
+    return done.stdout.strip()
+
+
+@dataclass
+class ServerFacts:
+    instructions: str
+    resources: list[dict]
+    templates: list[dict]
+    version: str
+
+
+def server_facts(binary: Binary, kernel: Path, scratch: Path) -> ServerFacts:
+    """Start ``manytalk mcp --project`` over a scratch project, as the plugin's server starts, and
+    read what a client reads first: ``initialize``'s instructions and the resources."""
+    project = scratch / "plugin-check-project"
+    (project / "src" / "PluginCheck").mkdir(parents=True, exist_ok=True)
+    (project / "project.st").write_text(
+        "\"The plugin check's scratch project (tools/plugin_check.py).\"\n"
+        "Project {\n\t#name : 'PluginCheck',\n\t#sources : 'src'\n}\n", encoding="utf-8")
+    (project / "src" / "PluginCheck" / "package.st").write_text(
+        "\"An empty package.\"\nPackage {\n\t#name : #PluginCheck,\n"
+        "\t#requires : [ #'Kernel-Objects' ]\n}\n", encoding="utf-8")
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+         "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                    "clientInfo": {"name": "plugin_check", "version": "1"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "resources/list", "params": {}},
+        {"jsonrpc": "2.0", "id": 3, "method": "resources/templates/list", "params": {}},
+    ]
+    stdin = "".join(json.dumps(r) + "\n" for r in requests)
+    done = binary.run("mcp", "--project", str(project), "--kernel", str(kernel), stdin=stdin,
+                      timeout=180)
+    replies = {}
+    for line in done.stdout.splitlines():
+        if line.strip():
+            message = json.loads(line)
+            if "id" in message:
+                replies[message["id"]] = message
+    if done.returncode != 0 or set(replies) != {1, 2, 3}:
+        raise RuntimeError(f"manytalk mcp --project answered {sorted(replies)} with exit status "
+                           f"{done.returncode}: {done.stderr.strip()[-500:]}")
+    init = replies[1]["result"]
+    return ServerFacts(instructions=init.get("instructions", ""),
+                       resources=replies[2]["result"].get("resources", []),
+                       templates=replies[3]["result"].get("resourceTemplates", []),
+                       version=init.get("serverInfo", {}).get("version", ""))
+
+
+# --- Rendering -----------------------------------------------------------------------------------
+
+def _hints(definition: dict) -> str:
+    annotations = definition.get("annotations", {})
+    hints = [label for key, label in (("readOnlyHint", "read-only"),
+                                      ("destructiveHint", "destructive"),
+                                      ("idempotentHint", "idempotent"))
+             if annotations.get(key)]
+    return ", ".join(hints) or "—"
+
+
+def _properties(definition: dict) -> list[tuple[str, dict, bool]]:
+    """The arguments in a fixed order: the required ones as the schema lists them, then the
+    optional ones by name."""
+    schema = definition.get("inputSchema", {})
+    properties = schema.get("properties", {})
+    required = [name for name in schema.get("required", []) if name in properties]
+    optional = sorted(name for name in properties if name not in required)
+    return ([(name, properties[name], True) for name in required]
+            + [(name, properties[name], False) for name in optional])
+
+
+def _type(spec: dict) -> str:
+    if "enum" in spec:
+        return " \\| ".join(f"`{value}`" for value in spec["enum"])
+    kind = spec.get("type", "any")
+    if kind == "array":
+        item = spec.get("items", {})
+        return f"array of {item.get('type', 'object')}"
+    return kind
+
+
+def _cell(text: str) -> str:
+    return " ".join(text.split()).replace("|", "\\|")
+
+
+def render_tools_md(listing: list[dict], toolset: int, resources: list[dict],
+                    templates: list[dict]) -> str:
+    """``references/tools.md``: the image's tool table and resources, as this check renders them
+    (``--write``)."""
+    out = [
+        f"# The image's tools (toolset {toolset})",
+        "",
+        "Generated by `python3 tools/plugin_check.py --write` from `manytalk mcp --list-tools` and",
+        "the server's resources; do not edit it by hand. Read it for a tool's exact arguments.",
+        f"Claude Code calls each tool `{TOOL_PREFIX}<tool>`. The hints are the tools' own",
+        "annotations; none reaches beyond the image (`openWorldHint` false everywhere).",
+        "",
+        "| Tool | Arguments | Hints | What it does |",
+        "|---|---|---|---|",
+    ]
+    for definition in listing:
+        args = ", ".join(f"`{name}`" + ("" if required else "?")
+                         for name, _, required in _properties(definition)) or "—"
+        out.append(f"| `{definition['name']}` | {args} | {_hints(definition)} | "
+                   f"{_cell(definition.get('title', ''))} |")
+    out += ["", "`?` marks an optional argument.", "", "## Each tool", ""]
+    for definition in listing:
+        out.append(f"### `{definition['name']}`")
+        out.append("")
+        out.append(_cell(definition.get("description", "")))
+        out.append("")
+        properties = _properties(definition)
+        if properties:
+            for name, spec, required in properties:
+                qualifier = "required" if required else "optional"
+                text = _cell(spec.get("description", ""))
+                out.append(f"- `{name}` ({_type(spec)}, {qualifier}): {text}".rstrip())
+        else:
+            out.append("No arguments.")
+        limit = definition.get("_meta", {}).get("anthropic/maxResultSizeChars")
+        if limit:
+            out.append(f"- Its result may hold up to {limit} characters "
+                       "(`anthropic/maxResultSizeChars`).")
+        out.append("")
+    out += ["## Resources", "",
+            "Read-only, for a person's `@` mention in Claude Code; an agent uses the tools.", "",
+            "| URI | Name | What it holds |", "|---|---|---|"]
+    for resource in resources:
+        out.append(f"| `{resource.get('uri', '')}` | {_cell(resource.get('name', ''))} | "
+                   f"{_cell(resource.get('description', ''))} |")
+    for template in templates:
+        out.append(f"| `{template.get('uriTemplate', '')}` | {_cell(template.get('name', ''))} | "
+                   f"{_cell(template.get('description', ''))} |")
+    out.append("")
+    return "\n".join(out)
+
+
+def render_tools_json(listing: list[dict]) -> str:
+    """``evals/mocks/image/_tools.json``: the listing as ``tools/list`` answers it, so that the
+    evals' mocked tools carry the image's descriptions and schemas."""
+    return json.dumps({"tools": listing}, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
+
+
+def scratch_files(root: Path) -> list[tuple[str, str]]:
+    """The scratch project's files, ``examples/shapes`` relative to it, ``build/`` left out."""
+    base = root / SCRATCH_SOURCE
+    files = []
+    for path in sorted(base.rglob("*")):
+        rel = path.relative_to(base)
+        if path.is_file() and "build" not in rel.parts and path.name != ".DS_Store":
+            files.append((rel.as_posix(), path.read_text(encoding="utf-8")))
+    return files
+
+
+def render_scaffold(root: Path) -> str:
+    """``evals/scratch-project.sh``, and every case's copy: the scratch project written into the
+    run's empty workspace, with a ``.gitignore`` and a first commit so that ``git diff`` shows what
+    a run changed."""
+    lines = [
+        "#!/usr/bin/env bash",
+        "# The evals' scratch project (ADR-035 H.5; slice WS-CC1): the example project",
+        "# examples/shapes of the ManyTalk repository, written into the run's empty workspace with a",
+        "# .gitignore and a first commit, so that git diff shows a run's changes; claude plugin eval",
+        "# runs it with --scaffold. Generated by python3 tools/plugin_check.py --write: do not edit;",
+        "# every case's scratch-project.sh is this file.",
+        "set -euo pipefail",
+    ]
+    for rel, text in scratch_files(root):
+        if "MANYTALK_EOF" in text:
+            raise ValueError(f"{SCRATCH_SOURCE / rel} holds the heredoc's delimiter")
+        parent = posixpath.dirname(rel)
+        if parent:
+            lines.append(f"mkdir -p '{parent}'")
+        lines.append(f"cat > '{rel}' <<'MANYTALK_EOF'")
+        lines.append(text.rstrip("\n"))
+        lines.append("MANYTALK_EOF")
+    lines += [
+        "if command -v git > /dev/null 2>&1; then",
+        "    git init -q",
+        "    git add -A",
+        "    git -c user.name=eval -c user.email=eval@example.invalid commit -q -m 'The scratch project'",
+        "fi",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def render_server_mock(root: Path, current: str) -> str:
+    """``_server.md`` with its sources region rendered from the scratch project's files."""
+    begin = current.find(SOURCES_BEGIN)
+    end = current.find(SOURCES_END)
+    if begin < 0 or end < begin:
+        raise ValueError(f"{SERVER_MOCK}: the markers of its sources region are missing")
+    region = [SOURCES_BEGIN, ""]
+    for rel, text in scratch_files(root):
+        region += [f"### `{rel}`", "", "```text", text.rstrip("\n"), "```", ""]
+    return current[:begin] + "\n".join(region) + current[end:]
+
+
+def scaffold_cases(root: Path) -> list[Path]:
+    """The cases whose case.yaml names the scratch project's script."""
+    cases = []
+    for case in eval_cases(root):
+        config_path = case / "case.yaml"
+        if not config_path.is_file():
+            continue
+        try:
+            config = parse_yaml(config_path.read_text(encoding="utf-8").split("\n"))
+        except ValueError:
+            continue
+        context = config.get("context")
+        if isinstance(context, dict) and context.get("scaffold_script") == SCAFFOLD.name:
+            cases.append(case)
+    return cases
+
+
+# --- The checks ----------------------------------------------------------------------------------
+
+def check_manifests(root: Path, stdio_limit_seconds: int | None = None) -> tuple[list[str], str]:
+    problems: list[str] = []
+    version = workspace_version(root)
+    market = read_json(root, MARKETPLACE, problems)
+    plugin = read_json(root, PLUGIN_JSON, problems)
+    mcp = read_json(root, MCP_JSON, problems)
+    if market is not None:
+        if market.get("name") != NAME:
+            problems.append(f"{MARKETPLACE}: name {market.get('name')!r}, not {NAME!r}")
+        if not (market.get("owner") or {}).get("name"):
+            problems.append(f"{MARKETPLACE}: owner.name is required")
+        if market.get("version") != version:
+            problems.append(f"{MARKETPLACE}: version {market.get('version')!r}, not the "
+                            f"workspace's {version!r} (Cargo.toml)")
+        entries = market.get("plugins") or []
+        if len(entries) != 1 or entries[0].get("name") != NAME:
+            problems.append(f"{MARKETPLACE}: plugins must be the one entry {NAME!r}")
+        elif entries[0].get("source") != f"./{PLUGIN_DIR.relative_to(MARKETPLACE_DIR).as_posix()}":
+            problems.append(f"{MARKETPLACE}: the entry's source {entries[0].get('source')!r} is not "
+                            f"'./{PLUGIN_DIR.relative_to(MARKETPLACE_DIR).as_posix()}'")
+        elif "version" in entries[0]:
+            problems.append(f"{MARKETPLACE}: the entry sets a version; plugin.json's is the one")
+    options: dict = {}
+    if plugin is not None:
+        name = str(plugin.get("name", ""))
+        if name != NAME:
+            problems.append(f"{PLUGIN_JSON}: name {name!r}, not {NAME!r}")
+        if name.lower().startswith(RESERVED_PREFIXES) or name.lower() in RESERVED_NAMES:
+            problems.append(f"{PLUGIN_JSON}: the name {name!r} is reserved by Claude Code")
+        if plugin.get("version") != version:
+            problems.append(f"{PLUGIN_JSON}: version {plugin.get('version')!r}, not the "
+                            f"workspace's {version!r} (Cargo.toml)")
+        for key in ("description",):
+            if not plugin.get(key):
+                problems.append(f"{PLUGIN_JSON}: {key} is required")
+        if not (plugin.get("author") or {}).get("name"):
+            problems.append(f"{PLUGIN_JSON}: author.name is required")
+        options = plugin.get("userConfig") or {}
+        if set(options) != {NAME}:
+            problems.append(f"{PLUGIN_JSON}: userConfig must hold the one option {NAME!r} "
+                            f"(the binary; H.2), not {sorted(options)}")
+        for key, option in options.items():
+            unknown = set(option) - USER_CONFIG_KEYS
+            if unknown:
+                problems.append(f"{PLUGIN_JSON}: userConfig.{key} has unknown keys {sorted(unknown)}")
+            for required in ("type", "title", "description"):
+                if not option.get(required):
+                    problems.append(f"{PLUGIN_JSON}: userConfig.{key}.{required} is required")
+        if (options.get(NAME) or {}).get("default") != NAME:
+            problems.append(f"{PLUGIN_JSON}: userConfig.{NAME}.default must be {NAME!r} "
+                            "(the binary on PATH)")
+    if mcp is not None:
+        servers = mcp.get("mcpServers") or {}
+        if set(servers) != {SERVER}:
+            problems.append(f"{MCP_JSON}: mcpServers must be the one server {SERVER!r}")
+        server = servers.get(SERVER) or {}
+        if server.get("command") != "${user_config.manytalk}":
+            problems.append(f"{MCP_JSON}: command {server.get('command')!r}, not "
+                            "'${user_config.manytalk}'")
+        if server.get("args") != ["mcp", "--project", "${CLAUDE_PROJECT_DIR}"]:
+            problems.append(f"{MCP_JSON}: args {server.get('args')!r}, not "
+                            "['mcp', '--project', '${CLAUDE_PROJECT_DIR}']")
+        for reference in re.findall(r"\$\{user_config\.([A-Za-z0-9_]+)\}", json.dumps(mcp)):
+            if reference not in options:
+                problems.append(f"{MCP_JSON}: ${{user_config.{reference}}} names no userConfig "
+                                "option")
+        timeout = server.get("timeout")
+        limit = stdio_limit_seconds if stdio_limit_seconds is not None else 1500
+        if not isinstance(timeout, int):
+            problems.append(f"{MCP_JSON}: timeout must be an integer of milliseconds (H.2)")
+        elif not limit * 1000 < timeout < STDIO_IDLE_MS:
+            problems.append(f"{MCP_JSON}: timeout {timeout} ms must exceed the image's stdio bound "
+                            f"of a call, {limit} s, and stay below Claude Code's stdio idle "
+                            f"window, {STDIO_IDLE_MS} ms (E.4, H.2)")
+    return problems, f"ok (version {version})"
+
+
+def check_layout(root: Path) -> tuple[list[str], str]:
+    problems: list[str] = []
+    guards = guard_names(root)
+    base = root / MARKETPLACE_DIR
+    if not base.is_dir():
+        return [f"{MARKETPLACE_DIR}/: missing"], ""
+    count = 0
+    for path in sorted(base.rglob("*")):
+        rel = path.relative_to(root)
+        parts = rel.parts
+        if _is_results(rel):
+            continue
+        count += 1
+        for part in parts:
+            if part in guards:
+                problems.append(f"{rel.as_posix()}: a guard entry of .gitignore names {part!r} "
+                                "(H.1): Claude Code's files never go in the plugin")
+                break
+        if ".claude-plugin" in parts and path.is_file():
+            if rel not in (MARKETPLACE, PLUGIN_JSON):
+                problems.append(f"{rel.as_posix()}: only the manifest goes in .claude-plugin/")
+    return problems, f"ok ({count} paths, none a guard entry names: {', '.join(sorted(guards))})"
+
+
+def _is_results(rel: Path) -> bool:
+    """A run's output, ``evals/results/``, untracked (.gitignore)."""
+    parts = rel.parts
+    return "evals" in parts and "results" in parts[parts.index("evals") + 1:parts.index("evals") + 2]
+
+
+def skill_files(root: Path) -> list[Path]:
+    """Every Markdown file of the skills, SKILL.md first in each."""
+    files = []
+    for skill in SKILLS:
+        directory = root / SKILLS_DIR / skill
+        if (directory / "SKILL.md").is_file():
+            files.append(directory / "SKILL.md")
+        files += sorted((directory / "references").glob("*.md"))
+    return files
+
+
+def check_skills(root: Path, read_only: list[str] | None = None) -> tuple[list[str], str]:
+    problems: list[str] = []
+    directory = root / SKILLS_DIR
+    present = sorted(p.name for p in directory.iterdir() if p.is_dir()) if directory.is_dir() else []
+    if sorted(SKILLS) != present:
+        problems.append(f"{SKILLS_DIR}/: the skills are {present}, not H.4's {sorted(SKILLS)}")
+    lines_total = 0
+    for skill in SKILLS:
+        path = directory / skill / "SKILL.md"
+        rel = path.relative_to(root).as_posix()
+        if not path.is_file():
+            problems.append(f"{rel}: missing")
+            continue
+        text = path.read_text(encoding="utf-8")
+        lines = text.count("\n") + (0 if text.endswith("\n") else 1)
+        lines_total += lines
+        if lines >= SKILL_LINES:
+            problems.append(f"{rel}: {lines} lines; a SKILL.md stays under {SKILL_LINES} (H.4): "
+                            "move detail to references/")
+        try:
+            front, body = parse_front_matter(text)
+        except ValueError as error:
+            problems.append(f"{rel}: the front matter does not read: {error}")
+            continue
+        if front is None:
+            problems.append(f"{rel}: no front matter (--- on the first line)")
+            continue
+        unknown = set(front) - SKILL_KEYS
+        if unknown:
+            problems.append(f"{rel}: unknown front matter keys {sorted(unknown)}")
+        if front.get("name") != skill:
+            problems.append(f"{rel}: name {front.get('name')!r}, not its directory's {skill!r}")
+        description = front.get("description")
+        if not isinstance(description, str) or not description.strip():
+            problems.append(f"{rel}: a description is required")
+        else:
+            listed = description + (" " + front["when_to_use"] if front.get("when_to_use") else "")
+            if len(listed) > DESCRIPTION_LIMIT:
+                problems.append(f"{rel}: the description with when_to_use is {len(listed)} "
+                                f"characters; the listing cuts at {DESCRIPTION_LIMIT}")
+        references = directory / skill / "references"
+        if not references.is_dir() or not any(references.glob("*.md")):
+            problems.append(f"{rel}: no references/ (H.4)")
+        else:
+            linked = {Path(target.split("#")[0]).as_posix() for target in LINK_RE.findall(body)}
+            for reference in sorted(references.glob("*.md")):
+                if f"references/{reference.name}" not in linked:
+                    problems.append(f"{rel}: references/{reference.name} is not linked from it")
+        allowed = front.get("allowed-tools")
+        if skill == "workflow" and read_only is not None:
+            listed = allowed if isinstance(allowed, list) else str(allowed or "").replace(",", " ").split()
+            expected = [TOOL_PREFIX + name for name in read_only]
+            if sorted(listed) != sorted(expected):
+                missing = sorted(set(expected) - set(listed))
+                extra = sorted(set(listed) - set(expected))
+                problems.append(f"{rel}: allowed-tools must be the image's read-only tools (D.6): "
+                                f"missing {missing}, extra {extra}")
+    return problems, f"ok ({len(SKILLS)} skills, {lines_total} lines of SKILL.md)"
+
+
+def named_tools(text: str) -> list[tuple[str, int]]:
+    """The tool names a Markdown text names, each with its line: every
+    ``mcp__plugin_manytalk_image__<tool>``, and every inline code span outside fenced blocks that
+    is a snake_case word."""
+    names = []
+    for number, line in enumerate(text.split("\n"), 1):
+        for match in PREFIXED_RE.finditer(line):
+            names.append((match.group(1), number))
+    for number, line in enumerate(prose(text).split("\n"), 1):
+        for match in CODE_SPAN_RE.finditer(line):
+            content = match.group(2).strip()
+            if SNAKE_RE.fullmatch(content) and content not in NOT_TOOLS:
+                names.append((content, number))
+    return names
+
+
+def check_tools(root: Path, listing: list[dict]) -> tuple[list[str], str]:
+    problems: list[str] = []
+    table = {definition["name"] for definition in listing}
+    files = skill_files(root)
+    if (root / GUIDE).is_file():
+        files.append(root / GUIDE)
+    if (root / EVALS_DIR).is_dir():
+        files += sorted(p for p in (root / EVALS_DIR).rglob("*.md") if not _is_results(p.relative_to(root)))
+    seen = set()
+    for path in files:
+        rel = path.relative_to(root).as_posix()
+        text = path.read_text(encoding="utf-8")
+        for name, line in named_tools(text):
+            if name.endswith("*"):
+                continue
+            seen.add(name)
+            if name not in table:
+                problems.append(f"{rel}:{line}: names the tool {name!r}, which the image's table "
+                                "lacks (manytalk mcp --list-tools)")
+    for mocks in sorted((root / EVALS_DIR).rglob("mocks")) if (root / EVALS_DIR).is_dir() else []:
+        server = mocks / SERVER
+        if not server.is_dir():
+            continue
+        for mock in sorted(server.glob("*.md")):
+            if mock.name.startswith("_"):
+                continue
+            if mock.stem not in table:
+                problems.append(f"{mock.relative_to(root).as_posix()}: mocks {mock.stem!r}, which "
+                                "the image's table lacks")
+    return problems, f"ok ({len(table)} tools in the image, {len(seen & table)} named)"
+
+
+def check_generated(root: Path, listing: list[dict], facts: ServerFacts, toolset: int,
+                    write: bool) -> tuple[list[str], str]:
+    problems: list[str] = []
+    for rel, text in ((TOOLS_MD, render_tools_md(listing, toolset, facts.resources,
+                                                  facts.templates)),
+                      (TOOLS_JSON, render_tools_json(listing))):
+        path = root / rel
+        if write:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="\n")
+        elif not path.is_file() or path.read_text(encoding="utf-8") != text:
+            problems.append(f"{rel}: not the rendering of the image's table: run "
+                            "python3 tools/plugin_check.py --write")
+    return problems, "written" if write else "ok (tools.md and _tools.json current)"
+
+
+def check_scratch(root: Path, write: bool) -> tuple[list[str], str]:
+    """The scratch project's script, every case's copy and the agent mock's sources: renderings of
+    ``examples/shapes``."""
+    problems: list[str] = []
+    try:
+        script = render_scaffold(root)
+        server_path = root / SERVER_MOCK
+        server = render_server_mock(root, server_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return [str(error)], ""
+    targets = [(SCAFFOLD, script)]
+    targets += [((case / SCAFFOLD.name).relative_to(root), script) for case in scaffold_cases(root)]
+    targets.append((SERVER_MOCK, server))
+    for rel, text in targets:
+        path = root / rel
+        if write:
+            path.write_text(text, encoding="utf-8", newline="\n")
+            if path.suffix == ".sh":
+                path.chmod(0o755)
+        elif not path.is_file() or path.read_text(encoding="utf-8") != text:
+            problems.append(f"{rel}: not the rendering of {SCRATCH_SOURCE}: run "
+                            "python3 tools/plugin_check.py --write")
+    verb = "written" if write else "ok"
+    return problems, (f"{verb} (the scratch project's script, {len(targets) - 2} case copies and "
+                      "the agent mock's sources)")
+
+
+@dataclass
+class Example:
+    file: str
+    line: int
+    kind: str  # run, refused, tonel
+    source: str
+    expected: list[str]
+
+
+def examples_in(root: Path) -> list[Example]:
+    """The examples the skills mark: ```smalltalk run```, ```smalltalk refused```, ```tonel```."""
+    found = []
+    for path in skill_files(root):
+        rel = path.relative_to(root).as_posix()
+        for info, body, line in fenced_blocks(path.read_text(encoding="utf-8")):
+            words = info.split()
+            if words[:2] == ["smalltalk", "run"] or words[:2] == ["smalltalk", "refused"]:
+                lines = body.rstrip("\n").split("\n")
+                expected: list[str] = []
+                while lines and EXPECT_RE.match(lines[-1]):
+                    expected.insert(0, EXPECT_RE.match(lines.pop()).group(1).replace('""', '"'))
+                found.append(Example(rel, line, words[1], "\n".join(lines).strip(), expected))
+            elif words[:1] == ["tonel"]:
+                found.append(Example(rel, line, "tonel", body, []))
+    return found
+
+
+def _normalise(text: str) -> list[str]:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n").split("\n")
+    return [line.rstrip() for line in lines]
+
+
+def run_example(binary: Binary, image: Path, example: Example, scratch: Path) -> str | None:
+    """None when the example shows what the binary does, else the difference."""
+    where = f"{example.file}:{example.line}"
+    if example.kind in ("run", "refused"):
+        if not example.expected:
+            return f"{where}: a `smalltalk {example.kind}` example shows no \"=> …\" line"
+        if not example.source:
+            return f"{where}: an example with nothing to evaluate"
+        try:
+            done = binary.run("run", "--image", str(image), "--eval", example.source, timeout=60)
+        except subprocess.TimeoutExpired:
+            return f"{where}: manytalk run --eval did not end within 60 s"
+        if example.kind == "run":
+            if done.returncode != 0:
+                return (f"{where}: exit status {done.returncode}, not 0: "
+                        f"{done.stderr.strip()[-400:]}")
+            actual = _normalise(done.stdout) if done.stdout.strip() else []
+            if actual != [line.rstrip() for line in example.expected]:
+                return f"{where}: printed {actual!r}, the example shows {example.expected!r}"
+            return None
+        if done.returncode == 0:
+            return f"{where}: evaluated (exit 0, {done.stdout.strip()!r}); the example shows it refused"
+        missing = [text for text in example.expected if text not in done.stderr]
+        if missing:
+            return (f"{where}: standard error lacks {missing!r}: {done.stderr.strip()[-400:]!r}")
+        return None
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", f"{example.file}-{example.line}")
+    package = scratch / f"tonel-{slug}"
+    directory = package / "Example"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "package.st").write_text("Package { #name : #Example }\n", encoding="utf-8")
+    match = re.search(r"#name\s*:\s*#?'?([A-Za-z0-9_]+)", example.source)
+    stem = match.group(1) if match else "Example"
+    extension = re.search(r"^\s*Extension\s*\{", example.source, re.MULTILINE)
+    suffix = "extension.st" if extension else "class.st"
+    (directory / f"{stem}.{suffix}").write_text(example.source + "\n", encoding="utf-8")
+    done = binary.run("inspect", str(package), timeout=60)
+    if done.returncode != 0:
+        return f"{where}: the Tonel example does not read: {done.stderr.strip()[-400:]}"
+    return None
+
+
+def check_examples(root: Path, binary: Binary, image: Path, scratch: Path,
+                   jobs: int) -> tuple[list[str], str]:
+    examples = examples_in(root)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        results = list(pool.map(lambda e: run_example(binary, image, e, scratch), examples))
+    problems = [result for result in results if result]
+    counts = {kind: sum(1 for e in examples if e.kind == kind) for kind in ("run", "refused", "tonel")}
+    return problems, (f"ok ({counts['run']} run, {counts['refused']} refused, "
+                      f"{counts['tonel']} Tonel examples)")
+
+
+def check_instructions(root: Path, facts: ServerFacts) -> tuple[list[str], str, int]:
+    problems: list[str] = []
+    text = facts.instructions
+    match = WORKSPACE_VERSION_RE.search(text)
+    toolset = int(match.group(1)) if match else 0
+    if len(text) > INSTRUCTIONS_LIMIT:
+        problems.append(f"the server's instructions are {len(text)} characters; E.9's bound is "
+                        f"{INSTRUCTIONS_LIMIT}")
+    if not match:
+        problems.append("the server's instructions do not end with their toolset: cut, or changed "
+                        f"(…{text[-80:]!r})")
+    for skill in re.findall(rf"\b{NAME}:([a-z-]+)", text):
+        if skill not in SKILLS or not (root / SKILLS_DIR / skill / "SKILL.md").is_file():
+            problems.append(f"the server's instructions name the skill {NAME}:{skill}, which the "
+                            "plugin lacks")
+    if f"{NAME}:workflow" not in text:
+        problems.append(f"the server's instructions do not name the {NAME}:workflow skill (E.9)")
+    version = workspace_version(root)
+    if facts.version != version:
+        problems.append(f"the server's version is {facts.version!r}, the workspace's {version!r}")
+    return problems, (f"ok ({len(text)} of {INSTRUCTIONS_LIMIT} characters under a project, "
+                      f"toolset {toolset}, {len(facts.resources)} resources and "
+                      f"{len(facts.templates)} templates)"), toolset
+
+
+def eval_cases(root: Path) -> list[Path]:
+    """The case directories: those under evals/ holding a prompt.md or a case.yaml."""
+    base = root / EVALS_DIR
+    if not base.is_dir():
+        return []
+    cases = set()
+    for name in ("prompt.md", "case.yaml"):
+        for path in base.rglob(name):
+            rel = path.relative_to(root)
+            if not _is_results(rel) and "mocks" not in rel.parts:
+                cases.add(path.parent)
+    return sorted(cases)
+
+
+def check_evals(root: Path, binary: Binary | None, kernel: Path | None,
+                scratch: Path | None) -> tuple[list[str], str]:
+    problems: list[str] = []
+    cases = eval_cases(root)
+    if not cases:
+        return [f"{EVALS_DIR}/: no eval case (H.5)"], ""
+    scaffolds = 0
+    scripts: list[Path] = []
+    for case in cases:
+        rel = case.relative_to(root).as_posix()
+        front: dict = {}
+        prompt = case / "prompt.md"
+        if prompt.is_file():
+            try:
+                parsed, body = parse_front_matter(prompt.read_text(encoding="utf-8"))
+            except ValueError as error:
+                problems.append(f"{rel}/prompt.md: the front matter does not read: {error}")
+                continue
+            front = parsed or {}
+            unknown = set(front) - PROMPT_KEYS
+            if unknown:
+                problems.append(f"{rel}/prompt.md: unknown front matter keys {sorted(unknown)}")
+            if not body.strip():
+                problems.append(f"{rel}/prompt.md: no prompt")
+        config: dict = {}
+        if (case / "case.yaml").is_file():
+            try:
+                config = parse_yaml((case / "case.yaml").read_text(encoding="utf-8").split("\n"))
+            except ValueError as error:
+                problems.append(f"{rel}/case.yaml: does not read: {error}")
+                continue
+            for key in ("schema_version", "name"):
+                if key not in config:
+                    problems.append(f"{rel}/case.yaml: {key} is required")
+        graders = sorted((case / "graders").glob("*.md")) if (case / "graders").is_dir() else []
+        if not graders and not config.get("graders"):
+            problems.append(f"{rel}: no grader")
+        for grader in graders:
+            try:
+                parsed, _ = parse_front_matter(grader.read_text(encoding="utf-8"))
+            except ValueError as error:
+                problems.append(f"{rel}/graders/{grader.name}: does not read: {error}")
+                continue
+            parsed = parsed or {}
+            if parsed.get("type") not in GRADER_TYPES:
+                problems.append(f"{rel}/graders/{grader.name}: type {parsed.get('type')!r} is not "
+                                f"one of {sorted(GRADER_TYPES)}")
+            unknown = set(parsed) - GRADER_KEYS
+            if unknown:
+                problems.append(f"{rel}/graders/{grader.name}: unknown keys {sorted(unknown)}")
+        context = config.get("context")
+        script = context.get("scaffold_script") if isinstance(context, dict) else None
+        if script:
+            if not (case / script).is_file():
+                problems.append(f"{rel}/case.yaml: the scaffold script {script!r} is missing")
+            elif script != SCAFFOLD.name:
+                scripts.append(case / script)
+    # The scratch project's script once (every case's copy is it: check_scratch), and any other.
+    if binary is not None and kernel is not None and scratch is not None:
+        for script_path in [root / SCAFFOLD, *scripts]:
+            if not script_path.is_file():
+                continue
+            scaffolds += 1
+            problem = run_scaffold(binary, kernel, script_path,
+                                   scratch / f"scaffold-{scaffolds}")
+            if problem:
+                problems.append(f"{script_path.relative_to(root).as_posix()}: {problem}")
+    for mocks in sorted((root / EVALS_DIR).rglob("mocks")):
+        for mock in sorted(mocks.rglob("*.md")):
+            if ".replay" in mock.parts or "fixtures" in mock.parts:
+                continue
+            try:
+                parsed, _ = parse_front_matter(mock.read_text(encoding="utf-8"))
+            except ValueError as error:
+                problems.append(f"{mock.relative_to(root).as_posix()}: does not read: {error}")
+                continue
+            unknown = set(parsed or {}) - MOCK_KEYS
+            if unknown:
+                problems.append(f"{mock.relative_to(root).as_posix()}: unknown keys {sorted(unknown)}")
+    note = f"ok ({len(cases)} cases"
+    note += f", {scaffolds} scaffolded projects built)" if binary is not None else ")"
+    return problems, note
+
+
+def run_scaffold(binary: Binary, kernel: Path, script: Path, workspace: Path) -> str | None:
+    """Run a case's scaffold script in an empty directory, as ``claude plugin eval --scaffold``
+    runs it, and build the project it makes."""
+    shutil.rmtree(workspace, ignore_errors=True)
+    workspace.mkdir(parents=True)
+    bash = shutil.which("bash")
+    if bash is None:
+        return "no bash to run it"
+    home = workspace.parent / f"{workspace.name}-home"
+    home.mkdir(exist_ok=True)
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(home), "TERM": "dumb",
+           "TMPDIR": str(workspace.parent)}
+    done = subprocess.run([bash, str(script)], cwd=workspace, env=env, capture_output=True,
+                          text=True, timeout=120)
+    if done.returncode != 0:
+        return f"exit status {done.returncode}: {done.stderr.strip()[-300:]}"
+    if not (workspace / "project.st").is_file():
+        return "made no project.st"
+    built = binary.run("build", "--project", str(workspace), "--kernel", str(kernel), timeout=300)
+    if built.returncode != 0:
+        return f"manytalk build --project failed: {built.stderr.strip()[-400:]}"
+    return None
+
+
+def check_validate(root: Path) -> tuple[list[str], str]:
+    if os.environ.get("MT_PLUGIN_VALIDATE") != "1":
+        return [], ("skipped: MT_PLUGIN_VALIDATE=1 runs claude plugin validate --strict, the "
+                    "administrator's opt-in (no automatic check runs claude)")
+    claude = shutil.which("claude")
+    if claude is None:
+        return ["MT_PLUGIN_VALIDATE=1, and no claude on PATH"], ""
+    problems = []
+    for target in (MARKETPLACE_DIR, PLUGIN_DIR):
+        done = subprocess.run([claude, "plugin", "validate", "--strict", str(root / target)],
+                              capture_output=True, text=True, timeout=300)
+        if done.returncode != 0:
+            problems.append(f"claude plugin validate --strict {target}: exit status "
+                            f"{done.returncode}: {(done.stdout + done.stderr).strip()[-800:]}")
+    return problems, "ok (claude plugin validate --strict: the marketplace and the plugin)"
+
+
+# --- Main ----------------------------------------------------------------------------------------
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--manytalk", type=Path)
+    parser.add_argument("--image", type=Path)
+    parser.add_argument("--kernel", type=Path)
+    parser.add_argument("--write", action="store_true")
+    parser.add_argument("--static", action="store_true")
+    parser.add_argument("--jobs", type=int, default=4)
+    args = parser.parse_args(argv)
+    root = args.root.resolve()
+    report = Report()
+
+    if args.static:
+        for name, check in (("manifests", check_manifests), ("layout", check_layout),
+                            ("skills", check_skills)):
+            problems, note = check(root)
+            report.add(name, problems, note)
+        report.add("scratch", *check_scratch(root, args.write))
+        problems, note = check_evals(root, None, None, None)
+        report.add("evals", problems, note)
+        report.add("validate", *check_validate(root))
+        report.print()
+        return 1 if report.failed else 0
+
+    binary_path = (args.manytalk or root / "target" / "debug" / "manytalk").resolve()
+    if not binary_path.is_file():
+        print(f"plugin_check: no manytalk binary at {binary_path} (build it, or give --manytalk; "
+              "--static checks without it)", file=sys.stderr)
+        return 2
+    binary = Binary(binary_path)
+    kernel = (args.kernel or root / "corpus").resolve()
+    with tempfile.TemporaryDirectory(prefix="plugin-check-") as temporary:
+        scratch = Path(temporary)
+        image = args.image.resolve() if args.image else None
+        if image is None:
+            image = scratch / "kernel.mtimage"
+            built = binary.run("build", str(kernel), "-o", str(image), timeout=600)
+            if built.returncode != 0:
+                print(f"plugin_check: building a fresh image failed: {built.stderr.strip()[-500:]}",
+                      file=sys.stderr)
+                return 2
+        try:
+            listing = tool_listing(binary, image)
+            stdio_limit = int(evaluate(binary, image, "McpEndpoint stdioTimeoutMaximum"))
+            facts = server_facts(binary, kernel, scratch)
+        except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+            print(f"plugin_check: the image did not answer: {error}", file=sys.stderr)
+            return 2
+        read_only = [d["name"] for d in listing if d.get("annotations", {}).get("readOnlyHint")]
+        problems, note, toolset = check_instructions(root, facts)
+        report.add("manifests", *check_manifests(root, stdio_limit))
+        report.add("layout", *check_layout(root))
+        report.add("skills", *check_skills(root, read_only))
+        report.add("instructions", problems, note)
+        report.add("generated", *check_generated(root, listing, facts, toolset, args.write))
+        report.add("tools", *check_tools(root, listing))
+        report.add("examples", *check_examples(root, binary, image, scratch, args.jobs))
+        report.add("scratch", *check_scratch(root, args.write))
+        report.add("evals", *check_evals(root, binary, kernel, scratch))
+        report.add("validate", *check_validate(root))
+    report.print()
+    return 1 if report.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
