@@ -365,7 +365,7 @@ Working names, settled before the merge: `RemoteObject`, the stand-ins' protocol
 the façade `Tessera` as TESSERA's text writes it (`Tessera atomicOn: stock requestId: orderId do:
 […]`, `Tessera outbox enqueue:`), the packages `Tessera-*`.
 
-## Implementation notes of slice tessera-hood-standin (H1, part A: the mechanism; 2026-11-24 22:50 to 23:5x)
+## Implementation notes of slice tessera-hood-standin (H1, part A: the mechanism; 2026-11-24 22:50 to 23:31)
 
 Built on the slice's branch from `TESSERA` 664f1543; ADR-001's amendment and ADR-005's notes of
 runtime layout version 11 record the header and the layout.
@@ -443,3 +443,14 @@ runtime layout version 11 record the header and the layout.
   kernel image (the header and body, the hits and the forwards in ordinary execution, inside
   `Transaction atomic:` and under both Level 0 forms, whose attempts are accepted and dropped by
   guards with the same answers, the maker's refusals), the corpus's `RemoteStandInTest`.
+- **Checks** (targeted, D137; 23:00 to 23:30): the tests of `mt-core`, `mt-values`,
+  `mt-authority`, `mt-heap`, `mt-boot`, `mt-interp`, `manytalk`'s `cli` and `fixpoint`; clippy and
+  rustdoc with `-D warnings` for those crates; `docs_check`, `corpus_syntax`,
+  `conformance_sync --check`, `spec_matrix --check`; Kernel-Tests (1,048 tests, 17 skipped for
+  `fault-injection`) and Conformance-Execution (19) under the reference executor, `--parallel`,
+  `--level0` and `--level0=broad`, Kernel-Tests under `--gc-frozen-code on`, and
+  `RemoteStandInTest` on a `frozen-verify` build under `--gc-frozen-code on` and
+  `MANYTALK_GC_STRESS=200` on both executors — all green.
+- **Not in part A** (the brief's part B): the receiver kind of both compilers below
+  `RemoteObject`, `PackageManager`'s texts, R-1-01's documents beyond the matrix's renamed leg,
+  the architecture, glossary and conventions texts on two roots, the CHANGELOG line.
