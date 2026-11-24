@@ -229,14 +229,13 @@ Behavior >> privateAddSelector: aSymbol withMethod: aCompiledMethod [
 	an ancestor of its class and stores only into instance variables it has (§28.3: active
 	storage safety; the administrator's decision D141); with ProtectedSemanticsError when aSymbol
 	is a protected semantic operation of a value class; TransactionEffectError inside a
-	transaction. The announcing
-	primAddSelector:withMethod: and addSelector:withMethod: (System) call me and then announce the
-	change to SystemChangeNotifier (ADR-017 J; ADR-035 K.2, slice WS-MV1); the boot's load step and
-	PackageManager's class definitions, whose own record covers the installation, call me alone.
-	Since the review of slice WS-MV1 (M1) the primitive installs only inside the build's load step or
-	for a sender in one of those classes (isCodeModifyingCaller:, mt_interp's
-	CODE_MODIFYING_CLASSES); sent by anything else, it fails before effect and I announce the change
-	as primAddSelector:withMethod: does."
+	transaction. The announcing primAddSelector:withMethod: and addSelector:withMethod: (System)
+	call me and then announce the change to SystemChangeNotifier (ADR-017 J; ADR-035 K.2, slice
+	WS-MV1); the boot's load step and PackageManager's class definitions, whose own record covers
+	the installation, call me alone. Since the review of slice WS-MV1 (M1) the primitive installs
+	only inside the build's load step or for a sender in one of those classes
+	(isCodeModifyingCaller:, mt_interp's CODE_MODIFYING_CLASSES); sent by anything else, it fails
+	before effect and I announce the change as primAddSelector:withMethod: does."
 	<primitive: #behaviorInstallMethod>
 	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primAddSelector: aSymbol withMethod: aCompiledMethod ].
 	^ self error: 'cannot install ', aSymbol printString, ' in ', self name
@@ -260,7 +259,10 @@ Behavior class >> isCodeModifyingCaller: aContextOrNil [
 	Behavior, Class, ValueClass, SystemDictionary and PackageManager, either side (ADR-035 K.2;
 	slice WS-MV1, the review's M1; the primitives' own check is mt_interp's code_change_permitted,
 	CODE_MODIFYING_CLASSES). A private method's body asks it when its primitive failed: for any
-	other sender the primitive refused, and the body announces the change instead."
+	other sender the primitive refused, and the body announces the change instead. It goes by the
+	class's name, the primitives by identity (the kernel's classes' indices): a sender of a class
+	merely named so is refused by the primitive and, passing here, ends in the body's error — the
+	change refused, never made unannounced."
 	| var code class |
 	aContextOrNil isNil ifTrue: [ ^ false ].
 	code := aContextOrNil method.

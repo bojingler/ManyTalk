@@ -291,6 +291,50 @@ SystemChangeNotifierTest >> testAChangeNoRecordAnnouncesIsAGapAtTheFirstFlush [
 ]
 
 { #category : #'tests - primitives' }
+SystemChangeNotifierTest >> testALateRecordDoesNotHideALaterSilentChange [
+	"The re-check of slice WS-MV1's review: a flush inside a class sequence — three advances made, their one record still on its way, here on a notifier of the test's own — publishes them as a gap; when the record comes, the advances it made before that flush are taken off that gap, not counted again, so that a later change no record announces is still a gap at the gate's next flush."
+	| var notifier var queue var before var items |
+	self sneakInstall: #unannounced.
+	[ notifier := SystemChangeNotifier new.
+	  queue := SharedQueue new: 16.
+	  notifier subscribeCountingGaps: queue reference.
+	  before := RuntimeDiagnostics codeModificationEpoch.
+	  self sneakInstall: #unannounced.
+	  self sneakInstall: #unannounced.
+	  self sneakInstall: #unannounced.
+	  notifier flush.
+	  self assert: #(3) equals: (self drain: queue) asArray.
+	  notifier changed: (SystemChange kind: #classDefined className: #SystemChangeFixture side: nil selector: nil epoch: RuntimeDiagnostics codeModificationEpoch method: nil previous: nil package: nil since: before advances: 3).
+	  self drain: queue.
+	  self sneakInstall: #unannounced.
+	  notifier flush.
+	  self assert: #(1) equals: (self drain: queue) asArray ]
+		ensure: [ self removeSneak ]
+]
+
+{ #category : #'tests - primitives' }
+SystemChangeNotifierTest >> testAClassMerelyNamedBehaviorIsNotExempt [
+	"The re-check of slice WS-MV1's review: the primitives' exemption compares the sender's class with the kernel's own classes by identity (their class indices), so a method of a class defined at run time under the name Behavior that sends a private method does not change code silently: the change is refused (or announced), never made unannounced."
+	| fake queue var outcome var items |
+	fake := Behavior primDefine: { #name -> #Behavior. #superclass -> #IdentityObject. #category -> #'Kernel-Tests'. #package -> #'Kernel-Tests' }.
+	fake addSelector: #sneak:with: withMethod: (Compiler compile: 'sneak: aSelector with: aMethod ^ SystemChangeFixture privateAddSelector: aSelector withMethod: aMethod' in: fake classified: #probes).
+	queue := SharedQueue new: 16.
+	SystemChangeNotifier subscribeCountingGaps: queue reference.
+	[ SystemChangeNotifier flush.
+	  self drain: queue.
+	  outcome := [ fake basicNew sneak: #namedBehavior with: SystemChangeFixture >> #original. #done ] on: Error do: [ :error | error return: #refused ].
+	  SystemChangeNotifier flush.
+	  items := self drain: queue.
+	  self assert: ((outcome == #refused and: [ (SystemChangeFixture includesSelector: #namedBehavior) not ])
+		or: [ items anySatisfy: [ :each | (each isKindOf: SystemChange) and: [ each selector == #namedBehavior ] ] ]).
+	  self deny: (items anySatisfy: [ :each | each isInteger ]) ]
+		ensure: [
+			SystemChangeNotifier unsubscribe: queue reference.
+			(SystemChangeFixture includesSelector: #namedBehavior) ifTrue: [ SystemChangeFixture removeSelector: #namedBehavior ].
+			SystemChangeNotifier flush ]
+]
+
+{ #category : #'tests - primitives' }
 SystemChangeNotifierTest >> testAProgramsPrivateSendIsAnnounced [
 	"The review of slice WS-MV1, M1: the private primitive methods change code unannounced only inside the build's load step or for the code-modifying classes' methods (Behavior isCodeModifyingCaller:, mt_interp's code_change_permitted); a program's own send — this test's — is announced as the primitive's own selector announces it."
 	| name changes |

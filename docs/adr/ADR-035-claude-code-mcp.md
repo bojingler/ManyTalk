@@ -4208,6 +4208,27 @@ Checks of the fixes: the image suite once under the reference executor, the chan
 `--parallel`, `cargo test -p mt-interp`, `manytalk`'s affected tests, clippy and rustdoc for
 `mt-interp` and `manytalk`, `tools/docs_check.py`.
 
+**The re-check's two points** (2026-11-24 13:36).
+
+- *A late record no longer hides a later silent change.* A flush can land while a record is on its
+  way — inside `PackageManager`'s class sequence, whose advances come before its one record — and
+  publish its advances as a gap; counting them again when the record came let a later change no
+  record announces net to nothing at the gate's flush. The notifier keeps what it published as gaps
+  (`gapped`), and a record whose epoch before is older than the last check takes the advances it
+  made before that check off it instead of counting them again (`SystemChangeNotifier >>
+  account:`; `SystemChangeNotifierTest >> testALateRecordDoesNotHideALaterSilentChange`).
+- *The exemption goes by identity.* `code_change_permitted` compares the sending method's class —
+  a metaclass's instance side — by its class index with the kernel's own five classes, read from
+  the globals at the run's first code-modification primitive, before anything could rebind one of
+  their names; a class merely named `Behavior` is refused
+  (`testAClassMerelyNamedBehaviorIsNotExempt`).
+  The bodies' `isCodeModifyingCaller:` still goes by name, so such a sender ends in the body's
+  error: refused, never unannounced.
+- *What still reaches the exemption*: an application's extension methods on those kernel classes,
+  and a method an evaluation installs into one of them (`Behavior addSelector:withMethod:`, itself
+  announced), may send a private method silently. Their changes show as a gap at the first flush,
+  which WS-MV3's gate treats as pending (the reviewer confirmed it).
+
 ## Implementation notes of slice WS-MV3 (2026-11-24)
 
 K.9's WS-MV3 row (the administrator's decision D140: K1 (b), K2 (a), K3 (a), K4 (a)): Claude Code's
