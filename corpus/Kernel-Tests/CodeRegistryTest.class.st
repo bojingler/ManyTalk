@@ -212,7 +212,7 @@ CodeRegistryTest >> testTheBoundsCoarsenToTheClassThenDropTheOldestImplicit [
 
 { #category : #'tests - bounds' }
 CodeRegistryTest >> testAFullQueueIsToldByOneGapMark [
-	"K.2: a dependent holds at most its queue's capacity of undelivered notices — a workspace's noticeLimit —; beyond, one gap mark, put once there is room, says that more changed."
+	"K.2: a dependent holds at most its queue's capacity of undelivered notices — a workspace's noticeLimit —; the queue keeps its last place for a gap mark, put at once when a notice does not fit (the review of slice WS-MV1, m1), and what it misses after that is told by a further mark once there is room."
 	| small smallDependent var items |
 	small := SharedQueue new: 2.
 	smallDependent := CodeDependent workspace: 'w', (Array new: 1) identityHash printString notifying: small reference.
@@ -223,6 +223,8 @@ CodeRegistryTest >> testAFullQueueIsToldByOneGapMark [
 	  self install: #full3.
 	  items := self drain: small.
 	  self assert: 2 equals: items size.
+	  self assert: #full1 equals: (items first at: 2) selector.
+	  self assert: 1 equals: items last.
 	  SystemChangeNotifier flush.
 	  items := self drain: small.
 	  self assert: #(1) equals: items asArray ]
@@ -249,15 +251,55 @@ CodeRegistryTest >> testRegistrationsEndWithTheirTargetOrTheirOwner [
 
 { #category : #'tests - ending' }
 CodeRegistryTest >> testAChangeNoRecordAnnouncesIsAGapForEveryDependent [
-	"The backstop (K.2): a change through a private primitive method announces nothing; the notifier's second flush tells every dependent by a gap mark, so that it reads again what it depends on."
-	| items |
+	"The backstop (K.2): a change through a primitive method a program compiled under its own name announces nothing; the notifier's first flush that sees it tells every dependent by a gap mark (the review of slice WS-MV1, M1), so that it reads again what it depends on."
+	| var items |
 	(CodeAspect wholeClass: #SystemChangeFixture) addDependent: dependent.
-	SystemChangeNotifier flush.
-	SystemChangeNotifier flush.
-	self drain.
-	SystemChangeFixture privateAddSelector: #unannounced withMethod: SystemChangeFixture >> #original.
-	SystemChangeNotifier flush.
-	SystemChangeNotifier flush.
-	items := self drain.
-	self assert: #(1) equals: items asArray
+	[ SystemChangeFixture class
+		addSelector: #sneakInstall:with:
+		withMethod: (Compiler compile: 'sneakInstall: aSelector with: aMethod <primitive: #behaviorInstallMethod> ^ nil' in: SystemChangeFixture class classified: #probes).
+	  SystemChangeNotifier flush.
+	  self drain.
+	  SystemChangeFixture sneakInstall: #unannounced with: SystemChangeFixture >> #original.
+	  SystemChangeNotifier flush.
+	  items := self drain.
+	  self assert: #(1) equals: items asArray ]
+		ensure: [ (SystemChangeFixture class includesSelector: #sneakInstall:with:) ifTrue: [ SystemChangeFixture class removeSelector: #sneakInstall:with: ] ]
+]
+
+{ #category : #'tests - aspects' }
+CodeRegistryTest >> testAClassRecordTouchesTheListsOfItsMethods [
+	"The review of slice WS-MV1, m2: a class's definition, new version or removal adds, replaces or removes methods, so its record touches the implementors, senders and references lists those methods are in — here SystemChangeFixture's: the implementors of #original, the senders of what #original names —, the new version's replaced class's as well."
+	| defined versioned |
+	defined := CodeAspect aspectsTouchedBy: (SystemChange kind: #classDefined ofClass: SystemChangeFixture replacing: nil since: 0 advances: 1) packageOf: [ :each | nil ].
+	self assert: (defined includes: (CodeAspect implementorsOf: #original)).
+	self assert: (defined includes: (CodeAspect implementorsOf: #classOriginal)).
+	versioned := CodeAspect aspectsTouchedBy: (SystemChange kind: #classVersioned ofClass: ServiceSubscriberFixture replacing: SystemChangeFixture since: 0 advances: 1) packageOf: [ :each | nil ].
+	self assert: (versioned includes: (CodeAspect implementorsOf: #original)).
+	self assert: (versioned includes: (CodeAspect implementorsOf: #systemChanged:)).
+	self assert: (versioned includes: (CodeAspect sendersOf: #note:)).
+	self deny: ((CodeAspect aspectsTouchedBy: (SystemChange kind: #classChanged ofClass: SystemChangeFixture since: 0 advances: 1) packageOf: [ :each | nil ]) includes: (CodeAspect implementorsOf: #original))
+]
+
+{ #category : #'tests - delivery' }
+CodeRegistryTest >> testTheDependentIsTheView [
+	"K.2 (the review of slice WS-MV1, m4): a tab's views are dependents of their own — one view's removeDependent: never drops another view's registration, each view's notice names it —, counted within the tab's limit, and releasing the tab ends every view's."
+	| number left right aspect var items |
+	number := (Array new: 1) identityHash.
+	left := CodeDependent tab: number view: 'left' notifying: queue reference.
+	right := CodeDependent tab: number view: #right notifying: queue reference.
+	aspect := CodeAspect method: #registered class: #SystemChangeFixture side: #instance.
+	[ aspect addDependent: left.
+	  aspect addDependent: right.
+	  aspect removeDependent: left.
+	  self install: #registered.
+	  items := self drain.
+	  self assert: 1 equals: items size.
+	  self assert: 'right' equals: (items first at: 4).
+	  self assert: (SystemChangeNotifier registrationOf: aspect for: left) isNil.
+	  self assert: (SystemChangeNotifier registrationOf: aspect for: right) notNil.
+	  (CodeAspect wholeClass: #SystemChangeFixture) addDependent: left.
+	  self assert: { { #method. 1 }. { #class. 1 } } equals: ((SystemChangeNotifier registrationsOf: left owner) collect: [ :each | each asArray ]) asArray.
+	  SystemChangeNotifier releaseDependent: (CodeDependent tab: number notifying: queue reference).
+	  self assert: #() equals: (SystemChangeNotifier registrationsOf: left owner) ]
+		ensure: [ SystemChangeNotifier releaseDependent: left owner ]
 ]

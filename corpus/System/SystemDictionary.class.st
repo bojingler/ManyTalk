@@ -73,8 +73,11 @@ SystemDictionary >> primAt: aSymbol put: anObject [
 { #category : #private }
 SystemDictionary >> privateAt: aSymbol put: anObject [
 	"The binding-modification primitive of at:put:, without the announcement: what primAt:put:
-	announces; called by anything else, the notifier reports its epoch as a gap (slice WS-MV1)."
+	announces (slice WS-MV1). Since the review's M1 the primitive binds only inside the build's
+	load step or for a sender in the code-modifying classes (Behavior isCodeModifyingCaller:);
+	sent by anything else, it fails before effect and I announce as primAt:put: does."
 	<primitive: #globalAtPut>
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primAt: aSymbol put: anObject ].
 	^ self error: 'cannot bind ', aSymbol printString
 ]
 
@@ -307,7 +310,9 @@ SystemDictionary >> privateRemoveKey: aSymbol [
 	removed class stays reachable through its instances and the methods that name it. Answers the
 	value that was bound. KeyNotFound for an unbound name; TransactionEffectError inside a
 	transaction. primRemoveKey: and the public removeKey: announce the removal (#classRemoved for
-	a class); this primitive method does not."
+	a class); this primitive method does not, and sent from elsewhere outside the load step it
+	announces as primRemoveKey: does (the review's M1)."
 	<primitive: #globalRemove>
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primRemoveKey: aSymbol ].
 	^ KeyNotFound signalFor: aSymbol
 ]

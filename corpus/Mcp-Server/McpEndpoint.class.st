@@ -2160,7 +2160,7 @@ McpEndpoint >> summaryOfRecovery: aReport [
 
 { #category : #journal }
 McpEndpoint >> textOfRecovery: aReport [
-	"A recovery's report as lines for the model."
+	"A recovery's report as lines for the model: the files, the methods installed again, the entries offered, and — since the review of slice WS-MV1 (m5), now that an evaluation's primDefine:, primBind and kin announce and leave #installed entries — the changes of classes and globals recovery does not make again, notRecovered, at most notRecoveredListed of them, and the evaluations no entry itemizes."
 	| text files count |
 	files := aReport at: 'files' ifAbsent: [ nil ].
 	count := [ :key | (files isKindOf: Dictionary) ifTrue: [ (files at: key ifAbsent: [ #() ]) size ] ifFalse: [ 0 ] ].
@@ -2174,10 +2174,26 @@ Offered (replay_entry { seq } or replay_unit { unit }; an evaluation is never ru
 		((offered values reject: [ :each | replayed includes: (each at: 'seq') ]) sorted: [ :a :b | (a at: 'seq') <= (b at: 'seq') ]) do: [ :each |
 			text nextPutAll: '
   seq '; nextPutAll: (each at: 'seq') printString; nextPutAll: ' unit '; nextPutAll: (each at: 'unit') printString; nextPutAll: ' '; nextPutAll: (self textOfOffer: each) ] ].
+	(aReport at: 'notRecovered' ifAbsent: [ #() ]) isEmpty ifFalse: [ | listed |
+		listed := aReport at: 'notRecovered'.
+		text nextPutAll: '
+Not recovered — classes and globals evaluations declared, defined, changed, bound or removed, which recovery does not make again (make them again if you need them):'.
+		(listed copyFrom: 1 to: (listed size min: self class notRecoveredListed)) do: [ :each |
+			text nextPutAll: '
+  seq '; nextPutAll: (each at: 'seq' ifAbsent: [ '?' ]) printString; nextPutAll: ' '; nextPutAll: (each at: 'kind' ifAbsent: [ '' ]) asString; nextPutAll: ' '; nextPutAll: ((each at: 'className' ifAbsent: [ '' ]) ifNil: [ '' ]) asString ].
+		listed size > self class notRecoveredListed ifTrue: [
+			text nextPutAll: '
+  and '; nextPutAll: (listed size - self class notRecoveredListed) printString; nextPutAll: ' more (rewind_image''s structured report lists them)' ] ].
 	(aReport at: 'untracked' ifAbsent: [ #() ]) isEmpty ifFalse: [
 		text nextPutAll: '
 Evaluations that changed code through a primitive, which no entry itemizes (re-run them if needed): seq '; nextPutAll: ((aReport at: 'untracked') inject: '' into: [ :all :each | all isEmpty ifTrue: [ each printString ] ifFalse: [ all, ', ', each printString ] ]) ].
 	^ text contents
+]
+
+{ #category : #constants }
+McpEndpoint class >> notRecoveredListed [
+	"How many of a recovery's not-recovered changes its text lists (the review of slice WS-MV1, m5)."
+	^ 20
 ]
 
 { #category : #journal }

@@ -46,8 +46,10 @@ ValueClass class >> privateNamed: aSymbol fields: fieldSymbols equalityKey: keyS
 	signalled and no class exists. Forbidden inside a transaction (code modification, §28.3).
 	The announcing primNamed:fields:equalityKey:constraints: and named:fields:equalityKey:constraints:
 	(System) call me and then announce the new class to SystemChangeNotifier (ADR-017 J; slice
-	WS-MV1)."
+	WS-MV1). Sent from elsewhere outside the build's load step, I announce as primNamed:… does
+	(the review's M1)."
 	<primitive: #valueClassDeclare>
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil ].
 	^ InvalidDeclaration signal: 'invalid value declaration for ', aSymbol printString
 ]
 
@@ -59,7 +61,9 @@ ValueClass class >> privateNamed: aSymbol fields: fieldSymbols equalityKey: keyS
 	named once, every kind supported, every limit known, named once and in range, no other key
 	— otherwise InvalidDeclaration is signalled and no class exists. The announcing selectors are
 	System's primNamed:fields:equalityKey:constraints:exportProjection: and
-	named:fields:equalityKey:constraints:exportProjection:."
+	named:fields:equalityKey:constraints:exportProjection:; sent from elsewhere outside the load
+	step, I announce as they do (the review's M1)."
 	<primitive: #valueClassDeclare>
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil exportProjection: aProjectionOrNil ].
 	^ InvalidDeclaration signal: 'invalid value declaration for ', aSymbol printString
 ]

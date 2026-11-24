@@ -204,8 +204,12 @@ pub fn build_application(
     let boot_elapsed = boot_started.elapsed();
     let boot_output = session.reports.transcript.borrow().len();
     if !deferred.is_empty() || !classes.is_empty() {
-        let mut report =
-            load_application(&mut session, &deferred, &classes, options.include_sources)?;
+        // ADR-035 K.2 (slice WS-MV1, the review's M1): the load step is the one extent in which
+        // the private code-modification methods install for the host's own sends.
+        session.interp.set_load_step(true);
+        let loaded = load_application(&mut session, &deferred, &classes, options.include_sources);
+        session.interp.set_load_step(false);
+        let mut report = loaded?;
         report.transcript = String::from_utf8_lossy(
             session
                 .reports

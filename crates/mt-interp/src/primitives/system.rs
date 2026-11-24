@@ -104,6 +104,11 @@ pub fn global_at_put(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
+    // only in the load step or for an announcing caller; elsewhere its body announces.
+    if !super::code_change_permitted(interp, heap, process, call) {
+        return Ok(PrimResult::Fail);
+    }
     let (key, value) = (call.arg(process, 0), call.arg(process, 1));
     if !is_symbol(interp, heap, key) {
         return Ok(PrimResult::Fail);
@@ -1814,6 +1819,11 @@ pub fn class_define(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
+    // only in the load step or for an announcing caller; elsewhere its body announces.
+    if !super::code_change_permitted(interp, heap, process, call) {
+        return Ok(PrimResult::Fail);
+    }
     let definition = call.arg(process, 0);
     if process.txn.is_some() || !is_array(interp, heap, definition) {
         return Ok(PrimResult::Fail);
@@ -1954,6 +1964,11 @@ pub fn class_bind(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
+    // only in the load step or for an announcing caller; elsewhere its body announces.
+    if !super::code_change_permitted(interp, heap, process, call) {
+        return Ok(PrimResult::Fail);
+    }
     let class = call.receiver(process);
     // Slice WS-K34 (M2): a class the class table records, never one forged by `basicNew`, which
     // would be bound under the name its NAME slot holds and linked into the SUBCLASSES of the
@@ -2227,6 +2242,11 @@ pub fn class_update(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
+    // only in the load step or for an announcing caller; elsewhere its body announces.
+    if !super::code_change_permitted(interp, heap, process, call) {
+        return Ok(PrimResult::Fail);
+    }
     let class = call.receiver(process);
     let update = call.arg(process, 0);
     // Slice WS-K34 (m3): a class the class table records, never an instance of a metaclass forged
@@ -2686,6 +2706,11 @@ pub fn global_remove(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
+    // only in the load step or for an announcing caller; elsewhere its body announces.
+    if !super::code_change_permitted(interp, heap, process, call) {
+        return Ok(PrimResult::Fail);
+    }
     let key = call.arg(process, 0);
     if !is_symbol(interp, heap, key) {
         return Ok(PrimResult::Fail);
