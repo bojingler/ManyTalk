@@ -125,6 +125,10 @@ Which tool for what:
 - To pass objects into an evaluation, give their handles as `arguments` and make the source a
   block taking them — `[:shape | shape area]` with `arguments: [1]` —, plain Smalltalk, no new
   syntax.
+- Each evaluation runs as a turn of the workspace's evaluator, an actor: values and the objects it
+  answered stay usable by handle, but an owner-bound object one evaluation made — a `Task`, an
+  `ActorControl` — is refused with `OwnershipError` when a later evaluation uses it. Keep such work
+  within one evaluation (`manytalk:concurrency`).
 - At most 8 workspaces are open; one idle for an hour is closed. A missing, unknown or closed
   handle is a tool error that says "open a workspace": open one and evaluate again. The objects
   of a closed workspace are gone.
