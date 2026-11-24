@@ -1,7 +1,10 @@
 # ADR-T01: TESSERA on ManyTalk — remote objects: a home as an actor, a request as one turn that evaluates in a transaction it abandons and hands its change to every replica, a third root `RemoteObject`, a reference value that forwards, and TESSERA's canonical encoding with data types for ManyTalk's values
 
-Status: Proposed (2026-11-24), on branch `TESSERA`. Written for milestone TM0 of the branch's plan;
-documents and the spikes of `tessera/src/Tessera-Spikes` only. Its number is the branch's own, as
+Status: Proposed (2026-11-24), on branch `TESSERA`; its questions decided by the administrator the
+same day (T10 to T12, section "Decided"): the third root directly under `Object` with its form
+outside the home a stand-in marked by a header bit, the write-set primitive, the float type as
+CBOR's binary64 item. Written for milestone TM0 of the branch's plan; documents and the spikes of
+`tessera/src/Tessera-Spikes` only. Its number is the branch's own, as
 the branch's decisions are T1, T2, …: it gets its ADR number, and they their D-numbers, when the
 branch merges into `main`, which is its outcome (T5).
 Date: 2026-11-24
@@ -31,6 +34,11 @@ Spec: TESSERA v1.5
   TESSERA shall be maintained there afterwards" (T5); on the encoding: "I prefer introducting a
   float data type than encoding it as integer. We may want to introduce even more data types as
   necessary" (T6).
+- On the third root, after the record's first draft: "I understand that RemoteObject can well be
+  an IdentityObject. However, we do not yet know what [IdentityObject] still implements that
+  RemoteObject should not inherit. The native UID header still has some bits reserved that might
+  be used to distinguish remote objects in the VM for some fast dispatching. Think about it." —
+  with the correction "Sorry, I meant what IdentityObject still implements" (T10).
 
 **What TESSERA promises.** Persistent objects belong to *homes*, the units of strict atomicity.
 For each home there is one legal serial history, real-time ordered, of its mutations, its recorded
@@ -76,7 +84,7 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
 | The recorded transition; replicas apply it | The change the evaluation encodes and hands out of the transaction it abandons; every replica, the leader too, applies it (C) |
 | The attempt queue, coalescing by key, staging places | A second actor per home in front of the first, which hands it one ready attempt at a time (C.4) |
 | A persistent object | An instance of a subclass of `RemoteObject` resident in its home (B) |
-| A reference outside the home | `RemoteReference`, a value that forwards (D) |
+| A reference outside the home; a stored reference | A stand-in: an object of the remote object's own class, marked by header bit H0.6, which the VM dispatches into a small explicit protocol and otherwise forwards (D) |
 | The identity authority, the directory, the journal | Actors, in their Phase 0 forms: a single-instance authority, a static directory, a test journal and recipient |
 | A Raft group | Replica actors behind a transport seam (in memory first, loopback sockets later) and a storage seam (memory first, files later) |
 | The trust suite and its statements | A seam used everywhere from the start, with an open stub suite (H) |
@@ -85,26 +93,34 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
 
 ### B. The object model: `RemoteObject`, a third root
 
-1. **`RemoteObject` is a kernel class, a third direct subclass of `Object`**, abstract. Its
-   instances are physically identity objects: the class has no `#kind`, so its subclasses are of
-   kind identity, the header keeps one branch bit and the runtime layout version stays 10. What
-   the third root changes is what the hierarchy says: a remote object is neither a value nor an
-   ordinary identity object, and `isKindOf: IdentityObject` is false for it. The Foundation's §1
-   needs the administrator's revision for it (question 1); the hood change is item H1 of F.
+1. **`RemoteObject` is a kernel class, a third direct subclass of `Object`**, abstract, and not a
+   subclass of `IdentityObject` (T10). `IdentityObject` implements `objectId` (the image's 64-bit
+   ID, §2.1, which differs on every replica, where a remote object's identity is its OID), `copy`
+   (`shallowCopy postCopy`, wrong for the form outside the home, whose copy only its home can
+   make) and `isValue`; both compilers classify a receiver below it as owned (the boundary-capture
+   warning; `ScopeAnalyser`, `mt_compiler::boundaries`); and kernel code to come will be written
+   for identity objects as one region and one image know them. Under `Object` directly,
+   `RemoteObject` inherits `Object`'s protocol alone and defines its own `isValue`, `copy` and
+   identity (`oid`, `home`). Its residents are physically identity objects: the class has no
+   `#kind`, so its subclasses are of kind identity, and the header's branch bit says identity.
+   What the third root changes is what the hierarchy says: a remote object is neither a value nor
+   an ordinary identity object. The Foundation's §1 needs the administrator's revision for it
+   (section "Decided"); the hood change is item H1 of F, which also brings the stand-in of D.
 2. **A remote object is resident in exactly one home**, the home of the turn that published it,
    for ever (TESSERA §1.1.2). In its home it is an ordinary object of the home actor's region:
    its methods run on its fields, which may hold any object of the corpus — numbers, strings,
    collections, other residents —, so a `RemoteObject` contains ordinary objects as the
    administrator asked.
-3. **Only remote objects leave their home, and only as references.** An ordinary identity object
-   inside a home is home-private: the home's reply path converts each resident to its reference
-   and answers everything else as it is, so a home-private object is refused at the boundary
+3. **Only remote objects leave their home, and only as stand-ins.** An ordinary identity object
+   inside a home is home-private: the home's reply path converts each resident to its stand-in and
+   answers everything else as it is, so a home-private object is refused at the boundary
    (`BoundaryViolation`; spike (b)). Values leave by value.
 4. **Identity.** A resident has a 128-bit OID from its home's reservation (§1.1.1): the home's
-   key in its first bytes, so that an OID names its home without a lookup. `==` between two
-   residents is ManyTalk's identity, between two references the equality of their fields;
-   one form per OID is kept by converting at every boundary, so that a resident and a reference to
-   it do not meet inside one evaluation (D.3).
+   key in its first bytes, so that an OID names its home without a lookup. Its identity hash is
+   derived from the OID when it is allocated, so that it is the same on every replica and the same
+   as its stand-ins'. `==` between two residents is ManyTalk's identity, between two stand-ins the
+   equality of their OIDs (D.4); a resident and a stand-in of it do not meet inside one evaluation
+   (D.4).
 5. **Publication and immutability** (§1.1.1, §1.1.3). An object becomes persistent when the turn
    that made it commits with it reachable from a published object; `publishDeeplyImmutable`,
    `deeplyImmutableCopy` and `isDeeplyImmutable` are methods of the extension; a deeply immutable
@@ -137,32 +153,63 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
 5. **Queries.** A send from outside any turn is a strict query at the receiver's home (§1.1.4):
    the same turn, whose evaluation must have written no published object (checked from the
    attempt's write set, H2), logged as a `StrictObservation` (§2.3), and answered by value or by
-   reference. `MutationRequiresRequest` stops one that writes.
+   stand-in. `MutationRequiresRequest` stops one that writes.
 6. **Where TESSERA's parallelism comes from in ManyTalk.** Homes are actors, so the homes of one
    image evaluate side by side on the workers; staging forks its fetches in a task scope that its
    deadline cancels (§1.2 rule 6); encoding and checking a change's objects are pure operations
    over values, parallel collections where they pay; verified immutable closures and the routing
    tables are shared without copies.
 
-### D. References and routing
+### D. Stand-ins and routing
 
-1. **`RemoteReference` is a value of two fields**, the OID (16 bytes) and the timeline, nothing
-   else, since `==` between values compares every field. It is reference-free, so it crosses every
-   boundary without a walk (spike (b)). Anyone may build one: an OID is not a capability (TESSERA
-   §6.3), and authority is decided at the home.
-2. **What it answers itself, what it forwards.** It answers what `Object` and `ValueObject` define
-   (`==`, `=`, `hash`, `class`, `isNil`, `yourself`, `printString`, `isKindOf:`, …) and forwards
-   every other message through `doesNotUnderstand:`. Inlined control (`ifTrue:` and kin with
-   literal blocks) never sends, so a remote Boolean is resolved first.
-3. **Where a forwarded message goes.** Outside any turn: to the router, which turns it into a
+1. **A stand-in is the form of a remote object outside its home** (T10): an object whose header
+   names the remote object's own class (`CLASS_INDEX`) and has bit H0.6, `REMOTE`, set, and whose
+   body is its own, the OID (16 bytes) and the timeline, described by its own header's format and
+   size (the collector and the image read every object's shape from its header, `live_format`,
+   and copy bits 6 and 7 with it). A primitive alone makes one, from a class, an OID and a
+   timeline; `basicNew` never does. It is immutable, and the boundary engine admits it by its bit
+   wherever it admits an `ActorReference`, so it crosses actors, futures and shared cells. Held in
+   a field it is TESSERA's stored reference, a bare OID (§1.1.1). Anyone may make one: an OID is
+   not a capability (TESSERA §6.3), and authority is decided at the home.
+2. **The send path.** A send reads its receiver's H0 already, for the class (`send_at`,
+   `class_of`). When `REMOTE` is set, the selector is looked up not in the class but in the method
+   dictionary of one kernel behaviour, the **stand-ins' protocol** (working name `RemoteStandIn`),
+   with no walk to any superclass; the method cache keys it by that behaviour's class index as any
+   class (the lookup-class argument that super sends use). A hit runs the method with the stand-in
+   as its receiver; a miss activates the protocol's `forward:arguments:`, a Smalltalk method of the
+   extension, with the selector and the arguments: no `Message` built for `doesNotUnderstand:`, no
+   exception. A receiver without the bit costs one bit test on a word already loaded.
+3. **What a stand-in answers itself** is that protocol's, declared explicitly and kept small:
+   `==` and `~~`, `hash` and `identityHash` (from the OID), `class` (the real class, from its
+   header, so that `isKindOf: Stock` and `respondsTo: #reserve` answer truthfully), `isNil` and
+   its kin, `printOn:`, `printString` and `displayString` (local, so that tools and the transcript
+   need no round trip and work while the home cannot be reached), `isValue` and what the
+   inspector asks, `oid`, `timeline`, `home`, `isRemote`. **Everything else is forwarded**, whatever
+   `Object` or `RemoteObject` define or come to define: a stand-in inherits nothing. Inlined
+   control (`ifTrue:` and kin with literal blocks) never sends, so a remote Boolean is resolved
+   first.
+4. **Identity.** Two stand-ins of one OID are `==` (the `identityEqual` primitive compares their
+   OIDs when both have the bit; equal words stay true on the fast path), and their identity hash
+   is the OID's, as their resident's is (B.4). A stand-in of the home's own resident that arrives
+   in a request's binding is resolved to the resident at admission; the reply path converts
+   residents to stand-ins; so a resident and a stand-in of it never meet inside one evaluation.
+5. **Where a forwarded message goes.** Outside any turn: to the router, which turns it into a
    strict query of the receiver's home (C.5) and answers what the home answered. Inside a turn of
    another home: to what the request staged — a read of a declared deeply immutable object, or the
    recorded rejection TESSERA names (`UndeclaredRead`, `CrossHomeTransaction`, …; §1.1.4). A turn
    never sends to an actor (C.1), so no request cycle between homes can arise.
-4. **The router keeps the homes of the image** in a `SharedDictionary` behind a sealed class-side
+6. **The router keeps the homes of the image** in a `SharedDictionary` behind a sealed class-side
    constant, holding its `SharedReference` (ADR-014's pattern; spike (b): it is bound by the
    class-side `initialize` in the project's load step, and an actor spawned there survives the
    build).
+7. **Bit H0.7 stays reserved.** A later use, only on evidence: marking residents, so that the
+   boundary engine itself substitutes a resident by its stand-in on the way out of its home. A
+   hidden twin class per remote class, in place of the bit, was weighed: free per send, but a
+   second class for every class, with `class`, reflection and the tools mapping twins to classes.
+8. **Until H1 is built** the value reference of spike (b) (`SpikeReference`: OID and timeline,
+   forwarding through `doesNotUnderstand:`) stands in for the stand-in; code that sends to remote
+   objects does not change when the stand-in replaces it, while `class` and the selectors `Object`
+   defines answer truthfully only from then on.
 
 ### E. The encoding
 
@@ -172,8 +219,12 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    KEY-01 in ManyTalk and refuses TCE-BAD-01 to TCE-BAD-10, each for its own reason.
 2. **ManyTalk's values that edition 16 cannot express get data types of their own** (T6), in an
    edition of the port's reproducibility part with its vectors; nothing edition 16 expresses
-   changes a byte. First a float type (question 3); then `Fraction`, the declared value classes
-   (by class and fields), and the kernel's collections, more as they are needed.
+   changes a byte. First the float type (T12): CBOR's own binary64 item (major type 7, additional
+   information 27, eight bytes) and no other floating-point item — never half or single precision,
+   one NaN (`0x7ff8000000000000`), +0.0 and -0.0 kept apart —, a `Float` a value of R2 as an
+   Integer is, the decoder strict about every other item of major type 7; H9 reads and builds a
+   `Float`'s eight bytes. Then `Fraction`, the declared value classes (by class and fields), and the
+   kernel's collections, more as they are needed.
 3. **Objects are encoded as R3's `OBJ`**: an application class's instances by their fields under
    stable field identifiers that the extension keeps per class version (the image offers names and
    a local count only); the kernel's collections by their contents, not their slots.
@@ -191,7 +242,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 
 | # | Change | First needed | Size |
 |---|---|---|---|
-| H1 | `RemoteObject` under `Object` (B.1): the Foundation §1 and the glossary, the boot planner's name test, `isAbstract` and the refusal's text, the receiver kind of both compilers, `PackageManager`'s text, row R-1-01 with its test and documents | end of TM1 | S |
+| H1 | The third root and the stand-in (B.1, D.1 to D.4; T10). `RemoteObject` under `Object`: the Foundation §1 and the glossary, the boot planner's name test, `isAbstract` and the refusal's text, the receiver kind of both compilers, `PackageManager`'s text, row R-1-01 with its test and documents. The stand-in: H0.6 named `REMOTE` (ADR-001 amended), the test and the protocol's lookup with the forward in `send_at`, a primitive that makes a stand-in, `identityEqual` and `identityHash` by OID (and a resident's identity hash from its OID at allocation), the boundary engine's admission by the bit, runtime layout version 11 | early in TM1, after a spike in a hood worktree | M |
 | H2 | `Transaction class >> writtenObjects`: the distinct objects of the current attempt's undo log and redo targets, kept already for rollback (ADR-006) | TM1 | S |
 | H3 | A work budget on an attempt that ends it at the boundary with a typed failure | TM4 | S–M |
 | H4 | `netConnect`, an outgoing connection, loopback only | TM3 | S |
@@ -201,10 +252,9 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H8 | The trust suite `TS-1`, TLS 1.3 and addresses beyond loopback: crates under ADR-007, ADR-008 and SECURITY.md | TM7 | L |
 | H9 | A `Float` read as, and built from, its eight IEEE 754 bytes, for the float type (E.2) | TM1 | S |
 
-Optional, only on evidence: identity by OID inside `==` and `identityHash` for the third root; a
-callable built from compiled code and captured values, for a block operation shipped to another
-image; a strict gate refusing diagnostics in a turn's transaction; a hook in an actor's reply that
-converts a resident to its reference.
+Optional, only on evidence: a callable built from compiled code and captured values, for a block
+operation shipped to another image; a strict gate refusing diagnostics in a turn's transaction;
+bit H0.7 marking residents, so that the boundary engine substitutes their stand-ins (D.7).
 
 ### G. The port's execution profile
 
@@ -245,10 +295,15 @@ TM8, the merge into `main`. Each milestone ends ready to merge.
 
 ## Consequences
 
-- The extension is ManyTalk code over the kernel, with nine small changes under the hood, two of
-  them (H1, H2) needed for the first outcome.
-- A remote object is used like any object: messages to a reference look like messages to the
-  object, and inside its home it is the object.
+- The extension is ManyTalk code over the kernel, with nine changes under the hood, eight of them
+  small, three of them (H1, H2, H9) needed for the first outcome.
+- A remote object is used like any object: outside its home its stand-in is of its class and
+  answers `class`, `isKindOf:` and `respondsTo:` truthfully, and every message it does not answer
+  itself goes to its home; inside its home it is the object. What `Object` gains in later releases
+  does not change what a stand-in answers.
+- A send to a stand-in is cheaper than a forward through `doesNotUnderstand:`: no `Message`, no
+  failed lookup through the class chain, no exception; a send to any other object pays one bit
+  test.
 - What a send outside a turn costs is a logged strict read, TESSERA's own Phase 0 trade (§7.9):
   correct before fast. Stale reads come with Phase 0a, log-free reads only as a later gated
   feature.
@@ -281,25 +336,31 @@ the parallel one (seeds 1 to 20, 15 workers):
   load step survives the build, and a class defined at run time has its class-side `initialize`
   run.
 - **(c) `TCE-1`** (`SpikeTce`, `SpikeTceTest`): edition 16's vectors as stated in E.1.
+- **The stand-in's ground in the VM** (read, not yet built; `crates/mt-core/src/header.rs`,
+  `crates/mt-heap`, `crates/mt-interp/src/send.rs`): H0 bits 6 and 7 were reserved by ADR-006's
+  hook 2 for barrier bits and no code reads or writes them, Level 0 having taken an oop tag for
+  its deferred references instead; the collector clears only the mark and forwarded bits of a
+  header it copies; every reader of an object's shape takes it from the object's own header; and
+  `send_at` reads the receiver's H0 for its class before it probes the method cache, with a
+  lookup-class argument already there for super sends. The object ID's reserved bits (48 to 63)
+  live in a side table and serve no dispatch. The spike that builds the stand-in opens TM1 (H1).
 
-## Open questions
+## Decided
 
-1. **The third root (H1).** The Foundation's §1 would read: "`Object` is abstract. Its direct
-   subclasses are `ValueObject`, `IdentityObject` and `RemoteObject`. Every application-visible
-   object belongs to exactly one of the first two branches; the instances of `RemoteObject`'s
-   subclasses are identity objects whose identity is their home's (TESSERA)", with §1.1's rules
-   unchanged. *Recommended:* this wording, the administrator's revision of the Foundation, and H1
-   built at the end of TM1; until then the extension's `RemoteObject` sits under `IdentityObject`
-   and application code does not change when it moves.
-2. **The write set (H2).** *Recommended:* `Transaction class >> writtenObjects` as F states, in
-   TM1, with its row in `corpus/PRIMITIVES.md` and a note in ADR-019.
-3. **The float type's form** (T6). (a) The port's `TCE` admits CBOR's own binary64 item (major
-   type 7, additional information 27, eight bytes) and nothing else of floating point: never half
-   or single precision, one NaN (`0x7ff8000000000000`), the two zeros kept apart; a `Float` is then
-   a value of its own in R2 as an Integer is. (b) A value kind of R2, `[10, eightBytes]`, the bytes
-   in a byte string. *Recommended:* (a), a float in the encoding as a float, the decoder still
-   strict about every other item of major type 7; (b) would write a float inside a byte string,
-   which is what T6 turned down for Integers.
-4. **The name of the reference.** *Recommended:* `RemoteReference` for the value of D.1, the
-   façade `Tessera` (`Tessera atomicOn:requestId:do:`, `Tessera outbox`) as TESSERA's text writes
-   it, and the extension's packages `Tessera-*`.
+The record's questions, decided by the administrator on 2026-11-24 (the branch's decisions;
+D-numbers at the merge):
+
+- **T10, the third root:** `RemoteObject` directly under `Object`, its residents identity objects,
+  its form outside the home a stand-in marked by H0.6 (B.1, D; H1). For the Foundation's §1 this
+  record proposes, for the administrator's revision: "`Object` is abstract. Its only direct
+  subclasses are `ValueObject`, `IdentityObject` and `RemoteObject`. Every application-visible
+  object belongs to exactly one of the three. An instance of a subclass of `RemoteObject` has
+  identity, as an identity object has (§1.1, §2), whose object ID is its home's (TESSERA §1.1.1)
+  rather than the image's; outside its home it is represented by a stand-in." §1.1's rules
+  unchanged, a remote object counting as an identity object for them.
+- **T11, the write set:** `Transaction class >> writtenObjects` in TM1 (H2).
+- **T12, the float type:** CBOR's binary64 item (E.2).
+
+Working names, settled before the merge: `RemoteObject`, the stand-ins' protocol `RemoteStandIn`,
+the façade `Tessera` as TESSERA's text writes it (`Tessera atomicOn: stock requestId: orderId do:
+[…]`, `Tessera outbox enqueue:`), the packages `Tessera-*`.
