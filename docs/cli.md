@@ -132,8 +132,10 @@ directory given beside it (`build`, `lint`).
   `local`, `dynamic` and `once` facilities are built as `classDefine` builds a run-time class's
   (ADR-021 C.8), its class-side `initialize` methods run in ordinary processes — in the packages'
   load order, superclasses first, under ADR-011 E.3 as a run-time class's, so that one storing a
-  fresh identity object into a class-side binding fails the build with the violation's text —, and
-  its class sides are sealed. `build` reports the step's line, `load: …`.
+  fresh identity object into a class-side binding fails the build with the violation's text — a
+  facility made by hand among them, `DynamicBinding default:`, `ProcessLocal fresh:` or `WriteOnce
+  rule:`: an application declares its forms in the header ([getting started, section
+  4](getting-started.md#4-change-the-corpus)) —, and its class sides are sealed. `build` reports the step's line, `load: …`.
 - **The corpus hash** of a project image is the one definition over the packages of both roots in
   their load order, the kernel's first; over the kernel's root alone it is the kernel image's hash,
   unchanged. `verify --project` therefore proves the kernel's sources and the application's: an
@@ -566,6 +568,9 @@ primitives its methods declare this binary implements, and how many of its metho
 the packages in load order with their temporaries and class-variables policies (ADR-012 §6,
 ADR-014 §6), classes, methods and requirements, and the class-side variables declared with a form.
 It takes exactly one path and no option but `--help`; a runtime option before it is a usage error.
+It takes no `--project` either: a project's image is `<dir>/build/<name>.mtimage`, which `build
+--project` writes, and its sources root is no corpus on its own, its packages requiring the
+kernel's.
 
 ### `verify`
 
@@ -831,7 +836,9 @@ on standard error naming the file, exit 1. It takes no runtime option.
 ### `convert`
 
 `manytalk convert <dir> [options]` converts the Tonel packages of a corpus or of one package
-directory between classic Smalltalk and ManyTalk's defaults, with the compiler's own analysis
+directory — of a project, its sources root (`<dir>/src`) or one of its packages, not the project's
+directory; `convert` takes no `--project` — between classic Smalltalk and ManyTalk's defaults,
+with the compiler's own analysis
 ([ADR-012 §7](adr/ADR-012-immutable-temporaries-by-default.md),
 [ADR-014 §6](adr/ADR-014-sealed-class-side-state-and-system-services.md)). To `#immutable`, the
 default direction, it marks `var` on every plain temporary that breaks the assign-once rule —

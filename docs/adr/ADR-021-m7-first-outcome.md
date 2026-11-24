@@ -596,6 +596,15 @@ checks):
 | `#domain` (a privileged domain, §1.8) | refused | refused | refused |
 | the name (a rename) | refused (define the new class, remove the old) | refused | refused |
 
+*Amendment (slice WS-K39, 2026-11-24): the classifier as built.* The row "a class variable or
+class-side instance variable **added**" holds for a class variable alone. A class-side instance
+variable added is **descriptor-changing**, and so is any other change of `#classInstVars`:
+`classUpdate` cannot grow the class object's layout in place (the departures 2 of slices A11.1 and
+C8.2, below). A class variable's rule changed is descriptor-changing beside its removal and its
+form. `ClassDefinitionTest >> testTheClassifiersDescriptorChangingRows` checks both, and the
+classifier answers `#descriptorChanging` deciding `#classInstanceVariables` or `#classVariables`,
+and `code.classify` says so before a save. The table stays as decided.
+
 A class-side `initialize` of a run-time class that allocates a fresh identity object is not a
 header property: it fails under ADR-011 E.3 when it runs, and `code.defineClass` answers
 `refused` with the text C.8 gives. "Ordinary" edits apply in place through `classUpdate` (and the
