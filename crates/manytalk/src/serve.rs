@@ -805,7 +805,12 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     // ADR-035 J.6 (J5 (b); slice WS-RJ2): `--project --mcp` is supervised — this process holds the
     // port, both tokens, their files and the lock, and its child serves the image.
     let result = if project.is_some() && args.mcp {
-        supervised(args, project.is_some(), &tokens, &mut files)
+        supervised(
+            args,
+            project.as_ref().map(|p| p.project.dir.join("build")),
+            &tokens,
+            &mut files,
+        )
     } else {
         serve_with(args, project.as_ref(), &tokens, &mut files, None)
     };
@@ -899,7 +904,7 @@ fn announce(
 /// first child is ready, and a `stop` line or the end of a watched standard input stops the child.
 fn supervised(
     args: &ServeArgs,
-    project: bool,
+    build: Option<PathBuf>,
     tokens: &Tokens,
     files: &mut TokenFiles,
 ) -> Result<ExitCode, String> {
@@ -916,6 +921,8 @@ fn supervised(
         .port();
     let url = format!("http://127.0.0.1:{port}/?token={}", tokens.page);
     let stdin = stdin_kind();
+    // WS-MV5's seam (the batch): the parent's read-only decision goes into `start` as
+    // `("readOnly", …)`, which `child` reads into `serve_with`'s floor.
     let start = vec![
         ("port".to_string(), crate::journal::Value::count(port)),
         (
@@ -932,7 +939,7 @@ fn supervised(
             ]),
         ),
     ];
-    crate::supervisor::serve_http(listener, start, project, || {
+    crate::supervisor::serve_http(listener, start, build, tokens.mcp.clone(), || {
         Ok(match announce(args, tokens, port, &url, stdin, files)? {
             Some(code) => crate::supervisor::Announced::End(code),
             None => crate::supervisor::Announced::Serving(stdin.is_watched().then(watch_stdin)),
@@ -958,12 +965,13 @@ fn child(args: &ServeArgs) -> ExitCode {
             .map(str::to_string)
     };
     let tokens = start.get("tokens");
-    let (Some(page), Some(port), Some(greeting)) = (
+    let (Some(page), Some(port), Some(expect), Some(greeting)) = (
         text(tokens.and_then(|t| t.get("page"))),
         start
             .get("port")
             .and_then(crate::journal::Value::as_int)
             .and_then(|port| u16::try_from(port).ok()),
+        text(start.get("expect")),
         text(start.get("greeting")),
     ) else {
         errln!("manytalk serve: the supervisor's start line is incomplete");
@@ -982,12 +990,17 @@ fn child(args: &ServeArgs) -> ExitCode {
     };
     let context = ServeChild {
         port,
+        expect: expect.into_bytes(),
         greeting: greeting.into_bytes(),
+        ready: crate::supervisor::ReadyExtra::default(),
         stop: Arc::clone(&link.control.stop),
         out: link.out.clone(),
         progress: Arc::new(crate::mcp::HostProgress::default()),
         restarted: crate::supervisor::restarted_word(start),
     };
+    // Health from the child's first moment — the journal's recovery, the build and the load
+    // included —, as `manytalk mcp`'s child reports it (the review's M3).
+    crate::supervisor::report_health(&context.out, &context.progress, Arc::clone(&context.ready));
     let result = serve_with(
         args,
         project.as_ref(),
@@ -1019,8 +1032,12 @@ fn child(args: &ServeArgs) -> ExitCode {
 struct ServeChild {
     /// The parent's port, which the URL and the `Host` and `Origin` rules name.
     port: u16,
-    /// What the private listener sends every connection first.
+    /// What a connection to the private listener must send first: the parent's secret.
+    expect: Vec<u8>,
+    /// What the private listener then sends it: the child's greeting.
     greeting: Vec<u8>,
+    /// What the `ready` line carries beside the unit: the private port, set before it serves.
+    ready: crate::supervisor::ReadyExtra,
     /// Set by the parent's `stop` line, or the end of the pipe.
     stop: Arc<AtomicBool>,
     /// The child's standard output, framed.
@@ -1122,16 +1139,21 @@ fn serve_with(
                     .map_err(|error| {
                         format!("cannot bind the image's private listener: {error}")
                     })?;
-                let (handle, private_port) =
-                    session.adopt_listener(private, Some(child.greeting.clone()))?;
-                crate::supervisor::report_health(
-                    &child.out,
-                    &child.progress,
-                    vec![(
+                let (handle, private_port) = session.adopt_listener(
+                    private,
+                    Some(mt_net::Handshake {
+                        expect: child.expect.clone(),
+                        greeting: child.greeting.clone(),
+                    }),
+                )?;
+                child
+                    .ready
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((
                         "privatePort".to_string(),
                         crate::journal::Value::count(private_port),
-                    )],
-                );
+                    ));
                 Some((handle, child.port))
             }
             None => None,

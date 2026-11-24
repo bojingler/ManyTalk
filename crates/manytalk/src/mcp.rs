@@ -417,6 +417,19 @@ impl HostProgress {
         }
     }
 
+    /// The heap's collections now, read from the shared heap (slice WS-RJ2: the reporter's
+    /// collections' latch), or the last slice's count before the heap is watched.
+    pub fn collections_now(&self) -> u64 {
+        self.heap
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map_or_else(
+                || self.collections.load(Ordering::Acquire),
+                |heap| heap.collections(),
+            )
+    }
+
     /// The unit the change journal recovered to at the start, if it recovered (slice WS-RJ2).
     pub fn recovered_unit(&self) -> Option<u64> {
         let unit = self.recovered.load(Ordering::Acquire);
@@ -653,10 +666,14 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
     // ADR-035 J.6 (slice WS-RJ2): the front is the supervisor's parent; the body runs in a child
     // process of this binary (`child`), restarted when it crashes or hangs. The lock stays this
     // process's across every restart.
+    // WS-MV5's seam (the batch): the parent's read-only decision goes into `start` as
+    // `("readOnly", …)`, which `child` reads into `Body`.
     let code = crate::supervisor::mcp(&crate::supervisor::McpParent {
         termination: &TERMINATION,
         trace,
-        project: project.is_some(),
+        build: project
+            .as_ref()
+            .map(|project| project.project.dir.join("build")),
         start: Vec::new(),
     });
     if let Some(lock) = lock {

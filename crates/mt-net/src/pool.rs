@@ -410,13 +410,53 @@ impl CompletionQueue {
     }
 }
 
+/// How long an adopted listener waits for a connection's secret ([`Handshake`]): the supervisor
+/// writes it as soon as it connects, before the image accepts, so it is there at once.
+pub const HANDSHAKE_READ: Duration = Duration::from_secs(1);
+
+/// The secrets an adopted listener exchanges with every connection before the image sees it
+/// ([`ServicePool::adopt_listener`]; ADR-035 J.6, slice WS-RJ2): `expect` read from the
+/// connection first, `greeting` written to it then.
+#[derive(Clone)]
+pub struct Handshake {
+    /// What the connection must send first: the supervisor's secret.
+    pub expect: Vec<u8>,
+    /// What it is sent once it did: the child's secret.
+    pub greeting: Vec<u8>,
+}
+
+impl fmt::Debug for Handshake {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Handshake { .. }")
+    }
+}
+
+impl Handshake {
+    /// Reads the connection's secret within [`HANDSHAKE_READ`], compares it in constant time and,
+    /// when it is `expect`, writes the greeting; answers whether the connection passed. The stream
+    /// is left in blocking mode with no read timeout.
+    fn passes(&self, stream: &TcpStream) -> bool {
+        let mut seen = vec![0u8; self.expect.len()];
+        let read = stream
+            .set_read_timeout(Some(HANDSHAKE_READ))
+            .and_then(|()| (&*stream).read_exact(&mut seen))
+            .and_then(|()| stream.set_read_timeout(None));
+        let same = seen.len() == self.expect.len()
+            && seen
+                .iter()
+                .zip(&self.expect)
+                .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+                == 0;
+        read.is_ok() && same && (&*stream).write_all(&self.greeting).is_ok()
+    }
+}
+
 struct ListenerEntry {
     listener: Arc<TcpListener>,
     closed: Arc<AtomicBool>,
-    /// What every accepted connection is sent first, before its handle is answered: an adopted
-    /// listener's greeting ([`ServicePool::adopt_listener`]; ADR-035 J.6, slice WS-RJ2), `None`
-    /// for a listener `netListen` bound.
-    greeting: Option<Arc<[u8]>>,
+    /// An adopted listener's handshake ([`ServicePool::adopt_listener`]; ADR-035 J.6, slice
+    /// WS-RJ2), `None` for a listener `netListen` bound.
+    handshake: Option<Arc<Handshake>>,
 }
 
 struct ConnectionEntry {
@@ -437,14 +477,18 @@ impl HandleTable {
         Handle(self.next)
     }
 
-    fn insert_listener(&mut self, listener: TcpListener, greeting: Option<Arc<[u8]>>) -> Handle {
+    fn insert_listener(
+        &mut self,
+        listener: TcpListener,
+        handshake: Option<Arc<Handshake>>,
+    ) -> Handle {
         let handle = self.allocate();
         self.listeners.insert(
             handle.0,
             ListenerEntry {
                 listener: Arc::new(listener),
                 closed: Arc::new(AtomicBool::new(false)),
-                greeting,
+                handshake,
             },
         );
         handle
@@ -469,10 +513,10 @@ impl HandleTable {
             .ok_or_else(|| NetError::invalid_handle(handle.0))
     }
 
-    fn greeting(&self, handle: Handle) -> Option<Arc<[u8]>> {
+    fn handshake(&self, handle: Handle) -> Option<Arc<Handshake>> {
         self.listeners
             .get(&handle.0)
-            .and_then(|entry| entry.greeting.clone())
+            .and_then(|entry| entry.handshake.clone())
     }
 
     fn connection(&self, handle: Handle) -> Result<(Arc<TcpStream>, Arc<AtomicBool>), NetError> {
@@ -609,15 +653,18 @@ impl ServicePool {
 
     /// Adopts a listener the host bound (ADR-035 J.6; slice WS-RJ2): a supervised child's private
     /// listener, which the image serves through the answered handle as if `netListen` had bound
-    /// it, and whose every accepted connection is sent `greeting` first, before its handle is
-    /// answered — the secret by which the supervisor that connects there knows the child's
-    /// listener from any other that took the port. Only a loopback listener is adopted
-    /// ([`NetErrorKind::RemoteBindingRefused`] otherwise, ADR-008). Answers the handle and the
-    /// bound port.
+    /// it. With a [`Handshake`], every connection it accepts must first send the handshake's
+    /// `expect` — the supervisor's secret, read within [`HANDSHAKE_READ`] and compared in time that
+    /// does not depend on where it differs — before it is sent the `greeting`, the child's secret,
+    /// and only then is its handle answered; any other connection is closed unanswered, so that no
+    /// process but the supervisor learns the greeting, and the supervisor, which forwards nothing
+    /// before the greeting, never forwards to another listener that took the port. Only a loopback
+    /// listener is adopted ([`NetErrorKind::RemoteBindingRefused`] otherwise, ADR-008). Answers the
+    /// handle and the bound port.
     pub fn adopt_listener(
         &self,
         listener: TcpListener,
-        greeting: Option<Vec<u8>>,
+        handshake: Option<Handshake>,
     ) -> Result<(Handle, u16), NetError> {
         let addr = listener.local_addr()?;
         if !addr.ip().is_loopback() {
@@ -627,7 +674,7 @@ impl ServicePool {
             ));
         }
         listener.set_nonblocking(true)?;
-        let handle = lock(&self.shared.handles).insert_listener(listener, greeting.map(Arc::from));
+        let handle = lock(&self.shared.handles).insert_listener(listener, handshake.map(Arc::new));
         Ok((handle, addr.port()))
     }
 
@@ -894,7 +941,7 @@ impl Shared {
 
     fn accept(&self, handle: Handle, timeout: Option<Duration>) -> Result<Outcome, NetError> {
         let (listener, closed) = lock(&self.handles).listener(handle)?;
-        let greeting = lock(&self.handles).greeting(handle);
+        let handshake = lock(&self.handles).handshake(handle);
         let deadline = timeout.map(|timeout| Instant::now() + timeout);
         loop {
             if closed.load(Ordering::Acquire) {
@@ -909,11 +956,11 @@ impl Shared {
                     // non-blocking mode; reads and writes rely on blocking mode with timeouts.
                     stream.set_nonblocking(false)?;
                     let _ = stream.set_nodelay(true);
-                    // An adopted listener's greeting goes first (ADR-035 J.6, slice WS-RJ2): a
-                    // few bytes into a fresh connection's empty send buffer, which never waits;
-                    // a peer gone meanwhile is a connection that never came.
-                    if let Some(greeting) = &greeting
-                        && (&stream).write_all(greeting).is_err()
+                    // An adopted listener's handshake first (ADR-035 J.6, slice WS-RJ2): the
+                    // supervisor's secret read, then the child's greeting written; a connection
+                    // that fails it is one that never came.
+                    if let Some(handshake) = &handshake
+                        && !handshake.passes(&stream)
                     {
                         continue;
                     }

@@ -427,25 +427,33 @@ fn polled_reads_lose_no_byte_of_a_stream() {
     drop(client);
 }
 
-/// ADR-035 J.6 (slice WS-RJ2): a listener the host bound and the pool adopted is served as one
-/// `netListen` bound, and every connection it accepts is sent the greeting first, before the
-/// pool answers its handle; a listener on another address than loopback is refused.
+/// ADR-035 J.6 (slice WS-RJ2, its review's M1): a listener the host bound and the pool adopted
+/// is served as one `netListen` bound; a connection is sent the greeting only after it sent the
+/// supervisor's secret, and one that sends anything else, or nothing, is closed unanswered and
+/// never reaches the image; a listener on another address than loopback is refused.
 #[test]
-fn an_adopted_listener_greets_every_connection_first() {
+fn an_adopted_listener_greets_only_a_connection_that_proves_itself_first() {
     use std::io::{Read, Write};
     let pool = ServicePool::new(2);
     let bound = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let (listener, port) = pool
-        .adopt_listener(bound, Some(b"secret\n".to_vec()))
-        .unwrap();
+    let handshake = mt_net::Handshake {
+        expect: b"parent!".to_vec(),
+        greeting: b"child!\n".to_vec(),
+    };
+    let (listener, port) = pool.adopt_listener(bound, Some(handshake)).unwrap();
     assert_ne!(port, 0);
+    // Strangers first: a wrong secret, then silence. Neither is greeted.
+    let mut wrong = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    wrong.write_all(b"guess!!").unwrap();
+    let mut silent = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
     for round in 0..2u8 {
         let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        client.write_all(b"parent!").unwrap();
         client.set_read_timeout(PATIENT).unwrap();
         let connection = accept(&pool, listener);
         let mut greeting = [0u8; 7];
         client.read_exact(&mut greeting).unwrap();
-        assert_eq!(&greeting, b"secret\n", "connection {round}");
+        assert_eq!(&greeting, b"child!\n", "connection {round}");
         client.write_all(&[round]).unwrap();
         let id = pool
             .submit(Operation::Read {
@@ -458,6 +466,12 @@ fn an_adopted_listener_greets_every_connection_first() {
             Ok(Outcome::Data(data)) => assert_eq!(data, vec![round]),
             other => panic!("unexpected {other:?}"),
         }
+    }
+    for stranger in [&mut wrong, &mut silent] {
+        stranger.set_read_timeout(PATIENT).unwrap();
+        let mut rest = Vec::new();
+        let _ = stranger.read_to_end(&mut rest);
+        assert!(rest.is_empty(), "a stranger was sent {rest:?}");
     }
     // A listener `netListen` bound greets nobody.
     let (plain, plain_port) = listen(&pool);

@@ -355,9 +355,9 @@ impl NetPool {
         &self,
         sched: &Arc<Scheduler>,
         listener: std::net::TcpListener,
-        greeting: Option<Vec<u8>>,
+        handshake: Option<mt_net::Handshake>,
     ) -> Result<(u32, u16), mt_net::NetError> {
-        let (handle, port) = self.get(sched).adopt_listener(listener, greeting)?;
+        let (handle, port) = self.get(sched).adopt_listener(listener, handshake)?;
         Ok((handle.0, port))
     }
 
@@ -1082,13 +1082,19 @@ impl Host for CliHost {
                     .map_err(HostError::Io)?;
                 small(size)
             }
+            // A unit's snapshot and the rewind's comparison are the host's work, which a
+            // supervised child's watchdog does not take for a stuck slice (slice WS-RJ2).
             "sourcesSnapshot" => {
                 let unit = u64::try_from(integer(arg(1)?)?).map_err(|_| HostError::Unsupported)?;
-                let answer = self.journal()?.snapshot(unit).map_err(HostError::Io)?;
+                let journal = self.journal()?;
+                let answer = crate::supervisor::host_work(|| journal.snapshot(unit))
+                    .map_err(HostError::Io)?;
                 self.byte_array(heap, roots, answer.as_bytes())
             }
             "sourcesCompare" => {
-                let answer = self.journal()?.compare().map_err(HostError::Io)?;
+                let journal = self.journal()?;
+                let answer =
+                    crate::supervisor::host_work(|| journal.compare()).map_err(HostError::Io)?;
                 self.byte_array(heap, roots, answer.as_bytes())
             }
             "sourcesWritten" => {
