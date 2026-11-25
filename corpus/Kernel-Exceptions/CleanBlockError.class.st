@@ -1,5 +1,5 @@
 "I am signalled when a block cannot be taken apart into its code and its captured values, or
-put together again from them (branch TESSERA, ADR-T01 F row H10; the TESSERA session's decision
+put together again from them (branch TESSERA, ADR-T01 F row H10; the branch's decision
 T18): BlockClosure >> cleanParts of a closure that is not clean, CompiledMethod >>
 cleanBlockAt:copying: for an index that names no clean block or values that are not the block's.
 My reason names why, as a Symbol: #receiver (the block or a block nested in it refers to self,

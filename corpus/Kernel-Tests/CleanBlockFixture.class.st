@@ -1,4 +1,4 @@
-"Fixture of CleanBlockTest (branch TESSERA, ADR-T01 F row H10; the TESSERA session's decision
+"Fixture of CleanBlockTest (branch TESSERA, ADR-T01 F row H10; the branch's decision
 T18; slice tessera-hood-blocks): methods whose blocks are clean or not, for every reason, and an
 actor behaviour that rebuilds a clean block from its class, selector, index and captured values
 and evaluates it in its own turn, the way a TESSERA home runs a block request (TESSERA §1.2). The

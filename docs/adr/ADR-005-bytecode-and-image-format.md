@@ -737,3 +737,41 @@ format version 1.
 - **No opcode.** A send to a stand-in is the ordinary `Send`, `SendSpecial` or a native frame's
   send; `send_at` decides by the receiver's header (ADR-T01 D.2). The kernel table gains
   `standInNew`, `standInOid` and `standInTimeline` (`corpus/PRIMITIVES.md`).
+
+## Amendment (branch TESSERA, ADR-T01 H10 and T18: a clean block described and rebuilt, 2026-11-25)
+
+By slice tessera-hood-blocks.
+
+Closures still copy nothing. TESSERA's block request (ADR-T01 F row H10) takes a **clean**
+closure apart into its code and its captured values and makes one again from them, possibly in
+another actor; three kernel rows do it (`blockCleanRefusal`, `blockCleanParts`,
+`methodCleanBlockAtCopying`; `mt_interp::primitives::clean_blocks`, `corpus/PRIMITIVES.md`).
+
+- **Clean** is a property of the compiled block and every block nested in it: no `self`, `super`
+  or instance variable (the manifest's `referencesSelf`, which the verifier checks against the
+  bytecode), no class variable (a global instruction whose literal binding is not the globals
+  table's binding of its key), no `thisContext` (`pushThisContext`), no `var` cell of a scope
+  outside the block (the manifest's `mutableCells`), no non-local return (`CONTAINS_NLR`, the
+  manifest's `hasNonLocalReturn`). The manifest records three of the five and the code the other
+  two, so **neither compiler records anything new** and the fixpoint is untouched.
+- **What a clean closure holds** is the slots of its defining contexts that its manifest's
+  immutable bindings name — `createBlock` materialised the frame, so they are a `Context`'s
+  indexed slots —, in manifest order, which `mt_compiler::codegen` makes ascending by scope level,
+  then slot index. ADR-012's rule 2 makes them the values the closure was made over.
+- **A block's index** among its home method's blocks counts from 1, depth first over the literal
+  frames in literal order, a block before the blocks nested in it: the order the disassembler
+  (`disassemble_method`) lists them. A block literal is never shared between two slots
+  (`literal_index`), so the index is unique; an inlined form's block is none.
+- **A rebuilt closure** is a `BlockClosure` of the three slots `createBlock` fills, allocated where
+  `createBlock` allocates one (ADR-018 C.2): `COMPILED_BLOCK` the block; `OUTER_CONTEXT` the
+  innermost of one fresh runtime-protected `Context` per scope level the manifest names, chained
+  through `OUTER`, `HOME` `nil`, `FRAME_ID` -1, `PROCESS` the calling process, each value at its
+  binding's slot — the environment a safe callable's activation builds from its template
+  (`activate_safe_callable`) —, or `nil` when the block captures nothing; `RECEIVER` `nil`, which
+  no instruction of a clean block reads. `Interpreter::is_runtime_closure` admits it as it stands:
+  its block and its contexts are the runtime's. A nested block created in its activation closes
+  over that activation's own context as always.
+
+**Bytecode version 2, image format 1 and runtime layout version 11 are unchanged**: no slot, no
+well-known class (the refusals are signalled by name, `CleanBlockError`, from the methods'
+bodies), no instruction.

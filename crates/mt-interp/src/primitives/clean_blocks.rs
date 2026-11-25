@@ -1,5 +1,5 @@
 //! Clean blocks described and rebuilt (`corpus/PRIMITIVES.md` "Blocks, compiled code, safe
-//! callables"; branch TESSERA, ADR-T01 F row H10, the TESSERA session's decision T18; slice
+//! callables"; branch TESSERA, ADR-T01 F row H10, the branch's decision T18; slice
 //! tessera-hood-blocks).
 //!
 //! TESSERA's block request (TESSERA §1.2, edition 16 R2 and R6: a block value

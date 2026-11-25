@@ -1,5 +1,5 @@
-"A clean block described and rebuilt (branch TESSERA, ADR-T01 F row H10; the TESSERA session's
-decision T18; slice tessera-hood-blocks): BlockClosure >> cleanParts takes a clean closure apart
+"A clean block described and rebuilt (branch TESSERA, ADR-T01 F row H10; the branch's decision
+T18; slice tessera-hood-blocks): BlockClosure >> cleanParts takes a clean closure apart
 into its home method, its block's index and its captured values, and CompiledMethod >>
 cleanBlockAt:copying: makes an equal closure from them — in this process, inside a transaction,
 and in another actor that finds the method by its class's name and selector, the values crossing
@@ -148,6 +148,24 @@ CleanBlockTest >> testARoundTripThroughAnotherActor [
 		request: #refuseIndex:of:selector:
 		withArguments: { 3. #CleanBlockFixture. #nestedBlocks: }) value.
 	self assert: #mutableCell equals: refused
+]
+
+{ #category : #tests }
+CleanBlockTest >> testAnOwnedCapturedValueDoesNotCrossToAnotherActor [
+	"cleanParts answers what the closure holds, an owned collection too; the read-only Arrays
+	launder nothing, so the boundary refuses the request that would carry it."
+	| owned parts actor |
+	owned := OrderedCollection with: 1.
+	parts := (CleanBlockFixture new blockOver: 1 string: 'x' symbol: #x standIn: owned) cleanParts.
+	self assert: ((parts at: 3) at: 4) == owned.
+	actor := (Actor spawn: CleanBlockFixture) reference.
+	self
+		should: [
+			actor
+				request: #runBlockRequest:
+				with: { #CleanBlockFixture. #blockOver:string:symbol:standIn:. 1. parts at: 3. 2 }
+					asReadOnlyCopy ]
+		raise: BoundaryViolation
 ]
 
 { #category : #tests }

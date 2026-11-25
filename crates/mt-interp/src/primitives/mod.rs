@@ -882,7 +882,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         blocks::safe_callable_capture_names,
     ),
-    // ADR-T01 F row H10 (the TESSERA session's decision T18; slice tessera-hood-blocks, branch
+    // ADR-T01 F row H10 (the branch's decision T18; slice tessera-hood-blocks, branch
     // TESSERA): a clean block described as its home method, its index and its captured values,
     // and rebuilt from them. No third column: inside a speculative attempt each is a guard
     // (ADR-022 C.4).

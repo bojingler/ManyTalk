@@ -308,10 +308,12 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H7 | Waiting on many long-lived links without one pool thread each | TM3 or later | M |
 | H8 | The trust suite `TS-1`, TLS 1.3 and addresses beyond loopback: crates under ADR-007, ADR-008 and SECURITY.md | TM7 | L |
 | H9 | A `Float` read as, and built from, its eight IEEE 754 bytes, for the float type (E.2) | TM1 | S |
+| H10 | A clean block described as its home method, its index and its captured values, and a closure rebuilt from them, for the block form of a request (TESSERA §1.2; edition 16 R2's block value, R6); the branch's decision T18 | TM1 | S–M |
 
-Optional, only on evidence: a callable built from compiled code and captured values, for a block
-operation shipped to another image; a strict gate refusing diagnostics in a turn's transaction;
-bit H0.7 marking residents, so that the boundary engine substitutes their stand-ins (D.7).
+Optional, only on evidence: a strict gate refusing diagnostics in a turn's transaction; bit H0.7
+marking residents, so that the boundary engine substitutes their stand-ins (D.7). (The callable
+built from compiled code and captured values that this list named first became H10 by the
+administrator's decision T18, 2026-11-25: "Hood item now, in TM1".)
 
 ### G. The port's execution profile
 
@@ -352,8 +354,8 @@ TM8, the merge into `main`. Each milestone ends ready to merge.
 
 ## Consequences
 
-- The extension is ManyTalk code over the kernel, with nine changes under the hood, eight of them
-  small, three of them (H1, H2, H9) needed for the first outcome.
+- The extension is ManyTalk code over the kernel, with ten changes under the hood, nine of them
+  small, four of them (H1, H2, H9, H10) needed for the first outcome (H10 since T18).
 - A remote object is used like any object: outside its home its stand-in is of its class and
   answers `class`, `isKindOf:` and `respondsTo:` truthfully, and every message it does not answer
   itself goes to its home; inside its home it is the object. What `Object` gains in later releases
@@ -628,3 +630,79 @@ go-ahead and its answers to part A's questions — the first closed by its amend
   `mt-interp`, `mt-boot`; rustfmt; `docs_check`, `spec_matrix --check`, `conformance_sync
   --check`, `web/embed.py --check`, `plugin_check` with its examples over the built image, and
   the unit tests of `spec_matrix`, `conformance_sync` and `plugin_check` — all green.
+
+## Implementation notes of slice tessera-hood-blocks (H10, clean blocks; 2026-11-25 00:58 to 01:41)
+
+Built on the slice's branch from `TESSERA` b43101ec after the administrator's decision T18 ("Hood
+item now, in TM1"); ADR-005, which owns closures ("Closures copy nothing"), has the amendment.
+Three kernel rows in `mt_interp::primitives::clean_blocks`, rows in `corpus/PRIMITIVES.md`:
+
+- **Clean** (`blockCleanRefusal`: `BlockClosure >> cleanRefusal`, `CompiledBlock >>
+  cleanRefusal`, `isClean`): over the block and every block nested in it, no `self`, `super` or
+  instance variable (`#receiver`, the manifest's `referencesSelf`), no class-side variable
+  (`#classVariable`: a global instruction whose literal binding is not the globals table's
+  binding of its key — sealed and `var` class variables alike, as the brief lists them), no
+  `thisContext` (`#thisContext`), no captured `var` cell of a scope outside the block
+  (`#mutableCell`, the manifest's `mutableCells`), no `^` (`#nonLocalReturn`), checked in that
+  order. **Recorded where the block's code is described already**: the manifest holds three of
+  the five, the code the other two (`pushThisContext`, the global instructions' literals), so
+  neither compiler, the manifest's layout nor the fixpoint changes; the rows read them on each
+  call, a walk of the block's bytecodes and literal frames.
+- **The description** (`blockCleanParts`: `BlockClosure >> cleanParts`): a fresh read-only
+  `{ homeMethod. blockIndex. copiedValues }`. The index counts the home method's blocks from 1,
+  depth first over the literal frames in literal order, a block before those nested in it — the
+  order `disassembly` lists them and `CompiledMethod >> blocks` answers them; an inlined form's
+  block is none. The values are the closure's immutable bindings read from its outer context
+  chain, in manifest order — ascending scope level, then slot index —, which is the order the
+  brief's "the block's temporaries take them" names in ManyTalk, where captured inputs fill the
+  defining contexts' slots rather than the block's own temporaries (R6's TIS-1 form);
+  `captureManifest immutableBindingNames` names them. Both Arrays are made as `asReadOnlyCopy`
+  makes one, so the boundary engine judges every element wherever they cross: integers,
+  strings, symbols and stand-ins cross into an actor, an owned object does not.
+- **The rebuild** (`methodCleanBlockAtCopying`: `CompiledMethod >> cleanBlockAt:copying:`): a
+  `BlockClosure` over one fresh runtime-protected `Context` per scope level the manifest names
+  (`HOME` `nil`), the values at their bindings' slots, its receiver `nil`; ADR-005's amendment
+  has the shape. The values are read through the barrier with the caller's authority.
+- **Enumeration** in ManyTalk over `literals`: `CompiledMethod >> blocks`, `blockCount`,
+  `isCleanBlockAt:` (false for an index that names no block, so that it is true exactly when
+  `cleanBlockAt:copying:` takes the index). The method is named by what exists: `methodClass`
+  (its `isMeta` the side), `selector`.
+- **Refusals** fail into the methods' bodies, which signal `CleanBlockError` (Kernel-Exceptions,
+  an `Error` with a typed escape schema: `messageText`, `reason`) naming the reason: those of
+  `cleanRefusal`, `#notARuntimeBlock`, and for the rebuild `#noSuchBlock`, `#notAnArray`,
+  `#valueCount`. A third row, `blockCleanRefusal`, beyond the brief's two, lets the bodies and
+  the enumeration name the reason without a second walk in ManyTalk.
+- **Classes**: `blockCleanRefusal` and `blockCleanParts` immutable reads (the answer is fresh,
+  as `methodLiterals`' is), `methodCleanBlockAtCopying` a managed write; all three
+  transactional, so a turn rebuilds and runs a block inside its transaction; no third column, so
+  each drops a speculative attempt of Level 0.
+- **The code identity** (T1, G.1), from what exists: a caller takes `homeMethod` and
+  `blockIndex` from `cleanParts`, names the method by `methodClass` (class name and side) and
+  `selector`, and describes its compiled code canonically by `homeMethod disassembly` — the
+  Rust disassembler's text of the method and every nested block, read back from the heap:
+  headers, temporaries and their kinds, literals by value and bindings by name, instructions,
+  manifests; no address, no source span, the same with or without sources and whichever of the
+  two compilers compiled it (the fixpoint) —, then takes `H` of edition 16's encoding of
+  `[className, isMeta, selector, disassembly, blockIndex]` (the exact record is TESSERA's to
+  fix). A home registers every clean block of its classes' methods so (`1 to: m blockCount`,
+  `m isCleanBlockAt: i`) and answers a block value `[9, codeIdentity, inputs]` with
+  `m cleanBlockAt: i copying: inputs`. `sourceCode` would serve too, but is `nil` under
+  `--no-sources` and changes with a comment.
+- **Tests**: `mt-interp`'s `tests/clean_blocks.rs` over the booted kernel image (the description
+  and the rebuild in ordinary execution, inside `Transaction atomic:` and under both Level 0
+  forms, whose attempts drop at the rows' guards with the same answers; the rebuilt environment's
+  shape; both rows under collector stress at every allocation); `Kernel-Tests`' `CleanBlockTest`
+  with `CleanBlockFixture` (11: the parts, the values' order, round trips to an equal result over
+  an Integer, a String, a Symbol and a stand-in — in this process, inside a transaction and in
+  another actor that finds the method by its class's name and selector —, nested blocks rebuilt
+  at their levels, every refusal of both, the enumeration of a method with thirteen blocks, an
+  owned value refused at the actor's boundary).
+- **Checks** (targeted, D137; 01:25 to 01:41): `cargo test -p mt-interp` (every test binary),
+  `-p mt-tx`, `-p mt-syntax --test corpus_syntax`, `-p manytalk --test cli`, `--test fixpoint`,
+  `--test forged_receivers`; `manytalk verify --fixpoint` over Kernel-Closures, Kernel-Exceptions
+  and Kernel-Tests (0 differences); clippy (`--all-targets`) and rustdoc with `-D warnings` for
+  `mt-interp` and `mt-tx`; rustfmt; `docs_check`, `spec_matrix --check`; Kernel-Tests (1,070, 17
+  skipped for `fault-injection`), Conformance-Closures (13) and Conformance-SafeCallables (18)
+  under the reference executor, `--parallel`, `--level0`, `--level0=broad` and
+  `--gc-frozen-code on`; `CleanBlockTest` on a `frozen-verify` build under `--gc-frozen-code on`
+  and `MANYTALK_GC_STRESS=200` on both executors (no store into the region) — all green.

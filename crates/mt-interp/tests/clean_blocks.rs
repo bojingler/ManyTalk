@@ -1,5 +1,5 @@
 //! A clean block described and rebuilt at the interpreter's level (branch TESSERA, ADR-T01 F row
-//! H10; the TESSERA session's decision T18; slice tessera-hood-blocks), over the kernel image
+//! H10; the branch's decision T18; slice tessera-hood-blocks), over the kernel image
 //! built from `corpus/` and booted: `BlockClosure >> cleanParts` (`blockCleanParts`) answers a
 //! clean closure's home method, its block's index and its captured values as read-only Arrays,
 //! and `CompiledMethod >> cleanBlockAt:copying:` (`methodCleanBlockAtCopying`) makes a closure of

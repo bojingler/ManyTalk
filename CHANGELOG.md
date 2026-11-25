@@ -735,6 +735,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   version 11 (well-known classes 76–77 `RemoteObject`, `RemoteStandIn`): rebuild images. Both
   compilers count a resident's `self` as owned and `RemoteStandIn`'s as shareable; R-1-01 asserts
   the three roots.
+- A clean block described and rebuilt (ADR-T01 F row H10; the branch's decision T18; slice
+  tessera-hood-blocks), for the block form of a TESSERA request: `BlockClosure >> cleanParts`
+  answers a clean closure — no `self`, `super`, instance or class-side variable, no
+  `thisContext`, no captured `var` cell of an outer scope, no `^`, in it or a nested block — as
+  the read-only `{ homeMethod. blockIndex. copiedValues }`, its block counted from 1 depth first
+  in literal order (`CompiledMethod >> blocks`, `blockCount`, `isCleanBlockAt:`), its values in
+  its manifest's order; `CompiledMethod >> cleanBlockAt:copying:` makes an equal closure from
+  them, also in another actor. `cleanRefusal` and `isClean` say why not; a refusal is a
+  `CleanBlockError` naming its reason. Primitives `blockCleanRefusal`, `blockCleanParts`
+  (immutable reads) and `methodCleanBlockAtCopying` (managed write), transactional, guards in
+  Level 0's speculative attempts; no compiler, bytecode or layout change.
 
 ## [0.5.0] - 2026-11-21
 
