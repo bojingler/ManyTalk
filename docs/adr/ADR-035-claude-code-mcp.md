@@ -6192,6 +6192,10 @@ before effect. Begun 2026-11-25 08:14 on main 31ed66a5; these notes 08:54.
    no lookup by themselves; left for a later slice should one strand a class.
 
 **Checks** (targeted, the Mac): Mcp-Server, Web-Tools, Web-Server and Kernel-Tests under both
-executors (1396 tests: 1379 passed, 17 skipped, each); mt-interp's primitive table and contract
-tests and mt-tx's registry test; `tests/journal.rs`' new test; `plugin_check --write` (the tools
-reference and the evals' table regenerated) and its check.
+executors (1396 tests: 1379 passed, 17 skipped, each); the image suite once on a fresh image (2070
+tests: 1940 passed, 130 skipped); mt-interp's primitive table and contract tests and mt-tx's
+registry test; `manytalk`'s `tests/mcp.rs` (18) and `tests/journal.rs` (8, the new one about
+115 s on the debug binary); clippy for mt-interp, mt-tx and manytalk's targets and rustdoc for
+mt-interp and mt-tx; `manytalk lint corpus`; the browser legs `--edit` and `--menus`;
+`docs_check.py`, `cli_doc_check.py`, and `plugin_check --write` (the tools reference and the
+evals' table regenerated) and its check.
