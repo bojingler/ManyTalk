@@ -2537,7 +2537,12 @@ published to the listener serving the tabs (`ApprovalBoard`), answered from a li
 finding the page's answer, and `--approve-in browser` makes it the only yes. The class-level and
 global changes of a workspace's evaluation are checked as its method installs are (the notifier
 keeps each name's last writer), and an actor it spawns carries its writer into every turn
-(`ChangeJournalCarrier`). The watch task, an `McpTask` too, completes when the workspace has
+(`ChangeJournalCarrier`; since slice WS-MV6 through `Actor privateSpawn:spec:` too, the spawn
+primitive spawning for `Actor`'s own methods alone). Since slice WS-MV6 the services a program can
+reach take their protocol alone (`ActorMessage >> runOn:` asks `acceptsActorMessage:`, the
+primitive `actorMessageSelector`) and plain data alone, told by class (`SystemChange class >>
+isPlainData:`), and what crosses back into the endpoint, a tab or the Transcript is a String
+(ADR-035's WS-MV6 notes). The watch task, an `McpTask` too, completes when the workspace has
 a notice, its result delivering nothing; `notices` counts a client's workspaces' notices for the
 plugin's prompt hook.
 

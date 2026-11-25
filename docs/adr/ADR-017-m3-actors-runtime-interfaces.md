@@ -1941,6 +1941,37 @@ as the evaluation's are (ADR-035 K.4 item 6; WS-MV3b's review, m2 and m3). Built
   evaluation's (ADR-035's WS-MV3b notes, the second review). The cost: one Array per spawn whose
   spawner has bindings. `ChangeJournal class >> environmentOf:origin:` leaves a nil value out.
 
+## Amendment (ADR-035 slice WS-MV6: an actor's protocol, the spawn's caller, 2026-11-25)
+
+The audit of ADR-035's WS-MV3b second review found that C.5's flat re-dispatch performs any
+selector on the behaviour: whoever holds a service's reference — the change notifier's,
+`PackageManager`'s and the Transcript's are class variables, which reflection reads — could send
+it a private method of its class, `instVarAt:put:` or `perform:with:`, or an argument whose method
+an `Object` method calls (`ifNotNil:` with a value of a program's own class), and so run any code
+in the service's turn. And `Actor class >> privateSpawn:spec:` spawned an evaluation's actor past
+`ChangeJournalCarrier`, writerless (WS-MV3b's stated residue). Built (ADR-035's WS-MV6 notes):
+
+- **An actor's protocol.** `ActorMessage >> runOn:` asks the target `acceptsActorMessage:` with the
+  turn's selector — read through the new primitive `actorMessageSelector` (`ActorMessage >>
+  selector`; `mt_interp::actors::prim_message_selector`, registered last in `mt-facilities`'
+  table, an immutable read; a turn never begins inside an attempt) — between `#actorTurnStarted`
+  and the re-dispatch, and a target that answers false fails the turn with `InvalidArgument`
+  before any of its methods runs (`ActorMessage >> refuseOn:`); `#actorTurnEnded` is reached as
+  before. `Object >> acceptsActorMessage:` (Kernel-Actors) answers true, so that every actor runs
+  as before; the services a program can reach override it with their protocol: the change
+  notifier, `PackageManager`, `TranscriptService`, the change journal's recorder (`McpJournal`),
+  the listener (`HttpServer`) and the sources writer. No layout changed: the message's selector
+  slot was there; the cost is one primitive and one send per turn.
+- **The spawn's caller.** `actorSpawn` spawns only when the method sending `privateSpawn:spec:` is
+  one of `Actor`'s own, either side — the sender's frame, a block's home method's class, compared
+  by identity with the global `Actor` (`mt_interp::primitives::caller_instance_class`, now shared
+  with `code_change_permitted`) — or inside the build's load step; elsewhere it fails before any
+  effect and the method's body spawns through `spawn:with:`, which starts an evaluation's actor
+  through the carrier, so that it carries the evaluation's writer. `spawn:with:` tells the class
+  with `Behavior isClass:`: a class side that answered false to `isClass` took its actor past the
+  carrier. What stays, as for the code-modifying classes: a method an evaluation adds to `Actor
+  class`.
+
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

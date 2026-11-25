@@ -233,7 +233,7 @@ PackageManager class >> isPlainDefinition: anObject [
 
 { #category : #testing }
 PackageManager class >> isPlainDeep: anObject depth: anInteger [
-	"Whether anObject is plain data at most anInteger levels deep, each told by its class (slice WS-MV6): nil, a Boolean, a number, a Character, a Symbol, a String, a ByteArray; an Array, an Association, a ClassDefinition or a VariableDeclaration — what a header's definition holds — of such."
+	"Whether anObject is plain data at most anInteger levels deep, each told by its class (slice WS-MV6): nil, a Boolean, a number, a Character, a Symbol, a String, a ByteArray; an Array, an Association, a ClassDefinition, a VariableDeclaration, an EscapeSchemaDefinition or an ExportProjectionDefinition — what a header's definition holds — of such."
 	| class |
 	(anObject == nil or: [ anObject == true or: [ anObject == false ] ]) ifTrue: [ ^ true ].
 	class := SystemChange classOf: anObject.
@@ -242,7 +242,7 @@ PackageManager class >> isPlainDeep: anObject depth: anInteger [
 	anInteger > 0 ifFalse: [ ^ false ].
 	class == Array ifTrue: [ ^ anObject allSatisfy: [ :each | self isPlainDeep: each depth: anInteger - 1 ] ].
 	class == Association ifTrue: [ ^ (self isPlainDeep: anObject key depth: anInteger - 1) and: [ self isPlainDeep: anObject value depth: anInteger - 1 ] ].
-	(class == ClassDefinition or: [ class == VariableDeclaration ]) ifFalse: [ ^ false ].
+	({ ClassDefinition. VariableDeclaration. EscapeSchemaDefinition. ExportProjectionDefinition } includes: class) ifFalse: [ ^ false ].
 	1 to: class instanceVariableNames size do: [ :index |
 		(self isPlainDeep: (anObject instVarAt: index) depth: anInteger - 1) ifFalse: [ ^ false ] ].
 	^ true

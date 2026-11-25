@@ -223,15 +223,24 @@ The baseline protections, as implemented in milestones M1 to M9:
   a project every package the image was built with, under a project every package that is not the
   application's — counts as another writer's: an evaluation that would replace or remove one of its
   methods, or change, rebind or remove one of its classes or globals, is refused with
-  `CodeChangeConflict`, and `save_method`, `define_class` and `remove_class` ask. What stays
-  outside: a new method an evaluation adds to the kernel classes the exemption names (`Behavior`,
-  `Class`, `ValueClass`, `SystemDictionary`, `PackageManager`, and `DynamicBinding` for the
-  binding), a primitive method a program compiles under a name of its own, an actor spawned
-  through the spawn primitive's own method, which carries no writer, an actor or service the
-  evaluation did not start that installs code on its request, and an object an evaluation made
-  that a privileged process sends a message to — a result's print string over MCP, a Transcript
-  text, a request's argument (ADR-035's WS-MV3b notes list them, a follow-up slice) —, whose code
-  then runs with that process's authority. **What this guards against** (D143): the notices, the
+  `CodeChangeConflict`, and `save_method`, `define_class` and `remove_class` ask. Since slice
+  WS-MV6 the privileged processes take **plain data alone** at their boundaries: the services a
+  program can reach — the change notifier, the package manager, the Transcript, the change
+  journal's recorder, the web server's listener, the sources writer — take a turn of their own
+  protocol alone, every request's arguments told by their class without a message to them; what
+  crosses back into the endpoint, a tab's session or the Transcript — a result's print string, an
+  exception's text, an evaluator's reply — is a String, or a text saying what was answered
+  instead; the inspector prints an object as the evaluation that left it; an evaluation claims no
+  image code by a change record of its own or by naming the application's packages, which the
+  host names once in a run; and an actor an evaluation starts, by any spawn, carries its writer.
+  What stays outside: a message of a service's own protocol sent past its class side, which names
+  whatever words its sender writes into it (a change record naming another writer, a tools' request
+  to the package manager); a new method an evaluation adds to the kernel classes trusted by their
+  class (`Behavior`, `Class`, `ValueClass`, `SystemDictionary`, `PackageManager`, `DynamicBinding`
+  for the binding, `Actor` for the spawn); a primitive method a program compiles under a name of
+  its own; an actor or service the evaluation did not start that installs code on its request; and
+  an object a browser tab prints, which runs as that tab (ADR-035's WS-MV6 notes). **What this
+  guards against** (D143): the notices, the
   gate and the approvals protect the user against the model acting on stale knowledge or
   overwriting the user's work by mistake. They are **not a sandbox** against a model that sets out
   to circumvent them — `evaluate` runs any code in the image the checks are written in —; the limit

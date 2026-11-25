@@ -1662,7 +1662,12 @@ user's settings. D142's page adds an answer no Claude Code hook can give; it add
 against an evaluation that subverts the image. The image's own code — what the build loaded and
 nobody changed since, every package of the build that is not the application's — counts as
 another writer's (the writer `image`): item 6 asks before the tools replace it, and an evaluation
-is refused it (WS-MV3b's notes, D143).
+is refused it (WS-MV3b's notes, D143). Since slice WS-MV6 the privileged processes take plain data
+alone at their boundaries — the services a program can reach their protocol alone, every request's
+arguments told by class, what crosses back into the endpoint, a tab and the Transcript a String —,
+an evaluation claims no image code by a record or by naming the application's packages, and an
+actor it starts any way carries its writer; what stays is a message of a service's own protocol
+sent past its class side, which names whatever its sender writes into it (WS-MV6's notes).
 
 *Amended 2026-11-25 by the administrator's decisions D144 and D145: the writer, and a grant for one
 session* (slice WS-MV7; its notes below). Item 6's "another writer" is no longer another workspace:
@@ -1786,7 +1791,7 @@ earlier unit's snapshot keeps J.7's `rewind_image`.
 | WS-MV3 | Claude Code (K.4): the registrations, `watch`, `unwatch`, the notices and their delivery, the gate over code-changing and code-running calls, `base` and `workspace` required (toolset 2), `client` from `${CLAUDE_SESSION_ID}`, the watch task and the tasks extension's `tasks/get` and `tasks/cancel`, the elicitation in a task and on a plain call, `notices` and the hook, the skills' rules (with WS-CC1, or after it); the opt-in `watch` option; the administrator's Claude Code session confirms `input_required` on a plain call — the approval rests on it, else the task fallback with `awaitingApproval` —, when a task's result reaches the model mid-turn and `${session_id}` in a hook's input | L | WS-MV1 | Release machine; the administrator's Claude Code for one session |
 | WS-MV4 | The read-only lock (K.5), if question K1 takes it | S to M | WS-MV2, WS-MV3 | Release machine |
 | WS-MV5 | Two processes and files on disk (K.7, K.8): the base and the compare before every write, the poll feeding the registry, `adopt_changes` and **Load from disk…**; under K6 (b) the lock as a marker under every `--project` and the read-only second process, under (a) the chunk merge, the mutex and a journal per session | M under (b), L under (a) | WS-MV3; WS-RJ1 | Release machine |
-| WS-MV6 | The audit of WS-MV3b's second review (D143): plain data, told by `SystemChange class >> classOf:`, at the boundaries of the privileged processes — the notifier's other requests, results and failures printed over MCP, a tab's own process, the Transcript, the listener and its board, the sources writer, the journal's recorder, `PackageManager apply:` of a program's change object, the endpoint's workspaces —, and an actor spawned through `privateSpawn:spec:` with no writer; hardened as far as the readings show is worth it | S to M | WS-MV3b | Release machine |
+| WS-MV6 | The audit of WS-MV3b's second review (D143): plain data, told by `SystemChange class >> classOf:`, at the boundaries of the privileged processes — the notifier's other requests, results and failures printed over MCP, a tab's own process, the Transcript, the listener and its board, the sources writer, the journal's recorder, `PackageManager apply:` of a program's change object, the endpoint's workspaces —, and an actor spawned through `privateSpawn:spec:` with no writer; hardened as far as the readings show is worth it. Built 2026-11-25 (its notes): every group closed but a service's own protocol sent past its class side with another writer's words | S to M | WS-MV3b | Release machine |
 | WS-RJ1 | grows by J.7's refusal per target (K.6), and its seam takes the primitives' announced installs from WS-MV1 (J.9) | — | — | Release machine |
 | WS-MC4 | About half an hour more: two `manytalk mcp` on one project, the lock under `LockFileEx`, the poll's times on NTFS, Claude Code's elicitation dialog on Windows | — | — | The administrator's Windows machine, told a day ahead |
 
@@ -6632,3 +6637,159 @@ new one about 115 s on the debug binary); clippy for mt-interp, mt-tx and manyta
 mt-interp and mt-tx; `manytalk lint corpus`; the browser legs `--edit` and `--menus`;
 `docs_check.py`, `cli_doc_check.py`, and `plugin_check --write` (the tools reference and the
 evals' table regenerated) and its check.
+
+## Implementation notes of slice WS-MV6 (2026-11-25)
+
+The audit of WS-MV3b's second review (its eleven groups), D143's follow-up list, WS-MV7's point 5
+and WS-K42's "Why no new route", hardened as far as the readings showed it worth it (D143). Begun
+2026-11-25 20:38 on main 36b353d3; these notes 21:36. No decision of the administrator was needed:
+nothing a user sees or may do changed but texts in the place of objects that were no Strings. The
+probes, before and after, ran on throw-away servers (`serve --port 0`) and `manytalk run`, the
+before on main's binary and image; their scripts are outside the repository, and each group's is a
+corpus test too.
+
+**The root, found on the way.** C.5's turn re-dispatches any selector to the behaviour (ADR-017
+C.5), so whoever holds a service's reference — the notifier's, `PackageManager`'s and the
+Transcript's are class variables, which reflection reads, and the journal's recorder is
+`ChangeJournal recorder` — could send it a private method (`remember:at:` made the image's method
+the evaluation's; `applyMethodSave:` installed with no check), `instVarAt:put:`, or an `Object`
+method that sends its argument a message, running a program's code in the service's turn, where it
+walks `thisContext` to the service's state and changes code as nobody (a turn binds no writer, so
+the install point checks nothing). Closed for every service a program can reach, as ADR-017's
+amendment of this slice records: `ActorMessage >> runOn:` asks the target `acceptsActorMessage:`
+with the turn's selector (the new primitive `actorMessageSelector`) and fails the turn before any
+of its methods runs; `Object` answers true, and the notifier, `PackageManager`,
+`TranscriptService`, `McpJournal`, `HttpServer` and `SourcesWriter` answer their protocol alone
+(`serviceProtocol`, `listenerProtocol`, `writerProtocol`). Then each protocol method takes its
+arguments as plain data told by class (`SystemChange class >> isPlainData:`, `plain:ifNot:`,
+`plainText:what:`, `Behavior classOf:`), so that no object of a program's own class runs a method
+of its class there. Arguments are plain read-only or not: a request's argument crosses as a copy.
+
+**By group.**
+
+1. *The routes that claim the image's code* (D143's re-check, phases J and K) — closed. `notify:`
+   takes a record from a workspace's evaluation only from the kernel's announcing methods, compared
+   by identity with the methods installed there (`SystemChangeNotifier class >> announcingMethods`,
+   `isAnnouncingCaller:`), else `CodeChangeConflict`; in the service's turn a workspace's
+   evaluation's record of a change the install point refuses for the image's code takes no empty
+   entry of it (`remember:at:kind:`, `refusesForImageCode:`; a method added, a class defined, a
+   global bound are the evaluation's own); the application's packages are named once in a run of
+   the image (the host's setups name them first, nil without a project; a later naming is refused,
+   `CodeChangeConflict` on the class side) — and `restoreWriters:`, the same kind of claim, names
+   no writer of the image's code. Tests: `SystemChangeNotifierTest >>
+   testAnEvaluationClaimsNoImageCodeByARecord`. Probes `phase_j` (method, klass, service) and
+   `phase_k`: before, each made `McpEndpoint >> othersOf:for:` the evaluation's and the patch and
+   the repeated save went through; after, `notify:` is refused, the service's naming answers false,
+   the patch is refused as the image's own code and the save asks; the control — the tab's save,
+   the application's method under `--project` — unchanged.
+2. and 3. *Direct requests to the notifier's service* — closed, **the choice (A)**: the protocol
+   and plain data in the service's turn. (B), a service refusing requests from no caller of its
+   own, needs to know a message's sender in the turn, which ADR-017's messages do not carry (a
+   trace pid alone; a sending class would be a runtime layout change) — and a façade's check in the
+   caller's process is the caller's own code. The protocol (`serviceProtocol`) takes the class
+   side's selectors alone; `lastWriterOf:side:selector:`, `lastWritersOfName:methods:`,
+   `lastChangeOf:side:selector:`, `changesSince:`, `isImageMethod:…`, `isImageName:`,
+   `writerNameOf:`, `isSameWriter:as:`, `client:ofSession:`, `restoreWriters:`, the registry's
+   requests (`plainDependent:ifNot:`) and the subscriptions (`isPlainSubscriber:`;
+   `ServiceSubscribers class >> isSubscriber:` tells by class now) take Symbols, texts, Integers,
+   `CodeAspect`s and dependents of plain fields, references told by class, and answer nothing for
+   anything else. `client:ofSession:` and `restoreWriters:` were safe by their first-naming and
+   no-known-writer rules already; now they run nothing of their arguments and name no image code.
+   Test: `testTheServiceTakesItsProtocolAndPlainDataAlone`. Probe `g3_notifier`: before,
+   `instVarAt:` answered the slot, `remember:at:` made `McpEndpoint >> othersOf:for:` 'workspace
+   w1''s, `initialize` wiped the writers, `changesSince:` and `subscribe:` ran the program's
+   `isInteger` and `isKindOf:` in the service's turn ('a SystemChangeNotifier(3 published)' seen
+   there), the second naming of the packages was taken; after, each is refused or runs nothing,
+   the control (`latestSeq`) unchanged.
+4. *Results printed over MCP* — closed. `ToolSession >> describe:printLimit:` answers the print
+   string as a String told by class, or 'the result's printString answered a Foo, not a String';
+   `failureText:` so for `messageText` and `description`; the class names come from `Behavior
+   classOf:`; the evaluator's reply is a String told by class (`ToolEvaluator >> answer:`), and so
+   is what the endpoint takes from a workspace's outbox (`takeReply:from:`) and its transcript and
+   change queues. Test: `McpEndpointTest >>
+   testWhatCrossesBackIsAStringAndTheInspectorRunsAsTheEvaluation`. Probe `g45_text print`: before,
+   the program's `isKindOf:`, run by the JSON writer after the evaluation (no writer bound), patched
+   `McpEndpoint >> othersOf:for:` and the repeated save applied unasked; after, the reply says what
+   printString answered and the save asks.
+5. *A tab's own process* (printing and the inspector) — closed for the printing: what crosses into
+   a front process is a String told by class (`answerTextOf:`), and every request an evaluator
+   takes runs as its session's evaluation (`ToolEvaluator >> answer:` under `asEvaluationDo:`), so
+   that the inspector's `printString`, `hash` and reads of an object an evaluation left run as that
+   evaluation — a workspace's checked at the install point. Before, they ran as nobody: probe
+   `g45_text inspect` — an object whose `printOn:` patched the endpoint, inspected with `inspect`,
+   made the repeated save go through unasked; after, the patch is refused and the save asks.
+   Group 5's sends to classes are WS-K44's.
+6. *The Transcript* — closed. `TranscriptStream >> nextPutAll:` takes `asString`'s answer as a
+   String told by class or a text saying what it was (`plainText:`); the service's `textOf:`,
+   `subscribe:`, `actorFailure:` and its report's line tell by class; its protocol alone. Probe
+   (`g_runs`): before, the program's `isKindOf:` ran in the Transcript's turn and its `write:`
+   failed there; after, the text says 'the transcript text answered a …'.
+7. *The listener's requests* — closed: its protocol alone (`listenerProtocol`), and pids, session
+   numbers, approval numbers, decisions and kinds told by class, queues told by class
+   (`isPlainQueue:`), the board's records (`ApprovalBoard >> isPlainRecord:size:`) and the
+   activity's records plain data; the presented id a String told by class (`sessionPresenting:`),
+   so that an answer and a revocation still come from a live tab alone. The listener's reference
+   is held by the endpoint, the tabs' sessions, the connection tasks and the host's setup, none of
+   which runs an evaluation's code since 4, 5 and 11. Probe: before, the board's `asked:` and the
+   listener's `answerApproval:…presenting:` ran the program's `at:` and `isKindOf:`; after,
+   nothing ran.
+8. *The sources writer's requests* — closed: its protocol alone (`writerProtocol`), names,
+   sources, categories, paths and targets plain data (`isPlain:`), a warning answered otherwise.
+   Probe: before, `syncPackage:` ran the program's `asString` with the file authority; after, it
+   wrote nothing and said so.
+9. *The journal's recorder* — closed: `ChangeJournal record:` takes an entry of its own class whose
+   fields are plain data (`ChangeJournalEntry class >> isPlainEntry:`; its change a
+   `PackageManager` change of plain fields or a `SystemChange` of plain data), the recorder checks
+   again in its turn and takes its protocol alone, and the recorder itself is told by class
+   (`install:`, `record:`, `settle`: an object answering `isKindOf:` ran in every recording
+   process — `PackageManager`'s turn, the endpoint's). Probe: before, an entry of a program's
+   subclass was recorded; after, `InvalidArgument`, nothing recorded.
+10. *`PackageManager apply:` of a program's change object* — closed: only the manager's own seven
+    change classes, every field plain (`PackageManager class >> isPlainChange:`), in the caller's
+    process and again in the turn, which also takes a `classify:` definition of plain parts alone
+    (`isPlainDefinition:`) and plain names for its queries. Probe: before, the program's
+    `applyIn:` ran in the manager's turn ('PackageManager ran applyIn:'), and a direct
+    `applyMethodSave:` installed `Object >> mv6probe` past every check; after, `InvalidArgument`
+    and the protocol's refusal.
+11. *The endpoint's workspaces' bookkeeping* — closed: the replies (as 4), the actors kept
+    (`keepIfActor:`, `takeSharedActors`, `shareActor:` tell `ActorReference` and `ActorControl` by
+    class), and — found on the way — the evaluator's origin, which it read from the control cell's
+    fourth cell at every call, a cell its evaluations can write: read once and kept, so that a
+    later write names no other workspace (`ToolSession >> origin`).
+
+*The residue of `privateSpawn:spec:`* — closed, **the choice (a)**: the actor takes its spawner's
+writer. The `actorSpawn` primitive spawns only for `Actor`'s own methods (and the build's load
+step), and `privateSpawn:spec:`'s body spawns through `spawn:with:` otherwise, whose carrier the
+actor runs under; `spawn:with:` tells the class with `Behavior isClass:` (a class side that
+answered `isClass` false took its actor past the carrier). (b), refusing an install with no writer
+where a writer is expected, would need to tell where one is expected: the load step and a
+recovery's reinstall install with none, PackageManager's and the sessions' turns bind theirs from
+none, and a writerless actor binds any writer it likes, since the binding's guard holds only
+inside a workspace's evaluation. Probe `phase_i`: before, the actor's writer was nil and its
+install replaced the tab's version; after, it carries 'evaluation in workspace w…' and the install
+is refused; McpEndpointTest's actor test asserts it.
+
+**What stays** (D143's reading: guards against mistakes; each needs the sender's identity or a
+language rule, D143's option (b)):
+
+- A message of a service's own protocol sent past its class side, with plain words its sender
+  writes into it: a `changed:` record naming another writer, or no writer, which the notifier
+  takes as the record says; `PackageManager`'s tools forms naming a tool's writer, which apply as
+  the tools' (the gate and the install point's evaluation check do not see them); the registry's
+  `releaseDependent:` of another owner. It takes `classVarNamed: 'Service'`, a deliberate reach.
+- A method an evaluation adds to a class whose methods the kernel trusts by their class: the
+  code-modifying classes, `DynamicBinding`, `Actor class` (WS-MV1's and WS-MV3b's residue).
+  `notify:`'s check is by the listed methods' identity and leaves no such residue.
+- An object a browser tab prints — its inspector, its evaluation — runs as the tab, the user's
+  writer; and a workspace's evaluation may still `ChangeJournal install:` another recorder (a test
+  run's hygiene restores one), which loses journal lines but runs nothing.
+
+**For the administrator** (no decision needed for this slice): should the services also take their
+protocol only from their own class side? (A) Leave the residue above as the stated limit — the
+recommendation, within D143. (B) Give each actor message its sending class (a runtime layout
+change, ADR-005 and ADR-017 amended), so that a service refuses a request no method of its class
+side sent, about S to M.
+
+**For the merge.** The new primitive is last in `mt-facilities`' table (its count 67, mt-tx's
+286); WS-K44 and WS-RJ3 may add rows too. `ToolSession`, `PackageManager`, `SourcesWriter`, the
+notifier and `McpEndpoint` are WS-K44's files as well.
