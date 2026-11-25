@@ -6632,3 +6632,76 @@ new one about 115 s on the debug binary); clippy for mt-interp, mt-tx and manyta
 mt-interp and mt-tx; `manytalk lint corpus`; the browser legs `--edit` and `--menus`;
 `docs_check.py`, `cli_doc_check.py`, and `plugin_check --write` (the tools reference and the
 evals' table regenerated) and its check.
+
+## Implementation notes of slice WS-MV9 (2026-11-25)
+
+A bounded look (about 75 minutes, the Mac) at the TESSERA session's observation 4: on its binary
+over main e8a87a3f, before WS-MV7's D144, `save_method` of an existing method — an earlier
+workspace's version replaced from a later workspace — ran until the client's limit (the plugin
+entry's 1 560 s) twice in a row, with no dialog in the terminal or the browser page and no notices,
+while `evaluate` in the same workspace answered; not reproduced after a restart on 36b353d3, where
+D144 asks nothing. But K.4 item 6 has an approval expire after ten minutes (`McpApproval
+lifetimeMillis`) and a held call answered `approvalTimedOut`. Begun 2026-11-25 23:22 on main
+36b353d3; these notes 23:42.
+
+**What was tried.** A small client of the slice's own (Python, outside the repository; no model
+called) over real pipes and HTTP, with two workspaces without a `client` — A writes a method, B
+reads it and saves over A's version, so that B's save asks —, against images built from the
+corpus with the lifetime shortened to 30 s (a copy, never a shipped setting) and then the real ten
+minutes, side by side:
+
+| Path | The held call at expiry | The page | B's next call |
+|---|---|---|---|
+| `manytalk mcp`, legacy (2025-11-25), elicitation declared, `elicitation/create` never answered, with and without `--web-port` | `approvalTimedOut` at 30.0 s and at 600.1 s | listed, then withdrawn | served |
+| the same, every other answer of the client's — decline, cancel, an error response, accept without content, a null result, a response to another id | declined at once (the last: timed out) | withdrawn | served |
+| the same, the client's `notifications/cancelled`, then the save again | nothing for the cancelled call; the new one timed out | withdrawn | served |
+| `manytalk mcp`, 2026-07-28, elicitation declared, never retried | `input_required` at once, no call held; the approval forgotten at expiry, the model's repeated call asked anew | withdrawn | served |
+| a client without elicitation, with and without a page | `approvalPending` / `approvalUnavailable` at once | withdrawn at expiry | served |
+| `--approve-in browser`, no tab: legacy with the dialog's `continue`, or unanswered | `approvalTimedOut` at 30 s and 600 s | withdrawn | served |
+| `--approve-in browser`, no tab: 2026-07-28 retry with `continue` | held 60 s (`browserHoldMillis`), asked again, as designed; timed out where the approval expires within the hold | withdrawn | served |
+| `--approval task`, tasks extension, never updated | the task completed with `approvalTimedOut` at 30 s and 600.3 s | withdrawn | served |
+| `serve --mcp`, legacy session, unanswered or `continue` under `--approve-in browser` | `approvalTimedOut` as the stream's last event, the stream closed, at 30 s and 600 s | withdrawn | served |
+| `serve --mcp`, 2026-07-28 | as over stdio | withdrawn | served |
+| TESSERA's shape: `manytalk mcp --project`, session 1's workspace saves `Square >> area`, a new session's workspace replaces it (asked: "another workspace (before the restart)") | `approvalTimedOut` at 30 s | listed, withdrawn | served |
+
+Main and e8a87a3f's tree (its corpus's lifetime shortened the same way) behave alike: the expiry
+code is the same in both. **No path holds a call past the approval's expiry**, and nothing else in
+the endpoint holds a call while the endpoint serves others: a write's handler runs in the
+endpoint's process (its session's `code.save`), so a save blocked anywhere but at the approval
+would have blocked the `evaluate` that answered. The held save was not reproduced.
+
+**What was found: an unanswered question is never withdrawn from the client.** In the legacy era
+the endpoint asks by its own request, `elicitation/create`. When the approval was forgotten without
+the client's answer — expired, answered in the browser page, its call cancelled, its workspace
+closed — the call was answered but the request stayed open: the client's dialog, if it showed one,
+waited for an answer nobody took (a late answer is ignored), and `manytalk mcp`'s supervisor, which
+holds every deadline while a request of the image's waits for the client (WS-RJ2's `Tracker`,
+`server_requests`), held them for the rest of the child's life, since the client never answers
+such a request: a hung image after the first unanswered question was never asked (its ping) nor
+restarted. **Fixed:** `McpEndpoint >> withdrawRequestOf:how:`, from `drop:how:` and from
+`takeBrowserAnswer:`, sends `notifications/cancelled` naming the request — the cancellation page of
+revision 2025-11-25: either side may cancel a request it issued and believes in progress —, with a
+reason, on the call's stream before the call's own answer; the client's own answer clears the
+request first, so that nothing is cancelled after it. The supervisor's `Tracker::child_message`
+takes the image's cancel as the end of its request. Tests that fail without the fix:
+`McpEndpointTest >> testALegacyQuestionNobodyAnswersIsCancelledWithItsApproval` (the expiry, the
+page's answer, the client's cancel, the close; none after the client's answer) and
+`supervisor::tests::an_elicitation_the_image_withdraws_holds_the_deadlines_no_longer`.
+
+**What the slice reads into the observation, for the administrator's session.** On the server's
+side every way of asking answers in time; what stays is the client's. Two readings fit what was
+seen and are for Claude Code to show, not for an agent to run: (a) under 2026-07-28 Claude Code was
+answered `input_required` at once and itself waited on a dialog it never showed — no call of the
+image's was held, the page listed the approval for its ten minutes and then withdrew it, which a
+look at the page after that would not see; (b) under a legacy revision Claude Code kept the tool's
+call open while its own handling of the image's `elicitation/create` waited, and so never took the
+image's `approvalTimedOut` — the withdrawal built here would end that wait, if Claude Code honours
+a server's cancel of its request. A step for the administrator's session (outside the repository):
+an approval left unanswered for ten minutes, read with `--trace-file` — which revision was
+negotiated, whether the dialog showed, whether the `approvalTimedOut` line was written and whether
+Claude Code then ended the call.
+
+**Checks** (targeted, the Mac; 2026-11-25 23:4x): `Mcp-Server` under the reference and the
+parallel executor (115 each, 0 failed); `cargo test -p manytalk`'s supervisor unit tests (13);
+the slice's client against the fixed build — the expiry over stdio and HTTP and the client's
+cancel, each with its `notifications/cancelled` before the call's answer.

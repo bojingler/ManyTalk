@@ -1753,6 +1753,59 @@ McpEndpointTest >> testTheLegacyEraAsksByARequestOfTheServers [
 ]
 
 { #category : #'tests - approval' }
+McpEndpointTest >> testALegacyQuestionNobodyAnswersIsCancelledWithItsApproval [
+	"Slice WS-MV9: an elicitation/create the client never answered is withdrawn from the client with its approval — notifications/cancelled naming the request, on the call's stream before the call's answer —: at the approval's expiry (approvalTimedOut, the page's list empty, the workspace's next call served), when the page answered it (the write applied), when the client cancelled the call, and when the workspace closed; never after the client's own answer."
+	| a b |
+	self withPage.
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpUnanswered.
+	self legacy: 'initialize' params: (Dictionary new at: 'protocolVersion' put: '2025-11-25'; at: 'capabilities' put: self asking; at: 'clientInfo' put: (Dictionary new at: 'name' put: 'legacy'; at: 'version' put: '1'; yourself); yourself) id: 9401 session: 'legacy-u'.
+	self awaitResponse: 9401.
+	[ | cancelOf var request number answer cancels |
+	cancelOf := [ :anId | (transport notifications: 'notifications/cancelled') detect: [ :each | ((each at: 'params') at: 'requestId') = anId ] ifNone: [ nil ] ].
+	"The expiry."
+	self browserChange: 'mcpUnanswered ^ 1'.
+	request := self legacySave: 'mcpUnanswered ^ 2' in: b base: (self baseOf: #mcpUnanswered in: b) id: 9402 session: 'legacy-u'.
+	number := self board first at: 1.
+	(endpoint approvalNumbered: number) expireNow.
+	answer := self awaitResponse: 9402.
+	self assert: 'approvalTimedOut' equals: (self tagOf: (answer at: 'result')).
+	self assert: (cancelOf value: (request at: 'id')) notNil description: 'the expiry cancels its request'.
+	self assert: ((((cancelOf value: (request at: 'id')) at: 'params') at: 'reason') includesSubstring: 'expired') description: 'the reason names the expiry'.
+	self assert: (transport sentObjects indexOf: (cancelOf value: (request at: 'id'))) < (transport sentObjects indexOf: answer) description: 'the cancel comes before the answer'.
+	self assert: self board isEmpty description: 'the page lists nothing'.
+	self assert: false equals: ((self evaluate: '1' in: b) at: 'isError').
+	"The page's answer while the dialog waits: the write applied, the dialog withdrawn."
+	request := self legacySave: 'mcpUnanswered ^ 3' in: b base: (self baseOf: #mcpUnanswered in: b) id: 9403 session: 'legacy-u'.
+	self assert: #taken equals: (self pageAnswers: (self board first at: 1) decision: #yes).
+	self assert: false equals: (((self awaitResponse: 9403) at: 'result') at: 'isError').
+	self assert: 3 equals: McpEndpointFixture new mcpUnanswered.
+	self assert: (cancelOf value: (request at: 'id')) notNil description: 'the page answer cancels the dialog'.
+	"The client's own answer: nothing to cancel."
+	self browserChange: 'mcpUnanswered ^ 4'.
+	request := self legacySave: 'mcpUnanswered ^ 5' in: b base: (self baseOf: #mcpUnanswered in: b) id: 9404 session: 'legacy-u'.
+	endpoint receive: (Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: (request at: 'id'); at: 'result' put: (self answer: 'keep'); yourself)) exchange: nil session: 'legacy-u'.
+	self assert: 'declined' equals: (self tagOf: ((self awaitResponse: 9404) at: 'result')).
+	self assert: nil equals: (cancelOf value: (request at: 'id')).
+	"The client's cancel of the call."
+	request := self legacySave: 'mcpUnanswered ^ 6' in: b base: (self baseOf: #mcpUnanswered in: b) id: 9405 session: 'legacy-u'.
+	endpoint receive: (Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'method' put: 'notifications/cancelled'; at: 'params' put: (Dictionary new at: 'requestId' put: 9405; yourself); yourself)) exchange: nil session: 'legacy-u'.
+	self assert: (cancelOf value: (request at: 'id')) notNil description: 'the client cancel cancels the dialog'.
+	self assert: nil equals: (transport responseTo: 9405).
+	"The workspace's close."
+	request := self legacySave: 'mcpUnanswered ^ 7' in: b base: (self baseOf: #mcpUnanswered in: b) id: 9406 session: 'legacy-u'.
+	self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: b; yourself).
+	self assert: 'closed' equals: (self tagOf: ((self awaitResponse: 9406) at: 'result')).
+	self assert: (cancelOf value: (request at: 'id')) notNil description: 'the close cancels the dialog'.
+	cancels := transport notifications: 'notifications/cancelled'.
+	self assert: 4 equals: cancels size.
+	self assert: 4 equals: (cancels collect: [ :each | (each at: 'params') at: 'requestId' ]) asSet size.
+	self assert: 4 equals: McpEndpointFixture new mcpUnanswered ]
+		ensure: [ self removeFixtureSelector: #mcpUnanswered ]
+]
+
+{ #category : #'tests - approval' }
 McpEndpointTest >> testTheApprovalTaskHoldsTheWorkspaceUntilTheUserAnswers [
 	"K.4 item 6's fallback (--approval task, a request with the tasks extension): the save is answered as a task in input_required, the dialog among tasks/get's inputRequests; meanwhile the workspace's evaluate is refused awaitingApproval, its text naming no task id, and another client's tasks/get finds no such task (the review of slice WS-MV3, n1), and since slice WS-MV3b the task's id is 128 bits of entropy; tasks/update with replace applies it and the task completes with the save's result; a second one cancelled by tasks/cancel writes nothing and frees the workspace; tasks/get without the extension is -32021, of an unknown task -32602."
 	| a b |

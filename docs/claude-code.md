@@ -1190,7 +1190,8 @@ contents as shown: a file edited again after the dialog is asked about again.
   would change. Where the browser page serves the image, such a write is refused `approvalPending`
   instead, the approval waiting in the page under its number: Claude asks you to answer it there
   and then calls again with the same arguments, which finds your answer. An approval nobody
-  answers expires after ten minutes, in the page too, and the next call asks again.
+  answers expires after ten minutes, in the page too — and in the legacy revisions its dialog is
+  withdrawn from Claude Code —, and the next call asks again.
 
 **The watch task** (opt-in: the plugin's `watch` option, `on`; `manytalk mcp --watch on`). Where
 Claude Code runs MCP tasks — its interactive terminal sessions, for the main conversation, on

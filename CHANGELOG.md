@@ -593,6 +593,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- An approval's dialog that nobody answered is withdrawn with the approval (slice WS-MV9; ADR-035
+  K.4 item 6; a look at a save the TESSERA session saw held for 26 minutes). In the legacy
+  revisions the image asks by an `elicitation/create` request; when the approval expired after ten
+  minutes, was answered in the browser page, or its call or workspace ended, the call was answered
+  but the request was never withdrawn, so the client's dialog stayed open for an answer nobody
+  took, and `manytalk mcp`'s supervisor, which holds every deadline while a request of the
+  image's waits for the client, held them for the rest of the image's life: a hang after it was
+  never detected. The image now cancels its request (`notifications/cancelled`, before the call's
+  answer), and the supervisor counts a request the image cancelled as answered. Every way of
+  asking — the legacy request over standard input and HTTP, the 2026-07-28 retry, `--approval
+  task`, `--approve-in browser` with no tab, a client without a dialog — answers the held call at
+  the ten minutes, withdraws the approval from the page and serves the workspace's next call; the
+  held save itself was not reproduced on main or on the tree the TESSERA session ran.
 - A class whose class side overrides `name` is browsed, edited, written to its file, removed and
   recovered like any other (slice WS-K43; a finding of the TESSERA session). The tools named a
   class by what its `name` answers, so one legal method made the class "retired" to

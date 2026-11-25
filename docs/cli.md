@@ -931,7 +931,9 @@ no collection and no work of the host's own under way (a unit's snapshot, the co
 sources root; `round` with one); or when a request passed its own deadline — `call` for a browsing
 call, `evaluate`'s `timeoutSeconds` and `margin`, `run_tests`' cap and `margin`, a call in a
 workspace counted from the moment the workspace begins it, every deadline held while the image
-builds or loads and while a request of the server's waits for the client — **and** the endpoint
+builds or loads and while a request of the server's waits for the client (until the client
+answers it, or the image withdraws it: an approval's question that expired or was answered in
+the browser page, since slice WS-MV9) — **and** the endpoint
 then answered no ping within `probe`: a passed deadline is a question to the endpoint (said on
 standard error, `… got no answer within N s; asking the endpoint whether it is alive`), which it
 answers whatever a call waits for — its workspace, an approval in Claude Code's dialog or in the

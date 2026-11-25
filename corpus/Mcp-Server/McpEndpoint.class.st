@@ -18,7 +18,7 @@ Browser tabs on the same image (manytalk mcp --web-port; slice WS-MC1b, m5 of WS
 
 Several writers (ADR-035 K.4; the administrator's decision D140; slice WS-MV3). Each workspace is a dependent of the image's code (McpWorkspace >> dependent): a read naming it registers what it read from the stream's seq before it (prepare:, registerFor:), a write its target, watch and unwatch what it names; I drain its notice queue every slice (drainNoticesOf:), and the reply to its next call heads its notices, as many as the client passes inline, which delivers them (headNoticesOf:into:text:budget:). The gate (gate:) refuses a workspace's call that changes or runs code with dependenciesChanged while it has a notice not yet delivered. Every write carries a base — m, c or p, the epoch read at and the hash of the target's text, or absent — checked against the target now and my record of each target's latest writer (refusesBase:of:for:, lastWriters, noteWriterOf:); a write whose target another writer changed last asks the user by elicitation (approves:targets:yours:, McpApproval): an InputRequiredResult whose requestState names the approval (2026-07-28), my elicitation/create on the call's stream (the legacy era, takeClientResponse:session:), or an approval task (--approval task, McpTask), the answer reaching me, never the model; checkpoint's accept asks the same way. The tasks extension's tasks/get, tasks/update and tasks/cancel serve the approval tasks and the watch tasks (watchChanges:), which complete with a workspace's notices without delivering them; notices counts a Claude Code session's workspaces' notices for the plugin's prompt hook (noticesTool:). Since the review of slice WS-MV3: a reply heads notices in batches that fit what Claude Code keeps whole (inlineLimitOf:isError:), a call past two minutes delivering none (isForeground:); every answer settles its write by one path (settle:decision:answer:for:), a resumed write passing the files check and the gate again (resume:); a write's base is compared again in PackageManager's turn (expectationsOf:, expecting:ask:args:for:); my record of latest writers starts from the change journal's (restoreWriters:); a task answers only its client (ownerOf:name:). A workspace's evaluation cannot replace another writer's method: the install point refuses it (CodeChangeConflict). Since slice WS-MV7 (the administrator's decision D144) the writer is the Claude Code session that opened the workspace — open_workspace's client, which I keep for every workspace I opened and every one the change journal names at my start, and tell the notifier and the journal's recorder (noteClient:ofHandle:) —, so that every workspace of one session, and the same session after a restart, overwrites its own code unasked (writerNameOf:, othersOf:for:); a workspace that named none is a writer of its own, every browser tab is the browser, and the notices and the base stay the workspace's. The user may grant a session to replace other writers' versions without asking (D145: the approval's third choice, grantFor:, ungranted:for:), never the image's own code, while it has a workspace open; the page lists the grants and revokes them (revokeGrant:by:), and a restart ends them.
 
-The browser page's approval (the administrator's decision D142; slice WS-MV3b; ADR-035 K.4 item 6 as amended). Every approval I ask is kept and numbered (keep:, drop:how:) and, where a listener serves browser tabs, published to its ApprovalBoard (HttpServer >> approvalAsked:, approvalSettled:how:); the page's answer, which the listener takes only from a live tab, reaches me on the queue I gave it (adoptBrowserApprovals, serveBrowserAnswers) and is settled by the one path (takeBrowserAnswer:): an approval task resumed (resumeTask:decision:answer:by:), a held call applied or declined at once, an approval no call holds decided for the 2026-07-28 retry that names it (answeredApprovalOf:) or the model's repeated call that matches it (matchingApprovalOf:) — the first answer decides. A client that shows no dialog is refused approvalPending where a page serves (pending:approval:). Under --approve-in browser (approveIn, the host's approveIn) only the page says yes: the dialog's continue holds a retry up to browserHoldMillis for it (holdFor:approval:), after which it is asked again, and anything else the dialog says is a no. Since slice WS-MV3b too an MCP task's id is 128 bits of entropy (McpTask class >> newId).
+The browser page's approval (the administrator's decision D142; slice WS-MV3b; ADR-035 K.4 item 6 as amended). Every approval I ask is kept and numbered (keep:, drop:how:) and, where a listener serves browser tabs, published to its ApprovalBoard (HttpServer >> approvalAsked:, approvalSettled:how:); the page's answer, which the listener takes only from a live tab, reaches me on the queue I gave it (adoptBrowserApprovals, serveBrowserAnswers) and is settled by the one path (takeBrowserAnswer:): an approval task resumed (resumeTask:decision:answer:by:), a held call applied or declined at once, an approval no call holds decided for the 2026-07-28 retry that names it (answeredApprovalOf:) or the model's repeated call that matches it (matchingApprovalOf:) — the first answer decides. A client that shows no dialog is refused approvalPending where a page serves (pending:approval:). Under --approve-in browser (approveIn, the host's approveIn) only the page says yes: the dialog's continue holds a retry up to browserHoldMillis for it (holdFor:approval:), after which it is asked again, and anything else the dialog says is a no. Since slice WS-MV3b too an MCP task's id is 128 bits of entropy (McpTask class >> newId). Since slice WS-MV9 my legacy question the client has not answered is cancelled (notifications/cancelled) once its approval is forgotten — expired, answered in the page, its call or its workspace ended —, so that the client's dialog closes and manytalk mcp's supervisor holds its deadlines no longer (withdrawRequestOf:how:).
 
 A package's record through the tools (slice WS-K42; ADR-035 K.4 item 3: define_package of an existing package). define_package on the base list_packages answered redefines the package — its requirements and its comment, an argument absent keeping the record's (code.definePackage's redefine) —: the base checked (refusesBase:of:for:) and compared again in the manager's turn, the expectation of a package carrying its comment; another writer's record replaced only on the user's word, the dialog showing the record's difference (proposedRecordOf:for:); a kernel package refused under a project, an unknown requirement and a cycle refused by the manager. Its record is #packageChanged, which the notices of the workspaces that registered the package carry with the record and its new base (addPackageVersionOf:), as a definition's do; the journal's line says redefines, and a replay redefines again. Under a project the application's packages — image_info's applicationPackages, run_tests' default — are the sources writer's names, which a definition through the tools extends and a removal shrinks at once (SourcesWriter >> noteApplicationPackage:, forgetApplicationPackage:); the notifier's set, which the host's setup names (D143), stays as it is: a package defined at run time is no package the image was built with, so never the image's own code whatever the set says.
 
@@ -1095,7 +1095,8 @@ McpEndpoint >> takeBrowserAnswer: anItem [
 		^ true ].
 	call := approval call.
 	(call notNil and: [ (calls includes: call) and: [ call cancelling isNil ] ]) ifTrue: [
-		approval serverRequestId: nil.
+		"The legacy era's dialog, still open, is withdrawn from the client (slice WS-MV9): its answer, should one come, is no longer taken."
+		self withdrawRequestOf: approval how: #answered.
 		approval holdUntil: nil.
 		approval decide: decision by: who.
 		self settle: approval decision: decision answer: nil for: call.
@@ -3857,11 +3858,34 @@ McpEndpoint >> keep: anApproval [
 
 { #category : #approval }
 McpEndpoint >> drop: anApproval how: aSymbol [
-	"Forget anApproval — #applied, #declined, #expired, #withdrawn, #closed — and withdraw it from the page (slice WS-MV3b). Nothing for one I no longer keep."
+	"Forget anApproval — #applied, #declined, #expired, #withdrawn, #closed — and withdraw it from the page (slice WS-MV3b) and, since slice WS-MV9, from the client (withdrawRequestOf:how:). Nothing for one I no longer keep."
 	(approvals includesKey: anApproval nonce) ifFalse: [ ^ self ].
 	approvals removeKey: anApproval nonce.
+	self withdrawRequestOf: anApproval how: aSymbol.
 	(listener notNil and: [ anApproval isServedByPage ]) ifTrue: [
 		[ listener send: #approvalSettled:how: with: anApproval number with: aSymbol ] on: Error do: [ :error | error return: nil ] ]
+]
+
+{ #category : #approval }
+McpEndpoint >> withdrawRequestOf: anApproval how: aSymbol [
+	"My elicitation/create of the legacy era that the client has not answered (its serverRequestId still set: takeClientResponse:session: clears it first) is cancelled once anApproval is forgotten — expired, its call cancelled, its workspace closed (drop:how:) — or answered in the browser page (takeBrowserAnswer:, #answered; slice WS-MV9): notifications/cancelled naming the request (the cancellation page of revision 2025-11-25: either side may cancel a request it sent and believes in progress), on the call's stream, before the call's own answer, so that the client's dialog closes rather than waiting for an answer nobody takes, and manytalk mcp's supervisor, which holds every deadline while a request of the server's waits for the client, runs them again."
+	| id |
+	id := anApproval serverRequestId.
+	id isNil ifTrue: [ ^ self ].
+	anApproval serverRequestId: nil.
+	self
+		notify: 'notifications/cancelled'
+		params: (Dictionary new
+			at: 'requestId' put: id;
+			at: 'reason' put: (aSymbol == #expired
+				ifTrue: [ 'the approval expired after ten minutes: nothing was written' ]
+				ifFalse: [ aSymbol == #closed
+					ifTrue: [ 'the workspace closed: nothing was written' ]
+					ifFalse: [ (#(#answered #applied #declined) includes: aSymbol)
+						ifTrue: [ 'the approval was answered in the browser page' ]
+						ifFalse: [ 'the approval was withdrawn: nothing was written' ] ] ]);
+			yourself)
+		exchange: (anApproval call ifNotNil: [ :call | call exchange ])
 ]
 
 { #category : #approval }

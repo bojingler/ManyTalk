@@ -995,7 +995,9 @@ pub(crate) struct Tracker {
     requests: Vec<Request>,
     /// The requests a dead child left, answered once a new one is ready.
     held: Vec<Request>,
-    /// The ids, as JSON text, of the server's requests to the client not yet answered.
+    /// The ids, as JSON text, of the server's requests to the client not yet answered — nor
+    /// withdrawn by the image's `notifications/cancelled` (an approval's question that expired or
+    /// was answered elsewhere; slice WS-MV9).
     server_requests: BTreeSet<String>,
     /// The client's `initialize` line, and its `notifications/initialized`.
     initialize: Option<Vec<u8>>,
@@ -1122,6 +1124,14 @@ impl Tracker {
             }
             (Some(_), Some(id)) => {
                 self.server_requests.insert(json::render(id));
+            }
+            (Some("notifications/cancelled"), None) => {
+                // The image withdrew a request of its own (an elicitation whose approval expired,
+                // was answered in the browser page, or whose call or workspace ended; slice
+                // WS-MV9): it waits for the client no longer, so it holds no deadline.
+                if let Some(id) = value.get("params").and_then(|p| p.get("requestId")) {
+                    self.server_requests.remove(&json::render(id));
+                }
             }
             _ => {}
         }
@@ -2781,6 +2791,46 @@ mod tests {
             &line(r#"{"jsonrpc":"2.0","id":"manytalk-supervisor-initialize-2","result":{}}"#),
             t1
         ));
+    }
+
+    /// Slice WS-MV9: an elicitation the client never answers holds the deadlines only until the
+    /// image withdraws it — its approval expired and its call answered `approvalTimedOut` —; before,
+    /// its id stayed among the server's requests and every later deadline was held for the
+    /// child's life, so that a hung image was never asked.
+    #[test]
+    fn an_elicitation_the_image_withdraws_holds_the_deadlines_no_longer() {
+        let t0 = Instant::now();
+        let limits = limits();
+        let mut tracker = Tracker::new(limits, Duration::from_secs(1500));
+        tracker.client_line(&line(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"save_method","arguments":{"workspace":"w1","source":"x"}}}"#), 1, t0);
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-1","method":"elicitation/create","params":{}}"#),
+            t0
+        ));
+        tracker.hold(true, t0);
+        let expiry = t0 + Duration::from_secs(600);
+        assert_eq!(tracker.overdue(expiry), None);
+        // Ten minutes on: the image cancels its request and answers the call.
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"manytalk-approval-1","reason":"the approval expired"}}"#),
+            expiry
+        ));
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":3,"result":{"isError":true}}"#),
+            expiry
+        ));
+        tracker.hold(true, expiry);
+        // A later browsing call is watched again.
+        tracker.client_line(
+            &line(r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#),
+            1,
+            expiry,
+        );
+        assert!(
+            tracker
+                .overdue(expiry + limits.call + Duration::from_secs(1))
+                .is_some_and(|why| why.contains("tools/list"))
+        );
     }
 
     /// The review's M2: a cancelled request leaves the tracker — no deadline, no answer at a crash.
