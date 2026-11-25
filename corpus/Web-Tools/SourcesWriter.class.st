@@ -181,7 +181,7 @@ SourcesWriter >> headerExtrasOfClassNamed: aClassName [
 	bytes isNil ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
 	headerEnd := self headerEndOf: bytes.
 	headerEnd isNil ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
-	extras := self headerExtrasOf: (bytes decodeUtf8From: 1 to: headerEnd).
+	extras := self headerExtrasOf: (bytes decodeUtf8From: (self bomSizeOf: bytes) + 1 to: headerEnd).
 	^ { extras at: 'type' ifAbsent: [ nil ]. extras at: 'exportDescriber' ifAbsent: [ nil ] } asReadOnlyCopy
 ]
 
@@ -257,6 +257,14 @@ SourcesWriter >> update: aClass kind: aKind package: aPackageName only: aKeyOrNi
 		ifFalse: [ warnings add: (self notWritten: path) ]
 ]
 
+{ #category : #reading }
+SourcesWriter >> bomSizeOf: bytes [
+	"3 when the bytes begin with UTF-8's byte-order mark, which an editor on Windows may save and the build reads past (mt_syntax's file reader; slice WS-MC4, its review's m1), else 0. An edit keeps it where it was: the file's first bytes, before the header."
+	^ (bytes size >= 3 and: [ (bytes at: 1) = 16rEF and: [ (bytes at: 2) = 16rBB and: [ (bytes at: 3) = 16rBF ] ] ])
+		ifTrue: [ 3 ]
+		ifFalse: [ 0 ]
+]
+
 { #category : #syncing }
 SourcesWriter >> edit: bytes class: aClass methods: someMethods only: aKeyOrNil header: aBoolean [
 	"The text of the Tonel file bytes with the chunks aKeyOrNil names (all, when nil) made the image's: a chunk whose method someMethods holds is kept when its source and category are the method's or its text is the method's rendering, and replaced by the rendering otherwise; a chunk whose method someMethods does not hold is removed with the blank lines before it; a method of someMethods no chunk holds is added after the last method. The header is kept, or rendered from the image when aBoolean. nil when bytes do not read as a Tonel class or extension file."
@@ -266,7 +274,10 @@ SourcesWriter >> edit: bytes class: aClass methods: someMethods only: aKeyOrNil 
 	headerEnd := split at: 1.
 	out := StringBuilder new.
 	aBoolean
-		ifTrue: [ out nextPutAll: (self headerOf: aClass replacing: (bytes decodeUtf8From: 1 to: headerEnd)) ]
+		ifTrue: [ | bom |
+			bom := self bomSizeOf: bytes.
+			bom > 0 ifTrue: [ out nextPutAll: (bytes decodeUtf8From: 1 to: bom) ].
+			out nextPutAll: (self headerOf: aClass replacing: (bytes decodeUtf8From: bom + 1 to: headerEnd)) ]
 		ifFalse: [ out nextPutAll: (bytes decodeUtf8From: 1 to: headerEnd) ].
 	next := headerEnd + 1.
 	seen := Set new.
@@ -487,9 +498,9 @@ SourcesWriter >> chunksOf: bytes [
 
 { #category : #reading }
 SourcesWriter >> headerEndOf: bytes [
-	"The index of the } closing the Class or Extension dictionary of a Tonel file's bytes — after the leading comment and the keyword —, or nil when they do not begin so."
+	"The index of the } closing the Class or Extension dictionary of a Tonel file's bytes — after a byte-order mark (bomSizeOf:), the leading comment and the keyword —, or nil when they do not begin so."
 	| var pos |
-	pos := self skipSpaceAndComments: bytes from: 1.
+	pos := self skipSpaceAndComments: bytes from: (self bomSizeOf: bytes) + 1.
 	pos := self skipName: bytes from: pos.
 	pos := self skipSpace: bytes from: pos.
 	(pos <= bytes size and: [ (bytes at: pos) = 123 ]) ifFalse: [ ^ nil ].
