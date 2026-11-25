@@ -6783,3 +6783,13 @@ compiler or the boot follows an override of a selector of `ownStateSelectors`.
 6. *The warning uniform.* K43's `name` text ("may answer another name than …") and its
    `superclass` text (the known limit) give way to the one sentence the brief asks for; K43's name
    test takes the new wording.
+
+**Checks** (targeted, the Mac): Mcp-Server, Web-Tools, Web-Server, Kernel-Tests and
+Kernel-Compiler-Tests under both executors (1614 tests: 1597 passed, 17 skipped, each); the image
+suite once on a fresh image (2119 tests: 1989 passed, 130 skipped); `Conformance-LevelZero` under
+`--level0` (82: 48 passed, 34 skipped) and `--level0=broad` (82 passed), each under both
+executors; `cargo test -p mt-interp` and mt-tx's registry test; `manytalk`'s `tests/journal.rs`
+(10, the new one about 25 s on the debug binary) and `tests/mcp.rs` (18); the primitive table's,
+the contract's and lint's unit tests; clippy for mt-interp, mt-tx and manytalk's targets, rustdoc
+for mt-interp and mt-tx; `manytalk lint corpus`; the browser legs `--edit` and `--menus`;
+`docs_check.py`, `cli_doc_check.py` and `plugin_check` (all ten checks).
