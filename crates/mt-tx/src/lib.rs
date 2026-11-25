@@ -275,12 +275,14 @@ mod tests {
         // init turn (forbidden). Slice WS-K43 (ADR-021 C.5, C.6): `behaviorNameOf`,
         // `behaviorPackageOf`, `behaviorCategoryOf` and `behaviorCommentOf`, a class's own state
         // read without a send, and `methodsHoldingBindingsNamed`, the code holding a name's
-        // bindings (transactional).
+        // bindings (transactional). Slice WS-K44: `behaviorReadOf`, the rest of a class's state
+        // read without a send (transactional), and `behaviorModifyOf`, its code changed without
+        // one (forbidden).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 285);
+        assert_eq!(entries.len(), 287);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -289,8 +291,8 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 42),
-                ("forbidden", 87),
-                ("transactional", 156),
+                ("forbidden", 88),
+                ("transactional", 157),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

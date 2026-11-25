@@ -1293,6 +1293,22 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::methods_holding_bindings_named,
     ),
+    // Slice WS-K44 (ADR-021 C.6; ADR-035's notes of the slice): the rest of a class's state read,
+    // and its code changed, without a message to it — two generic rows shared by Behavior's
+    // class-side readers and private writers, each running the instance-side row the declaring
+    // method's selector names on the class (`objects::READ_OF`, `objects::MODIFY_OF`), so that a
+    // class-side override of `superclass`, `methodDictionary`, `addSelector:withMethod:` and kin
+    // misleads no tool. Last, as the five above.
+    entry(
+        "behaviorReadOf",
+        E::ImmutableRead,
+        objects::behavior_read_of,
+    ),
+    entry(
+        "behaviorModifyOf",
+        E::ReflectiveModification,
+        objects::behavior_modify_of,
+    ),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1735,10 +1751,12 @@ mod tests {
         // `netClaim`, and its `objectClassOf`, an object's class read without a message to it;
         // slice WS-K43's `behaviorNameOf`, `behaviorPackageOf`, `behaviorCategoryOf` and
         // `behaviorCommentOf`, a class's own state read without a message to it, and
-        // `methodsHoldingBindingsNamed`, the code that holds a name's bindings.
+        // `methodsHoldingBindingsNamed`, the code that holds a name's bindings; slice WS-K44's
+        // `behaviorReadOf` and `behaviorModifyOf`, the rest of a class's state read and its code
+        // changed without a message to it.
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

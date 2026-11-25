@@ -2195,6 +2195,121 @@ fn binding_named_in(
     Ok(None)
 }
 
+// ----- a class's state read and changed without a message to it (slice WS-K44) --------------
+
+/// A row of [`READ_OF`] or [`MODIFY_OF`]: the selector of the `Behavior class` method that
+/// declares the generic primitive, and the instance-side row's function it runs.
+type OfRow = (&'static [u8], super::PrimFn);
+
+/// The rows `behaviorReadOf` runs (slice WS-K44; ADR-021 C.6; ADR-035's notes of the slice), by the
+/// selector of the `Behavior class` reader that declares it: each the function of the instance-side
+/// row a send of the reader's instance-side selector to the class would run.
+const READ_OF: [OfRow; 10] = [
+    (b"superclassOf:", behavior_superclass),
+    (b"subclassesOf:", behavior_subclasses),
+    (b"instanceVariableNamesOf:", behavior_inst_var_names),
+    (b"instanceShapeOf:", behavior_instance_shape),
+    (b"classVariableNamesOf:", class_variable_names),
+    (b"classSideDeclarationsOf:", class_side_declarations),
+    (b"methodDictionaryOf:", behavior_method_dictionary),
+    (b"methodOf:at:", behavior_method_at),
+    (b"classVariableBindingOf:at:", super::system::global_binding),
+    (b"valueDescriptorOf:", value_descriptor),
+];
+
+/// The rows `behaviorModifyOf` runs (slice WS-K44), by the selector of the `Behavior class` private
+/// method that declares it: the code-modification rows of `privateAddSelector:withMethod:`,
+/// `privateRemoveSelector:`, `privateSealDefined`, `privateBind` and `privateUpdate:`.
+const MODIFY_OF: [OfRow; 5] = [
+    (
+        b"privateIn:addSelector:withMethod:",
+        behavior_install_method,
+    ),
+    (b"privateIn:removeSelector:", behavior_remove_selector),
+    (b"privateSealDefined:", super::system::class_seal),
+    (b"privateBind:", super::system::class_bind),
+    (b"privateIn:update:", super::system::class_update),
+];
+
+/// `Behavior class >> superclassOf:` and its siblings (slice WS-K44; ADR-021 C.6): a class's
+/// state read without a message to it — the instance-side row of [`READ_OF`] the declaring
+/// method's selector names run on the first argument as its receiver ([`on_argument`]), so that a
+/// class-side override of `superclass`, `subclasses`, `methodDictionary`, `instanceVariableNames`
+/// and kin, which is legal (D6), decides nothing the tools read.
+pub fn behavior_read_of(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    on_argument(interp, heap, process, call, &READ_OF)
+}
+
+/// `Behavior class >> privateIn:addSelector:withMethod:` and its siblings (slice WS-K44): a
+/// class's code changed without a message to it — the code-modification row of [`MODIFY_OF`] the
+/// declaring method's selector names run on the first argument as its receiver ([`on_argument`]),
+/// with that row's every check (`code_change_permitted` included: the methods are private ones),
+/// its world stop and its epoch advance, so that a class-side override of
+/// `addSelector:withMethod:`, `removeSelector:` or a definition's steps keeps no tool's change from
+/// being made.
+pub fn behavior_modify_of(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    on_argument(interp, heap, process, call, &MODIFY_OF)
+}
+
+/// Runs the row of `rows` that the declaring method's selector names on the method's first
+/// argument, a class or metaclass the class table records, as its receiver (slice WS-K44). The
+/// receiver of the `Behavior class` method plays no part: its stack slot is taken out — kept in
+/// the interpreter's scratch, a root, meanwhile — so that the stack is exactly a direct send's
+/// (the class, then the other arguments) and the row's own function runs unchanged, its signals
+/// and its native frames included (they truncate to the receiver's slot, the same for both). On a
+/// failure the slot is put back, so that the method's body runs with its own arguments.
+fn on_argument(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    rows: &[OfRow],
+) -> Out {
+    let own = call.method(interp);
+    if call.arity == 0
+        || call.base == 0
+        || !own.is_reference()
+        || !heap.format(own).holds_oops()
+        || heap.len(own) <= method::SELECTOR
+    {
+        return Ok(PrimResult::Fail);
+    }
+    let selector = heap.slot(own, method::SELECTOR);
+    let Ok(name) = crate::runtime::rt_bytes(heap, selector) else {
+        return Ok(PrimResult::Fail);
+    };
+    let Some(&(_, fun)) = rows.iter().find(|(row, _)| *row == name) else {
+        return Ok(PrimResult::Fail);
+    };
+    if !interp.is_recorded_behavior(heap, call.arg(process, 0)) {
+        return Ok(PrimResult::Fail);
+    }
+    let at = call.base - 1;
+    let mark = interp.scratch.len();
+    interp.scratch.push(process.stack.remove(at));
+    let direct = PrimCall {
+        arity: call.arity - 1,
+        ..*call
+    };
+    let result = fun(interp, heap, process, &direct);
+    let receiver = interp.scratch[mark];
+    interp.scratch.truncate(mark);
+    if matches!(result, Ok(PrimResult::Fail | PrimResult::Park(_))) {
+        process.stack.insert(at.min(process.stack.len()), receiver);
+    }
+    result
+}
+
 // ----- compiled-code reflection and assembly (ADR-021 B.2; slice WS-B6.2) -------------------
 
 /// Whether `oop` is a `CompiledMethod` (`Some(true)`) or a `CompiledBlock` (`Some(false)`) the
