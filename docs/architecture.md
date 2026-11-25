@@ -370,8 +370,8 @@ copy the stopped workers and the heap's copy threads run together, built since s
 ("Rounds" below), under ADR-032 E's heap rule and ceiling since slice WS-R1P.3, released as
 ManyTalk 0.4. Zoning by age and by provenance (ADR-033) is designed, Proposed, its prototypes read
 on a branch that never merges, and not built; its stage C, the frozen code region, is built (the
-administrator's decisions D135 and D136; slices WS-FC1 onwards, "The frozen code region" below);
-sliding compaction (ADR-034) is built by slices
+administrator's decisions D135 and D136; slices WS-FC1 onwards, "The frozen code region" below) and
+released as ManyTalk 0.6 (H.3), on by default; sliding compaction (ADR-034) is built by slices
 WS-RC0 to WS-RC4, `--gc-compact auto` the default since WS-RC2, and released as ManyTalk 0.5
 (F.3); both come before the JIT's design round (the administrator's decisions D99 and D102; the
 engine plan's rows RZ and RC).*
@@ -2446,7 +2446,7 @@ callback's unhandled-error report reaches the `Transcript` service instead of st
 `server.cancelConnection` cancels another tab's connection task through the cancellation
 capability the listener holds for it, reading nothing of that process; and since slice WS-E9.0
 `server.cancelEvaluation` cancels an evaluation through the session that started it. The
-staged-conformance statement lists the debugger among what 0.5 leaves out (row `R-21.1-08`).
+staged-conformance statement lists the debugger among what 0.6 leaves out (row `R-21.1-08`).
 
 *The sources (ADR-021 D.6; slices WS-E8.4 and WS-E8.2; D37, question 9).* The browser's changes
 live in the running image and vanish with it — no image is saved at run time (ADR-005) — unless

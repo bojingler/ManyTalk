@@ -12,7 +12,8 @@ attaching to a running image, the workflow, the tools, security and permissions,
 recovery, Claude beside the browser and other writers, and how the plugin is kept true to the
 release (slices WS-CC1, WS-CC2, WS-RJ1 and WS-MV3).
 
-In `main`, not released: the plugin and this guide ship with the release after 0.5.
+A preview: the plugin and this guide ship with ManyTalk 0.6 (the administrator's decision D136,
+question 4), and may change in MCP's own release, 0.7.0, which follows it.
 
 1. [What it is and what it is not](#1-what-it-is-and-what-it-is-not)
 2. [The plugin](#2-the-plugin)
