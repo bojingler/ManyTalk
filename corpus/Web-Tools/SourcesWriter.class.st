@@ -4,7 +4,7 @@ What I write. The class's own file, <Package>/<Class>.class.st (its package as t
 
 The requests (my actor protocol; a ToolSession asks them with request:withArguments: and waits for the reply): syncMethod:side:className:categories: after a method save or removal — the categories are the extension categories the class's methods had before the change (*Package), so that a method that moved out of an extension file leaves it —; syncClass:categories: the whole class's files, the header rendered from the image (definitionOf:, keeping the file's #type and #exportDescriber where the image cannot answer them) and every method chunk made the image's; syncPackage: a package's package.st from PackageManager's record. Each answers a read-only { written. warnings }: the paths written, relative to the directory, and one sentence per file that could not be written or read; a failure never undoes the image's change (the session reports the sentences as the reply's warnings). syncClass: and syncPackage: are the hooks slice WS-E8.2 calls after code.defineClass, a new version and the package operations; a removed class or package cannot be written — fileWrite replaces files and deletes none —, so classRemoved:package: and packageRemoved: answer the sentence naming what to delete by hand.
 
-Under a project (manytalk serve --project; ADR-035 B.4, B.5, the administrator's decision D119; slice WS-AP1) the directory is the project's sources root and I am confined to the application's packages: the host hands me their names (spawnOn:applicationPackages:, applicationPackages), and I write the files of an application package alone — one of those names, or a package defined at run time, which has no other root —, never a file of a package of the kernel's root: a kernel class's own file is left alone when an extension of the application changes it, and a kernel package's package.st is a warning, not a write. ToolSession asks me for the names (applicationPackages) and refuses before effect every change that would alter what the kernel's root defines; I am the second line, so that one image never has two rules. Without a project I write every package PackageManager knows, as before. Since slice WS-K42 my names are the application's as the image holds it: a package the tools define joins them as its package.st is written (syncPackage:, noteApplicationPackage:) and leaves them with its removal (packageRemoved:, forgetApplicationPackage:), so that image_info and the default selection of run_tests name it at once — the one source of the names, which every session asks. A name joins only for a package the registry holds that is the application's anyway (one the host named, or one defined at run time, no package the image was built with), and leaves only once the registry no longer holds it: what I answer changes no decision of the kernel's rules (ToolSession >> isKernelPackage:among:, mayWrite:, SystemChangeNotifier's image code), whoever asks me; the host's names stay apart (project), so that a package of the project removed and defined again is the application's again.
+Under a project (manytalk serve --project; ADR-035 B.4, B.5, the administrator's decision D119; slice WS-AP1) the directory is the project's sources root and I am confined to the application's packages: the host hands me their names (spawnOn:applicationPackages:, applicationPackages), and I write the files of an application package alone — one of those names, or a package defined at run time, which has no other root —, never a file of a package of the kernel's root: a kernel class's own file is left alone when an extension of the application changes it, and a kernel package's package.st is a warning, not a write. ToolSession asks me for the names (applicationPackages) and refuses before effect every change that would alter what the kernel's root defines; I am the second line, so that one image never has two rules. Without a project I write every package PackageManager knows, as before. Since slice WS-K42 my names are the application's as the image holds it: a package the tools define joins them as its package.st is written (syncPackage:, noteApplicationPackage:) and leaves them with its removal (packageRemoved:, forgetApplicationPackage:), so that image_info and the default selection of run_tests name it at once — the one source of the names, which every session asks. A name joins only for a package the registry holds that is the application's anyway (one the host named, or one defined at run time, no package the image was built with), and leaves only once the registry no longer holds it. The host's names stay apart (project): a name of the host's that a removal dropped joins again as soon as the registry holds that package again, however it was defined — by the tools or by an evaluation's own apply: — (rejoinProjectPackages, since the slice's review, n2), and I write its files meanwhile (mayWrite:). So what I answer for a package the registry holds is what it was before the slice — every package of the host's and every one defined at run time the application's (ToolSession >> isKernelPackage:among:, SystemChangeNotifier's image code) —, whoever asks me; the one difference is a package of the host's while the registry holds none of that name, which the tools then take for the kernel's — a refusal for a package that does not exist reads kernel rather than notFound.
 
 Since slice WS-RJ1 (ADR-035 J.3) a unit's snapshot of the sources root is taken in my turn (snapshotUnit:, the host's sourcesSnapshot), so that it never sees half a change; and the host follows each of my writes, so that a comparison of the root before a call (J.7) knows what it should hold.
 
@@ -90,8 +90,20 @@ SourcesWriter >> directory [
 
 { #category : #requests }
 SourcesWriter >> applicationPackages [
-	"Under a project (ADR-035 B.4): the application's package names, a read-only Array of Symbols, which ToolSession asks for before every change (ToolSession >> applicationPackages); nil without one. Since slice WS-K42 the host's names with the packages the tools defined since and without those they removed (noteApplicationPackage:, forgetApplicationPackage:)."
+	"Under a project (ADR-035 B.4): the application's package names, a read-only Array of Symbols, which ToolSession asks for before every change (ToolSession >> applicationPackages); nil without one. Since slice WS-K42 the host's names with the packages the tools defined since and without those they removed (noteApplicationPackage:, forgetApplicationPackage:), a removed name of the host's again once the registry holds its package again (rejoinProjectPackages)."
+	self rejoinProjectPackages.
 	^ application
+]
+
+{ #category : #'application packages' }
+SourcesWriter >> rejoinProjectPackages [
+	"The review of slice WS-K42, n2: a name of the host's (project) that a removal dropped from my names joins them again, at their end, once the registry holds that package again — defined again through the tools, or by an evaluation's own PackageManager apply:, which writes no file —, so that it is never the kernel's for the tools while it exists. A request to the registry only while such a name is missing."
+	| missing held |
+	(application isNil or: [ project isNil ]) ifTrue: [ ^ self ].
+	missing := project reject: [ :each | application includes: each ].
+	missing isEmpty ifTrue: [ ^ self ].
+	held := missing select: [ :each | PackageManager includesPackage: each ].
+	held isEmpty ifFalse: [ application := (application, held) asArray asReadOnlyCopy ]
 ]
 
 { #category : #'application packages' }
@@ -129,7 +141,7 @@ SourcesWriter >> mayWrite: aPackageName [
 	| name |
 	application isNil ifTrue: [ ^ true ].
 	name := aPackageName asSymbol.
-	(application includes: name) ifTrue: [ ^ true ].
+	((application includes: name) or: [ project includes: name ]) ifTrue: [ ^ true ].
 	^ (self isBootPackage: name) not
 ]
 

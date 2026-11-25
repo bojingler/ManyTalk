@@ -98,6 +98,28 @@ McpJournalTest >> testAPackagesRedefinitionIsALineThatSaysSo [
 ]
 
 { #category : #tests }
+McpJournalTest >> testAReplayedRedefinitionExpectsTheRecordsComment [
+	"The review of slice WS-K42, n1: a package's prior state carries its requirements and its comment, so that a replayed redefinition — expecting the state its entry recorded — is refused as stale once the comment changed since, the record kept, and applied while the record is as the entry found it."
+	| name |
+	name := ('K42Replay', (Array new: 1) identityHash printString, 'x') asSymbol.
+	PackageManager apply: (PackageDefinition name: name requires: #(#'Kernel-Objects') comment: 'Before.').
+	[ | prior refused applied |
+	prior := PackageManager stateTextOf: 'package ', name asString.
+	self assert: (prior includesSubstring: '''Before.''').
+	self assert: (prior includesSubstring: 'Kernel-Objects').
+	PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Meanwhile.').
+	refused := PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Replayed.') origin: nil writer: 'test' filesFollow: false expecting: prior ifRefused: [ :each | each ].
+	self assert: refused isRefusal.
+	self assert: #stale equals: refused tag.
+	self assert: 'Meanwhile.' equals: (PackageManager packageNamed: name) comment.
+	PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Before.').
+	applied := PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Replayed.') origin: nil writer: 'test' filesFollow: false expecting: prior ifRefused: [ :each | each ].
+	self deny: applied isRefusal.
+	self assert: 'Replayed.' equals: (PackageManager packageNamed: name) comment ]
+		ensure: [ PackageManager apply: (PackageRemoval name: name) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #tests }
 McpJournalTest >> testAFilesEntryWithoutItsCodeChangeIsNotWritten [
 	"A files entry whose code change this recorder never saw (it was installed after the change) has no line to pair with: none is written, so that the reader's pairing holds."
 	| journal |

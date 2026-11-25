@@ -2579,6 +2579,40 @@ ToolSessionTest >> testADurableSessionAnswersWhileItsEvaluationRuns [
 ]
 
 { #category : #'tests - durable sessions' }
+ToolSessionTest >> testATabsPackageRedefinitionIsRecordedAsItsOtherChanges [
+	"The review of slice WS-K42, n3 (D144: every tab of the page is one writer, the browser): a tab's code.definePackage with redefine — a durable session as manytalk serve makes one, the page's path — is recorded under the tab's writer, browser session N, as the same tab's code.save is, and no other writer than another tab's."
+	| session queue package records |
+	session := self durableSessionOn: connection.
+	queue := SharedQueue new: 256.
+	package := (self freshName: 'K42Tab') asString.
+	SystemChangeNotifier flush.
+	SystemChangeNotifier subscribe: queue reference.
+	[ session announce: false.
+	connection queue: (Json render: (Dictionary new at: 'id' put: 1; at: 'op' put: 'code.definePackage'; at: 'args' put: (self args: { 'name'. package. 'requires'. #('Kernel-Objects') }); yourself)).
+	connection queue: (Json render: (Dictionary new at: 'id' put: 2; at: 'op' put: 'code.definePackage'; at: 'args' put: (self args: { 'name'. package. 'redefine'. true. 'comment'. 'Redefined by a tab.' }); yourself)).
+	connection queue: (self saveRequest: 3 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolTabWriter ^ 1' category: nil epoch: nil).
+	self serve: session until: [ (self reply: 3 on: connection) notNil ].
+	SystemChangeNotifier flush ]
+		ensure: [
+			SystemChangeNotifier unsubscribe: queue reference.
+			session finish ].
+	records := OrderedCollection new.
+	[ queue isEmpty ] whileFalse: [ records add: queue next ].
+	[ | redefined saved |
+	self assert: 'packageChanged' equals: (((self reply: 2 on: connection) at: 'result') at: 'change').
+	redefined := records detect: [ :each | each kind == #packageChanged and: [ each className == package asSymbol ] ] ifNone: [ nil ].
+	saved := records detect: [ :each | each kind == #methodAdded and: [ each selector == #toolTabWriter ] ] ifNone: [ nil ].
+	self assert: redefined notNil.
+	self assert: saved notNil.
+	self assert: 'browser session ', session number printString equals: redefined writer.
+	self assert: saved writer equals: redefined writer.
+	self deny: (SystemChangeNotifier isAnotherWriter: redefined writer than: 'browser session 5') ]
+		ensure: [
+			(ToolSessionEditFixture includesSelector: #toolTabWriter) ifTrue: [ ToolSessionEditFixture removeSelector: #toolTabWriter ].
+			PackageManager apply: (PackageRemoval name: package asSymbol) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #'tests - durable sessions' }
 ToolSessionTest >> testAReloadReattachesWhileAnEvaluationRuns [
 	"A reload (D42): the connection ends while an evaluation runs — held at a checkpoint —, and the session detaches and lives on; a newer connection presenting its id, handed over as the listener does, reattaches: its first frame is session.attached, resumed, the evaluation still running; once the evaluation ends its outcome reaches the new connection as eval.completed with the purpose the page gave it, and the object an earlier evaluation answered is still inspectable under its handle. The ended connection receives nothing more."
 	| session second var handle var attached var completed var inspected |
