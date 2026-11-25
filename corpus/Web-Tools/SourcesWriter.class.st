@@ -4,7 +4,7 @@ What I write. The class's own file, <Package>/<Class>.class.st (its package as t
 
 The requests (my actor protocol; a ToolSession asks them with request:withArguments: and waits for the reply): syncMethod:side:className:categories: after a method save or removal — the categories are the extension categories the class's methods had before the change (*Package), so that a method that moved out of an extension file leaves it —; syncClass:categories: the whole class's files, the header rendered from the image (definitionOf:, keeping the file's #type and #exportDescriber where the image cannot answer them) and every method chunk made the image's; syncPackage: a package's package.st from PackageManager's record. Each answers a read-only { written. warnings }: the paths written, relative to the directory, and one sentence per file that could not be written or read; a failure never undoes the image's change (the session reports the sentences as the reply's warnings). syncClass: and syncPackage: are the hooks slice WS-E8.2 calls after code.defineClass, a new version and the package operations; a removed class or package cannot be written — fileWrite replaces files and deletes none —, so classRemoved:package: and packageRemoved: answer the sentence naming what to delete by hand.
 
-Under a project (manytalk serve --project; ADR-035 B.4, B.5, the administrator's decision D119; slice WS-AP1) the directory is the project's sources root and I am confined to the application's packages: the host hands me their names (spawnOn:applicationPackages:, applicationPackages), and I write the files of an application package alone — one of those names, or a package defined at run time, which has no other root —, never a file of a package of the kernel's root: a kernel class's own file is left alone when an extension of the application changes it, and a kernel package's package.st is a warning, not a write. ToolSession asks me for the names (applicationPackages) and refuses before effect every change that would alter what the kernel's root defines; I am the second line, so that one image never has two rules. Without a project I write every package PackageManager knows, as before.
+Under a project (manytalk serve --project; ADR-035 B.4, B.5, the administrator's decision D119; slice WS-AP1) the directory is the project's sources root and I am confined to the application's packages: the host hands me their names (spawnOn:applicationPackages:, applicationPackages), and I write the files of an application package alone — one of those names, or a package defined at run time, which has no other root —, never a file of a package of the kernel's root: a kernel class's own file is left alone when an extension of the application changes it, and a kernel package's package.st is a warning, not a write. ToolSession asks me for the names (applicationPackages) and refuses before effect every change that would alter what the kernel's root defines; I am the second line, so that one image never has two rules. Without a project I write every package PackageManager knows, as before. Since slice WS-K42 my names are the application's as the image holds it: a package the tools define joins them as its package.st is written (syncPackage:, noteApplicationPackage:) and leaves them with its removal (packageRemoved:, forgetApplicationPackage:), so that image_info and the default selection of run_tests name it at once — the one source of the names, which every session asks. A name joins only for a package the registry holds that is the application's anyway (one the host named, or one defined at run time, no package the image was built with), and leaves only once the registry no longer holds it: what I answer changes no decision of the kernel's rules (ToolSession >> isKernelPackage:among:, mayWrite:, SystemChangeNotifier's image code), whoever asks me; the host's names stay apart (project), so that a package of the project removed and defined again is the application's again.
 
 Since slice WS-RJ1 (ADR-035 J.3) a unit's snapshot of the sources root is taken in my turn (snapshotUnit:, the host's sourcesSnapshot), so that it never sees half a change; and the host follows each of my writes, so that a comparison of the root before a call (J.7) knows what it should hold.
 
@@ -14,7 +14,7 @@ What I never do: write outside the directory or any file but those three kinds (
 Class {
 	#name : #SourcesWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'directory', 'files', 'renderer', 'application', 'diverged', 'announced', 'lastPoll', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories' ],
+	#instVars : [ 'directory', 'files', 'renderer', 'application', 'diverged', 'announced', 'lastPoll', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project' ],
 	#category : 'Web-Tools'
 }
 
@@ -78,7 +78,8 @@ SourcesWriter >> setDirectory: aDirectoryString files: aFileAccess [
 SourcesWriter >> setApplicationPackages: someNamesOrNil [
 	application := someNamesOrNil isNil
 		ifTrue: [ nil ]
-		ifFalse: [ (someNamesOrNil collect: [ :each | each asSymbol ]) asArray asReadOnlyCopy ]
+		ifFalse: [ (someNamesOrNil collect: [ :each | each asSymbol ]) asArray asReadOnlyCopy ].
+	project := application
 ]
 
 { #category : #accessing }
@@ -89,8 +90,37 @@ SourcesWriter >> directory [
 
 { #category : #requests }
 SourcesWriter >> applicationPackages [
-	"Under a project (ADR-035 B.4): the application's package names, a read-only Array of Symbols, which ToolSession asks for before every change (ToolSession >> applicationPackages); nil without one."
+	"Under a project (ADR-035 B.4): the application's package names, a read-only Array of Symbols, which ToolSession asks for before every change (ToolSession >> applicationPackages); nil without one. Since slice WS-K42 the host's names with the packages the tools defined since and without those they removed (noteApplicationPackage:, forgetApplicationPackage:)."
 	^ application
+]
+
+{ #category : #'application packages' }
+SourcesWriter >> noteApplicationPackage: aPackageName [
+	"Under a project (slice WS-K42; ADR-035 B.4: a package defined at run time is the application's): the package aPackageName names joins my names when the registry holds it and it is the application's — one the host named (project), or one that is no package the image was built with —, at their end; nothing for a package of the kernel's root, one the registry does not hold, a name I hold already, or without a project."
+	| name |
+	application isNil ifTrue: [ ^ self ].
+	name := aPackageName asSymbol.
+	(application includes: name) ifTrue: [ ^ self ].
+	((project includes: name) or: [ (self isBootPackage: name) not ]) ifFalse: [ ^ self ].
+	(PackageManager includesPackage: name) ifFalse: [ ^ self ].
+	application := (application copyWith: name) asReadOnlyCopy
+]
+
+{ #category : #'application packages' }
+SourcesWriter >> forgetApplicationPackage: aPackageName [
+	"Under a project (slice WS-K42): the package aPackageName names leaves my names once the registry no longer holds it — after its removal —; nothing while it holds it, or without a project."
+	| name |
+	application isNil ifTrue: [ ^ self ].
+	name := aPackageName asSymbol.
+	(application includes: name) ifFalse: [ ^ self ].
+	(PackageManager includesPackage: name) ifTrue: [ ^ self ].
+	application := (application reject: [ :each | each == name ]) asArray asReadOnlyCopy
+]
+
+{ #category : #'application packages' }
+SourcesWriter >> isBootPackage: aSymbol [
+	"Whether aSymbol names a package the image was built with (Smalltalk packages, the records of the manifests)."
+	^ Smalltalk packages anySatisfy: [ :each | each name asSymbol == aSymbol ]
 ]
 
 { #category : #requests }
@@ -100,7 +130,7 @@ SourcesWriter >> mayWrite: aPackageName [
 	application isNil ifTrue: [ ^ true ].
 	name := aPackageName asSymbol.
 	(application includes: name) ifTrue: [ ^ true ].
-	^ (Smalltalk packages anySatisfy: [ :each | each name asSymbol == name ]) not
+	^ (self isBootPackage: name) not
 ]
 
 { #category : #requests }
@@ -117,10 +147,11 @@ SourcesWriter >> syncClass: aClassName categories: someCategories [
 
 { #category : #requests }
 SourcesWriter >> syncPackage: aPackageName [
-	"The hook of slice WS-E8.2 after a package definition: write <Package>/package.st from PackageManager's record of the package. Answers a read-only { written. warnings }."
+	"The hook of slice WS-E8.2 after a package definition — since slice WS-K42 also a redefinition —: write <Package>/package.st from PackageManager's record of the package, which under a project joins the application's names first (noteApplicationPackage:). Answers a read-only { written. warnings }."
 	| record path |
 	record := PackageManager packageNamed: aPackageName asSymbol.
 	record isNil ifTrue: [ ^ self answerWritten: #() warnings: { 'no source file for the package ', aPackageName asString, ': PackageManager knows no such package' } ].
+	self noteApplicationPackage: aPackageName.
 	(self mayWrite: aPackageName) ifFalse: [ ^ self answerWritten: #() warnings: { aPackageName asString, '/package.st was not written: ', aPackageName asString, ' is a package of the kernel, whose files a project never writes (ADR-035 B.5)' } ].
 	path := aPackageName asString, '/package.st'.
 	^ (self write: (self tonelOfPackage: record) to: path)
@@ -160,7 +191,8 @@ SourcesWriter >> classRemoved: aClassName package: aPackageName [
 
 { #category : #requests }
 SourcesWriter >> packageRemoved: aPackageName [
-	"The hook of slice WS-E8.2 after a package removal: the answer's warning names the directory to delete by hand."
+	"The hook of slice WS-E8.2 after a package removal: the answer's warning names the directory to delete by hand. Since slice WS-K42 the package leaves the application's names (forgetApplicationPackage:)."
+	self forgetApplicationPackage: aPackageName.
 	^ self answerWritten: #() warnings: { aPackageName asString, '/ was not deleted: remove the package directory by hand (the sources writer replaces files and deletes none)' }
 ]
 
