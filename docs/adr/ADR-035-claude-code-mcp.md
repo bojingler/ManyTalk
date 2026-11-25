@@ -6059,3 +6059,11 @@ now.
   `tests/journal.rs`' `the_writers_after_rewind_image_are_the_units_and_a_replay_names_its_session`
   (the same session unasked after `rewind_image`, another session and a workspace of its own asked,
   the replayed line's `client`).
+
+Checks of the fixes (2026-11-25 01:58): the image suite once on a fresh image (2 065 tests: 1 935
+passed, 130 skipped, 0 failed); `Mcp-Server`, `Web-Server`, `Web-Tools` and `Kernel-Tests`'
+notifier, registry and manager tests under the reference and the parallel executor (406 each, 0
+failed); `cargo test -p manytalk` for the unit tests (127), `--test mcp` (18), `--test serve`
+(40), `--test journal` (7) and `--test supervisor` (17); clippy for macOS and
+`x86_64-pc-windows-msvc`, rustdoc, rustfmt; `tools/plugin_check.py` (10 of 10); `manytalk lint
+corpus`; `tools/docs_check.py`; `cli_doc_check`; `web/embed.py --check`.
