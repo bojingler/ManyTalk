@@ -164,7 +164,7 @@ below): on the page or `/ws` it is a wrong token.
 |---|---|---|---|---|
 | Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event (since WS-MV1 also `changes.subscribe`/`changes.unsubscribe`, the numbered stream, with `changes.changed` and `changes.gap`); classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage`; since M8 the method menu (WS-E9.1): `code.implementors`, `code.senders`; the pane menus (WS-E10.1): `code.findClass`, `code.references`, `code.removeProtocol`; since WS-MV2 `changes.watch` (what the view shows, registered: its notices `changes.changed` and `changes.gap` with `view`), `changes.marks` and the editors' bases (`absent`, `base`) of `code.save` and `code.defineClass`; since WS-MV5 `code.diskChanges` and `code.loadFromDisk` (Load from disk…) | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
 | Changes (since WS-MV2) | `<mt-changes>` | `web/mt-changes.js` | `changes.subscribe { since, life }` with `changes.changed` and `changes.gap` (the stream, no `view`), `changes.list`, `changes.versions` | logical reflection (§28.1): the records `SystemChangeNotifier` published, kept in its ring — who made a change (the change journal's writer), what and when, and the sources of the method it installed and of the one it replaced —; nothing changed |
-| Approvals (since WS-MV3b) | `<mt-approvals>` | `web/mt-approvals.js` | `approvals.subscribe` with the `approval` events, `approvals.list`, `approvals.answer`; the banner over the tools (`#approvals-banner`) | *lifecycle* of the user's own approvals: the MCP endpoint's questions to the user (ADR-035 K.4 item 6 as amended; the administrator's decision D142), answered by the tab's own session, never by the model |
+| Approvals (since WS-MV3b) | `<mt-approvals>` | `web/mt-approvals.js` | `approvals.subscribe` with the `approval` events, `approvals.list`, `approvals.answer`, since WS-MV7 `approvals.revoke` (the standing grants); the banner over the tools (`#approvals-banner`) | *lifecycle* of the user's own approvals: the MCP endpoint's questions to the user (ADR-035 K.4 item 6 as amended; the administrator's decision D142), answered by the tab's own session, never by the model |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J); under `serve`, also the report of a callback's unhandled error (ADR-021 D.5; since WS-E8.4) |
 | Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in a turn of the session's evaluator actor (since slice WS-E9.0; before it, in the connection's own task, §9), with the turn's authority and the actor's allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line; since M7 **Inspect it** (Ctrl/Cmd-I) opens the result's handle (`object`) in the Inspector, and a failed evaluation's logical stack — class, selector, block or not, of the evaluating process — is listed under the status line (ADR-021 D.5; since WS-E8.4); while the evaluation runs the workspace does not react and shows the busy cursor, and its text is kept across a reload (since WS-E9.0) |
 | Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.elements` (since WS-E9.2), `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the session reads of an object it holds, in a turn of its evaluator actor under that turn's authority (since WS-E9.0), through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`, and since WS-E9.2 `basicSize` and `basicAt:` a page at a time; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
@@ -311,7 +311,9 @@ closes it. A retired version is not found: Find class finds the class a name is 
 listed (*References to Foo · 3 methods*), the methods that refer to the selected class: those whose
 literal frame, or one of their blocks', holds the class's global binding (`code.references`) — on
 the class side too, the references being the class's —; a line browses its method, More pages, the
-list is asked for again after every change, as the method menu's lists are.
+list is asked for again after every change, as the method menu's lists are. After them, marked
+retired (*bound to a removed Foo*), come the methods still compiled against a removed class of the
+name, with the text that saving one again with its source rebinds it (slice WS-K43).
 
 The classes' **Hierarchy** shows the package's classes indented under their superclasses; a
 superclass of another package is shown **greyed**, with its package, where it places its
@@ -442,6 +444,17 @@ answered until the endpoint settles it, and a settled, expired or withdrawn one 
 The page keeps the list from its subscription (`approvals.subscribe` when the tab's session
 attaches) and the `approval` events, and reads it again after a gap. Under `--approve-in browser`
 this page's answer is the only yes the image takes ([the command line](cli.md#mcp)).
+
+Since slice WS-MV7 (the administrator's decisions D144 and D145) an overwrite asked for a Claude
+Code session — a workspace opened with `client`, Claude Code's session id; every workspace of one
+session is one writer, which overwrites its own code unasked — offers a third choice, **Replace,
+and don't ask again for this session**: the write is applied, and the session replaces other
+writers' versions without asking while it has a workspace open in the image — never the image's
+own code, never past the notices' gate. **Standing grants**, under the approvals, lists every grant
+in force — the session's id, who gave it — with **Revoke**, which ends it; a grant ends too with the
+session's last workspace and with a restart of the image. Every tab of the page is one writer, the
+browser: Claude's dialog names it so; between tabs the compare view still opens when another tab's
+change lands under unsaved text, as a workspace's stale base is still refused.
 
 ### The processes tool
 
@@ -1527,9 +1540,18 @@ global, compared by identity; ADR-021 B.2, C.3), as `code.senders` finds a selec
 by a walk of the session's own bracketed by the code-modification epoch and repeated when a
 modification came between: `{ name, total, from, limit, methods }`, sorted, paged and rendered as
 `code.senders`' are. The binding is the class's whichever side the browser shows; a name used as a
-Symbol (`#Foo`, `Smalltalk at: #Foo`) is no reference. `notFound` for a name no class is bound to (a
-retired version: its name finds another class or none), `badRequest` for a missing or empty name or
-a mistyped `from` or `limit`. `code.removeProtocol { class, side, protocol, selectors? }` removes
+Symbol (`#Foo`, `Smalltalk at: #Foo`) is no reference. Since slice WS-K43 (ADR-021 C.6; §28.6.2,
+§28.6.6) the walk — a primitive's over the class table, `Behavior methodsHoldingBindingsNamed:`,
+which copies no method dictionary and no frame — answers apart the methods whose frame holds a
+*retired* binding of the name instead: the binding of a class removed since, which keeps its value
+for the code compiled against it, where a class defined again under the name has a binding of its
+own (a new version rebinds the name's binding in place, so the code compiled before it refers to the
+new version and is among `methods`). They come, only when there are any, as `retired` — paged by the
+same `from` and `limit`, each a row with `retiredVersion { name, version, identityHash }` of the
+removed class —, `retiredTotal` and `retiredText`, which says that saving such a method again with
+its source rebinds it; nothing rebinds it by itself. `notFound` for a name no class is bound to and
+no method holds a retired binding of (a retired version: its name finds another class or none),
+`badRequest` for a missing or empty name or a mistyped `from` or `limit`. `code.removeProtocol { class, side, protocol, selectors? }` removes
 every method of the side filed under the protocol (`Behavior >> selectorsInProtocol:`; `as yet
 unclassified` the methods without a category), in selector order, each one `PackageManager apply:`
 of a `MethodRemoval` as `code.removeMethod` applies it — its `#methodRemoved` change record and
@@ -1571,7 +1593,9 @@ WS-E8.2 the saved method's boundary-capture warnings (`MethodCompiler warningsFo
 compiler's analysis of slice A13's rule — a block literal sent to a boundary operation that captures
 a `var` cell without a snapshot or `self` of an identity class —, worded as `eval.evaluate` words
 its own, `line 1:13: the block of #future captures self; …`; only a source with a block literal is
-analysed, over the boundary declarations of the selectors it sends). Its error tags, each refusing
+analysed, over the boundary declarations of the selectors it sends), and since slice WS-K43 the
+warning of a class-side method that overrides what the class says of itself (`name`, `package` and
+the others `code.defineClass` warns of). Its error tags, each refusing
 before any effect: `compileFailed { line, column, text }` (the compiler's position and message;
 `line` and `column` `null` when the message carries no position), `stale { epoch }` (the method
 changed since the page loaded it; `epoch` is the epoch of that change, with which a second save
@@ -1591,7 +1615,8 @@ retired version's. `code.subscribe` and `code.unsubscribe` answer `true` and swi
 offers, between two polls, as `code.changed { kind, class, side, selector, epoch }` — the three
 method kinds, `#classDeclared` and `#globalBound`, and since slice WS-E8.2 the class and package
 kinds `classDefined`, `classChanged`, `classVersioned`, `classRemoved`, `packageDefined` and
-`packageRemoved` (`class` the class's or the package's name, `side` and `selector` `null`) —, so
+`packageRemoved`, and since slice WS-K42 `packageChanged` (`class` the class's or the package's
+name, `side` and `selector` `null`) —, so
 every tab that subscribed sees another tab's change. Since slice WS-MV1 (ADR-035 K.3)
 `changes.subscribe { since?, life? }` subscribes the tab to the image's ordered stream instead and
 answers `{ seq, life }`, the number `SystemChangeNotifier` gave the change it published last and the
@@ -1662,20 +1687,31 @@ lost }` for what the queue had no room for (since slice WS-MV3b, WS-MV2's review
 `unavailable` without a listener; `activity.unsubscribe` answers `true`.
 **The approvals** (slice WS-MV3b; ADR-035 K.4 item 6 as amended, the administrator's decision
 D142): `approvals.subscribe {}` hands the listener the session's queue (64 changes) in a one-way
-message and answers `{ approvals }`, the approvals pending now, each `{ approval, kind, workspace,
-session, tool, message, choices: { yes, no, yesMeans, noMeans }, askedAt, expiresAt, state,
-decision?, answeredBy? }` — `kind` `write` or `accept`, the times the wall clock's milliseconds,
-`state` `pending` or `answered` —; every later change is pushed as `approval { kind: asked,
-approval }`, `{ kind: answered, approval, decision: yes|no, session }`, `{ kind: settled,
-approval, how }` (`applied`, `declined`, `expired`, `withdrawn`, `closed`, `dropped`) or `{ kind:
-gap, lost }`; `approvals.unsubscribe` answers `true`. `approvals.list {}` answers `{ approvals }`.
-`approvals.answer { approval, decision }`, `decision` one of the approval's two choice words,
+message and answers `{ approvals, grants }`, the approvals pending now, each `{ approval, kind,
+workspace, session, tool, message, choices: { yes, no, yesMeans, noMeans, grant?, grantMeans? },
+askedAt, expiresAt, state, decision?, answeredBy? }` — `kind` `write` or `accept`, the times the
+wall clock's milliseconds, `state` `pending` or `answered`, `grant` the third choice of an
+overwrite asked for a Claude Code session (since slice WS-MV7, D145) —, and the grants in force,
+each `{ grant, client, session, by, at, approval }` — the grant's number, the Claude Code
+session's id, the granting workspace's session number, who gave it (`the dialog`, `browser session
+3`), when, and the approval it came with —; every later change is pushed as `approval { kind:
+asked, approval }`, `{ kind: answered, approval, decision: yes|no|grant, session }`, `{ kind:
+settled, approval, how }` (`applied`, `declined`, `expired`, `withdrawn`, `closed`, `dropped`),
+`{ kind: granted, grant }`, `{ kind: grantEnded, grant, how }` (`revoked`, `ended`, `closed`) or
+`{ kind: gap, lost }`; `approvals.unsubscribe` answers `true`. `approvals.list {}` answers
+`{ approvals, grants }`.
+`approvals.answer { approval, decision }`, `decision` one of the approval's choice words,
 answers `{ approval, decision }` once the listener took it — only from a live tab's session, whose
 id it presents —, else `badRequest` (another word), `notFound` (no longer pending), `answered` (a
 tab answered it already), `refused` (a session that is no live tab's, an MCP workspace's among
 them) or `unavailable` (no listener, or no endpoint takes answers now). The listener's records come
 from the MCP endpoint (`HttpServer >> approvalAsked:`, `approvalSettled:how:`), which settles a
 taken answer by the one path of the dialog's (`McpEndpoint >> settle:decision:answer:for:`).
+`approvals.revoke { grant }` (since slice WS-MV7) answers `{ grant }` once the listener took the
+revocation — only from a live tab's session, as an answer —, else `badRequest` (no number),
+`notFound` (no such grant in force), `refused` or `unavailable`; the endpoint ends the grant
+(`McpEndpoint >> revokeGrant:by:`), which `grantEnded` tells. The grants come from the endpoint
+too (`HttpServer >> grantGiven:`, `grantEnded:how:`).
 `code.export { name }` or `{ package }` answers
 `{ tonel, files: [{ path, tonel }] }`: the Tonel text of one class in the corpus's file form (the
 comment, the header, every own method under its category, the class side first) or of every class of
@@ -1729,7 +1765,7 @@ C.3–C.7; §28.3, §28.6.1–28.6.6, §1.10):
                           "identityHash": 2381757 } ] }
 
 { "id": 46, "op": "code.removeClass", "args": { "name": "Point2" } }
-{ "id": 46, "result": { "epoch": 1260 } }
+{ "id": 46, "result": { "epoch": 1260, "retiredReferences": 0 } }
 
 { "id": 47, "op": "code.removePackage", "args": { "name": "Shapes" } }
 { "id": 47, "result": { "name": "Shapes", "epoch": 1260 } }
@@ -1758,7 +1794,12 @@ inside a transaction, `badRequest`. `code.defineClass { package, definition, com
 methods? }` answers D.1's `{ name, kind, version, epoch }` — the class's name, its kind (`identity`,
 `value`, `abstract`), its number among the versions of its name, the code-modification epoch after
 the change — with `change`, what happened (`classDefined`, `classVersioned`, `classChanged`,
-`noChange`), and `package`, the class's package after it:
+`noChange`), and `package`, the class's package after it. Since slice WS-K43 a definition or a new
+version warns of a class side that overrides `name`, `class`, `isClass`, `isMeta`, `instanceSide`,
+`package`, `category`, `comment` or `superclass` — legal, never refused: the tools read the class's
+own state without a message to it (`Behavior nameOf:`, `classOf:`, `packageOf:` and kin), the
+superclass excepted — and, with their count and the fix, of the methods still bound to a removed
+class of the name:
 
 - a header whose name no class is bound to **defines a class** of any kind — an identity, a value,
   an abstract value or an exception class — into `package` (a package of the registry, never
@@ -1789,14 +1830,23 @@ from a new version (named as the properties), a header change's properties with 
 class-side `initialize` stored a fresh identity object (ADR-011 E.3, abandoned: the text adds that a
 class defined at run time holds only shareable data in its class-side bindings, C.8),
 `InvalidDeclaration` for a header the class-definition primitives refuse, `TransactionEffectError`
-inside a transaction —, and `badRequest`. `code.removeClass { name }` answers `{ epoch }`: the name
-is unbound (`Smalltalk removeKey:`, `classRemoved`) and the class retired, still linked, listed by
-`code.classes` with its mark; refused with `package` for a class of the kernel's packages and with
+inside a transaction —, and `badRequest`. `code.removeClass { name }` answers `{ epoch,
+retiredReferences }`: the name is unbound (`Smalltalk removeKey:`, `classRemoved`) and the class
+retired, still linked, listed by `code.classes` with its mark; `retiredReferences` counts the methods
+that still refer to it and keep it (since slice WS-K43, §28.6.2), with a warning naming the fix when
+there are any; refused with `package` for a class of the kernel's packages and with
 the subclasses' names for a class with subclasses bound to their names; `notFound` for a name no
 class is bound to. `code.definePackage { name, requires?, comment? }` answers `{ name, epoch }`: the
 package joins the registry with the `#immutable` policies of code written in the image
 (`packageDefined`) and is listed at once; refused for a name the registry holds or a requirement it
-does not. `code.removePackage { name }` answers `{ name, epoch }`: the record leaves the registry
+does not. Since slice WS-K42 (ADR-035 K.4 item 3) `redefine: true` redefines a package the registry
+holds instead and answers `{ name, epoch, change }`: its requirements and its comment replaced — an
+argument absent keeps the record's value, `null` requires nothing or removes the comment —, its
+policies kept (`packageChanged`, or `noChange` when the record stays as it is, nothing published),
+its `package.st` written; refused for a requirement the registry does not hold or one that would
+make the package require itself (the cycle named), under a project for a package of the kernel
+(`kernel`), `notFound` for a package the registry does not hold. The browser's **New package…**
+sends no `redefine`, so a name the registry holds stays refused there. `code.removePackage { name }` answers `{ name, epoch }`: the record leaves the registry
 (`packageRemoved`); refused while a class bound to its name is in the package or another package
 requires it, `notFound` for a name the registry does not hold. A package change advances no
 code-modification epoch: its `epoch` is the epoch it was published at.
@@ -2735,7 +2785,8 @@ slice 0; `actors.ok`), clicks the Browser menu item, selects `Kernel-Numbers`, `
 `arithmetic` and `+` through clicks on the list items and checks that the source pane shows the
 class definition and then the method source, since slice WS-MV3b opens the Approvals view with a
 real click on its menu item and checks that nothing waits — the list says so, the banner is hidden
-and the menu item has no count (`approvals.ok`; a plain `serve` asks no approval) —, collects
+and the menu item has no count, since slice WS-MV7 no standing grant listed (`approvals.ok`; a
+plain `serve` asks no approval) —, collects
 console errors, exceptions and log entries, and saves a screenshot. The two-tab check opens two tabs on the same server, starts a busy loop of a
 few seconds in the first through the workspace without waiting for it, evaluates `6 * 7` in the
 second while the first is still busy, opens the Processes view in the second with real clicks on the

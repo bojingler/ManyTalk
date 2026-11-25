@@ -597,6 +597,268 @@ McpEndpointTest >> testCodeToolsWriteOnTheirBaseAndReadsRegister [
 		ensure: [ self removeFixtureSelector: #mcpProbe ]
 ]
 
+{ #category : #support }
+McpEndpointTest >> packageArguments: aName in: aHandle base: aBase with: somePairs [
+	"define_package's arguments: the workspace aHandle, the package aName and aBase, with somePairs' { key. value } besides."
+	| arguments |
+	arguments := Dictionary new at: 'workspace' put: aHandle; at: 'name' put: aName; at: 'base' put: aBase; yourself.
+	somePairs do: [ :pair | arguments at: (pair at: 1) put: (pair at: 2) ].
+	^ arguments
+]
+
+{ #category : #support }
+McpEndpointTest >> packageBaseOf: aName in: aHandle [
+	"The base list_packages answers for the package aName in the workspace aHandle — a read that registers the packages and delivers the workspace's notices."
+	^ (((self structured: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: aHandle; yourself))) at: 'packages')
+		detect: [ :each | (each at: 'name') = aName ]) at: 'base'
+]
+
+{ #category : #'tests - packages' }
+McpEndpointTest >> testDefinePackageOnItsBaseRedefinesIt [
+	"Slice WS-K42 (ADR-035 K.4 item 3): define_package on the base list_packages answered redefines the package — its comment, an argument left out keeping its requirements, then its requirements, keeping its comment —, answering the new base; the old base is stale, absent for a package that exists stale, a base of another kind a badRequest; the manager refuses an unknown requirement and a cycle, named; under a project a kernel package is refused (kernel). Workspace B, which read the packages, gets the redefinition as a notice heading its next reply — packageChanged, who, the record and the new base —, and A's own reply carries none. What the write expects of the record goes with its request, its state with the comment (the review's n1): the manager's turn refuses a redefinition whose package's comment changed after its base was checked."
+	| writer a b name other |
+	writer := SourcesWriter spawnOn: '/granted-never-written' applicationPackages: #() asReadOnlyCopy.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	a := self open: 'writer'.
+	b := self open: 'reader'.
+	name := (self freshName: 'K42Package') asString.
+	other := (self freshName: 'K42Requiring') asString.
+	[ | var reply base var newBase var record notice var refused kernel expected |
+	reply := self call: 'define_package' arguments: (self packageArguments: name in: a base: 'absent' with: #(#('requires' #('Kernel-Objects')) #('comment' 'First.'))).
+	self assert: false equals: (reply at: 'isError').
+	base := (self structured: reply) at: 'base'.
+	self assert: (base beginsWith: 'p').
+	self assert: base equals: (self packageBaseOf: name in: b).
+	reply := self call: 'define_package' arguments: (self packageArguments: name in: a base: base with: #(#('comment' 'Second.'))).
+	self assert: false equals: (reply at: 'isError').
+	newBase := (self structured: reply) at: 'base'.
+	self deny: base = newBase.
+	record := PackageManager packageNamed: name asSymbol.
+	self assert: { #(#'Kernel-Objects'). 'Second.' } equals: { record requires asArray. record comment }.
+	self assert: 'stale' equals: (self tagOf: (self call: 'define_package' arguments: (self packageArguments: name in: a base: base with: #(#('comment' 'Third.'))))).
+	self assert: 'stale' equals: (self tagOf: (self call: 'define_package' arguments: (self packageArguments: name in: a base: 'absent' with: #()))).
+	self assert: 'badRequest' equals: (self tagOf: (self call: 'define_package' arguments: (self packageArguments: name in: a base: 'c1.2' with: #()))).
+	self assert: 'Second.' equals: (PackageManager packageNamed: name asSymbol) comment.
+	reply := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: b; yourself).
+	notice := ((self structured: reply) at: 'notices') detect: [ :each | (each at: 'change') = 'packageChanged' and: [ (each at: 'class') = name ] ] ifNone: [ nil ].
+	self assert: notice notNil.
+	self assert: ((notice at: 'by') beginsWith: 'workspace ').
+	self assert: newBase equals: (notice at: 'base').
+	self assert: ((notice at: 'record') includesSubstring: 'Second.').
+	self assert: ((self text: reply) includesSubstring: 'package ', name, ' redefined by').
+	self deny: ((self structured: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: a; yourself))) includesKey: 'notices').
+	reply := self call: 'define_package' arguments: (self packageArguments: name in: a base: newBase with: #(#('requires' #('Kernel-Objects' 'Kernel-Collections')))).
+	self assert: false equals: (reply at: 'isError').
+	newBase := (self structured: reply) at: 'base'.
+	record := PackageManager packageNamed: name asSymbol.
+	self assert: { #(#'Kernel-Objects' #'Kernel-Collections'). 'Second.' } equals: { record requires asArray. record comment }.
+	self assert: 'refused' equals: (self tagOf: (self call: 'define_package' arguments: (self packageArguments: name in: a base: newBase with: #(#('requires' #('No-Such-Package')))))).
+	self call: 'define_package' arguments: (self packageArguments: other in: a base: 'absent' with: { { 'requires'. { name } } }).
+	refused := self call: 'define_package' arguments: (self packageArguments: name in: a base: newBase with: { { 'requires'. { other } } }).
+	self assert: 'refused' equals: (self tagOf: refused).
+	self assert: ((((self structured: refused) at: 'error') at: 'text') includesSubstring: 'would require itself').
+	kernel := self call: 'define_package' arguments: (self packageArguments: 'Kernel-Objects' in: a base: (self packageBaseOf: 'Kernel-Objects' in: a) with: #(#('comment' 'Redefined by McpEndpointTest.'))).
+	self assert: 'refused' equals: (self tagOf: kernel).
+	self assert: 'kernel' equals: (((self structured: kernel) at: 'error') at: 'reason').
+	self deny: (PackageManager packageNamed: #'Kernel-Objects') comment = 'Redefined by McpEndpointTest.'.
+	expected := PackageManager expectationOf: 'package ', name.
+	self assert: 2 equals: expected size.
+	self assert: ((expected at: 2) includesSubstring: '''Second.''').
+	PackageManager apply: (PackageDefinition redefining: name requires: record requires comment: 'Meanwhile.') origin: nil writer: 'browser session 99' filesFollow: false expecting: nil ifRefused: [ :each | self fail: each text ].
+	refused := PackageManager apply: (PackageDefinition redefining: name requires: record requires comment: 'Mine.') origin: nil writer: 'mcp' filesFollow: false expecting: { expected } asReadOnlyCopy ifRefused: [ :each | each ].
+	self assert: #stale equals: refused tag.
+	self assert: (refused text includesSubstring: 'changed after its base was checked').
+	self assert: (refused text includesSubstring: 'Meanwhile.').
+	self assert: 'Meanwhile.' equals: (PackageManager packageNamed: name asSymbol) comment ]
+		ensure: [
+			PackageManager apply: (PackageRemoval name: other asSymbol) ifRefused: [ :each | each ].
+			PackageManager apply: (PackageRemoval name: name asSymbol) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #'tests - packages' }
+McpEndpointTest >> testAnEvaluationDoesNotRedefineAPackagesRecord [
+	"The review of slice WS-K42, M1 (its probes): a workspace's evaluation that redefines a package's record through its own PackageManager apply: is refused before its request (CodeChangeConflict, pointing to define_package) — over another workspace's package, and over the record of a package the image was built with (D143's image code, without a project) —, as its removal of the image's class is (the control); nothing changes. A new package's definition by an evaluation stays its own."
+	| a b name fresh |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	name := (self freshName: 'K42EvalOther') asString.
+	fresh := (self freshName: 'K42EvalFresh') asString.
+	[ | before refused image removal defined |
+	before := (PackageManager packageNamed: #'Kernel-Tests') comment.
+	self assert: false equals: ((self call: 'define_package' arguments: (self packageArguments: name in: a base: 'absent' with: #(#('comment' 'Theirs.')))) at: 'isError').
+	refused := self evaluate: '[ (PackageManager apply: (PackageDefinition redefining: #', name, ' requires: #() comment: ''Evaluated over theirs.'')) kind ] on: CodeChangeConflict do: [ :e | e return: e messageText asString ]' in: b.
+	self assert: ((self text: refused) includesSubstring: 'does not redefine the package') description: (self text: refused).
+	self assert: ((self text: refused) includesSubstring: 'define_package').
+	image := self evaluate: '[ (PackageManager apply: (PackageDefinition redefining: #''Kernel-Tests'' requires: (PackageManager packageNamed: #''Kernel-Tests'') requires comment: ''Evaluated over the image.'')) kind ] on: CodeChangeConflict do: [ :e | e return: e messageText asString ]' in: b.
+	self assert: ((self text: image) includesSubstring: 'does not redefine the package') description: (self text: image).
+	removal := self evaluate: '[ (PackageManager apply: (ClassRemoval className: #McpEndpointFixture)) kind ] on: CodeChangeConflict do: [ :e | e return: e messageText asString ]' in: b.
+	self assert: ((self text: removal) includesSubstring: 'own code, as the build loaded it') description: (self text: removal).
+	self assert: 'Theirs.' equals: (PackageManager packageNamed: name asSymbol) comment.
+	self assert: before equals: (PackageManager packageNamed: #'Kernel-Tests') comment.
+	self assert: (Smalltalk includesKey: #McpEndpointFixture).
+	defined := self evaluate: '(PackageManager apply: (PackageDefinition name: #', fresh, ' requires: #() comment: nil)) kind' in: b.
+	self assert: ((self text: defined) includesSubstring: 'packageDefined') description: (self text: defined) ]
+		ensure: [
+			PackageManager apply: (PackageRemoval name: fresh asSymbol) ifRefused: [ :each | each ].
+			PackageManager apply: (PackageRemoval name: name asSymbol) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #'tests - packages' }
+McpEndpointTest >> testAnEvaluationDoesNotRedefineAKernelPackagesRecordUnderAProject [
+	"The review of slice WS-K42, M1 (its second probe): under a project the tool refuses a kernel package's redefinition (kernel, B.5), and a workspace's evaluation is refused it too, before its request; the record stays as it was."
+	| writer b before |
+	writer := SourcesWriter spawnOn: '/granted-never-written' applicationPackages: #() asReadOnlyCopy.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	b := self open: 'mine'.
+	before := (PackageManager packageNamed: #'Kernel-Objects') comment.
+	[ | tool refused |
+	tool := self call: 'define_package' arguments: (self packageArguments: 'Kernel-Objects' in: b base: (self packageBaseOf: 'Kernel-Objects' in: b) with: #(#('comment' 'Tool over the kernel.'))).
+	self assert: 'refused' equals: (self tagOf: tool).
+	refused := self evaluate: '[ (PackageManager apply: (PackageDefinition redefining: #''Kernel-Objects'' requires: (PackageManager packageNamed: #''Kernel-Objects'') requires comment: ''Evaluated over the kernel.'')) kind ] on: CodeChangeConflict do: [ :e | e return: e messageText asString ]' in: b.
+	self assert: ((self text: refused) includesSubstring: 'does not redefine the package').
+	self assert: before equals: (PackageManager packageNamed: #'Kernel-Objects') comment ]
+		ensure: [
+			(PackageManager packageNamed: #'Kernel-Objects') comment = before ifFalse: [
+				PackageManager apply: (PackageDefinition redefining: #'Kernel-Objects' requires: (PackageManager packageNamed: #'Kernel-Objects') requires comment: before) ifRefused: [ :each | each ] ] ]
+]
+
+{ #category : #'tests - packages' }
+McpEndpointTest >> testAProjectsPackageRemovedIsTheApplicationsAgainOnceDefinedAgain [
+	"The review of slice WS-K42, n2 (its third probe): under a project whose host names a package, the package removed through the tools leaves the application's packages, and defined again — here by a workspace's evaluation, which writes no file — is the application's again as soon as the registry holds it, not only after a restart: image_info names it again, and list_packages calls it the application's."
+	| writer b name |
+	name := (self freshName: 'K42Project') asString.
+	writer := SourcesWriter spawnOn: '/granted-never-written' applicationPackages: { name asSymbol } asReadOnlyCopy.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	b := self open: 'mine'.
+	[ | listed |
+	self assert: false equals: ((self call: 'define_package' arguments: (self packageArguments: name in: b base: 'absent' with: #())) at: 'isError').
+	self assert: { name } equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
+	self assert: false equals: ((self call: 'remove_package' arguments: (Dictionary new at: 'workspace' put: b; at: 'name' put: name; at: 'base' put: (self packageBaseOf: name in: b); yourself)) at: 'isError').
+	self assert: #() equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
+	self assert: ((self text: (self evaluate: '(PackageManager apply: (PackageDefinition name: #', name, ' requires: #() comment: nil)) kind' in: b)) includesSubstring: 'packageDefined').
+	self assert: { name } equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
+	listed := ((self structured: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: b; yourself))) at: 'packages') detect: [ :each | (each at: 'name') = name ].
+	self assert: 'application' equals: (listed at: 'origin') ]
+		ensure: [ PackageManager apply: (PackageRemoval name: name asSymbol) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #'tests - packages' }
+McpEndpointTest >> testRedefiningAnotherWritersPackageAsksTheUser [
+	"Slice WS-K42 (ADR-035 K.4 item 6, as for define_class): B redefines a package a browser tab redefined last — the user is asked, the dialog showing the record's difference —; keep declines it and writes nothing; replace on a retry redefines it. Without a project the record of a package the image was built with is the image's own code (D143): its redefinition asks too, the dialog naming the build, and keep leaves it as it is."
+	| b name |
+	b := self open: 'mine'.
+	name := (self freshName: 'K42Asked') asString.
+	[ | defined arguments var result dialog var kept replaced image |
+	capabilities := self asking.
+	defined := self call: 'define_package' arguments: (self packageArguments: name in: b base: 'absent' with: #(#('requires' #('Kernel-Objects')) #('comment' 'Mine first.'))).
+	self assert: false equals: (defined at: 'isError').
+	PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Theirs.') origin: nil writer: 'browser session 99' filesFollow: false expecting: nil ifRefused: [ :each | self fail: each text ].
+	SystemChangeNotifier flush.
+	arguments := self packageArguments: name in: b base: (self packageBaseOf: name in: b) with: #(#('comment' 'Mine again.')).
+	result := self call: 'define_package' arguments: arguments.
+	self assert: 'input_required' equals: (result at: 'resultType').
+	dialog := (((result at: 'inputRequests') at: 'approval') at: 'params') at: 'message'.
+	self assert: (dialog includesSubstring: 'package ', name, ' — redefined by').
+	self assert: (dialog includesSubstring: '- comment ''Theirs.''').
+	self assert: (dialog includesSubstring: '+ comment ''Mine again.''').
+	kept := self retryTool: 'define_package' arguments: arguments state: (result at: 'requestState') decision: 'keep'.
+	self assert: 'declined' equals: (self tagOf: kept).
+	self assert: 'Theirs.' equals: (PackageManager packageNamed: name asSymbol) comment.
+	result := self call: 'define_package' arguments: arguments.
+	self assert: 'input_required' equals: (result at: 'resultType').
+	replaced := self retryTool: 'define_package' arguments: arguments state: (result at: 'requestState') decision: 'replace'.
+	self assert: false equals: (replaced at: 'isError').
+	self assert: 'Mine again.' equals: (PackageManager packageNamed: name asSymbol) comment.
+	image := self packageArguments: 'Kernel-Tests' in: b base: (self packageBaseOf: 'Kernel-Tests' in: b) with: #(#('comment' 'Redefined by McpEndpointTest.')).
+	result := self call: 'define_package' arguments: image.
+	self assert: 'input_required' equals: (result at: 'resultType').
+	self assert: (((((result at: 'inputRequests') at: 'approval') at: 'params') at: 'message') includesSubstring: 'the build').
+	kept := self retryTool: 'define_package' arguments: image state: (result at: 'requestState') decision: 'keep'.
+	self assert: 'declined' equals: (self tagOf: kept).
+	self deny: (PackageManager packageNamed: #'Kernel-Tests') comment = 'Redefined by McpEndpointTest.' ]
+		ensure: [
+			capabilities := nil.
+			PackageManager apply: (PackageRemoval name: name asSymbol) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #'tests - packages' }
+McpEndpointTest >> testTheApplicationsPackagesFollowDefinePackageAndRemovePackage [
+	"Slice WS-K42 (ADR-035 B.4, E.3): under a project — here one whose build loaded no package — a package define_package adds is the application's at once: image_info's applicationPackages names it, and run_tests without a package runs its tests, the workspace's evaluator getting the names from its front process; remove_package takes it out again."
+	| writer handle name class |
+	writer := SourcesWriter spawnOn: '/granted-never-written' applicationPackages: #() asReadOnlyCopy.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	handle := self open: 'application'.
+	name := (self freshName: 'K42App') asString.
+	class := (self freshName: 'K42AppTest') asString.
+	[ | defined classBase structured removed |
+	self assert: #() equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
+	defined := self call: 'define_package' arguments: (self packageArguments: name in: handle base: 'absent' with: #(#('requires' #('SUnit')))).
+	self assert: false equals: (defined at: 'isError').
+	self assert: { name } equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
+	classBase := (self structured: (self call: 'define_class' arguments: (Dictionary new
+		at: 'workspace' put: handle;
+		at: 'package' put: name;
+		at: 'base' put: 'absent';
+		at: 'definition' put: 'Class { #name : #', class, ', #superclass : #TestCase, #category : #K42 }';
+		at: 'methods' put: { Dictionary new at: 'side' put: 'instance'; at: 'source' put: 'testK42Default
+	self assert: true'; at: 'category' put: 'tests'; yourself };
+		yourself))) at: 'base'.
+	structured := self structured: (self runTests: #() in: handle).
+	self assert: 1 equals: (structured at: 'selected').
+	self assert: name, '.', class, '>>testK42Default' equals: ((structured at: 'tests') first at: 'name').
+	self assert: false equals: ((self call: 'remove_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: class; at: 'base' put: classBase; yourself)) at: 'isError').
+	removed := self call: 'remove_package' arguments: (Dictionary new at: 'workspace' put: handle; at: 'name' put: name; at: 'base' put: (self packageBaseOf: name in: handle); yourself).
+	self assert: false equals: (removed at: 'isError').
+	self assert: #() equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
+	self assert: 0 equals: ((self structured: (self runTests: #() in: handle)) at: 'selected') ]
+		ensure: [
+			(Smalltalk includesKey: class asSymbol) ifTrue: [ PackageManager apply: (ClassRemoval className: class asSymbol) ifRefused: [ :each | each ] ].
+			PackageManager apply: (PackageRemoval name: name asSymbol) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #'tests - code' }
+McpEndpointTest >> testClassReferencesShowsTheMethodsOfARemovedClassWithTheirFix [
+	"Slice WS-K43 (ADR-021 C.6; section 28.6.2, 28.6.6; TESSERA's observation of 2026-11-25): over MCP remove_class says how many methods still refer to the removed class, define_class of its name again — on the base describe_class answers for the removed class — warns with their count and the fix, and class_references shows them apart, under retired, with the short text that saving them again with their source rebinds them; save_method of one with its source moves it to the bound references."
+	| handle package name |
+	handle := self open: 'retired'.
+	package := self freshName: 'McpRetiredPackage'.
+	name := self freshName: 'McpRetired'.
+	self removeFixtureSelector: #mcpRefersRetired.
+	[ | header define defined var saved described removed again var references |
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
+	header := 'Class { #name : #' , name , ', #superclass : #IdentityObject, #category : ''' , package , ''' }'.
+	define := [ :aBase | self call: 'define_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'package' put: package asString; at: 'definition' put: header; at: 'base' put: aBase; yourself) ].
+	defined := define value: 'absent'.
+	self assert: (defined at: 'isError') == false description: (self text: defined).
+	saved := self save: 'mcpRefersRetired ^ ' , name in: handle base: 'absent'.
+	self assert: (saved at: 'isError') == false description: (self text: saved).
+	described := self structured: (self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: name asString; yourself)).
+	removed := self call: 'remove_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: name asString; at: 'base' put: (described at: 'base'); yourself).
+	self assert: (removed at: 'isError') == false description: (self text: removed).
+	self assert: 1 equals: ((self structured: removed) at: 'retiredReferences').
+	self assert: (((self structured: removed) at: 'warnings') anySatisfy: [ :each | each beginsWith: '1 method refers to a retired version of ' , name ]) description: (self text: removed).
+	again := define value: ((self structured: (self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: name asString; yourself))) at: 'base').
+	self assert: (again at: 'isError') == false description: (self text: again).
+	self assert: (((self structured: again) at: 'warnings') anySatisfy: [ :each | (each beginsWith: '1 method refers to a retired version of ' , name) and: [ each includesSubstring: 'save it again with its source' ] ]) description: (self text: again).
+	references := self structured: (self call: 'class_references' arguments: (Dictionary new at: 'class' put: name asString; yourself)).
+	self assert: { 0. 1. 'mcpRefersRetired' } equals: { references at: 'total'. references at: 'retiredTotal'. (references at: 'retired') first at: 'selector' }.
+	self assert: ((references at: 'retiredText') includesSubstring: 'save it again with its source to rebind it') description: (references at: 'retiredText').
+	saved := self save: 'mcpRefersRetired ^ ' , name in: handle base: (self baseOf: #mcpRefersRetired in: handle).
+	self assert: (saved at: 'isError') == false description: (self text: saved).
+	self assert: (Smalltalk at: name) == McpEndpointFixture new mcpRefersRetired description: (self text: saved).
+	references := self structured: (self call: 'class_references' arguments: (Dictionary new at: 'class' put: name asString; yourself)).
+	self assert: 1 equals: (references at: 'total').
+	self deny: (references includesKey: 'retired') description: (Json render: references) ]
+		ensure: [
+			self removeFixtureSelector: #mcpRefersRetired.
+			(Smalltalk includesKey: name) ifTrue: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ] ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
 { #category : #'tests - code' }
 McpEndpointTest >> testAChangeMadeByEvaluationIsReportedAsNotWritten [
 	"F.3 (D119 question 6 (b)): a method an evaluation installs with addSelector:withMethod: is the image's alone — the next reply's notWritten and image_info's changesNotWritten list it, marked by evaluation with its workspace —, and a save through the tools takes it off the list."
@@ -944,9 +1206,11 @@ McpEndpointTest >> testTheRecoveryTextNamesWhatIsNotRecovered [
 
 { #category : #'tests - journal' }
 McpEndpointTest >> testAFullFeedLeavesAGapEntryAndTheReplySaysSo [
-	"A feed of 16 records and an evaluation that binds a global 100 times: the records the feed missed are a #gap entry through the journal's one seam, in their place, every record accounted for; the reply's notWritten and the workspace's next report say that changes were lost and that the client should re-read. Since slice WS-MV3b the endpoint is not served while the evaluation binds, so that the feed overflows under either executor: each bind of an evaluation now asks the notifier who changed the name last (SystemChangeNotifier conflictOfEvaluationForName:methods:), which paces the binds to the notifier's turns, and the endpoint served meanwhile would drain the feed as fast."
+	"A feed of 16 records and an evaluation that binds a global 100 times: the records the feed missed are a #gap entry through the journal's one seam, in their place, every record accounted for; the reply's notWritten and the workspace's next report say that changes were lost and that the client should re-read. Since slice WS-MV3b the endpoint is not served while the evaluation binds, so that the feed overflows under either executor: each bind of an evaluation now asks the notifier who changed the name last (SystemChangeNotifier conflictOfEvaluationForName:methods:), which paces the binds to the notifier's turns, and the endpoint served meanwhile would drain the feed as fast. Since the integrator's check of slice WS-MV7 nothing flushes the notifier between the last bind and its record (the reply's own settling does, after it), and the notifier is settled before the feed subscribes."
 	| journal handle other var before var after entries gaps var reply var report var id |
 	endpoint stop.
+	"Settled before the feed subscribes (the integrator's check of slice WS-MV7): a gap an earlier test's late record leaves is published to nobody's feed of this test."
+	SystemChangeNotifier flush.
 	endpoint := (McpEndpoint on: transport) changeQueueCapacity: 16; start; yourself.
 	journal := SharedQueue new: 1024 producers: #many consumers: #one.
 	handle := self open: 'full'.
@@ -957,7 +1221,7 @@ McpEndpointTest >> testAFullFeedLeavesAGapEntryAndTheReplySaysSo [
 	self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: '1 to: 100 do: [ :i | Smalltalk at: #McpGapProbeGlobal put: i ]. 0'; yourself) id: id.
 	self serveUntil: [ (Smalltalk at: #McpGapProbeGlobal ifAbsent: [ 0 ]) > 0 ].
 	[ (Smalltalk at: #McpGapProbeGlobal ifAbsent: [ 0 ]) < 100 ] whileTrue: [ SystemClock sleepMillis: 1 ].
-	SystemChangeNotifier flush.
+	"No flush here (the integrator's check of slice WS-MV7, its failure at 15 workers under GC stress): the last bind's record is sent after its binding, from the evaluating process, so a flush between the two published the bind's advance as a gap of 1, and the record came after it — counted twice, 101 for 100. The reply settles the notifier itself (settleFor:), after the evaluation returned, so after its last record."
 	reply := (self awaitResponse: id) at: 'result'.
 	after := SystemChangeNotifier flush.
 	report := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: other; yourself) ]
@@ -1583,24 +1847,24 @@ McpEndpointTest >> testTheNoticesToolCountsAClientsWorkspacesForTheHook [
 	"K.4 item 7: notices { client } answers, for the workspaces the client opened, the counts of notices not yet delivered and the workspaces' numbers as the UserPromptSubmit hook's JSON output, no free text; {} for another client and once the notices were delivered; it delivers nothing itself."
 	| a b number |
 	a := self open: 'changer'.
-	b := (self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'hooked'; at: 'client' put: 'session-0123'; yourself))) at: 'workspace'.
+	b := (self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'hooked'; at: 'client' put: '5e1d3c7f-0123-4f7e-b2a0-8d6e3a529c41'; yourself))) at: 'workspace'.
 	number := ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'workspaces') detect: [ :each | (each at: 'workspace') = b ].
 	self removeFixtureSelector: #mcpHooked.
 	[ | counted other again output |
 	self browserChange: 'mcpHooked ^ 1'.
 	self sourceOf: #mcpHooked in: b.
 	self browserChange: 'mcpHooked ^ 2'.
-	counted := self call: 'notices' arguments: (Dictionary new at: 'client' put: 'session-0123'; yourself).
+	counted := self call: 'notices' arguments: (Dictionary new at: 'client' put: '5e1d3c7f-0123-4f7e-b2a0-8d6e3a529c41'; yourself).
 	output := Json parse: (self text: counted).
 	self assert: 'UserPromptSubmit' equals: ((output at: 'hookSpecificOutput') at: 'hookEventName').
 	self assert: (((output at: 'hookSpecificOutput') at: 'additionalContext') includesSubstring: 'workspace ', (number at: 'session') printString).
 	self assert: (((output at: 'hookSpecificOutput') at: 'additionalContext') includesSubstring: '1 change').
 	other := self call: 'notices' arguments: (Dictionary new at: 'client' put: 'another'; yourself).
 	self assert: '{}' equals: (self text: other).
-	again := self call: 'notices' arguments: (Dictionary new at: 'client' put: 'session-0123'; yourself).
+	again := self call: 'notices' arguments: (Dictionary new at: 'client' put: '5e1d3c7f-0123-4f7e-b2a0-8d6e3a529c41'; yourself).
 	self assert: (self text: again) ~= '{}'.
 	self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: b; yourself).
-	self assert: '{}' equals: (self text: (self call: 'notices' arguments: (Dictionary new at: 'client' put: 'session-0123'; yourself))) ]
+	self assert: '{}' equals: (self text: (self call: 'notices' arguments: (Dictionary new at: 'client' put: '5e1d3c7f-0123-4f7e-b2a0-8d6e3a529c41'; yourself))) ]
 		ensure: [ self removeFixtureSelector: #mcpHooked ]
 ]
 
@@ -2398,4 +2662,435 @@ McpEndpointTest >> testAChangeOnDiskIsANoticeRefusesAWriteAndIsTakenInOnTheUsers
 		ensure: [
 			capabilities := nil.
 			self removeFixtureSelector: #mcpDisk ]
+]
+
+{ #category : #'support - writers' }
+McpEndpointTest >> open: aName client: aClientOrNil [
+	"Open a workspace named aName for the Claude Code session aClientOrNil (open_workspace's client; slice WS-MV7); its handle."
+	| arguments |
+	arguments := Dictionary new at: 'name' put: aName; yourself.
+	aClientOrNil isNil ifFalse: [ arguments at: 'client' put: aClientOrNil ].
+	^ (self structured: (self call: 'open_workspace' arguments: arguments)) at: 'workspace'
+]
+
+{ #category : #'support - writers' }
+McpEndpointTest >> freshSession [
+	"A Claude Code session id of the test's own, a UUID of entropy never used in this image before: the notifier keeps a workspace's session for the image's run (slice WS-MV7), and only a UUID names a session (its review, n1)."
+	| hex |
+	hex := Hex encode: (SystemEntropy bytes: 16).
+	^ (hex copyFrom: 1 to: 8), '-', (hex copyFrom: 9 to: 12), '-', (hex copyFrom: 13 to: 16), '-', (hex copyFrom: 17 to: 20), '-', (hex copyFrom: 21 to: 32)
+]
+
+{ #category : #'support - writers' }
+McpEndpointTest >> enumOf: anInputRequiredResult [
+	"The choices the dialog of an InputRequiredResult offers."
+	^ (((((((anInputRequiredResult at: 'inputRequests') at: 'approval') at: 'params') at: 'requestedSchema') at: 'properties') at: 'decision') at: 'enum') asArray
+]
+
+{ #category : #'support - writers' }
+McpEndpointTest >> dialogTextOf: anInputRequiredResult [
+	"The text of the dialog of an InputRequiredResult."
+	^ (((anInputRequiredResult at: 'inputRequests') at: 'approval') at: 'params') at: 'message'
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testEveryWorkspaceOfOneClaudeCodeSessionIsOneWriter [
+	"The administrator's decision D144 (slice WS-MV7): the writer of an MCP change is the Claude Code session that made it, open_workspace's client. Workspace B of session S replaces the version workspace A of S saved, with no dialog, and A's evaluation then replaces B's — the install point compares writers too —; the notices stay the workspace's (A hears of B's change); a workspace of another session, C, is asked and its evaluation refused, and so is one that named no client, D, a writer of its own as before; a placeholder left unexpanded names no session, so two workspaces that pass it are two writers."
+	| s a b c d e f |
+	s := self freshSession.
+	a := self open: 'first' client: s.
+	b := self open: 'second' client: s.
+	c := self open: 'other' client: self freshSession.
+	d := self open: 'plain' client: nil.
+	e := self open: 'unexpanded' client: '${CLAUDE_SESSION_ID}'.
+	f := self open: 'unexpandedToo' client: '${CLAUDE_SESSION_ID}'.
+	#(#mcpOneWriter #mcpPlaceholder) do: [ :each | self removeFixtureSelector: each ].
+	[ | saved own notice evaluated asked refused plain placeholder unexpanded |
+	capabilities := self asking.
+	saved := self save: 'mcpOneWriter ^ 1' in: a base: 'absent'.
+	self assert: false equals: (saved at: 'isError').
+	own := self save: 'mcpOneWriter ^ 2' in: b base: (self baseOf: #mcpOneWriter in: b).
+	self assert: false equals: (own at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpOneWriter.
+	notice := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: a; yourself).
+	self assert: (((self structured: notice) at: 'notices') anySatisfy: [ :each | (each at: 'selector') = 'mcpOneWriter' ]).
+	evaluated := self change: 'mcpOneWriter ^ 3' by: a.
+	self assert: false equals: (evaluated at: 'isError').
+	self assert: 3 equals: McpEndpointFixture new mcpOneWriter.
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpOneWriter ^ 4' in: c base: (self baseOf: #mcpOneWriter in: c)).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	refused := self change: 'mcpOneWriter ^ 4' by: c.
+	self assert: ((self text: refused) includesSubstring: 'CodeChangeConflict').
+	plain := self call: 'save_method' arguments: (self saveArguments: 'mcpOneWriter ^ 5' in: d base: (self baseOf: #mcpOneWriter in: d)).
+	self assert: 'input_required' equals: (plain at: 'resultType').
+	self assert: 3 equals: McpEndpointFixture new mcpOneWriter.
+	placeholder := self save: 'mcpPlaceholder ^ 1' in: e base: 'absent'.
+	self assert: false equals: (placeholder at: 'isError').
+	unexpanded := self call: 'save_method' arguments: (self saveArguments: 'mcpPlaceholder ^ 2' in: f base: (self baseOf: #mcpPlaceholder in: f)).
+	self assert: 'input_required' equals: (unexpanded at: 'resultType').
+	self assert: 1 equals: McpEndpointFixture new mcpPlaceholder ]
+		ensure: [
+			capabilities := nil.
+			#(#mcpOneWriter #mcpPlaceholder) do: [ :each | self removeFixtureSelector: each ] ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testTheSameSessionIsTheSameWriterAfterARestart [
+	"D144 and WS-MV3's m5 (slice WS-MV7): after a restart — here a new endpoint over the image, its record of latest writers restored as the host hands it from the change journal, each entry naming the Claude Code session of its line's workspace (client) — a new workspace of that session replaces what its workspace wrote before the restart with no dialog; the same session is asked about an entry that named no session (a workspace of its own) and a tab's (the browser's), its evaluation refused the tab's (the install point's record restored too), and another session is asked about the session's own."
+	| s old plain selectors |
+	s := self freshSession.
+	old := 'w', (Hex encode: (SystemEntropy bytes: 8)).
+	plain := 'w', (Hex encode: (SystemEntropy bytes: 8)).
+	selectors := #(#mcpRestartOwn #mcpRestartPlain #mcpRestartTab).
+	selectors do: [ :each | self removeFixtureSelector: each ].
+	[ | entry b own asked tab c other |
+	endpoint stop.
+	selectors do: [ :each |
+		McpEndpointFixture addSelector: each withMethod: (Compiler compile: each asString, ' ^ 1' in: McpEndpointFixture classified: nil) ].
+	SystemChangeNotifier flush.
+	endpoint := McpEndpoint on: transport.
+	endpoint start.
+	entry := [ :selector :writer :client | | each |
+		each := Dictionary new
+			at: 'key' put: 'method McpEndpointFixture instance ', selector;
+			at: 'writer' put: writer;
+			at: 'seq' put: 1;
+			at: 'time' put: nil;
+			at: 'kind' put: 'methodChanged';
+			yourself.
+		client isNil ifFalse: [ each at: 'client' put: client ].
+		each ].
+	endpoint restoreWriters: {
+		entry value: 'mcpRestartOwn' value: 'workspace ', old value: s.
+		entry value: 'mcpRestartPlain' value: 'workspace ', plain value: nil.
+		entry value: 'mcpRestartTab' value: 'browser session 4' value: nil }.
+	b := self open: 'after' client: s.
+	capabilities := self asking.
+	own := self save: 'mcpRestartOwn ^ 2' in: b base: (self baseOf: #mcpRestartOwn in: b).
+	self assert: false equals: (own at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpRestartOwn.
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpRestartPlain ^ 2' in: b base: (self baseOf: #mcpRestartPlain in: b)).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: ((self dialogTextOf: asked) includesSubstring: '(before the restart)').
+	tab := self call: 'save_method' arguments: (self saveArguments: 'mcpRestartTab ^ 2' in: b base: (self baseOf: #mcpRestartTab in: b)).
+	self assert: 'input_required' equals: (tab at: 'resultType').
+	self assert: ((self dialogTextOf: tab) includesSubstring: 'the browser').
+	"The install point's record is restored too: an evaluation of the session is refused the tab's version."
+	self assert: ((self text: (self change: 'mcpRestartTab ^ 3' by: b)) includesSubstring: 'was changed last by browser session 4').
+	self assert: 1 equals: McpEndpointFixture new mcpRestartTab.
+	c := self open: 'another' client: self freshSession.
+	other := self call: 'save_method' arguments: (self saveArguments: 'mcpRestartOwn ^ 3' in: c base: (self baseOf: #mcpRestartOwn in: c)).
+	self assert: 'input_required' equals: (other at: 'resultType').
+	self assert: 2 equals: McpEndpointFixture new mcpRestartOwn ]
+		ensure: [
+			capabilities := nil.
+			selectors do: [ :each | self removeFixtureSelector: each ] ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testTheTabsOfThePageAreOneWriterAndStayAnotherOne [
+	"D144's principle for the browser (slice WS-MV7): every tab of the page is one writer, the browser — a change of browser session 3 and one of an evaluation in browser session 5 are the same writer's —, and stays another writer to a workspace: a save over a tab's version asks, the dialog naming the browser, and an evaluation is refused it."
+	| b |
+	b := self open: 'mine' client: self freshSession.
+	self removeFixtureSelector: #mcpTabs.
+	[ | asked refused |
+	self deny: (SystemChangeNotifier isAnotherWriter: 'browser session 3' than: 'browser session 5').
+	self deny: (SystemChangeNotifier isAnotherWriter: 'evaluation in browser session 5' than: 'browser session 3').
+	self assert: 'browser' equals: (endpoint writerNameOf: 'evaluation in browser session 5').
+	self browserChange: 'mcpTabs ^ 1'.
+	ChangeJournal writer: 'evaluation in browser session 98' during: [
+		McpEndpointFixture addSelector: #mcpTabs withMethod: (Compiler compile: 'mcpTabs ^ 2' in: McpEndpointFixture classified: nil) ].
+	SystemChangeNotifier flush.
+	capabilities := self asking.
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpTabs ^ 3' in: b base: (self baseOf: #mcpTabs in: b)).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: ((self dialogTextOf: asked) includesSubstring: 'the browser (session 98)').
+	refused := self change: 'mcpTabs ^ 4' by: b.
+	self assert: ((self text: refused) includesSubstring: 'CodeChangeConflict').
+	self assert: 2 equals: McpEndpointFixture new mcpTabs ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpTabs ]
+]
+
+{ #category : #'tests - grants' }
+McpEndpointTest >> testAGrantLetsOneSessionReplaceOtherWritersVersionsUnasked [
+	"The administrator's decision D145 (slice WS-MV7): the approval of an overwrite asked for a Claude Code session offers a third choice, replace and don't ask again for this session, in the dialog and in the page; the dialog's answer grants it — the write applied, the grant listed in the page —; the session's later writes over other writers' versions are applied unasked, the notices' gate still first; the image's own code still asks; another session is still asked; an approval for a workspace that named no session offers no grant; the page's Revoke, from a live tab alone, ends it and the next write asks again; a grant the page gives is the page's; a restart — a new endpoint — knows none."
+	| s fixed var b c d |
+	self withPage.
+	s := self freshSession.
+	fixed := McpEndpointFixture >> #fixed.
+	b := self open: 'granted' client: s.
+	c := self open: 'other' client: self freshSession.
+	d := self open: 'plain' client: nil.
+	#(#mcpGranted #mcpGrantedToo) do: [ :each | self removeFixtureSelector: each ].
+	[ | var arguments asked granted grants gated later too image other plain number again paged restarted |
+	self browserChange: 'mcpGranted ^ 1'.
+	self browserChange: 'mcpGrantedToo ^ 1'.
+	capabilities := self asking.
+	arguments := self saveArguments: 'mcpGranted ^ 2' in: b base: (self baseOf: #mcpGranted in: b).
+	asked := self call: 'save_method' arguments: arguments.
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: { 'replace'. 'keep'. McpApproval grantWord } equals: (self enumOf: asked).
+	self assert: ((self dialogTextOf: asked) includesSubstring: McpApproval grantWord).
+	self assert: ((self board first at: 7) includes: McpApproval grantWord).
+	granted := self retry: arguments state: (asked at: 'requestState') decision: McpApproval grantWord.
+	self assert: false equals: (granted at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpGranted.
+	self assert: 1 equals: endpoint grants size.
+	grants := (listener reference request: #standingGrants) value.
+	self assert: 1 equals: grants size.
+	self assert: s equals: (grants first at: 2).
+	self assert: 'the dialog' equals: (grants first at: 4).
+	self browserChange: 'mcpGranted ^ 3'.
+	gated := self save: 'mcpGranted ^ 4' in: b base: ((self structured: granted) at: 'base').
+	self assert: 'dependenciesChanged' equals: (self tagOf: gated).
+	later := self save: 'mcpGranted ^ 4' in: b base: (self baseOf: #mcpGranted in: b).
+	self assert: false equals: (later at: 'isError').
+	self assert: 4 equals: McpEndpointFixture new mcpGranted.
+	too := self save: 'mcpGrantedToo ^ 2' in: b base: (self baseOf: #mcpGrantedToo in: b).
+	self assert: false equals: (too at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpGrantedToo.
+	image := self call: 'save_method' arguments: (self saveArguments: 'fixed ^ 0' in: b base: (self baseOf: #fixed in: b)).
+	self assert: 'input_required' equals: (image at: 'resultType').
+	self assert: (McpEndpointFixture >> #fixed) == fixed.
+	other := self call: 'save_method' arguments: (self saveArguments: 'mcpGranted ^ 5' in: c base: (self baseOf: #mcpGranted in: c)).
+	self assert: 'input_required' equals: (other at: 'resultType').
+	self assert: { 'replace'. 'keep'. McpApproval grantWord } equals: (self enumOf: other).
+	plain := self call: 'save_method' arguments: (self saveArguments: 'mcpGranted ^ 6' in: d base: (self baseOf: #mcpGranted in: d)).
+	self assert: #('replace' 'keep') equals: (self enumOf: plain).
+	self assert: 4 equals: McpEndpointFixture new mcpGranted.
+	number := (endpoint grants first) at: 'number'.
+	self assert: #refused equals: ((listener reference request: #revokeGrant:presenting: withArguments: { number. 'notalivetab' }) value).
+	self assert: 1 equals: endpoint grants size.
+	self assert: #taken equals: ((listener reference request: #revokeGrant:presenting: withArguments: { number. ToolSessionListenerFixture liveTabId }) value).
+	1 to: 5 do: [ :i | endpoint serveSlice ].
+	self assert: endpoint grants isEmpty.
+	self assert: (listener reference request: #standingGrants) value isEmpty.
+	self browserChange: 'mcpGranted ^ 7'.
+	arguments := self saveArguments: 'mcpGranted ^ 8' in: b base: (self baseOf: #mcpGranted in: b).
+	again := self call: 'save_method' arguments: arguments.
+	self assert: 'input_required' equals: (again at: 'resultType').
+	"The newest approval on the board, again's (the image's code, C's and D's still wait there)."
+	paged := self board last.
+	self assert: 'save_method' equals: (paged at: 5).
+	self assert: #taken equals: (self pageAnswers: (paged at: 1) decision: #grant).
+	self assert: false equals: ((self retry: arguments state: (again at: 'requestState') decision: 'keep') at: 'isError').
+	self assert: 8 equals: McpEndpointFixture new mcpGranted.
+	self assert: 'browser session 7' equals: (endpoint grants first at: 'by').
+	endpoint stop.
+	listener close.
+	self withPage.
+	b := self open: 'restarted' client: s.
+	self browserChange: 'mcpGranted ^ 9'.
+	restarted := self call: 'save_method' arguments: (self saveArguments: 'mcpGranted ^ 10' in: b base: (self baseOf: #mcpGranted in: b)).
+	self assert: 'input_required' equals: (restarted at: 'resultType').
+	self assert: endpoint grants isEmpty.
+	self assert: 9 equals: McpEndpointFixture new mcpGranted ]
+		ensure: [
+			capabilities := nil.
+			#(#mcpGranted #mcpGrantedToo) do: [ :each | self removeFixtureSelector: each ] ]
+]
+
+{ #category : #'tests - grants' }
+McpEndpointTest >> testUnderTheBrowserSettingTheGrantIsGivenInThePageAlone [
+	"D145 under --approve-in browser (slice WS-MV7): the dialog offers continue and keep and no grant, and the grant's word sent to it anyway writes nothing; the page offers the grant and its answer grants it, the model's repeated call applied; the grant is the session's, every workspace of it, and lasts while the session has a workspace open: closing one of two keeps it, closing the last ends it, withdrawn from the page."
+	| s b b2 |
+	self withPage.
+	endpoint approveIn: #browser.
+	s := self freshSession.
+	b := self open: 'granted' client: s.
+	b2 := self open: 'also' client: s.
+	self removeFixtureSelector: #mcpPageGrant.
+	[ | arguments var asked refused number applied later |
+	self browserChange: 'mcpPageGrant ^ 1'.
+	capabilities := self asking.
+	arguments := self saveArguments: 'mcpPageGrant ^ 2' in: b base: (self baseOf: #mcpPageGrant in: b).
+	asked := self call: 'save_method' arguments: arguments.
+	self assert: #('continue' 'keep') equals: (self enumOf: asked).
+	refused := self retry: arguments state: (asked at: 'requestState') decision: McpApproval grantWord.
+	self assert: 'declined' equals: (self tagOf: refused).
+	self assert: endpoint grants isEmpty.
+	self assert: 1 equals: McpEndpointFixture new mcpPageGrant.
+	asked := self call: 'save_method' arguments: arguments.
+	number := self board first at: 1.
+	self assert: ((self board first at: 7) includes: McpApproval grantWord).
+	self assert: #taken equals: (self pageAnswers: number decision: #grant).
+	applied := self call: 'save_method' arguments: arguments.
+	self assert: false equals: (applied at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpPageGrant.
+	self assert: 'browser session 7' equals: (endpoint grants first at: 'by').
+	self browserChange: 'mcpPageGrant ^ 3'.
+	later := self save: 'mcpPageGrant ^ 4' in: b2 base: (self baseOf: #mcpPageGrant in: b2).
+	self assert: false equals: (later at: 'isError').
+	self assert: 4 equals: McpEndpointFixture new mcpPageGrant.
+	self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: b; yourself).
+	self assert: 1 equals: endpoint grants size.
+	self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: b2; yourself).
+	self assert: endpoint grants isEmpty.
+	self assert: (listener reference request: #standingGrants) value isEmpty ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpPageGrant ]
+]
+
+{ #category : #'tests - grants' }
+McpEndpointTest >> testAKeepStandsBeforeTheGrant [
+	"The review of slice WS-MV7, M1 (its probe): two approvals of one session pending, the user grants on one and keeps on the other — the dialog's keep on its retry, and the page's keep found by the model's repeated call —: the kept write is declined, nothing written, and its approval leaves the page; a question asked before the grant and unanswered is applied under it, withdrawn from the page."
+	| s b b2 |
+	self withPage.
+	s := self freshSession.
+	b := self open: 'one' client: s.
+	b2 := self open: 'two' client: s.
+	#(#mcpKeepA #mcpKeepB #mcpKeepC #mcpKeepD #mcpKeepE) do: [ :each | self removeFixtureSelector: each ].
+	[ | argsA argsB askedA askedB kept argsC argsD argsE pendingC pendingD pendingE declined withdrawn |
+	#('mcpKeepA ^ 1' 'mcpKeepB ^ 1' 'mcpKeepC ^ 1' 'mcpKeepD ^ 1' 'mcpKeepE ^ 1') do: [ :each | self browserChange: each ].
+	capabilities := self asking.
+	argsA := self saveArguments: 'mcpKeepA ^ 2' in: b base: (self baseOf: #mcpKeepA in: b).
+	askedA := self call: 'save_method' arguments: argsA.
+	argsB := self saveArguments: 'mcpKeepB ^ 2' in: b2 base: (self baseOf: #mcpKeepB in: b2).
+	askedB := self call: 'save_method' arguments: argsB.
+	self assert: 'input_required' equals: (askedB at: 'resultType').
+	self assert: false equals: ((self retry: argsA state: (askedA at: 'requestState') decision: McpApproval grantWord) at: 'isError').
+	self assert: 1 equals: endpoint grants size.
+	kept := self retry: argsB state: (askedB at: 'requestState') decision: 'keep'.
+	self assert: 'declined' equals: (self tagOf: kept).
+	self assert: 1 equals: McpEndpointFixture new mcpKeepB.
+	1 to: 5 do: [ :i | endpoint serveSlice ].
+	self assert: self board isEmpty.
+	"The page's keep, found by the model's repeated call (a client without the dialog); and an unanswered question the grant now covers."
+	endpoint revokeGrant: (endpoint grants first at: 'number') by: nil.
+	capabilities := nil.
+	argsC := self saveArguments: 'mcpKeepC ^ 2' in: b base: (self baseOf: #mcpKeepC in: b).
+	pendingC := self call: 'save_method' arguments: argsC.
+	self assert: 'approvalPending' equals: (self tagOf: pendingC).
+	argsD := self saveArguments: 'mcpKeepD ^ 2' in: b2 base: (self baseOf: #mcpKeepD in: b2).
+	pendingD := self call: 'save_method' arguments: argsD.
+	self assert: 'approvalPending' equals: (self tagOf: pendingD).
+	argsE := self saveArguments: 'mcpKeepE ^ 2' in: b2 base: (self baseOf: #mcpKeepE in: b2).
+	pendingE := self call: 'save_method' arguments: argsE.
+	self assert: 'approvalPending' equals: (self tagOf: pendingE).
+	self assert: #taken equals: (self pageAnswers: (((self structured: pendingC) at: 'error') at: 'approval') decision: #grant).
+	self assert: false equals: ((self call: 'save_method' arguments: argsC) at: 'isError').
+	self assert: 1 equals: endpoint grants size.
+	self assert: #taken equals: (self pageAnswers: (((self structured: pendingD) at: 'error') at: 'approval') decision: #no).
+	declined := self call: 'save_method' arguments: argsD.
+	self assert: 'declined' equals: (self tagOf: declined).
+	self assert: 1 equals: McpEndpointFixture new mcpKeepD.
+	1 to: 5 do: [ :i | endpoint serveSlice ].
+	self assert: 1 equals: self board size.
+	withdrawn := self call: 'save_method' arguments: argsE.
+	self assert: false equals: (withdrawn at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpKeepE.
+	1 to: 5 do: [ :i | endpoint serveSlice ].
+	self assert: self board isEmpty ]
+		ensure: [
+			capabilities := nil.
+			#(#mcpKeepA #mcpKeepB #mcpKeepC #mcpKeepD #mcpKeepE) do: [ :each | self removeFixtureSelector: each ] ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testImageInfoNamesNoWorkspacesClient [
+	"The review of slice WS-MV7, m2 (its probe): image_info lists the workspaces without their clients, so that no session's id — which names its writer — reaches another session's model; open_workspace answers the workspace's own."
+	| s1 s2 opened info |
+	s1 := self freshSession.
+	s2 := self freshSession.
+	opened := self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'a'; at: 'client' put: s1; yourself)).
+	self assert: s1 equals: (opened at: 'client').
+	self open: 'b' client: s2.
+	info := self structured: (self call: 'image_info' arguments: Dictionary new).
+	self assert: 2 equals: (info at: 'workspaces') size.
+	self deny: ((info at: 'workspaces') anySatisfy: [ :each | each includesKey: 'client' ]).
+	self deny: ((Json render: info) includesSubstring: s1)
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testOnlyASessionIdNamesASession [
+	"The review of slice WS-MV7, n1 (its probe): only a UUID, a Claude Code session id's shape, names a session; two workspaces that pass $CLAUDE_SESSION_ID without braces, or unknown, are writers of their own and ask each other."
+	#('$CLAUDE_SESSION_ID' 'unknown') do: [ :client | | e f |
+		e := self open: 'x' client: client.
+		f := self open: 'y' client: client.
+		self removeFixtureSelector: #mcpNoSession.
+		[ | other |
+		capabilities := self asking.
+		self assert: false equals: ((self save: 'mcpNoSession ^ 1' in: e base: 'absent') at: 'isError').
+		other := self call: 'save_method' arguments: (self saveArguments: 'mcpNoSession ^ 2' in: f base: (self baseOf: #mcpNoSession in: f)).
+		self assert: 'input_required' equals: (other at: 'resultType').
+		self assert: #('replace' 'keep') equals: (self enumOf: other) ]
+			ensure: [
+				capabilities := nil.
+				self removeFixtureSelector: #mcpNoSession ] ].
+	self assert: (McpEndpoint isSessionId: '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10').
+	self deny: (McpEndpoint isSessionId: '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a1').
+	self deny: (McpEndpoint isSessionId: '8d6e3a52x9c41-4f7e-b2a0-5e1d3c7f9a10').
+	self deny: (McpEndpoint isSessionId: '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a1g')
+]
+
+{ #category : #'tests - grants' }
+McpEndpointTest >> testAnApprovalOfTheImagesCodeAloneOffersNoGrant [
+	"The review of slice WS-MV7, n2 (its probe): an approval whose only target is the image's own code offers replace and keep alone, since no grant covers it; one over a tab's version beside it offers the grant."
+	| b |
+	b := self open: 'img' client: self freshSession.
+	capabilities := self asking.
+	[ | asked |
+	asked := self call: 'save_method' arguments: (self saveArguments: 'fixed ^ 0' in: b base: (self baseOf: #fixed in: b)).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: #('replace' 'keep') equals: (self enumOf: asked).
+	self deny: ((self dialogTextOf: asked) includesSubstring: McpApproval grantWord) ]
+		ensure: [ capabilities := nil ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testAWorkspaceIsBoundToTheSessionTheHookNamed [
+	"The review of slice WS-MV7, m3: over stdio the plugin's prompt hook names the channel's Claude Code session through notices — Claude Code's own ${session_id}, which the model does not write —; a workspace opened after it whose client differs — a forked session copying its parent's id from the conversation — is a writer of its own, told so (clientRefused), and asked about the parent's code; one opened with the hook's id is the session's."
+	| parent fork early |
+	parent := self freshSession.
+	fork := self freshSession.
+	early := self open: 'parent' client: parent.
+	self removeFixtureSelector: #mcpBound.
+	[ | opened forked asked own mine |
+	capabilities := self asking.
+	self assert: false equals: ((self save: 'mcpBound ^ 1' in: early base: 'absent') at: 'isError').
+	self call: 'notices' arguments: (Dictionary new at: 'client' put: fork; yourself).
+	opened := self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'copied'; at: 'client' put: parent; yourself)).
+	forked := opened at: 'workspace'.
+	self assert: nil equals: (opened at: 'client').
+	self assert: true equals: (opened at: 'clientRefused').
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpBound ^ 2' in: forked base: (self baseOf: #mcpBound in: forked)).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	own := self open: 'fork' client: fork.
+	self assert: false equals: ((self save: 'mcpOwnBound ^ 1' in: own base: 'absent') at: 'isError').
+	mine := self open: 'forkToo' client: fork.
+	self assert: false equals: ((self save: 'mcpOwnBound ^ 2' in: mine base: (self baseOf: #mcpOwnBound in: mine)) at: 'isError') ]
+		ensure: [
+			capabilities := nil.
+			#(#mcpBound #mcpOwnBound) do: [ :each | self removeFixtureSelector: each ] ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testTheBindingMovesWithTheSessionTheHookNames [
+	"The re-check of slice WS-MV7, m5: the hook names session A, then — after /clear or a /resume inside the same Claude Code process — session B; the binding is the latest: a workspace B opens is B's, and the hook counts its notices; one opened with A after the switch is refused its client; the workspace A opened before stays A's writer, so that B's save over A's code asks."
+	| a b |
+	a := self freshSession.
+	b := self freshSession.
+	self removeFixtureSelector: #mcpMoved.
+	[ | first second late counted asked |
+	capabilities := self asking.
+	self call: 'notices' arguments: (Dictionary new at: 'client' put: a; yourself).
+	first := self open: 'first' client: a.
+	self assert: false equals: ((self save: 'mcpMoved ^ 1' in: first base: 'absent') at: 'isError').
+	self call: 'notices' arguments: (Dictionary new at: 'client' put: b; yourself).
+	second := self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'second'; at: 'client' put: b; yourself)).
+	self assert: b equals: (second at: 'client').
+	self assert: false equals: (second at: 'clientRefused').
+	late := self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'late'; at: 'client' put: a; yourself)).
+	self assert: true equals: (late at: 'clientRefused').
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpMoved ^ 2' in: (second at: 'workspace') base: (self baseOf: #mcpMoved in: (second at: 'workspace'))).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: false equals: ((self save: 'mcpMoved ^ 3' in: first base: (self baseOf: #mcpMoved in: first)) at: 'isError').
+	counted := self call: 'notices' arguments: (Dictionary new at: 'client' put: b; yourself).
+	self assert: ((self text: counted) includesSubstring: '1 change') ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpMoved ]
 ]

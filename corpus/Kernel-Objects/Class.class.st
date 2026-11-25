@@ -143,7 +143,7 @@ Class >> privateBind [
 	the build's load step, I announce as primBind does (the review's M1)."
 	<primitive: #classBind>
 	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primBind ].
-	^ self error: 'cannot bind ', self name, ': a class is bound once, after privateSealDefined, under a name that is free or names a class (ADR-021 C.3)'
+	^ self error: 'cannot bind ', (Behavior nameOf: self), ': a class is bound once, after privateSealDefined, under a name that is free or names a class (ADR-021 C.3)'
 ]
 
 { #category : #'class definition' }
@@ -179,5 +179,5 @@ Class >> privateUpdate: aClassUpdate [
 	the build's load step, I announce as primUpdate: does (the review's M1)."
 	<primitive: #classUpdate>
 	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primUpdate: aClassUpdate ].
-	^ InvalidDeclaration signal: 'invalid class update for ', self name, ': ', aClassUpdate printString
+	^ InvalidDeclaration signal: 'invalid class update for ', (Behavior nameOf: self), ': ', aClassUpdate printString
 ]

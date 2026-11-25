@@ -1,4 +1,4 @@
-"The behaviour of a stand-in for the listener actor that serves browser tabs, for the tests of the browser page's approvals (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b): ToolSessionTest's sessions and McpEndpointTest's endpoints are given my reference as their listener. I answer the requests they make of a listener — session numbers, the MCP workspaces and their cancels, the activity (taken and dropped) — and keep the approvals in an ApprovalBoard as HttpServer does; answerApproval:decision:presenting: takes an answer only from the one tab I know, the session id liveTabId of session number 7, so that a test answers as a browser tab and sees any other presenter refused, as the listener's check of its live sessions refuses one. Actor-owned state: the board and a session counter."
+"The behaviour of a stand-in for the listener actor that serves browser tabs, for the tests of the browser page's approvals (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b): ToolSessionTest's sessions and McpEndpointTest's endpoints are given my reference as their listener. I answer the requests they make of a listener — session numbers, the MCP workspaces and their cancels, the activity (taken and dropped) — and keep the approvals — since slice WS-MV7 the grants too (D145) — in an ApprovalBoard as HttpServer does; answerApproval:decision:presenting: takes an answer only from the one tab I know, the session id liveTabId of session number 7, so that a test answers as a browser tab and sees any other presenter refused, as the listener's check of its live sessions refuses one. Actor-owned state: the board and a session counter."
 Class {
 	#name : #ToolSessionListenerFixture,
 	#superclass : #IdentityObject,
@@ -93,6 +93,28 @@ ToolSessionListenerFixture >> subscribeApprovals: aQueueReference [
 { #category : #approvals }
 ToolSessionListenerFixture >> unsubscribeApprovals: aQueueReference [
 	board unsubscribe: aQueueReference
+]
+
+{ #category : #approvals }
+ToolSessionListenerFixture >> grantGiven: aRecord [
+	board granted: aRecord
+]
+
+{ #category : #approvals }
+ToolSessionListenerFixture >> grantEnded: aNumber how: aSymbol [
+	board grantEnded: aNumber how: aSymbol
+]
+
+{ #category : #approvals }
+ToolSessionListenerFixture >> standingGrants [
+	^ board grants
+]
+
+{ #category : #approvals }
+ToolSessionListenerFixture >> revokeGrant: aNumber presenting: aSessionIdOrNil [
+	"As HttpServer's (slice WS-MV7): the revocation taken from the one live tab I know, #refused from anyone else."
+	aSessionIdOrNil = self class liveTabId ifFalse: [ ^ #refused ].
+	^ board revoke: aNumber by: self class liveTabNumber
 ]
 
 { #category : #approvals }

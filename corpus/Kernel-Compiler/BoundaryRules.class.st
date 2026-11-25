@@ -86,7 +86,7 @@ BoundaryRules class >> tableFromImage [
 	table := Dictionary new.
 	declaring := OrderedCollection new.
 	self addClassesOf: Object declaringTo: declaring.
-	(declaring sorted: [ :a :b | a name <= b name ]) do: [ :class |
+	(declaring sorted: [ :a :b | (Behavior nameOf: a) <= (Behavior nameOf: b) ]) do: [ :class |
 		class methodDictionary do: [ :method | self tableFromPragmas: method into: table ].
 		class class methodDictionary do: [ :method | self tableFromPragmas: method into: table ] ].
 	^ table
@@ -130,7 +130,7 @@ BoundaryRules class >> tableFromImageFor: someSelectors [
 	selectors := someSelectors asArray.
 	declaring := OrderedCollection new.
 	self addClassesOf: Object definingAnyOf: selectors to: declaring.
-	(declaring sorted: [ :a :b | a name <= b name ]) do: [ :class |
+	(declaring sorted: [ :a :b | (Behavior nameOf: a) <= (Behavior nameOf: b) ]) do: [ :class |
 		self declarationsOf: selectors in: class into: table.
 		self declarationsOf: selectors in: class class into: table ].
 	^ table

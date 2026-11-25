@@ -1910,6 +1910,35 @@ mt-inspector[data-busy="true"] * {
   color: var(--mt-warn);
 }
 
+/* The grants in force (the administrator's decision D145; slice WS-MV7): a Claude Code session that
+   replaces other writers' versions without asking, each with Revoke. */
+.mt-approvals-grants-heading {
+  margin: 12px 0 6px;
+  font-size: 14px;
+}
+
+.mt-approvals-grants {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.mt-approvals-grant {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border: 1px dashed var(--mt-warn);
+  border-radius: 6px;
+}
+
+.mt-approvals-grant-text {
+  margin: 0;
+  flex: 1;
+  font-size: 13px;
+}
+
 /* Files changed on disk (ADR-035 K.8; slice WS-MV5): the bar above the status line and the Load from
    disk dialog, each target with its difference. */
 .mt-browser-disk {

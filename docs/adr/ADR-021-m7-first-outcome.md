@@ -646,14 +646,19 @@ identity class, a fresh schema for an exception —; (3) install the methods, ru
 `initialize`, `classSeal`; (4) **rebind the name** through `classBind`, which also links the new
 class into its superclass's subclasses (§28.6.2 step 4: "the ordinary synchronized
 binding-modification protocol", `globalAtPut`'s; ADR-014 §3; ADR-011's M2 test already shows
-that rebinding leaves existing descriptions and tags unchanged); (5) announce `#classVersioned`
+that rebinding leaves existing descriptions and tags unchanged) — in place: the name's binding
+object takes the new class as its value, so every method compiled before, whose literal frame holds
+that binding, refers to the new version and none keeps the old one (slice WS-K43's reading of
+`classBind`); (5) announce `#classVersioned`
 (C.7). What stays: the old class object, its descriptor, its domain, its schema, its methods and
 its instances (§28.6.6: "the runtime retains an established descriptor for as long as it is needed
 to interpret reachable values …; rebinding a class name does not make the old descriptor
 unavailable"); old values keep their class, equality domain, representation and hash (§1.10);
 no migration of application state happens (§28.6.2 step 5; §28.6.3–28.6.4 are the application's,
 as `Example07ValueVersions` shows). The old class is **retired**: reachable, unbound (`(Smalltalk
-at: aClass name ifAbsent: [ nil ]) ~~ aClass`), listed by `code.classes` with a `retired` mark and
+at: aClass name ifAbsent: [ nil ]) ~~ aClass`, the name read since slice WS-K43 as `Behavior nameOf:
+aClass`, the name the class was defined under: a class-side `name` override is legal, D6, and
+never decides what the tools call a class), listed by `code.classes` with a `retired` mark and
 its descriptor version, which `code.class` shows (`version`, `retired: true`), so that tools
 "display explicit version or origin information rather than presenting distinct descriptors as one
 mutable representation" (§28.6.6); the inspector shows a value's descriptor version (D.3).
@@ -670,7 +675,12 @@ image's services (the kernel's and `System`'s classes are refused by package), o
 the name (`Smalltalk removeKey:` over the new primitive `globalRemove`, C.3: the table's entry
 goes, the binding object keeps its value for the compiled code that holds it, the epoch advances,
 `#classRemoved`) and leaves the class object to reachability
-(§28.6.6). Nothing of this touches Tonel files unless D.6's `--sources-dir` is accepted.
+(§28.6.6). Nothing of this touches Tonel files unless D.6's `--sources-dir` is accepted. A class
+defined again under the removed name gets a binding of its own, so the code compiled before the
+removal keeps referring to the removed class until it is saved again — §28.6.2's rule, no
+automatic rebinding; since slice WS-K43 `code.references` answers such methods apart (`retired`),
+`code.removeClass` counts them (`retiredReferences`) and `code.defineClass` of the name warns of
+them.
 
 **C.7 The change records.** `SystemChange` gains the kinds `#classDefined`, `#classChanged` (an
 ordinary header change), `#classVersioned` (a new version: `className` the name, the record's

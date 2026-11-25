@@ -39,6 +39,49 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- A package's comment and requirements change through the tools (ADR-035 K.4 item 3; slice
+  WS-K42). `define_package` on the base `list_packages` answered for an existing package redefines
+  it — its comment and its `#requires`, an argument left out keeping the package's own, `null`
+  removing the comment — and writes its `package.st`, where it took `absent` alone and a hand edit
+  of `package.st` was reported as `filesChanged`. It is a code change like the others: the base is
+  checked and compared again in the package manager's turn, the notices' gate holds it, another
+  writer's record is replaced only on the user's word, and without a project a package the image
+  was built with is the image's own code (D143). A requirement no package meets, a requirement
+  cycle and, under a project, a kernel package are refused before effect; the reply carries the
+  package's new base, a definition's too. A workspace's evaluation or test run is refused any
+  redefinition of a package through its own `PackageManager apply:` (`CodeChangeConflict`, pointing
+  to `define_package`), as before the change it could alter no existing package's record; a
+  replay of a redefinition is refused where the package's requirements or comment changed since
+  (a package's prior state in the change journal now carries its comment, so that a line written
+  before the change is refused as stale, never replayed wrongly). The record of a redefinition is
+  the new change kind `packageChanged` (`SystemChange`, the notices — with the record and its base —, the change
+  journal's lines, which say `redefines`, the browser's `code.changed`); the browser's
+  `code.definePackage` takes `redefine: true` for it, which the page does not send.
+- The browser tools beside Claude from the plugin's own server (slice WS-CC3). `manytalk mcp
+  --open` launches the default browser on the browser tools once they serve, as `serve --open`
+  does, for the first image alone — never again after a restart of the image or a
+  `rewind_image` —, and makes `--token-file` optional; `--browser on|off` is `--web-port 0 --open`
+  in one word, a placeholder left unexpanded `off`. The plugin's new option `browser` (`off` by
+  default) passes it, so that the plugin's own entry serves what needed an entry of one's own, and
+  its hooks fire. A URL of another shape than the page's is never launched. A checkout's binary,
+  `<checkout>/target/<profile>/manytalk`, finds the checkout's `corpus/` for a project when none
+  is in the working directory or beside it, so the plugin's `manytalk` option may name it with no
+  `--kernel` (ADR-035 B.2's note; the rule is narrow: the workspace's `Cargo.toml` and
+  `crates/manytalk/` beside the corpus; outside a project it still finds no image). The guide's
+  new section 5.1 gives the plugin's hooks to copy for an entry of one's own, says when such an
+  entry is needed at all and which server to switch off when both would serve one project, with
+  what Claude Code's hooks page says of a server that is not connected and of both sets firing. A
+  debug build's `MANYTALK_OPEN_STUB=FILE` records the opens instead of launching a browser, for
+  the tests.
+- "Replace, and don't ask again for this session" (ADR-035 K.4 as amended; the administrator's
+  decision D145; slice WS-MV7). The approval of an overwrite asked for a Claude Code session offers
+  a third choice, in the dialog and in the browser page (in the page alone under `--approve-in
+  browser`): the write is applied, and the session then replaces other writers' versions without
+  asking while it has a workspace open in this image — never the image's own code, which still
+  asks, and never past the notices' gate. The grant is the user's answer by the one answer path,
+  kept in memory only (a restart ends it), listed in the page's Approvals view under Standing
+  grants and ended there by Revoke (`approvals.revoke`; the `approval` events `granted` and
+  `grantEnded`; `approvals.list` and `approvals.subscribe` answer `grants`).
 - The user's approval in the browser page, beside Claude Code's dialog (ADR-035 K.4 item 6 as
   amended; the administrator's decision D142; slice WS-MV3b). Where the browser tools serve the
   same image (`manytalk serve --mcp`, `manytalk mcp --web-port`), every approval the MCP endpoint
@@ -424,6 +467,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- A writer overwrites its own code without the user's approval; the writer of an MCP change is the
+  Claude Code session that made it (ADR-035 K.4 as amended; the administrator's decision D144;
+  slice WS-MV7). Every workspace that `open_workspace`'s `client` names for one session — and the
+  same session after `claude --resume` or a restart of the image or its supervised child — is one
+  writer: the approval and an evaluation's `CodeChangeConflict` compare writers, no longer
+  workspaces, so Claude Code changing its own code in a later workspace is no longer asked. The
+  change journal's lines name the session (`client`), the record of latest writers restored at a
+  start names it too, and a session a crash continued or a rewind recovered keeps the session
+  before's writers under its own. Every tab of the browser page is one writer, the browser. Another
+  session, the browser, files on disk and the image's own code are other writers as before; the
+  notices and the base stay per workspace; a workspace without a `client` — a UUID, bound over
+  stdio to the session the plugin's prompt hook names, so that a forked session passing its
+  parent's id is told `clientRefused` — is a writer of its own. A new session carries the latest
+  writers into its journal's first line (the new kind `writers`), so that the record outlives
+  sessions that change nothing; `image_info` names no workspace's `client`. A keep stands before
+  the grant: an answered approval is read before it, and leaves the page.
+
 - The project's lock is a marker that refuses no start (ADR-035 C.3, C.5 and K.7 as amended; the
   administrator's decisions D139 and D140, K6 (b); slice WS-MV5). Every `--project` of `manytalk
   mcp` and `manytalk serve` takes it, a browser-only server's included; a second process for the
@@ -533,6 +593,44 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- A class whose class side overrides `name` is browsed, edited, written to its file, removed and
+  recovered like any other (slice WS-K43; a finding of the TESSERA session). The tools named a
+  class by what its `name` answers, so one legal method made the class "retired" to
+  `describe_class` and `method_source`, its methods read-only and its file unwritten ("no class
+  named …"). Every place where the code tools, the change records, the journal, the files, the
+  Tonel export and the in-image compiler take a class's name now reads the name it was defined
+  under through `Behavior nameOf:` — the new primitive `behaviorNameOf`, which takes the class as
+  its argument and sends it nothing; the metaclass's is that name and ` class`. The same holds for
+  what else tells a class's identity and place: `isClass`, `isMeta`, `class`, `instanceSide`,
+  `package`, `category` and `comment` are read without a message to the class (`Behavior isClass:`,
+  `classOf:`, `packageOf:` and kin; the primitives `behaviorPackageOf`, `behaviorCategoryOf` and
+  `behaviorCommentOf`). Saving or defining a class-side override of one of them, or of
+  `superclass`, warns; what the application does with its own answers is its business (decision
+  D6: never refused). Every other message the tools send a class they still send to it — a known
+  limit, for a later slice: a class-side `isValueClass ^ true`, say, makes `define_class` answer
+  `refused`, and a class-side `addSelector:withMethod:` makes `save_method` report a save that
+  installed and wrote nothing.
+- `class_references` finds the code still bound to a removed class (slice WS-K43; ADR-021 C.6,
+  §28.6.2, §28.6.6). A method compiled before `remove_class` keeps the removed class's binding,
+  and a class defined again under the name has a binding of its own, so such methods kept
+  referring to the old class while `class_references` of the new one answered none of them. They
+  are now answered apart, under `retired` with `retiredTotal`, paged as the methods are, each with
+  the removed class's `retiredVersion`, and a short text: saving the method again with its source
+  rebinds it — nothing rebinds it by itself; the browser's Class references lists them after the
+  methods, marked. The walk is a primitive's now (`methodsHoldingBindingsNamed`), which copies no
+  method dictionary or literal frame: a few milliseconds where it took most of a second.
+  `remove_class` answers how many methods keep the removed class (`retiredReferences`) and
+  `define_class` of the name again warns with their count. A new version
+  (`newVersion: true`) rebinds the name's binding in place, so the code compiled before it refers
+  to the new version and is never retired.
+- A package defined through `define_package` under a project is the application's at once
+  (ADR-035 B.4; slice WS-K42): `image_info`'s `applicationPackages` names it and `run_tests`
+  without a package runs its tests, in the front process's default selection and in the list it
+  forwards to a workspace's evaluator, and `remove_package` takes it out again. Before, it joined
+  them only at the next start. The sources writer's names, which every session asks, follow the
+  definitions and removals through the tools, and a package of the project's that was removed is
+  the application's again as soon as it is defined again, by the tools or an evaluation; while no
+  package of that name exists, the tools' refusals for it read `kernel`.
 - A start by hand after a crash (`manytalk mcp --project . < /dev/null`) no longer ends the
   recovered session before a reply carried its offer (slice WS-RJ2; WS-CC2's finding): such a stop
   keeps the session, and the next start recovers to the same unit and offers the same entries.

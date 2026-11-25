@@ -23,7 +23,13 @@ image-shared region by the primitive itself from the declarations' rules (the ow
 D37, question 16), so the method never runs at run time. methodDictionary and subclasses answer copies of one
 published version (ADR-021 L.12): a snapshot taken while another process installs or defines is
 consistent. instanceShape (slice WS-E8.4) answers the shape a header's #type gives the
-instances, which PackageManager's classifier compares a header with (slice WS-C8.2)."
+instances, which PackageManager's classifier compares a header with (slice WS-C8.2). Behavior
+nameOf: aClass (slice WS-K43) answers the name a class was defined under without a message to
+it: the name the tools, the change records and the files go by, whatever the class's own name
+answers. Since the slice's review its siblings — classOf:, isClass:, isMeta:, instanceSideOf:,
+classSideOf:, packageOf:, categoryOf:, commentOf: — read the rest of a class's own state the same
+way, since a class's class side may override any message sent to the class, and
+methodsHoldingBindingsNamed: finds the code that holds a name's bindings."
 Class {
 	#name : #Behavior,
 	#superclass : #IdentityObject,
@@ -66,6 +72,113 @@ Behavior >> superclass [
 Behavior >> name [
 	<primitive: #behaviorName>
 	self primitiveFailed
+]
+
+{ #category : #accessing }
+Behavior class >> nameOf: aBehavior [
+	"The name aBehavior was defined and bound under (ADR-021 C.5, C.6; §28.6.6; slice WS-K43): a
+	class's name Symbol, 'Foo class' for its metaclass — what Behavior >> name answers — read
+	without a message to aBehavior (the behaviorNameOf primitive), so that a class whose class
+	side overrides name, which is legal, is still named by its binding's name. The tools, the
+	change records and the files go by it; what an application's name answers is its own."
+	<primitive: #behaviorNameOf>
+	^ InvalidArgument signal: 'nameOf: takes a class or a metaclass'
+]
+
+{ #category : #accessing }
+Behavior class >> classOf: anObject [
+	"The class of anObject — a class's metaclass, a metaclass's Metaclass —, read without a message
+	to it (the objectClassOf primitive, SystemChange class >> classOf:'s; slice WS-K43's review): a
+	class's class side may override class, and the tools go by the class's own state."
+	<primitive: #objectClassOf>
+	self primitiveFailed
+]
+
+{ #category : #testing }
+Behavior class >> isClass: anObject [
+	"Whether anObject is a behavior — a class or a metaclass, what Behavior >> isClass answers true
+	for —, told without a message to it (isMeta:, classOf:; slice WS-K43's review): a class side
+	may override isClass."
+	^ (self isMeta: anObject) or: [ self isMeta: (self classOf: anObject) ]
+]
+
+{ #category : #testing }
+Behavior class >> isMeta: anObject [
+	"Whether anObject is a metaclass, told without a message to it (classOf:; slice WS-K43's
+	review): a class side may override isMeta."
+	^ (self classOf: anObject) == Metaclass
+]
+
+{ #category : #accessing }
+Behavior class >> instanceSideOf: aBehavior [
+	"The class a behavior is a side of: aBehavior itself for a class, its sole instance for a
+	metaclass, told without a message to a class (isMeta:; a metaclass's messages are Metaclass's,
+	the kernel's; slice WS-K43's review): a class side may override instanceSide."
+	^ (self isMeta: aBehavior)
+		ifTrue: [ aBehavior soleInstance ]
+		ifFalse: [ aBehavior ]
+]
+
+{ #category : #accessing }
+Behavior class >> classSideOf: aBehavior [
+	"The metaclass of the class a behavior is a side of (instanceSideOf:, classOf:; slice WS-K43's
+	review): a class side may override class."
+	^ self classOf: (self instanceSideOf: aBehavior)
+]
+
+{ #category : #accessing }
+Behavior class >> packageOf: aBehavior [
+	"The package of the class a behavior is a side of — what ClassDescription >> package answers,
+	nil for a class declared at run time — read without a message to it (the behaviorPackageOf
+	primitive; slice WS-K43's review): the class's files and the kernel's refusals go by it, never
+	by a class-side override of package."
+	^ self primPackageOf: (self instanceSideOf: aBehavior)
+]
+
+{ #category : #accessing }
+Behavior class >> categoryOf: aBehavior [
+	"The header's category of the class a behavior is a side of, read without a message to it (the
+	behaviorCategoryOf primitive; slice WS-K43's review): what the class's file and its header say."
+	^ self primCategoryOf: (self instanceSideOf: aBehavior)
+]
+
+{ #category : #accessing }
+Behavior class >> commentOf: aBehavior [
+	"The comment of the class a behavior is a side of, '' when none, read without a message to it
+	(the behaviorCommentOf primitive; slice WS-K43's review): what the class's file says."
+	^ self primCommentOf: (self instanceSideOf: aBehavior)
+]
+
+{ #category : #reflection }
+Behavior class >> methodsHoldingBindingsNamed: aSymbol [
+	"Every method of every class and metaclass the class table records whose literal frame, or a
+	nested block's, holds a global binding of the key aSymbol — the { key. value } Array Smalltalk
+	bindingAt: answers, the name's bound binding or one a removal left its value (§28.6.6) —, as a
+	flat Array of behavior, selector, binding triples (the methodsHoldingBindingsNamed primitive;
+	slice WS-K43's review). The walk copies no method dictionary and no frame, and sees every
+	dictionary in one published version. A retired version's methods are among them, which the
+	tools leave out; a class no path of the image reaches — an abandoned definition's, one not
+	bound yet, unlinked from its superclass — is never answered (slice WS-K43's re-check, n5)."
+	<primitive: #methodsHoldingBindingsNamed>
+	^ InvalidArgument signal: 'methodsHoldingBindingsNamed: takes a Symbol'
+]
+
+{ #category : #private }
+Behavior class >> primPackageOf: aClass [
+	<primitive: #behaviorPackageOf>
+	^ InvalidArgument signal: 'packageOf: takes a class or a metaclass'
+]
+
+{ #category : #private }
+Behavior class >> primCategoryOf: aClass [
+	<primitive: #behaviorCategoryOf>
+	^ InvalidArgument signal: 'categoryOf: takes a class or a metaclass'
+]
+
+{ #category : #private }
+Behavior class >> primCommentOf: aClass [
+	<primitive: #behaviorCommentOf>
+	^ InvalidArgument signal: 'commentOf: takes a class or a metaclass'
 ]
 
 { #category : #accessing }
@@ -238,7 +351,7 @@ Behavior >> privateAddSelector: aSymbol withMethod: aCompiledMethod [
 	before effect and I announce the change as primAddSelector:withMethod: does."
 	<primitive: #behaviorInstallMethod>
 	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primAddSelector: aSymbol withMethod: aCompiledMethod ].
-	^ self error: 'cannot install ', aSymbol printString, ' in ', self name
+	^ self error: 'cannot install ', aSymbol printString, ' in ', (Behavior nameOf: self)
 ]
 
 { #category : #'code modification' }
@@ -270,7 +383,7 @@ Behavior class >> isCodeModifyingCaller: aContextOrNil [
 	(code isKindOf: CompiledMethod) ifFalse: [ ^ false ].
 	class := code methodClass.
 	class isNil ifTrue: [ ^ false ].
-	^ self codeModifyingClassNames includes: class instanceSide name asSymbol
+	^ self codeModifyingClassNames includes: (Behavior nameOf: class instanceSide) asSymbol
 ]
 
 { #category : #'code modification' }

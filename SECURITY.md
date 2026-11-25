@@ -37,7 +37,12 @@ The baseline protections, as implemented in milestones M1 to M9:
   on a machine that audits process creation with command lines (Security event 4688 with
   command-line logging, or Sysmon), the event log keeps `cmd.exe`'s command line, token included,
   for as long as it keeps its events, readable by the machine's administrators. Where such auditing
-  is on, open the printed URL yourself rather than with `--open`. `--token-file <file>` (slice
+  is on, open the printed URL yourself rather than with `--open`. The same holds for `manytalk mcp
+  --open` and its `--browser on`, the Claude Code plugin's `browser` option (slice WS-CC3), which
+  launch the browser the same way once per server, on the browser tools of the agent's image —
+  a URL of any other shape than `http://127.0.0.1:<port>/?token=<32 hex digits>` is never handed
+  to the launcher, since the image's setup answers it —: leave that option off on such a
+  machine. `--token-file <file>` (slice
   WS-MC3) also writes the URL, token included, to that file, for a script: created afresh,
   readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the
   serving line and removed at a clean stop; it replaces only an empty file or one manytalk wrote.
@@ -291,13 +296,36 @@ The baseline protections, as implemented in milestones M1 to M9:
   page too.
   `open_workspace`'s `client` (Claude Code's session id, which the plugin's prompt hook passes to
   `notices`) is a name, no credential: it chooses which workspaces the hook's count covers, and
-  that count — numbers alone, no text — is all a hook adds to Claude's context.
+  that count — numbers alone, no text — is all a hook adds to Claude's context. **Since the
+  administrator's decision D144** (slice WS-MV7) it also names the writer: every workspace that
+  passes the same `client` — every workspace of one Claude Code session, and that session after a
+  restart, the change journal naming it on every line — replaces the code another of them wrote
+  without asking, and every tab of the page is one writer, the browser. The other writers are as
+  before: another session, the browser, files on disk and the image's own code are asked about and
+  refused to an evaluation as stated above. A `client` is the model's word: a session that passed
+  another session's id would be that session's writer, which is within the threat model above —
+  a guard against mistakes, not against a model that sets out to get around it —; only a UUID names
+  a session, so a placeholder left unexpanded names none, and a workspace without a `client` is a
+  writer of its own. Over stdio the image binds a workspace to the session id the plugin's prompt
+  hook reports through `notices` — Claude Code's own `${session_id}` —, so that a forked session
+  (`--fork-session`) passing its parent's id from the conversation is a writer of its own
+  (`clientRefused`). Over HTTP, before the hook first ran or with hooks off, the `client` is taken
+  as given: a fork is then its parent's writer, its grant included. `image_info` names no
+  workspace's `client`, so that no session's id reaches another session's model.
+  **The grant** (D145): the approval of an overwrite asked for a session offers
+  "replace, and don't ask again for this session"; the user's yes with it — the dialog's, or the
+  page's, by the one answer path above, never a tool's argument — lets that session replace other
+  writers' versions unasked while it has a workspace open in this image. It never covers the image's
+  own code, never opens the gate, is kept in memory only (a restart ends it: it fails closed), is
+  listed in the page's Approvals view, where Revoke — taken from a live tab alone, as an answer is —
+  ends it, and under `--approve-in browser` is given in the page alone. A hook that answers the
+  dialog could choose it, as it could choose `replace`: the dialog's limit above holds for it too.
 - **`manytalk mcp`, the stdio host** (ADR-035 C.3, D.2; the administrator's decision D127; slice
   WS-MC1b). Its channel is the pipes of the process that started it: it needs no credential, binds
-  no port and makes no token unless `--web-port` asks, and its standard output carries the
-  endpoint's messages alone: the host grants the channel to the process that serves the endpoint,
-  and every other process — an evaluation, a browser tab's session, an application's test — is
-  refused its two primitives before effect, so that none writes a forged response or request
+  no port and makes no token unless `--web-port` (or `--browser on`) asks, and its standard
+  output carries the endpoint's messages alone: the host grants the channel to the process that
+  serves the endpoint, and every other process — an evaluation, a browser tab's session, an
+  application's test — is refused its two primitives before effect, so that none writes a forged response or request
   (`sampling/createMessage`, say) to the client or reads one of its requests. Everything else goes
   to standard error — the build's messages, the command's notes and the **Transcript**, whatever an
   evaluation prints, secrets included —, which an MCP client may keep in its logs; standard error
@@ -306,7 +334,9 @@ The baseline protections, as implemented in milestones M1 to M9:
   the same image on 127.0.0.1, and the URL with the page's token goes to that file alone: created
   afresh, readable by its user alone (mode 0600 on POSIX; on Windows the directory's ACL), removed
   at a clean stop; standard error names the file, never the token. Keep the file outside every
-  project, since an agent reads files under its working directory. `--trace-file <file>` copies
+  project, since an agent reads files under its working directory. With `--open` (slice WS-CC3)
+  the file is optional: the URL then goes to the default browser alone, through the launcher's
+  command line as `serve --open`'s does, and no file holds the token. `--trace-file <file>` copies
   every message in and out — sources, print strings and transcript text among them — to a file
   created the same way; it holds no token, since stdio has none. Under `--project` the command takes
   the project's lock (`build/mcp.lock`, the operating system's lock on the file, its pid inside; on

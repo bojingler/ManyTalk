@@ -73,8 +73,9 @@ build/                      git-ignored: the image and the server's files
   directory of the sources root with its `package.st`; its `#requires` name the kernel's packages
   (`Kernel-Objects`, `Kernel-Numbers`, `SUnit`, …) as they name each other.
 - **The application's packages** are the package directories under the sources root, and a
-  package defined through `define_package` joins them. `image_info` lists them
-  (`applicationPackages`); `list_packages` marks every package `application` or `kernel`.
+  package defined through `define_package` joins them at once (`remove_package` takes it out).
+  `image_info` lists them (`applicationPackages`), `run_tests` runs their tests by default;
+  `list_packages` marks every package `application` or `kernel`.
 - **The kernel is read-only.** Under a project the image refuses, before any effect, a change to a
   kernel method, class or package. An application may add *new* methods to a kernel class — a
   selector the class does not understand, not even by inheritance — filed under the extension
@@ -120,6 +121,7 @@ Which tool for what:
 | read code | `describe_class`, `method_source`, `export_tonel` |
 | add or change a method | `method_source` (for its `base`), then `save_method` |
 | add a class, change its header, make a new version | `describe_class` (for its `base`), `classify_class`, then `define_class` |
+| add a package, change its comment or `#requires` | `list_packages` (for its `base`), then `define_package`: `absent` defines, the base redefines, an argument left out keeps the package's own |
 | hear of other writers' changes | the notices heading the replies; `watch`, `unwatch`, `watch_changes` (section 10) |
 | remove code | `remove_method`, `remove_protocol`, `remove_class`, `remove_package`, then delete the file the reply names |
 | evaluate, look at objects | `open_workspace`, `evaluate`, `inspect`, `release`, `close_workspace` |
@@ -182,6 +184,19 @@ Which tool for what:
 - **Removals delete no file.** The image's writer replaces files and deletes none: `remove_class`
   and `remove_package` answer a warning naming the file or directory to delete by hand; delete it
   (`git rm`). A class moved to another package leaves its old file, named the same way.
+- **Code that still names a removed class.** A method keeps the binding of the class it was
+  compiled against: after `remove_class` and a `define_class` of the name again it still refers
+  to the removed class, and nothing rebinds it by itself. `remove_class` answers how many
+  (`retiredReferences`), `define_class` of the name warns, and `class_references` lists them
+  apart under `retired`: save each again with its source (`method_source` for its base, then
+  `save_method`) to rebind it. A new version (`newVersion: true`) rebinds the name in place and
+  leaves none behind.
+- **A class-side `name`** answering another string is legal, but the tools, the files and the
+  change records go by the name the class was defined under, and the reply warns so; for a
+  display name a selector of its own (`label`) keeps the two apart. Likewise for a class side's
+  `class`, `isClass`, `isMeta`, `instanceSide`, `package`, `category`, `comment` (the class's own
+  state counts) and every other message the tools send a class (`superclass`, `isValueClass`,
+  `addSelector:withMethod:` — those can still mislead them): choose selectors of your own.
 - **A write that failed** leaves the image's change in place, with a warning naming the file:
   saving again closes the gap. Check `git status` after a batch of changes.
 - **Files edited on disk while the server runs** — a hand edit, a checkout, your own `Edit` of a
@@ -295,7 +310,15 @@ sandbox, and never something to get around: if one stops you, tell the user why.
   `client: "${CLAUDE_SESSION_ID}"`, and pass its handle as `workspace` to every call — reads
   included. A read with a workspace registers what it read (`method_source` the method,
   `describe_class` the class, `list_classes` the package's classes, …); a call without one
-  registers nothing and learns nothing.
+  registers nothing and learns nothing. The `client` is who you are as a writer: every workspace
+  of this session — a subagent's too — and this session after `claude --resume` or a restart of
+  the image is one writer, which overwrites its own code without the user's dialog. Pass this
+  session's id and no other: never another session's, never a made-up one. A workspace without it
+  is a writer of its own, asked about what other workspaces of the session wrote. When
+  `open_workspace` answers `clientRefused`, the id you passed is not the session Claude Code's own
+  hook named — after a `--fork-session`, say —: the workspace is a writer of its own; open the next
+  one with the id this skill's text shows now, and tell the user if you are asked about your own
+  code.
 - **Notices head the replies.** When another writer changes something the workspace registered,
   the next reply naming the workspace begins with `Notices:` (structured `notices`): what changed,
   who changed it and when, and for a method its source now and its `base` now. Read them before
@@ -320,16 +343,23 @@ sandbox, and never something to get around: if one stops you, tell the user why.
 - **Every write carries its `base`**: the `base` `method_source` (for `save_method`,
   `remove_method`, each method of `remove_protocol`'s `bases` and of `define_class`'s
   `methods`), `describe_class` (for `define_class` of an existing class and `remove_class`) or
-  `list_packages` (for `remove_package`) answered — `absent` for something new. A target changed
+  `list_packages` (for `define_package` of an existing package and `remove_package`) answered —
+  `absent` for something new. A target changed
   since is refused `stale`: read it again, merge, and write on the new base. Each write's reply
   answers the new base.
 - **Replacing another writer's version asks the user.** When the target's latest change is not
-  yours — the person's edit in the browser, another workspace's save —, the image shows the user a
-  dialog with the difference and two choices. You never answer it and never pass anything that
+  this session's — the person's edit in the browser, another Claude Code session's save, a file
+  changed on disk, the image's own code —, the image shows the user a dialog with the difference and
+  its choices. You never answer it and never pass anything that
   would: the answer goes to the image. Never write, change or suggest an `Elicitation` or
   `ElicitationResult` hook, or a permission mode that skips the user's prompts: they would answer
   the dialog for the user. `replace` applies your write; `keep` answers `declined`
-  with their version under `theirs`: tell the user, and merge only if they want. Where the image's
+  with their version under `theirs`: tell the user, and merge only if they want. A third choice,
+  `replace, and don't ask again for this session`, is the user's grant: from then on this session's
+  writes over other writers' versions are applied without asking, except the image's own code,
+  until the user revokes it in the browser page, your last workspace closes or the image restarts.
+  Never ask the user to choose it and never count on it: write on a fresh base as always, read the
+  notices first, and still tell the user whose work you replaced and why. Where the image's
   browser page serves it, the user may answer there instead (Approvals); an image started with
   `--approve-in browser` takes the yes from the page alone, its dialog offering `continue`. Where
   the client shows no dialog the write is refused `approvalPending` — tell the user what you would

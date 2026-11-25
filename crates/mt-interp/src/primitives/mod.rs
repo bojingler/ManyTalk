@@ -1305,6 +1305,37 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // that the change notifier tells a record of its own from one of an evaluation's subclass.
     // Last, as the two above.
     entry("objectClassOf", E::ImmutableRead, objects::object_class_of),
+    // Slice WS-K43 (ADR-021 C.5, C.6): a class's defined name read without a message to it, so
+    // that the tools go by the name a class was bound under whatever its class side answers to
+    // `name`; and, after its review, its package, category and comment, which the class's files
+    // and the kernel's refusals take. Last, as the three above.
+    entry(
+        "behaviorNameOf",
+        E::ImmutableRead,
+        objects::behavior_name_of,
+    ),
+    entry(
+        "behaviorPackageOf",
+        E::ImmutableRead,
+        objects::behavior_package_of,
+    ),
+    entry(
+        "behaviorCategoryOf",
+        E::ImmutableRead,
+        objects::behavior_category_of,
+    ),
+    entry(
+        "behaviorCommentOf",
+        E::ImmutableRead,
+        objects::behavior_comment_of,
+    ),
+    // Slice WS-K43's review: the methods whose frames hold a global binding of a name, found
+    // without a copy of every method dictionary and frame (code.references, code.removeClass).
+    entry(
+        "methodsHoldingBindingsNamed",
+        E::ImmutableRead,
+        objects::methods_holding_bindings_named,
+    ),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1745,14 +1776,18 @@ mod tests {
         // `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`;
         // slice WS-MV5's two of the sources root's poll (ADR-035 K.8): `sourcesDiverged`,
         // `sourcesRebase`; slice WS-MV3b's two of the socket handles' holders, `netHandOver` and
-        // `netClaim`, and its `objectClassOf`, an object's class read without a message to it.
+        // `netClaim`, and its `objectClassOf`, an object's class read without a message to it;
+        // slice WS-K43's `behaviorNameOf`, `behaviorPackageOf`, `behaviorCategoryOf` and
+        // `behaviorCommentOf`, a class's own state read without a message to it, and
+        // `methodsHoldingBindingsNamed`, the code that holds a name's bindings.
         // On the branch TESSERA: slice tessera-hood-tx-float's two of a Float's IEEE bytes
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
         // tessera-hood-standin's three of the stand-in (ADR-T01 D.1-D.3), `standInNew`,
         // `standInOid` and `standInTimeline`; slice tessera-hood-blocks' three of a clean block
         // (ADR-T01 F row H10), `blockCleanRefusal`, `blockCleanParts` and
         // `methodCleanBlockAtCopying`.
-        const MAIN_ROWS: usize = 137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1;
+        const MAIN_ROWS: usize =
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const CLEAN_BLOCK_ROWS: usize = 3;

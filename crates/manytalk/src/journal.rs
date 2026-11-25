@@ -585,12 +585,14 @@ impl Journal {
         });
         match continued {
             None => {
-                // A new session: the writers of the session before (`previous/1`), if any.
-                let before = fs::read(journal.layout.previous().join("1").join("journal.jsonl"))
-                    .map(|bytes| read::read(&bytes))
-                    .unwrap_or_default();
+                // A new session: the writers of the session before (`previous/1`), if any —
+                // carried into this session's journal as its first line (slice WS-MV7, its
+                // review's m1), so that a session that changes nothing does not erase them.
+                let before = journal.session_before();
                 let writers = read::last_writers(&before, before.lines.len());
-                let record = journal.record_of(1, 0, "new", None, Value::Null, &notes, writers);
+                let next_seq = journal.carry_writers(&writers)?;
+                let record =
+                    journal.record_of(next_seq, 0, "new", None, Value::Null, &notes, writers);
                 lock(&journal.state).record = record;
             }
             Some(reading) => {
@@ -632,6 +634,47 @@ impl Journal {
         self.recover(&reading, unit, Reason::Rewind, force, pending)
     }
 
+    /// A new session's first line, `writers` (slice WS-MV7, its review's m1): the latest writers
+    /// it starts from, the session before's, at seq 1 in unit 0 — as many as fit a line, the
+    /// rest left out (a writer of a target left out is no longer known: its next write asks no
+    /// one, as before the record existed) —, synced. Nothing when there are none. Answers the
+    /// next seq, the image's first.
+    fn carry_writers(&self, writers: &[Value]) -> Result<u64, String> {
+        if writers.is_empty() {
+            return Ok(1);
+        }
+        let budget = read::MAX_LINE / 2;
+        let mut kept = Vec::new();
+        let mut size = 0;
+        for writer in writers {
+            let length = json::render(writer).len() + 1;
+            if size + length > budget {
+                break;
+            }
+            size += length;
+            kept.push(writer.clone());
+        }
+        let line = json::render(&Value::object([
+            ("seq", Value::count(1)),
+            ("session", Value::str(&self.session)),
+            ("time", Value::Int(now_millis())),
+            ("unit", Value::count(0)),
+            ("kind", Value::str("writers")),
+            ("writers", Value::Array(kept)),
+        ]));
+        self.append(&self.path_text, format!("{line}\n").as_bytes(), true)?;
+        Ok(2)
+    }
+
+    /// The session before's journal (`previous/1`) as read, empty when there is none or it does
+    /// not read: the writers its lines name are where this session's record of latest writers
+    /// starts (`read::last_writers`, `read::last_writers_after`).
+    fn session_before(&self) -> Reading {
+        fs::read(self.layout.previous().join("1").join("journal.jsonl"))
+            .map(|bytes| read::read(&bytes))
+            .unwrap_or_default()
+    }
+
     /// After a rewind that could not recover (`reason`): the record the next image reads says so,
     /// carrying `pending`, with the next numbers read from the journal, so that the session goes
     /// on over the files as they are.
@@ -641,7 +684,8 @@ impl Journal {
             .unwrap_or_default();
         let next_seq = reading.last_seq() + 1;
         let next_unit = self.next_unit(&reading);
-        let writers = read::last_writers(&reading, reading.lines.len());
+        let writers =
+            read::last_writers_after(&self.session_before(), &reading, reading.lines.len());
         let mut record = self.record_of(
             next_seq,
             next_unit,
@@ -811,7 +855,9 @@ impl Journal {
             .iter()
             .position(|line| line.kind == Kind::UnitClosed && line.unit == unit)
             .map_or(reading.lines.len(), |index| index + 1);
-        let writers = read::last_writers(reading, upto);
+        // Over the session before's (slice WS-MV7): a continued session's journal does not repeat
+        // them.
+        let writers = read::last_writers_after(&self.session_before(), reading, upto);
         let record = self.record_of(
             next_seq,
             next_unit,
@@ -2190,6 +2236,85 @@ mod tests {
         .unwrap();
         let answer = json::parse(journal.compare().unwrap().as_bytes()).unwrap();
         assert_eq!(answer.get("unit"), Some(&Value::Int(0)));
+    }
+
+    /// Slice WS-MV7, its review's m1: a new session carries the latest writers of the session
+    /// before into its journal's first line (`writers`), so that the record outlives sessions that
+    /// change nothing — two of them here, and a tab's save before them is still the browser's
+    /// (and a session's still its own, its client kept); the reader takes the line.
+    #[test]
+    fn the_latest_writers_outlive_sessions_that_change_nothing() {
+        let scratch = Scratch::new("writers");
+        let key = "method Square instance area";
+        let mine = "method Square instance side";
+        let client = "8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10";
+        let save = |seq: u64, selector: &str, writer: &str| {
+            line(
+                seq,
+                1,
+                "codeChange",
+                &format!(
+                    r#""change":{{"kind":"methodSave","className":"Square","side":"instance","source":"{selector} ^ 1","category":"accessing"}},"prior":"absent","sequence":{seq},"files":[],{writer}"#
+                ),
+            )
+        };
+        {
+            let journal = Journal::open(&scratch.build(), &scratch.src())
+                .unwrap()
+                .journal;
+            append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+            append(
+                &journal,
+                &save(2, "area", r#""writer":"browser session 3""#),
+                true,
+            );
+            append(
+                &journal,
+                &save(
+                    3,
+                    "side",
+                    &format!(r#""writer":"workspace {H}","client":"{client}""#),
+                ),
+                true,
+            );
+            append(&journal, &line(4, 1, "stop", ""), true);
+        }
+        for _ in 0..2 {
+            let journal = Journal::open(&scratch.build(), &scratch.src())
+                .unwrap()
+                .journal;
+            let next = record(&journal)
+                .get("nextSeq")
+                .and_then(Value::as_int)
+                .unwrap();
+            assert_eq!(next, 2, "the writers line is seq 1");
+            let next = next as u64;
+            append(&journal, &snapshot_line(&journal, next, 0, "start"), true);
+            append(&journal, &line(next + 1, 1, "stop", ""), true);
+            let reading = read::read(&fs::read(journal.layout().journal()).unwrap());
+            assert!(reading.stopped.is_none(), "{:?}", reading.stopped);
+            assert_eq!(
+                reading.lines.first().map(|l| l.kind),
+                Some(read::Kind::Writers)
+            );
+        }
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
+        let writers = record(&journal);
+        let writers = writers.get("writers").and_then(Value::as_array).unwrap();
+        let of = |key: &str| {
+            writers
+                .iter()
+                .find(|each| each.get("key").and_then(Value::as_str) == Some(key))
+                .cloned()
+                .unwrap_or_else(|| panic!("no writer of {key}: {writers:?}"))
+        };
+        assert_eq!(
+            of(key).get("writer").and_then(Value::as_str),
+            Some("browser session 3")
+        );
+        assert_eq!(of(mine).get("client").and_then(Value::as_str), Some(client));
     }
 
     #[test]

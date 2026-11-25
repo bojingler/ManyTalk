@@ -1,4 +1,4 @@
-"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), server.cancelConnection (the pid asked of the listener's reference, the fixture's; refused for the session's own process, without a pid, without a listener, and for a pid no connection has; slice WS-E8.4), diag.collections (RuntimeDiagnostics collections under its names), the lease records' region (regionKind and regionId named), the logical stack of a failed evaluation (its frames' shape, the block frames marked, the session's own frames cut off), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — the generated initializeDeclaredBindings left out and #type rendered since slice WS-E8.4 —, and under a sources writer (manytalk serve --sources-dir, slice WS-E8.4) the files a save and a removal rewrite named under written and a file the host refuses reported as a warning, the image keeping the change — every change under a selector of its own on ToolSessionEditFixture, removed again —, and the inspector (ADR-021 D.3; slice WS-E8.3): eval.evaluate's object handle for a value with state only, inspect.object of a value with its descriptor and of an identity object with the navigation through its fields' handles, the four kinds, inspect.id on request only and refused for a value, inspect.release with notFound afterwards and badRequest, the table's bound with handles never reused, another principal's object — the retained alias of a unit a keeper actor of ToolSessionInspectFixture took — notReadable with OwnershipError and a lent object notReadable with AccessSuspended while its borrow lasts, a shared region's object readable, retired for the instances of a value class whose name was rebound to a new version, and diag.owner's record as a diagnostic; and the editing half of the browser for classes and packages (ADR-021 D.1, D.2, D.6, C.3–C.7; slice WS-E8.2): code.classify's dry run of every kind with its properties (no change, ordinary, descriptor-changing with a new version possible, a rename refused) and its compileFailed, notFound and badRequest; code.definePackage with the package listed at once without a class; code.defineClass of a value class with its methods, of a header change in place (classChanged, noChange, and refused with its classification), of a new version with the retired one listed by code.classes, reached by its identityHash, read-only, and its instances marked retired by inspect.object with their own descriptor; a new version and a removal of a class with subclasses refused naming them; every refusal before effect (a kernel package, an unknown package or superclass, methods that do not compile, a protected selector, an Extension header, a header that does not read, a new version of an unbound name, a kernel class's removal, the badRequests); code.removeClass leaving the class listed retired; code.removePackage refused while a class is bound, then the package listed no more; the sources writer's files after every class and package change; code.save's boundary-capture warnings; the generated initializeDeclaredBindings answered derived and refused to save and remove; and the class and package kinds of code.changed in order — each test under fresh names in a package of its own, defined at run time. Since slice WS-E9.0 (the administrator's decision D42) durable sessions: a session made durable as manytalk serve makes one (serveAs:token:queue:control:, durableSessionOn:) with its own evaluator actor, driven slice by slice (serveSlice) over RecordingConnections kept open, the test playing the listener — handing it connections and cancels through its request queue (hand:to:as:), answering connectionFor: — and holding evaluations at checkpoints: a request answered while the evaluation runs, the connection's first frame session.attached, the evaluation's pid recorded and listed by server.evaluations as the session's own; a reload — the connection ended, a newer one handed over — reattaching with the evaluation running, its outcome pushed as eval.completed with its purpose and the inspector's handle still answered; the grace period, extended while the evaluation runs and starting again after it, the session then retiring and refusing a connection handed over late; a takeover, the older connection told session.takenOver and closed; the session's own evaluation cancelled through server.cancelEvaluation, answering evaluationCancelled, while the session, the inspector's other objects and the evaluator go on; and another session's evaluation cancelled through the listener (the fixture standing in for it), the session the listener hands the cancel cancelling its own. Since slice WS-E9.1 (ADR-022 J row 7) the method menu's operations: code.implementors paged, with its rows' package and protocol, a class-side implementor and a selector nothing defines, its refusals; the answer exact after methods installed and removed through the manager, entered in place, and behind its back, found by the next query's walk; code.senders through a block's literals, a Symbol inside a literal Array left out; the special and the inlined selectors named, the inline forms checked against the in-image compiler, and both operations refused inside a transaction. Since slice WS-E9.2 (ADR-022 J row 9, the administrator's decision D43) the 0.1.x cuts and the Workers column: diag.workers answering counts only, which sum over the pools; diag.processes counting the workers of a future whose parallelCollect: has three spinning members — this test's process one worker of its own, the waiting collector each running member, each running member listed with its name and steps under the parallel executor, none counted under the reference executor —; lifecycle.actors listing the actors evaluations answered (an ActorControl, kept with its reference, and an ActorReference handed over) and lifecycle.closeActor closing the idle one, terminated at once, refusing the reference-only one, an unknown and a missing ref; a busy actor, its turn waiting on a held future, closed — closing or terminated, then terminated once the turn settled —, its init turn held at its end until that message is queued, the row naming the init turn meanwhile and the message's turn once nothing is queued (slice WS-K16); a durable session's lifecycle.actors answered by the front process while an evaluation runs, its evaluator with that evaluation's turn's pid, the listener, and an actor an earlier evaluation spawned listed and not closable (OwnershipError); and inspect.elements' pages over 300 elements, an element with state with a handle, a protocol object's none, the badRequests and notFound; and restricted Level 0 in the tools (ADR-022 N.1, N.3): diag.levelZero answering RuntimeDiagnostics levelZero under its fifteen names (twenty-nine since slice M9.0: the chain's counts, ADR-028 R.1), the mode as levelZeroMode answers it and counts only, and diag.attempts reading a speculative attempt's record — slice WS-L1.2's four elements past a transaction's seventeen — beside a transaction's, counted apart; and the browser's pane menus (slice WS-E10.1): code.findClass's matches — exact, prefix, capitals (OC, OrdCol and Coll find OrderedCollection), substring, in that order —, its limit, its empty pattern and a removed class not found; code.references over a fresh class named from a method's frame, a block and the class side and by another class, a Symbol of its name no reference, paged, exact after a removal, notFound once the class is removed; code.removeProtocol under --sources-dir, the file named once, and its refusals before any removal — stale, inside a transaction, the generated method's protocol, a retired version —; code.classes' superclassPackage. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned. Since slice WS-E10.2 the System reporter: diag.system's one reply with every section and the two tunables, system.collectGarbage's pause and heap before and after, plain and compacting, and system.set changing the copy threads (refused under the reference executor with a Level 0 form) and the compaction setting, each set back, with its badRequests. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
+"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), server.cancelConnection (the pid asked of the listener's reference, the fixture's; refused for the session's own process, without a pid, without a listener, and for a pid no connection has; slice WS-E8.4), diag.collections (RuntimeDiagnostics collections under its names), the lease records' region (regionKind and regionId named), the logical stack of a failed evaluation (its frames' shape, the block frames marked, the session's own frames cut off), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — the generated initializeDeclaredBindings left out and #type rendered since slice WS-E8.4 —, and under a sources writer (manytalk serve --sources-dir, slice WS-E8.4) the files a save and a removal rewrite named under written and a file the host refuses reported as a warning, the image keeping the change — every change under a selector of its own on ToolSessionEditFixture, removed again —, and the inspector (ADR-021 D.3; slice WS-E8.3): eval.evaluate's object handle for a value with state only, inspect.object of a value with its descriptor and of an identity object with the navigation through its fields' handles, the four kinds, inspect.id on request only and refused for a value, inspect.release with notFound afterwards and badRequest, the table's bound with handles never reused, another principal's object — the retained alias of a unit a keeper actor of ToolSessionInspectFixture took — notReadable with OwnershipError and a lent object notReadable with AccessSuspended while its borrow lasts, a shared region's object readable, retired for the instances of a value class whose name was rebound to a new version, and diag.owner's record as a diagnostic; and the editing half of the browser for classes and packages (ADR-021 D.1, D.2, D.6, C.3–C.7; slice WS-E8.2): code.classify's dry run of every kind with its properties (no change, ordinary, descriptor-changing with a new version possible, a rename refused) and its compileFailed, notFound and badRequest; code.definePackage with the package listed at once without a class; code.defineClass of a value class with its methods, of a header change in place (classChanged, noChange, and refused with its classification), of a new version with the retired one listed by code.classes, reached by its identityHash, read-only, and its instances marked retired by inspect.object with their own descriptor; a new version and a removal of a class with subclasses refused naming them; every refusal before effect (a kernel package, an unknown package or superclass, methods that do not compile, a protected selector, an Extension header, a header that does not read, a new version of an unbound name, a kernel class's removal, the badRequests); code.removeClass leaving the class listed retired; code.removePackage refused while a class is bound, then the package listed no more; the sources writer's files after every class and package change; code.save's boundary-capture warnings; the generated initializeDeclaredBindings answered derived and refused to save and remove; and the class and package kinds of code.changed in order — each test under fresh names in a package of its own, defined at run time. Since slice WS-E9.0 (the administrator's decision D42) durable sessions: a session made durable as manytalk serve makes one (serveAs:token:queue:control:, durableSessionOn:) with its own evaluator actor, driven slice by slice (serveSlice) over RecordingConnections kept open, the test playing the listener — handing it connections and cancels through its request queue (hand:to:as:), answering connectionFor: — and holding evaluations at checkpoints: a request answered while the evaluation runs, the connection's first frame session.attached, the evaluation's pid recorded and listed by server.evaluations as the session's own; a reload — the connection ended, a newer one handed over — reattaching with the evaluation running, its outcome pushed as eval.completed with its purpose and the inspector's handle still answered; the grace period, extended while the evaluation runs and starting again after it, the session then retiring and refusing a connection handed over late; a takeover, the older connection told session.takenOver and closed; the session's own evaluation cancelled through server.cancelEvaluation, answering evaluationCancelled, while the session, the inspector's other objects and the evaluator go on; and another session's evaluation cancelled through the listener (the fixture standing in for it), the session the listener hands the cancel cancelling its own. Since slice WS-E9.1 (ADR-022 J row 7) the method menu's operations: code.implementors paged, with its rows' package and protocol, a class-side implementor and a selector nothing defines, its refusals; the answer exact after methods installed and removed through the manager, entered in place, and behind its back, found by the next query's walk; code.senders through a block's literals, a Symbol inside a literal Array left out; the special and the inlined selectors named, the inline forms checked against the in-image compiler, and both operations refused inside a transaction. Since slice WS-E9.2 (ADR-022 J row 9, the administrator's decision D43) the 0.1.x cuts and the Workers column: diag.workers answering counts only, which sum over the pools; diag.processes counting the workers of a future whose parallelCollect: has three spinning members — this test's process one worker of its own, the waiting collector each running member, each running member listed with its name and steps under the parallel executor, none counted under the reference executor —; lifecycle.actors listing the actors evaluations answered (an ActorControl, kept with its reference, and an ActorReference handed over) and lifecycle.closeActor closing the idle one, terminated at once, refusing the reference-only one, an unknown and a missing ref; a busy actor, its turn waiting on a held future, closed — closing or terminated, then terminated once the turn settled —, its init turn held at its end until that message is queued, the row naming the init turn meanwhile and the message's turn once nothing is queued (slice WS-K16); a durable session's lifecycle.actors answered by the front process while an evaluation runs, its evaluator with that evaluation's turn's pid, the listener, and an actor an earlier evaluation spawned listed and not closable (OwnershipError); and inspect.elements' pages over 300 elements, an element with state with a handle, a protocol object's none, the badRequests and notFound; and restricted Level 0 in the tools (ADR-022 N.1, N.3): diag.levelZero answering RuntimeDiagnostics levelZero under its fifteen names (twenty-nine since slice M9.0: the chain's counts, ADR-028 R.1), the mode as levelZeroMode answers it and counts only, and diag.attempts reading a speculative attempt's record — slice WS-L1.2's four elements past a transaction's seventeen — beside a transaction's, counted apart; and the browser's pane menus (slice WS-E10.1): code.findClass's matches — exact, prefix, capitals (OC, OrdCol and Coll find OrderedCollection), substring, in that order —, its limit, its empty pattern and a removed class not found; code.references over a fresh class named from a method's frame, a block and the class side and by another class, a Symbol of its name no reference, paged, exact after a removal, notFound once the class is removed and no method names it (while one does, since slice WS-K43, answered under retired); code.removeProtocol under --sources-dir, the file named once, and its refusals before any removal — stale, inside a transaction, the generated method's protocol, a retired version —; code.classes' superclassPackage. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned. Since slice WS-E10.2 the System reporter: diag.system's one reply with every section and the two tunables, system.collectGarbage's pause and heap before and after, plain and compacting, and system.set changing the copy threads (refused under the reference executor with a Level 0 form) and the compaction setting, each set back, with its badRequests. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned. Since slice WS-K43 (ADR-021 C.5, C.6) a class whose class side overrides name is defined, listed, described, exported, edited, written to its file and removed by its defined name, with the warning, and code.references answers apart the methods that hold a removed class's binding — after the removal, after a definition of the name again, whose reply warns, and after a new version, which rebinds in place —, code.removeClass counting them, a method saved again moving to the bound ones; since the slice's review a class whose class side overrides isClass, isMeta, class, instanceSide, package (without a project and under one), comment or category is edited by its own state the same way, with the warning."
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
@@ -2127,7 +2127,7 @@ ToolSessionTest >> testRefusesClassChangesBeforeEffect [
 
 { #category : #'tests - class editing' }
 ToolSessionTest >> testRemovesAClassWhichStaysListedRetired [
-	"code.removeClass { name } → { epoch } (ADR-021 C.6, D.1; section 28.6.6; slice WS-E8.2): the name unbound, the class retired — still linked, listed by code.classes as retired with its identityHash, an instance of it keeping its class, its methods read-only: a save its name addresses (the class enumeration still finds it) is refused (retired) —; a second removal notFound."
+	"code.removeClass { name } → { epoch, retiredReferences } (ADR-021 C.6, D.1; section 28.6.6; slice WS-E8.2; retiredReferences since slice WS-K43, none here): the name unbound, the class retired — still linked, listed by code.classes as retired with its identityHash, an instance of it keeping its class, its methods read-only: a save its name addresses (the class enumeration still finds it) is refused (retired) —; a second removal notFound."
 	| session package name instance removed entry refusal |
 	session := ToolSession on: connection.
 	package := self scratchPackageIn: session.
@@ -2135,8 +2135,9 @@ ToolSessionTest >> testRemovesAClassWhichStaysListedRetired [
 	self define: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'' ]') in: package through: session.
 	instance := (Smalltalk at: name asSymbol) new.
 	removed := (self ask: session op: 'code.removeClass' args: (self args: { 'name'. name })) at: 'result'.
-	self assert: #('epoch') equals: (self keysOf: removed).
+	self assert: #('epoch' 'retiredReferences') equals: (self keysOf: removed).
 	self assert: (removed at: 'epoch') isInteger.
+	self assert: 0 equals: (removed at: 'retiredReferences').
 	self deny: (Smalltalk includesKey: name asSymbol).
 	self assert: name equals: instance class name asString.
 	entry := self entryNamed: name in: ((self ask: session op: 'code.classes' args: (self args: { 'package'. package })) at: 'result').
@@ -2169,6 +2170,82 @@ ToolSessionTest >> testDefinesAndRemovesAPackage [
 	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. 'E82Mistyped'. 'requires'. 'Kernel-Objects' }))) at: 'tag').
 	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: Dictionary new)) at: 'tag').
 	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.removePackage' args: Dictionary new)) at: 'tag')
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testRedefinesAPackagesRequirementsAndComment [
+	"Slice WS-K42 (ADR-035 K.4 item 3; ADR-021 C.6): code.definePackage with redefine true redefines a package the registry holds — the comment alone, its requirements kept; the requirements alone, its comment kept; the comment removed with null —, each answering { name, epoch, change } with packageChanged and its package.st written, named under written; the same record again is noChange, nothing written. Refused before effect, the record as it was: notFound for a package the registry does not hold, an unknown requirement, a requirement cycle (named), inside a transaction (TransactionEffectError); badRequest for a mistyped redefine or requires. Without redefine a name the registry holds stays refused, so that the browser's New package… never redefines one."
+	| files session package other path var reply var refusal var record |
+	files := RecordingFiles new.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	package := self scratchPackageIn: session.
+	path := '/sources/', package, '/package.st'.
+	reply := (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'comment'. 'Redefined by ToolSessionTest.' })) at: 'result'.
+	self assert: { package. 'packageChanged'. { package, '/package.st' } } equals: { reply at: 'name'. reply at: 'change'. reply at: 'written' }.
+	self assert: (reply at: 'epoch') isInteger.
+	self assert: ((files textAt: path) beginsWith: '"Redefined by ToolSessionTest."').
+	self assert: ((files textAt: path) includesSubstring: '#requires : [ #''Kernel-Objects'' ]').
+	reply := (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'requires'. #('Kernel-Objects' 'Kernel-Collections') })) at: 'result'.
+	self assert: 'packageChanged' equals: (reply at: 'change').
+	self assert: ((files textAt: path) includesSubstring: '#requires : [ #''Kernel-Objects'', #''Kernel-Collections'' ]').
+	self assert: ((files textAt: path) beginsWith: '"Redefined by ToolSessionTest."').
+	record := PackageManager packageNamed: package asSymbol.
+	self assert: { #(#'Kernel-Objects' #'Kernel-Collections'). 'Redefined by ToolSessionTest.'. #immutable } equals: { record requires asArray. record comment. record temporaries }.
+	reply := (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'requires'. #('Kernel-Objects' 'Kernel-Collections'). 'comment'. 'Redefined by ToolSessionTest.' })) at: 'result'.
+	self assert: 'noChange' equals: (reply at: 'change').
+	self deny: (reply includesKey: 'written').
+	reply := (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'comment'. nil })) at: 'result'.
+	self assert: 'packageChanged' equals: (reply at: 'change').
+	self assert: (PackageManager packageNamed: package asSymbol) comment isNil.
+	self assert: ((files textAt: path) beginsWith: 'Package {').
+	"The refusals, each before effect."
+	other := (self freshName: 'K42Requiring') asString.
+	self ask: session op: 'code.definePackage' args: (self args: { 'name'. other. 'requires'. { package } }).
+	refusal := self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'requires'. { 'Kernel-Objects'. other } })).
+	self assert: 'refused' equals: (refusal at: 'tag').
+	self assert: ((refusal at: 'text') includesSubstring: package, ' requires ', other, ', which requires ', package).
+	refusal := self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'requires'. #('No-Such-Package') })).
+	self assert: 'refused' equals: (refusal at: 'tag').
+	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. (self freshName: 'K42Absent') asString. 'redefine'. true }))) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. 'yes' }))) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'requires'. 'Kernel-Objects' }))) at: 'tag').
+	self assert: 'refused' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'comment'. 'Not redefined.' }))) at: 'tag').
+	connection queue: (Json render: (Dictionary new at: 'id' put: 1; at: 'op' put: 'code.definePackage'; at: 'args' put: (self args: { 'name'. package. 'redefine'. true. 'comment'. 'In a transaction.' }); yourself)).
+	Transaction atomic: [ session step ].
+	refusal := self errorOf: connection sentObjects last.
+	self assert: { 'refused'. 'TransactionEffectError' } equals: { refusal at: 'tag'. refusal at: 'reason' }.
+	record := PackageManager packageNamed: package asSymbol.
+	self assert: { #(#'Kernel-Objects' #'Kernel-Collections'). nil } equals: { record requires asArray. record comment }.
+	self ask: session op: 'code.removePackage' args: (self args: { 'name'. other }).
+	self ask: session op: 'code.removePackage' args: (self args: { 'name'. package })
+]
+
+{ #category : #'tests - project' }
+ToolSessionTest >> testUnderAProjectTheApplicationsPackagesFollowItsDefinitions [
+	"Slice WS-K42 (ADR-035 B.4, B.5): under a project a package defined at run time joins the application's names at its definition — the session and the test runs' default see it at once — and leaves them with its removal; redefined, its package.st is written; a package of the kernel is never redefined (refused, kernel) and never joins the names, and a name of the host's leaves them only once the registry no longer holds it."
+	| files session writer package var reply forwarded |
+	files := RecordingFiles new.
+	session := self projectSessionOver: files.
+	self assertRefusedKernel: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. 'Kernel-Objects'. 'redefine'. true. 'comment'. 'Redefined by ToolSessionTest.' })).
+	self deny: (PackageManager packageNamed: #'Kernel-Objects') comment = 'Redefined by ToolSessionTest.'.
+	self assertRefusedKernel: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. 'Examples-ProgrammingModel'. 'redefine'. true. 'requires'. #() })).
+	self assert: #(#'Web-Tools') equals: session applicationPackages.
+	package := self scratchPackageIn: session.
+	self assert: { #'Web-Tools'. package asSymbol } equals: session applicationPackages asArray.
+	forwarded := (Json parse: (session forwardedTestRun: Dictionary new id: 7)) at: 'args'.
+	self assert: { 'Web-Tools'. package } equals: (forwarded at: 'application') asArray.
+	reply := (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'comment'. 'The application''s, redefined.' })) at: 'result'.
+	self assert: { 'packageChanged'. { package, '/package.st' } } equals: { reply at: 'change'. reply at: 'written' }.
+	self assert: ((files textAt: '/sources/', package, '/package.st') beginsWith: '"The application''s, redefined."').
+	self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }).
+	self assert: #(#'Web-Tools') equals: session applicationPackages asArray.
+	writer := SourcesWriter on: '/sources' files: files applicationPackages: #(#'Web-Tools').
+	writer noteApplicationPackage: 'Kernel-Numbers'.
+	writer noteApplicationPackage: (self freshName: 'K42NotHeld').
+	writer forgetApplicationPackage: 'Web-Tools'.
+	writer syncPackage: 'Kernel-Numbers'.
+	self assert: #(#'Web-Tools') equals: writer applicationPackages asArray
 ]
 
 { #category : #'tests - class editing' }
@@ -2206,6 +2283,132 @@ ToolSessionTest >> testWritesTheSourcesOfClassAndPackageChanges [
 	self assert: { #(). 1 } equals: { reply at: 'written'. (reply at: 'warnings') size }.
 	self assert: (((reply at: 'warnings') first) beginsWith: package, '/ was not deleted').
 	self assert: (files textAt: path) notNil
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testAClassWhoseClassSideOverridesNameIsEditedByItsDefinedName [
+	"Slice WS-K43 (ADR-021 C.5, C.6; section 28.6.6; decision D6; TESSERA's finding 2): a class whose class side overrides name, answering another string, is defined, listed, described, exported, edited, written to its file and removed by the name it was defined under (Behavior nameOf:), never by what name answers. code.defineClass answers the defined name and warns that the tools go by it, the file is <package>/<defined name>.class.st with #name : #<defined name>, code.classes and code.class call the class not retired, code.export renders its defined name, a save reaches it and a save of the class-side name warns again, the override's removal and the class's removal reach it, retiredReferences 0; its metaclass is '<defined name> class' to the tools; and the class answers its own name to the application all along."
+	| files session package name other path var reply var text var entry |
+	files := RecordingFiles new.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'K43Named') asString.
+	other := name , 'Elsewhere'.
+	path := '/sources/' , package , '/' , name , '.class.st'.
+	[ reply := (self ask: session op: 'code.defineClass' args: (self args: {
+		'package'. package. 'definition'. self header: name keys: ', #superclass : #IdentityObject, #category : ''K43'''.
+		'comment'. 'Named by ToolSessionTest.'.
+		'methods'. {
+			self args: { 'side'. 'class'. 'source'. 'name ^ ''' , other , ''''. 'category'. 'accessing' }.
+			self args: { 'side'. 'instance'. 'source'. 'size ^ 1'. 'category'. 'accessing' } } })) at: 'result'.
+	self assert: { name. 'classDefined'. { package , '/' , name , '.class.st' } } equals: { reply at: 'name'. reply at: 'change'. reply at: 'written' }.
+	self assert: ((reply at: 'warnings') anySatisfy: [ :each | each includesSubstring: name , ' class >> name overrides name: the class may answer another name than ' , name ]).
+	self deny: ((reply at: 'warnings') anySatisfy: [ :each | each includesSubstring: 'no class named' ]).
+	self assert: other equals: (Smalltalk at: name asSymbol) name.
+	self assert: name asSymbol equals: (Behavior nameOf: (Smalltalk at: name asSymbol)).
+	self assert: name , ' class' equals: (Behavior nameOf: (Smalltalk at: name asSymbol) class).
+	self assert: other , ' class' equals: (Smalltalk at: name asSymbol) class name.
+	text := files textAt: path.
+	self assert: (text includesSubstring: '#name : #' , name).
+	self deny: (text includesSubstring: '#name : #' , other).
+	self assert: (text includesSubstring: name , ' class >> name [').
+	entry := ((self ask: session op: 'code.classes' args: (self args: { 'package'. package })) at: 'result') detect: [ :each | (each at: 'name') = name ].
+	self assert: false equals: (entry at: 'retired').
+	reply := (self ask: session op: 'code.class' args: (self args: { 'name'. name })) at: 'result'.
+	self assert: { name. false } equals: { reply at: 'name'. reply at: 'retired' }.
+	self assert: ((reply at: 'definition') includesSubstring: '#name : #' , name).
+	text := ((self ask: session op: 'code.export' args: (self args: { 'name'. name })) at: 'result') at: 'tonel'.
+	self assert: (text includesSubstring: '#name : #' , name).
+	self assert: (text includesSubstring: name , ' >> size [').
+	reply := self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'instance'. 'source'. 'double ^ 2'. 'category'. 'accessing' }).
+	self assert: (reply includesKey: 'result') description: (Json render: reply).
+	self deny: (((reply at: 'result') at: 'warnings') anySatisfy: [ :each | each includesSubstring: 'overrides' ]).
+	self assert: ((files textAt: path) includesSubstring: name , ' >> double [').
+	reply := self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'class'. 'source'. 'name ^ ''' , other , 'Again'''. 'category'. 'accessing' }).
+	self assert: (reply includesKey: 'result') description: (Json render: reply).
+	self assert: (((reply at: 'result') at: 'warnings') anySatisfy: [ :each | each includesSubstring: name , ' class >> name overrides name: the class may answer another name than ' , name ]).
+	self assert: other , 'Again' equals: (Smalltalk at: name asSymbol) name.
+	reply := self ask: session op: 'code.removeMethod' args: (self args: { 'class'. name. 'side'. 'class'. 'selector'. 'name' }).
+	self assert: (reply includesKey: 'result') description: (Json render: reply).
+	self deny: ((files textAt: path) includesSubstring: name , ' class >> name [').
+	self assert: name equals: (Smalltalk at: name asSymbol) name asString.
+	reply := (self ask: session op: 'code.removeClass' args: (self args: { 'name'. name })) at: 'result'.
+	self assert: 0 equals: (reply at: 'retiredReferences').
+	self deny: (Smalltalk includesKey: name asSymbol) ]
+		ensure: [
+			(Smalltalk includesKey: name asSymbol) ifTrue: [ self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }) ].
+			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testAClassSideOverrideOfItsOwnStateMisleadsNoTool [
+	"The review of slice WS-K43 (its m1; ADR-021 C.5, C.6; ADR-035 B.5; decision D6): a class whose class side overrides one of the messages that tell what a class is — isClass, isMeta, class, instanceSide, package (without a project and under one), comment, category — is defined, described, edited on both sides, its override removed and the class removed as any other, the tools reading its own state without a message to it (Behavior isClass:, isMeta:, classOf:, instanceSideOf:, packageOf:, commentOf:, categoryOf:): the reply warns of the override; the file is <package>/<name>.class.st with the class's own comment and category; code.class answers them; a save lands in the class or its metaclass, never in the class an override names, and is written to the class's own file; the removals succeed. The review's probes, made tests."
+	{ { 'isClass ^ false'. false }.
+	  { 'isMeta ^ true'. false }.
+	  { 'class ^ ToolSessionEditFixture class'. false }.
+	  { 'instanceSide ^ ToolSessionEditFixture'. false }.
+	  { 'package ^ #''Kernel-Tests'''. false }.
+	  { 'package ^ #''Kernel-Objects'''. true }.
+	  { 'comment ^ ''Fake comment.'''. false }.
+	  { 'category ^ #Elsewhere'. false } } do: [ :case |
+		self assertNoToolIsMisledBy: (case at: 1) underAProject: (case at: 2) ]
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> assertNoToolIsMisledBy: aSource underAProject: aBoolean [
+	"testAClassSideOverrideOfItsOwnStateMisleadsNoTool's one case: a class whose class side defines aSource, through a session with a sources writer — under a project confined to Web-Tools when aBoolean, in a scratch package otherwise."
+	| files var session var package name selector path var reply var class var text |
+	files := RecordingFiles new.
+	aBoolean
+		ifTrue: [
+			session := self projectSessionOver: files.
+			package := 'Web-Tools' ]
+		ifFalse: [
+			session := ToolSession on: connection.
+			session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+			package := self scratchPackageIn: session ].
+	name := (self freshName: 'K43Own') asString.
+	selector := (Parser parseMethod: aSource) selector.
+	path := '/sources/' , package , '/' , name , '.class.st'.
+	[ reply := self ask: session op: 'code.defineClass' args: (self args: {
+		'package'. package. 'definition'. self header: name keys: ', #superclass : #IdentityObject, #category : ''' , package , ''''.
+		'comment'. 'Real comment.'.
+		'methods'. { self args: { 'side'. 'class'. 'source'. aSource. 'category'. 'probing' } } }).
+	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
+	self assert: { package , '/' , name , '.class.st' } equals: ((reply at: 'result') at: 'written').
+	self assert: (((reply at: 'result') at: 'warnings') anySatisfy: [ :each | each beginsWith: name , ' class >> ' , selector , ' overrides ' , selector ]) description: aSource.
+	class := Smalltalk at: name asSymbol.
+	text := files textAt: path.
+	self assert: (text beginsWith: '"Real comment."') description: aSource.
+	self assert: (text includesSubstring: '#category : ''' , package , '''') description: aSource.
+	reply := (self ask: session op: 'code.class' args: (self args: { 'name'. name })) at: 'result'.
+	self assert: { name. package. package. 'Real comment.'. false } equals: { reply at: 'name'. reply at: 'package'. reply at: 'category'. reply at: 'comment'. reply at: 'retired' }.
+	reply := self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'instance'. 'source'. 'k43Double ^ 2'. 'category'. 'accessing' }).
+	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
+	self assert: { package , '/' , name , '.class.st' } equals: ((reply at: 'result') at: 'written').
+	reply := self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'class'. 'source'. 'k43Triple ^ 3'. 'category'. 'accessing' }).
+	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
+	self assert: { package , '/' , name , '.class.st' } equals: ((reply at: 'result') at: 'written').
+	self assert: (class includesSelector: #k43Double) description: aSource.
+	self assert: ((Behavior classOf: class) includesSelector: #k43Triple) description: aSource.
+	self deny: (ToolSessionEditFixture includesSelector: #k43Double).
+	self deny: ((Behavior classOf: ToolSessionEditFixture) includesSelector: #k43Triple).
+	self assert: ((files textAt: path) includesSubstring: name , ' >> k43Double [') description: aSource.
+	reply := self ask: session op: 'code.removeMethod' args: (self args: { 'class'. name. 'side'. 'class'. 'selector'. selector asString }).
+	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
+	self deny: ((Behavior classOf: class) includesSelector: selector).
+	reply := self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
+	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
+	self deny: (Smalltalk includesKey: name asSymbol) ]
+		ensure: [
+			(Smalltalk includesKey: name asSymbol) ifTrue: [
+				class := Smalltalk at: name asSymbol.
+				((Behavior classOf: class) includesSelector: selector) ifTrue: [ (Behavior classOf: class) removeSelector: selector ].
+				self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }) ].
+			self removeSelector: #k43Double from: ToolSessionEditFixture.
+			self removeSelector: #k43Triple from: (Behavior classOf: ToolSessionEditFixture).
+			aBoolean ifFalse: [ self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ] ]
 ]
 
 { #category : #'support - project' }
@@ -2500,6 +2703,40 @@ ToolSessionTest >> testADurableSessionAnswersWhileItsEvaluationRuns [
 	self assert: own notNil.
 	self assert: { pid. session number. session evaluatorName }
 		equals: { own at: 'pid'. own at: 'session'. own at: 'evaluator' }
+]
+
+{ #category : #'tests - durable sessions' }
+ToolSessionTest >> testATabsPackageRedefinitionIsRecordedAsItsOtherChanges [
+	"The review of slice WS-K42, n3 (D144: every tab of the page is one writer, the browser): a tab's code.definePackage with redefine — a durable session as manytalk serve makes one, the page's path — is recorded under the tab's writer, browser session N, as the same tab's code.save is, and no other writer than another tab's."
+	| session queue package records |
+	session := self durableSessionOn: connection.
+	queue := SharedQueue new: 256.
+	package := (self freshName: 'K42Tab') asString.
+	SystemChangeNotifier flush.
+	SystemChangeNotifier subscribe: queue reference.
+	[ session announce: false.
+	connection queue: (Json render: (Dictionary new at: 'id' put: 1; at: 'op' put: 'code.definePackage'; at: 'args' put: (self args: { 'name'. package. 'requires'. #('Kernel-Objects') }); yourself)).
+	connection queue: (Json render: (Dictionary new at: 'id' put: 2; at: 'op' put: 'code.definePackage'; at: 'args' put: (self args: { 'name'. package. 'redefine'. true. 'comment'. 'Redefined by a tab.' }); yourself)).
+	connection queue: (self saveRequest: 3 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolTabWriter ^ 1' category: nil epoch: nil).
+	self serve: session until: [ (self reply: 3 on: connection) notNil ].
+	SystemChangeNotifier flush ]
+		ensure: [
+			SystemChangeNotifier unsubscribe: queue reference.
+			session finish ].
+	records := OrderedCollection new.
+	[ queue isEmpty ] whileFalse: [ records add: queue next ].
+	[ | redefined saved |
+	self assert: 'packageChanged' equals: (((self reply: 2 on: connection) at: 'result') at: 'change').
+	redefined := records detect: [ :each | each kind == #packageChanged and: [ each className == package asSymbol ] ] ifNone: [ nil ].
+	saved := records detect: [ :each | each kind == #methodAdded and: [ each selector == #toolTabWriter ] ] ifNone: [ nil ].
+	self assert: redefined notNil.
+	self assert: saved notNil.
+	self assert: 'browser session ', session number printString equals: redefined writer.
+	self assert: saved writer equals: redefined writer.
+	self deny: (SystemChangeNotifier isAnotherWriter: redefined writer than: 'browser session 5') ]
+		ensure: [
+			(ToolSessionEditFixture includesSelector: #toolTabWriter) ifTrue: [ ToolSessionEditFixture removeSelector: #toolTabWriter ].
+			PackageManager apply: (PackageRemoval name: package asSymbol) ifRefused: [ :each | each ] ]
 ]
 
 { #category : #'tests - durable sessions' }
@@ -3236,7 +3473,7 @@ ToolSessionTest >> testFindsAClassByPrefixCapitalsAndSubstring [
 
 { #category : #'tests - menus' }
 ToolSessionTest >> testAnswersTheReferencesToAClassThroughItsBlocks [
-	"code.references { name, from?, limit? } (slice WS-E10.1): the methods whose literal frame, or one of their blocks', holds the class's global binding (Smalltalk bindingAt:) — a method naming the class from its own frame, one from a block, one on the class side, one of another class —, sorted by class, side and selector, each the browser's address of the method { class, side, selector, package, protocol }; a method holding only the Symbol of the name refers to nothing. Paged as code.senders is; exact after a method's removal; notFound for a name no class is bound to — an unknown one, the class once removed —; badRequest for a missing or empty name and a from or a limit out of range."
+	"code.references { name, from?, limit? } (slice WS-E10.1): the methods whose literal frame, or one of their blocks', holds the class's global binding (Smalltalk bindingAt:) — a method naming the class from its own frame, one from a block, one on the class side, one of another class —, sorted by class, side and selector, each the browser's address of the method { class, side, selector, package, protocol }; a method holding only the Symbol of the name refers to nothing. Paged as code.senders is; exact after a method's removal; notFound for a name no class is bound to — an unknown one, the class once removed and no method left that names it: while one does, its method is answered under retired (slice WS-K43) —; badRequest for a missing or empty name and a from or a limit out of range."
 	| session package name other var result var rows |
 	session := ToolSession on: connection.
 	package := self scratchPackageIn: session.
@@ -3264,11 +3501,91 @@ ToolSessionTest >> testAnswersTheReferencesToAClassThroughItsBlocks [
 	{ #(). #('name' ''). { 'name'. name. 'from'. 0 }. { 'name'. name. 'limit'. 0 }. { 'name'. name. 'limit'. ToolSession methodListLimitMaximum + 1 } } do: [ :each |
 		self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.references' args: (self args: each))) at: 'tag') ].
 	self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
+	result := (self ask: session op: 'code.references' args: (self args: { 'name'. name })) at: 'result'.
+	self assert: { 0. 1. { 'ToolSessionEditFixture instance ' , other } } equals: { result at: 'total'. result at: 'retiredTotal'. ((result at: 'retired') collect: [ :row | (row at: 'class') , ' ' , (row at: 'side') , ' ' , (row at: 'selector') ]) asArray }.
+	self removeSelector: other from: ToolSessionEditFixture.
 	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.references' args: (self args: { 'name'. name }))) at: 'tag') ]
 		ensure: [
 			self removeSelector: other from: ToolSessionEditFixture.
 			(Smalltalk includesKey: name asSymbol) ifTrue: [ self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }) ].
 			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'tests - menus' }
+ToolSessionTest >> testAnswersTheMethodsBoundToARetiredVersionApart [
+	"Slice WS-K43 (ADR-021 C.5, C.6; section 28.6.2, 28.6.6; TESSERA's observation of 2026-11-25): a method compiled against a class that was removed keeps its binding, and its value, for its code — never rebound by itself. code.removeClass says how many methods keep the removed class (retiredReferences, and a warning); code.references of the name, no class bound to it, answers them under retired and none under methods; code.defineClass of the name again warns with their count and the fix; code.references of the new class answers them apart — retired, retiredTotal, retiredText, each row with retiredVersion { name, version, identityHash } of the removed class — and its own references under methods; a method saved again with its source refers to the bound class and moves to methods. A new version rebinds the name's binding in place (C.5): the methods compiled before it refer to the new version, under methods, and the retired list keeps only the removed class's."
+	| session package name first var class var reply var result |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'K43Retired') asString.
+	self define: (self header: name keys: ', #superclass : #IdentityObject') in: package through: session.
+	first := Smalltalk at: name asSymbol.
+	[ self install: 'k43Refers ^ ' , name in: ToolSessionEditFixture.
+	self install: 'k43RefersInBlock ^ #(1) collect: [ :each | ' , name , ' ]' in: ToolSessionEditFixture class.
+	reply := (self ask: session op: 'code.removeClass' args: (self args: { 'name'. name })) at: 'result'.
+	self assert: 2 equals: (reply at: 'retiredReferences').
+	self assert: ((reply at: 'warnings') anySatisfy: [ :each | (each beginsWith: '2 methods refer to a retired version of ' , name) and: [ each includesSubstring: 'no class is bound to ' , name ] ]).
+	self assert: first == ToolSessionEditFixture new k43Refers.
+	result := (self ask: session op: 'code.references' args: (self args: { 'name'. name })) at: 'result'.
+	self assert: { name. 0. #(). 2 } equals: { result at: 'name'. result at: 'total'. result at: 'methods'. result at: 'retiredTotal' }.
+	self assert: { 'ToolSessionEditFixture instance k43Refers'. 'ToolSessionEditFixture class k43RefersInBlock' }
+		equals: ((result at: 'retired') collect: [ :row | (row at: 'class') , ' ' , (row at: 'side') , ' ' , (row at: 'selector') ]) asArray.
+	self assert: ((result at: 'retired') allSatisfy: [ :row | | version |
+		version := row at: 'retiredVersion'.
+		{ version at: 'name'. version at: 'version'. version at: 'identityHash' } = { name. 1. first identityHash } ]).
+	reply := self define: (self header: name keys: ', #superclass : #IdentityObject') in: package through: session.
+	self assert: ((reply at: 'warnings' ifAbsent: [ #() ]) anySatisfy: [ :each | (each beginsWith: '2 methods refer to a retired version of ' , name) and: [ each includesSubstring: 'save each again with its source' ] ]).
+	class := Smalltalk at: name asSymbol.
+	self deny: class == first.
+	self assert: first == ToolSessionEditFixture new k43Refers.
+	self install: 'k43RefersBound ^ ' , name in: ToolSessionEditFixture.
+	result := (self ask: session op: 'code.references' args: (self args: { 'name'. name })) at: 'result'.
+	self assert: { 1. 2 } equals: { result at: 'total'. result at: 'retiredTotal' }.
+	self assert: { 'ToolSessionEditFixture instance k43RefersBound' } equals: (self addressesIn: result).
+	self assert: ((result at: 'retiredText') includesSubstring: 'save each again with its source').
+	result := (self ask: session op: 'code.references' args: (self args: { 'name'. name. 'limit'. 1 })) at: 'result'.
+	self assert: { 1. 2 } equals: { (result at: 'retired') size. result at: 'retiredTotal' }.
+	reply := self ask: session op: 'code.save' args: (self args: { 'class'. 'ToolSessionEditFixture'. 'side'. 'instance'. 'source'. (ToolSessionEditFixture >> #k43Refers) sourceCode. 'category'. 'checks' }).
+	self assert: (reply includesKey: 'result') description: (Json render: reply).
+	self assert: class == ToolSessionEditFixture new k43Refers.
+	result := (self ask: session op: 'code.references' args: (self args: { 'name'. name })) at: 'result'.
+	self assert: { 2. 1 } equals: { result at: 'total'. result at: 'retiredTotal' }.
+	self assert: { 'ToolSessionEditFixture instance k43Refers'. 'ToolSessionEditFixture instance k43RefersBound' } equals: (self addressesIn: result).
+	reply := (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''a'' ]'. 'newVersion'. true })) at: 'result'.
+	self assert: 'classVersioned' equals: (reply at: 'change').
+	self deny: (Smalltalk at: name asSymbol) == class.
+	self assert: (Smalltalk at: name asSymbol) == ToolSessionEditFixture new k43Refers.
+	self assert: (Smalltalk at: name asSymbol) == ToolSessionEditFixture new k43RefersBound.
+	result := (self ask: session op: 'code.references' args: (self args: { 'name'. name })) at: 'result'.
+	self assert: { 2. 1. first identityHash } equals: { result at: 'total'. result at: 'retiredTotal'. ((result at: 'retired') first at: 'retiredVersion') at: 'identityHash' } ]
+		ensure: [
+			#(#k43Refers #k43RefersBound) do: [ :each | self removeSelector: each from: ToolSessionEditFixture ].
+			self removeSelector: #k43RefersInBlock from: ToolSessionEditFixture class.
+			(Smalltalk includesKey: name asSymbol) ifTrue: [ self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }) ].
+			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'tests - menus' }
+ToolSessionTest >> testAnAbandonedDefinitionIsNeverAnsweredByTheReferencesWalk [
+	"The re-check of slice WS-K43 (its n5; ADR-021 C.3, C.8): a definition whose class-side initialize stores an identity object is abandoned — refused with BoundaryViolation's sentence, its class left in the class table unbound and unlinked, Smalltalk classNamed: nil —, and its method that names ToolSessionEditFixture is answered neither by Behavior methodsHoldingBindingsNamed: nor by code.references, so that no tool hands that class to an evaluation to instantiate. The reviewer's probe, made a test."
+	| session package name var refusal var found var result |
+	session := ToolSession on: connection.
+	package := self freshName: 'K43AbPkg'.
+	name := self freshName: 'K43Abandoned'.
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of ToolSessionTest.').
+	[ refusal := PackageManager
+		apply: (ClassSave package: package definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject, #classVars : [ ''Table'' ], #category : ''' , package , ''' }' comment: nil newVersion: false methods: { { #class. 'initialize Table := OrderedCollection new'. #init }. { #instance. 'k43Probe ^ ToolSessionEditFixture'. #x } })
+		ifRefused: [ :each | each ].
+	self assert: #refused equals: refusal tag.
+	self assert: (refusal text includesSubstring: 'shareable').
+	self deny: (Smalltalk includesKey: name).
+	self assert: (Smalltalk classNamed: name) isNil.
+	found := Behavior methodsHoldingBindingsNamed: #ToolSessionEditFixture.
+	self assert: ((1 to: found size by: 3) select: [ :index | (Behavior nameOf: (Behavior instanceSideOf: (found at: index))) == name ]) isEmpty.
+	self deny: ((1 to: found size by: 3) select: [ :index | (found at: index + 1) == #k43Probe ]) notEmpty.
+	result := (self ask: session op: 'code.references' args: (self args: { 'name'. 'ToolSessionEditFixture'. 'limit'. ToolSession methodListLimitMaximum })) at: 'result'.
+	self assert: (((result at: 'methods') , (result at: 'retired' ifAbsent: [ #() ])) select: [ :row | (row at: 'class') = name asString ]) isEmpty ]
+		ensure: [ PackageManager apply: (PackageRemoval name: package) ifRefused: [ :each | nil ] ]
 ]
 
 { #category : #'tests - menus' }
@@ -3867,6 +4184,56 @@ ToolSessionTest >> testTheManagerComparesAClassBaseInItsTurn [
 		ensure: [
 			self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
 			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'tests - approvals' }
+ToolSessionTest >> testGrantsAreListedGivenAndRevokedFromTheTab [
+	"The grants of the administrator's decision D145 (slice WS-MV7), the listener played by ToolSessionListenerFixture: an overwrite's approval asked for a Claude Code session lists its third choice, grant, and approvals.answer with it puts { number. #grant. the tab's session number } on the endpoint's queue; a grant the endpoint recorded is listed by approvals.list (grants) and pushed as an approval event of kind granted; approvals.revoke puts { number. #revoke. the tab's session number } on the queue — notFound for no such grant, refused for a session that is no live tab's, badRequest without a number —; the endpoint's end of it is pushed as grantEnded and the list is empty again."
+	| listener answers var session var record var list var event var grant |
+	listener := Actor spawn: ToolSessionListenerFixture.
+	answers := SharedQueue new: 4.
+	session := nil.
+	[ (listener reference request: #adoptMcpApprovals: with: answers reference) value.
+	record := { 3. #write. 'w00000000000000ab'. 2. 'save_method'. 'Claude, in workspace 2, would replace code another writer changed last'. { 'replace'. 'keep'. 'replaces theirs'. 'theirs stays'. 'replace, and don''t ask again for this session'. 'and this session asks no more' } asReadOnlyCopy. 0. 600000. #pending. nil } asReadOnlyCopy.
+	listener reference send: #approvalAsked: with: record.
+	session := ToolSession on: connection.
+	session graceMillis: 200; connections: self.
+	session
+		serveAs: 900000 + (self identityHash \\ 99991)
+		token: (SessionToken withText: ToolSessionListenerFixture liveTabId)
+		queue: (SharedQueue new: 16)
+		control: (SharedStorage size: 3 initial: nil).
+	session listener: listener reference.
+	list := ((self ask: session op: 'approvals.subscribe' args: Dictionary new) at: 'result').
+	self assert: 'replace, and don''t ask again for this session' equals: (((list at: 'approvals') first at: 'choices') at: 'grant').
+	self assert: (list at: 'grants') isEmpty.
+	self assert: 'replace, and don''t ask again for this session' equals: (((self ask: session op: 'approvals.answer' args: (Dictionary new at: 'approval' put: 3; at: 'decision' put: 'replace, and don''t ask again for this session'; yourself)) at: 'result') at: 'decision').
+	self assert: { 3. #grant. ToolSessionListenerFixture liveTabNumber } equals: answers next asArray.
+	listener reference send: #grantGiven: with: { 11. 'mv7-tab-session'. 2. 'browser session 7'. 0. 3 } asReadOnlyCopy.
+	(listener reference request: #standingGrants) value.
+	session pump.
+	event := (connection sentObjects select: [ :each | (each at: 'event' ifAbsent: [ nil ]) = 'approval' ]) last.
+	self assert: 'granted' equals: ((event at: 'data') at: 'kind').
+	self assert: 11 equals: (((event at: 'data') at: 'grant') at: 'grant').
+	grant := ((self ask: session op: 'approvals.list' args: Dictionary new) at: 'result') at: 'grants'.
+	self assert: 1 equals: grant size.
+	self assert: 'mv7-tab-session' equals: (grant first at: 'client').
+	self assert: 3 equals: (grant first at: 'approval').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'approvals.revoke' args: Dictionary new)) at: 'tag').
+	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'approvals.revoke' args: (Dictionary new at: 'grant' put: 12; yourself))) at: 'tag').
+	self assert: 'refused' equals: ((self errorOf: (self ask: ((ToolSession on: connection) listener: listener reference; yourself) op: 'approvals.revoke' args: (Dictionary new at: 'grant' put: 11; yourself))) at: 'tag').
+	self assert: 11 equals: (((self ask: session op: 'approvals.revoke' args: (Dictionary new at: 'grant' put: 11; yourself)) at: 'result') at: 'grant').
+	self assert: { 11. #revoke. ToolSessionListenerFixture liveTabNumber } equals: answers next asArray.
+	listener reference send: #grantEnded:how: with: 11 with: #revoked.
+	(listener reference request: #standingGrants) value.
+	session pump.
+	event := (connection sentObjects select: [ :each | (each at: 'event' ifAbsent: [ nil ]) = 'approval' ]) last.
+	self assert: 'grantEnded' equals: ((event at: 'data') at: 'kind').
+	self assert: 'revoked' equals: ((event at: 'data') at: 'how').
+	self assert: (((self ask: session op: 'approvals.list' args: Dictionary new) at: 'result') at: 'grants') isEmpty ]
+		ensure: [
+			session isNil ifFalse: [ session finish ].
+			listener close ]
 ]
 
 { #category : #'tests - approvals' }

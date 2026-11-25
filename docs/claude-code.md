@@ -81,8 +81,8 @@ your word (section 12).
 | Path | What |
 |---|---|
 | `claude-code/.claude-plugin/marketplace.json` | the marketplace `manytalk`, its one entry `./plugins/manytalk` |
-| `claude-code/plugins/manytalk/.claude-plugin/plugin.json` | the plugin: its name, the release's version, and two options, `manytalk`, the binary, and `watch`, the watch task (`off` by default) |
-| `claude-code/plugins/manytalk/.mcp.json` | the MCP server `image`: `${user_config.manytalk} mcp --project ${CLAUDE_PROJECT_DIR} --watch ${user_config.watch}`, a call's wall clock 1 560 s |
+| `claude-code/plugins/manytalk/.claude-plugin/plugin.json` | the plugin: its name, the release's version, and three options: `manytalk`, the binary; `watch`, the watch task; `browser`, the browser tools opened beside Claude (both `off` by default) |
+| `claude-code/plugins/manytalk/.mcp.json` | the MCP server `image`: `${user_config.manytalk} mcp --project ${CLAUDE_PROJECT_DIR} --watch ${user_config.watch} --browser ${user_config.browser}`, a call's wall clock 1 560 s |
 | `claude-code/plugins/manytalk/skills/<name>/` | the six skills, each a `SKILL.md` with its `references/` |
 | `claude-code/plugins/manytalk/hooks/hooks.json` | the recovery's end intents: `Stop` and `UserPromptSubmit` call the image's `checkpoint` (ADR-035 J.5); `UserPromptSubmit` also calls `notices`, the count of other writers' changes (K.4 item 7) |
 | `claude-code/plugins/manytalk/commands/rewind-image.md` | `/manytalk:rewind-image [unit]`, the user's command (ADR-035 J.7) |
@@ -107,8 +107,22 @@ your word (section 12).
   | `converting` | Classic Smalltalk into ManyTalk: `manytalk convert`, the package policies, the roots of `Object`, class-side state, `manytalk lint` |
 
 - **The options.** `manytalk` is the command the server starts: `manytalk` on `PATH` by default,
-  else the binary's path in an unpacked release. `watch`, `off` by default, turns on the watch
-  task (section 12): `on` where Claude Code runs MCP tasks and does not wait for its calls.
+  else the binary's path in an unpacked release — or, while you work on ManyTalk itself, a
+  checkout's `target/release/manytalk`, which finds the checkout's `corpus/` for a project (slice
+  WS-CC3; [the command line](cli.md#a-checkouts-binary)); in a directory without `project.st` it
+  has no kernel image to serve, which a release binary carries beside it. `watch`, `off` by
+  default, turns on the watch task (section 12): `on` where Claude Code runs MCP tasks and does
+  not wait for its calls. `browser`,
+  `off` by default, is the browser tools beside Claude (slice WS-CC3): `on` serves them on a free
+  port of 127.0.0.1 on the session's image and opens your default browser on them once it serves
+  (`manytalk mcp --browser on`; section 5). Claude Code shows each option's text in the plugin's
+  configuration; `browser`'s reads: "on or off (the default). On: the image also serves the
+  browser tools (the system browser, workspaces, the Transcript, the processes) on a free port of
+  127.0.0.1 and opens your default browser on them once the session's image serves, so that you
+  watch Claude's changes as it makes them and work beside it. The page's address carries its
+  token, which the browser's launch shows other local processes for a moment: leave it off on a
+  shared machine. After the image restarts (a crash, /manytalk:rewind-image) the page no longer
+  answers; reconnect the server in /mcp to open it again."
 - **The hooks** ([ADR-035 J.5](adr/ADR-035-claude-code-mcp.md); slice WS-RJ1): at a turn's end
   (`Stop`) and before the next prompt (`UserPromptSubmit`) a hook of type `mcp_tool` calls
   `plugin:manytalk:image`'s `checkpoint`, 5 seconds at most: an end intent, after which the image
@@ -118,7 +132,9 @@ your word (section 12).
   `Stop` hook passes Claude Code's `background_tasks`, which hold the close while background work
   runs. No prompt text reaches the image. Since slice WS-MV3 a second `UserPromptSubmit` hook calls
   `notices` with Claude Code's `${session_id}`, whose answer — counts and workspace numbers, or
-  `{}` — reminds Claude of other writers' changes it has not read yet (section 12).
+  `{}` — reminds Claude of other writers' changes it has not read yet (section 12). The hooks name
+  the plugin's server alone: a server entry of your own gets none of them unless you copy them
+  ([section 5.1](#51-hooks-for-an-entry-of-your-own)).
 - **The command** `/manytalk:rewind-image [unit]` (J.7; only the user invokes it): the image
   rebuilt from the files as they were at a unit's close — the unit they now match after `/rewind`,
   a checkout or a hand edit, by default — with every later change offered for `replay_entry` and
@@ -135,10 +151,14 @@ home directory, up to Claude Code: every command below ran as printed there. The
 
 ManyTalk comes as the release archive `manytalk-<version>-macos-arm64.tar.gz` with its SHA-256
 beside it ([the README](../README.md#the-release-archive)); from a checkout,
-`scripts/package.sh` makes the same archive in `build/release/` — a checkout's
-`target/release/manytalk` has no kernel's corpus beside it, which the archive's layout gives the
-binary. Unpack it once under `~/manytalk`, point `~/manytalk/current` at the release's directory
-and put `manytalk` on `PATH` through a link into `~/.local/bin`:
+`scripts/package.sh` makes the same archive in `build/release/`. A checkout's
+`target/release/manytalk` serves too, while you work on ManyTalk itself: it has no kernel's corpus
+beside it, which the archive's layout gives the binary, and finds the checkout's `corpus/` instead
+for a project (slice WS-CC3; [the command line](cli.md#a-checkouts-binary)) — name it in the
+plugin's `manytalk` option (section 3.5). Outside a project it finds no image, where the archive's
+binary serves the `kernel.mtimage` beside it. Unpack the archive once under `~/manytalk`, point
+`~/manytalk/current` at the release's directory and put `manytalk` on `PATH` through a link into
+`~/.local/bin`:
 
 ```sh
 version=0.6.0                                   # the version in the archive's name
@@ -267,7 +287,10 @@ The install records the plugin in the project's `.claude/settings.json`, for eve
 the project. Project scope, so that an image starts only where an application is: a user-scope
 install would start one in every session. Claude Code asks for the option `manytalk` when the
 plugin is enabled; accept `manytalk`, or give the binary's path (also `--config manytalk=<path>`
-on the install, or `/config`).
+on the install, or `/config`). It asks for `watch` and `browser` too, both `off` by default:
+`browser` `on` (`--config browser=on`) opens the browser tools on the session's image in your
+default browser at each start (section 5). A plugin installed before an option leaves its
+placeholder unexpanded, which the binary takes as `off`.
 
 ### 3.6 The read-only tools allowed
 
@@ -442,7 +465,8 @@ server.
   started first holds the lock through the plugin's server, and `serve --project . --mcp` then
   serves read-only itself. To keep `/mcp` to one server, disable `plugin:manytalk:image` for the
   project in `/mcp`, which Claude Code remembers per project, and enable it again when you go
-  back to the plugin's own image.
+  back to the plugin's own image — but its hooks then fail at every prompt and every turn's end,
+  and `manytalk` gets no `checkpoint` either way unless you give it the hooks (section 5.1).
 - **A second Claude Code session** in the project attaches to the same server through the same
   `.mcp.json`: one image, one lock, each session in workspaces of its own.
 - **The browser beside.** Each workspace is a session row of the Processes view
@@ -461,13 +485,145 @@ server.
   files first) ends the server; Claude Code retries a dropped HTTP server five times, then marks
   it failed. A restart makes both tokens afresh, and the helper reads the new file: **Reconnect**
   in `/mcp` needs no edit.
-- **The browser on the plugin's image instead**: `manytalk mcp --web-port <n> --token-file <file>`
-  shares the stdio server's image with the browser tools ([the command line](cli.md#mcp)); the
-  plugin's server passes neither option, so that use needs a `.mcp.json` entry of the project's
-  own in place of the plugin.
+- **The browser on the plugin's image instead** (slice WS-CC3): the plugin's option `browser`
+  `on` (section 3.5) starts `manytalk mcp --browser on` — the browser tools on a free port of
+  127.0.0.1, sharing the stdio server's image, and your default browser opened on them once the
+  image serves —, so that you watch Claude's changes in the system browser with no server of your
+  own, and the plugin's hooks fire. The browser opens once per server: a restart of the image (a
+  crash or a hang, `/manytalk:rewind-image`) serves the page on a new token, and with port 0 a new
+  port, so the tab opened before no longer answers; **Reconnect** in `/mcp` starts the server
+  afresh and opens a new one. No token file is written, so no file holds the page's token for
+  Claude's tools to read; the launcher's command line shows it to local processes for a moment, as
+  `serve --open` does ([SECURITY.md](../SECURITY.md)). By hand, `manytalk mcp --web-port <n>
+  [--token-file <file>] [--open]` ([the command line](cli.md#mcp)): a fixed port, the URL in a file
+  that a restart rewrites — in a `.mcp.json` entry of the project's own, which then needs the hooks
+  of section 5.1 and, for the session's own project, the plugin's server off (section 5.1).
 - **Read-only**: `manytalk serve --project . --mcp --mcp-tools read --port 8796` lists 14 tools —
   browsing, the transcript, `image_info`, the diagnostics and `checkpoint`, which writes the change
   journal alone — and no request on `/mcp` evaluates, changes code or cancels (section 8).
+
+### 5.1 Hooks for an entry of your own
+
+The plugin's hooks call `checkpoint` and `notices` on `plugin:manytalk:image` alone (section 2). A
+session whose project is served through an entry of its own — a `.mcp.json` server of the
+project's, or one `claude mcp add` made — gets no automatic `checkpoint` at a turn's end or before
+a prompt, so no unit closes unless Claude calls `checkpoint` itself, and no `notices` reminder —
+nor, over stdio, the binding of its workspaces to the session's id that this hook brings (section
+12).
+
+**Prefer the plugin's options.** Since slice WS-CC3 the plugin's own entry serves what used to
+need an entry of one's own: a checkout's binary in its `manytalk` option
+(`<checkout>/target/release/manytalk`, which finds the checkout's corpus for a project, with no
+`--kernel`) and the browser tools with its `browser` option. Then no entry of your own is needed,
+and the plugin's hooks fire.
+
+An entry of your own is for what the options cannot say: another project directory than the
+session's (`--project <dir>`), or flags the plugin does not pass (`--kernel`, a fixed `--web-port`
+with `--token-file`, `--approve-in browser`, `--trace-file`, `--mcp-tools read`), and attaching to
+`serve --mcp` (section 5).
+
+- **Another directory than the session's.** Both servers start, the plugin's on the session's
+  directory and yours on its project; nothing needs to be off. Give yours the hooks below. (A
+  session's directory without `project.st` is served as the kernel image by a release binary; a
+  checkout's binary in the plugin's `manytalk` option has no kernel image beside it and fails
+  there, and then the plugin's hooks fail as below.)
+- **The session's own project, with other flags.** Both servers would serve the same project:
+  whichever starts first takes its lock (`build/mcp.lock`) and writes, and the other serves the
+  project read-only (section 5) — which one is not yours to choose, so `--approve-in browser`, say,
+  could sit on the read-only one while the plugin's server writes with `--approve-in any`. One of
+  the two must be off:
+  - **the plugin's server**, disabled for the project in `/mcp` (Claude Code remembers it per
+    project): the skills and `/manytalk:rewind-image` stay, but the plugin's hooks, which name
+    that server, then fail at every prompt and every turn's end (below); copy the hooks for your
+    entry. The way that keeps the skills.
+  - **or the plugin itself**, for you in this project: `claude plugin disable manytalk@manytalk
+    --scope local`, which turns a project-enabled plugin off for you alone. Its server, hooks,
+    skills and command go with it, so no hook fails and no skill is there; copy the hooks for your
+    entry.
+  - **or your entry**: back to the plugin's options.
+- **Attaching** (section 5) is the session's own project too: start `manytalk serve --project .
+  --mcp` before `claude`, and the plugin's server finds the lock held and serves read-only, as
+  section 5 says; started the other way round, the plugin's server writes and `serve` reads only.
+  Give `manytalk` the hooks, and keep or disable the plugin's server as above.
+
+The hooks for your entry go into the project's `.claude/settings.json`, with its own server name —
+here `manytalk`, section 5's entry; replace it with your entry's name:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "manytalk",
+            "tool": "checkpoint",
+            "input": { "intent": "stop", "backgroundTasks": "${background_tasks}" },
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "manytalk",
+            "tool": "checkpoint",
+            "input": { "intent": "prompt" },
+            "timeout": 5
+          },
+          {
+            "type": "mcp_tool",
+            "server": "manytalk",
+            "tool": "notices",
+            "input": { "client": "${session_id}" },
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Merge it into the file's `hooks` beside what is there; a `permissions` block stays as it is. What
+Claude Code's hooks page says ([hooks](https://code.claude.com/docs/en/hooks) and
+[MCP](https://code.claude.com/docs/en/mcp), read 2026-11-25):
+
+- **The server's name.** An `mcp_tool` hook's `server` is "Name of a configured MCP server"; for a
+  plugin-bundled server, "the scoped name `plugin:<plugin-name>:<server-name>` … not the bare
+  server key". A server of the project's `.mcp.json` or of `claude mcp add` is named as it was
+  configured: the key under `mcpServers`, or the name given to `claude mcp add` — `manytalk`
+  above, whose tools are `mcp__manytalk__<tool>`.
+- **A server that is not connected.** "If the server isn't connected at that point, the hook
+  fails": an MCP failure, which without `onFailure: "block"` is a non-blocking error — the prompt
+  goes on, the turn ends —, and the page says that a non-blocking error shows a "`<hook name>`
+  hook error" notice in the transcript "on events such as `PreToolUse`"; it names no silent skip.
+  On `Stop` "Claude Code waits for a connecting server before it calls the tool, for at most
+  `MCP_TIMEOUT` and within the hook's own `timeout`" (5 s here), and `onFailure` has no effect on
+  `Stop`. The page says nothing of a server disabled in `/mcp` in particular; such a server is not
+  connected, so the plugin's hooks then fail at every prompt and every turn's end, without effect
+  on the session. Whether Claude Code shows the notice for these two events is for the
+  administrator's session to confirm.
+- **Both sets firing.** "When a plugin is enabled, its hooks merge with your user and project
+  hooks"; "When an event fires, its matching hooks run in parallel"; and "If you define the same
+  handler in more than one settings file, it runs once. A plugin's or skill's copy of the same
+  handler stays separate." So where both servers run, the plugin's hooks and yours both run, in
+  parallel, each on its own server, and that is harmless: each `checkpoint` closes units of its
+  own server's project, or answers `recording: false` where its server keeps no change journal (a
+  directory served as the kernel image, a project served read-only), and each `notices` counts
+  only the workspaces of its own image.
+- **A duplicate.** The MCP page also says that a plugin's server is matched against yours "by
+  endpoint, so one that points at the same URL or command as an enabled server above counts as a
+  duplicate" and is not started: an entry of your own with the plugin's very command and arguments
+  would leave the plugin's hooks failing as above — check `/mcp`.
+- Claude Code "checks workspace trust before it runs any hook from a settings file", so the copy in
+  `.claude/settings.json` runs once the project is trusted; `/hooks` lists both sets. Whether the
+  failure notice shows on `Stop` and `UserPromptSubmit` is for the administrator's session to
+  confirm.
 
 ## 6. The workflow
 
@@ -493,6 +649,22 @@ The workflow skill teaches it; this is its outline (ADR-035 F).
   compiled) or a global it binds (`Smalltalk at:put:`) is the image's alone: `image_info` lists
   it among the changes not written and the next replies warn about it; saving it through
   `save_method` writes it.
+- **Code bound to a removed class** (ADR-021 C.6; slice WS-K43). A method keeps the binding of the
+  class it was compiled against (§28.6.2, §28.6.6): after `remove_class` and a `define_class` of
+  the name again, it still refers to the removed class, and nothing rebinds it by itself.
+  `remove_class` answers how many methods keep the removed class (`retiredReferences`, and a
+  warning), `define_class` of the name warns with their count, and `class_references` lists them
+  apart, under `retired` with `retiredTotal` and the removed `retiredVersion`; saving each again
+  with its source rebinds it. A new version (`newVersion: true`) rebinds the name's binding in
+  place: the code compiled before it refers to the new version.
+- **A class is the name it was defined under.** A class-side `name` answering another string is
+  legal Smalltalk and the application's own business (its `printString`, its code), never refused;
+  the tools, the change records, the journal and the files go by the defined name (`Behavior
+  nameOf:`), and saving or defining such a method warns so. The same holds for `class`, `isClass`,
+  `isMeta`, `instanceSide`, `package`, `category` and `comment`, which the tools read from the
+  class's own state. Every other message the tools send a class is still sent to it (a known
+  limit): a class-side `superclass`, which the reply warns of, `isValueClass` or
+  `addSelector:withMethod:` can mislead them.
 - **Files edited on disk** while the image runs — by hand, a checkout, Claude Code's own edit of a
   Tonel file or its `/rewind` — are not taken into the image (F.4), but noticed: a call whose
   target's file changed is refused `filesChanged`, and the image is rebuilt from the files by a
@@ -505,6 +677,13 @@ The workflow skill teaches it; this is its outline (ADR-035 F).
   at every turn's end, snapshots the project's files into the change journal (section 11).
 - **A stop or a crash** loses the image's state alone — objects, workspaces, handles, changes made
   by evaluation; the next start is a fresh image from the files (F.5).
+- **Packages**: `define_package` with the base `absent` defines one and writes its `package.st`;
+  on the base `list_packages` answered it redefines an existing package's comment and requirements
+  (an argument left out keeps the package's own; `null` removes the comment), refusing a
+  requirement no package meets and a requirement cycle, and asking you first when another writer
+  changed the package last. A package defined so is the application's at once: `image_info` lists
+  it among the project's packages and `run_tests` runs its tests by default; `remove_package`
+  takes it out again (slice WS-K42).
 - **Kernel code is read-only** under a project: a change to a kernel method, class or package is
   refused before effect, with the fix in its text; a new method on a kernel class is filed under
   an extension category of an application package (`*Greetings`) and lands in
@@ -593,7 +772,8 @@ as for a browser tab ([SECURITY.md](../SECURITY.md); ADR-035 D.1). An agent may 
 anything; under a project it may also write the application's sources, never the kernel's.
 
 **Over stdio** there is no credential: the channel is the pipes of the process Claude Code
-started. No port is bound and no token made unless `--web-port` asks (D.2).
+started. No port is bound and no token made unless `--web-port`, or the plugin's `browser` option
+(`--browser on`), asks (D.2).
 
 **Attached, two tokens** (D.3; the administrator's decision D119, question 9):
 
@@ -710,6 +890,10 @@ headers is unconfirmed: treat a debug log of an attached session as holding the 
 | A result saved to a file | Claude Code keeps a result over 50 000 characters in a file the model reads on demand: ask for less (a class rather than a package), or let Claude read the file. |
 | Standard error: `the image runs in process <pid> (supervised by process <pid>)` | The two processes of one server (section 11): the first holds the channel, the lock and, attached, the port and the tokens; the second serves the image. End the first to stop both; ending the second alone is a crash, which the first recovers from. |
 | Windows: the last Transcript lines missing, a lock taken over at the next start | Claude Code's stop ends the process 300 ms after closing its input (section 4); nothing written is lost. |
+| A hook error naming `plugin:manytalk:image` at every prompt or turn's end | The plugin's server is disabled in `/mcp`, failed, or not started as a duplicate of an entry of yours: its hooks cannot reach it (section 5.1). Enable it where no entry of yours serves the same project; else keep it off and live with the errors, or disable the plugin for yourself in the project (`claude plugin disable manytalk@manytalk --scope local`), losing its skills. |
+| `/mcp` shows the plugin's server failed, standard error `no image: …`, with a checkout's binary in the `manytalk` option | The session's directory has no `project.st`: a checkout's binary serves projects, and has no kernel image beside it for anything else ([the command line](cli.md#a-checkouts-binary)). Use a release binary there, or start the session in a project. |
+| With the `browser` option, the tab stopped answering | The image restarted — a crash, a hang or `/manytalk:rewind-image` — and serves the page on a new token: **Reconnect** in `/mcp` opens a new tab; the browser opens once per server (section 5). |
+| `manytalk mcp: … could not be opened` with the `browser` option | The default browser did not start (no browser, a headless machine): the server serves all the same; a `.mcp.json` entry of your own with `--web-port <n> --token-file <file>` gives you the URL in a file (section 5.1). |
 
 ## 10. Testing ManyTalk this way
 
@@ -827,6 +1011,27 @@ too — an evaluation that means to can reach past them. The limit there is Clau
 permissions and your settings: which tools and shells the session may use, and whether you let it
 run `evaluate` at all (section 8).
 
+**Who is one writer** (the administrator's decision D144; slice WS-MV7). A writer may overwrite its
+own code without being asked. The writer of Claude's change is the **Claude Code session** that made
+it: `open_workspace`'s `client`, which the workflow skill passes as Claude Code's session id (a
+UUID: anything else names no session). Every workspace of that session — a subagent's included — is
+the same writer, and so is the same session after `claude --resume` or after the image or its
+supervised child restarted, since the change journal names the session on every line and the image
+starts from it. A workspace opened without a `client` (or with a placeholder left unexpanded) is a
+writer of its own, as before. The `client` is Claude's argument, copied from the skill's text: over
+stdio — the plugin's own server — the image binds a workspace to the session id the plugin's prompt
+hook reports, which Claude Code fills in itself, so that a session forked with `--fork-session`,
+passing its parent's id, is told `clientRefused` and is a writer of its own; over HTTP (`serve
+--mcp`), before the hook first ran or with hooks off, the `client` is taken as given, and a fork is
+its parent's writer — a guard against mistakes, as the rest of this section, not against a model
+that sets out to get around it. Every tab of the browser page is one writer, **the browser**.
+Another Claude Code session, the browser, files changed on disk and the image's own code stay other
+writers: the checks below hold for them as they did. What stays per workspace: the notices (a
+workspace still hears of what another workspace of its session changed, and the gate still holds it
+once) and the base (a write on a base another workspace's change made stale is still refused
+`stale`); between tabs, likewise, the compare view still opens when another tab's change lands under
+your unsaved text.
+
 **What registers.** Every read naming a workspace registers what it read with the image's
 dependency registry: `method_source` the method, `describe_class` the class's header, comment and
 protocols, `list_classes` the package's classes, `list_packages` the packages, `implementors`,
@@ -837,35 +1042,40 @@ class an evaluation used — it registers with `watch` and drops with `unwatch`.
 read ones go, and the next notice says so. The registrations end with the workspace. An
 evaluation, a test run and an inspection register nothing.
 
-**An evaluation does not replace another writer's methods directly.** An evaluation or a test run in a
-workspace that would install or remove a method another writer changed last — you in the browser,
-another workspace — is refused inside the evaluation with `CodeChangeConflict`, naming the method
-and its writer, before anything changes; Claude reads the method and saves it with `save_method`
-on that base, which asks you (below). Nor can an evaluation name another writer or workspace for
-what it changes (`ChangeJournal writer:during:`, `origin:during:`, nor the binding's own
-`privateBind:` or `privateUnbind`). Since slice WS-MV3b the same holds for classes and globals: an
-evaluation that would define a class under the name of one another writer changed last, bind a new
-version over it, change its header, rebind or remove its name (`Behavior primDefine:`, `primBind`,
-`primUpdate:`, `Smalltalk at:put:`, `removeKey:`, `ValueClass named:…`, and its own `PackageManager
-apply:` of a class definition, a header change, a class's or a package's removal), or replace a
-class one of whose methods another writer changed last, is refused with `CodeChangeConflict`
-naming the class, the global or the method; Claude changes it with `define_class` or
-`remove_class`, which ask you. An actor an evaluation spawns changes code for that evaluation in
-every turn, and so does a future or a task it starts: their installs are checked as the
-evaluation's own. A method the workspace itself changed last, the image's build and a recovery are
-not affected; the notices still tell every other workspace of what an evaluation changes.
-Since D143 the **image's own code** counts as another writer's: what the build loaded and nobody
-changed since — without a project every package the image was built with, under a project every
-package that is not the application's — is refused to an evaluation that would replace or remove
-one of its methods or change, rebind or remove one of its classes or globals, naming it "the
-image's own code"; `save_method`, `define_class` and `remove_class` ask you, the dialog naming the
-build (under a project the kernel's code is refused to the tools anyway, B.5). New methods on its
-classes stay free, and the application's code follows the rules above.
+**An evaluation does not replace another writer's methods directly.** An evaluation or a test run in
+a workspace that would install or remove a method another writer changed last — you in the browser,
+another Claude Code session, a workspace that named no session — is refused inside the evaluation
+with `CodeChangeConflict`, naming the method and its writer, before anything changes; Claude reads
+the method and saves it with `save_method` on that base, which asks you (below). Nor can an
+evaluation name another writer or workspace for what it changes (`ChangeJournal writer:during:`,
+`origin:during:`, nor the binding's own `privateBind:` or `privateUnbind`). Since slice WS-MV3b the
+same holds for classes and globals: an evaluation that would define a class under the name of one
+another writer changed last, bind a new version over it, change its header, rebind or remove its
+name (`Behavior primDefine:`, `primBind`, `primUpdate:`, `Smalltalk at:put:`, `removeKey:`,
+`ValueClass named:…`, and its own `PackageManager apply:` of a class definition, a header change, a
+class's or a package's removal), or replace a class one of whose methods another writer changed
+last, is refused with `CodeChangeConflict` naming the class, the global or the method; Claude
+changes it with `define_class` or `remove_class`, which ask you. Since slice WS-K42 an evaluation
+is refused any redefinition of a package's record (`PackageManager apply:` of `PackageDefinition
+redefining:…`): `define_package` on the package's base does it, and asks you where another writer
+changed the package last. An actor an evaluation spawns
+changes code for that evaluation in every turn, and so does a future or a task it starts: their
+installs are checked as the evaluation's own. A method the workspace itself changed last, the
+image's build and a recovery are not affected; the notices still tell every other workspace of what
+an evaluation changes. Since D143 the **image's own code** counts as another writer's: what the
+build loaded and nobody changed since — without a project every package the image was built with,
+under a project every package that is not the application's — is refused to an evaluation that would
+replace or remove one of its methods or change, rebind or remove one of its classes or globals,
+naming it "the image's own code"; `save_method`, `define_class` and `remove_class` ask you, the
+dialog naming the build, and since slice WS-K42 so do `define_package` and `remove_package` of such a
+package's record (under a project the kernel's code is refused to the tools anyway, B.5). New
+methods on its classes stay free, and the application's code follows the rules above.
 
 **Notices.** When another writer changes something a workspace registered, the next reply to a
 call naming that workspace begins with `Notices:` — what changed, who changed it (the browser by
 its session, a workspace by its number, an evaluation) and when, and for a method its source now,
-within 2 000 characters, and its new base — before the call's own result. A notice is delivered
+within 2 000 characters, and its new base — for a class its definition, for a package defined or
+redefined its record (requirements and comment) — before the call's own result. A notice is delivered
 once a reply carrying it was sent whole within what Claude Code passes to the model: a successful
 reply within 45 000 characters (Claude Code saves one over 50 000 to a file), an error reply —
 the gate's refusal among them — within 9 500 (Claude Code keeps an error text over about 11 000
@@ -886,21 +1096,35 @@ not one per call. A write you approved passes the gate again when your answer re
 changed since is refused `stale`, never replaced unseen; the image compares the target once more
 in the turn that applies the write, so that a change landing in between is refused too.
 
-**Your approval.** When a write would replace a version another writer made — its latest change
-not that workspace's, whatever base the write names —, or re-create what another writer removed,
-the image asks you in a dialog: each target, who changed it and when, the difference from their
-version to Claude's for every target (40 lines in all) and one choice, **replace** or **keep**.
-Your answer goes to the image through Claude Code, not through Claude's tool calls, and it is good
-for that one write, the targets as you saw them; a call cancelled meanwhile writes nothing on a
-later yes. **replace** applies Claude's write; **keep** writes nothing, and Claude is told
-`declined` with the other version, to tell you and merge only if you want. Once Claude's version
-stands, its next write to the same target asks nothing. The record of who changed what last
-outlives a restart and a `rewind_image` (it is read from the change journal): after one, Claude is
-asked again even about what it wrote itself before. The same dialog asks you before a unit of the
-change journal closes over files that differ from the image (`checkpoint` with `accept`; section
-11), your answer bound to the files' contents as shown: a file edited again after the dialog is
-asked about again.
+**Your approval.** When a write would replace a version another writer made — its latest change not
+that Claude Code session's (or that workspace's, without a session), whatever base the write names
+—, or re-create what another writer removed, the image asks you in a dialog: each target, who
+changed it and when, the difference from their version to Claude's for every target (40 lines in
+all) and one choice, **replace** or **keep**. Your answer goes to the image through Claude Code, not
+through Claude's tool calls, and it is good for that one write, the targets as you saw them; a call
+cancelled meanwhile writes nothing on a later yes. **replace** applies Claude's write; **keep**
+writes nothing, and Claude is told `declined` with the other version, to tell you and merge only if
+you want. Once Claude's version stands, its next write to the same target asks nothing — from any
+workspace of the same Claude Code session. The record of who changed what last outlives a restart
+and a `rewind_image` (it is read from the change journal, the session before's included after a
+crash): after one, the same session's code is still its own, and your work and other sessions' are
+still asked about. The same dialog asks you before a unit of the change journal closes over files
+that differ from the image (`checkpoint` with `accept`; section 11), your answer bound to the files'
+contents as shown: a file edited again after the dialog is asked about again.
 
+- **Don't ask again for this session** (the administrator's decision D145; slice WS-MV7). For a
+  workspace a Claude Code session opened, the dialog — and the page, below — offers a third choice,
+  **replace, and don't ask again for this session**, as Claude Code's own permission prompts offer
+  "don't ask again": the write is applied, and that session then replaces other writers' versions —
+  yours in the browser, another session's, what came from disk — without asking, from any of its
+  workspaces. It never covers the **image's own code**, which still asks; it never opens the gate,
+  so the notices still come first; and it lasts while the session has a workspace open in this
+  image: it ends when the session's last workspace closes (the idle close after an hour included),
+  at a restart of the image or its supervised child — a grant is never restored, it fails closed —
+  and when you **Revoke** it in the page's **Approvals** view, which lists every grant in force. The
+  grant is your answer, given in the dialog or the page like any other; no tool call of Claude's
+  can make one. Under `--approve-in browser` it is given in the page alone. These limits are the
+  integrator's defaults, for the administrator to confirm or change.
 - **What the dialog cannot guarantee.** Claude Code lets an `Elicitation` or `ElicitationResult`
   hook answer a dialog, or change your answer, without showing it to you ([its MCP
   page](https://code.claude.com/docs/en/mcp#respond-to-mcp-elicitation-requests); [its hooks
@@ -916,11 +1140,14 @@ asked about again.
   2026-11-24), so a write that installs such a hook may pass unasked: prefer the default mode, or
   start auto-mode sessions with `--restricted`, where the classifier cannot approve those writes.
 - **Approve in the browser** (the administrator's decision D142; slice WS-MV3b). Where the browser
-  tools serve the same image — `manytalk serve --project --mcp`, or `manytalk mcp --web-port <n>
-  --token-file <file>` — every approval Claude asks for is listed in each tab too: a banner over the
+  tools serve the same image — `manytalk serve --project --mcp`, `manytalk mcp --web-port <n>
+  --token-file <file>`, or the plugin's `browser` option — every approval Claude asks for is listed
+  in each tab too: a banner over the
   tools says how many wait, and **Approvals** shows each one with the dialog's text, the
   difference, how long it stays answerable and **Replace** and **Keep** (**Accept the files** and
-  **Keep** for `checkpoint`'s accept). Answer in either place; the first answer decides, and the
+  **Keep** for `checkpoint`'s accept; for a workspace a Claude Code session opened also **Replace,
+  and don't ask again for this session**, whose grants the view lists under **Standing grants**,
+  each with **Revoke**). Answer in either place; the first answer decides, and the
   other is passed over — Claude Code's dialog stays open until you answer it too, and its answer
   then only lets the call go on with the page's. The page's answer comes from a tab's own session,
   which the image checks, and a tab needs the page's token: no Claude Code hook and no MCP tool call
@@ -930,8 +1157,10 @@ asked about again.
   image — code of Claude's running where the page's answer is taken (D143, above). **Keeping the
   token from Claude is your settings' part**: the plugin has no permissions of its own ([plugins
   reference](https://code.claude.com/docs/en/plugins-reference), read 2026-11-24), `manytalk mcp
-  --web-port` always writes the page's URL with its token to its `--token-file`, and `serve`
-  prints it in its serving line. Start the server in a terminal of your own, never through
+  --web-port --token-file` writes the page's URL with its token to that file, and `serve`
+  prints it in its serving line; with `--open` alone, the plugin's `browser` option among them, no
+  file holds it, and only the launcher's command line shows it, for a moment. Start the server in
+  a terminal of your own, never through
   Claude's shell, and deny Claude the token file and the shells in the settings the session runs
   under, as section 8 shows — for example `"Read(/path/to/page.url)"`, `"Bash"`, `"PowerShell"`
   under `permissions.deny` in the project's `.claude/settings.local.json`. Without such rules a
@@ -941,8 +1170,12 @@ asked about again.
   with `--web-port`, and on `serve --mcp`) the page's answer is the only yes: the dialog then
   offers `continue`, which waits up to a minute for your answer in the page, and `keep`, and a hook
   that answers the dialog can only decline. The dialog stays either way; the plugin's own server
-  serves no page, so the setting belongs in a project whose `.mcp.json` attaches to `serve --mcp`
-  ([section 5](#5-attaching-to-a-running-image)) or starts `manytalk mcp` with `--web-port`.
+  passes no `--approve-in` (its `browser` option serves a page, approving in either place), so the
+  setting belongs in a project whose `.mcp.json` attaches to `serve --mcp`
+  ([section 5](#5-attaching-to-a-running-image)) or starts `manytalk mcp` with `--web-port` or
+  `--browser on` — an entry of its own, with the hooks of
+  [section 5.1](#51-hooks-for-an-entry-of-your-own) and the plugin's server off for that project,
+  so that the entry with `--approve-in browser` is the one that writes.
 
 - **How it is asked.** On the call itself: under revision 2026-07-28 Claude Code's v2 runtime is
   answered with `input_required` and retries the call with your answer; in the legacy revisions the
@@ -976,7 +1209,9 @@ a watch task would then become a call Claude waits on, up to its ten minutes.
 (`open_workspace`'s `client`, which the workflow skill passes) it adds a reminder of counts and
 workspace numbers alone — "2 changes by other writers to code that workspace 3 depends on: call a
 manytalk tool naming the workspace" —, nothing when nothing changed. The session id is a name the
-model passes, not a credential: it chooses which workspaces are counted, nothing else.
+model passes, not a credential: it chooses which workspaces are counted and, since D144, which
+writer a workspace's changes are — a guard against mistakes, as the rest of this section, not
+against a model that passes another session's id on purpose.
 
 **What it does not cover.** Claude may act outside the image — a shell command, an edit of a file,
 an answer to you — on what it read before a change it has not been told of yet; the watch task

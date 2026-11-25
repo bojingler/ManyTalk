@@ -226,6 +226,20 @@ goes. The form is familiar: Iceberg's `.project` names its source directory the 
 kernel is the corpus the binary finds as `run` finds it (ADR-021 G.1's order: `corpus/` in the
 working directory, else next to the executable), or the one `--kernel <dir>` names.
 
+*Note (slice WS-CC3, 2026-11-25):* a binary Cargo built in a checkout,
+`<checkout>/target/<profile>/manytalk`, had no corpus to find and needed `--kernel` — which kept
+the Claude Code plugin's own server, which passes none, from serving a checkout's binary. After
+the two places of G.1's order comes a third, narrow on purpose: when the executable's directory
+(canonicalised) is `target/<profile>/` under a directory holding the workspace's `Cargo.toml` (a
+`[workspace]` table), `crates/manytalk/Cargo.toml` and `corpus/`, that `corpus/` is the kernel's
+(`session::find_corpus`, `session::checkout_corpus`) — for `--project` without `--kernel` alone,
+never for the kernel image `run`, `test`, `serve` and `mcp` build when they find none (the slice's
+review, m1: it would be written into any working directory). No `corpus/` further up the tree,
+beside another workspace, under a `CARGO_TARGET_DIR` elsewhere or a cross build's
+`target/<triple>/<profile>/` is taken; a `CARGO_TARGET_DIR` naming another checkout's `target/`
+takes that checkout's corpus. The build's message names a corpus found so (`… (the cargo
+checkout's that built this binary)`); [the command line](../cli.md#a-checkouts-binary).
+
 **B.3 The build reads several roots.** `manytalk build <root>… -o <image>` reads every root's
 packages and orders them all by their requirements; a package name in two roots is an error, as a
 name defined twice is today, and so is a method two files define, the boot plan's rule that B.5
@@ -1650,6 +1664,24 @@ nobody changed since, every package of the build that is not the application's �
 another writer's (the writer `image`): item 6 asks before the tools replace it, and an evaluation
 is refused it (WS-MV3b's notes, D143).
 
+*Amended 2026-11-25 by the administrator's decisions D144 and D145: the writer, and a grant for one
+session* (slice WS-MV7; its notes below). Item 6's "another writer" is no longer another workspace:
+**the writer of an MCP change is the Claude Code session that made it** — item 4's `client`,
+`${CLAUDE_SESSION_ID}` —, so that every workspace of one session, and the same session after `claude
+--resume` or a restart of the image or its supervised child, overwrites its own code without the
+dialog; the change journal's lines name the session (`client`, J.3), and the record of latest
+writers restored at a start (WS-MV3's m5) names it too, a crash's continued session keeping the
+session before's writers under its own. A workspace without a `client` — a UUID, bound over stdio to
+the session the plugin's prompt hook names (the review's m3) — is a writer of its own, as before;
+every tab of the browser page is one writer, the browser, by the same principle. The notices (item
+1) and the base (item 3) stay per workspace; another session, the browser, `disk` and D143's `image`
+stay other writers. Item 6's dialog gains a third choice for a workspace a session opened,
+**replace, and don't ask again for this session** (D145): a grant to that session to replace other
+writers' versions without asking while it has a workspace open in this image, given in the dialog or
+the page (the page alone under `--approve-in browser`) by the one answer path, listed and revocable
+in the page's Approvals view, never covering the image's own code, never opening the gate (item 2),
+never kept across a restart.
+
 *The test: does Claude learn of a change to something it took into account before it acts on it?*
 
 - **Before its next call that changes or runs code: yes**, for every change made before that call
@@ -2141,7 +2173,9 @@ B.7; the administrator's decision D119, questions 3 to 5).
   applicationPackages:` as a literal Array of Symbols; the `SourcesWriter` holds them
   (`applicationPackages`, `mayWrite:`). A package defined at run time counts as the application's:
   it is the application's when it is no package the image was built with (`Smalltalk packages`),
-  so the set needs no state that changes.
+  so the set needs no state that changes. *Amended by slice WS-K42 (2026-11-25):* the rules still
+  need none, but the names the writer answers — `image_info`'s, `run_tests`' default — now follow
+  the tools' definitions and removals (its implementation notes below).
 - **The writer's confinement and B.5's refusals.** The `SourcesWriter` writes the files of an
   application package alone: a kernel class's own file is left alone when an application's
   extension of it changes, a kernel package's `package.st` is a warning. `ToolSession` asks the
@@ -4630,7 +4664,9 @@ last commit); these notes 13:54. A.4 is amended above as built.
 7. *The hook's answer is the hook's JSON*, `{}` when nothing changed — the no-op output of the
    hooks page — rather than no content, so that the hook never reads an empty answer as a failure.
 8. *`define_package` takes `base: "absent"`*: a package that exists is refused by the manager
-   anyway; `remove_package`'s base comes from `list_packages`.
+   anyway; `remove_package`'s base comes from `list_packages`. *Amended by slice WS-K42
+   (2026-11-25):* on the base `list_packages` answered, `define_package` redefines an existing
+   package — its comment and requirements — as K.4 item 3 has it (its implementation notes below).
 9. *The watch option is a string*, `on` or `off`, without `options` (which keeps a plugin from
    loading before Claude Code v2.1.271); the binary takes `true` and `false` too and a placeholder
    left unexpanded as `off`, so that the server starts all the same.
@@ -5840,3 +5876,759 @@ write, so that no reader meets half of one. `tests/supervisor.rs`'
 `a_supervised_child_leaves_its_parents_trace_file_alone` forces the window: a child started on a
 trace file holding half a line, or no trace at all, serves and leaves it untouched (the binary
 before the fix refused it, exit 2).
+
+## Implementation notes of slice WS-MV7 (2026-11-25)
+
+The administrator's decisions D144 ("Every writer should be able to overwirte its code without
+approval. Maybe we need some writer identification for that.", choosing "Claude Code session
+(Recommended)") and D145 ("approve all" for one Claude Code session, "just like the basic
+permission system works as well"), K.4 amended above. Begun 2026-11-25 00:36 on main e8a87a3f;
+these notes 01:13.
+
+**What was built.**
+
+- **The writer** (D144). `SystemChange class >> writerNameOf:clients:` names the writer the checks
+  compare: an MCP workspace's word (`workspace w…`, `evaluation in workspace w…`) stands for the
+  Claude Code session that opened it, `Claude Code session <id>`, where the client table names
+  one, else for the workspace; every tab's (`browser session 3`, its evaluations) is `browser`;
+  any other is its session word (`disk`, `image`, `mcp`). The table — workspace word to client,
+  the first naming standing — has three holders, fed together by `McpEndpoint >>
+  noteClient:ofHandle:` at `open_workspace` and for the old workspaces the change journal names at
+  a start: the endpoint (`writerNameOf:`, used by `othersOf:for:` and the record's new `name`),
+  the notifier's service (`SystemChangeNotifier class >> client:ofWorkspace:`, refused to a
+  workspace's evaluation; `isAnotherWriter:than:` asks the service, `isSameWriter:as:`, when both
+  words are workspaces', its own turns compare in place) and the journal's recorder
+  (`McpJournal >> client:ofWorkspace:`). `clientOf:` now drops a placeholder left unexpanded
+  (`${…}`).
+- **The journal and the restore** (WS-MV3's m5). A line whose writer is a workspace a session
+  opened carries `client` (`McpJournal >> clientOfWriter:`); the host's reader takes it as a
+  common field — visible ASCII, at most 128 bytes, anything else stopping the reading
+  (`read::client_field`) — and `read::last_writers` hands it on. `restoreWriters:` notes each
+  entry's client for its old handle, so that a new workspace of the session is the same writer,
+  and restores the install point's record too (`SystemChangeNotifier class >> restoreWriters:`,
+  where none is known), so that an evaluation is refused another writer's version after a restart
+  as before it. A session a crash continued, or a rewind recovered, starts from the session
+  before's writers under its own (`read::last_writers_after`): before, a crash in the session
+  after a clean stop lost them, and nobody was asked about the code the session before wrote.
+- **The browser** (the brief's item 3). Every tab of the page is one writer, the browser — read as
+  following from D144's principle, for the administrator to see: the user is one writer across
+  their tabs as a Claude Code session is across its workspaces. It is what the writer checks see:
+  a workspace's write over any tab's version asks, the dialog naming "the browser (session n)",
+  and a workspace's evaluation is refused it.
+- **The grant** (D145). `McpApproval` is grantable for an overwrite asked for a workspace a session
+  opened (`beGrantable`, the endpoint's `isGrantableFor:`): a third choice, `grantWord` with
+  `grantMeaning`, in the dialog's enum under `--approve-in any` and on the page's board (six
+  choices); `decisionIn:` reads it as `#grant`, and `decide: #grant` is a yes that grants
+  (`isGranting`). Every answer path ends in `approves:targets:yours:`, which records the grant once
+  the approved write applies with its targets as shown (`grantFor:`); `settle:decision:answer:for:`
+  goes by the approval's decision, and `takeBrowserAnswer:` takes `#grant` for a grantable approval
+  and `#revoke` for a grant. A grant — numbered on the approvals' counter, kept in memory alone —
+  lets the session's writes skip the question for every other writer's version but the image's
+  own code (`ungranted:for:`), from any of its workspaces; it ends at the page's Revoke
+  (`revokeGrant:by:`), when the session's last open workspace closes (`endGrantsWithoutWorkspace`,
+  in `close:`) and at the endpoint's stop. The listener's `ApprovalBoard` keeps the grants
+  (`granted:`, `grantEnded:how:`, `grants`, `revoke:by:`, its answer taking `#grant` only where the
+  record offers it, `clear` ending them), `HttpServer` relays them (`grantGiven:`,
+  `grantEnded:how:`, `standingGrants`, `revokeGrant:presenting:`, the last from a live tab alone),
+  and `ToolSession` answers `grants` in `approvals.list` and `approvals.subscribe`, pushes the
+  `granted` and `grantEnded` events and takes `approvals.revoke { grant }`. The page
+  (`web/mt-approvals.js`) shows the third button and **Standing grants** with **Revoke**
+  (`grantText`, `shownGrants`); `WebAssets` regenerated.
+- **Tests.** `McpEndpointTest`: `testEveryWorkspaceOfOneClaudeCodeSessionIsOneWriter` (two
+  workspaces of one session overwrite each other's code without a dialog, by save and by
+  evaluation; another session, a workspace without a client and two that passed the placeholder
+  are asked; the notices stay the workspace's), `testTheSameSessionIsTheSameWriterAfterARestart`
+  (a new endpoint, its record restored as the host hands it: the session's own code unasked, an
+  entry without a session and a tab's asked, the evaluation refused the tab's, another session
+  asked), `testTheTabsOfThePageAreOneWriterAndStayAnotherOne`,
+  `testAGrantLetsOneSessionReplaceOtherWritersVersionsUnasked` (the grant by the dialog, later
+  overwrites unasked behind the gate, the image's code still asked, another session asked and
+  offered its own, no grant without a session, Revoke from a live tab alone, a grant by the page,
+  the restart knowing none) and `testUnderTheBrowserSettingTheGrantIsGivenInThePageAlone` (the
+  dialog's grant word declined, the page's grant, the grant ending with the session's last
+  workspace); `SystemChangeNotifierTest >> testTheWriterIsTheClaudeCodeSessionAndEveryTabIsOne`;
+  `McpJournalTest >> testALineNamesTheClaudeCodeSessionOfItsWorkspace`; `ToolSessionTest >>
+  testGrantsAreListedGivenAndRevokedFromTheTab`; `HttpServerTest >>
+  testAGrantIsGivenAndRevokedOnlyByALiveTab`; `read.rs`'
+  `the_last_writers_carry_the_claude_code_session_their_lines_name`; `tests/journal.rs`'
+  `the_same_claude_code_session_replaces_its_own_code_after_a_restart_unasked` (a clean stop and a
+  new start, as `claude --resume` makes them, then a crash: the session unasked, another session
+  and a workspace without one asked); `tests/serve.rs`'
+  `a_grant_is_given_listed_and_revoked_in_the_browser_page` (end to end over `serve --mcp
+  --approve-in browser`); the browser check's default leg sees no standing grant.
+
+**Departures and readings, each with its reason.**
+
+1. *The notices and the base stay the workspace's* (the brief: "the record keeps the workspace
+   too, for the notices' text, but the conflict check compares writers"). Two workspaces of one
+   session may be two subagents that know nothing of each other: a workspace still hears of what
+   another of its session changed, the gate holds it once, and a write on a base that change made
+   stale is still refused `stale`. What D144 removes is the dialog.
+2. *Between tabs the compare view stays.* It opens when another tab's change lands under unsaved
+   text, which is the page's form of the base's check — what `stale` is for a workspace —, not an
+   approval; tabs never asked each other otherwise. Rebasing the editor onto the other tab's
+   version without the compare view would let an old unsaved text replace the user's newer save
+   unseen; it is listed below, for the administrator's word.
+3. *A placeholder names no session.* A skill whose `${CLAUDE_SESSION_ID}` was not substituted
+   passes the placeholder itself; two sessions doing so would be one writer, so `clientOf:` keeps
+   none, and the workspace is a writer of its own (the hook's `notices` count, keyed by the same
+   client, loses nothing: an unexpanded hook argument is another placeholder).
+4. *The client is the model's word.* A session that passed another session's id would be that
+   session's writer: within D143's reading — the guards are against mistakes, not against a model
+   that sets out to get around them —, stated in SECURITY.md and the skill ("pass this session's
+   id and no other").
+5. *The first naming stands*, in each of the three tables: a workspace's session cannot be renamed.
+   A direct request to the notifier's service (WS-MV6's class: `classVarNamed: 'Service'`) can name
+   only a handle nobody named, and every workspace is named before its first call, an old one at
+   the start before any workspace opens; `client:ofSession:` and `restoreWriters:` join WS-MV6's
+   list.
+6. *The install point's record is restored too*, beyond the endpoint's: without it an evaluation
+   after a restart could replace an application method another writer changed before it, since the
+   notifier recorded no writer (and under a project it is no image code). Only where no writer is
+   known, so that a change made after the start is never overwritten by the journal's word.
+7. *A grant is the session's while it works in this image*: it ends when no open workspace of the
+   endpoint is the session's — C.4's idle close after an hour included —, which fails closed; a
+   session that opens a workspace later is asked again. Read so from D145's "for as long as the
+   session lives in this image", the image knowing a session only by its open workspaces.
+8. *A grant is offered only where a session is named*: a workspace without a `client` has no
+   session to grant. It covers every other writer's version but the image's own code — the
+   browser's, another session's, what `adopt_changes` took in from disk —; `checkpoint`'s accept
+   and `adopt_changes`' own approval are never grantable.
+9. *The grant is recorded when the user's yes is taken for its write* — the targets as the user
+   saw them —, just before the write is applied (whose base may still refuse it), not at the
+   answer: where a target changed meanwhile, nothing is recorded, and the new question offers the
+   grant again (corrected by the review, n4).
+10. *Grants are numbered on the approvals' counter*, under the endpoint's prefix (WS-MV3b's n1), so
+    that a grant's number never names an approval on the page, and a page that outlived a
+    restart finds no grant of the old child's.
+11. *A hook that answers the dialog can choose the grant*, as it can choose `replace`: the dialog's
+    limit (WS-MV3's M3) holds for it too; under `--approve-in browser` the dialog offers no grant.
+
+**Checks** (the Mac, no timed runs; 2026-11-25 01:25). The image suite once on a fresh image under
+the reference executor (2 060 tests: 1 930 passed, 130 skipped, 0 failed); `Mcp-Server`,
+`Web-Server`, `Web-Tools` and `Kernel-Tests`' `SystemChangeNotifierTest`, `CodeRegistryTest` and
+`PackageManagerTest` under the parallel executor (401, 0 failed; under the reference executor before
+the last corpus change too); `cargo test -p manytalk` for the unit tests (126), `--test mcp` (18),
+`--test serve` (40), `--test journal` (6) and `--test supervisor` (17); clippy for macOS and
+`x86_64-pc-windows-msvc` with the tests, rustdoc, rustfmt; the browser legs `''` (its
+`approvals.ok` with no standing grant) and `--two-tabs` on throw-away servers (2 of 2);
+`tools/plugin_check.py` (10 of 10); `tools/tests` (587); `manytalk lint corpus`; `web/embed.py
+--check`; `tools/docs_check.py`; `cli_doc_check`.
+
+**For the administrator.**
+
+- *Not built* (D144's option text): a plugin setting for a fixed writer name for all of one's
+  sessions, so that every Claude Code session of one person would be one writer. It would be a
+  `userConfig` option passed as the `client` (or beside it); it widens what one writer is, and the
+  grant with it. Listed for the administrator's word.
+- *Not built*: between tabs, rebasing an editor under unsaved text onto another tab's change
+  instead of the compare view (departure 2).
+- *D145's defaults*, for the administrator to confirm or change: the image's own code still asks;
+  a grant is not kept across a restart; it never opens the gate.
+- *For the administrator's Claude Code session* (no agent ran Claude Code): that
+  `${CLAUDE_SESSION_ID}` in the workflow skill's text is the same after `claude --resume`, that the
+  prompt hook's `${session_id}` is that same id (the stdio binding of the review's m3 rests on it),
+  that after `--fork-session` a workspace opened with the parent's id is told `clientRefused` once
+  the hook ran, and that the dialog shows the third choice of the enum.
+
+### After the review (2026-11-25 01:50)
+
+The review asked for M1 before the merge and for m1 to m3 fixed or stated; its probes are tests
+now.
+
+- **M1: a keep stands before the grant.** `approves:targets:yours:` checked the grant before it read
+  the call's own answer: with two approvals of one session pending, a grant given on one let the
+  other's write through on its retry answered `keep`, its approval left on the page, and so did the
+  model's repeated call after the page's no. The answer is read first now (`answeredApprovalOf:`):
+  a keep declines the write and its approval leaves the page whatever grant covers it; a question
+  asked before a grant and unanswered is applied under it, withdrawn from the page.
+  `testAKeepStandsBeforeTheGrant` (the dialog's keep, the page's no, the withdrawn question).
+- **m1: the record outlives sessions that change nothing.** A new session restored its writers from
+  `previous/1`'s lines alone, and the start record's writers were never journaled, so one session
+  without changes erased the record. The host now carries them into the new session's first line,
+  a new kind `writers` at seq 1 in unit 0 (`Journal >> carry_writers`, as many as fit half a line's
+  limit; `read::check_writers`, `last_writers` reading it under the later lines), so the guide's
+  "outlives a restart" holds over any number of sessions. `journal.rs`'
+  `the_latest_writers_outlive_sessions_that_change_nothing` (a tab's save still the browser's, a
+  session's still its own, after two empty sessions), and `tests/journal.rs`' restart test with two
+  empty sessions.
+- **m2: `image_info` names no workspace's `client`.** Another session's id names its writer; only
+  `open_workspace` answers a workspace's own. `testImageInfoNamesNoWorkspacesClient`.
+- **m3: a fork copying its parent's id.** `client` is the model's argument, copied from the skill's
+  text, so a session forked with `--fork-session` would pass its parent's id and be its parent's
+  writer, grant included. Over **stdio**, where the channel's one client is one Claude Code session,
+  the image now binds a workspace to the session id the plugin's `UserPromptSubmit` hook names
+  through `notices` — Claude Code's own `${session_id}`, which the model does not write
+  (`channelClient`, the latest the hook named): a workspace opened after it with another `client` is
+  a writer of its own and is told so (`clientRefused`, `boundClientOf:`). **The limit**, stated in
+  SECURITY.md, the guide and the skill under D143's reading: over HTTP (`serve --mcp`), where every
+  holder of the token is one client (D.3) and nothing ties a request to a session, before the hook
+  first ran, with hooks off, or where its `${session_id}` is not substituted, the `client` is taken
+  as given, and a fork shares its parent's writer. `testAWorkspaceIsBoundToTheSessionTheHookNamed`.
+- **n1**: only a UUID names a session (`McpEndpoint class >> isSessionId:`), so that
+  `$CLAUDE_SESSION_ID` or `unknown` is a writer of its own (`testOnlyASessionIdNamesASession`).
+- **n2**: an approval whose targets are all the image's own code offers no grant
+  (`isGrantableFor:others:`; `testAnApprovalOfTheImagesCodeAloneOffersNoGrant`).
+- **n3**: a replay notes its line's `client` for its workspace before it writes
+  (`noteClientOfLine:`), so that the replayed line names the session too, though its workspace wrote
+  nothing before the unit recovered to.
+- **n4**: `McpWorkspace`'s comment says that its client decides the writer; the dialog under
+  `--approve-in browser` names the grant, the page's alone; departure 9 corrected above; and
+  `tests/journal.rs`' `the_writers_after_rewind_image_are_the_units_and_a_replay_names_its_session`
+  (the same session unasked after `rewind_image`, another session and a workspace of its own asked,
+  the replayed line's `client`).
+- **m5, the re-check's** (2026-11-25 02:05): the channel kept the first id the hook named, so after
+  `/clear` or a `/resume` inside the same Claude Code process — the hook then names another session
+  — that session's workspaces were refused their client and the hook counted none of their notices.
+  The binding is the latest id the hook named now; a workspace opened under the earlier id stays
+  that id's writer. `testTheBindingMovesWithTheSessionTheHookNames`.
+
+- **The batch check's failure** (2026-11-25 02:50): `testAFullFeedLeavesAGapEntryAndTheReplySaysSo`
+  counted 101 for 100 once, in the image suite under the verifying binary at 15 workers with
+  `MANYTALK_GC_STRESS=10000`. Not the feed's bound: the counting queue has one producer, the
+  notifier's turns, and each value is put or counted once. The test flushed the notifier as soon as
+  it saw the evaluation's hundredth binding, but a binding's record is sent after the binding, from
+  the evaluating process; a flush between the two publishes the advance as a gap of 1 — by design,
+  "more notices, never fewer" (WS-MV1's review) — and the record comes after it, both counted. A
+  probe (an evaluation binding 300 times, flushed after each binding it sees, a counting queue large
+  enough) showed 300 records and 9 to 16 gap marks in each of five runs at 15 workers. The test no
+  longer flushes there (the reply's own settling flushes after the evaluation returned) and settles
+  the notifier before its feed subscribes; 25 runs of `Mcp-Server` under the verifying binary at 15
+  workers with the stress passed before the fix and after it (the failure needs the whole suite's
+  timing).
+
+Checks of the fixes (2026-11-25 01:58): the image suite once on a fresh image (2 065 tests: 1 935
+passed, 130 skipped, 0 failed); `Mcp-Server`, `Web-Server`, `Web-Tools` and `Kernel-Tests`'
+notifier, registry and manager tests under the reference and the parallel executor (406 each, 0
+failed); `cargo test -p manytalk` for the unit tests (127), `--test mcp` (18), `--test serve`
+(40), `--test journal` (7) and `--test supervisor` (17); clippy for macOS and
+`x86_64-pc-windows-msvc`, rustdoc, rustfmt; `tools/plugin_check.py` (10 of 10); `manytalk lint
+corpus`; `tools/docs_check.py`; `cli_doc_check`; `web/embed.py --check`.
+
+## Implementation notes of slice WS-K42 (2026-11-25)
+
+Two findings of an application session that works on its project through the tools: no tool changed
+a package once defined — `define_package` took `base: "absent"` alone (WS-MV3's departure 8), so a
+package's comment and `#requires` were edited by hand, which the server then reported as
+`filesChanged` —, and a package defined during a run joined `image_info`'s `applicationPackages` and
+`run_tests`' default set only at the next start, although B.4 counts it as the application's. Both
+complete what this record states (K.4 item 3 names "`define_package` of an existing package" among
+the writes that carry a base); no decision of the administrator was needed. Begun 08:14 on main
+31ed66a5; these notes 08:43.
+
+**What was built.**
+
+- **`define_package` on the package's base redefines it** (`McpEndpoint >> definePackage:`). The
+  base is the one `list_packages` answers; `absent` defines a new package as before, and `absent`
+  for a package that exists stays refused `stale`. On a base the endpoint checks it
+  (`refusesBase:of:for:`), asks the user where another writer changed the record last
+  (`approves:targets:yours:`, the dialog's difference from their record to the one the call would
+  leave, `proposedRecordOf:for:`), and asks `code.definePackage` with `redefine: true` under the
+  expectation it read before the check (`expectationsOf:`), so that the manager's turn compares the
+  record once more. The reply carries the package's new base, and since this slice a definition's
+  reply does too. The gate holds the call as every write (it was among K.4 item 2's tools already).
+- **`code.definePackage { …, redefine: true }`** (`ToolSession >> redefinePackage:args:id:`): under
+  a project a kernel package is refused (`kernel`, B.5); `requires` or `comment` absent keeps the
+  record's value (`null` requires nothing, or removes the comment), read from the record just before
+  the request; one `PackageManager apply:` of `PackageDefinition redefining:requires:comment:`; the
+  answer `{ name, epoch, change }`; after a change the `package.st` is written (`syncPackage:`).
+  Without `redefine` a name the registry holds stays refused, so the browser's New package… — which
+  sends no `redefine` — never redefines one; its calls are unchanged.
+- **The manager's turn** (`PackageManager >> applyPackageRedefinition:`): notFound for a package the
+  registry does not hold; refused, before effect, for a requirement it does not hold or one that
+  would make the package require itself (`requirementCycleOf:through:`, the cycle named: "Shapes
+  requires Geometry, which requires Shapes"); the record replaced by one of the given requirements
+  and comment and the record's own policies — a package of the image may be `#classic` —;
+  `#noChange` when the record would stay as it is (no record, no journal entry, no file written).
+  Inside a transaction the request is refused as every request to the manager is.
+- **A package's state carries its comment** (`PackageManager >> priorStateOfPackage:`; since the
+  review, n1, below): the journal's prior state of a package and the expectation a write carries
+  were `{ #package. name. requires }`, so a comment changed between a base's check and the turn, or
+  since a journal entry was made, would have passed; both are now `{ #package. name. requires.
+  comment }`.
+- **The application's packages follow the tools** (`SourcesWriter >> noteApplicationPackage:`,
+  `forgetApplicationPackage:`). The writer stays the one source of the names, which every session
+  asks before every change and for `test.run`'s default (the front's own and the list it forwards to
+  a workspace's evaluator), and `image_info` reads through its session. Under a project a package
+  joins the names when its `package.st` is written after a definition or a redefinition
+  (`syncPackage:`) and leaves them with its removal (`packageRemoved:`). The host's names are kept
+  apart (`project`), so that a project's package removed and defined again joins again.
+- **The tests.** `PackageManagerTest >> testAPackageIsRedefinedInPlaceThroughTheManager` (the record
+  replaced, the policies kept, `#packageChanged` published, `#noChange`, notFound, an unknown
+  requirement, a cycle through another package and the package itself, a transaction, the value);
+  `ToolSessionTest >> testRedefinesAPackagesRequirementsAndComment` (the comment alone, the
+  requirements alone, the comment removed, `noChange`, the `package.st` each time, every refusal, a
+  call without `redefine` refused) and
+  `testUnderAProjectTheApplicationsPackagesFollowItsDefinitions` (a kernel package refused, the
+  names and the forwarded list after a definition and a removal, a kernel package and an unknown one
+  never joining); `McpEndpointTest >> testDefinePackageOnItsBaseRedefinesIt` (both redefinitions,
+  the stale and mistyped bases, the manager's refusals, a kernel package under a project, workspace
+  B's notice — `packageChanged`, who, the record, the base — and A's none, a comment changed after
+  the check refused in the turn), `testRedefiningAnotherWritersPackageAsksTheUser` (the dialog's
+  difference, keep, replace on the retry; a package the image was built with asking without a
+  project, the dialog naming the build) and
+  `testTheApplicationsPackagesFollowDefinePackageAndRemovePackage` (`image_info` and `run_tests`'
+  default after `define_package` and after `remove_package`);
+  `McpJournalTest >> testAPackagesRedefinitionIsALineThatSaysSo`; the host's
+  `journal::read::tests::a_packages_redefinition_is_its_latest_change`.
+
+**The change kind: `#packageChanged`, a new one.** A redefinition is a package's record changed in
+place, as `#classChanged` is a header's change in place beside `#classDefined`. Publishing
+`#packageDefined` again would have told every consumer that a package came into being that was there
+already: the dependency registry would notify the workspaces that registered the package's classes
+(`CodeAspect`: a definition touches the record, the packages, the classes and the package; a
+redefinition touches the record, the packages and the package, its classes being as they were), the
+notices would read "defined" for a package Claude may have just read, and the journal's latest
+writers could not tell a definition from a change. The new kind needed: `SystemChange` (`kinds`,
+`advancesOf:` — no epoch advance, as the other package kinds —, `isPackageChange`), `CodeAspect`,
+the notices (`wordsOfChange:` "redefined"; a package's definition or redefinition now carries the
+record's text and its base, `addPackageVersionOf:`), the journal (`McpJournal` writes `redefines:
+true` into the `packageDefinition` line of a redefinition and nothing into a definition's, so old
+lines read as before; the replay maps it to `redefine`, `argumentsOfChange:`; the host's reader
+takes the key and an installed `packageChanged` record, and names the latest writer of a redefined
+package with that kind), and the page (`CLASS_KINDS`, `PACKAGE_KINDS` and `changeSubject` in `web/`,
+their mirror in `tools/browser_check.py`, `WebAssets` regenerated: a tree refresh, as a package's
+definition gets).
+
+**Why no new route is open to an evaluation** (WS-MV6, the re-check of 2026-11-24 23:37; corrected
+after the review, below). The new change form is one: a workspace's evaluation, through its own
+`PackageManager apply:` of `PackageDefinition redefining:…`, changed the record of another
+workspace's package unasked, a package the image was built with, and under a project a kernel
+package's, which the tool refuses — before the slice an evaluation changed no existing package's
+record. It is refused now, before the request, at the class-level checks of an evaluation's changes
+(`PackageManager class >> redefinitionConflictOfEvaluation:`, `CodeChangeConflict` pointing to
+`define_package`), as its removal of the image's class is. The notifier's set of the application's
+packages (`SystemChangeNotifier applicationPackages:`, which the host's setup sends and a
+workspace's evaluation is refused) is not touched, and need not grow: its one use,
+`isImagePackage:`, counts as the image's own code only a package the image was built with
+(`Smalltalk packages`), so a package defined at run time is never the image's code whatever the set
+holds. The names that grow are the sources writer's, and they grow only on the front's own path — a
+definition or redefinition through `ToolSession` asks `syncPackage:`, a removal `packageRemoved:` —
+and only within what is already true: a name joins only for a package the registry holds that is the
+application's anyway (one the host named, or one that is no package the image was built with), and
+leaves only once the registry no longer holds it; a name of the host's joins again as soon as the
+registry holds its package again, however it was defined (`rejoinProjectPackages`, the review's n2).
+So whoever sends the writer those requests changes, for a package the registry holds, no decision of
+the kernel's rules — `ToolSession >> isKernelPackage:among:` and the writer's `mayWrite:` treat
+every package of the host's and every run-time package as the application's, as before the slice,
+and a package of the kernel never joins —, only the report and the default selection of tests. The
+one difference is a package of the host's while the registry holds none of that name, after its
+removal: the tools then take the name for the kernel's, so that a refusal for a package that does
+not exist reads `kernel` rather than `notFound`. No request was added to the notifier's protocol;
+the writer's new methods only add or drop names under those guards.
+
+**Readings, each with its reason.**
+
+1. *The redefinition is a `PackageDefinition` that says so* (`redefines`), not a new code change
+   class: the manager's one dispatch stays `applyPackageDefinition:`, and the journal's line stays a
+   `packageDefinition` whose reader needed one optional key. Its requirements and comment are given
+   whole — the session fills an absent argument from the record —, so the journal holds the record
+   the change made and a replay remakes it exactly.
+2. *An absent argument keeps, `null` clears.* The tool's schema lets `null` through for any type;
+   `requires: null` (or `[]`) requires nothing, `comment: null` removes the comment.
+3. *A package the image was built with is the image's own code without a project* (D143, extended to
+   a package's record: `McpEndpoint >> isImagePackageRecord:`), so its redefinition through the
+   tools — and its removal, which `remove_package` already guarded by the same approval — asks the
+   user, the dialog naming the build, as `define_class` of such a class does; an evaluation is
+   refused any redefinition (the review's M1). Under a project none asks: the kernel's records are
+   refused before effect (B.5) and the application's are its own; asking first would have the user
+   approve a write that is then refused.
+4. *The plain definition's answer is unchanged* (`{ name, epoch }`): the browser and its tests read
+   it so; the redefinition's adds `change`.
+5. *A package defined by an evaluation's own `PackageManager apply:` does not join the names*: no
+   file is written for it (F.3), and the names follow what the tools wrote. It is the application's
+   for B.5's rules all the same — and since the review (n2) a name of the host's it defines again
+   joins them again, so that it is never the kernel's while it exists.
+6. *A package's record changed on disk is still not taken in* (WS-MV5's `adopt_changes` and the
+   page's Load from disk… leave `package.st` to a restart): a redefinition of a package whose
+   `package.st` differs on disk is refused `conflict` like any write of a target whose file changed.
+   Left as it was.
+
+Checks (2026-11-25 08:52; targeted, the integrator's batch runs `scripts/check.sh`): `Mcp-Server`
+(109), `Web-Tools` (147) and `Web-Server` (103) under the reference and the parallel executor, 0
+failed; `Kernel-Tests`' `PackageManagerTest`, `PackageTest`, `SystemChangeNotifierTest`,
+`CodeRegistryTest` and `ClassDefinitionTest` under both (105 each, 0 failed); the image suite once
+on a fresh image (2 073 tests: 1 943 passed, 130 skipped, 0 failed); `cargo test -p manytalk` for
+the unit tests (128), `--test mcp` (18) and `--test journal` (7); clippy, rustdoc and rustfmt for
+`manytalk`; `manytalk lint corpus`; `tools/plugin_check.py` (10 of 10, its generated files written);
+`tools/docs_check.py`; `cli_doc_check`; `web/embed.py --check`; `test_browser_check`.
+
+### After the review (2026-11-25 09:41)
+
+The independent review of 44d87f12 (merge after M1), each finding with its fix:
+
+- **M1, an evaluation redefined a package's record unasked.** `conflictOfEvaluation:` listed no
+  `#packageDefinition`, so a workspace's evaluation could `PackageManager apply:` a redefinition of
+  another workspace's package (`#packageChanged`), of `Kernel-Tests` without a project — the image's
+  own code by reading 3 — and of `Kernel-Objects` under a project, which the tool refuses as the
+  kernel's. A workspace's evaluation or test run is now refused any redefinition before its request
+  (`PackageManager class >> redefinitionConflictOfEvaluation:`, `CodeChangeConflict` pointing to
+  `define_package`), unconditionally: the notifier keeps no writer of a package's record to ask by,
+  and before the slice no evaluation changed an existing package's record at all. An evaluation's
+  definition of a new package stays its own.
+  `McpEndpointTest >> testAnEvaluationDoesNotRedefineAPackagesRecord` (another workspace's package,
+  `Kernel-Tests`, the image class's removal as the control, a new package allowed) and
+  `testAnEvaluationDoesNotRedefineAKernelPackagesRecordUnderAProject`, the review's probes.
+- **n1, a replay's prior state left out the comment.** A replayed comment-only redefinition would
+  have overwritten a comment changed since. A package's state is now `{ #package. name. requires.
+  comment }` (`priorStateOfPackage:`), in the journal's prior state and in a write's expectation
+  alike, so the replay is refused `stale` where either differs; the expectation's own comment entry
+  for packages, which this slice had added, is gone (a class's is unchanged). A journal line of a
+  package change written before this fix names the older state and is refused on replay.
+  `McpJournalTest >> testAReplayedRedefinitionExpectsTheRecordsComment`.
+- **n2, a removed package of the host's.** Made right where it exists: a name of the host's that a
+  removal dropped joins the writer's names again as soon as the registry holds its package again —
+  defined again through the tools or by an evaluation's own `apply:` —, checked when the names are
+  asked (`SourcesWriter >> rejoinProjectPackages`, a request to the registry only while such a name
+  is missing), and the writer writes its files meanwhile (`mayWrite:`). Stated exactly where it does
+  not: while the registry holds no package of that name, the tools take the name for the kernel's
+  (the class comment and "Why no new route" above).
+  `McpEndpointTest >> testAProjectsPackageRemovedIsTheApplicationsAgainOnceDefinedAgain`, the
+  review's third probe.
+- **n3, the tab's path and the replay end to end.** A tab's `code.definePackage` with `redefine` is
+  recorded under the tab's writer, `browser session N`, as the same tab's `code.save` is — the
+  writer every tab's change carries, which the notifier and the endpoint take as the browser's
+  (D144) —: nothing to fix.
+  `ToolSessionTest >> testATabsPackageRedefinitionIsRecordedAsItsOtherChanges` over a durable
+  session; `tests/journal.rs`
+  `a_packages_redefinition_is_replayed_only_while_its_record_is_as_it_was` (a redefinition, the
+  crash, `replay_entry` refused while the comment differs and applied once the record is as it was,
+  the `package.st` written again).
+
+Checks of the fixes (2026-11-25 09:49): `Mcp-Server` (113), `Web-Tools` (148) and `Web-Server`
+(103) under the reference and the parallel executor, 0 failed; `Kernel-Tests`' package and change
+tests under both (105 each, 0 failed); the image suite once on a fresh image (2 078 tests: 1 948
+passed, 130 skipped, 0 failed); `cargo test -p manytalk` for the unit tests (128), `--test mcp`
+(18) and `--test journal` (8); clippy, rustdoc and rustfmt for `manytalk`; `manytalk lint corpus`;
+`tools/plugin_check.py` (10 of 10); `tools/docs_check.py`; `cli_doc_check`; `web/embed.py --check`.
+
+## Implementation notes of slice WS-CC3 (2026-11-25)
+
+Begun 08:14 on branch `ws-cc3` from main 31ed66a5; these notes 08:36. Two observations of an
+application session that served its project through a server entry of its own: the plugin's hooks
+(`hooks/hooks.json`, J.5, K.4 item 7) name `plugin:manytalk:image` alone, so such a session got no
+automatic `checkpoint` and no `notices`; and `manytalk mcp --web-port` opened no browser where
+`serve --open` does (ADR-021 G.4). The entry of its own was needed because a checkout's
+`target/release/manytalk` found no corpus (B.2's note above) and because the plugin's entry could
+not start the browser tools. No decision of the administrator's was needed.
+
+**What was built.**
+
+- **`manytalk mcp --open`** beside `--web-port`: once the browser tools serve, the default browser
+  is launched on their URL with `serve --open`'s launcher (`serve::open_browser`; macOS
+  `/usr/bin/open`, Windows `cmd.exe /d /c start` from the system directory, ADR-024 B.3), standard
+  error naming the port, never the token; a launch that fails is a note. The URL carries the page's
+  token and the launcher's argument is visible to local `ps` for a moment (SECURITY.md), so it is
+  opt-in, as `serve`'s. **Once per command** (`mcp::OpenBrowser`): the first supervised child's
+  first image alone opens it — a child restarted after a crash or a hang (its start line names the
+  restart, J.6) and the image a `rewind_image` restarts in the same child (J.7) open nothing,
+  though their listener has a new token (and with port 0 a new port), which standard error says,
+  naming the token file or saying that the URL is in no file.
+- **`--token-file` optional with `--open`.** The file's readers, read for this: a script or test
+  that connects to the page (`tests/mcp.rs`, `tests/supervisor.rs`) and the person after a restart,
+  since the browser opens once; neither the plugin, the skills nor the image read it. So
+  `--web-port` needs `--token-file` or `--open`, and `--token-file` or `--open` without the browser
+  tools is a usage error (exit 2). Without the file no file holds the page's token, which suits
+  the guide's advice to keep the page's token from Claude (D142's browser approval).
+- **`--browser on|off`**, the plugin's flag: `on` is `--web-port 0 --open` in one word, a
+  `--web-port` given beside it keeping its port; `off` is neither and undoes nothing given. Read as
+  `--watch` is (WS-MV3's departure 9: a string the plugin's `.mcp.json` always passes, `true` and
+  `false` taken, a placeholder left unexpanded `off`; `mcp::parse_browser`).
+- **`serve --mcp --open`** had it already: `announce` opens after the serving line, and under
+  `--project --mcp` the supervisor announces once, when its first child serves, the restarted
+  child serving the same URL (J5 (b)). Now tested so.
+- **The plugin's option `browser`** (`off` by default), passed as `--browser
+  ${user_config.browser}`; its text: "on or off (the default). On: the image also serves the browser
+  tools (the system browser, workspaces, the Transcript, the processes) on a free port of 127.0.0.1
+  and opens your default browser on them once the session's image serves, so that you watch
+  Claude's changes as it makes them and work beside it. The page's address carries its token, which
+  the browser's launch shows other local processes for a moment: leave it off on a shared machine.
+  After the image restarts (a crash, /manytalk:rewind-image) the page no longer answers; reconnect
+  the server in /mcp to open it again." The `manytalk` option's text names a checkout's binary too.
+  `tools/plugin_check.py` knows the option and the argument.
+- **A checkout's binary finds its corpus** (B.2's note): `default_kernel` through
+  `session::find_corpus`, the order kept; `ensure_image` unchanged (the review's m1, below).
+- **The test knob `MANYTALK_OPEN_STUB=FILE`**: `--open` launches nothing and appends the URL it
+  would open to the file (created 0600), so that the tests count the opens; a debug build's alone
+  since the review (m2).
+- **The hooks for an entry of one's own**: the guide's section 5.1 gives them to copy into the
+  project's `.claude/settings.json` with the entry's server name, from Claude Code's hooks and MCP
+  pages (read 2026-11-25): an `mcp_tool` hook's `server` is "Name of a configured MCP server", a
+  plugin's in the scoped form `plugin:<plugin>:<server>`, a project's `.mcp.json` server or one
+  `claude mcp add` made by its own name; a hook whose server "isn't connected" fails — an MCP
+  failure, non-blocking without `onFailure: "block"`, which has no effect on `Stop`; the page names
+  a transcript notice "`<hook name>` hook error" for events such as `PreToolUse` and no silent
+  skip —; plugin hooks merge with the project's and a matching event's hooks run in parallel, a
+  plugin's copy of a handler kept apart. Since the review (M1) the guide says when an entry of
+  one's own is for: another directory, where both servers run and both sets of hooks are harmless,
+  or other flags for the session's own project, where one of the two servers must be off, and
+  which and at what cost; the plugin's options come first.
+
+**Departures and readings, each with its reason.**
+
+1. *The browser opens once, also across a rewind.* The brief asked for once across the
+   supervisor's restarts; a rewind restarts the image in the same child (J.7) with the same
+   consequence — a new token —, and one rule is easier to state than two. Without a token file the
+   page is then reached again by reconnecting the server, which opens the browser afresh.
+   Reopening after a restart where no file holds the URL was weighed and left to the administrator.
+2. *The child decides, by its start line.* The first child opens; a restarted one, whose start
+   line names the restart, does not: no new field in the start line, and the URL with its token
+   never crosses the pipe. `serve --project --mcp`'s parent, which holds the URL, opens it itself.
+3. *`ensure_image`'s corpus followed the checkout rule too* — withdrawn after the review (m1): a
+   checkout's binary in a directory without `project.st` then wrote a kernel image of 17 MB into
+   it. It fails there again, naming the places it looked; a release binary serves the
+   `kernel.mtimage` beside it and writes nothing.
+4. *The checkout is recognised by its files, not by its name or its git directory*: the
+   workspace's manifest with a `[workspace]` table and `crates/manytalk/Cargo.toml` beside
+   `corpus/`, under the executable's `target/<profile>/`.
+
+**What the record does not settle, for the administrator's Claude Code session** (its steps in the
+workspace's scratch, outside the repository; no agent ran Claude Code): the plugin's entry with
+`browser` `on` and a checkout's binary in `manytalk` opening the browser and firing the hooks;
+whether Claude Code shows a hook error at every prompt with the plugin's server disabled; a
+project's own entry with the copied hooks closing units (`image_info`'s journal).
+
+**Tests.** The parser's (`cli::tests::parses_mcp_open_and_browser`: `--open`, `--browser` and its
+placeholder, the token file's rule, the refusals), `OpenBrowser`'s once-rule, the stub's file,
+the checkout rule found and not found over a fake layout (`project::tests`) and on the binary Cargo
+built (`tests/project.rs`, from a directory without `corpus/`), `--browser on` over real processes
+with a stub opener — one open on the page's URL, which serves the page, none after a
+`rewind_image` nor after the child's crash, the token on no line of standard error
+(`tests/supervisor.rs`) — and `serve --project --mcp --open` across a restart (one open);
+`tools/plugin_check.py`'s test of the option and its argument.
+
+**Checks** (2026-11-25 08:44): `cargo test -p manytalk` for the unit tests (131), `--test cli`
+(4), `--test project` (6), `--test mcp` (18), `--test serve` (40) and `--test supervisor` (18);
+clippy for macOS and `x86_64-pc-windows-msvc`, rustdoc, rustfmt; `tools/plugin_check.py` (10 of
+10) and its tests with `cli_doc_check`'s; `tools/docs_check.py`; `cli_doc_check`.
+
+### After the review (2026-11-25 09:13)
+
+The review asked for M1 before the merge and m1 to m3 and n1 to n4; what changed (begun 09:02):
+
+- **M1: an entry of one's own on the session's project races the plugin's server.** Both take
+  `build/mcp.lock` (`ProjectLock::take_or_mark`) and whichever starts first writes, so an entry
+  chosen for `--approve-in browser` could be the read-only one. The guide's section 5.1 now puts the
+  plugin's options first (a checkout's binary in `manytalk`, `browser` `on`: no entry of one's
+  own), keeps an entry of one's own for another directory — both servers run, both sets of hooks
+  harmless — or for other flags on the session's project, where one of the two must be off: the
+  plugin's server in `/mcp` (the skills stay, its hooks fail at every prompt and turn's end), the
+  plugin for oneself in the project (`claude plugin disable manytalk@manytalk --scope local`, its
+  skills gone with it), or the entry. Nothing claims the plugin's server read-only but where the
+  lock makes it so (`serve` started first, section 5). The administrator's steps say the same.
+- **m1: no kernel image written into any directory.** The checkout rule left `ensure_image`
+  (departure 3 withdrawn): outside a project a checkout's binary fails again with the error naming
+  every place it looked; under a project it builds into `<project>/build/` as before.
+- **m2: the stub is a debug build's.** `MANYTALK_OPEN_STUB` is compiled under `debug_assertions`
+  alone, and refuses a link or anything but a regular file at its path; the shipped binary has no
+  such knob. `tests/supervisor.rs`' open-once test is ignored in a release build, and the `serve`
+  restart test leaves `--open` out there, each saying so.
+- **m3: the URL's shape is checked before any launcher.** `serve::open_browser` launches only
+  `http://127.0.0.1:<port>/?token=<32 hex digits>` (port 1 to 65535), on every platform, before
+  the stub too: the image's setup answers the URL, and application code runs before it (B.7).
+  `only_the_page_url_shape_is_launched` tests the refusals (another scheme or host, no or a zero
+  port, a path, a token of another length, trailing text, options, a newline).
+- **n1** `McpStdio`'s comment names `--open`; **n2** development.md says the stub covers every
+  `--open`; **n3** the guide quotes what the hooks page says of a server that "isn't connected"
+  and leaves a disabled one's notice to the administrator's session; **n4**
+  `the_working_directory_the_executable_and_kernel_come_before_the_checkout` tests the order
+  (`session::find_corpus_from`) and `--kernel` first, the integration test says when and why it
+  skips, and the rule's documents note that a `CARGO_TARGET_DIR` naming another checkout's
+  `target/` takes that checkout's corpus.
+
+Checks of the fixes (2026-11-25 09:12): `cargo test -p manytalk` for the unit tests (132), `--test
+cli` (4), `--test project` (6), `--test mcp` (18), `--test serve` (40) and `--test supervisor`
+(18), and `--release --test supervisor` (the open-once test ignored, as said); clippy at the
+default features in debug and release and for `x86_64-pc-windows-msvc`, rustdoc, rustfmt;
+`tools/plugin_check.py` (10 of 10) and its tests with `cli_doc_check`'s; `tools/docs_check.py`;
+`cli_doc_check`. `McpStdio`'s comment is the one corpus change (n1, at the review's request).
+
+## Implementation notes of slice WS-K43 (2026-11-25)
+
+Two findings of the TESSERA session (its finding 2 of 2026-11-24 22:56 and its observation of
+2026-11-25 00:4x): a class whose class side overrides `name` was stranded for the code tools, and
+`class_references` did not find code still bound to a removed class. No decision of the
+administrator was needed; the integrator chose to keep the override legal (D6) over refusing it
+before effect. Begun 2026-11-25 08:14 on main 31ed66a5; these notes 08:54.
+
+**What was built.**
+
+- **The defined name** (ADR-021 C.5, C.6; §28.6.6). `Behavior class >> nameOf: aBehavior`
+  answers the name a class was defined and bound under — its NAME slot's Symbol, `'Foo class'` for
+  its metaclass, what `Behavior >> name` answers — through the new primitive `behaviorNameOf`,
+  which takes the class as its argument and sends it nothing (the sibling of WS-MV3b's
+  `objectClassOf`; last in the kernel table, mt-tx's registry 281 with 152 transactional — 285
+  and 156 with the review's four —,
+  `corpus/PRIMITIVES.md`, a Level 0 guard as `objectClassOf` is). A selector on Behavior would
+  not do: the class's own class side could override it again. `Behavior >> name` and
+  `Metaclass >> name` stay as they were: what an application's `name` answers, and its
+  metaclass's after it, is its own business.
+- **The sweep**, in commits of its own. Every place where the code tools, the change records and
+  the files take a class's name reads it through `nameOf:`: ToolSession (`isRetiredClass:`, the
+  class lookups `classNamed:` and `classNamed:identityHash:`, `code.classes`' entries and
+  duplicates, `code.class`, `definitionOf:` and the export's headers and paths, `code.findClass`,
+  `code.references`, the replies' texts, the inspector's and the stack's `className`, the
+  headers' updates and stale checks), SourcesWriter (the class file's path, its header extras, the
+  warning), PackageManager (`isRetired:`, the removal's `removeKey:`, every result's `className`,
+  the rename check, the subclasses' names, the journal's prior state, `classesInPackage:`, the
+  selector index), `SystemChange`'s, `MethodSave`'s and `MethodRemoval`'s `className` (the
+  records' keys, D144's writers, the journal's lines and replay), SystemChangeNotifier,
+  CodeAspect's references, `Class`'s conflict checks and error texts, `Behavior >>
+  isCodeModifyingCaller:`, and `SystemDictionary >> classNamed:` and `allClasses`. The in-image
+  compiler too (a separate commit): ScopeAnalyser's `className` — the model's class, which the
+  assembling primitive compares with the class's NAME slot, so that a save into a class with the
+  override was refused "the model is compiled for …" — and its chain's names, BoundaryRules' and
+  Recompiler's sorts. McpEndpoint and the journal's host take the names the records carry, now
+  the defined ones; recovery reads the files, which carry them.
+- **The warning.** A save of a class-side `name` (`code.save`, `nameWarningsOf:in:`) and a
+  definition or a new version whose class side defines it (`code.defineClass`,
+  `addClassWarningsOf:into:`) warn that the class may answer another name than its defined one
+  and that the tools, the change records and the files go by the defined name. Never refused.
+- **Code bound to a removed class.** `code.references` (`class_references`) walks once
+  (`referencesTo:binding:`) and answers, beside the methods holding the name's bound binding, the
+  methods whose literal frame or a block's holds a retired binding of the name
+  (`isRetiredBinding:of:current:`: a `{ key. value }` binding of that key whose value is a class of
+  that defined name, other than the bound one), under `retired` — paged as the methods are since
+  the review, each row with `retiredVersion { name, version, identityHash }`, under which `describe_class` reads the
+  removed version —, `retiredTotal` and `retiredText`: saving such a method again with its source
+  rebinds it. The three keys come only when there are such methods; a name no class is bound to
+  is answered so too while a method holds a retired binding of it, `notFound` otherwise.
+  `code.removeClass` answers `retiredReferences` (and a warning when there are any) and
+  `code.defineClass` of a name another linked class had warns with their count and the fix
+  (`retiredReferencesText:of:bound:`). Nothing rebinds by itself (§28.6.2).
+- **How C.5 rebinds.** `classBind` (`mt_interp::primitives::system::class_bind`) rebinds a bound
+  name in place: the existing binding object takes the new class as its value (`rebind`). The
+  methods compiled before a new version hold that binding, so they refer to the new version and
+  are listed among the bound references — a new version leaves no retired binding. Only a removal
+  (`globalRemove`, which takes the table's entry out and leaves the binding its value) followed by
+  a definition (`prepare_global_binding`, a fresh binding) does. ADR-021 C.5 and C.6 say so now.
+- **Tests.** `ToolSessionTest >> testAClassWhoseClassSideOverridesNameIsEditedByItsDefinedName`
+  (defined with the override and a method under a sources writer: the reply's name, the warning,
+  no "no class named", the file's name and header, `code.classes` and `code.class` not retired,
+  the export, a save, the class-side `name` saved again with its warning, the override removed,
+  the class removed with `retiredReferences` 0; `nameOf:` of the class and its metaclass beside
+  their own `name`), `testAnswersTheMethodsBoundToARetiredVersionApart` (a method and a
+  class-side block naming the class; the removal's count and warning; the retired rows with the
+  removed version; the definition's warning; a bound reference beside them; `limit`; a method
+  saved again moved to the bound ones; a new version keeping them bound), the updated
+  `testAnswersTheReferencesToAClassThroughItsBlocks` (a removed class's referrer answered under
+  retired, `notFound` once none is left) and `testRemovesAClassWhichStaysListedRetired`;
+  `PackageManagerTest >> testTheManagerGoesByTheDefinedNameOfAClassThatOverridesName` (the
+  results, the records' className, `isRetired:`, `versionOf:`, `classNamesInPackage:`,
+  `classNamed:`, a method change, a header edit, the removal; `nameOf:`'s refusals);
+  `McpEndpointTest >> testClassReferencesShowsTheMethodsOfARemovedClassWithTheirFix` (over MCP:
+  `remove_class`'s count, `define_class`'s warning on the removed class's base,
+  `class_references`' retired list and text, a save again); `tests/journal.rs`'
+  `a_class_whose_class_side_overrides_name_is_written_recovered_and_replayed_by_its_defined_name`
+  (the file and warning, a crash recovered to the files with the class, the offered save
+  replayed onto it, the override and the class removed, the journal's records naming the class).
+
+**Departures and readings, each with its reason.**
+
+1. *`corpus/PRIMITIVES.md`, not `corpus/Web-Server/PRIMITIVES.md`.* The brief names the latter;
+   the kernel table's contract is the former, where `objectClassOf` is, and `interp.rs`' and
+   `level0.rs`' contract tests read it.
+2. *`Behavior class >> nameOf:` in Kernel-Objects*, beside `Behavior >> name`, rather than beside
+   `SystemChange class >> classOf:`: every package that names classes loads after
+   Kernel-Objects, and `Behavior nameOf: aClass` reads as what it answers. Its receiver is
+   `Behavior`, a kernel class whose class side the tools never let an application change.
+3. *The sweep reached past the brief's list* where the edit needed it: the in-image compiler (a
+   save into the class was refused without it), `SystemDictionary >> classNamed:` (SourcesWriter
+   finds the class to write by it) and `allClasses`, and the error texts of `Class` and `Behavior`
+   that a tool's refusal carries. Instantiation errors and `printOn:` are left to the class's own
+   `name`: they are the application's.
+4. *The removal's count is always answered* (`retiredReferences`, 0 included): "how many methods
+   refer to the class" has an answer when it is none. The references' retired keys come only when
+   there are any, so that a reply without them is what it was.
+5. *`code.defineClass` looked for retired references only when another linked class had the
+   name*, to spare every ordinary definition the walk over every method. Since the review the walk
+   is a primitive's and costs a few milliseconds, and every definition and new version looks.
+6. *Corrected by the review (its m1).* These notes said first that the other reflective selectors
+   decide no lookup by themselves and could stay. They do: a class-side `isClass ^ false` made
+   every write answer `notFound`, `package ^ #'Kernel-Objects'` under a project wrote no file and
+   refused every change as the kernel's, `class` and `instanceSide` sent saves and their records to
+   another class and its file, and `comment` and `category` were written into the file. They are
+   fixed by the same rule below; `superclass` and the rest of the reflective protocol are the known
+   limit stated there.
+
+**The review's fixes** (2026-11-25 09:5x to 10:3x; the integrator's review of 39ce6483).
+
+- **m1, a class's own state.** Behavior's class side reads it without a message to the class:
+  `classOf:` (the `objectClassOf` primitive of WS-MV3b, no new one), `isClass:` and `isMeta:`
+  over it, `instanceSideOf:` and `classSideOf:` (a metaclass's messages are Metaclass's, the
+  kernel's, so `soleInstance` sent to one is safe), and `packageOf:`, `categoryOf:`, `commentOf:`
+  through three primitives whose receiver plays no part, `behaviorPackageOf`,
+  `behaviorCategoryOf`, `behaviorCommentOf` (the class's PACKAGE, CATEGORY and COMMENT slots; no
+  existing path reads them without a message to the class). The sweep, a commit of its own:
+  where the tools sent a class `isClass`, `isMeta`, `class`, `instanceSide`, `package`,
+  `category` or `comment` they ask those readers — ToolSession, SourcesWriter, PackageManager,
+  SystemChange, MethodSave, MethodRemoval, SystemChangeNotifier, CodeAspect, CodeRegistry,
+  `Class`'s checks, SystemDictionary (`classNamed:`, the boot's initialize, the bindings'
+  announcements), McpEndpoint's targets and replays, ScopeAnalyser. The warning covers
+  `ToolSession class >> ownStateSelectors`: `name`, `class`, `isClass`, `isMeta`,
+  `instanceSide`, `package`, `category`, `comment` and `superclass`. Test: `ToolSessionTest >>
+  testAClassSideOverrideOfItsOwnStateMisleadsNoTool`, the review's probes over eight overrides,
+  without a project and under one.
+- **The known limit, a follow-up** (stated exactly since the re-check's n6). The tools read a
+  class's name, class, kind, sides, package, category and comment without a message to it; *every
+  other message the tools send a class* is still sent to it, so a class-side override of any of
+  them can mislead the tools as `name` did. Two examples the re-check confirmed: a class-side
+  `isValueClass ^ true` makes `define_class` answer `refused` while the class is bound and
+  `describe_class` then raise; a class-side `addSelector:withMethod:` makes `save_method` report
+  success while nothing is installed and no file is written. Others: `superclass` — which the
+  header the tools render, the classifier's comparison and the in-image compiler's chains take
+  —, `withAllSuperclasses` and `allInstanceVariableNames` (which send `superclass` to the class),
+  `subclasses`, `methodDictionary`, `includesSelector:`, `compiledMethodAt:`, `removeSelector:`,
+  `instanceVariableNames`, `classVariableNames`, `classSideDeclarations`, `instanceShape`,
+  `protocolOf:`. Fixing it means a reader per selector or a
+  reflective mirror of the class's slots for the whole protocol, through the compiler and
+  Behavior's own chain walks: a slice of its own. Until then a definition or a save of a
+  class-side `superclass` warns that the tools may follow it; the others warn of nothing.
+- **n1, the walk.** The primitive `methodsHoldingBindingsNamed` (`Behavior class >>
+  methodsHoldingBindingsNamed: aSymbol`) walks the class table's method dictionaries and literal
+  frames, nested blocks included, and answers the methods holding a global binding of a key as
+  behavior, selector, binding triples; it allocates nothing before its answer, so no safepoint
+  comes in it and every dictionary is read in one published version, and it copies nothing.
+  `code.references` and `code.removeClass`'s count take it: two walks in 20 ms in a release
+  build, where the Smalltalk walk over copies of every method dictionary and frame took 866 ms.
+- **n2.** The retired rows are paged by the same `from` and `limit` as the methods.
+- **n3.** One method's texts are singular ("1 method refers … whose binding its compiled code
+  keeps … save it again"); the name warning names the defined name once ("the class may answer
+  another name than Tag, the name it was defined under").
+- **n4, the page.** The browser's Class references shows the retired rows after the methods,
+  marked retired (*bound to a removed Foo*), the answer's `retiredText` as the list's note; More
+  and the list's keys go over both lists (`web/mt-browser.js`, `WebAssets` regenerated).
+- **m2.** `docs/web-tools.md` says what `code.references`, `code.removeClass`, `code.defineClass`
+  and `code.save` answer now.
+- **m3.** `tests/journal.rs`' test passes its workspace's handle to every call instead of
+  `Mcp::workspace`, which probed it with `list_packages` (about 20 s each on the debug binary):
+  18 s, where it took 115 s.
+- **Found on the way.** `Behavior isClass:` answers true for a metaclass, as `Behavior >> isClass`
+  does (the inspector told a metaclass an identity object), and the sweep's tidying had dropped
+  the parentheses of `(Behavior isClass: bound)` before a keyword message on the next line in
+  PackageManager's refusal of a bound name; both fixed in a commit of their own.
+- **The re-check's n5** (11:1x). `methodsHoldingBindingsNamed` walked the whole class table and
+  so handed an evaluation the class an abandoned definition leaves there — neither bound nor
+  linked, `Smalltalk classNamed:` nil —, which the evaluation could then instantiate and run;
+  likewise, plausibly, a class another writer is still defining. The primitive itself now skips a
+  behavior whose class is not linked (the root, or held by its superclass's SUBCLASSES:
+  `classBind` links and binds in one publication, and neither a removal nor a new version
+  unlinks, so linked is what the image's paths reach), asked once a method of it matched. Test:
+  `ToolSessionTest >> testAnAbandonedDefinitionIsNeverAnsweredByTheReferencesWalk`, the
+  reviewer's probe, under both executors.
+- **Checks after the fixes** (targeted, the Mac): Mcp-Server, Web-Tools, Web-Server and
+  Kernel-Tests under both executors (1397 tests: 1380 passed, 17 skipped, each); the image suite
+  on a fresh image (2071 tests: 1941 passed, 130 skipped); `tests/mcp.rs` (18) and
+  `tests/journal.rs` (8); the primitive table's, the contract's and mt-tx's registry tests;
+  clippy for mt-interp, mt-tx and manytalk's targets, rustdoc for mt-interp and mt-tx; `lint
+  corpus`; `web/embed.py --check`; the browser legs `--edit` and `--menus`; `test_browser_check`;
+  `docs_check.py`, `cli_doc_check.py` and `plugin_check`.
+
+**Checks** (targeted, the Mac), before the review: Mcp-Server, Web-Tools, Web-Server and
+Kernel-Tests under both executors (1396 tests: 1379 passed, 17 skipped, each); the image suite once
+on a fresh image (2070 tests: 1940 passed, 130 skipped); mt-interp's primitive table and contract
+tests and mt-tx's registry test; `manytalk`'s `tests/mcp.rs` (18) and `tests/journal.rs` (8, the
+new one about 115 s on the debug binary); clippy for mt-interp, mt-tx and manytalk's targets and rustdoc for
+mt-interp and mt-tx; `manytalk lint corpus`; the browser legs `--edit` and `--menus`;
+`docs_check.py`, `cli_doc_check.py`, and `plugin_check --write` (the tools reference and the
+evals' table regenerated) and its check.

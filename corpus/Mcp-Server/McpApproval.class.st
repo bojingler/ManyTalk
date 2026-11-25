@@ -4,11 +4,13 @@ The dialog (elicitationParamsFor:): form mode — the target, who changed it and
 
 diffFrom:to: is a line difference by the longest common subsequence (at most diffLinesCompared lines a side; longer texts are shown cut instead), the changed lines with one line of context, - for theirs and + for yours.
 
-The browser page (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b). The endpoint numbers me when it keeps me (number:, its count: a name, never my nonce) and, where a listener serves browser tabs on the image (beServedByPage), publishes my board record (boardRecord: the number, kind, workspace, its session number, the tool, the dialog's text, the page's choices, when I was asked and expire, wall clock) for the page's Approvals view; the dialog's text then names me there. The page's answer reaches me as the dialog's does — decide:by:, the endpoint settling a held call at once and keeping the decision for a retry otherwise; the first answer decides (decidedBy says whose). Under --approve-in browser (beBrowserOnly) the dialog's choices are continue and keep (dialogChoices): its continue is #continue (decisionIn:), which holds a retry for the page's answer up to the endpoint's browserHoldMillis (holdUntil:), and anything else is the no — a hook that answers the dialog can decline, never approve."
+The browser page (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b). The endpoint numbers me when it keeps me (number:, its count: a name, never my nonce) and, where a listener serves browser tabs on the image (beServedByPage), publishes my board record (boardRecord: the number, kind, workspace, its session number, the tool, the dialog's text, the page's choices, when I was asked and expire, wall clock) for the page's Approvals view; the dialog's text then names me there. The page's answer reaches me as the dialog's does — decide:by:, the endpoint settling a held call at once and keeping the decision for a retry otherwise; the first answer decides (decidedBy says whose). Under --approve-in browser (beBrowserOnly) the dialog's choices are continue and keep (dialogChoices): its continue is #continue (decisionIn:), which holds a retry for the page's answer up to the endpoint's browserHoldMillis (holdUntil:), and anything else is the no — a hook that answers the dialog can decline, never approve.
+
+The grant (the administrator's decision D145; slice WS-MV7). An overwrite's approval asked for a workspace a Claude Code session opened is grantable (beGrantable): its choices gain a third, grantWord — replace, and don't ask again for this session — with grantMeaning, in the dialog's enum and on the page's board (six choices); the dialog's answer with it, under --approve-in any, or the page's #grant, is decide: #grant — a yes that also grants (isGranting) —, which the endpoint records once the write applies (McpEndpoint >> grantFor:). Under --approve-in browser the dialog offers no grant: it is the page's alone."
 Class {
 	#name : #McpApproval,
 	#superclass : #IdentityObject,
-	#instVars : [ 'nonce', 'kind', 'tool', 'argumentsText', 'workspaceHandle', 'targets', 'message', 'choices', 'expires', 'serverRequestId', 'call', 'theirs', 'decision', 'number', 'workspaceNumber', 'browserOnly', 'served', 'decidedBy', 'holdUntil', 'askedWall' ],
+	#instVars : [ 'nonce', 'kind', 'tool', 'argumentsText', 'workspaceHandle', 'targets', 'message', 'choices', 'expires', 'serverRequestId', 'call', 'theirs', 'decision', 'number', 'workspaceNumber', 'browserOnly', 'served', 'decidedBy', 'holdUntil', 'askedWall', 'grantable', 'granting' ],
 	#category : 'Mcp-Server'
 }
 
@@ -34,6 +36,18 @@ McpApproval class >> diffLinesCompared [
 McpApproval class >> inputKey [
 	"The key of the dialog among a result's inputRequests (the multi round-trip page: a server-assigned identifier, unique within the request)."
 	^ 'approval'
+]
+
+{ #category : #constants }
+McpApproval class >> grantWord [
+	"The third choice of an overwrite's approval for a Claude Code session (the administrator's decision D145; slice WS-MV7): replace now, and grant the session to replace other writers' versions without asking."
+	^ 'replace, and don''t ask again for this session'
+]
+
+{ #category : #constants }
+McpApproval class >> grantMeaning [
+	"What the grant does, as the dialog and the page say it (D145's defaults)."
+	^ 'Claude''s version replaces theirs, and this Claude Code session replaces other writers'' versions without asking while it works in this image — not the image''s own code, which still asks; ended by Revoke in the browser page (Approvals), by the session''s last workspace closing and by a restart'
 ]
 
 { #category : #'instance creation' }
@@ -142,7 +156,9 @@ McpApproval >> setKind: aKind tool: aToolName arguments: someArguments workspace
 	expires := SystemClock monotonicMillis + self class lifetimeMillis.
 	askedWall := SystemClock wallMillis.
 	browserOnly := false.
-	served := false
+	served := false.
+	grantable := false.
+	granting := false
 ]
 
 { #category : #accessing }
@@ -203,15 +219,37 @@ McpApproval >> call: anMcpCall [
 
 { #category : #reading }
 McpApproval >> decision [
-	"#yes or #no once the user answered (decide:), else nil."
+	"#yes or #no once the user answered (decide:), else nil — a grant's answer is #yes (isGranting)."
 	^ decision
 ]
 
 { #category : #reading }
 McpApproval >> decide: aDecision [
-	"Record the user's answer, #yes or #no, however it arrived (the review of slice WS-MV3; D142: a browser page's answer is one more way, the record and its use unchanged)."
-	(aDecision == #yes or: [ aDecision == #no ]) ifFalse: [ ^ InvalidArgument signal: 'a decision is #yes or #no' ].
+	"Record the user's answer, #yes or #no, however it arrived (the review of slice WS-MV3; D142: a browser page's answer is one more way, the record and its use unchanged) — since slice WS-MV7 also #grant, the third choice of a grantable approval (D145): #yes, and the grant to the asking Claude Code session that the endpoint records once the write applies (isGranting)."
+	aDecision == #grant ifTrue: [
+		grantable == true ifFalse: [ ^ InvalidArgument signal: 'this approval offers no grant' ].
+		decision := #yes.
+		granting := true.
+		^ self ].
+	(aDecision == #yes or: [ aDecision == #no ]) ifFalse: [ ^ InvalidArgument signal: 'a decision is #yes, #no or, for a grantable approval, #grant' ].
 	decision := aDecision
+]
+
+{ #category : #reading }
+McpApproval >> isGranting [
+	"Whether the user's yes was the grant's (D145; slice WS-MV7)."
+	^ granting == true
+]
+
+{ #category : #accessing }
+McpApproval >> isGrantable [
+	"Whether I offer the third choice, replace and don't ask again for this session (D145): an overwrite's approval asked for a workspace a Claude Code session opened."
+	^ grantable == true
+]
+
+{ #category : #accessing }
+McpApproval >> beGrantable [
+	kind == #write ifTrue: [ grantable := true ]
 ]
 
 { #category : #reading }
@@ -275,14 +313,15 @@ McpApproval >> holdUntil: aMillisOrNil [
 
 { #category : #accessing }
 McpApproval >> choices [
-	"The page's choices { yes word. no word. what yes does. what no does }: replace and keep, accept and keep."
-	^ choices
+	"The page's choices { yes word. no word. what yes does. what no does }: replace and keep, accept and keep — since slice WS-MV7, for a grantable approval (D145), followed by the grant's word and what it does."
+	grantable == true ifFalse: [ ^ choices ].
+	^ choices, { self class grantWord. self class grantMeaning }
 ]
 
 { #category : #accessing }
 McpApproval >> dialogChoices [
-	"The dialog's choices: the page's, or under --approve-in browser continue and keep — continue waits for the page's answer."
-	browserOnly == true ifFalse: [ ^ choices ].
+	"The dialog's choices: the page's — the grant's among them when I offer it (D145) —, or under --approve-in browser continue and keep — continue waits for the page's answer, and the grant is given in the page alone."
+	browserOnly == true ifFalse: [ ^ self choices ].
 	^ { 'continue'. choices at: 2. 'wait here for the answer you give in the browser page (approval ', number printString, ')'. choices at: 4 }
 ]
 
@@ -291,15 +330,15 @@ McpApproval >> dialogMessage [
 	"The dialog's text: mine, and where a page lists me where to answer there."
 	served == true ifFalse: [ ^ message ].
 	browserOnly == true ifTrue: [ ^ message, '
-This image takes the answer in its browser page alone: under Approvals, approval ', number printString, ', choose ', (choices at: 1), ' or ', (choices at: 2), ' there. continue: wait here for that answer.' ].
+This image takes the answer in its browser page alone: under Approvals, approval ', number printString, ', choose ', (choices at: 1), ' or ', (choices at: 2), (grantable == true ifTrue: [ ' — or ', self class grantWord, ', the grant, given there alone —' ] ifFalse: [ '' ]), ' there. continue: wait here for that answer.' ].
 	^ message, '
 You can answer here or in the image''s browser page, under Approvals (approval ', number printString, ').'
 ]
 
 { #category : #rendering }
 McpApproval >> boardRecord [
-	"My record for the browser page's board (Web-Server's ApprovalBoard): a read-only Array of values — number, kind, workspace handle, its session number, tool, the dialog's text without the page's own line, the page's choices, when asked and when I expire (wall-clock milliseconds), #pending, nil."
-	^ { number. kind. workspaceHandle. workspaceNumber. tool. message. choices asArray asReadOnlyCopy. askedWall. askedWall + self class lifetimeMillis. #pending. nil } asReadOnlyCopy
+	"My record for the browser page's board (Web-Server's ApprovalBoard): a read-only Array of values — number, kind, workspace handle, its session number, tool, the dialog's text without the page's own line, the page's choices (six with the grant's, D145), when asked and when I expire (wall-clock milliseconds), #pending, nil."
+	^ { number. kind. workspaceHandle. workspaceNumber. tool. message. self choices asArray asReadOnlyCopy. askedWall. askedWall + self class lifetimeMillis. #pending. nil } asReadOnlyCopy
 ]
 
 { #category : #testing }
@@ -324,8 +363,11 @@ McpApproval >> matches: anMcpCall [
 { #category : #rendering }
 McpApproval >> elicitationParamsFor: aVersionOrNil [
 	"The params of my elicitation/create in form mode: the message and a flat schema of one choice (since slice WS-MV3b the dialog's message and choices, dialogMessage, dialogChoices). The 2025-06-18 revision has no mode field (it came with URL mode in 2025-11-25): left out there."
-	| params shown |
+	| params shown described offered |
 	shown := self dialogChoices.
+	"The grant (D145; slice WS-MV7), where I offer it: a third choice, last."
+	described := (shown at: 1), ': ', (shown at: 3), '; ', (shown at: 2), ': ', (shown at: 4), (shown size >= 6 ifTrue: [ '; ', (shown at: 5), ': ', (shown at: 6) ] ifFalse: [ '' ]).
+	offered := shown size >= 6 ifTrue: [ { shown at: 1. shown at: 2. shown at: 5 } ] ifFalse: [ { shown at: 1. shown at: 2 } ].
 	params := Dictionary new
 		at: 'message' put: self dialogMessage;
 		at: 'requestedSchema' put: (Dictionary new
@@ -334,8 +376,8 @@ McpApproval >> elicitationParamsFor: aVersionOrNil [
 				at: 'decision' put: (Dictionary new
 					at: 'type' put: 'string';
 					at: 'title' put: 'Your choice';
-					at: 'description' put: (shown at: 1), ': ', (shown at: 3), '; ', (shown at: 2), ': ', (shown at: 4);
-					at: 'enum' put: { shown at: 1. shown at: 2 };
+					at: 'description' put: described;
+					at: 'enum' put: offered;
 					at: 'default' put: (shown at: 2);
 					yourself);
 				yourself);
@@ -359,12 +401,14 @@ McpApproval >> inputRequestsFor: aVersionOrNil [
 
 { #category : #reading }
 McpApproval >> decisionIn: anElicitResultOrNil [
-	"#yes for an accept whose decision is my first choice, #no for anything else — keep, decline, cancel, a missing or malformed answer (the user's word alone says yes). Under --approve-in browser (slice WS-MV3b) the dialog's first choice, continue, is #continue — wait for the page's answer — and nothing the dialog says is #yes."
+	"#yes for an accept whose decision is my first choice, #no for anything else — keep, decline, cancel, a missing or malformed answer (the user's word alone says yes). Under --approve-in browser (slice WS-MV3b) the dialog's first choice, continue, is #continue — wait for the page's answer — and nothing the dialog says is #yes. Since slice WS-MV7 the grant's choice of a grantable approval is #grant (D145), never under --approve-in browser."
 	| content |
 	(anElicitResultOrNil isKindOf: Dictionary) ifFalse: [ ^ #no ].
 	(anElicitResultOrNil at: 'action' ifAbsent: [ nil ]) = 'accept' ifFalse: [ ^ #no ].
 	content := anElicitResultOrNil at: 'content' ifAbsent: [ nil ].
 	(content isKindOf: Dictionary) ifFalse: [ ^ #no ].
+	"The grant's choice (D145; slice WS-MV7), offered by the dialog only where it takes a yes."
+	((content at: 'decision' ifAbsent: [ nil ]) = self class grantWord and: [ grantable == true and: [ browserOnly ~~ true ] ]) ifTrue: [ ^ #grant ].
 	(content at: 'decision' ifAbsent: [ nil ]) = (self dialogChoices at: 1) ifFalse: [ ^ #no ].
 	^ browserOnly == true ifTrue: [ #continue ] ifFalse: [ #yes ]
 ]

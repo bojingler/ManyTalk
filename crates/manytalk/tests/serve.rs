@@ -3742,6 +3742,135 @@ fn an_approval_is_answered_in_the_browser_page() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
+/// The administrator's decisions D144 and D145 (slice WS-MV7), end to end over `serve --mcp
+/// --approve-in browser`: a workspace a Claude Code session opened (`client`) asks before its save
+/// replaces a tab's version, and the page offers the third choice, the grant; the tab gives it,
+/// the model's repeated call is applied and the page lists the grant with the session's id; the
+/// tab's next change is replaced unasked by the session's next save; the tab's Revoke ends the
+/// grant, and the save after it asks again. No token leaks.
+#[test]
+fn a_grant_is_given_listed_and_revoked_in_the_browser_page() {
+    const SESSION: &str = "8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10";
+    const GRANT: &str = "replace, and don't ask again for this session";
+    let Some(image) = kernel("mcp-page-grant") else {
+        return;
+    };
+    let mcp = McpServer::start(&image, &["--approve-in", "browser"]);
+    let (port, token) = (mcp.server.port, mcp.token.clone());
+    let page = mcp.server.token.clone();
+    let mut tab = upgrade(port, &page);
+    send_text(
+        &mut tab,
+        r#"{"id": 31, "op": "approvals.subscribe", "args": {}}"#,
+    );
+    let subscribed = reply_to(&mut tab, 31);
+    assert!(subscribed.contains(r#""grants":[]"#), "{subscribed}");
+    let tab_save = |tab: &mut TcpStream, id: u32, source: &str, absent: bool| {
+        let absent = if absent { r#", "absent": true"# } else { "" };
+        send_text(
+            tab,
+            &format!(
+                r#"{{"id": {id}, "op": "code.save", "args": {{"class": "McpEndpointFixture", "side": "instance", "source": "{source}", "category": "probes"{absent}}}}}"#
+            ),
+        );
+        let saved = reply_to(tab, id);
+        assert!(!saved.contains(r#""error""#), "{saved}");
+    };
+    tab_save(&mut tab, 32, "mcpGrantPaged ^ 1", true);
+    let open = modern_call(
+        port,
+        &token,
+        41,
+        "open_workspace",
+        &format!(r#"{{"name":"granted","client":"{SESSION}"}}"#),
+    );
+    let workspace = workspace_of(&open);
+    let save = |id: u32, source: &str| {
+        let read = modern_call(
+            port,
+            &token,
+            id,
+            "method_source",
+            &format!(
+                r#"{{"workspace":"{workspace}","class":"McpEndpointFixture","side":"instance","selector":"mcpGrantPaged"}}"#
+            ),
+        );
+        let base = json_string(&read.body, "base").unwrap_or_else(|| panic!("no base: {read:?}"));
+        let arguments = format!(
+            r#"{{"workspace":"{workspace}","class":"McpEndpointFixture","side":"instance","source":"{source}","base":"{base}"}}"#
+        );
+        (
+            modern_call(port, &token, id + 1, "save_method", &arguments),
+            arguments,
+        )
+    };
+    let (pending, arguments) = save(42, "mcpGrantPaged ^ 2");
+    assert!(pending.body.contains("approvalPending"), "{pending:?}");
+    let number =
+        json_number(&pending.body, "approval").unwrap_or_else(|| panic!("no number: {pending:?}"));
+    send_text(
+        &mut tab,
+        r#"{"id": 33, "op": "approvals.list", "args": {}}"#,
+    );
+    let listed = reply_to(&mut tab, 33);
+    assert!(
+        listed.contains(&format!(r#""grant":"{GRANT}""#)),
+        "{listed}"
+    );
+    send_text(
+        &mut tab,
+        &format!(
+            r#"{{"id": 34, "op": "approvals.answer", "args": {{"approval": {number}, "decision": "{GRANT}"}}}}"#
+        ),
+    );
+    let answered = reply_to(&mut tab, 34);
+    assert!(
+        answered.contains(&format!(r#""decision":"{GRANT}""#)),
+        "{answered}"
+    );
+    let applied = modern_call(port, &token, 44, "save_method", &arguments);
+    assert!(applied.body.contains(r#""isError":false"#), "{applied:?}");
+    send_text(
+        &mut tab,
+        r#"{"id": 35, "op": "approvals.list", "args": {}}"#,
+    );
+    let granted = reply_to(&mut tab, 35);
+    assert!(
+        granted.contains(&format!(r#""client":"{SESSION}""#)),
+        "{granted}"
+    );
+    let grant = granted
+        .split(r#""grants":["#)
+        .nth(1)
+        .and_then(|rest| json_number(rest, "grant"))
+        .unwrap_or_else(|| panic!("no grant: {granted}"));
+    tab_save(&mut tab, 36, "mcpGrantPaged ^ 3", false);
+    let (unasked, _) = save(45, "mcpGrantPaged ^ 4");
+    assert!(unasked.body.contains(r#""isError":false"#), "{unasked:?}");
+    send_text(
+        &mut tab,
+        &format!(r#"{{"id": 37, "op": "approvals.revoke", "args": {{"grant": {grant}}}}}"#),
+    );
+    let revoked = reply_to(&mut tab, 37);
+    assert!(
+        revoked.contains(&format!(r#""grant":{grant}"#)),
+        "{revoked}"
+    );
+    tab_save(&mut tab, 38, "mcpGrantPaged ^ 5", false);
+    let (asked, _) = save(47, "mcpGrantPaged ^ 6");
+    assert!(asked.body.contains("approvalPending"), "{asked:?}");
+    send_text(
+        &mut tab,
+        r#"{"id": 39, "op": "code.source", "args": {"class": "McpEndpointFixture", "side": "instance", "selector": "mcpGrantPaged"}}"#,
+    );
+    let source = reply_to(&mut tab, 39);
+    assert!(source.contains("mcpGrantPaged ^ 5"), "{source}");
+    let (status, rest, err) = mcp.stop();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert_no_token(&[&rest, &err], &[&token, &page]);
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
 /// Slice WS-MV3b, its review's M1: a socket handle is held by the process that opened, accepted
 /// or claimed it, so an MCP workspace's evaluation — the model's own `evaluate` — uses none of the
 /// web server's: on every handle of the first 32 its `netLocalPort`, `netAccept`, `netRead` and

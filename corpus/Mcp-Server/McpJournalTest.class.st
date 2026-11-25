@@ -81,6 +81,45 @@ McpJournalTest >> testEveryEntryIsALineOfTheJournalsForm [
 ]
 
 { #category : #tests }
+McpJournalTest >> testAPackagesRedefinitionIsALineThatSaysSo [
+	"Slice WS-K42 (ADR-035 K.4 item 3): a package's redefinition is the line of a packageDefinition whose change says redefines true — its requirements and comment whole —, a definition's line is as before; the replay of the line redefines again (McpEndpoint >> argumentsOfChange:), a definition's defines."
+	| journal endpoint redefined defined |
+	journal := self journalFrom: 1 unit: 1 cap: 1000000.
+	self assert: (journal record: (ChangeJournalEntry change: (PackageDefinition name: #Shapes requires: #(#'Kernel-Objects') comment: 'c') prior: #absent sequence: 1 epoch: 5 workspace: 'w0123456789abcdef' writer: 'workspace w0123456789abcdef' filesFollow: false)).
+	self assert: (journal record: (ChangeJournalEntry change: (PackageDefinition redefining: #Shapes requires: #() comment: nil) prior: #absent sequence: 2 epoch: 5 workspace: 'w0123456789abcdef' writer: 'workspace w0123456789abcdef' filesFollow: false)).
+	defined := (self line: 1) at: 'change'.
+	redefined := (self line: 2) at: 'change'.
+	self assert: 'packageDefinition' equals: (defined at: 'kind').
+	self deny: (defined includesKey: 'redefines').
+	self assert: { 'packageDefinition'. true. #(). nil } equals: { redefined at: 'kind'. redefined at: 'redefines'. (redefined at: 'requires') asArray. redefined at: 'comment' }.
+	endpoint := McpEndpoint on: McpRecordingTransport new.
+	self assert: { 'code.definePackage'. true } equals: { (endpoint argumentsOfChange: redefined) at: 1. ((endpoint argumentsOfChange: redefined) at: 2) at: 'redefine' }.
+	self deny: (((endpoint argumentsOfChange: defined) at: 2) includesKey: 'redefine')
+]
+
+{ #category : #tests }
+McpJournalTest >> testAReplayedRedefinitionExpectsTheRecordsComment [
+	"The review of slice WS-K42, n1: a package's prior state carries its requirements and its comment, so that a replayed redefinition — expecting the state its entry recorded — is refused as stale once the comment changed since, the record kept, and applied while the record is as the entry found it."
+	| name |
+	name := ('K42Replay', (Array new: 1) identityHash printString, 'x') asSymbol.
+	PackageManager apply: (PackageDefinition name: name requires: #(#'Kernel-Objects') comment: 'Before.').
+	[ | prior refused applied |
+	prior := PackageManager stateTextOf: 'package ', name asString.
+	self assert: (prior includesSubstring: '''Before.''').
+	self assert: (prior includesSubstring: 'Kernel-Objects').
+	PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Meanwhile.').
+	refused := PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Replayed.') origin: nil writer: 'test' filesFollow: false expecting: prior ifRefused: [ :each | each ].
+	self assert: refused isRefusal.
+	self assert: #stale equals: refused tag.
+	self assert: 'Meanwhile.' equals: (PackageManager packageNamed: name) comment.
+	PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Before.').
+	applied := PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Replayed.') origin: nil writer: 'test' filesFollow: false expecting: prior ifRefused: [ :each | each ].
+	self deny: applied isRefusal.
+	self assert: 'Replayed.' equals: (PackageManager packageNamed: name) comment ]
+		ensure: [ PackageManager apply: (PackageRemoval name: name) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #tests }
 McpJournalTest >> testAFilesEntryWithoutItsCodeChangeIsNotWritten [
 	"A files entry whose code change this recorder never saw (it was installed after the change) has no line to pair with: none is written, so that the reader's pairing holds."
 	| journal |
@@ -209,4 +248,23 @@ McpJournalTest >> meta [
 		at: 'io.modelcontextprotocol/protocolVersion' put: '2026-07-28';
 		at: 'io.modelcontextprotocol/clientCapabilities' put: Dictionary new;
 		yourself
+]
+
+{ #category : #tests }
+McpJournalTest >> testALineNamesTheClaudeCodeSessionOfItsWorkspace [
+	"The administrator's decision D144 (slice WS-MV7): once the endpoint told me the Claude Code session that opened a workspace (client:ofWorkspace:, the first naming standing), every line whose writer is that workspace — its tools' change, its evaluation — carries client, which the host's reader hands to the next start (read.rs, last_writers); a line of another writer — a tab, a workspace nobody named — carries none."
+	| journal save |
+	journal := self journalFrom: 1 unit: 1 cap: 1000000.
+	journal client: '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10' ofWorkspace: 'w0123456789abcdef'.
+	journal client: 'another-session' ofWorkspace: 'w0123456789abcdef'.
+	journal client: 'no-handle' ofWorkspace: 'not a handle'.
+	save := MethodSave className: #Integer side: #instance source: 'isTiny ^ self < 3' category: #'*Shapes' epoch: nil.
+	self assert: (journal record: (ChangeJournalEntry change: save prior: #absent sequence: 1 epoch: 2 workspace: 'w0123456789abcdef' writer: 'workspace w0123456789abcdef' filesFollow: false)).
+	self assert: (journal record: (ChangeJournalEntry evaluation: '3 + 4' handles: 0 outcome: #succeeded printString: '7' since: 2 epoch: 2 workspace: 'w0123456789abcdef' writer: 'evaluation in workspace w0123456789abcdef')).
+	self assert: (journal record: (ChangeJournalEntry change: save prior: #absent sequence: 2 epoch: 3 workspace: nil writer: 'browser session 3' filesFollow: false)).
+	self assert: (journal record: (ChangeJournalEntry change: save prior: #absent sequence: 3 epoch: 4 workspace: 'w00000000000000ab' writer: 'workspace w00000000000000ab' filesFollow: false)).
+	self assert: '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10' equals: ((self line: 1) at: 'client').
+	self assert: '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10' equals: ((self line: 2) at: 'client').
+	self deny: ((self line: 3) includesKey: 'client').
+	self deny: ((self line: 4) includesKey: 'client')
 ]

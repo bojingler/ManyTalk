@@ -44,6 +44,9 @@ pub enum Kind {
     Stop,
     /// The journal closed at its cap.
     JournalClosed,
+    /// The latest writers a new session started from, carried from the session before (slice
+    /// WS-MV7, its review's m1), so that the record outlives sessions that change nothing.
+    Writers,
 }
 
 impl Kind {
@@ -59,6 +62,7 @@ impl Kind {
             "recovered" => Kind::Recovered,
             "stop" => Kind::Stop,
             "journalClosed" => Kind::JournalClosed,
+            "writers" => Kind::Writers,
             _ => return None,
         })
     }
@@ -76,6 +80,7 @@ impl Kind {
             Kind::Recovered => "recovered",
             Kind::Stop => "stop",
             Kind::JournalClosed => "journalClosed",
+            Kind::Writers => "writers",
         }
     }
 }
@@ -287,6 +292,10 @@ impl Checker {
         // Who made the entry (the administrator's decision D139): `workspace w…`, `browser
         // session 3`, `mcp`, `evaluation …`, `recovery` — a word for the eye, never trusted.
         optional_text(&value, "writer", 128)?;
+        // The Claude Code session of the workspace the writer names (the administrator's decision
+        // D144; slice WS-MV7): `open_workspace`'s `client`, the writer the conflict check compares,
+        // which `last_writers` hands to the next start — visible ASCII, as the image keeps it.
+        client_field(&value)?;
         match value.get("session") {
             None | Some(Value::Null) => {}
             Some(Value::Str(id)) if id.len() == 16 && is_hash_digits(id) => {}
@@ -308,11 +317,20 @@ impl Checker {
             Kind::Recovered => &["to", "reason", "report"],
             Kind::Stop => &[],
             Kind::JournalClosed => &["reason"],
+            Kind::Writers => &["writers"],
         };
         for (key, _) in members {
             let common = matches!(
                 key.as_str(),
-                "kind" | "seq" | "unit" | "time" | "workspace" | "epoch" | "writer" | "session"
+                "kind"
+                    | "seq"
+                    | "unit"
+                    | "time"
+                    | "workspace"
+                    | "epoch"
+                    | "writer"
+                    | "client"
+                    | "session"
             );
             if !common && !allowed.contains(&key.as_str()) {
                 return Err(format!("a {} line has no field {key:?}", kind.name()));
@@ -430,6 +448,7 @@ impl Checker {
             Kind::JournalClosed => {
                 text_field(&value, "reason", 512)?;
             }
+            Kind::Writers => check_writers(field(&value, "writers")?)?,
         }
         if !self.lenient_order {
             self.order(kind, seq, unit, &value)?;
@@ -498,6 +517,46 @@ fn optional_text(value: &Value, key: &str, max: usize) -> Result<(), String> {
         None | Some(Value::Null) => Ok(()),
         Some(Value::Str(text)) if text.len() <= max => Ok(()),
         Some(_) => Err(format!("{key} is no string of at most {max} bytes")),
+    }
+}
+
+/// A `writers` line's entries (slice WS-MV7, its review's m1): objects of `last_writers`' fields —
+/// `key` (`method <Class> <side> <selector>`, `class <Class>`, `package <name>`), `writer`,
+/// `client`, `seq`, `time`, `kind` — and no other.
+fn check_writers(writers: &Value) -> Result<(), String> {
+    let Value::Array(entries) = writers else {
+        return Err("writers is no array".to_string());
+    };
+    for entry in entries {
+        allowed_keys(entry, &["key", "writer", "client", "seq", "time", "kind"])?;
+        let key = text_field(entry, "key", 3 * MAX_NAME + 16)?;
+        if key.chars().any(char::is_control) {
+            return Err("a writer's key holds a control character".to_string());
+        }
+        optional_text(entry, "writer", 128)?;
+        client_field(entry)?;
+        optional_count(entry, "seq")?;
+        optional_count(entry, "time")?;
+        text_field(entry, "kind", 32)?;
+    }
+    Ok(())
+}
+
+/// The longest `client` the image keeps (`McpEndpoint class >> clientLimit`).
+const CLIENT_LIMIT: usize = 128;
+
+/// An optional `client`: visible ASCII, at most [`CLIENT_LIMIT`] bytes (slice WS-MV7).
+fn client_field(value: &Value) -> Result<(), String> {
+    match value.get("client") {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::Str(text))
+            if !text.is_empty()
+                && text.len() <= CLIENT_LIMIT
+                && text.bytes().all(|b| (33..=126).contains(&b)) =>
+        {
+            Ok(())
+        }
+        Some(_) => Err("client is no client name".to_string()),
     }
 }
 
@@ -619,8 +678,15 @@ fn check_change(change: &Value) -> Result<(), String> {
             class_field(change, "className")
         }
         "packageDefinition" => {
-            allowed_keys(change, &["kind", "name", "requires", "comment"])?;
+            // `redefines` (slice WS-K42): present and true for a package redefined in place.
+            allowed_keys(
+                change,
+                &["kind", "name", "requires", "comment", "redefines"],
+            )?;
             package_field(change, "name")?;
+            if !matches!(change.get("redefines"), None | Some(Value::Bool(true))) {
+                return Err("redefines is true when present".to_string());
+            }
             let requires = field(change, "requires")?
                 .as_array()
                 .ok_or("requires is no array")?;
@@ -657,7 +723,7 @@ fn check_installed(change: &Value) -> Result<(), String> {
         ],
     )?;
     let kind = text_field(change, "kind", 32)?;
-    const KINDS: [&str; 11] = [
+    const KINDS: [&str; 12] = [
         "methodAdded",
         "methodChanged",
         "methodRemoved",
@@ -668,6 +734,7 @@ fn check_installed(change: &Value) -> Result<(), String> {
         "classVersioned",
         "classRemoved",
         "packageDefined",
+        "packageChanged",
         "packageRemoved",
     ];
     if !KINDS.contains(&kind) {
@@ -788,12 +855,28 @@ pub struct Walk {
 /// The latest writer of each target the first `upto` lines changed — a code change of the tools'
 /// or a change record an evaluation made —, for the MCP endpoint's record of latest writers (ADR-035
 /// K.4 item 6; the review of slice WS-MV3, m5: it is no longer empty after a start or a rewind):
-/// `{ key, writer, seq, time, kind }`, the key as the endpoint writes it (`method <Class> <side>
-/// <selector>`, `class <Class>`, `package <name>`), the kind a change record's (`methodChanged`,
-/// `methodRemoved`, `classChanged`, `classRemoved`, `packageDefined`, `packageRemoved`).
+/// `{ key, writer, client, seq, time, kind }`, the key as the endpoint writes it (`method <Class>
+/// <side> <selector>`, `class <Class>`, `package <name>`), the client the Claude Code session the
+/// line names or null (slice WS-MV7: the session is the writer, D144), the kind a change record's
+/// (`methodChanged`, `methodRemoved`, `classChanged`, `classRemoved`, `packageDefined`,
+/// `packageChanged` — a package's record redefined in place, slice WS-K42 —, `packageRemoved`).
 pub fn last_writers(reading: &Reading, upto: usize) -> Vec<Value> {
     let mut latest: BTreeMap<String, Value> = BTreeMap::new();
     for line in reading.lines.iter().take(upto) {
+        if line.kind == Kind::Writers {
+            // The writers the session started from (its review's m1), under every later line's.
+            for entry in line
+                .value
+                .get("writers")
+                .and_then(Value::as_array)
+                .unwrap_or(&[])
+            {
+                if let Some(key) = entry.get("key").and_then(Value::as_str) {
+                    latest.insert(key.to_string(), writer_entry(entry));
+                }
+            }
+            continue;
+        }
         let Some(change) = line.value.get("change") else {
             continue;
         };
@@ -808,17 +891,55 @@ pub fn last_writers(reading: &Reading, upto: usize) -> Vec<Value> {
             .get("writer")
             .and_then(Value::as_str)
             .map_or(Value::Null, Value::str);
+        let client = line
+            .value
+            .get("client")
+            .and_then(Value::as_str)
+            .map_or(Value::Null, Value::str);
         let time = line.value.get("time").cloned().unwrap_or(Value::Null);
         latest.insert(
             key.clone(),
             Value::object([
                 ("key", Value::str(key)),
                 ("writer", writer),
+                ("client", client),
                 ("seq", Value::count(line.seq)),
                 ("time", time),
                 ("kind", Value::str(kind)),
             ]),
         );
+    }
+    latest.into_values().collect()
+}
+
+/// A `writers` line's entry as [`last_writers`] answers it: its six fields, null where absent.
+fn writer_entry(entry: &Value) -> Value {
+    let field = |key: &str| entry.get(key).cloned().unwrap_or(Value::Null);
+    Value::object([
+        ("key", field("key")),
+        ("writer", field("writer")),
+        ("client", field("client")),
+        ("seq", field("seq")),
+        ("time", field("time")),
+        ("kind", field("kind")),
+    ])
+}
+
+/// [`last_writers`] of every line of `before`, the session before's journal, and then of the first
+/// `upto` lines of `reading`, this session's, the later where both name a target (slice WS-MV7, the
+/// administrator's decision D144): a session a crash continued or a rewind recovered keeps the
+/// writers of the session before its start, which its own journal does not repeat, so that the
+/// same Claude Code session's code is its own after the restart and another writer's stays
+/// another's.
+pub fn last_writers_after(before: &Reading, reading: &Reading, upto: usize) -> Vec<Value> {
+    let mut latest: BTreeMap<String, Value> = BTreeMap::new();
+    for value in last_writers(before, before.lines.len())
+        .into_iter()
+        .chain(last_writers(reading, upto))
+    {
+        if let Some(key) = value.get("key").and_then(Value::as_str) {
+            latest.insert(key.to_string(), value);
+        }
     }
     latest.into_values().collect()
 }
@@ -833,7 +954,12 @@ fn code_change_target(change: &Value) -> Option<(String, &'static str)> {
         }
         "classRemoval" => class_of_change(change).map(|c| (format!("class {c}"), "classRemoved")),
         "packageDefinition" => {
-            package_of(change).map(|p| (format!("package {p}"), "packageDefined"))
+            let kind = if change.get("redefines") == Some(&Value::Bool(true)) {
+                "packageChanged"
+            } else {
+                "packageDefined"
+            };
+            package_of(change).map(|p| (format!("package {p}"), kind))
         }
         "packageRemoval" => package_of(change).map(|p| (format!("package {p}"), "packageRemoved")),
         _ => None,
@@ -854,6 +980,7 @@ fn record_target(change: &Value) -> Option<(String, &'static str)> {
         }
         "classRemoved" => Some((format!("class {name}"), "classRemoved")),
         "packageDefined" => Some((format!("package {name}"), "packageDefined")),
+        "packageChanged" => Some((format!("package {name}"), "packageChanged")),
         "packageRemoved" => Some((format!("package {name}"), "packageRemoved")),
         _ => None,
     }
@@ -1481,5 +1608,127 @@ pub(crate) mod tests {
         ];
         let reading = read(&text(&lines));
         assert_eq!(untracked(&reading), BTreeSet::from([2]));
+    }
+
+    /// Slice WS-MV7 (the administrator's decision D144): a line names the Claude Code session of
+    /// its workspace (`client`), which `last_writers` hands to the next start beside the writer —
+    /// null where the line names none —; a client that is no client name stops the reading there.
+    #[test]
+    fn the_last_writers_carry_the_claude_code_session_their_lines_name() {
+        let save = |seq: u64, selector: &str, rest: &str| {
+            line(
+                seq,
+                1,
+                "codeChange",
+                &format!(
+                    r#""change":{{"kind":"methodSave","className":"Integer","side":"instance","source":"{selector} ^ 1","category":"*Shapes"}},"prior":"absent","sequence":{seq},"files":[]{rest}"#
+                ),
+            )
+        };
+        let session = "8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10";
+        let lines = vec![
+            closed(1, 0),
+            save(
+                2,
+                "mine",
+                &format!(r#","writer":"workspace {H}","client":"{session}""#),
+            ),
+            save(3, "plain", &format!(r#","writer":"workspace {H}""#)),
+            save(4, "tabs", r#","writer":"browser session 3""#),
+        ];
+        let reading = read(&text(&lines));
+        assert_eq!(reading.lines.len(), 4, "{:?}", reading.stopped);
+        let writers = last_writers(&reading, reading.lines.len());
+        let of = |key: &str| {
+            writers
+                .iter()
+                .find(|each| each.get("key").and_then(Value::as_str) == Some(key))
+                .cloned()
+                .expect(key)
+        };
+        let mine = of("method Integer instance mine");
+        assert_eq!(mine.get("client").and_then(Value::as_str), Some(session));
+        assert_eq!(
+            mine.get("writer").and_then(Value::as_str),
+            Some(format!("workspace {H}").as_str())
+        );
+        assert_eq!(
+            of("method Integer instance plain").get("client"),
+            Some(&Value::Null)
+        );
+        assert_eq!(
+            of("method Integer instance tabs").get("client"),
+            Some(&Value::Null)
+        );
+        for bad in [
+            r#""""#,
+            r#""a b""#,
+            "7",
+            &format!("\"{}\"", "x".repeat(129)),
+        ] {
+            let lines = vec![
+                closed(1, 0),
+                save(
+                    2,
+                    "bad",
+                    &format!(r#","writer":"workspace {H}","client":{bad}"#),
+                ),
+            ];
+            let reading = read(&text(&lines));
+            assert_eq!(reading.lines.len(), 1, "{bad}");
+            assert!(reading.stopped.is_some(), "{bad}");
+        }
+    }
+
+    /// Slice WS-K42 (ADR-035 K.4 item 3): a package's redefinition is a `packageDefinition` code
+    /// change with `redefines` true, whose latest writer's kind is `packageChanged`, as is an
+    /// installed `packageChanged` record's; a definition without the key stays `packageDefined`,
+    /// and `redefines` other than true stops the reading there.
+    #[test]
+    fn a_packages_redefinition_is_its_latest_change() {
+        let package = |seq: u64, name: &str, rest: &str| {
+            line(
+                seq,
+                1,
+                "codeChange",
+                &format!(
+                    r#""change":{{"kind":"packageDefinition","name":"{name}","requires":["Kernel-Objects"],"comment":"c"{rest}}},"prior":"absent","sequence":{seq},"files":[],"writer":"workspace {H}""#
+                ),
+            )
+        };
+        let lines = vec![
+            closed(1, 0),
+            package(2, "Shapes", ""),
+            package(3, "Shapes", r#","redefines":true"#),
+            package(4, "Defined", ""),
+            line(
+                5,
+                1,
+                "installed",
+                r#""change":{"kind":"packageChanged","className":"Other","side":null,"selector":null}"#,
+            ),
+        ];
+        let reading = read(&text(&lines));
+        assert_eq!(reading.lines.len(), 5, "{:?}", reading.stopped);
+        let writers = last_writers(&reading, reading.lines.len());
+        let kind_of = |key: &str| {
+            writers
+                .iter()
+                .find(|each| each.get("key").and_then(Value::as_str) == Some(key))
+                .and_then(|each| each.get("kind").and_then(Value::as_str))
+                .map(str::to_string)
+        };
+        assert_eq!(kind_of("package Shapes").as_deref(), Some("packageChanged"));
+        assert_eq!(
+            kind_of("package Defined").as_deref(),
+            Some("packageDefined")
+        );
+        assert_eq!(kind_of("package Other").as_deref(), Some("packageChanged"));
+        for bad in [r#","redefines":false"#, r#","redefines":"yes""#] {
+            let lines = vec![closed(1, 0), package(2, "Shapes", bad)];
+            let reading = read(&text(&lines));
+            assert_eq!(reading.lines.len(), 1, "{bad}");
+            assert!(reading.stopped.is_some(), "{bad}");
+        }
     }
 }

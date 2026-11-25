@@ -353,7 +353,7 @@ CodeRegistry >> packageOfMethod: aCompiledMethodOrNil [
 	(self packageOfCategory: aCompiledMethodOrNil category) ifNotNil: [ :package | ^ package ].
 	class := aCompiledMethodOrNil methodClass.
 	class isNil ifTrue: [ ^ nil ].
-	^ class instanceSide package ifNotNil: [ :each | each asSymbol ]
+	^ (Behavior packageOf: class) ifNotNil: [ :each | each asSymbol ]
 ]
 
 { #category : #packages }

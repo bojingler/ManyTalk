@@ -12,11 +12,11 @@ The editing half of the browser, methods (ADR-021 D.1, D.2, C.2, C.7; section 28
 
 The inspector (ADR-021 D.3; section 28.1, 28.2, 2.1, 2.5, 4.16.7, 28.6.6, 31; slice WS-E8.3). eval.evaluate answers, beside printString and className, object: the handle of its value among the session's inspected objects, when the value has state to inspect — every value but a SmallInteger, a Character, nil, true and false (hasState:). The inspected objects are a table of the session's (handleFor:): at most inspectedObjectsLimit objects, each under its handle — handles count up from 1 and are never handed out again in a session, so a released handle never names another object; an object handed out again keeps its handle and becomes the most recently handed out; beyond the bound the least recently handed out is released —; the table is part of the session, so it keeps what it holds alive until it is released, dropped or the connection ends. The inspect.* operations are lifecycle: the session's task reads what it holds through the logical reflection of section 28.1 under its own authority, never bypassing it (section 28.2). inspect.object { ref } answers { ref, className, printString, kind, identityHash, hash, isValue, retired } — kind identity, value, class or protocol (an object of a protocol class, protocolClassNames: ADR-011 C.5's), identityHash the definitive identity hash (section 2.2), hash the semantic hash or null when computing it signals an error, retired whether the object's class is a retired version (its name no longer bound to it, ADR-021 C.5, section 28.6.6), printString cut at inspectedTextLimit characters — and descriptor { version, fields, equalityKey, domain } for a value of a class with a descriptor (domain a privileged domain's name, or the number of a nominal one). inspect.fields { ref } answers [{ name, className, printString, readable, ref? }] for the named instance variables in slot order (instVarAt:), ref a new handle for a field with state, readable false and printString null for a field whose value the task may not read. inspect.id { ref } answers { id }, the numeric object ID (IdentityObject >> objectId), on request only, since observing an ID reserves it (section 2.5) — inspect.object never answers it —, and refused { reason: MessageNotUnderstood, properties: [objectId] } for a value, which has no allocation identity (section 2.1). inspect.release { ref } answers true and releases the handle. An object the task may not read (readFailureOf:) answers notReadable { reason, className } — reason OwnershipError, or AccessSuspended while a live grant suspends the access — for inspect.object, inspect.fields and inspect.id, never its contents; a ref the table does not hold — released, dropped, or never handed out — answers notFound, a missing or mistyped ref badRequest. diag.owner { ref } is a diagnostic beside them (section 31), labelled apart on the page: { domain, pid, actor, referenceFree }, the record of RuntimeDiagnostics ownerOf: read generically — the owning domain (process, actor, shared, image, value, runtime, readOnly, escrow, discarded, retired), the owning process's pid or the owning actor's reference hash, the reference-free mark; never a worker, a tag, an address or a record index —, answered for an object the task may not read too, since it reads none of its contents. The inspector shows no provisional transactional state (its reads are ordinary reads, outside any transaction), no transaction-local grant (section 4.16.7), no address and no other principal's contents.
 
-The editing half of the browser, classes and packages (ADR-021 D.1, D.2, D.6, C.3–C.7; section 28.3, 28.6.1–28.6.6, 1.10; slice WS-E8.2), each change one PackageManager apply: (the one writer, C.1) after the session read what it needs to know which change it is, every refusal before any effect and on D.1's tags (reply:refusal:). code.classify { definition, package?, class? } → { kind, properties, newVersionPossible, subclasses, text } is the dry run of a header edit (PackageManager classify:package:against:, answered in the manager's turn, changing nothing): kind noChange, ordinary, descriptorChanging or refused (C.4), the deciding properties, whether the new-version workflow may apply the header, the subclasses that prevent one (D37 question 12) and the sentence the page shows; class names the class the header edits, so a header naming another is the rename it is (refused, #name); notFound for a name no class is bound to. code.defineClass { package, definition, comment?, newVersion?, methods? } → { name, kind, version, epoch, change, package }: a header whose name no class is bound to defines a class of any kind into the package with its methods [{ side, source, category }] (a ClassSave: every method compiled first, the class defined, initialised, sealed and bound last, #classDefined); with newVersion true, the class bound to the name gets a new version (C.5: its methods recompiled from their sources against the new definition, a fresh descriptor and domain, the name rebound, the old class retired with its instances, #classVersioned; refused for a class with subclasses, naming them); a header of a bound name without newVersion is the header change in place (a ClassUpdate: classified first — noChange, or an ordinary change applied through Class >> primUpdate: and #classChanged, or refused with its classification, never applied to the class, section 28.6.1), which takes no methods and moves a class only through its header's #package key. The answer is D.1's { name, kind, version, epoch } — kind the class's (identity, value, abstract), version its number among the versions of its name — with change (classDefined, classVersioned, classChanged, noChange) and package. code.removeClass { name } → { epoch } unbinds the name (Smalltalk removeKey:, #classRemoved): the class stays linked, retired, listed by code.classes with its mark; a kernel class, or one with subclasses bound to their names (named), is refused. code.definePackage { name, requires?, comment? } → { name, epoch } adds a package to the registry (#immutable policies, #packageDefined), listed at once without a class; code.removePackage { name } → { name, epoch } removes one without classes bound to their names that no package requires (#packageRemoved). Refusals: compileFailed (a header that does not read, at its line and column; methods that do not compile, listed in the text with no position), notFound (no such package, superclass or bound class), refused { reason, properties, classification? } (the kernel's packages, a bound name, the subclasses, a protected selector, an abandoned definition with ADR-011 E.3's violation and ADR-021 C.8's sentence, an invalid declaration; a refused header change or new version carries its classification), badRequest. The change events are code.changed's class and package kinds — #classDefined, #classChanged, #classVersioned, #classRemoved, #packageDefined, #packageRemoved —, class the class's or the package's name, side and selector null. Under manytalk serve --sources-dir the session asks its sources writer after each change (askSourcesWriter:with:into:): syncClass:categories: after a definition, a header change and a new version, classRemoved:package: after a removal, syncPackage: and packageRemoved: after the package changes; the reply gains written and the writer's warnings — the files a removal leaves to delete by hand, the old file of a class that moved to another package —, never undoing the image's change.
+The editing half of the browser, classes and packages (ADR-021 D.1, D.2, D.6, C.3–C.7; section 28.3, 28.6.1–28.6.6, 1.10; slice WS-E8.2), each change one PackageManager apply: (the one writer, C.1) after the session read what it needs to know which change it is, every refusal before any effect and on D.1's tags (reply:refusal:). code.classify { definition, package?, class? } → { kind, properties, newVersionPossible, subclasses, text } is the dry run of a header edit (PackageManager classify:package:against:, answered in the manager's turn, changing nothing): kind noChange, ordinary, descriptorChanging or refused (C.4), the deciding properties, whether the new-version workflow may apply the header, the subclasses that prevent one (D37 question 12) and the sentence the page shows; class names the class the header edits, so a header naming another is the rename it is (refused, #name); notFound for a name no class is bound to. code.defineClass { package, definition, comment?, newVersion?, methods? } → { name, kind, version, epoch, change, package }: a header whose name no class is bound to defines a class of any kind into the package with its methods [{ side, source, category }] (a ClassSave: every method compiled first, the class defined, initialised, sealed and bound last, #classDefined); with newVersion true, the class bound to the name gets a new version (C.5: its methods recompiled from their sources against the new definition, a fresh descriptor and domain, the name rebound, the old class retired with its instances, #classVersioned; refused for a class with subclasses, naming them); a header of a bound name without newVersion is the header change in place (a ClassUpdate: classified first — noChange, or an ordinary change applied through Class >> primUpdate: and #classChanged, or refused with its classification, never applied to the class, section 28.6.1), which takes no methods and moves a class only through its header's #package key. The answer is D.1's { name, kind, version, epoch } — kind the class's (identity, value, abstract), version its number among the versions of its name — with change (classDefined, classVersioned, classChanged, noChange) and package. code.removeClass { name } → { epoch, retiredReferences } unbinds the name (Smalltalk removeKey:, #classRemoved): the class stays linked, retired, listed by code.classes with its mark, and retiredReferences counts the methods that still refer to it (since slice WS-K43; section 28.6.2); a kernel class, or one with subclasses bound to their names (named), is refused. code.definePackage { name, requires?, comment? } → { name, epoch } adds a package to the registry (#immutable policies, #packageDefined), listed at once without a class — with redefine true (slice WS-K42; ADR-035 K.4 item 3) it redefines a package the registry holds instead, its requirements and comment replaced, an argument absent keeping the record's value, its policies kept (#packageChanged, or noChange), answering { name, epoch, change }, a requirement cycle refused —; code.removePackage { name } → { name, epoch } removes one without classes bound to their names that no package requires (#packageRemoved). Refusals: compileFailed (a header that does not read, at its line and column; methods that do not compile, listed in the text with no position), notFound (no such package, superclass or bound class), refused { reason, properties, classification? } (the kernel's packages, a bound name, the subclasses, a protected selector, an abandoned definition with ADR-011 E.3's violation and ADR-021 C.8's sentence, an invalid declaration; a refused header change or new version carries its classification), badRequest. The change events are code.changed's class and package kinds — #classDefined, #classChanged, #classVersioned, #classRemoved, #packageDefined, #packageChanged (since slice WS-K42), #packageRemoved —, class the class's or the package's name, side and selector null. Under manytalk serve --sources-dir the session asks its sources writer after each change (askSourcesWriter:with:into:): syncClass:categories: after a definition, a header change and a new version, classRemoved:package: after a removal, syncPackage: and packageRemoved: after the package changes; the reply gains written and the writer's warnings — the files a removal leaves to delete by hand, the old file of a class that moved to another package —, never undoing the image's change.
 
 Implementors and senders (ADR-022 J row 7; slice WS-E9.1), two read-only code.* operations of the front process, answered through PackageManager's selector index (its class comment): code.implementors { selector, from?, limit? } lists the classes bound to their names whose instance side or class side defines the selector in its own method dictionary (PackageManager implementorsOf:, sorted by class, the instance side first), code.senders { selector, from?, limit? } the methods whose literal frame, or one of their blocks', holds it (PackageManager sendersOf:, sorted by class, side and selector; a Symbol pushed as a literal counts, a Symbol inside a literal Array does not). Each answers { selector, kind, note, total, from, limit, methods: [{ class, side, selector, package, protocol }] }: kind special for the fourteen selectors the instruction sendSpecial sends (no literal names them: their senders are not found by literals), inlined for those the compiler inlines where a literal block is their receiver or argument (inlinedSelectors), ordinary otherwise, with note the sentence the browser shows for the first two (nil otherwise); total how many methods there are, methods at most limit of them (methodListLimit, 100, when absent; 1 to methodListLimitMaximum) from the 1-based position from on (1 when absent), each the browser's address of the method — the class, the side, the selector, the package it lists the class under and the protocol of the method, read through the logical reflection the other code.* operations read (section 28.1). badRequest for a missing or empty selector or a mistyped from or limit; refused { reason, properties } when the manager cannot be asked (inside a transaction). The browser's method menu opens them (Implementors, Senders) in a list that navigates to each method.
 
-The browser's pane menus (slice WS-E10.1; ADR-021 D, ADR-005), three code.* operations and an additive field. code.findClass { pattern, limit? } is Find class: the classes bound to their names whose name matches the pattern case-insensitively — exactly, as a prefix, by its capitals (each part of the pattern that begins at an uppercase letter begins one of the name's humps, in order, those between skipped: OC and OrdCol find OrderedCollection, as Pharo and VisualWorks find a class) or as a substring (matchRankOf:pattern:parts:) —, in that order and then by name, as { pattern, total, limit, classes: [{ name, package, match }] }, at most limit of them (findClassLimit when absent; 1 to findClassLimitMaximum); a retired version is never found, an empty pattern finds nothing. code.references { name, from?, limit? } is Class references: the methods of the classes bound to their names whose literal frame, or one of their blocks', holds the global binding of the class bound to name (Smalltalk bindingAt:, the object a method's frame holds for a global; ADR-021 B.2, C.3), found as code.senders finds a selector's Symbol but by a walk of the session's own bracketed by the code-modification epoch (methodsReferring:), answered as { name, total, from, limit, methods } with code.senders' paging and rows; notFound for a name no class is bound to. code.removeProtocol { class, side, protocol, selectors? } is Remove protocol of a protocol with methods: every method filed under it removed, each one PackageManager apply: of a MethodRemoval as code.removeMethod applies it — its change record, and under --sources-dir its files rewritten —, every check before the first removal (a retired version, the generated initializeDeclaredBindings among the methods, selectors no longer the protocol's: stale), so that a refused protocol keeps all its methods; a protocol without a method exists only in a browser's session (Tonel stores no empty protocol, ADR-005), so the page keeps and removes those itself and this operation answers notFound for one. code.classes' entries gain superclassPackage, the package the browser lists the superclass under, for the classes pane's hierarchy, whose superclasses from another package it shows greyed; an older page ignores it.
+The browser's pane menus (slice WS-E10.1; ADR-021 D, ADR-005), three code.* operations and an additive field. code.findClass { pattern, limit? } is Find class: the classes bound to their names whose name matches the pattern case-insensitively — exactly, as a prefix, by its capitals (each part of the pattern that begins at an uppercase letter begins one of the name's humps, in order, those between skipped: OC and OrdCol find OrderedCollection, as Pharo and VisualWorks find a class) or as a substring (matchRankOf:pattern:parts:) —, in that order and then by name, as { pattern, total, limit, classes: [{ name, package, match }] }, at most limit of them (findClassLimit when absent; 1 to findClassLimitMaximum); a retired version is never found, an empty pattern finds nothing. code.references { name, from?, limit? } is Class references: the methods of the classes bound to their names whose literal frame, or one of their blocks', holds the global binding of the class bound to name (Smalltalk bindingAt:, the object a method's frame holds for a global; ADR-021 B.2, C.3), found as code.senders finds a selector's Symbol but by a walk of the session's own bracketed by the code-modification epoch (referencesTo:binding:), answered as { name, total, from, limit, methods } with code.senders' paging and rows, and since slice WS-K43 apart, under retired with retiredTotal and retiredText, paged as the methods are, the methods that hold a retired binding of the name instead — a class removed since, whose binding the code compiled against it keeps (ADR-021 C.6, section 28.6.6) —, both found by one primitive's walk (Behavior methodsHoldingBindingsNamed:, since the slice's review); a class's name, kind, sides, package, category and comment are read from its own state, never by a message its class side may override (Behavior nameOf:, isClass:, classOf:, packageOf: and kin) — every other message the tools send a class is still sent to it, the known limit (ownStateSelectors) —, and a definition or a save of such an override warns; notFound for a name no class is bound to and no method holds a retired binding of. code.removeProtocol { class, side, protocol, selectors? } is Remove protocol of a protocol with methods: every method filed under it removed, each one PackageManager apply: of a MethodRemoval as code.removeMethod applies it — its change record, and under --sources-dir its files rewritten —, every check before the first removal (a retired version, the generated initializeDeclaredBindings among the methods, selectors no longer the protocol's: stale), so that a refused protocol keeps all its methods; a protocol without a method exists only in a browser's session (Tonel stores no empty protocol, ADR-005), so the page keeps and removes those itself and this operation answers notFound for one. code.classes' entries gain superclassPackage, the package the browser lists the superclass under, for the classes pane's hierarchy, whose superclasses from another package it shows greyed; an older page ignores it.
 
 M7's other operations (ADR-021 D; declared by slice M7.0). Every name M7's slices built answered the error tag unavailable until its slice landed (unavailableOperations), so that a page or a test calling one early got unavailable rather than unknownOperation; since slice WS-E8.2 the one left was inspect.elements, the inspector's paged indexed elements, which the owner cut from 0.1 with diag.workers, lifecycle.actors and lifecycle.closeActor (D37, question 6). Slice WS-E9.2 shipped the four (ADR-022 J row 9, below): none is unavailable now.
 
@@ -28,7 +28,7 @@ The System reporter (slice WS-E10.2; section 31, 29.1, 21.6), three operations o
 
 Durable sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). Served by manytalk serve, a session outlives its connection and is two processes. Its connection task, once the listener made it a new session (ConnectionTask >> serveDurable:), becomes the session's front process, named 'session <number>', and calls serveAs:token:queue:control:: the session's number, its id (a SessionToken: 16 bytes of operating-system entropy, compared in constant time, never printed; the page keeps it in the tab's sessionStorage and presents it when it connects), its request queue and the control cell, after which the front process spawns the session's evaluator actor, named evaluatorNameFor: the number ('session <number> evaluations'), whose behaviour is a ToolEvaluator holding the inspector's objects and the kept regions. The split's line is evaluatorOperations: eval.evaluate, inspect.object, inspect.fields, inspect.id, inspect.release, inspect.elements, diag.owner and lifecycle.regions are forwarded to the evaluator — the request's text as it arrived, one actor request each (forward:op:args:id:), answered in the evaluator's turns in their order, each turn answering the reply as JSON text, a String, which crosses back as a value; nothing of the session's objects crosses — while every other operation is answered by the front process at once: the browser (code.*), the processes and regions views (diag.*, lifecycle.self), the transcript, session.ping and server.*. The front process keeps serving while an evaluation runs: each slice (serveSlice) pushes the transcript and code changes, delivers the evaluator's answers that are ready in the order of the requests (deliverAnswers), takes what the listener handed over (takeRequests) and handles one message when one is waiting within the poll slice. When the connection ends the session detaches: it keeps its subscriptions (the queued transcript text waits for the next connection), and an evaluation that ends meanwhile is kept and pushed on the reattach as eval.completed { result | error, purpose }; it waits for a reattach for graceMillis (detachedGraceMillis, a minute, by default) and for as long as an evaluation runs, then the grace period again, and then retires: it asks the listener to forget its id (retireSession:), closes what was handed over meanwhile, closes its evaluator and ends. A SessionRequest #attach on its queue — a newer connection that presented the session's id — reattaches a detached session, and takes over an attached one: the older connection gets the push session.takenOver { number } and is closed, and its page does not reconnect by itself. Every connection the session adopts gets the push session.attached { session, number, resumed, evaluating, evaluator, graceMillis } first — the id, which the page stores and never shows; resumed false for a new session —, and the answers of an earlier connection's requests other than an evaluation are dropped. server.cancelEvaluation { pid } cancels the evaluation that runs in the process pid: this session's own — the evaluator's turn recorded its pid in the control cell's third cell — through the request the front process made, whose cancellation is the front process's own (ADR-011 C.5: the request's Task is owner-bound to it), or another session's through the listener (HttpServer >> cancelEvaluation:), which hands that session a #cancelEvaluation; the evaluation's reply is then the error evaluationCancelled, and the session, its socket, its other tools and the inspector's other objects go on — the evaluator actor and its domain stay, and an actor's turn is cancelled alone (ADR-017 D.2). server.evaluations answers { evaluations: [{ pid, session, evaluator, own }] }, the turns the sessions' evaluator actors run now (RuntimeDiagnostics actors; an evaluator is named after its session), for the processes view's Cancel… buttons. Without serveAs:token:queue:control: — a session the tests or another package build over a connection of their own — nothing of this applies: the session evaluates and inspects in its own process, and run ends with its connection, as before.
 
-Application projects (ADR-035 B.4, B.5, the administrator's decision D119; slice WS-AP1). Under manytalk serve --project the sources writer holds the application's package names, and before every code.* change the session asks it for them (applicationPackages; nil without a project, when nothing below applies). A package of the kernel is then one the image was built with that is not among them (isKernelPackage:among:); a package defined at run time is the application's. A method belongs to the package whose extension category it is filed under, else to its class's (packageOfMethodIn:category:). Refused before effect, as refused { reason: kernel, properties, text } with the fix in the text (replyRefusedKernel:text:properties:): code.save of a method of the kernel that exists, under any category — an override would change the kernel for every process of the image, and the next build would refuse the method two files define (D119 question 4) —, and of a method filed into a kernel package; code.removeMethod of a kernel method and code.removeProtocol of a protocol holding one, before any removal; code.defineClass defining a class into a kernel package, changing a kernel class's header in place, moving a class into a kernel package or making a new version of a kernel class; code.removeClass of a kernel class and code.removePackage of a kernel package. A new method on a kernel class filed under an extension category of an application package (*Shapes) is the application's, saved and written to that package's extension file.
+Application projects (ADR-035 B.4, B.5, the administrator's decision D119; slice WS-AP1). Under manytalk serve --project the sources writer holds the application's package names, and before every code.* change the session asks it for them (applicationPackages; nil without a project, when nothing below applies). A package of the kernel is then one the image was built with that is not among them (isKernelPackage:among:); a package defined at run time is the application's — since slice WS-K42 the writer's names grow with its definition and lose a package's name with its removal (SourcesWriter >> syncPackage:, packageRemoved:), so that image_info and test.run's default name it at once. A method belongs to the package whose extension category it is filed under, else to its class's (packageOfMethodIn:category:). Refused before effect, as refused { reason: kernel, properties, text } with the fix in the text (replyRefusedKernel:text:properties:): code.save of a method of the kernel that exists, under any category — an override would change the kernel for every process of the image, and the next build would refuse the method two files define (D119 question 4) —, and of a method filed into a kernel package; code.removeMethod of a kernel method and code.removeProtocol of a protocol holding one, before any removal; code.defineClass defining a class into a kernel package, changing a kernel class's header in place, moving a class into a kernel package or making a new version of a kernel class; code.removeClass of a kernel class and code.removePackage of a kernel package, and since slice WS-K42 code.definePackage's redefinition of a kernel package. A new method on a kernel class filed under an extension category of an application package (*Shapes) is the application's, saved and written to that package's extension file.
 
 MCP workspaces and the change journal (ADR-035 C.4, E.2, E.6, J.3, J.9; slice WS-MC1a). The MCP endpoint (Mcp-Server's McpEndpoint) opens each workspace as a durable session of the two processes above whose connection is an in-image channel (McpChannel) instead of a WebSocket: beWorkspace:named: gives it the role mcp (role; tab otherwise), the workspace's name and its origin — the workspace handle —, its front process is named processNameFor:role:name: ('session <number> mcp <name>', the Processes view's session row with the role mcp) and its evaluator 'session <number> evaluations' as a tab's; the endpoint writes the handle into the control cell's fourth cell, from which the evaluator reads its origin. session.attached names the role. eval.evaluate takes two optional arguments: arguments, handles of this session's inspected objects, which become the arguments of the block the source answers (valueOf:with:), and printLimit, which cuts the print string with a mark saying how much was cut and adds printStringSize (describe:printLimit:) — the endpoint's cut at 10 000 characters. Every evaluation, and every test run (journalTestRun:counts:outcome:), passes the change journal's one seam (ChangeJournal record:) in the session with its source and outcome, before the reply, and runs with ChangeJournal origin bound to the session's origin, so that its change records carry the workspace handle; every code change is one applyCodeChange:, which hands PackageManager the origin and whether a files entry follows, and with a sources writer the session records the files the writer wrote for it (journalFilesOf:change:) through the same seam, keyed by the change's sequence number the manager's turn assigned, an empty list included — the manager's turn cannot ask the writer, whose turns ask the manager —, before the reply.
 
@@ -40,7 +40,9 @@ The stream of code changes and the dependency registry (ADR-035 K.2, K.3; the ad
 
 The page's views and several writers (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV2). changes.watch { view, items } registers what one view of the page shows — the browser's lists and panes are the view 'browser' — as CodeAspects (aspectOf:), replacing what it registered before (watchView:id:): each view is a dependent of its own, my writer and the view (dependentOfView:queue:, CodeDependent tab:view:notifying:'s form), with a queue of its own (a ToolView), which run drains into changes.changed { view, aspect, … } and changes.gap { view, lost, dropped? } (viewOutput:of:); my tab's own changes reach none of its views (the registry re-bases them), and the page applies its own evaluations' from the stream. The editor's base: code.save { absent: true } of a New method pane and code.defineClass { absent: true } of a New class pane are applied expecting the target's absence in PackageManager's turn (applyExpectingAbsent:change:, the replay's check of WS-RJ1) and refused stale { exists: true } once another writer made it (replyExists:text:); code.defineClass { base: { definition, comment, state } } of the class pane over an existing class is refused stale { definition, comment, state } — theirs — when the class's header or comment is no longer what the pane loaded (replyClassStale:class:; the header compared in my process, the deciding parts and the comment again in PackageManager's turn, classBaseOf:class:), and stale { removed: true } when the class was removed since; code.class answers state for it, and code.source answers retired, which the page takes for a method gone with its class; since the slice's review a new version of a class, its removal and its definition under the name stale every method's epoch (SystemChangeNotifier class >> replacesMethods:); a method's stale refusal no longer invites a second save: the page compares. changes.list { limit? } answers the ring's latest records newest first and changes.versions { seq } a record's two sources (the Changes view); changes.marks answers what the MCP workspaces' registrations name (SystemChangeNotifier aspectsWithOwnersBeginning:), the browser's marks. activity.subscribe subscribes my activity queue with the listener actor (HttpServer >> subscribeActivity:), whose records of sessions and workspaces opened and closed and of evaluations started, ended and cancelled (noteActivity:, from forward:op:args:id: and deliver:) run pushes as activity events; activity.unsubscribe and the end of the session withdraw it. The end of the session releases every view's registrations with mine.
 
-Files changed on disk, and a second process (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5). With a sources writer, every code change (codeChangingOperations: code.save, code.removeMethod, code.removeProtocol, code.defineClass, code.removeClass, code.definePackage, code.removePackage) first asks it (refusesChange:args:id:, SourcesWriter >> refusalForTargets:): in a process that serves the project read-only — another process holds the project's lock — it is refused readOnly, naming the writing process; a change of a target whose file changed on disk since the image read or wrote it is refused conflict { files } until the file is taken in or is the image's again, before any effect. While a tab is connected its pump has the writer poll the files every two seconds (pollDiskIfDue; a one-way message), so that a change on disk reaches the views that registered it, as a change of the writer disk (changes.changed's kinds methodOnDisk, classOnDisk, packageOnDisk). code.diskChanges { paths? } answers what differs — { files: [{ path, hash, targets: [{ key, kind, class, side, selector, state, disk, category, image, base }] }], readOnly } —, and code.loadFromDisk { files: [{ path, hash, keep? }] } — the page's Load from disk…, the MCP endpoint's adopt_changes after the user's approval — takes the disk's versions in through PackageManager under my rules (B.5's refusals) and the writer disk, the files as the caller saw them (hash) or not at all (changedAgain), a target changed in both kept as the image's where keep names it (and then written over the file); classes first, then the methods saved, then those removed, then the classes removed; a package's record and a file past the poll's limit are not taken in (refused: restart from the files). session.attached carries readOnly."
+Files changed on disk, and a second process (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5). With a sources writer, every code change (codeChangingOperations: code.save, code.removeMethod, code.removeProtocol, code.defineClass, code.removeClass, code.definePackage, code.removePackage) first asks it (refusesChange:args:id:, SourcesWriter >> refusalForTargets:): in a process that serves the project read-only — another process holds the project's lock — it is refused readOnly, naming the writing process; a change of a target whose file changed on disk since the image read or wrote it is refused conflict { files } until the file is taken in or is the image's again, before any effect. While a tab is connected its pump has the writer poll the files every two seconds (pollDiskIfDue; a one-way message), so that a change on disk reaches the views that registered it, as a change of the writer disk (changes.changed's kinds methodOnDisk, classOnDisk, packageOnDisk). code.diskChanges { paths? } answers what differs — { files: [{ path, hash, targets: [{ key, kind, class, side, selector, state, disk, category, image, base }] }], readOnly } —, and code.loadFromDisk { files: [{ path, hash, keep? }] } — the page's Load from disk…, the MCP endpoint's adopt_changes after the user's approval — takes the disk's versions in through PackageManager under my rules (B.5's refusals) and the writer disk, the files as the caller saw them (hash) or not at all (changedAgain), a target changed in both kept as the image's where keep names it (and then written over the file); classes first, then the methods saved, then those removed, then the classes removed; a package's record and a file past the poll's limit are not taken in (refused: restart from the files). session.attached carries readOnly.
+
+The standing grants (the administrator's decision D145; slice WS-MV7). An overwrite's approval asked for a Claude Code session carries a third choice — replace, and don't ask again for this session —, which approvals.answer takes as #grant; approvals.list and approvals.subscribe answer the grants in force beside the approvals (standingGrants, describeGrant:), the approval events add granted and grantEnded, and approvals.revoke { grant } hands the listener the user's Revoke with my session's id (revokeGrant:id:, HttpServer >> revokeGrant:presenting:), taken from a live tab alone."
 
 Class {
 	#name : #ToolSession,
@@ -48,6 +50,12 @@ Class {
 	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled' ],
 	#category : 'Web-Tools'
 }
+
+{ #category : #constants }
+ToolSession class >> ownStateSelectors [
+	"The class-side selectors whose override the tools warn of (slice WS-K43 and its review): the messages that tell what a class is and where it belongs — its name, class, kind, sides, package, category and comment, which the tools read through Behavior's nameOf:, classOf:, isClass:, isMeta:, instanceSideOf:, packageOf:, categoryOf: and commentOf: instead, never by a message to the class —, and superclass. The known limit (ADR-035's notes of slice WS-K43): every other message the tools send a class is still sent to it — superclass, and also isValueClass, addSelector:withMethod: and the rest of the reflective protocol, of which only superclass is warned of."
+	^ #(#name #class #isClass #isMeta #instanceSide #package #category #comment #superclass)
+]
 
 { #category : #'instance creation' }
 ToolSession class >> on: aWebSocketConnection [
@@ -964,6 +972,7 @@ ToolSession >> dispatch: op args: args id: id [
 		^ self reply: id result: true ].
 	op = 'approvals.list' ifTrue: [ ^ self listApprovals: id ].
 	op = 'approvals.answer' ifTrue: [ ^ self answerApproval: args id: id ].
+	op = 'approvals.revoke' ifTrue: [ ^ self revokeGrant: args id: id ].
 	op = 'activity.subscribe' ifTrue: [ ^ self subscribeActivity: id ].
 	op = 'activity.unsubscribe' ifTrue: [
 		self unsubscribeActivity.
@@ -1050,7 +1059,7 @@ ToolSession >> valueOf: aSource with: someObjectsOrNil [
 	value := self evaluateSource: aSource.
 	someObjectsOrNil isNil ifTrue: [ ^ value ].
 	(value isKindOf: BlockClosure) ifFalse: [
-		^ InvalidArgument signal: 'with arguments the source is a block taking them, [:object | object size]: it answered ', value class name asString ].
+		^ InvalidArgument signal: 'with arguments the source is a block taking them, [:object | object size]: it answered ', (Behavior nameOf: value class) asString ].
 	value numArgs = someObjectsOrNil size ifFalse: [
 		^ InvalidArgument signal: 'the block takes ', value numArgs printString, ' arguments, and ', someObjectsOrNil size printString, ' handles were passed' ].
 	^ value valueWithArguments: someObjectsOrNil asArray
@@ -1201,7 +1210,7 @@ ToolSession >> isSessionFrame: aContext [
 ToolSession >> describeFrame: aContext [
 	"One activation as { className, selector, isBlock }."
 	^ Dictionary new
-		at: 'className' put: aContext receiver class name asString;
+		at: 'className' put: (Behavior nameOf: aContext receiver class) asString;
 		at: 'selector' put: (self selectorOfFrame: aContext) asString;
 		at: 'isBlock' put: (aContext method isKindOf: CompiledBlock);
 		yourself
@@ -1224,7 +1233,7 @@ ToolSession >> failureText: anException [
 	text := anException messageText.
 	^ text = anException description
 		ifTrue: [ text asString ]
-		ifFalse: [ anException class name , ': ' , text ]
+		ifFalse: [ (Behavior nameOf: anException class) , ': ' , text ]
 ]
 
 { #category : #operations }
@@ -1425,7 +1434,7 @@ ToolSession >> describe: anObject printLimit: aLimitOrNil [
 	printed := anObject printString.
 	result := Dictionary new
 		at: 'printString' put: printed;
-		at: 'className' put: anObject class name asString;
+		at: 'className' put: (Behavior nameOf: anObject class) asString;
 		yourself.
 	(aLimitOrNil notNil and: [ printed size > aLimitOrNil ]) ifTrue: [
 		result
@@ -1451,7 +1460,7 @@ ToolSession >> unpackagedName [
 
 { #category : #'operations - browsing' }
 ToolSession >> packageNameOf: aClass [
-	^ aClass package ifNil: [ self unpackagedName ] ifNotNil: [ :symbol | symbol asString ]
+	^ (Behavior packageOf: aClass) ifNil: [ self unpackagedName ] ifNotNil: [ :symbol | symbol asString ]
 ]
 
 { #category : #'operations - browsing' }
@@ -1461,7 +1470,7 @@ ToolSession >> classNamed: aString [
 	name := aString asSymbol.
 	bound := self boundClassNamed: name.
 	bound notNil ifTrue: [ ^ bound ].
-	^ self linkedClasses detect: [ :each | each name == name ] ifNone: [ nil ]
+	^ self linkedClasses detect: [ :each | (Behavior nameOf: each) == name ] ifNone: [ nil ]
 ]
 
 { #category : #'operations - browsing' }
@@ -1470,7 +1479,7 @@ ToolSession >> classNamed: aString identityHash: anIntegerOrNil [
 	| name |
 	anIntegerOrNil isNil ifTrue: [ ^ self classNamed: aString ].
 	name := aString asSymbol.
-	^ self linkedClasses detect: [ :each | each identityHash = anIntegerOrNil and: [ each name == name ] ] ifNone: [ nil ]
+	^ self linkedClasses detect: [ :each | each identityHash = anIntegerOrNil and: [ (Behavior nameOf: each) == name ] ] ifNone: [ nil ]
 ]
 
 { #category : #'operations - browsing' }
@@ -1503,7 +1512,7 @@ ToolSession >> boundClassNamed: aNameOrNil [
 	| value |
 	aNameOrNil isNil ifTrue: [ ^ nil ].
 	value := Smalltalk at: aNameOrNil asSymbol ifAbsent: [ nil ].
-	^ (value notNil and: [ value isClass ]) ifTrue: [ value ] ifFalse: [ nil ]
+	^ (value notNil and: [ (Behavior isClass: value) ]) ifTrue: [ value ] ifFalse: [ nil ]
 ]
 
 { #category : #'operations - browsing' }
@@ -1543,7 +1552,7 @@ ToolSession >> packages [
 	registry do: [ :key | counts at: key put: 0 ].
 	bound := IdentitySet new.
 	self linkedClasses do: [ :class | | package key |
-		package := class package.
+		package := Behavior packageOf: class.
 		key := package isNil ifTrue: [ unpackaged ] ifFalse: [ package ].
 		counts at: key put: ((counts includesKey: key) ifTrue: [ (counts at: key) + 1 ] ifFalse: [ 1 ]).
 		((registry includes: key) or: [ (bound includes: key) or: [ self isRetiredClass: class ] ]) ifFalse: [ bound add: key ] ].
@@ -1561,10 +1570,10 @@ ToolSession >> classes: args id: id [
 	package isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.classes needs a package string' ].
 	symbol := self packageSymbolOf: package.
 	all := self linkedClasses.
-	classes := all select: [ :class | class package == symbol ].
+	classes := all select: [ :class | (Behavior packageOf: class) == symbol ].
 	(self isListedPackage: package classes: classes) ifFalse: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', package ].
 	names := self namesLinkedMoreThanOnceAmong: all.
-	entries := classes collect: [ :class | self classEntry: class duplicated: (names includes: class name) ].
+	entries := classes collect: [ :class | self classEntry: class duplicated: (names includes: (Behavior nameOf: class)) ].
 	self reply: id result: (entries asArray sorted: [ :a :b | self entry: a precedes: b ])
 ]
 
@@ -1575,7 +1584,7 @@ ToolSession >> namesLinkedMoreThanOnceAmong: someClasses [
 	seen := IdentitySet new.
 	twice := IdentitySet new.
 	someClasses do: [ :each | | name |
-		name := each name.
+		name := Behavior nameOf: each.
 		(seen includes: name) ifTrue: [ twice add: name ] ifFalse: [ seen add: name ] ].
 	^ twice
 ]
@@ -1608,10 +1617,10 @@ ToolSession >> entry: anEntry precedes: anotherEntry [
 { #category : #'operations - browsing' }
 ToolSession >> classSummary: aClass [
 	^ Dictionary new
-		at: 'name' put: aClass name asString;
-		at: 'superclass' put: (aClass superclass ifNil: [ nil ] ifNotNil: [ :superclass | superclass name asString ]);
+		at: 'name' put: (Behavior nameOf: aClass) asString;
+		at: 'superclass' put: (aClass superclass ifNil: [ nil ] ifNotNil: [ :superclass | (Behavior nameOf: superclass) asString ]);
 		at: 'kind' put: (self kindOf: aClass);
-		at: 'category' put: (aClass category ifNil: [ nil ] ifNotNil: [ :category | category asString ]);
+		at: 'category' put: ((Behavior categoryOf: aClass) ifNil: [ nil ] ifNotNil: [ :category | category asString ]);
 		yourself
 ]
 
@@ -1635,10 +1644,10 @@ ToolSession >> describeClass: aClass [
 	result := self classSummary: aClass.
 	result
 		at: 'package' put: (self packageNameOf: aClass);
-		at: 'comment' put: aClass comment;
+		at: 'comment' put: (Behavior commentOf: aClass);
 		at: 'instanceVariableNames' put: (aClass instanceVariableNames collect: [ :each | each asString ]);
 		at: 'classVariableNames' put: (aClass classVariableNames collect: [ :each | each asString ]);
-		at: 'classInstanceVariableNames' put: (aClass class instanceVariableNames collect: [ :each | each asString ]);
+		at: 'classInstanceVariableNames' put: ((Behavior classOf: aClass) instanceVariableNames collect: [ :each | each asString ]);
 		at: 'definition' put: (self definitionOf: aClass);
 		at: 'retired' put: (self isRetiredClass: aClass);
 		at: 'version' put: (self versionOf: aClass).
@@ -1696,20 +1705,20 @@ ToolSession >> definitionOf: aClass extras: aDictionaryOrNil [
 	| out type |
 	out := StringBuilder new.
 	type := self typeOf: aClass extras: aDictionaryOrNil.
-	out nextPutAll: 'Class {'; lf; tab; nextPutAll: '#name : #'; nextPutAll: aClass name asString; nextPut: $,; lf.
+	out nextPutAll: 'Class {'; lf; tab; nextPutAll: '#name : #'; nextPutAll: (Behavior nameOf: aClass) asString; nextPut: $,; lf.
 	out tab; nextPutAll: '#superclass : '.
-	out nextPutAll: (aClass superclass ifNil: [ 'nil' ] ifNotNil: [ :superclass | '#', superclass name asString ]).
+	out nextPutAll: (aClass superclass ifNil: [ 'nil' ] ifNotNil: [ :superclass | '#', (Behavior nameOf: superclass) asString ]).
 	(aClass isValueClass not and: [ type notNil ]) ifTrue: [ out nextPut: $,; lf; tab; nextPutAll: '#type : #'; nextPutAll: type asString ].
 	aClass isValueClass ifFalse: [ self listKey: '#instVars' values: aClass instanceVariableNames quoted: true on: out ].
 	self listKey: '#classVars' values: (self classSideEntriesOf: aClass names: aClass classVariableNames) quoted: true on: out.
-	self listKey: '#classInstVars' values: (self classSideEntriesOf: aClass names: aClass class instanceVariableNames) quoted: true on: out.
+	self listKey: '#classInstVars' values: (self classSideEntriesOf: aClass names: (Behavior classOf: aClass) instanceVariableNames) quoted: true on: out.
 	aClass isValueClass ifTrue: [ self valueKeysOf: aClass on: out ].
 	(aClass isValueClass and: [ type notNil ]) ifTrue: [ out nextPut: $,; lf; tab; nextPutAll: '#type : #'; nextPutAll: type asString ].
 	(ExceptionEscapeSchema for: aClass) ifNotNil: [ :schema | self schemaKeysOf: schema on: out ].
 	(ExportProjection for: aClass) ifNotNil: [ :projection | projection kernel isNil ifTrue: [ self projectionKeysOf: projection on: out ] ].
 	(aDictionaryOrNil isNil ifTrue: [ nil ] ifFalse: [ aDictionaryOrNil at: 'exportDescriber' ifAbsent: [ nil ] ])
 		ifNotNil: [ :describer | out nextPut: $,; lf; tab; nextPutAll: '#exportDescriber : #'; nextPutAll: describer asString ].
-	aClass category ifNotNil: [ :category |
+	(Behavior categoryOf: aClass) ifNotNil: [ :category |
 		out nextPut: $,; lf; tab; nextPutAll: '#category : '; nextPutAll: category asString printString ].
 	out lf; nextPutAll: '}'.
 	^ out contents
@@ -1755,7 +1764,7 @@ ToolSession >> declaredRulesOf: aClass [
 	"name -> rule text of every class-side binding the class's generated class-side initializeDeclaredBindings binds (ADR-021 F.1; mt_boot::plan::declared_bindings_source): `N := ProcessLocal fresh: [ ... ] asSafeCallable` and `N := WriteOnce rule: [ ... ] asSafeCallable` give the block, `N := ProcessLocal default: value` and `N := DynamicBinding default: value` the value — the header's rule as written, a default of nil none (local N and local N := nil bind the same facility). Empty for a class without the method or its source."
 	| rules method node |
 	rules := Dictionary new.
-	method := aClass class compiledMethodAt: #initializeDeclaredBindings ifAbsent: [ nil ].
+	method := (Behavior classOf: aClass) compiledMethodAt: #initializeDeclaredBindings ifAbsent: [ nil ].
 	(method isNil or: [ method sourceCode isNil ]) ifTrue: [ ^ rules ].
 	node := [ Parser parseMethod: method sourceCode ] on: Error do: [ :error | error return: nil ].
 	node isNil ifTrue: [ ^ rules ].
@@ -1859,7 +1868,7 @@ ToolSession >> behaviorFor: args id: id [
 	class isNil ifTrue: [
 		self replyError: id tag: 'notFound' text: 'no class named ', name.
 		^ nil ].
-	^ side = 'class' ifTrue: [ class class ] ifFalse: [ class ]
+	^ side = 'class' ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ]
 ]
 
 { #category : #'operations - browsing' }
@@ -1868,10 +1877,10 @@ ToolSession >> editableBehaviorFor: args id: id [
 	| behavior |
 	behavior := self behaviorFor: args id: id.
 	behavior isNil ifTrue: [ ^ nil ].
-	(self isRetiredClass: behavior instanceSide) ifFalse: [ ^ behavior ].
+	(self isRetiredClass: (Behavior instanceSideOf: behavior)) ifFalse: [ ^ behavior ].
 	self replyError: id details: (Dictionary new
 		at: 'tag' put: 'refused';
-		at: 'text' put: behavior instanceSide name asString, ' version ', (self versionOf: behavior instanceSide) printString, ' is retired — its name no longer finds it: a new version took it, or it was removed (ADR-021 C.5, section 28.6.6) —, so its methods are read-only: the browser edits the class bound to a name';
+		at: 'text' put: (Behavior nameOf: (Behavior instanceSideOf: behavior)) asString, ' version ', (self versionOf: (Behavior instanceSideOf: behavior)) printString, ' is retired — its name no longer finds it: a new version took it, or it was removed (ADR-021 C.5, section 28.6.6) —, so its methods are read-only: the browser edits the class bound to a name';
 		at: 'reason' put: nil;
 		at: 'properties' put: #('retired');
 		yourself).
@@ -1898,7 +1907,7 @@ ToolSession >> source: args id: id [
 	selector isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.source needs a selector string' ].
 	epoch := RuntimeDiagnostics codeModificationEpoch.
 	method := behavior compiledMethodAt: selector asSymbol ifAbsent: [ nil ].
-	method isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: behavior name asString, ' does not define ', selector ].
+	method isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: (Behavior nameOf: behavior) asString, ' does not define ', selector ].
 	self reply: id result: (Dictionary new
 		at: 'source' put: method sourceCode;
 		at: 'category' put: (method category ifNil: [ nil ] ifNotNil: [ :category | category asString ]);
@@ -1906,7 +1915,7 @@ ToolSession >> source: args id: id [
 		at: 'pragmas' put: (method pragmas collect: [ :each | self describePragma: each ]);
 		at: 'epoch' put: epoch;
 		at: 'generated' put: (self isGeneratedMethod: method);
-		at: 'retired' put: (self isRetiredClass: behavior instanceSide);
+		at: 'retired' put: (self isRetiredClass: (Behavior instanceSideOf: behavior));
 		yourself)
 ]
 
@@ -1966,7 +1975,7 @@ ToolSession >> methodRowOf: anEntry selector: aSymbol [
 	side := anEntry at: 2.
 	selector := anEntry size >= 3 ifTrue: [ anEntry at: 3 ] ifFalse: [ aSymbol ].
 	class := self boundClassNamed: name.
-	behavior := class isNil ifTrue: [ nil ] ifFalse: [ side == #class ifTrue: [ class class ] ifFalse: [ class ] ].
+	behavior := class isNil ifTrue: [ nil ] ifFalse: [ side == #class ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ] ].
 	method := behavior isNil ifTrue: [ nil ] ifFalse: [ behavior compiledMethodAt: selector ifAbsent: [ nil ] ].
 	^ Dictionary new
 		at: 'class' put: name asString;
@@ -2018,8 +2027,8 @@ ToolSession >> pageArgumentsOf: args id: id [
 
 { #category : #'operations - references' }
 ToolSession >> classReferences: args id: id [
-	"code.references { name, from?, limit? } → { name, total, from, limit, methods: [{ class, side, selector, package, protocol }] } (slice WS-E10.1): the browser's Class references — the methods of the classes bound to their names whose literal frame, or the literal frame of one of their blocks (nested ones included), holds the global binding of the class bound to name: Smalltalk bindingAt:, the object a compiled method's frame holds for a global, compared by identity (ADR-021 B.2, C.3). They are found as code.senders finds a selector's Symbol, by a walk of the session's own bracketed by the code-modification epoch (methodsReferring:), sorted by class, side and selector, paged as code.senders pages (pageArgumentsOf:id:) and rendered as its rows (methodRowOf:selector:). The binding is the class's whichever side the browser shows: a class-side method that names the class refers to it, and so does one that names its metaclass (Foo class sends class to the binding's value). A name used as a Symbol — #Foo, Smalltalk at: #Foo — is no reference. notFound for a name no class is bound to (a retired version: its name finds another class or none); badRequest for a missing or empty name or a mistyped from or limit."
-	| name page from limit class entries rows last |
+	"code.references { name, from?, limit? } → { name, total, from, limit, methods: [{ class, side, selector, package, protocol }], retired?, retiredTotal?, retiredText? } (slice WS-E10.1): the browser's Class references — the methods of the classes bound to their names whose literal frame, or the literal frame of one of their blocks (nested ones included), holds the global binding of the class bound to name: Smalltalk bindingAt:, the object a compiled method's frame holds for a global, compared by identity (ADR-021 B.2, C.3). They are found as code.senders finds a selector's Symbol, by a walk of the session's own bracketed by the code-modification epoch (referencesTo:binding:), sorted by class, side and selector, paged as code.senders pages (pageArgumentsOf:id:) and rendered as its rows (methodRowOf:selector:). The binding is the class's whichever side the browser shows: a class-side method that names the class refers to it, and so does one that names its metaclass (Foo class sends class to the binding's value). A name used as a Symbol — #Foo, Smalltalk at: #Foo — is no reference. Since slice WS-K43 (ADR-021 C.5, C.6; section 28.6.2, 28.6.6) the same walk answers, apart, the methods whose frame or a block's holds a retired binding of the name instead (isRetiredBinding:of:current:): the binding of a class removed since, which keeps its value for the code compiled against it — a class defined again under the name has a binding of its own, which that code does not take; a new version rebinds the name's binding in place (C.5), so the code compiled before it refers to the new version and is among methods —, answered only when there are any: under retired, paged by the same from and limit as methods (the review of slice WS-K43: a page of either list is a page of both), each a row with retiredVersion { name, version, identityHash } of the class its binding holds (retiredReferenceRowOf:), counted apart in retiredTotal, and retiredText saying that saving such a method again with its source rebinds it (retiredReferencesText:of:bound:); no method is rebound by itself (section 28.6.2). notFound for a name no class is bound to and no method holds a retired binding of (a retired version: its name finds another class or none); badRequest for a missing or empty name or a mistyped from or limit."
+	| name page from limit class references entries retired rows last result |
 	name := self stringArgument: 'name' of: args.
 	(name isNil or: [ name isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.references needs the name of a class' ].
 	page := self pageArgumentsOf: args id: id.
@@ -2027,60 +2036,109 @@ ToolSession >> classReferences: args id: id [
 	from := page at: 1.
 	limit := page at: 2.
 	class := self boundClassNamed: name.
-	class isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no class is bound to the name ', name ].
-	entries := self methodsReferring: (Smalltalk bindingAt: class name asSymbol).
+	references := self referencesTo: name asSymbol binding: (class isNil ifTrue: [ nil ] ifFalse: [ Smalltalk bindingAt: (Behavior nameOf: class) asSymbol ]).
+	entries := references at: 1.
+	retired := references at: 2.
+	(class isNil and: [ retired isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no class is bound to the name ', name ].
 	rows := OrderedCollection new.
 	last := (from + limit - 1) min: entries size.
 	from to: last do: [ :index | rows add: (self methodRowOf: (entries at: index) selector: nil) ].
-	self reply: id result: (Dictionary new
-		at: 'name' put: class name asString;
+	result := Dictionary new
+		at: 'name' put: (class isNil ifTrue: [ name asString ] ifFalse: [ (Behavior nameOf: class) asString ]);
 		at: 'total' put: entries size;
 		at: 'from' put: from;
 		at: 'limit' put: limit;
 		at: 'methods' put: rows asArray;
-		yourself)
+		yourself.
+	retired isEmpty ifFalse: [
+		result
+			at: 'retired' put: ((from to: ((from + limit - 1) min: retired size)) collect: [ :index | self retiredReferenceRowOf: (retired at: index) ]) asArray;
+			at: 'retiredTotal' put: retired size;
+			at: 'retiredText' put: (self retiredReferencesText: retired size of: name bound: class notNil) ].
+	self reply: id result: result
 ]
 
 { #category : #'operations - references' }
-ToolSession >> methodsReferring: aBinding [
-	"The { className. side. selector } triples of the methods of the classes bound to their names whose literal frame, or a block's, holds aBinding (collectMethodsReferring:into:), sorted by name, the instance side first, then by selector (reference:precedes:). The walk is bracketed by the code-modification epoch and repeated when a modification came between, at most three times, so that the answer is one moment's, as PackageManager sendersOf: brackets its own."
+ToolSession >> referencesTo: aSymbol binding: aBindingOrNil [
+	"{ bound. retired } (code.references; slice WS-K43): the { className. side. selector } triples of the methods of the classes bound to their names whose literal frame, or a block's, holds aBindingOrNil — the name's bound binding, nil when no class is bound to it —, and the { className. side. selector. class } quadruples of those whose frame holds a retired binding of aSymbol instead, class the class that binding holds (collectReferencesTo:binding:into:retired:), each sorted by name, the instance side first, then by selector (reference:precedes:). The walk is bracketed by the code-modification epoch and repeated when a modification came between, at most three times, so that the answer is one moment's, as PackageManager sendersOf: brackets its own."
 	| var answer |
-	answer := #().
+	answer := { #(). #() }.
 	1 to: 3 do: [ :attempt |
-		| epoch triples |
+		| epoch bound retired |
 		epoch := RuntimeDiagnostics codeModificationEpoch.
-		triples := OrderedCollection new.
-		self collectMethodsReferring: aBinding into: triples.
-		answer := triples asArray sorted: [ :a :b | self reference: a precedes: b ].
+		bound := OrderedCollection new.
+		retired := OrderedCollection new.
+		self collectReferencesTo: aSymbol binding: aBindingOrNil into: bound retired: retired.
+		answer := {
+			bound asArray sorted: [ :a :b | self reference: a precedes: b ].
+			retired asArray sorted: [ :a :b | self reference: a precedes: b ] }.
 		epoch = RuntimeDiagnostics codeModificationEpoch ifTrue: [ ^ answer ] ].
 	^ answer
 ]
 
 { #category : #'operations - references' }
-ToolSession >> collectMethodsReferring: aBinding into: triples [
-	"Add to triples the { className. side. selector } of every method of a class bound to its name (linkedClasses less the retired versions), either side, whose literal frame or a block's holds aBinding."
-	self linkedClasses do: [ :class |
+ToolSession >> retiredReferenceCountOf: aName [
+	"How many methods of the classes bound to their names hold a retired binding of aName (referencesTo:binding:): the code that still refers to a removed class of that name — what code.defineClass and code.removeClass warn of (slice WS-K43)."
+	| class |
+	class := self boundClassNamed: aName.
+	^ ((self referencesTo: aName asSymbol binding: (class isNil ifTrue: [ nil ] ifFalse: [ Smalltalk bindingAt: (Behavior nameOf: class) asSymbol ])) at: 2) size
+]
+
+{ #category : #'operations - references' }
+ToolSession >> collectReferencesTo: aSymbol binding: aBindingOrNil into: bound retired: retired [
+	"Add to bound the { className. side. selector } of every method of a class bound to its name (a retired version's methods left out), either side, whose literal frame or a block's holds aBindingOrNil, and to retired the { className. side. selector. class } of every one whose frame holds a retired binding of aSymbol instead (isRetiredBinding:of:current:), class the class that binding holds. The methods are those Behavior methodsHoldingBindingsNamed: answers — a primitive's walk over the class table that copies no method dictionary and no literal frame (the review of slice WS-K43: the walk in Smalltalk over those copies took about 0.4 s in a release build) —, each told by its behavior's own state (Behavior instanceSideOf:, isMeta:, nameOf:)."
+	| found |
+	found := Behavior methodsHoldingBindingsNamed: aSymbol.
+	1 to: found size by: 3 do: [ :index |
+		| behavior class binding |
+		behavior := found at: index.
+		binding := found at: index + 2.
+		class := Behavior instanceSideOf: behavior.
 		(self isRetiredClass: class) ifFalse: [
-			self methodsOf: class side: #instance referring: aBinding into: triples.
-			self methodsOf: class class side: #class referring: aBinding into: triples ] ]
+			| name side |
+			name := (Behavior nameOf: class) asSymbol.
+			side := (Behavior isMeta: behavior) ifTrue: [ #class ] ifFalse: [ #instance ].
+			binding == aBindingOrNil
+				ifTrue: [ bound add: (Array with: name with: side with: (found at: index + 1)) ]
+				ifFalse: [
+					(self isRetiredBinding: binding of: aSymbol current: aBindingOrNil)
+						ifTrue: [ retired add: (Array with: name with: side with: (found at: index + 1) with: (binding at: 2)) ] ] ] ]
 ]
 
 { #category : #'operations - references' }
-ToolSession >> methodsOf: aBehavior side: aSide referring: aBinding into: triples [
-	"Add to triples the { className. side. selector } of each of aBehavior's own methods (its method dictionary's snapshot) whose literal frame or a block's holds aBinding."
-	| name |
-	name := aBehavior instanceSide name asSymbol.
-	aBehavior methodDictionary keysAndValuesDo: [ :selector :method |
-		(self literalsOf: method include: aBinding) ifTrue: [ triples add: (Array with: name with: aSide with: selector) ] ]
+ToolSession >> isRetiredBinding: anObject of: aSymbol current: aBindingOrNil [
+	"Whether anObject, a literal of a compiled method's frame, is a retired binding of the name aSymbol (slice WS-K43; ADR-021 C.6, section 28.6.6): a global binding — the read-only { key. value } Array Smalltalk bindingAt: answers — of that key, whose value is a class of that defined name (Behavior nameOf:), other than aBindingOrNil, the name's bound binding. A removed class's binding is such a binding: Smalltalk removeKey: leaves it its value for the code that holds it."
+	^ anObject ~~ aBindingOrNil
+		and: [ (Behavior classOf: anObject) == Array
+		and: [ anObject size >= 2
+		and: [ (anObject at: 1) == aSymbol
+		and: [ (Behavior isClass: (anObject at: 2))
+		and: [ (Behavior nameOf: (anObject at: 2)) == aSymbol ] ] ] ] ]
 ]
 
 { #category : #'operations - references' }
-ToolSession >> literalsOf: aCompiledCode include: anObject [
-	"Whether the literal frame of aCompiledCode — a CompiledMethod or a CompiledBlock —, or of one of its blocks, nested ones included, holds anObject, compared by identity (CompiledMethod >> literals, a fresh copy of the frame: immediates, values, binding objects, the CompiledBlocks, literal Arrays, which are data and not looked into; ADR-021 B.2)."
-	aCompiledCode literals do: [ :each |
-		each == anObject ifTrue: [ ^ true ].
-		(each class == CompiledBlock and: [ self literalsOf: each include: anObject ]) ifTrue: [ ^ true ] ].
-	^ false
+ToolSession >> retiredReferenceRowOf: aQuadruple [
+	"One row of code.references' retired list (slice WS-K43): the method's row (methodRowOf:selector:) with retiredVersion { name, version, identityHash } of the class its retired binding holds, under which code.class addresses that version (classNamed:identityHash:)."
+	| class |
+	class := aQuadruple at: 4.
+	^ (self methodRowOf: aQuadruple selector: nil)
+		at: 'retiredVersion' put: (Dictionary new
+			at: 'name' put: (Behavior nameOf: class) asString;
+			at: 'version' put: (self versionOf: class);
+			at: 'identityHash' put: class identityHash;
+			yourself);
+		yourself
+]
+
+{ #category : #'operations - references' }
+ToolSession >> retiredReferencesText: anInteger of: aName bound: aBoolean [
+	"What code.references, code.defineClass and code.removeClass say of the anInteger methods that hold a retired binding of aName (slice WS-K43; ADR-021 C.6, section 28.6.2, 28.6.6): they still refer to a removed class of that name, which their compiled code keeps; nothing rebinds them by itself, and saving one again with its source compiles it against the class bound to the name — with aBoolean false none is bound yet: define the class first."
+	| one |
+	one := anInteger = 1.
+	^ anInteger printString, (one ifTrue: [ ' method refers' ] ifFalse: [ ' methods refer' ]), ' to a retired version of ', aName asString, ' — a class of that name removed since, whose binding ', (one ifTrue: [ 'its' ] ifFalse: [ 'their' ]), ' compiled code keeps (section 28.6.2, 28.6.6) —',
+		(aBoolean
+			ifTrue: [ ', not to the class bound to ', aName asString, ': save ', (one ifTrue: [ 'it' ] ifFalse: [ 'each' ]), ' again with its source to rebind it to the bound class (class_references lists ', (one ifTrue: [ 'it' ] ifFalse: [ 'them' ]), ' under retired)' ]
+			ifFalse: [ ': no class is bound to ', aName asString, ' now; once one is defined, save ', (one ifTrue: [ 'it' ] ifFalse: [ 'each' ]), ' again with its source to rebind it (class_references lists ', (one ifTrue: [ 'it' ] ifFalse: [ 'them' ]), ' under retired)' ])
 ]
 
 { #category : #'operations - references' }
@@ -2132,8 +2190,8 @@ ToolSession >> collectClassesMatching: aPattern into: found [
 	parts := self humpsOf: aPattern.
 	self linkedClasses do: [ :class |
 		| rank |
-		rank := self matchRankOf: class name pattern: lower parts: parts.
-		(rank > 0 and: [ (self isRetiredClass: class) not ]) ifTrue: [ found add: (Array with: rank with: class name asString with: class) ] ]
+		rank := self matchRankOf: (Behavior nameOf: class) pattern: lower parts: parts.
+		(rank > 0 and: [ (self isRetiredClass: class) not ]) ifTrue: [ found add: (Array with: rank with: (Behavior nameOf: class) asString with: class) ] ]
 ]
 
 { #category : #'operations - finding' }
@@ -2353,7 +2411,7 @@ ToolSession >> describeFootprint: aFootprintDescriptor [
 		at: 'valid' put: aFootprintDescriptor isValid;
 		at: 'first' put: (range ifTrue: [ aFootprintDescriptor first ] ifFalse: [ nil ]);
 		at: 'length' put: (range ifTrue: [ aFootprintDescriptor length ] ifFalse: [ nil ]);
-		at: 'target' put: (range ifTrue: [ aFootprintDescriptor target class name asString ] ifFalse: [ nil ]);
+		at: 'target' put: (range ifTrue: [ (Behavior nameOf: aFootprintDescriptor target class) asString ] ifFalse: [ nil ]);
 		at: 'parts' put: (union ifTrue: [ aFootprintDescriptor parts size ] ifFalse: [ nil ]);
 		yourself
 ]
@@ -2624,7 +2682,7 @@ ToolSession >> jsonValue: anObject [
 	anObject isSymbol ifTrue: [ ^ anObject asString ].
 	(anObject isString or: [ anObject isNumber ]) ifTrue: [ ^ anObject ].
 	anObject isArray ifTrue: [ ^ anObject collect: [ :each | self jsonValue: each ] ].
-	^ '<', anObject class name asString, '>'
+	^ '<', (Behavior nameOf: anObject class) asString, '>'
 ]
 
 { #category : #'operations - diagnostics' }
@@ -3020,7 +3078,7 @@ ToolSession >> ledgerDiagnostics [
 
 { #category : #'operations - editing' }
 ToolSession >> save: args id: id [
-	"code.save { class, side, source, category, epoch? | absent? } (ADR-021 D.1, D.2, C.2; section 28.3; absent since slice WS-MV2, ADR-035 K.3: a New method pane's base — refused stale { exists: true } when the method exists by the manager's turn, applyExpectingAbsent:change:): one PackageManager apply: of a MethodSave (WS-C8.1). In the manager's turn the source is compiled as a method of the class or metaclass, the save is refused as stale when the method changed since the epoch the page read it at (any announced writer's change), and the method is installed through Behavior >> addSelector:withMethod:, which publishes the method dictionary's new version, advances the code-modification epoch and announces #methodAdded or #methodChanged; the answer is { selector, category, epoch, warnings } with the epoch read after the install. Every refusal comes before any effect and maps onto D.1's error tags (reply:refusal:): compileFailed { line, column, text }, stale { epoch }, refused { reason, properties } (a protected selector of a value class: ProtectedSemanticsError, section 1.10), notFound. A request the manager cannot be asked — inside a transaction, TransactionEffectError — is refused { reason, properties } here, and so, since slice WS-E8.2, are a save of the class side's generated initializeDeclaredBindings, which the class header derives (ADR-021 F.1; refusedDerived:), and a save addressed to a retired version (editableBehaviorFor:id:). warnings are the saved method's boundary-capture warnings since slice WS-E8.2 (methodWarningsFor:in:, MethodCompiler warningsFor:in:, worded as eval.evaluate words its own). With a sources writer (manytalk serve --sources-dir) the class's Tonel files are rewritten after the install (writeSourcesOf:in:categories:into:): the reply gains written, and a file not written adds a sentence to warnings; the image keeps the change either way."
+	"code.save { class, side, source, category, epoch? | absent? } (ADR-021 D.1, D.2, C.2; section 28.3; absent since slice WS-MV2, ADR-035 K.3: a New method pane's base — refused stale { exists: true } when the method exists by the manager's turn, applyExpectingAbsent:change:): one PackageManager apply: of a MethodSave (WS-C8.1). In the manager's turn the source is compiled as a method of the class or metaclass, the save is refused as stale when the method changed since the epoch the page read it at (any announced writer's change), and the method is installed through Behavior >> addSelector:withMethod:, which publishes the method dictionary's new version, advances the code-modification epoch and announces #methodAdded or #methodChanged; the answer is { selector, category, epoch, warnings } with the epoch read after the install. Every refusal comes before any effect and maps onto D.1's error tags (reply:refusal:): compileFailed { line, column, text }, stale { epoch }, refused { reason, properties } (a protected selector of a value class: ProtectedSemanticsError, section 1.10), notFound. A request the manager cannot be asked — inside a transaction, TransactionEffectError — is refused { reason, properties } here, and so, since slice WS-E8.2, are a save of the class side's generated initializeDeclaredBindings, which the class header derives (ADR-021 F.1; refusedDerived:), and a save addressed to a retired version (editableBehaviorFor:id:). warnings are the saved method's boundary-capture warnings since slice WS-E8.2 (methodWarningsFor:in:, MethodCompiler warningsFor:in:, worded as eval.evaluate words its own), and since slice WS-K43 a class-side name's warning that the tools go by the class's defined name, since its review that of every one of the ownStateSelectors (overrideWarningsOf:in:). With a sources writer (manytalk serve --sources-dir) the class's Tonel files are rewritten after the install (writeSourcesOf:in:categories:into:): the reply gains written, and a file not written adds a sentence to warnings; the image keeps the change either way."
 	| behavior source category epoch absent categories outcome result |
 	behavior := self editableBehaviorFor: args id: id.
 	behavior isNil ifTrue: [ ^ self ].
@@ -3037,19 +3095,19 @@ ToolSession >> save: args id: id [
 	(self applicationPackages ifNotNil: [ :application | | selector |
 		selector := [ (Parser parseMethod: source) selector ] on: Error do: [ :error | error return: nil ].
 		selector ifNotNil: [ self kernelRefusalOfMethod: selector in: behavior category: (self categorySymbol: category) application: application ] ])
-			ifNotNil: [ :text | ^ self replyRefusedKernel: id text: text properties: { behavior name } ].
-	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
+			ifNotNil: [ :text | ^ self replyRefusedKernel: id text: text properties: { Behavior nameOf: behavior } ].
+	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: (Behavior instanceSideOf: behavior) ].
 	outcome := [ self applyExpectingAbsent: absent change: (MethodSave behavior: behavior source: source category: (self categorySymbol: category) epoch: epoch) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
 	(absent and: [ outcome isRefusal and: [ outcome tag == #stale ] ]) ifTrue: [
-		^ self replyExists: id text: behavior name asString, ' >> ', (self selectorOfSource: source), ' exists in the image, and a new method''s save expects none: nothing changed — compare the two' ].
+		^ self replyExists: id text: (Behavior nameOf: behavior) asString, ' >> ', (self selectorOfSource: source), ' exists in the image, and a new method''s save expects none: nothing changed — compare the two' ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := Dictionary new
 		at: 'selector' put: outcome selector asString;
 		at: 'category' put: (outcome category ifNil: [ nil ] ifNotNil: [ :each | each asString ]);
 		at: 'epoch' put: outcome epoch;
-		at: 'warnings' put: outcome warnings asArray, (self methodWarningsFor: source in: behavior);
+		at: 'warnings' put: outcome warnings asArray, (self methodWarningsFor: source in: behavior), (self overrideWarningsOf: outcome selector in: behavior);
 		yourself.
 	self writeSourcesOf: outcome selector in: behavior categories: categories into: result.
 	self journalFilesOfResult: result change: outcome.
@@ -3132,7 +3190,7 @@ ToolSession >> testClassesFor: aPackageOrNil class: aClassNameOrNil kernel: aBoo
 		(class notNil and: [ (class inheritsFrom: TestCase) and: [ class isAbstract not ] ]) ifFalse: [
 			self replyError: id tag: 'notFound' text: 'no test class ', aClassNameOrNil, ' is bound in this image: name a concrete subclass of TestCase'.
 			^ nil ].
-		(aPackageOrNil notNil and: [ (class package ifNil: [ '' ]) asString ~= aPackageOrNil ]) ifTrue: [
+		(aPackageOrNil notNil and: [ ((Behavior packageOf: class) ifNil: [ '' ]) asString ~= aPackageOrNil ]) ifTrue: [
 			self replyError: id tag: 'notFound' text: 'the test class ', aClassNameOrNil, ' is not in the package ', aPackageOrNil.
 			^ nil ].
 		^ Array with: class ].
@@ -3282,7 +3340,7 @@ ToolSession >> extensionPackageOf: aCategoryOrNil [
 { #category : #'operations - project' }
 ToolSession >> packageOfMethodIn: aBehavior category: aCategoryOrNil [
 	"The package a method of aBehavior filed under aCategoryOrNil belongs to, the package whose file holds it: the one its extension category names (*Package, Tonel's convention), else its class's (ADR-035 B.5: a method belongs to the kernel unless it is filed under an extension category of an application package)."
-	^ (self extensionPackageOf: aCategoryOrNil) ifNil: [ aBehavior instanceSide package ]
+	^ (self extensionPackageOf: aCategoryOrNil) ifNil: [ (Behavior packageOf: aBehavior) ]
 ]
 
 { #category : #'operations - project' }
@@ -3293,15 +3351,15 @@ ToolSession >> kernelRefusalOfMethod: aSelector in: aBehavior category: aCategor
 	existing isNil ifFalse: [ | owner |
 		owner := self packageOfMethodIn: aBehavior category: existing category.
 		(self isKernelPackage: owner among: someApplicationPackages) ifTrue: [
-			^ aBehavior name asString, ' >> ', aSelector asString, ' is a method of the kernel''s package ', owner asString, ': under a project it is never saved over, under any category, since an override would change the kernel for every process of the image and the next build would refuse the method two files define (ADR-035 B.5; D119 question 4). Define a method of a selector of your own instead, under an extension category of an application package (', (self extensionCategoryExampleFrom: someApplicationPackages), ')' ] ].
+			^ (Behavior nameOf: aBehavior) asString, ' >> ', aSelector asString, ' is a method of the kernel''s package ', owner asString, ': under a project it is never saved over, under any category, since an override would change the kernel for every process of the image and the next build would refuse the method two files define (ADR-035 B.5; D119 question 4). Define a method of a selector of your own instead, under an extension category of an application package (', (self extensionCategoryExampleFrom: someApplicationPackages), ')' ] ].
 	target := self packageOfMethodIn: aBehavior category: aCategoryOrNil.
 	(self isKernelPackage: target among: someApplicationPackages) ifTrue: [
-		^ 'a method filed under ', (aCategoryOrNil ifNil: [ 'no category' ] ifNotNil: [ :each | each asString ]), ' in ', aBehavior name asString, ' would belong to the kernel''s package ', target asString, ', whose files a project never writes (ADR-035 B.5): file it under an extension category of an application package (', (self extensionCategoryExampleFrom: someApplicationPackages), '), which writes it to that package''s ', aBehavior instanceSide name asString, '.extension.st' ].
-	(existing isNil and: [ self isKernelPackage: aBehavior instanceSide package among: someApplicationPackages ]) ifTrue: [
+		^ 'a method filed under ', (aCategoryOrNil ifNil: [ 'no category' ] ifNotNil: [ :each | each asString ]), ' in ', (Behavior nameOf: aBehavior) asString, ' would belong to the kernel''s package ', target asString, ', whose files a project never writes (ADR-035 B.5): file it under an extension category of an application package (', (self extensionCategoryExampleFrom: someApplicationPackages), '), which writes it to that package''s ', (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asString, '.extension.st' ].
+	(existing isNil and: [ self isKernelPackage: (Behavior packageOf: aBehavior) among: someApplicationPackages ]) ifTrue: [
 		(aBehavior superclass ifNotNil: [ :superclass | superclass lookupSelector: aSelector ]) ifNotNil: [ :inherited | | owner |
 			owner := self packageOfMethodIn: inherited methodClass category: inherited category.
 			(self isKernelPackage: owner among: someApplicationPackages) ifTrue: [
-				^ aBehavior name asString, ' >> ', aSelector asString, ' would override ', inherited methodClass name asString, ' >> ', aSelector asString, ', a method of the kernel''s package ', owner asString, ': an extension of a kernel class adds only a selector the class does not understand from the kernel, since an override in effect would change the kernel for every process of the image (ADR-035 B.5; D119 question 4). Choose a selector of your own' ] ] ].
+				^ (Behavior nameOf: aBehavior) asString, ' >> ', aSelector asString, ' would override ', (Behavior nameOf: inherited methodClass) asString, ' >> ', aSelector asString, ', a method of the kernel''s package ', owner asString, ': an extension of a kernel class adds only a selector the class does not understand from the kernel, since an override in effect would change the kernel for every process of the image (ADR-035 B.5; D119 question 4). Choose a selector of your own' ] ] ].
 	^ nil
 ]
 
@@ -3320,7 +3378,7 @@ ToolSession >> kernelRefusalOfRemoving: someSelectors from: aBehavior applicatio
 		method isNil ifFalse: [ | owner |
 			owner := self packageOfMethodIn: aBehavior category: method category.
 			(self isKernelPackage: owner among: someApplicationPackages) ifTrue: [
-				^ aBehavior name asString, ' >> ', selector asString, ' is a method of the kernel''s package ', owner asString, ': under a project the kernel''s methods are never removed, so nothing was removed (ADR-035 B.5)' ] ] ].
+				^ (Behavior nameOf: aBehavior) asString, ' >> ', selector asString, ' is a method of the kernel''s package ', owner asString, ': under a project the kernel''s methods are never removed, so nothing was removed (ADR-035 B.5)' ] ] ].
 	^ nil
 ]
 
@@ -3354,7 +3412,7 @@ ToolSession >> methodWarningsFor: aSource in: aBehavior [
 ToolSession >> isSaveOfGeneratedMethod: aSource in: aBehavior [
 	"Whether a save of aSource into aBehavior would replace the class side's generated initializeDeclaredBindings (isGeneratedMethod:): aBehavior a metaclass whose method of that selector the class header generated, and aSource the unary method of that selector (its pattern is the selector alone)."
 	| text rest |
-	aBehavior isMeta ifFalse: [ ^ false ].
+	(Behavior isMeta: aBehavior) ifFalse: [ ^ false ].
 	((aBehavior compiledMethodAt: #initializeDeclaredBindings ifAbsent: [ nil ])
 		ifNil: [ false ]
 		ifNotNil: [ :method | self isGeneratedMethod: method ]) ifFalse: [ ^ false ].
@@ -3390,12 +3448,12 @@ ToolSession >> removeMethod: args id: id [
 	behavior isNil ifTrue: [ ^ self ].
 	selector := self stringArgument: 'selector' of: args.
 	selector isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removeMethod needs a selector string' ].
-	(behavior isMeta and: [ selector = 'initializeDeclaredBindings' and: [
+	((Behavior isMeta: behavior) and: [ selector = 'initializeDeclaredBindings' and: [
 		(behavior compiledMethodAt: #initializeDeclaredBindings ifAbsent: [ nil ]) ifNil: [ false ] ifNotNil: [ :method | self isGeneratedMethod: method ] ] ])
 		ifTrue: [ ^ self refusedDerived: id ].
 	(self applicationPackages ifNotNil: [ :application | self kernelRefusalOfRemoving: { selector } from: behavior application: application ])
 		ifNotNil: [ :text | ^ self replyRefusedKernel: id text: text properties: { selector } ].
-	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
+	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: (Behavior instanceSideOf: behavior) ].
 	outcome := [ self applyCodeChange: (MethodRemoval behavior: behavior selector: selector asSymbol) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: selector asSymbol ].
@@ -3418,14 +3476,14 @@ ToolSession >> removeProtocol: args id: id [
 	(confirmed isNil or: [ (confirmed isKindOf: Array) and: [ confirmed allSatisfy: [ :each | each isKindOf: String ] ] ])
 		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'selectors must be an array of strings: the methods of the protocol the page asked about' ].
 	selectors := behavior selectorsInProtocol: protocol.
-	selectors isEmpty ifTrue: [ ^ self replyError: id tag: 'notFound' text: behavior name asString, ' has no method in the protocol ', protocol, ': a protocol without a method lives in a browser session only (Tonel stores no empty protocol, ADR-005)' ].
+	selectors isEmpty ifTrue: [ ^ self replyError: id tag: 'notFound' text: (Behavior nameOf: behavior) asString, ' has no method in the protocol ', protocol, ': a protocol without a method lives in a browser session only (Tonel stores no empty protocol, ADR-005)' ].
 	(confirmed notNil and: [ (confirmed collect: [ :each | each asString ]) asArray sorted ~= (selectors collect: [ :each | each asString ]) asArray sorted ])
 		ifTrue: [ ^ self replyError: id details: (Dictionary new
 			at: 'tag' put: 'stale';
-			at: 'text' put: 'the protocol ', protocol, ' of ', behavior name asString, ' holds other methods than those confirmed (another change came between): nothing was removed — ask again';
+			at: 'text' put: 'the protocol ', protocol, ' of ', (Behavior nameOf: behavior) asString, ' holds other methods than those confirmed (another change came between): nothing was removed — ask again';
 			at: 'selectors' put: (selectors collect: [ :each | each asString ]) asArray;
 			yourself) ].
-	(behavior isMeta and: [ (selectors includes: #initializeDeclaredBindings) and: [ self isGeneratedMethod: (behavior compiledMethodAt: #initializeDeclaredBindings) ] ])
+	((Behavior isMeta: behavior) and: [ (selectors includes: #initializeDeclaredBindings) and: [ self isGeneratedMethod: (behavior compiledMethodAt: #initializeDeclaredBindings) ] ])
 		ifTrue: [ ^ self replyError: id details: (Dictionary new
 			at: 'tag' put: 'refused';
 			at: 'text' put: 'the protocol ', protocol, ' holds initializeDeclaredBindings, generated from the class header (ADR-021 F.1): it is derived, never removed, so nothing was removed — remove the other methods one by one, or change the class-side declarations of the header';
@@ -3434,7 +3492,7 @@ ToolSession >> removeProtocol: args id: id [
 			yourself) ].
 	(self applicationPackages ifNotNil: [ :application | self kernelRefusalOfRemoving: selectors from: behavior application: application ])
 		ifNotNil: [ :text | ^ self replyRefusedKernel: id text: text properties: { protocol } ].
-	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
+	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: (Behavior instanceSideOf: behavior) ].
 	removed := OrderedCollection new.
 	outcomes := OrderedCollection new.
 	epoch := nil.
@@ -3445,7 +3503,7 @@ ToolSession >> removeProtocol: args id: id [
 			do: [ :e |
 				removed isEmpty ifTrue: [ ^ self replyRefused: id error: e selector: selector ].
 				outcomes do: [ :each | self journalFilesOf: #() change: each ].
-				^ self reply: id protocol: protocol removed: removed of: selectors refusedAt: selector text: (self failureText: e) reason: e class name asString ].
+				^ self reply: id protocol: protocol removed: removed of: selectors refusedAt: selector text: (self failureText: e) reason: (Behavior nameOf: e class) asString ].
 		outcome isRefusal
 			ifTrue: [
 				outcome tag == #notFound ifFalse: [
@@ -3512,8 +3570,8 @@ ToolSession >> writeSourcesOf: aSelector in: aBehavior categories: someCategorie
 		askSourcesWriter: #syncMethod:side:className:categories:
 		with: {
 			aSelector.
-			aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ].
-			aBehavior instanceSide name asString.
+			(Behavior isMeta: aBehavior) ifTrue: [ #class ] ifFalse: [ #instance ].
+			(Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asString.
 			someCategories }
 		into: aResult
 ]
@@ -3610,7 +3668,7 @@ ToolSession >> replyRefused: id error: anException selector: aSelectorOrNil [
 	self replyError: id details: (Dictionary new
 		at: 'tag' put: 'refused';
 		at: 'text' put: (self failureText: anException);
-		at: 'reason' put: anException class name asString;
+		at: 'reason' put: (Behavior nameOf: anException class) asString;
 		at: 'properties' put: (aSelectorOrNil isNil ifTrue: [ #() ] ifFalse: [ { aSelectorOrNil asString } ]);
 		yourself)
 ]
@@ -3693,7 +3751,7 @@ ToolSession >> describeClassification: aClassification [
 
 { #category : #'operations - class editing' }
 ToolSession >> defineClass: args id: id [
-	"code.defineClass { package, definition, comment?, newVersion?, methods?, absent? | base? } → { name, kind, version, epoch, change, package } (ADR-021 D.1, C.3–C.6; section 28.3, 28.6.1, 28.6.2; slice WS-E8.2; since slice WS-MV2, ADR-035 K.3, the editor's base: absent for a New class pane, refused stale { exists: true } when a class is bound to the header's name by the manager's turn — replyClassExists:name: —, base { definition, comment, state? } for the class pane over an existing class, refused stale { definition, comment, state } when the class's header or comment is no longer what the pane loaded — the header compared here, the deciding parts (state, which code.class answered) and the comment again in PackageManager's turn (classBaseOf:class:) — and stale { removed: true } when no class is bound to the name any more (replyClassStale:class:), so that none overwrites another writer's class unseen or makes a removed one again), one PackageManager apply: — the header read first (readHeader:id:), so that the session knows which change it is: a name bound to no class, or newVersion true, is a ClassSave package:definition:comment:newVersion:methods: — a new class of any kind defined into the package with its methods, every one compiled before anything is defined, or a new version of the class bound to the header's name, its methods recompiled from their sources against the new definition, the name rebound and the old class retired with its descriptor, domain and values (C.5) —; a name bound to a class without newVersion is the header change in place, a ClassUpdate (updateClass:header:definition:package:comment:methods:id:). methods are [{ side, source, category }] (methodTriplesOf:id:), side instance or class; comment null keeps the header's leading comment or the class's. The answer is D.1's { name, kind, version, epoch } — the class's name and kind (identity, value, abstract), its number among the versions of its name and the code-modification epoch after the change — with change, the change's kind (classDefined, classVersioned; classChanged or noChange for a header change), and package. Every refusal before effect, as reply:refusal: maps the manager's: compileFailed (a header that does not read, at its line and column; methods that do not compile, listed in the text), notFound (no such package, no class bound to a new version's name, no superclass), refused { reason, properties } (the kernel's packages, a bound name, the subclasses that keep a class from a new version — named as the properties —, a protected selector of a value class, a definition whose class-side initialize was abandoned with ADR-011 E.3's violation and ADR-021 C.8's sentence, an invalid declaration) with the classification of a refused header change or new version; refused inside a transaction; badRequest for a missing or mistyped argument. Under manytalk serve --sources-dir the class's Tonel files are rewritten afterwards (syncClass:categories:): the reply gains written and the writer's warnings, and a class moved to another package warns that its old file stays to be deleted by hand."
+	"code.defineClass { package, definition, comment?, newVersion?, methods?, absent? | base? } → { name, kind, version, epoch, change, package } (ADR-021 D.1, C.3–C.6; section 28.3, 28.6.1, 28.6.2; slice WS-E8.2; since slice WS-MV2, ADR-035 K.3, the editor's base: absent for a New class pane, refused stale { exists: true } when a class is bound to the header's name by the manager's turn — replyClassExists:name: —, base { definition, comment, state? } for the class pane over an existing class, refused stale { definition, comment, state } when the class's header or comment is no longer what the pane loaded — the header compared here, the deciding parts (state, which code.class answered) and the comment again in PackageManager's turn (classBaseOf:class:) — and stale { removed: true } when no class is bound to the name any more (replyClassStale:class:), so that none overwrites another writer's class unseen or makes a removed one again), one PackageManager apply: — the header read first (readHeader:id:), so that the session knows which change it is: a name bound to no class, or newVersion true, is a ClassSave package:definition:comment:newVersion:methods: — a new class of any kind defined into the package with its methods, every one compiled before anything is defined, or a new version of the class bound to the header's name, its methods recompiled from their sources against the new definition, the name rebound and the old class retired with its descriptor, domain and values (C.5) —; a name bound to a class without newVersion is the header change in place, a ClassUpdate (updateClass:header:definition:package:comment:methods:id:). methods are [{ side, source, category }] (methodTriplesOf:id:), side instance or class; comment null keeps the header's leading comment or the class's. The answer is D.1's { name, kind, version, epoch } — the class's name and kind (identity, value, abstract), its number among the versions of its name and the code-modification epoch after the change — with change, the change's kind (classDefined, classVersioned; classChanged or noChange for a header change), and package. Every refusal before effect, as reply:refusal: maps the manager's: compileFailed (a header that does not read, at its line and column; methods that do not compile, listed in the text), notFound (no such package, no class bound to a new version's name, no superclass), refused { reason, properties } (the kernel's packages, a bound name, the subclasses that keep a class from a new version — named as the properties —, a protected selector of a value class, a definition whose class-side initialize was abandoned with ADR-011 E.3's violation and ADR-021 C.8's sentence, an invalid declaration) with the classification of a refused header change or new version; refused inside a transaction; badRequest for a missing or mistyped argument. Under manytalk serve --sources-dir the class's Tonel files are rewritten afterwards (syncClass:categories:): the reply gains written and the writer's warnings, and a class moved to another package warns that its old file stays to be deleted by hand. Since slice WS-K43 a definition or a new version warns of a class side that defines name — since the slice's review any of the ownStateSelectors — and of the methods that still hold a retired binding of the name, with their count and the fix (addClassWarningsOf:into:)."
 	| package text comment newVersion methods absent base definition bound categories oldPackage outcome result |
 	package := self stringArgument: 'package' of: args.
 	package isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.defineClass needs a package string: the package the class is in' ].
@@ -3725,12 +3783,12 @@ ToolSession >> defineClass: args id: id [
 	(self applicationPackages ifNotNil: [ :application |
 		(bound notNil and: [ newVersion not ])
 			ifTrue: [
-				(self kernelRefusalOfPackage: bound package change: 'changing the header of ', bound name asString application: application)
-					ifNil: [ self kernelRefusalOfPackage: ((definition extraAt: #package) ifNil: [ package ]) change: 'moving ', bound name asString application: application ] ]
+				(self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'changing the header of ', (Behavior nameOf: bound) asString application: application)
+					ifNil: [ self kernelRefusalOfPackage: ((definition extraAt: #package) ifNil: [ package ]) change: 'moving ', (Behavior nameOf: bound) asString application: application ] ]
 			ifFalse: [
 				((bound isNil and: [ Smalltalk includesKey: definition name asSymbol ])
 					ifTrue: [ 'defining the class ', definition name asString, ' would rebind the global ', definition name asString, ', which the image binds already: an application never rebinds a global of the kernel (ADR-035 B.5, B.3)' ]
-					ifFalse: [ bound isNil ifTrue: [ nil ] ifFalse: [ self kernelRefusalOfPackage: bound package change: 'a new version of ', bound name asString application: application ] ])
+					ifFalse: [ bound isNil ifTrue: [ nil ] ifFalse: [ self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'a new version of ', (Behavior nameOf: bound) asString application: application ] ])
 					ifNil: [
 						(self kernelRefusalOfPackage: package change: 'defining ', definition name asString application: application)
 							ifNil: [ self kernelRefusalOfPackage: (definition extraAt: #package) change: 'defining ', definition name asString application: application ] ] ] ])
@@ -3741,7 +3799,7 @@ ToolSession >> defineClass: args id: id [
 			ifFalse: [ self expecting: (self classBaseOf: base class: bound) during: [
 				self updateClass: bound header: text definition: definition package: package comment: comment methods: methods id: id ] ] ].
 	categories := (sourcesWriter isNil or: [ bound isNil ]) ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: bound ].
-	oldPackage := bound isNil ifTrue: [ nil ] ifFalse: [ bound package ].
+	oldPackage := bound isNil ifTrue: [ nil ] ifFalse: [ (Behavior packageOf: bound) ].
 	outcome := [ base isNil
 		ifTrue: [ self applyExpectingAbsent: absent change: (ClassSave package: package definition: text comment: comment newVersion: newVersion methods: methods) ]
 		ifFalse: [ self expecting: (self classBaseOf: base class: bound) during: [
@@ -3753,8 +3811,45 @@ ToolSession >> defineClass: args id: id [
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := self describeClassChange: outcome.
 	self writeSourcesOfClass: outcome categories: categories movedFrom: oldPackage into: result.
+	self addClassWarningsOf: outcome into: result.
 	self journalFilesOfResult: result change: outcome.
 	self reply: id result: result
+]
+
+{ #category : #'operations - class editing' }
+ToolSession >> addClassWarningsOf: aCodeChangeResult into: aResult [
+	"code.defineClass's warnings after a definition or a new version (slice WS-K43 and its review; ADR-021 C.3, C.5, C.6): a class side that defines one of the ownStateSelectors (overrideWarningFor:selector:), and the methods that still hold a retired binding of the class's name — compiled against a class of that name removed since —, with their count and the fix (retiredReferencesText:of:bound:), found by the primitive's walk (collectReferencesTo:binding:into:retired:)."
+	| name class warnings count |
+	(#(#classDefined #classVersioned) includes: aCodeChangeResult kind) ifFalse: [ ^ self ].
+	name := aCodeChangeResult className asSymbol.
+	class := self boundClassNamed: name.
+	class isNil ifTrue: [ ^ self ].
+	warnings := OrderedCollection new.
+	self class ownStateSelectors do: [ :each |
+		((Behavior classOf: class) includesSelector: each) ifTrue: [ warnings add: (self overrideWarningFor: class selector: each) ] ].
+	count := self retiredReferenceCountOf: name.
+	count > 0 ifTrue: [ warnings add: (self retiredReferencesText: count of: name bound: true) ].
+	warnings isEmpty ifFalse: [ aResult at: 'warnings' put: (aResult at: 'warnings' ifAbsent: [ #() ]) asArray, warnings asArray ]
+]
+
+{ #category : #'operations - class editing' }
+ToolSession >> overrideWarningFor: aClass selector: aSymbol [
+	"The warning of a class side that defines aSymbol, one of the ownStateSelectors (slice WS-K43 and its review; ADR-021 C.5, decision D6): an override that is legal and the application's own business — its printString, its own code —, while the tools, the change records and the files go by the class's own state, read without a message to the class (Behavior nameOf:, classOf:, isClass:, isMeta:, instanceSideOf:, packageOf:, categoryOf:, commentOf:); superclass is warned of as the known limit's example: every other message the tools send a class is still sent to it."
+	| name |
+	name := (Behavior nameOf: aClass) asString.
+	aSymbol == #name ifTrue: [
+		^ name, ' class >> name overrides name: the class may answer another name than ', name, ', the name it was defined under; the tools, the change records and the files go by ', name, ', never by what name answers' ].
+	aSymbol == #superclass ifTrue: [
+		^ name, ' class >> superclass overrides superclass: the class may answer another superclass than its own, and the tools still send superclass to the class in places — the header they render, the chains they walk —, so they may follow the override (a known limit)' ].
+	^ name, ' class >> ', aSymbol, ' overrides ', aSymbol, ': the class may answer otherwise than its own state says; the tools, the change records and the files read that state without a message to the class and never go by what ', aSymbol, ' answers'
+]
+
+{ #category : #'operations - class editing' }
+ToolSession >> overrideWarningsOf: aSelector in: aBehavior [
+	"The warnings of a method saved as aSelector into aBehavior that concern what the class is (slice WS-K43 and its review): a class-side method of one of the ownStateSelectors, overrideWarningFor:selector:'s."
+	^ ((Behavior isMeta: aBehavior) and: [ self class ownStateSelectors includes: aSelector ])
+		ifTrue: [ { self overrideWarningFor: (Behavior instanceSideOf: aBehavior) selector: aSelector } ]
+		ifFalse: [ #() ]
 ]
 
 { #category : #'operations - class editing' }
@@ -3762,17 +3857,17 @@ ToolSession >> updateClass: aClass header: aString definition: aDefinition packa
 	"code.defineClass of a header whose name is bound to aClass, without newVersion (ADR-021 C.4; slice WS-E8.2): the header change in place, one PackageManager apply: of a ClassUpdate className:definition:comment:, which classifies the header first — #noChange answers without a change record, #ordinary (the comment, the category, the package under equal policies, an added class variable) goes through Class >> primUpdate: and publishes #classChanged, and a descriptor-changing or refused header is refused with its classification: never applied to the existing class (section 28.6.1); a new version (newVersion: true) is how a descriptor-changing one applies. A header change takes no methods (badRequest: save them with code.save), and moves the class to another package through the header's #package key, which is how PackageManager reads it: a package argument naming another package than the class's or the header's is a badRequest."
 	| headerPackage categories oldPackage outcome result |
 	triples isEmpty ifFalse: [
-		^ self replyError: id tag: 'badRequest' text: 'methods come with a new class or a new version (newVersion: true): a header change of ', aClass name, ' takes none — save its methods with code.save' ].
+		^ self replyError: id tag: 'badRequest' text: 'methods come with a new class or a new version (newVersion: true): a header change of ', (Behavior nameOf: aClass), ' takes none — save its methods with code.save' ].
 	headerPackage := aDefinition extraAt: #package.
 	(aPackageName = (self packageNameOf: aClass) or: [ headerPackage notNil and: [ headerPackage asString = aPackageName ] ]) ifFalse: [
-		^ self replyError: id tag: 'badRequest' text: 'a header change of ', aClass name, ' (code.defineClass without newVersion) keeps the class in its package ', (self packageNameOf: aClass), ' unless its header names another with #package: package names the class''s package or the header''s' ].
+		^ self replyError: id tag: 'badRequest' text: 'a header change of ', (Behavior nameOf: aClass), ' (code.defineClass without newVersion) keeps the class in its package ', (self packageNameOf: aClass), ' unless its header names another with #package: package names the class''s package or the header''s' ].
 	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: aClass ].
-	oldPackage := aClass package.
-	outcome := [ self applyCodeChange: (ClassUpdate className: aClass name asSymbol definition: aString comment: aCommentOrNil) ]
+	oldPackage := Behavior packageOf: aClass.
+	outcome := [ self applyCodeChange: (ClassUpdate className: (Behavior nameOf: aClass) asSymbol definition: aString comment: aCommentOrNil) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
 	(outcome isRefusal and: [ outcome tag == #stale and: [ expecting isKindOf: Array ] ]) ifTrue: [
-		^ self replyClassStale: id class: (self boundClassNamed: aClass name) ].
+		^ self replyClassStale: id class: (self boundClassNamed: (Behavior nameOf: aClass)) ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := self describeClassChange: outcome.
 	outcome kind == #noChange ifFalse: [
@@ -3829,12 +3924,12 @@ ToolSession >> writeSourcesOfClass: aCodeChangeResult categories: someCategories
 
 { #category : #'operations - class editing' }
 ToolSession >> removeClass: args id: id [
-	"code.removeClass { name } → { epoch } (ADR-021 D.1, C.6; section 28.6.6; slice WS-E8.2): one PackageManager apply: of a ClassRemoval — the name unbound through Smalltalk removeKey: (#classRemoved), the class left to reachability: retired, still linked, listed by code.classes with its mark, its instances and the code that names it keeping it. Refused before effect: a class of the kernel's packages (Kernel-*, System, SUnit; property package) and one with subclasses bound to their names (the properties name them); notFound when no class is bound to the name; refused inside a transaction; badRequest without a name. Under manytalk serve --sources-dir the reply gains written (none) and the warning naming the class's file to delete by hand (classRemoved:package:): the writer deletes nothing."
-	| name outcome result |
+	"code.removeClass { name } → { epoch, retiredReferences } (ADR-021 D.1, C.6; section 28.6.6; slice WS-E8.2): one PackageManager apply: of a ClassRemoval — the name unbound through Smalltalk removeKey: (#classRemoved), the class left to reachability: retired, still linked, listed by code.classes with its mark, its instances and the code that names it keeping it. Refused before effect: a class of the kernel's packages (Kernel-*, System, SUnit; property package) and one with subclasses bound to their names (the properties name them); notFound when no class is bound to the name; refused inside a transaction; badRequest without a name. Under manytalk serve --sources-dir the reply gains written (none) and the warning naming the class's file to delete by hand (classRemoved:package:): the writer deletes nothing. Since slice WS-K43 (section 28.6.2) the reply says how many methods refer to the class and keep the removed one — retiredReferences, the methods of the classes bound to their names that hold its binding (retiredReferenceCountOf:) —, with a warning when there are any: nothing rebinds them, and saving one again once a class of the name is defined does (retiredReferencesText:of:bound:)."
+	| name outcome result count |
 	name := self stringArgument: 'name' of: args.
 	(name isNil or: [ name isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removeClass needs a name string' ].
 	(self applicationPackages ifNotNil: [ :application |
-		(self boundClassNamed: name) ifNotNil: [ :class | self kernelRefusalOfPackage: class package change: 'removing ', name application: application ] ])
+		(self boundClassNamed: name) ifNotNil: [ :class | self kernelRefusalOfPackage: (Behavior packageOf: class) change: 'removing ', name application: application ] ])
 		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { name } ].
 	outcome := [ self applyCodeChange: (ClassRemoval className: name) ]
 		on: Error
@@ -3843,16 +3938,23 @@ ToolSession >> removeClass: args id: id [
 	result := Dictionary new at: 'epoch' put: outcome epoch; yourself.
 	outcome package isNil ifFalse: [
 		self askSourcesWriter: #classRemoved:package: with: { outcome className asString. outcome package asString } into: result ].
+	count := self retiredReferenceCountOf: outcome className.
+	result at: 'retiredReferences' put: count.
+	count > 0 ifTrue: [
+		result at: 'warnings' put: (result at: 'warnings' ifAbsent: [ #() ]) asArray, { self retiredReferencesText: count of: outcome className bound: false } ].
 	self journalFilesOfResult: result change: outcome.
 	self reply: id result: result
 ]
 
 { #category : #'operations - class editing' }
 ToolSession >> definePackage: args id: id [
-	"code.definePackage { name, requires?, comment? } → { name, epoch } (ADR-021 D.1, C.6; slice WS-E8.2): one PackageManager apply: of a PackageDefinition — the package joins the manager's registry with the #immutable policies of code written in the image (ADR-012, ADR-014), #packageDefined published —; requires the names of packages the registry holds (none when absent), comment a string or null. Refused before effect: a name the registry holds, a requirement it does not; refused inside a transaction; badRequest for a missing or mistyped argument. The package is listed by code.packages at once, without a class. Under manytalk serve --sources-dir its package.st is written (syncPackage:), named under written."
-	| name requires comment outcome result |
+	"code.definePackage { name, requires?, comment?, redefine? } → { name, epoch } (ADR-021 D.1, C.6; slice WS-E8.2): one PackageManager apply: of a PackageDefinition — the package joins the manager's registry with the #immutable policies of code written in the image (ADR-012, ADR-014), #packageDefined published —; requires the names of packages the registry holds (none when absent), comment a string or null. Refused before effect: a name the registry holds, a requirement it does not; refused inside a transaction; badRequest for a missing or mistyped argument. The package is listed by code.packages at once, without a class. Under manytalk serve --sources-dir its package.st is written (syncPackage:), named under written. Since slice WS-K42 redefine true redefines a package the registry holds instead (redefinePackage:args:id:); without it a name the registry holds stays refused, so that the browser's New package… never redefines one."
+	| name requires comment redefine outcome result |
 	name := self stringArgument: 'name' of: args.
 	(name isNil or: [ name isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.definePackage needs a name string' ].
+	redefine := args at: 'redefine' ifAbsent: [ nil ].
+	(redefine isNil or: [ redefine == true or: [ redefine == false ] ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'redefine must be true or false' ].
+	redefine == true ifTrue: [ ^ self redefinePackage: name args: args id: id ].
 	requires := (args at: 'requires' ifAbsent: [ nil ]) ifNil: [ #() ].
 	((requires isKindOf: Array) and: [ requires allSatisfy: [ :each | each isKindOf: String ] ]) ifFalse: [
 		^ self replyError: id tag: 'badRequest' text: 'requires must be an array of package names' ].
@@ -3868,6 +3970,38 @@ ToolSession >> definePackage: args id: id [
 		yourself.
 	self askSourcesWriter: #syncPackage: with: { outcome className asString } into: result.
 	self journalFilesOfResult: result change: outcome.
+	self reply: id result: result
+]
+
+{ #category : #'operations - class editing' }
+ToolSession >> redefinePackage: aName args: args id: id [
+	"code.definePackage with redefine true (slice WS-K42; ADR-035 K.4 item 3, define_package of an existing package): one PackageManager apply: of a PackageDefinition redefining:requires:comment: — the record of the package the registry holds gets the requirements and the comment, its policies kept, #packageChanged published, or #noChange when it stays as it is. An argument absent keeps the record's value: requires absent keeps its requirements (null or [] requires none), comment absent keeps its comment (null removes it); the record is read first, and a write that must find it unchanged meanwhile goes in expecting: (the MCP endpoint's base, compared in the manager's turn). Refused before effect: under a project a package of the kernel (ADR-035 B.5: its package record is the release's); notFound for a package the registry does not hold; refused for a requirement it does not hold or one that would make the package require itself (a cycle, named); refused inside a transaction; badRequest for a mistyped argument. The answer is { name, epoch, change } — change packageChanged or noChange —; after a change the package.st is written (syncPackage:), named under written."
+	| givenRequires givenComment record requires comment outcome result |
+	(self applicationPackages ifNotNil: [ :application | self kernelRefusalOfPackage: aName change: 'redefining the package ', aName application: application ])
+		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { aName } ].
+	givenRequires := (args includesKey: 'requires') ifTrue: [ (args at: 'requires') ifNil: [ #() ] ] ifFalse: [ nil ].
+	(givenRequires isNil or: [ (givenRequires isKindOf: Array) and: [ givenRequires allSatisfy: [ :each | each isKindOf: String ] ] ]) ifFalse: [
+		^ self replyError: id tag: 'badRequest' text: 'requires must be an array of package names' ].
+	givenComment := args at: 'comment' ifAbsent: [ nil ].
+	(givenComment isNil or: [ givenComment isKindOf: String ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'comment must be a string or null' ].
+	record := [ PackageManager packageNamed: aName asSymbol ]
+		on: Error
+		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
+	record isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', aName, ': redefine changes a package the image holds (define it without redefine)' ].
+	requires := givenRequires ifNil: [ record requires asArray ].
+	comment := (args includesKey: 'comment') ifTrue: [ givenComment ] ifFalse: [ record comment ].
+	outcome := [ self applyCodeChange: (PackageDefinition redefining: aName requires: requires comment: comment) ]
+		on: Error
+		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
+	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
+	result := Dictionary new
+		at: 'name' put: outcome className asString;
+		at: 'epoch' put: outcome epoch;
+		at: 'change' put: outcome kind asString;
+		yourself.
+	outcome kind == #noChange ifFalse: [
+		self askSourcesWriter: #syncPackage: with: { outcome className asString } into: result.
+		self journalFilesOfResult: result change: outcome ].
 	self reply: id result: result
 ]
 
@@ -3932,7 +4066,7 @@ ToolSession >> changeOutput: aSystemChange [
 
 { #category : #'operations - changes' }
 ToolSession >> describeChange: aSystemChange [
-	"A SystemChange as the code.changed event's data, { kind, class, side, selector, epoch } (ADR-021 C.7): the kind (methodAdded, methodChanged, methodRemoved, classDeclared, globalBound, and the class and package kinds classDefined, classChanged, classVersioned, classRemoved, packageDefined and packageRemoved that PackageManager and Smalltalk removeKey: publish), the class or global or package name, side and selector for a method change and null otherwise, the code-modification epoch read after the change."
+	"A SystemChange as the code.changed event's data, { kind, class, side, selector, epoch } (ADR-021 C.7): the kind (methodAdded, methodChanged, methodRemoved, classDeclared, globalBound, and the class and package kinds classDefined, classChanged, classVersioned, classRemoved, packageDefined, packageChanged (since slice WS-K42) and packageRemoved that PackageManager and Smalltalk removeKey: publish), the class or global or package name, side and selector for a method change and null otherwise, the code-modification epoch read after the change."
 	^ Dictionary new
 		at: 'kind' put: aSystemChange kind asString;
 		at: 'class' put: aSystemChange className asString;
@@ -4039,7 +4173,7 @@ ToolSession >> export: args id: id [
 		^ self replyExport: id files: { self tonelFileOf: class } ].
 	classes := (Smalltalk allClasses select: [ :each |
 			(self packageNameOf: each) = package and: [ package = self unpackagedName or: [ (self isRetiredClass: each) not ] ] ])
-		sorted: [ :a :b | a name asString <= b name asString ].
+		sorted: [ :a :b | (Behavior nameOf: a) asString <= (Behavior nameOf: b) asString ].
 	classes isEmpty ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', package, (package = self unpackagedName ifTrue: [ '' ] ifFalse: [ ' with a class bound to its name' ]) ].
 	self replyExport: id files: (classes collect: [ :each | self tonelFileOf: each ]) asArray, (self extensionFilesOfPackage: package)
 ]
@@ -4059,7 +4193,7 @@ ToolSession >> replyExport: id files: someFiles [
 ToolSession >> tonelFileOf: aClass [
 	"{ path, tonel }: the class's file under corpus/ (<Package>/<Class>.class.st) and its text, the header with the #type and #exportDescriber of the class's file under --sources-dir (headerExtrasOf:)."
 	^ Dictionary new
-		at: 'path' put: (self packageNameOf: aClass), '/', aClass name asString, '.class.st';
+		at: 'path' put: (self packageNameOf: aClass), '/', (Behavior nameOf: aClass) asString, '.class.st';
 		at: 'tonel' put: (self tonelOfClass: aClass extras: (self headerExtrasOf: aClass));
 		yourself
 ]
@@ -4069,7 +4203,7 @@ ToolSession >> headerExtrasOf: aClass [
 	"The #type and #exportDescriber of aClass's file as definitionOf:extras: takes them — a Dictionary — when the session has a sources writer (manytalk serve --sources-dir), which reads them from the file (SourcesWriter >> headerExtrasOfClassNamed:); nil without one or when they cannot be had."
 	| pair extras |
 	sourcesWriter isNil ifTrue: [ ^ nil ].
-	pair := [ self askSourcesWriter: #headerExtrasOfClassNamed: with: { aClass name asString } ] on: Error do: [ :error | error return: nil ].
+	pair := [ self askSourcesWriter: #headerExtrasOfClassNamed: with: { (Behavior nameOf: aClass) asString } ] on: Error do: [ :error | error return: nil ].
 	pair isNil ifTrue: [ ^ nil ].
 	extras := Dictionary new.
 	(pair at: 1) ifNotNil: [ :type | extras at: 'type' put: type ].
@@ -4094,10 +4228,10 @@ ToolSession >> tonelOfClass: aClass extras: aDictionaryOrNil [
 	"The Tonel text of aClass in the corpus's file form (ADR-004; mt-syntax's reader): the class comment in double quotes (quotes doubled), the header as definitionOf:extras: renders it, then every method that is the class's own — a method filed under a *Package category is an extension of that package and belongs to its <Class>.extension.st, tonelOfExtensionsOf:inPackage: —, the class side first, each side sorted by selector, in tonelOfMethod:of:'s form, the class side's generated initializeDeclaredBindings left out (ownMethodsOf:). The header carries #type from the image's instance shape and, through aDictionaryOrNil — the class's file's, under --sources-dir —, #variable and #exportDescriber, which the image cannot answer (slice WS-E8.4); the class-side declarations carry their forms and rules since slice WS-B6.3."
 	| out |
 	out := StringBuilder new.
-	aClass comment ifNotNil: [ :comment |
+	(Behavior commentOf: aClass) ifNotNil: [ :comment |
 		comment isEmpty ifFalse: [ out nextPut: $"; nextPutAll: (self doubledQuotes: comment); nextPut: $"; lf ] ].
 	out nextPutAll: (self definitionOf: aClass extras: aDictionaryOrNil); lf.
-	(self ownMethodsOf: aClass class) do: [ :method | out lf; nextPutAll: (self tonelOfMethod: method of: aClass class) ].
+	(self ownMethodsOf: (Behavior classOf: aClass)) do: [ :method | out lf; nextPutAll: (self tonelOfMethod: method of: (Behavior classOf: aClass)) ].
 	(self ownMethodsOf: aClass) do: [ :method | out lf; nextPutAll: (self tonelOfMethod: method of: aClass) ].
 	^ out contents
 ]
@@ -4113,7 +4247,7 @@ ToolSession >> ownMethodsOf: aBehavior [
 ToolSession >> isGeneratedMethod: aMethod [
 	"Whether aMethod is a class side's initializeDeclaredBindings generated from the class header (ADR-021 F.1; mt_boot::plan::declared_bindings_source): its source begins with the selector and the comment the boot and classDefine generate."
 	| source |
-	(aMethod selector == #initializeDeclaredBindings and: [ aMethod methodClass isMeta ]) ifFalse: [ ^ false ].
+	(aMethod selector == #initializeDeclaredBindings and: [ (Behavior isMeta: aMethod methodClass) ]) ifFalse: [ ^ false ].
 	source := aMethod sourceCode.
 	^ source notNil and: [ source beginsWith: 'initializeDeclaredBindings', (String with: Character lf), (String with: Character tab), '"Generated from the class header' ]
 ]
@@ -4123,7 +4257,7 @@ ToolSession >> extensionCategoriesOf: aClass [
 	"The extension categories (*Package, *Package-protocol) of aClass's methods of both sides, a read-only Array of Strings: what a save's sources writer needs to know the extension files the class had before the change."
 	| categories |
 	categories := Set new.
-	{ aClass. aClass class } do: [ :behavior |
+	{ aClass. (Behavior classOf: aClass) } do: [ :behavior |
 		behavior selectors do: [ :selector | | category |
 			category := (behavior compiledMethodAt: selector) category.
 			(self isExtensionCategory: category) ifTrue: [ categories add: category asString ] ] ].
@@ -4150,12 +4284,12 @@ ToolSession >> extensionFilesOfPackage: aPackageName [
 	"The <Class>.extension.st files of aPackageName as [{ path, tonel }]: one for every class of another package with methods filed under *aPackageName, sorted by class name."
 	| files |
 	files := OrderedCollection new.
-	((Smalltalk allClasses reject: [ :each | (self packageNameOf: each) = aPackageName ]) sorted: [ :a :b | a name asString <= b name asString ])
+	((Smalltalk allClasses reject: [ :each | (self packageNameOf: each) = aPackageName ]) sorted: [ :a :b | (Behavior nameOf: a) asString <= (Behavior nameOf: b) asString ])
 		do: [ :class | | text |
 			text := self tonelOfExtensionsOf: class inPackage: aPackageName.
 			text isNil ifFalse: [
 				files add: (Dictionary new
-					at: 'path' put: aPackageName, '/', class name asString, '.extension.st';
+					at: 'path' put: aPackageName, '/', (Behavior nameOf: class) asString, '.extension.st';
 					at: 'tonel' put: text;
 					yourself) ] ].
 	^ files asArray
@@ -4165,10 +4299,10 @@ ToolSession >> extensionFilesOfPackage: aPackageName [
 ToolSession >> tonelOfExtensionsOf: aClass inPackage: aPackageName [
 	"The Extension file text of aClass's methods of both sides filed under *aPackageName (the class side first, each side sorted by selector), or nil when it has none."
 	| methods out |
-	methods := (self extensionMethodsOf: aClass class forPackage: aPackageName), (self extensionMethodsOf: aClass forPackage: aPackageName).
+	methods := (self extensionMethodsOf: (Behavior classOf: aClass) forPackage: aPackageName), (self extensionMethodsOf: aClass forPackage: aPackageName).
 	methods isEmpty ifTrue: [ ^ nil ].
 	out := StringBuilder new.
-	out nextPutAll: 'Extension { #name : #'; nextPutAll: aClass name asString; nextPutAll: ' }'; lf.
+	out nextPutAll: 'Extension { #name : #'; nextPutAll: (Behavior nameOf: aClass) asString; nextPutAll: ' }'; lf.
 	methods do: [ :method | out lf; nextPutAll: (self tonelOfMethod: method of: method methodClass) ].
 	^ out contents
 ]
@@ -4188,8 +4322,8 @@ ToolSession >> tonelOfMethod: aMethod of: aBehavior [
 	body := split at: 2.
 	out := StringBuilder new.
 	out nextPutAll: '{ #category : '; nextPutAll: (self categoryLiteralOf: aMethod); nextPutAll: ' }'; lf.
-	out nextPutAll: aBehavior instanceSide name asString.
-	aBehavior isMeta ifTrue: [ out nextPutAll: ' class' ].
+	out nextPutAll: (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asString.
+	(Behavior isMeta: aBehavior) ifTrue: [ out nextPutAll: ' class' ].
 	out nextPutAll: ' >> '; nextPutAll: (split at: 1); nextPutAll: ' ['; nextPutAll: body.
 	(body notEmpty and: [ body last = Character lf ]) ifFalse: [ out lf ].
 	out nextPut: $]; lf.
@@ -4330,8 +4464,8 @@ ToolSession >> replyNotReadable: id object: anObject failure: anOwnershipError [
 	"notReadable { reason, className } (ADR-021 D.3): the object is not readable from this session — reason the refusing exception's class name (OwnershipError, or AccessSuspended while a live grant suspends the access), className the object's class, which is not its contents; the text says so, never what the object holds."
 	self replyError: id details: (Dictionary new
 		at: 'tag' put: 'notReadable';
-		at: 'reason' put: anOwnershipError class name asString;
-		at: 'className' put: anObject class name asString;
+		at: 'reason' put: (Behavior nameOf: anOwnershipError class) asString;
+		at: 'className' put: (Behavior nameOf: anObject class) asString;
 		at: 'text' put: 'not readable from this session: ' , (self failureText: anOwnershipError);
 		yourself)
 ]
@@ -4359,7 +4493,7 @@ ToolSession >> isProtocolObject: anObject [
 { #category : #'operations - inspector' }
 ToolSession >> kindOfObject: anObject [
 	"inspect.object's kind (ADR-021 D.3): class for a class or a metaclass, protocol for an object of a protocol class (isProtocolObject:), value for a value (section 1), identity otherwise."
-	anObject isClass ifTrue: [ ^ 'class' ].
+	(Behavior isClass: anObject) ifTrue: [ ^ 'class' ].
 	(self isProtocolObject: anObject) ifTrue: [ ^ 'protocol' ].
 	^ anObject isValue
 		ifTrue: [ 'value' ]
@@ -4369,7 +4503,7 @@ ToolSession >> kindOfObject: anObject [
 { #category : #'operations - inspector' }
 ToolSession >> isRetiredClass: aClass [
 	"Whether aClass is a retired version (ADR-021 C.5; section 28.6.6): its name is no longer bound to it — (Smalltalk at: name ifAbsent: [ nil ]) ~~ aClass, C.5's rule, which a class a new version replaced meets, and so does a class declared at run time and never bound (ValueClass named:…, under (unpackaged) in the browser)."
-	^ (Smalltalk at: aClass name asSymbol ifAbsent: [ nil ]) ~~ aClass
+	^ (Smalltalk at: (Behavior nameOf: aClass) asSymbol ifAbsent: [ nil ]) ~~ aClass
 ]
 
 { #category : #'operations - inspector' }
@@ -4391,13 +4525,13 @@ ToolSession >> describeInspected: anObject [
 	| class result |
 	class := anObject class.
 	result := Dictionary new
-		at: 'className' put: class name asString;
+		at: 'className' put: (Behavior nameOf: class) asString;
 		at: 'printString' put: (self printStringOf: anObject);
 		at: 'kind' put: (self kindOfObject: anObject);
 		at: 'identityHash' put: anObject identityHash;
 		at: 'hash' put: ([ anObject hash ] on: Error do: [ :e | e return: nil ]);
 		at: 'isValue' put: anObject isValue;
-		at: 'retired' put: (self isRetiredClass: class instanceSide);
+		at: 'retired' put: (self isRetiredClass: (Behavior instanceSideOf: class));
 		yourself.
 	(anObject isValue and: [ class isValueClass ]) ifTrue: [
 		class valueDescriptor ifNotNil: [ :descriptor | result at: 'descriptor' put: (self describeDescriptor: descriptor) ] ].
@@ -4411,7 +4545,7 @@ ToolSession >> describeField: aName value: anObject [
 	failure := self readFailureOf: anObject.
 	result := Dictionary new
 		at: 'name' put: aName asString;
-		at: 'className' put: anObject class name asString;
+		at: 'className' put: (Behavior nameOf: anObject class) asString;
 		at: 'readable' put: failure isNil;
 		at: 'printString' put: (failure isNil ifTrue: [ self printStringOf: anObject ] ifFalse: [ nil ]);
 		yourself.
@@ -4488,7 +4622,7 @@ ToolSession >> inspectId: args id: id [
 			at: 'tag' put: 'refused';
 			at: 'reason' put: 'MessageNotUnderstood';
 			at: 'properties' put: #('objectId');
-			at: 'text' put: 'a value has no numeric object ID: only an identity object has one (section 2.1), and a ' , object class name asString , ' is a value';
+			at: 'text' put: 'a value has no numeric object ID: only an identity object has one (section 2.1), and a ' , (Behavior nameOf: object class) asString , ' is a value';
 			yourself) ].
 	self reply: id result: (Dictionary new
 		at: 'id' put: objectId;
@@ -4555,7 +4689,7 @@ ToolSession >> replyClassExists: id name: aClassName [
 ToolSession >> class: aClass isAtBase: aBase [
 	"Whether aClass's header and comment are those of aBase, { definition, comment } as code.class answered them when the class pane loaded (slice WS-MV2; a missing comment is the empty one)."
 	^ (self definitionOf: aClass) = (aBase at: 'definition')
-		and: [ (aClass comment ifNil: [ '' ]) = ((aBase at: 'comment' ifAbsent: [ nil ]) ifNil: [ '' ]) ]
+		and: [ ((Behavior commentOf: aClass) ifNil: [ '' ]) = ((aBase at: 'comment' ifAbsent: [ nil ]) ifNil: [ '' ]) ]
 ]
 
 { #category : #'operations - conflicts' }
@@ -4571,9 +4705,9 @@ ToolSession >> replyClassStale: id class: aClassOrNil [
 			yourself) ].
 	self replyError: id details: (Dictionary new
 		at: 'tag' put: 'stale';
-		at: 'text' put: aClassOrNil name asString, ' changed in the image since the class pane loaded it: compare the two versions — keep yours, take theirs or merge them —; nothing changed';
+		at: 'text' put: (Behavior nameOf: aClassOrNil) asString, ' changed in the image since the class pane loaded it: compare the two versions — keep yours, take theirs or merge them —; nothing changed';
 		at: 'definition' put: (self definitionOf: aClassOrNil);
-		at: 'comment' put: (aClassOrNil comment ifNil: [ '' ]);
+		at: 'comment' put: ((Behavior commentOf: aClassOrNil) ifNil: [ '' ]);
 		at: 'state' put: (self classStateOf: aClassOrNil);
 		yourself)
 ]
@@ -4581,7 +4715,7 @@ ToolSession >> replyClassStale: id class: aClassOrNil [
 { #category : #'operations - conflicts' }
 ToolSession >> classStateOf: aClass [
 	"The class's deciding parts as PackageManager's turn compares them (PackageManager classStateOf:), or nil when the manager cannot be asked (inside a transaction)."
-	^ [ PackageManager classStateOf: aClass name ] on: Error do: [ :error | error return: nil ]
+	^ [ PackageManager classStateOf: (Behavior nameOf: aClass) ] on: Error do: [ :error | error return: nil ]
 ]
 
 { #category : #'operations - conflicts' }
@@ -4591,7 +4725,7 @@ ToolSession >> classBaseOf: aBase class: aClass [
 	state := aBase at: 'state' ifAbsent: [ nil ].
 	(state isKindOf: String) ifFalse: [ state := self classStateOf: aClass ].
 	"Since the merge with slice WS-MV3 the expectation list's entry for the class, the one form the manager's turn compares for the page and the MCP endpoint alike (PackageManager class >> isExpectationList:): a method change in the same request finds no entry of its own and expects nothing."
-	^ { { 'class ', aClass name asString. state. (aBase at: 'comment' ifAbsent: [ nil ]) ifNil: [ '' ] } asReadOnlyCopy } asReadOnlyCopy
+	^ { { 'class ', (Behavior nameOf: aClass) asString. state. (aBase at: 'comment' ifAbsent: [ nil ]) ifNil: [ '' ] } asReadOnlyCopy } asReadOnlyCopy
 ]
 
 { #category : #'operations - views' }
@@ -4873,7 +5007,7 @@ ToolSession class >> approvalQueueCapacity [
 
 { #category : #'operations - approvals' }
 ToolSession >> subscribeApprovals: id [
-	"approvals.subscribe → { approvals } (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b): this session's approvals queue (approvalQueueCapacity changes) handed to the listener actor (HttpServer >> subscribeApprovals:, a one-way message), then the approvals pending now (pendingApprovals, a request the listener answers after the subscription, the same sender's messages in order): every change after them comes as an approval event — { kind: asked, approval }, { kind: answered, approval, decision, session }, { kind: settled, approval, how }, { kind: gap, lost } (approvalOutput:) —, so that the page lists what the MCP endpoint asks the user. unavailable without a listener."
+	"approvals.subscribe → { approvals } (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b): this session's approvals queue (approvalQueueCapacity changes) handed to the listener actor (HttpServer >> subscribeApprovals:, a one-way message), then the approvals pending now (pendingApprovals, a request the listener answers after the subscription, the same sender's messages in order): every change after them comes as an approval event — { kind: asked, approval }, { kind: answered, approval, decision, session }, { kind: settled, approval, how }, { kind: gap, lost } and, since slice WS-MV7 (the administrator's decision D145), { kind: granted, grant }, { kind: grantEnded, grant, how } (approvalOutput:) —, so that the page lists what the MCP endpoint asks the user and the grants in force (the answer's grants, as approvals.list's). unavailable without a listener."
 	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor: no approvals to show' ].
 	approvalQueue isNil ifTrue: [ approvalQueue := SharedQueue new: self class approvalQueueCapacity ].
 	[ listener send: #subscribeApprovals: with: approvalQueue reference ]
@@ -4897,19 +5031,57 @@ ToolSession >> pendingApprovals [
 ]
 
 { #category : #'operations - approvals' }
+ToolSession >> standingGrants [
+	"The listener's grants in force, read-only records (ApprovalBoard >> grants; slice WS-MV7), or none."
+	listener isNil ifTrue: [ ^ #() ].
+	^ [ (listener request: #standingGrants) value ] on: Error do: [ :error | error return: #() ]
+]
+
+{ #category : #'operations - approvals' }
+ToolSession >> describeGrant: aRecord [
+	"A grant's record (McpEndpoint >> boardRecordOfGrant:) as the page reads it: { grant, client, session, by, at, approval } — the Claude Code session's id, the granting workspace's session number, who gave it ('the dialog', 'browser session 3'), when (wall-clock milliseconds) and the approval it came with (D145; slice WS-MV7)."
+	^ Dictionary new
+		at: 'grant' put: (aRecord at: 1);
+		at: 'client' put: (aRecord at: 2);
+		at: 'session' put: (aRecord at: 3);
+		at: 'by' put: (aRecord at: 4);
+		at: 'at' put: (aRecord at: 5);
+		at: 'approval' put: (aRecord at: 6);
+		yourself
+]
+
+{ #category : #'operations - approvals' }
+ToolSession >> revokeGrant: args id: id [
+	"approvals.revoke { grant } → { grant } (the administrator's decision D145; slice WS-MV7): the user's Revoke of grant grant in the Approvals view, handed to the listener with my session's id (HttpServer >> revokeGrant:presenting:), which takes it only from a live tab and puts it on the MCP endpoint's queue; the endpoint ends the grant, which a grantEnded event tells. unavailable without a listener, badRequest without a number, notFound for no such grant, refused for a session that is no live tab."
+	| number taken |
+	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor: no grants to revoke' ].
+	number := args at: 'grant' ifAbsent: [ nil ].
+	number isInteger ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'approvals.revoke takes { grant: its number }' ].
+	sessionToken isNil ifTrue: [ ^ self replyError: id tag: 'refused' text: 'only a browser tab''s session revokes a grant' ].
+	taken := [ (listener request: #revokeGrant:presenting: withArguments: { number. sessionToken text }) value ]
+		on: Error
+		do: [ :error | ^ self replyError: id tag: 'unavailable' text: 'the listener actor takes no revocation: ', (self failureText: error) ].
+	taken == #taken ifTrue: [ ^ self reply: id result: (Dictionary new at: 'grant' put: number; yourself) ].
+	taken == #refused ifTrue: [ ^ self replyError: id tag: 'refused' text: 'only a live browser tab''s session revokes a grant' ].
+	taken == #notFound ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'grant ', number printString, ' is not in force: it was revoked or has ended' ].
+	^ self replyError: id tag: 'unavailable' text: 'no MCP endpoint takes the revocation now (', taken asString, '): try again'
+]
+
+{ #category : #'operations - approvals' }
 ToolSession >> listApprovals: id [
-	"approvals.list → { approvals }: the approvals the MCP endpoint asked on this image and has not settled, oldest first (describeApproval:); unavailable without a listener."
+	"approvals.list → { approvals, grants }: the approvals the MCP endpoint asked on this image and has not settled, oldest first (describeApproval:), and since slice WS-MV7 the grants in force (describeGrant:; D145); unavailable without a listener."
 	| records |
 	records := self pendingApprovals.
 	records isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor: no approvals to show' ].
 	self reply: id result: (Dictionary new
 		at: 'approvals' put: (records collect: [ :each | self describeApproval: each ]) asArray;
+		at: 'grants' put: (self standingGrants collect: [ :each | self describeGrant: each ]) asArray;
 		yourself)
 ]
 
 { #category : #'operations - approvals' }
 ToolSession >> answerApproval: args id: id [
-	"approvals.answer { approval, decision } → { approval, decision } (slice WS-MV3b; D142): the user's answer to the approval numbered approval, decision one of its choices — replace or keep for a write, accept or keep for checkpoint's files —, handed to the listener with my session's id (HttpServer >> answerApproval:decision:presenting:), which takes it only from a live tab and puts it on the MCP endpoint's queue; the endpoint settles the approval as the dialog's answer would. notFound for an approval no longer pending, answered when a tab answered it already, refused when the listener does not take this session's id — an MCP workspace's session, a session with none —, badRequest for another decision, unavailable without a listener."
+	"approvals.answer { approval, decision } → { approval, decision } (slice WS-MV3b; D142): the user's answer to the approval numbered approval, decision one of its choices — replace or keep for a write (and since slice WS-MV7 the grant's, replace, and don't ask again for this session, where the approval offers it: D145), accept or keep for checkpoint's files —, handed to the listener with my session's id (HttpServer >> answerApproval:decision:presenting:), which takes it only from a live tab and puts it on the MCP endpoint's queue; the endpoint settles the approval as the dialog's answer would. notFound for an approval no longer pending, answered when a tab answered it already, refused when the listener does not take this session's id — an MCP workspace's session, a session with none —, badRequest for another decision, unavailable without a listener."
 	| number decision record yes taken |
 	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor: no approvals to answer' ].
 	number := args at: 'approval' ifAbsent: [ nil ].
@@ -4919,8 +5091,10 @@ ToolSession >> answerApproval: args id: id [
 	record isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'approval ', number printString, ' is not pending: it was answered, settled or has expired' ].
 	yes := decision = ((record at: 7) at: 1)
 		ifTrue: [ #yes ]
-		ifFalse: [ decision = ((record at: 7) at: 2) ifTrue: [ #no ] ifFalse: [ nil ] ].
-	yes isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'approval ', number printString, ' takes ', ((record at: 7) at: 1), ' or ', ((record at: 7) at: 2) ].
+		ifFalse: [ decision = ((record at: 7) at: 2)
+			ifTrue: [ #no ]
+			ifFalse: [ ((record at: 7) size >= 6 and: [ decision = ((record at: 7) at: 5) ]) ifTrue: [ #grant ] ifFalse: [ nil ] ] ].
+	yes isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'approval ', number printString, ' takes ', ((record at: 7) at: 1), ' or ', ((record at: 7) at: 2), ((record at: 7) size >= 6 ifTrue: [ ' or ', ((record at: 7) at: 5) ] ifFalse: [ '' ]) ].
 	sessionToken isNil ifTrue: [ ^ self replyError: id tag: 'refused' text: 'only a browser tab''s session answers an approval' ].
 	taken := [ (listener request: #answerApproval:decision:presenting: withArguments: { number. yes. sessionToken text }) value ]
 		on: Error
@@ -4935,7 +5109,7 @@ ToolSession >> answerApproval: args id: id [
 
 { #category : #'operations - approvals' }
 ToolSession >> describeApproval: aRecord [
-	"An approval's record (ApprovalBoard) as the page reads it: { approval, kind, workspace, session, tool, message, choices: { yes, no, yesMeans, noMeans }, askedAt, expiresAt, state, decision?, answeredBy? } — the times the wall clock's milliseconds, state pending or answered."
+	"An approval's record (ApprovalBoard) as the page reads it: { approval, kind, workspace, session, tool, message, choices: { yes, no, yesMeans, noMeans, grant?, grantMeans? }, askedAt, expiresAt, state, decision?, answeredBy? } — the times the wall clock's milliseconds, state pending or answered, grant the third choice of an overwrite asked for a Claude Code session (D145; slice WS-MV7)."
 	| out choices |
 	choices := aRecord at: 7.
 	out := Dictionary new
@@ -4951,19 +5125,27 @@ ToolSession >> describeApproval: aRecord [
 			at: 'yesMeans' put: (choices at: 3);
 			at: 'noMeans' put: (choices at: 4);
 			yourself);
+		yourself.
+	choices size >= 6 ifTrue: [
+		(out at: 'choices')
+			at: 'grant' put: (choices at: 5);
+			at: 'grantMeans' put: (choices at: 6) ].
+	out
 		at: 'askedAt' put: (aRecord at: 8);
 		at: 'expiresAt' put: (aRecord at: 9);
 		at: 'state' put: (aRecord at: 10) asString;
 		yourself.
 	(aRecord at: 11) ifNotNil: [ :answer |
-		out at: 'decision' put: ((answer at: 1) == #yes ifTrue: [ choices at: 1 ] ifFalse: [ choices at: 2 ]).
+		out at: 'decision' put: ((answer at: 1) == #yes
+			ifTrue: [ choices at: 1 ]
+			ifFalse: [ ((answer at: 1) == #grant and: [ choices size >= 6 ]) ifTrue: [ choices at: 5 ] ifFalse: [ choices at: 2 ] ]).
 		out at: 'answeredBy' put: (answer at: 2) ].
 	^ out
 ]
 
 { #category : #'operations - approvals' }
 ToolSession >> approvalOutput: anItem [
-	"Push one item of my approvals queue as an approval event: { #asked. record } as { kind: asked, approval: its description }, { #answered. number. decision. session } as { kind: answered, approval, decision: yes or no, session }, { #settled. number. how } as { kind: settled, approval, how }, a gap mark as { kind: gap, lost }. Answers whether it went out."
+	"Push one item of my approvals queue as an approval event: { #asked. record } as { kind: asked, approval: its description }, { #answered. number. decision. session } as { kind: answered, approval, decision: yes, no or — since slice WS-MV7 — grant, session }, { #settled. number. how } as { kind: settled, approval, how }, { #granted. record } as { kind: granted, grant: its description } and { #grantEnded. number. how } as { kind: grantEnded, grant, how } (D145), a gap mark as { kind: gap, lost }. Answers whether it went out."
 	| data |
 	data := Dictionary new.
 	anItem isInteger
@@ -4972,9 +5154,12 @@ ToolSession >> approvalOutput: anItem [
 			data at: 'kind' put: (anItem at: 1) asString.
 			(anItem at: 1) == #asked ifTrue: [ data at: 'approval' put: (self describeApproval: (anItem at: 2)) ].
 			(anItem at: 1) == #answered ifTrue: [
-				data at: 'approval' put: (anItem at: 2); at: 'decision' put: ((anItem at: 3) == #yes ifTrue: [ 'yes' ] ifFalse: [ 'no' ]); at: 'session' put: (anItem at: 4) ].
+				data at: 'approval' put: (anItem at: 2); at: 'decision' put: ((anItem at: 3) == #yes ifTrue: [ 'yes' ] ifFalse: [ (anItem at: 3) == #grant ifTrue: [ 'grant' ] ifFalse: [ 'no' ] ]); at: 'session' put: (anItem at: 4) ].
 			(anItem at: 1) == #settled ifTrue: [
-				data at: 'approval' put: (anItem at: 2); at: 'how' put: (anItem at: 3) asString ] ].
+				data at: 'approval' put: (anItem at: 2); at: 'how' put: (anItem at: 3) asString ].
+			(anItem at: 1) == #granted ifTrue: [ data at: 'grant' put: (self describeGrant: (anItem at: 2)) ].
+			(anItem at: 1) == #grantEnded ifTrue: [
+				data at: 'grant' put: (anItem at: 2); at: 'how' put: (anItem at: 3) asString ] ].
 	[ self pushEvent: 'approval' data: data ] on: NetError do: [ :ex | ^ false ].
 	^ true
 ]
@@ -5239,7 +5424,7 @@ ToolSession >> adoptMethod: aTarget application: someApplicationPackagesOrNil [
 	source := aTarget at: 7.
 	class isNil ifTrue: [
 		^ source isNil ifTrue: [ nil ] ifFalse: [ 'no class named ', (aTarget at: 3), ' in the image: take its class file in first' ] ].
-	behavior := (aTarget at: 4) == #class ifTrue: [ class class ] ifFalse: [ class ].
+	behavior := (aTarget at: 4) == #class ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].
 	selector := (aTarget at: 5) asSymbol.
 	source isNil ifTrue: [
 		(behavior compiledMethodAt: selector ifAbsent: [ nil ]) isNil ifTrue: [ ^ nil ].
@@ -5262,7 +5447,7 @@ ToolSession >> adoptClass: aTarget path: aPath application: someApplicationPacka
 	header isNil ifTrue: [
 		bound isNil ifTrue: [ ^ nil ].
 		someApplicationPackagesOrNil ifNotNil: [ :application |
-			(self kernelRefusalOfPackage: bound package change: 'removing ', name application: application) ifNotNil: [ :text | ^ text ] ].
+			(self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'removing ', name application: application) ifNotNil: [ :text | ^ text ] ].
 		^ [ self applyCodeChange: (ClassRemoval className: name) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
 	parts := SourcesWriter commentAndDefinitionOf: header.
 	bound isNil ifTrue: [
@@ -5270,6 +5455,6 @@ ToolSession >> adoptClass: aTarget path: aPath application: someApplicationPacka
 			(self kernelRefusalOfPackage: package change: 'defining ', name application: application) ifNotNil: [ :text | ^ text ] ].
 		^ [ self applyCodeChange: (ClassSave package: package definition: (parts at: 2) comment: (parts at: 1)) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
 	someApplicationPackagesOrNil ifNotNil: [ :application |
-		(self kernelRefusalOfPackage: bound package change: 'changing the header of ', name application: application) ifNotNil: [ :text | ^ text ] ].
+		(self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'changing the header of ', name application: application) ifNotNil: [ :text | ^ text ] ].
 	^ [ self applyCodeChange: (ClassUpdate className: name asSymbol definition: (parts at: 2) comment: (parts at: 1)) ] on: Error do: [ :e | e return: (self failureText: e) ]
 ]

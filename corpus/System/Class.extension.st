@@ -47,11 +47,11 @@ Class >> primBind [
 	to it, the latest change of one of that class's methods — was another writer's
 	(SystemChangeNotifier conflictOfEvaluationForName:methods:)."
 	| before bound |
-	bound := Smalltalk at: self name asSymbol ifAbsent: [ nil ].
-	(SystemChangeNotifier conflictOfEvaluationForName: self name methods: (bound notNil and: [ bound isClass ])) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
+	bound := Smalltalk at: (Behavior nameOf: self) asSymbol ifAbsent: [ nil ].
+	(SystemChangeNotifier conflictOfEvaluationForName: (Behavior nameOf: self) methods: (bound notNil and: [ (Behavior isClass: bound) ])) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	before := RuntimeDiagnostics codeModificationEpoch.
 	self privateBind.
-	(bound notNil and: [ bound isClass and: [ bound ~~ self ] ])
+	(bound notNil and: [ (Behavior isClass: bound) and: [ bound ~~ self ] ])
 		ifTrue: [ SystemChangeNotifier notify: (SystemChange kind: #classVersioned ofClass: self replacing: bound since: before advances: 1) ]
 		ifFalse: [ SystemChangeNotifier notify: (SystemChange kind: #classDefined ofClass: self replacing: nil since: before advances: 1) ]
 ]
@@ -65,7 +65,7 @@ Class >> primUpdate: aClassUpdate [
 	test run is refused with CodeChangeConflict, before any effect, when another writer changed the
 	class last (SystemChangeNotifier conflictOfEvaluationForName:methods:)."
 	| before |
-	(SystemChangeNotifier conflictOfEvaluationForName: self name methods: false) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
+	(SystemChangeNotifier conflictOfEvaluationForName: (Behavior nameOf: self) methods: false) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	before := RuntimeDiagnostics codeModificationEpoch.
 	self privateUpdate: aClassUpdate.
 	SystemChangeNotifier notify: (SystemChange kind: #classChanged ofClass: self since: before advances: 1)

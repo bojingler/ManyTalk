@@ -4,10 +4,10 @@ My kinds (kinds), each made by a class-side message:
 - #method — a method's source and category: CodeAspect method: #area class: #Shape side: #instance;
 - #definition, #comment — a class's Tonel header and comment (definitionOf:, commentOf:), and #protocols — one side's protocols (protocolsOf:side:);
 - #classes — the classes of a package (classesOf:), #packageRecord — a package's record, its requires and comment (packageRecordOf:), #packages — the list of packages (packages);
-- #implementors and #senders — the query lists of a selector (implementorsOf:, sendersOf:), #references — the methods that refer to a class (referencesTo:);
+- #implementors and #senders — the query lists of a selector (implementorsOf:, sendersOf:), #references — the methods that refer to a class (referencesTo:), the class's name the one it was defined under (Behavior nameOf:, since slice WS-K43);
 - #class and #package, coarse — anything of a whole class, either side (wholeClass:), or of a whole package (wholePackage:), the aspects a bounded registry coarsens to (coarse).
 
-aspectsTouchedBy:packageOf: answers, most specific first, the aspects a change touches (K.2's matching): a method change its method; its side's protocols when a selector came or went or its category changed; the implementors of its selector when it came or went; the senders of every selector and the references to every class the replaced or the new method names in its literal frame (blocks' included; the replaced method's as its record keeps them, SystemChange >> previousNames); its class and its package, the extension packages of either method's category too. A class change its definition, comment, its package's classes, its class and its package, and — a definition, a declaration, a new version or a removal — the implementors, senders and references lists of the methods it added, replaced or removed, which the record keeps (SystemChange >> lists; the review of slice WS-MV1, m2); a global's binding the references to it and the class of its name; a package change its record, the packages, its classes and the package. What a class's removal or new version and a package's removal end besides is the registry's (CodeRegistry >> deliver:).
+aspectsTouchedBy:packageOf: answers, most specific first, the aspects a change touches (K.2's matching): a method change its method; its side's protocols when a selector came or went or its category changed; the implementors of its selector when it came or went; the senders of every selector and the references to every class the replaced or the new method names in its literal frame (blocks' included; the replaced method's as its record keeps them, SystemChange >> previousNames); its class and its package, the extension packages of either method's category too. A class change its definition, comment, its package's classes, its class and its package, and — a definition, a declaration, a new version or a removal — the implementors, senders and references lists of the methods it added, replaced or removed, which the record keeps (SystemChange >> lists; the review of slice WS-MV1, m2); a global's binding the references to it and the class of its name; a package change its record, the packages, its classes and the package — a record redefined in place (#packageChanged, slice WS-K42) its record, the packages and the package, its classes being as they were. What a class's removal or new version and a package's removal end besides is the registry's (CodeRegistry >> deliver:).
 
 I define no =, hash or new of my own (spec §1.7.4); my factories build me over basicNew and complete."
 Class {
@@ -147,7 +147,7 @@ CodeAspect class >> aspectsTouchedBy: aSystemChange packageOf: aBlock [
 		{ self categoryOf: aSystemChange method. aSystemChange previousCategory } do: [ :each |
 			(aBlock value: each) ifNotNil: [ :package | add value: (self wholePackage: package) ] ].
 		(Smalltalk at: class ifAbsent: [ nil ]) ifNotNil: [ :bound |
-			(bound isClass and: [ bound package notNil ]) ifTrue: [ add value: (self wholePackage: bound package) ] ].
+			((Behavior isClass: bound) and: [ (Behavior packageOf: bound) notNil ]) ifTrue: [ add value: (self wholePackage: (Behavior packageOf: bound)) ] ].
 		^ aspects asArray ].
 	aSystemChange isClassChange ifTrue: [
 		add value: (self definitionOf: class).
@@ -160,7 +160,7 @@ CodeAspect class >> aspectsTouchedBy: aSystemChange packageOf: aBlock [
 	aSystemChange isPackageChange ifTrue: [
 		add value: (self packageRecordOf: class).
 		add value: self packages.
-		add value: (self classesOf: class).
+		kind == #packageChanged ifFalse: [ add value: (self classesOf: class) ].
 		add value: (self wholePackage: class).
 		^ aspects asArray ].
 	kind == #globalBound ifTrue: [
@@ -173,7 +173,7 @@ CodeAspect class >> aspectsTouchedBy: aSystemChange packageOf: aBlock [
 CodeAspect class >> listsOfMethodsOf: someClasses do: aBlock [
 	"Evaluate aBlock with the query lists the methods of someClasses, either side, are in — the implementors of their selectors, the senders of what their literal frames name, the references to the classes they name —: what a class's definition, new version or removal changes in those lists (the review of slice WS-MV1, m2)."
 	someClasses do: [ :each |
-		{ each. each class } do: [ :behavior |
+		{ each. (Behavior classOf: each) } do: [ :behavior |
 			behavior methodDictionary keysAndValuesDo: [ :selector :method |
 				aBlock value: (self implementorsOf: selector).
 				(self selectorsNamedBy: method) do: [ :sent | aBlock value: (self sendersOf: sent) ].
@@ -204,7 +204,7 @@ CodeAspect class >> classesReferredToBy: aCompiledCode [
 	self literalsOf: aCompiledCode do: [ :each |
 		((each isKindOf: Array) and: [ each size >= 2 and: [ (each at: 1) isKindOf: Symbol ] ]) ifTrue: [ | name |
 			name := each at: 1.
-			((found includes: name) not and: [ (each at: 2) isClass and: [ (each at: 2) name asSymbol == name and: [ (Smalltalk includesKey: name) not or: [ (Smalltalk bindingAt: name) == each ] ] ] ])
+			((found includes: name) not and: [ (Behavior isClass: (each at: 2)) and: [ (Behavior nameOf: (each at: 2)) asSymbol == name and: [ (Smalltalk includesKey: name) not or: [ (Smalltalk bindingAt: name) == each ] ] ] ])
 				ifTrue: [ found add: name ] ] ].
 	^ found
 ]

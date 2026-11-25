@@ -1,7 +1,7 @@
 "I am one code modification as SystemChangeNotifier publishes it (ADR-014 §5; ADR-017 J): an immutable value of Symbols, an Integer, a Boolean, a String and, for an installation, the installed method, so I cross into every subscriber — an actor or a SharedQueue — as data (ADR-016 §2).
 
-- kind: #methodAdded, #methodChanged (a method replaced under its selector), #methodRemoved, #classDeclared (a value class declared at run time, ValueClass named:...) or #globalBound (Smalltalk at:put:, ADR-014 §3); and, since slice M7.0, the kinds of M7's code-modification path (ADR-021 C.7), each published by the slice that builds its change: #classDefined (a class defined at run time through PackageManager, C.3; WS-C8.2), #classChanged (an ordinary header change in place — comment, category, package, an added class-side variable —, C.4; WS-C8.2), #classVersioned (a new version of a class, C.5: className the name, epoch the epoch after the rebind; WS-C8.2), #classRemoved (Smalltalk removeKey:, C.6; WS-C8.2), #packageDefined and #packageRemoved (the manager's registry, C.6; WS-C8.1) — SystemChange kinds lists all eleven. PackageManager publishes the package kinds since slice WS-C8.1 and #classDefined, #classChanged and #classVersioned since slice WS-C8.2, and Smalltalk removeKey: #classRemoved (#globalBound when the removed global is no class); every subscriber keeps receiving the five existing kinds unchanged, and the browser subscribes to all of them through code.subscribe (WS-E8.1);
-- className: the name of the class whose method dictionary or definition changed — for a class-side method the name of its instance side — or, for #globalBound, the global's name, for a package kind the package's name;
+- kind: #methodAdded, #methodChanged (a method replaced under its selector), #methodRemoved, #classDeclared (a value class declared at run time, ValueClass named:...) or #globalBound (Smalltalk at:put:, ADR-014 §3); and, since slice M7.0, the kinds of M7's code-modification path (ADR-021 C.7), each published by the slice that builds its change: #classDefined (a class defined at run time through PackageManager, C.3; WS-C8.2), #classChanged (an ordinary header change in place — comment, category, package, an added class-side variable —, C.4; WS-C8.2), #classVersioned (a new version of a class, C.5: className the name, epoch the epoch after the rebind; WS-C8.2), #classRemoved (Smalltalk removeKey:, C.6; WS-C8.2), #packageDefined and #packageRemoved (the manager's registry, C.6; WS-C8.1), and since slice WS-K42 #packageChanged (a package's record — its requirements, its comment — redefined in place, as #classChanged is a header's change; ADR-035 K.4 item 3) — SystemChange kinds lists all twelve. PackageManager publishes the package kinds since slice WS-C8.1 and #classDefined, #classChanged and #classVersioned since slice WS-C8.2, and Smalltalk removeKey: #classRemoved (#globalBound when the removed global is no class); every subscriber keeps receiving the five existing kinds unchanged, and the browser subscribes to all of them through code.subscribe (WS-E8.1);
+- className: the name of the class whose method dictionary or definition changed — for a class-side method the name of its instance side; since slice WS-K43 the name it was defined under (Behavior nameOf:), never what a class-side name answers — or, for #globalBound, the global's name, for a package kind the package's name;
 - side: #instance or #class for a method change, nil otherwise;
 - selector: the method's selector, nil otherwise;
 - epoch: the code-modification epoch of §28.3 (RuntimeDiagnostics codeModificationEpoch) read just after the change succeeded — the changes one process makes carry increasing epochs.
@@ -13,7 +13,7 @@
 Since slice WS-MV1 (ADR-035 K.2, K.3; the administrator's decision D140) the stream's fields:
 - seq: the notifier's number of the change, its published count in acceptance order (§15.3) — nil until SystemChangeNotifier published the record, which then hands its subscribers and dependents a copy carrying it (published:package:);
 - package: the package the change concerns — an installed or removed method's extension package when its category names one (*Package or *Package-protocol, the longest package name the notifier knows that fits), else its class's; a class change's class's; a package change's package — or nil (a global; a class with none);
-- writer: who made the change, in the change journal's words (ChangeJournal writer, the dynamic binding the parties establish, as origin is): 'workspace w…' for an MCP workspace's tool request, 'browser session 3' for a browser tab's, 'mcp' for the endpoint's own, 'evaluation in workspace w…' or 'evaluation in browser session 3' for what an evaluation or a test run changed, 'evaluation' for one no session ran, 'recovery' for what a recovery installed again, later 'disk' (K.8) — nil where nobody said (the boot, a test) —; sessionWord is its session part, which a dependent's owner is compared with (isMadeBy:);
+- writer: who made the change, in the change journal's words (ChangeJournal writer, the dynamic binding the parties establish, as origin is): 'workspace w…' for an MCP workspace's tool request, 'browser session 3' for a browser tab's, 'mcp' for the endpoint's own, 'evaluation in workspace w…' or 'evaluation in browser session 3' for what an evaluation or a test run changed, 'evaluation' for one no session ran, 'recovery' for what a recovery installed again, later 'disk' (K.8) — nil where nobody said (the boot, a test) —; sessionWord is its session part, which a dependent's owner is compared with (isMadeBy:); since slice WS-MV7 (D144) writerNameOf:clients: names the writer the conflict checks compare — an MCP workspace's Claude Code session, every browser tab the browser —;
 - previousSource, previousCategory and previousNames: for #methodChanged and #methodRemoved what the replaced or removed method was — its source, a fresh copy, its category, and the names its literal frame (its blocks' included) holds, { selectors. class names } — read as the record is built, never the method itself, so that the dependency registry matches the senders and references lists that listed it and the protocol it left, and nothing a record holds keeps replaced code alive (the batch check of slice WS-MV1: stage C's re-form, ADR-033, reclaims a replaced method once nothing holds it); nil otherwise;
 - since and advances: the code-modification epoch read before the change's first primitive (nil when not read) and how many times the change advanced the epoch — 1 for one primitive, a class definition's or new version's primDefine:, installations and primBind together, 0 for a package change —, which the notifier counts against the epoch so that a change through a private primitive method, which announces nothing, shows as a gap (the backstop of ADR-035 K.2).
 
@@ -44,6 +44,19 @@ SystemChange class >> sessionWordOf: aWriterOrNil [
 	(aWriterOrNil beginsWith: prefix) ifTrue: [ ^ aWriterOrNil copyFrom: prefix size + 1 to: aWriterOrNil size ].
 	(aWriterOrNil = 'evaluation' or: [ aWriterOrNil = 'recovery' ]) ifTrue: [ ^ nil ].
 	^ aWriterOrNil
+]
+
+{ #category : #accessing }
+SystemChange class >> writerNameOf: aWriterOrNil clients: aDictionaryOrNil [
+	"The writer a writer word names as the conflict check compares writers (the administrator's decision D144; slice WS-MV7): its session part (sessionWordOf:), but an MCP workspace's — 'workspace w…' — is the Claude Code session that opened it, 'Claude Code session' and its id, when aDictionaryOrNil (session word → client) names one, so that every workspace of one session, and the same session after a restart, is one writer; a browser tab's — 'browser session 3' — is 'browser', every tab of the page one writer; any other the session word itself ('disk', 'image', 'mcp'); nil for none, 'evaluation' and 'recovery'."
+	| word client |
+	word := self sessionWordOf: aWriterOrNil.
+	word isNil ifTrue: [ ^ nil ].
+	(word beginsWith: 'browser session ') ifTrue: [ ^ 'browser' ].
+	(word beginsWith: 'workspace ') ifFalse: [ ^ word ].
+	client := aDictionaryOrNil isNil ifTrue: [ nil ] ifFalse: [ aDictionaryOrNil at: word ifAbsent: [ nil ] ].
+	client isNil ifTrue: [ ^ word ].
+	^ 'Claude Code session ', client
 ]
 
 { #category : #accessing }
@@ -90,7 +103,7 @@ SystemChange class >> kind: aKind className: aName side: aSide selector: aSelect
 { #category : #'instance creation' }
 SystemChange class >> kind: aKind ofClass: aClass replacing: anOldClassOrNil since: anEpochOrNil advances: anInteger [
 	"A change of the whole class aClass named after it, its package the class's, its lists those of the methods of the class — and of anOldClassOrNil, the version a new version replaced — for the kinds that add, replace or remove methods (#classDeclared, #classDefined, #classVersioned, #classRemoved; the review of slice WS-MV1, m2), read now, never the classes themselves; the epoch is read now."
-	^ self kind: aKind ofClass: aClass named: aClass name asSymbol replacing: anOldClassOrNil since: anEpochOrNil advances: anInteger
+	^ self kind: aKind ofClass: aClass named: (Behavior nameOf: aClass) asSymbol replacing: anOldClassOrNil since: anEpochOrNil advances: anInteger
 ]
 
 { #category : #'instance creation' }
@@ -105,7 +118,7 @@ SystemChange class >> kind: aKind ofClass: aClass named: aSymbol replacing: anOl
 		epoch: RuntimeDiagnostics codeModificationEpoch
 		method: nil
 		replacing: nil
-		package: aClass package
+		package: (Behavior packageOf: aClass)
 		since: anEpochOrNil
 		advances: anInteger.
 	(#(#classDeclared #classDefined #classVersioned #classRemoved) includes: aKind) ifFalse: [ ^ change ].
@@ -154,13 +167,13 @@ SystemChange class >> installed: aCompiledMethod in: aBehavior selector: aSymbol
 	"An installation (Behavior >> primAddSelector:withMethod:; slice WS-MV1): #methodChanged when it replaced aPreviousOrNil, #methodAdded otherwise, naming both methods, its class's package (the notifier refines an extension method's), the epoch before and after, one advance."
 	^ self
 		kind: (aPreviousOrNil isNil ifTrue: [ #methodAdded ] ifFalse: [ #methodChanged ])
-		className: aBehavior instanceSide name asSymbol
-		side: (aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ])
+		className: (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asSymbol
+		side: ((Behavior isMeta: aBehavior) ifTrue: [ #class ] ifFalse: [ #instance ])
 		selector: aSymbol
 		epoch: RuntimeDiagnostics codeModificationEpoch
 		method: aCompiledMethod
 		replacing: aPreviousOrNil
-		package: aBehavior instanceSide package
+		package: (Behavior packageOf: aBehavior)
 		since: anEpoch
 		advances: 1
 ]
@@ -170,13 +183,13 @@ SystemChange class >> removed: aPreviousOrNil from: aBehavior selector: aSymbol 
 	"A removal (Behavior >> primRemoveSelector:; slice WS-MV1): #methodRemoved naming the method removed, its class's package, the epoch before and after, one advance."
 	^ self
 		kind: #methodRemoved
-		className: aBehavior instanceSide name asSymbol
-		side: (aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ])
+		className: (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asSymbol
+		side: ((Behavior isMeta: aBehavior) ifTrue: [ #class ] ifFalse: [ #instance ])
 		selector: aSymbol
 		epoch: RuntimeDiagnostics codeModificationEpoch
 		method: nil
 		replacing: aPreviousOrNil
-		package: aBehavior instanceSide package
+		package: (Behavior packageOf: aBehavior)
 		since: anEpoch
 		advances: 1
 ]
@@ -184,7 +197,7 @@ SystemChange class >> removed: aPreviousOrNil from: aBehavior selector: aSymbol 
 { #category : #'instance creation' }
 SystemChange class >> kind: aKind ofClass: aClass since: anEpochOrNil advances: anInteger [
 	"A change of the whole class aClass — #classDeclared, #classDefined, #classChanged, #classVersioned — named after it, its package the class's (slice WS-MV1); the epoch is read now."
-	^ self kind: aKind ofClass: aClass named: aClass name asSymbol replacing: nil since: anEpochOrNil advances: anInteger
+	^ self kind: aKind ofClass: aClass named: (Behavior nameOf: aClass) asSymbol replacing: nil since: anEpochOrNil advances: anInteger
 ]
 
 { #category : #'instance creation' }
@@ -211,7 +224,7 @@ SystemChange class >> globalBound: aSymbol since: anEpochOrNil [
 
 { #category : #'instance creation' }
 SystemChange class >> kind: aKind package: aSymbol [
-	"A package change, #packageDefined or #packageRemoved (PackageManager), naming the package and advancing no epoch (slice WS-MV1)."
+	"A package change, #packageDefined, #packageChanged or #packageRemoved (PackageManager), naming the package and advancing no epoch (slice WS-MV1; #packageChanged since slice WS-K42)."
 	^ self
 		kind: aKind
 		className: aSymbol
@@ -228,7 +241,7 @@ SystemChange class >> kind: aKind package: aSymbol [
 { #category : #constants }
 SystemChange class >> advancesOf: aKind [
 	"How many times a change of aKind alone advances the code-modification epoch, when its maker does not say: 0 for a package change, 1 for every other (one primitive). PackageManager says how many its class definitions and new versions make (slice WS-MV1)."
-	^ (aKind == #packageDefined or: [ aKind == #packageRemoved ]) ifTrue: [ 0 ] ifFalse: [ 1 ]
+	^ (#(#packageDefined #packageChanged #packageRemoved) includes: aKind) ifTrue: [ 0 ] ifFalse: [ 1 ]
 ]
 
 { #category : #'instance creation' }
@@ -236,8 +249,8 @@ SystemChange class >> kind: aKind behavior: aBehavior selector: aSelector method
 	"An installation into aBehavior under aSelector (#methodAdded or #methodChanged) naming the installed method aCompiledMethod (ADR-035 J.9: the journal takes its source from the record); the epoch is read now."
 	^ self
 		kind: aKind
-		className: aBehavior instanceSide name asSymbol
-		side: (aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ])
+		className: (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asSymbol
+		side: ((Behavior isMeta: aBehavior) ifTrue: [ #class ] ifFalse: [ #instance ])
 		selector: aSelector
 		epoch: RuntimeDiagnostics codeModificationEpoch
 		method: aCompiledMethod
@@ -248,8 +261,8 @@ SystemChange class >> kind: aKind behavior: aBehavior selector: aSelectorOrNil [
 	"A change of aBehavior (a class or a metaclass): a method change when aSelectorOrNil names the method, a class change otherwise; the epoch is read now."
 	^ self
 		kind: aKind
-		className: aBehavior instanceSide name asSymbol
-		side: (aSelectorOrNil isNil ifTrue: [ nil ] ifFalse: [ aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ] ])
+		className: (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asSymbol
+		side: (aSelectorOrNil isNil ifTrue: [ nil ] ifFalse: [ (Behavior isMeta: aBehavior) ifTrue: [ #class ] ifFalse: [ #instance ] ])
 		selector: aSelectorOrNil
 		epoch: RuntimeDiagnostics codeModificationEpoch
 ]
@@ -264,8 +277,9 @@ SystemChange class >> globalBound: aSymbol [
 SystemChange class >> kind: aKind named: aSymbol [
 	"A change of the whole class, global or package aSymbol names (no side, no selector): one of
 	the kinds that are not method changes — #globalBound, #classDeclared, and M7's #classDefined,
-	#classChanged, #classVersioned, #classRemoved, #packageDefined and #packageRemoved (ADR-021
-	C.7). The epoch is read now, so build the change after the modification succeeded."
+	#classChanged, #classVersioned, #classRemoved, #packageDefined, #packageChanged and
+	#packageRemoved (ADR-021 C.7; #packageChanged since slice WS-K42). The epoch is read now,
+	so build the change after the modification succeeded."
 	^ self kind: aKind className: aSymbol side: nil selector: nil epoch: RuntimeDiagnostics codeModificationEpoch
 ]
 
@@ -273,8 +287,9 @@ SystemChange class >> kind: aKind named: aSymbol [
 SystemChange class >> kinds [
 	"Every kind a change may carry (the vocabulary of ADR-014 §5 and ADR-021 C.7): the three
 	method kinds, #classDeclared and #globalBound, and the six kinds of M7's code-modification
-	path, which their slices publish (see the class comment)."
-	^ #(#methodAdded #methodChanged #methodRemoved #classDeclared #globalBound #classDefined #classChanged #classVersioned #classRemoved #packageDefined #packageRemoved)
+	path, which their slices publish, with #packageChanged since slice WS-K42 (see the class
+	comment)."
+	^ #(#methodAdded #methodChanged #methodRemoved #classDeclared #globalBound #classDefined #classChanged #classVersioned #classRemoved #packageDefined #packageChanged #packageRemoved)
 ]
 
 { #category : #initialization }
@@ -508,7 +523,7 @@ SystemChange >> time [
 SystemChange >> kind [
 	"One of SystemChange kinds: #methodAdded, #methodChanged, #methodRemoved, #classDeclared or
 	#globalBound, or one of M7's #classDefined, #classChanged, #classVersioned, #classRemoved,
-	#packageDefined and #packageRemoved (ADR-021 C.7)."
+	#packageDefined, #packageChanged (since slice WS-K42) and #packageRemoved (ADR-021 C.7)."
 	^ kind
 ]
 
@@ -605,8 +620,8 @@ SystemChange >> isClassChange [
 
 { #category : #testing }
 SystemChange >> isPackageChange [
-	"Whether the change is a package's (#packageDefined, #packageRemoved)."
-	^ kind == #packageDefined or: [ kind == #packageRemoved ]
+	"Whether the change is a package's (#packageDefined, #packageChanged, #packageRemoved)."
+	^ #(#packageDefined #packageChanged #packageRemoved) includes: kind
 ]
 
 { #category : #testing }

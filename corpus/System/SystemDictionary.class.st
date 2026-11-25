@@ -68,7 +68,7 @@ SystemDictionary >> primAt: aSymbol put: anObject [
 	one of its methods — was another writer's (SystemChangeNotifier
 	conflictOfEvaluationForName:methods:)."
 	| before |
-	(SystemChangeNotifier conflictOfEvaluationForName: aSymbol methods: ((self includesKey: aSymbol) and: [ (self primAt: aSymbol) isClass ])) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
+	(SystemChangeNotifier conflictOfEvaluationForName: aSymbol methods: ((self includesKey: aSymbol) and: [ (Behavior isClass: (self primAt: aSymbol)) ])) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	before := RuntimeDiagnostics codeModificationEpoch.
 	self privateAt: aSymbol put: anObject.
 	SystemChangeNotifier notify: (SystemChange globalBound: aSymbol since: before).
@@ -105,8 +105,8 @@ SystemDictionary >> classNamed: aSymbol [
 	(ValueClass named:..., which no global names); nil when there is none."
 	| value |
 	value := self at: aSymbol ifAbsent: [ nil ].
-	(value notNil and: [ value isClass ]) ifTrue: [ ^ value ].
-	^ Object allSubclasses detect: [ :each | each name == aSymbol ] ifNone: [ nil ]
+	(value notNil and: [ (Behavior isClass: value) ]) ifTrue: [ ^ value ].
+	^ Object allSubclasses detect: [ :each | (Behavior nameOf: each) == aSymbol ] ifNone: [ nil ]
 ]
 
 { #category : #'accessing packages' }
@@ -136,7 +136,7 @@ SystemDictionary >> allClasses [
 	all its subclasses, including classes declared at run time, which are reachable through
 	their superclass's subclasses although no global names them. A read of protected
 	metadata; the result is a fresh owned Array."
-	^ Object withAllSubclasses sorted: [ :a :b | a name <= b name ]
+	^ Object withAllSubclasses sorted: [ :a :b | (Behavior nameOf: a) <= (Behavior nameOf: b) ]
 ]
 
 { #category : #'accessing classes' }
@@ -234,8 +234,8 @@ SystemDictionary >> bootstrapClass: aClass [
 	or once binding of its own to bind, a class-side instance variable's facility per class of the
 	hierarchy), then the hand-written class-side initialize (ADR-014 §1), each only when the class's
 	own metaclass defines it."
-	(aClass class includesSelector: #initializeDeclaredBindings) ifTrue: [ aClass initializeDeclaredBindings ].
-	(aClass class includesSelector: #initialize) ifTrue: [ aClass initialize ]
+	((Behavior classOf: aClass) includesSelector: #initializeDeclaredBindings) ifTrue: [ aClass initializeDeclaredBindings ].
+	((Behavior classOf: aClass) includesSelector: #initialize) ifTrue: [ aClass initialize ]
 ]
 
 { #category : #bootstrap }
@@ -300,10 +300,10 @@ SystemDictionary >> primRemoveKey: aSymbol [
 	value that was bound. Since slice WS-MV3b a workspace's evaluation or test run is refused with
 	CodeChangeConflict, before any effect, as primAt:put: is."
 	| before value |
-	(SystemChangeNotifier conflictOfEvaluationForName: aSymbol methods: ((self includesKey: aSymbol) and: [ (self primAt: aSymbol) isClass ])) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
+	(SystemChangeNotifier conflictOfEvaluationForName: aSymbol methods: ((self includesKey: aSymbol) and: [ (Behavior isClass: (self primAt: aSymbol)) ])) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	before := RuntimeDiagnostics codeModificationEpoch.
 	value := self privateRemoveKey: aSymbol.
-	SystemChangeNotifier notify: (value isClass
+	SystemChangeNotifier notify: ((Behavior isClass: value)
 		ifTrue: [ SystemChange kind: #classRemoved ofClass: value named: aSymbol since: before advances: 1 ]
 		ifFalse: [ SystemChange globalBound: aSymbol since: before ]).
 	^ value

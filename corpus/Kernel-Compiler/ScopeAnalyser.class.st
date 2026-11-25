@@ -10,7 +10,9 @@ subclass's variable shadows a superclass's), the globals of Smalltalk and the sp
 super, thisContext, nil, true and false, which the code generator resolves in that order: a
 temporary, an instance variable, a class variable, a global, else `undeclared variable x`. The
 class context of a metaclass is the class side: className is the instance side's name,
-methodClassName #'Foo class'.
+methodClassName #'Foo class'. Since slice WS-K43 the names of the class and of its chain are read
+through Behavior nameOf:, the names they were defined under, so that a class whose class side
+overrides name compiles for itself, as the assembling primitive checks.
 
 Every class-side name carries its form (ADR-021 F.1; slice WS-B6.3), read from the declarations
 record of its declaring class (Class >> classSideDeclarations, the metaclass's { name. form } pairs)
@@ -118,7 +120,7 @@ ScopeAnalyser class >> formOf: aSymbol in: declarations [
 { #category : #policies }
 ScopeAnalyser class >> temporariesPolicyOf: aBehavior [
 	"The #temporaries policy of the package the class was loaded from (ADR-012 §6)."
-	^ self temporariesPolicyOfPackage: aBehavior instanceSide package
+	^ self temporariesPolicyOfPackage: (Behavior packageOf: aBehavior)
 ]
 
 { #category : #policies }
@@ -145,12 +147,12 @@ ScopeAnalyser >> setBehavior: aBehavior [
 	record."
 	| instanceSide chain names forms |
 	behavior := aBehavior.
-	isMeta := aBehavior isMeta.
-	instanceSide := aBehavior instanceSide.
-	className := instanceSide name asSymbol.
+	isMeta := Behavior isMeta: aBehavior.
+	instanceSide := Behavior instanceSideOf: aBehavior.
+	className := (Behavior nameOf: instanceSide) asSymbol.
 	chain := aBehavior withAllSuperclasses.
 	names := OrderedCollection new.
-	(isMeta or: [ chain anySatisfy: [ :each | self class classLikeNames includes: each name asSymbol ] ])
+	(isMeta or: [ chain anySatisfy: [ :each | self class classLikeNames includes: (Behavior nameOf: each) asSymbol ] ])
 		ifTrue: [ names addAll: self class classObjectSlotNames ].
 	chain reverseDo: [ :each | names addAll: (each instanceVariableNames collect: [ :name | name asSymbol ]) ].
 	instanceVariables := names asArray.
@@ -161,10 +163,10 @@ ScopeAnalyser >> setBehavior: aBehavior [
 		| declarations |
 		declarations := each classSideDeclarations.
 		each classVariableNames do: [ :name |
-			classVariables add: (BindingReference classVariable: name asSymbol of: each name asSymbol).
+			classVariables add: (BindingReference classVariable: name asSymbol of: (Behavior nameOf: each) asSymbol).
 			forms add: (self class formOf: name asSymbol in: declarations) ].
 		isMeta ifTrue: [
-			each class instanceVariableNames do: [ :name |
+			(Behavior classOf: each) instanceVariableNames do: [ :name |
 				| form |
 				form := self class formOf: name asSymbol in: declarations.
 				(self class facilityForms includes: form) ifTrue: [ slotForms at: name asSymbol put: form ] ] ] ].
@@ -181,9 +183,9 @@ ScopeAnalyser >> setDefinition: aDefinition superclass: aSuperclass meta: aBoole
 	behavior := nil.
 	isMeta := aBoolean.
 	className := aDefinition name asSymbol.
-	chain := aBoolean ifTrue: [ aSuperclass class withAllSuperclasses ] ifFalse: [ aSuperclass withAllSuperclasses ].
+	chain := aBoolean ifTrue: [ (Behavior classOf: aSuperclass) withAllSuperclasses ] ifFalse: [ aSuperclass withAllSuperclasses ].
 	names := OrderedCollection new.
-	(isMeta or: [ chain anySatisfy: [ :each | self class classLikeNames includes: each name asSymbol ] ])
+	(isMeta or: [ chain anySatisfy: [ :each | self class classLikeNames includes: (Behavior nameOf: each) asSymbol ] ])
 		ifTrue: [ names addAll: self class classObjectSlotNames ].
 	chain reverseDo: [ :each | names addAll: (each instanceVariableNames collect: [ :name | name asSymbol ]) ].
 	names addAll: (isMeta ifTrue: [ aDefinition classInstanceVariableNames ] ifFalse: [ aDefinition slotNames ]).
@@ -202,10 +204,10 @@ ScopeAnalyser >> setDefinition: aDefinition superclass: aSuperclass meta: aBoole
 		| declarations |
 		declarations := each classSideDeclarations.
 		each classVariableNames do: [ :name |
-			classVariables add: (BindingReference classVariable: name asSymbol of: each name asSymbol).
+			classVariables add: (BindingReference classVariable: name asSymbol of: (Behavior nameOf: each) asSymbol).
 			forms add: (self class formOf: name asSymbol in: declarations) ].
 		isMeta ifTrue: [
-			each class instanceVariableNames do: [ :name |
+			(Behavior classOf: each) instanceVariableNames do: [ :name |
 				| form |
 				form := self class formOf: name asSymbol in: declarations.
 				(self class facilityForms includes: form) ifTrue: [ slotForms at: name asSymbol put: form ] ] ] ].
@@ -404,7 +406,7 @@ ScopeAnalyser class >> receiverKindOfChain: classes [
 	boundary as an ActorReference does (D.1)."
 	classes do: [ :each |
 		| name |
-		name := each name asSymbol.
+		name := (Behavior nameOf: each) asSymbol.
 		(name == #ValueObject or: [ name == #Behavior or: [ name == #RemoteStandIn ] ])
 			ifTrue: [ ^ #shareable ].
 		(name == #IdentityObject or: [ name == #RemoteObject ]) ifTrue: [ ^ #owned ] ].

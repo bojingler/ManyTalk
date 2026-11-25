@@ -36,8 +36,8 @@ MethodSave class >> className: aName side: aSide source: aString category: aCate
 MethodSave class >> behavior: aBehavior source: aString category: aCategoryOrNil epoch: anEpochOrNil [
 	"A save into aBehavior, a class or a metaclass: its instance side's name and its side."
 	^ self
-		className: aBehavior instanceSide name
-		side: (aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ])
+		className: (Behavior nameOf: (Behavior instanceSideOf: aBehavior))
+		side: ((Behavior isMeta: aBehavior) ifTrue: [ #class ] ifFalse: [ #instance ])
 		source: aString
 		category: aCategoryOrNil
 		epoch: anEpochOrNil

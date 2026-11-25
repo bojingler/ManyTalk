@@ -619,3 +619,38 @@ HttpServerTest >> testAnApprovalIsAnsweredOnlyByALiveTab [
 	[ events isEmpty ] whileFalse: [ items add: events next ].
 	self assert: #(#asked #answered #settled #asked #settled) equals: (items collect: [ :each | each at: 1 ]) asArray
 ]
+
+{ #category : #tests }
+HttpServerTest >> testAGrantIsGivenAndRevokedOnlyByALiveTab [
+	"The grants of the administrator's decision D145 (slice WS-MV7): a grant's choice — #grant — is taken only for an approval that offers it; the endpoint's grant is kept on the board and told; a revocation presenting no live tab's session id is refused, nothing taken; a live tab's goes on the endpoint's queue as { number. #revoke. session number }; an unknown grant is not found; the endpoint's end of it and its stop withdraw them."
+	| server answers events number plain grantable items |
+	server := self server.
+	self sessionRecordOn: server handle: 402.
+	number := server attach: nil handle: 402 queue: (SharedQueue new: 2) reference token: (SessionToken withText: 'grantTabId000000000000000000000a').
+	answers := SharedQueue new: 4.
+	events := SharedQueue new: 16.
+	server adoptMcpApprovals: answers reference.
+	server subscribeApprovals: events reference.
+	plain := { 1. #write. 'w00000000000000ab'. 2. 'save_method'. 'Claude would replace code another writer changed last'. { 'replace'. 'keep'. 'replaces theirs'. 'theirs stays' } asReadOnlyCopy. 0. 600000. #pending. nil } asReadOnlyCopy.
+	grantable := { 2. #write. 'w00000000000000ab'. 2. 'save_method'. 'Claude would replace code another writer changed last'. { 'replace'. 'keep'. 'replaces theirs'. 'theirs stays'. 'replace, and don''t ask again for this session'. 'and asks no more' } asReadOnlyCopy. 0. 600000. #pending. nil } asReadOnlyCopy.
+	server approvalAsked: plain; approvalAsked: grantable.
+	self assert: #notFound equals: (server answerApproval: 1 decision: #grant presenting: 'grantTabId000000000000000000000a').
+	self assert: #taken equals: (server answerApproval: 2 decision: #grant presenting: 'grantTabId000000000000000000000a').
+	self assert: { 2. #grant. number } equals: answers next asArray.
+	server grantGiven: { 7. 'mv7-server-session'. 2. 'browser session 1'. 0. 2 } asReadOnlyCopy.
+	self assert: 1 equals: server standingGrants size.
+	self assert: #refused equals: (server revokeGrant: 7 presenting: 'notALiveTab').
+	self assert: #refused equals: (server revokeGrant: 7 presenting: nil).
+	self assert: answers isEmpty.
+	self assert: #notFound equals: (server revokeGrant: 8 presenting: 'grantTabId000000000000000000000a').
+	self assert: #taken equals: (server revokeGrant: 7 presenting: 'grantTabId000000000000000000000a').
+	self assert: { 7. #revoke. number } equals: answers next asArray.
+	server grantEnded: 7 how: #revoked.
+	self assert: server standingGrants isEmpty.
+	server grantGiven: { 9. 'mv7-server-session'. 2. 'the dialog'. 0. 2 } asReadOnlyCopy.
+	server adoptMcpApprovals: nil.
+	self assert: server standingGrants isEmpty.
+	items := OrderedCollection new.
+	[ events isEmpty ] whileFalse: [ items add: events next ].
+	self assert: #(#asked #asked #answered #granted #grantEnded #granted #settled #settled #grantEnded) equals: (items collect: [ :each | each at: 1 ]) asArray
+]

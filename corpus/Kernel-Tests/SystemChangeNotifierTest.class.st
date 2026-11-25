@@ -470,3 +470,49 @@ SystemChangeNotifierTest >> testTheStreamHoldsNoCodeObject [
 	self assert: (SystemChangeFixture >> #alternative) sourceCode equals: light sourceText.
 	self assert: (light touched includes: (CodeAspect method: #lightProbe class: #SystemChangeFixture side: #instance))
 ]
+
+{ #category : #tests }
+SystemChangeNotifierTest >> testTheWriterIsTheClaudeCodeSessionAndEveryTabIsOne [
+	"The administrator's decision D144 (slice WS-MV7): the conflict check compares writers (SystemChange class >> writerNameOf:clients:) — every MCP workspace of one Claude Code session one writer, its session named by client:ofWorkspace:, the first naming standing; every browser tab one writer, the browser —: an evaluation in workspace 2 of session S replaces the method workspace 1 of S changed last; one in a workspace of another session, or of one that named no session, is refused; a tab stays another writer to a workspace; and a workspace's evaluation may not name a workspace's session."
+	| one two other plain |
+	one := 'w00000000007a0001'.
+	two := 'w00000000007a0002'.
+	other := 'w00000000007a0003'.
+	plain := 'w00000000007a0004'.
+	SystemChangeNotifier client: 'mv7-notifier-session' ofWorkspace: one.
+	SystemChangeNotifier client: 'mv7-notifier-session' ofWorkspace: two.
+	SystemChangeNotifier client: 'mv7-notifier-other' ofWorkspace: other.
+	SystemChangeNotifier client: nil ofWorkspace: plain.
+	SystemChangeNotifier client: 'mv7-notifier-session' ofWorkspace: plain.
+	self assert: 'Claude Code session mv7-notifier-session' equals: (SystemChangeNotifier writerNameOf: 'evaluation in workspace ', two).
+	self assert: 'workspace ', plain equals: (SystemChangeNotifier writerNameOf: 'workspace ', plain).
+	self assert: 'browser' equals: (SystemChangeNotifier writerNameOf: 'browser session 3').
+	self assert: 'browser' equals: (SystemChange writerNameOf: 'evaluation in browser session 8' clients: nil).
+	self assert: nil equals: (SystemChange writerNameOf: 'recovery' clients: nil).
+	self deny: (SystemChangeNotifier isAnotherWriter: 'workspace ', one than: 'workspace ', two).
+	self assert: (SystemChangeNotifier isAnotherWriter: 'workspace ', one than: 'workspace ', other).
+	self assert: (SystemChangeNotifier isAnotherWriter: 'workspace ', one than: 'workspace ', plain).
+	self deny: (SystemChangeNotifier isAnotherWriter: 'browser session 3' than: 'browser session 5').
+	self assert: (SystemChangeNotifier isAnotherWriter: 'evaluation in browser session 3' than: 'workspace ', two).
+	[ ChangeJournal writer: 'workspace ', one during: [
+		SystemChangeFixture addSelector: #oneWriter withMethod: (Compiler compile: 'oneWriter ^ 1' in: SystemChangeFixture classified: #probes) ].
+	SystemChangeNotifier flush.
+	ChangeJournal writer: 'evaluation in workspace ', two during: [
+		SystemChangeFixture addSelector: #oneWriter withMethod: (Compiler compile: 'oneWriter ^ 2' in: SystemChangeFixture classified: #probes) ].
+	self assert: 2 equals: SystemChangeFixture new oneWriter.
+	SystemChangeNotifier flush.
+	{ other. plain } do: [ :each | | conflict |
+		conflict := [ ChangeJournal writer: 'evaluation in workspace ', each during: [
+				SystemChangeFixture addSelector: #oneWriter withMethod: (Compiler compile: 'oneWriter ^ 3' in: SystemChangeFixture classified: #probes) ].
+			nil ] on: CodeChangeConflict do: [ :error | error return: error messageText ].
+		self assert: (conflict includesSubstring: 'was changed last by evaluation in workspace ', two) ].
+	self assert: 2 equals: SystemChangeFixture new oneWriter.
+	ChangeJournal writer: 'browser session 3' during: [
+		SystemChangeFixture addSelector: #oneWriter withMethod: (Compiler compile: 'oneWriter ^ 4' in: SystemChangeFixture classified: #probes) ].
+	SystemChangeNotifier flush.
+	self should: [ ChangeJournal writer: 'evaluation in workspace ', two during: [
+			SystemChangeFixture addSelector: #oneWriter withMethod: (Compiler compile: 'oneWriter ^ 5' in: SystemChangeFixture classified: #probes) ] ] raise: CodeChangeConflict.
+	self should: [ ChangeJournal writer: 'evaluation in workspace ', two during: [ SystemChangeNotifier client: 'mv7-notifier-other' ofWorkspace: 'w00000000007a0005' ] ] raise: CodeChangeConflict.
+	self assert: 4 equals: SystemChangeFixture new oneWriter ]
+		ensure: [ (SystemChangeFixture includesSelector: #oneWriter) ifTrue: [ SystemChangeFixture removeSelector: #oneWriter ] ]
+]

@@ -52,7 +52,8 @@
 // (classTree), kept with the selection. Find class… opens a dialog in the page (code.findClass:
 // prefix, capitals as OC for OrderedCollection, substring), and choosing a class selects its package
 // and class, keeping the side. Class references lists, in the list above the source pane, the methods
-// that name the class (code.references). New protocol… adds an empty protocol that this tab keeps in
+// that name the class (code.references) and, after them, marked retired, those still bound to a
+// removed class of the name, with the answer's text on saving them again (slice WS-K43). New protocol… adds an empty protocol that this tab keeps in
 // its sessionStorage until a method is saved into it (a protocol exists through its methods'
 // categories, ADR-005, and Tonel stores none empty: mergeEmptyProtocols); Remove protocol… removes an
 // empty one at once and one with methods after a confirmation naming their count, the methods
@@ -89,7 +90,7 @@
 //   code.export       { name } | { package }                  → { tonel, files: [{ path, tonel }] }
 //   code.implementors { selector, from?, limit? }             → { selector, kind, note, total, from, limit,
 //   code.senders      { selector, from?, limit? }                 methods: [{ class, side, selector, package, protocol }] }
-//   code.references   { name, from?, limit? }                 → { name, total, from, limit, methods }
+//   code.references   { name, from?, limit? }                 → { name, total, from, limit, methods, retired?, retiredTotal?, retiredText? }
 //   code.findClass    { pattern, limit? }                     → { pattern, total, limit, classes: [{ name, package, match }] }
 //   code.removeProtocol { class, side, protocol, selectors? } → { protocol, removed, epoch }; errors stale { selectors }, refused
 //   code.subscribe, code.unsubscribe → true; the event code.changed { kind, class, side, selector, epoch }
@@ -121,8 +122,8 @@ const SIDES = ['instance', 'class'];
 const UNCLASSIFIED = 'as yet unclassified';
 const UNPACKAGED = '(unpackaged)';
 const METHOD_KINDS = ['methodAdded', 'methodChanged', 'methodRemoved'];
-const CLASS_KINDS = ['classDeclared', 'classDefined', 'classChanged', 'classRemoved', 'classVersioned', 'packageDefined', 'packageRemoved'];
-const PACKAGE_KINDS = ['packageDefined', 'packageRemoved'];
+const CLASS_KINDS = ['classDeclared', 'classDefined', 'classChanged', 'classRemoved', 'classVersioned', 'packageDefined', 'packageChanged', 'packageRemoved'];
+const PACKAGE_KINDS = ['packageDefined', 'packageChanged', 'packageRemoved'];
 // A file on disk that differs from the image (ADR-035 K.8; slice WS-MV5): the stream's records of
 // the writer disk, which change nothing in the image.
 const DISK_KINDS = ['methodOnDisk', 'classOnDisk', 'packageOnDisk'];
@@ -1719,12 +1720,17 @@ class MtBrowser extends HTMLElement {
     selectView('inspector');
   }
 
-  /** The open Implementors, Senders or Class references list: { operation, selector, name, kind, note, total, rows, selected }, or null. */
+  /**
+   * The open Implementors, Senders or Class references list: { operation, selector, name, kind, note, total, rows, retired,
+   * retiredTotal, selected }, or null — retired the Class references rows of the methods still bound to a removed class of
+   * the name (slice WS-K43), listed after rows and marked.
+   */
   get references() {
     const shown = this.#references;
     return shown === null ? null : {
       operation: shown.operation, selector: shown.selector, name: shown.name, kind: shown.answer.kind ?? null, note: shown.answer.note ?? null,
-      total: shown.answer.total, rows: shown.rows.map((row) => ({ ...row })), selected: shown.selected,
+      total: shown.answer.total, rows: shown.rows.map((row) => ({ ...row })), retired: shown.retired.map((row) => ({ ...row })),
+      retiredTotal: shown.answer.retiredTotal ?? 0, selected: shown.selected,
     };
   }
 
@@ -1757,7 +1763,7 @@ class MtBrowser extends HTMLElement {
       }
       this.#references = {
         operation, args, selector: classReferences ? null : subject, name: classReferences ? subject : null,
-        answer, rows: [...answer.methods], selected: null,
+        answer, rows: [...answer.methods], retired: [...(answer.retired ?? [])], selected: null,
       };
       this.#showReferences();
       this.#setStatus(referencesHeading(operation, answer, answer.methods.length), 'idle');
@@ -1766,19 +1772,23 @@ class MtBrowser extends HTMLElement {
     }
   }
 
-  /** The list's next page (`from` the first method not shown yet), appended. */
+  /**
+   * The list's next page (`from` the first method not shown yet), appended. Class references pages its retired rows by the same
+   * `from` and `limit` (slice WS-K43): the next page is the one after the longer of the two lists shown.
+   */
   async moreReferences() {
     const shown = this.#references;
-    if (shown === null || shown.rows.length >= shown.answer.total) {
+    if (shown === null || this.#referencesLeft(shown) <= 0) {
       return;
     }
     const generation = ++this.#referencesGeneration;
     try {
-      const answer = await client.request(shown.operation, { ...shown.args, from: shown.rows.length + 1 });
+      const answer = await client.request(shown.operation, { ...shown.args, from: Math.max(shown.rows.length, shown.retired.length) + 1 });
       if (generation !== this.#referencesGeneration || this.#references !== shown) {
         return;
       }
       shown.rows.push(...answer.methods);
+      shown.retired.push(...(answer.retired ?? []));
       shown.answer = answer;
       this.#showReferences();
     } catch (error) {
@@ -1795,10 +1805,13 @@ class MtBrowser extends HTMLElement {
     this.#syncWatch();
   }
 
-  /** Browses the list's method at `index`: its package, class, side, protocol and selector selected in the four lists, its source shown. */
+  /**
+   * Browses the list's method at `index` — a retired row's after the rows, a method of a bound class that still holds a removed
+   * class's binding —: its package, class, side, protocol and selector selected in the four lists, its source shown.
+   */
   async openReference(index) {
     const shown = this.#references;
-    const row = shown?.rows[index];
+    const row = shown ? [...shown.rows, ...shown.retired][index] : undefined;
     if (!row) {
       return;
     }
@@ -2273,8 +2286,9 @@ class MtBrowser extends HTMLElement {
         }
         const generation = ++this.#referencesGeneration;
         const args = { ...shown.args };
-        if (shown.rows.length > REFERENCES_PAGE) {
-          args.limit = Math.min(shown.rows.length, REFERENCES_LIMIT);
+        const listed = Math.max(shown.rows.length, shown.retired.length);
+        if (listed > REFERENCES_PAGE) {
+          args.limit = Math.min(listed, REFERENCES_LIMIT);
         }
         let answer;
         try {
@@ -2283,10 +2297,12 @@ class MtBrowser extends HTMLElement {
           return; // The list stays as it was; reopening it from the method menu asks again.
         }
         if (generation === this.#referencesGeneration && this.#references === shown) {
-          const selected = shown.selected === null ? null : referenceLabel(shown.rows[shown.selected]).label;
+          const all = [...shown.rows, ...shown.retired];
+          const selected = shown.selected === null || !all[shown.selected] ? null : referenceLabel(all[shown.selected]).label;
           shown.answer = answer;
           shown.rows = [...answer.methods];
-          const index = selected === null ? -1 : shown.rows.findIndex((row) => referenceLabel(row).label === selected);
+          shown.retired = [...(answer.retired ?? [])];
+          const index = selected === null ? -1 : [...shown.rows, ...shown.retired].findIndex((row) => referenceLabel(row).label === selected);
           shown.selected = index === -1 ? null : index;
           this.#showReferences();
         }
@@ -2296,14 +2312,21 @@ class MtBrowser extends HTMLElement {
     }
   }
 
-  /** Shows the open Implementors or Senders list: its heading, the note on a special or inlined selector, its methods, More while some are not shown. */
+  /**
+   * Shows the open Implementors or Senders list: its heading, the note on a special or inlined selector, its methods, More while
+   * some are not shown. Class references shows after its methods those still bound to a removed class of the name, marked
+   * retired, with the answer's retiredText as the note (slice WS-K43): saving one again with its source rebinds it.
+   */
   #showReferences() {
-    const { operation, answer, rows, selected } = this.#references;
+    const { operation, answer, rows, retired, selected } = this.#references;
+    const note = typeof answer.note === 'string' ? answer.note : (typeof answer.retiredText === 'string' ? answer.retiredText : null);
     this.#referencesHeading.textContent = referencesHeading(operation, answer, rows.length);
-    this.#referencesNote.textContent = typeof answer.note === 'string' ? answer.note : '';
-    this.#referencesNote.hidden = typeof answer.note !== 'string';
-    this.#referencesList.replaceChildren(...rows.map((row, index) => {
-      const { label, detail } = referenceLabel(row);
+    this.#referencesNote.textContent = note ?? '';
+    this.#referencesNote.hidden = note === null;
+    this.#referencesList.replaceChildren(...[...rows, ...retired].map((row, index) => {
+      const isRetired = index >= rows.length;
+      const { label, detail: plain } = referenceLabel(row);
+      const detail = isRetired ? [plain, `bound to a removed ${row.retiredVersion?.name ?? 'class'}`].filter((part) => part).join(' · ') : plain;
       const li = document.createElement('li');
       li.className = 'mt-list-item';
       li.setAttribute('role', 'option');
@@ -2311,6 +2334,9 @@ class MtBrowser extends HTMLElement {
       li.tabIndex = -1;
       li.dataset.index = String(index);
       li.dataset.value = label;
+      if (isRetired) {
+        li.dataset.retired = 'true';
+      }
       const name = document.createElement('span');
       name.className = 'mt-list-label';
       name.textContent = label;
@@ -2324,11 +2350,18 @@ class MtBrowser extends HTMLElement {
       return li;
     }));
     this.#referencesList.dataset.count = String(rows.length);
-    const left = answer.total - rows.length;
+    this.#referencesList.dataset.retired = String(retired.length);
+    const left = this.#referencesLeft(this.#references);
     this.#referencesMore.hidden = left <= 0;
     this.#referencesMore.title = `The next ${Math.min(left, REFERENCES_PAGE)} of the ${left} methods not listed yet`;
     this.#referencesPane.dataset.operation = operation;
     this.#referencesPane.hidden = false;
+  }
+
+  /** How many methods of the open list are not shown yet: of Class references the larger of its two lists' rests (slice WS-K43). */
+  #referencesLeft(shown) {
+    const retiredLeft = (shown.answer.retiredTotal ?? 0) - shown.retired.length;
+    return Math.max(shown.answer.total - shown.rows.length, retiredLeft);
   }
 
   /** Marks the list's method at `index` selected. */
@@ -2345,19 +2378,20 @@ class MtBrowser extends HTMLElement {
   /** The list's keys, as the browser's lists have them: Up, Down, Home and End browse the method they reach, Enter the one selected. */
   #onReferencesKeyDown(event) {
     const shown = this.#references;
-    if (shown === null || shown.rows.length === 0) {
+    const count = shown === null ? 0 : shown.rows.length + shown.retired.length;
+    if (count === 0) {
       return;
     }
     const current = shown.selected ?? -1;
     let next = current;
     if (event.key === 'ArrowDown') {
-      next = Math.min(shown.rows.length - 1, current + 1);
+      next = Math.min(count - 1, current + 1);
     } else if (event.key === 'ArrowUp') {
       next = Math.max(0, current - 1);
     } else if (event.key === 'Home') {
       next = 0;
     } else if (event.key === 'End') {
-      next = shown.rows.length - 1;
+      next = count - 1;
     } else if (event.key === 'Enter') {
       next = Math.max(0, current);
     } else {

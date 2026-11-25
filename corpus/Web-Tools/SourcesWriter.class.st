@@ -1,10 +1,10 @@
 "I rewrite the Tonel files of the image's packages after the browser's edits, under manytalk serve --sources-dir <dir> (ADR-021 D.6, D.8; slice WS-E8.4): the command grants one directory — a working copy of corpus/ —, spawns me as an actor over it (spawnOn:, the actor named sources writer; WebTools spawnListenerOn:assetsDir:sourcesDir:) and every connection task hands my reference to its ToolSession, which asks me after every successful code.save and code.removeMethod. My turns are the one writer of the files, so two tabs' changes of one class never write over each other; and each turn renders what the image holds at that moment, so a file always ends with the image's latest state whatever the order of the requests.
 
-What I write. The class's own file, <Package>/<Class>.class.st (its package as the class answers it), and the files of the packages that extend it, <Package>/<Class>.extension.st (a method filed under *Package, the Tonel convention) — only for a package PackageManager knows, loaded or defined (ADR-021 C.6); a class of no package has no file. A file is edited, not regenerated: I read it (fileRead, granted under the same directory), cut it into its header and its methods' chunks as mt_syntax's Tonel reader does (chunksOf:, over the bytes, never character by character: a String's at: is not constant-time once it holds non-ASCII text), and replace, add or remove the chunk of the method that changed, in place, keeping every other byte — the header (the comment, #type, #exportDescriber, the class-side forms, the file's own formatting), the order and the text of the other methods —, so a save shows in a diff as that method's change alone; a method new to the file goes after its last method, one that left it goes with the blank lines before it. The chunk is rendered by code.export's rendering (ToolSession >> tonelOfMethod:of:). A file that does not exist yet is rendered whole (ToolSession >> tonelOfClass:, tonelOfExtensionsOf:inPackage:) — a class or package the image defined —, and an extension file whose last method left keeps its Extension header. Every write replaces the whole file at once (fileWrite: a temporary file renamed over it), so a reader never sees half of one.
+What I write. The class's own file, <Package>/<Class>.class.st (its package the class's own, Behavior packageOf:, <Class> the name it was defined under, Behavior nameOf: — since slice WS-K43 and its review never what a class-side package or name answers), and the files of the packages that extend it, <Package>/<Class>.extension.st (a method filed under *Package, the Tonel convention) — only for a package PackageManager knows, loaded or defined (ADR-021 C.6); a class of no package has no file. A file is edited, not regenerated: I read it (fileRead, granted under the same directory), cut it into its header and its methods' chunks as mt_syntax's Tonel reader does (chunksOf:, over the bytes, never character by character: a String's at: is not constant-time once it holds non-ASCII text), and replace, add or remove the chunk of the method that changed, in place, keeping every other byte — the header (the comment, #type, #exportDescriber, the class-side forms, the file's own formatting), the order and the text of the other methods —, so a save shows in a diff as that method's change alone; a method new to the file goes after its last method, one that left it goes with the blank lines before it. The chunk is rendered by code.export's rendering (ToolSession >> tonelOfMethod:of:). A file that does not exist yet is rendered whole (ToolSession >> tonelOfClass:, tonelOfExtensionsOf:inPackage:) — a class or package the image defined —, and an extension file whose last method left keeps its Extension header. Every write replaces the whole file at once (fileWrite: a temporary file renamed over it), so a reader never sees half of one.
 
 The requests (my actor protocol; a ToolSession asks them with request:withArguments: and waits for the reply): syncMethod:side:className:categories: after a method save or removal — the categories are the extension categories the class's methods had before the change (*Package), so that a method that moved out of an extension file leaves it —; syncClass:categories: the whole class's files, the header rendered from the image (definitionOf:, keeping the file's #type and #exportDescriber where the image cannot answer them) and every method chunk made the image's; syncPackage: a package's package.st from PackageManager's record. Each answers a read-only { written. warnings }: the paths written, relative to the directory, and one sentence per file that could not be written or read; a failure never undoes the image's change (the session reports the sentences as the reply's warnings). syncClass: and syncPackage: are the hooks slice WS-E8.2 calls after code.defineClass, a new version and the package operations; a removed class or package cannot be written — fileWrite replaces files and deletes none —, so classRemoved:package: and packageRemoved: answer the sentence naming what to delete by hand.
 
-Under a project (manytalk serve --project; ADR-035 B.4, B.5, the administrator's decision D119; slice WS-AP1) the directory is the project's sources root and I am confined to the application's packages: the host hands me their names (spawnOn:applicationPackages:, applicationPackages), and I write the files of an application package alone — one of those names, or a package defined at run time, which has no other root —, never a file of a package of the kernel's root: a kernel class's own file is left alone when an extension of the application changes it, and a kernel package's package.st is a warning, not a write. ToolSession asks me for the names (applicationPackages) and refuses before effect every change that would alter what the kernel's root defines; I am the second line, so that one image never has two rules. Without a project I write every package PackageManager knows, as before.
+Under a project (manytalk serve --project; ADR-035 B.4, B.5, the administrator's decision D119; slice WS-AP1) the directory is the project's sources root and I am confined to the application's packages: the host hands me their names (spawnOn:applicationPackages:, applicationPackages), and I write the files of an application package alone — one of those names, or a package defined at run time, which has no other root —, never a file of a package of the kernel's root: a kernel class's own file is left alone when an extension of the application changes it, and a kernel package's package.st is a warning, not a write. ToolSession asks me for the names (applicationPackages) and refuses before effect every change that would alter what the kernel's root defines; I am the second line, so that one image never has two rules. Without a project I write every package PackageManager knows, as before. Since slice WS-K42 my names are the application's as the image holds it: a package the tools define joins them as its package.st is written (syncPackage:, noteApplicationPackage:) and leaves them with its removal (packageRemoved:, forgetApplicationPackage:), so that image_info and the default selection of run_tests name it at once — the one source of the names, which every session asks. A name joins only for a package the registry holds that is the application's anyway (one the host named, or one defined at run time, no package the image was built with), and leaves only once the registry no longer holds it. The host's names stay apart (project): a name of the host's that a removal dropped joins again as soon as the registry holds that package again, however it was defined — by the tools or by an evaluation's own apply: — (rejoinProjectPackages, since the slice's review, n2), and I write its files meanwhile (mayWrite:). So what I answer for a package the registry holds is what it was before the slice — every package of the host's and every one defined at run time the application's (ToolSession >> isKernelPackage:among:, SystemChangeNotifier's image code) —, whoever asks me; the one difference is a package of the host's while the registry holds none of that name, which the tools then take for the kernel's — a refusal for a package that does not exist reads kernel rather than notFound.
 
 Since slice WS-RJ1 (ADR-035 J.3) a unit's snapshot of the sources root is taken in my turn (snapshotUnit:, the host's sourcesSnapshot), so that it never sees half a change; and the host follows each of my writes, so that a comparison of the root before a call (J.7) knows what it should hold.
 
@@ -14,7 +14,7 @@ What I never do: write outside the directory or any file but those three kinds (
 Class {
 	#name : #SourcesWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'directory', 'files', 'renderer', 'application', 'diverged', 'announced', 'lastPoll', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories' ],
+	#instVars : [ 'directory', 'files', 'renderer', 'application', 'diverged', 'announced', 'lastPoll', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project' ],
 	#category : 'Web-Tools'
 }
 
@@ -78,7 +78,8 @@ SourcesWriter >> setDirectory: aDirectoryString files: aFileAccess [
 SourcesWriter >> setApplicationPackages: someNamesOrNil [
 	application := someNamesOrNil isNil
 		ifTrue: [ nil ]
-		ifFalse: [ (someNamesOrNil collect: [ :each | each asSymbol ]) asArray asReadOnlyCopy ]
+		ifFalse: [ (someNamesOrNil collect: [ :each | each asSymbol ]) asArray asReadOnlyCopy ].
+	project := application
 ]
 
 { #category : #accessing }
@@ -89,8 +90,49 @@ SourcesWriter >> directory [
 
 { #category : #requests }
 SourcesWriter >> applicationPackages [
-	"Under a project (ADR-035 B.4): the application's package names, a read-only Array of Symbols, which ToolSession asks for before every change (ToolSession >> applicationPackages); nil without one."
+	"Under a project (ADR-035 B.4): the application's package names, a read-only Array of Symbols, which ToolSession asks for before every change (ToolSession >> applicationPackages); nil without one. Since slice WS-K42 the host's names with the packages the tools defined since and without those they removed (noteApplicationPackage:, forgetApplicationPackage:), a removed name of the host's again once the registry holds its package again (rejoinProjectPackages)."
+	self rejoinProjectPackages.
 	^ application
+]
+
+{ #category : #'application packages' }
+SourcesWriter >> rejoinProjectPackages [
+	"The review of slice WS-K42, n2: a name of the host's (project) that a removal dropped from my names joins them again, at their end, once the registry holds that package again — defined again through the tools, or by an evaluation's own PackageManager apply:, which writes no file —, so that it is never the kernel's for the tools while it exists. A request to the registry only while such a name is missing."
+	| missing held |
+	(application isNil or: [ project isNil ]) ifTrue: [ ^ self ].
+	missing := project reject: [ :each | application includes: each ].
+	missing isEmpty ifTrue: [ ^ self ].
+	held := missing select: [ :each | PackageManager includesPackage: each ].
+	held isEmpty ifFalse: [ application := (application, held) asArray asReadOnlyCopy ]
+]
+
+{ #category : #'application packages' }
+SourcesWriter >> noteApplicationPackage: aPackageName [
+	"Under a project (slice WS-K42; ADR-035 B.4: a package defined at run time is the application's): the package aPackageName names joins my names when the registry holds it and it is the application's — one the host named (project), or one that is no package the image was built with —, at their end; nothing for a package of the kernel's root, one the registry does not hold, a name I hold already, or without a project."
+	| name |
+	application isNil ifTrue: [ ^ self ].
+	name := aPackageName asSymbol.
+	(application includes: name) ifTrue: [ ^ self ].
+	((project includes: name) or: [ (self isBootPackage: name) not ]) ifFalse: [ ^ self ].
+	(PackageManager includesPackage: name) ifFalse: [ ^ self ].
+	application := (application copyWith: name) asReadOnlyCopy
+]
+
+{ #category : #'application packages' }
+SourcesWriter >> forgetApplicationPackage: aPackageName [
+	"Under a project (slice WS-K42): the package aPackageName names leaves my names once the registry no longer holds it — after its removal —; nothing while it holds it, or without a project."
+	| name |
+	application isNil ifTrue: [ ^ self ].
+	name := aPackageName asSymbol.
+	(application includes: name) ifFalse: [ ^ self ].
+	(PackageManager includesPackage: name) ifTrue: [ ^ self ].
+	application := (application reject: [ :each | each == name ]) asArray asReadOnlyCopy
+]
+
+{ #category : #'application packages' }
+SourcesWriter >> isBootPackage: aSymbol [
+	"Whether aSymbol names a package the image was built with (Smalltalk packages, the records of the manifests)."
+	^ Smalltalk packages anySatisfy: [ :each | each name asSymbol == aSymbol ]
 ]
 
 { #category : #requests }
@@ -99,8 +141,8 @@ SourcesWriter >> mayWrite: aPackageName [
 	| name |
 	application isNil ifTrue: [ ^ true ].
 	name := aPackageName asSymbol.
-	(application includes: name) ifTrue: [ ^ true ].
-	^ (Smalltalk packages anySatisfy: [ :each | each name asSymbol == name ]) not
+	((application includes: name) or: [ project includes: name ]) ifTrue: [ ^ true ].
+	^ (self isBootPackage: name) not
 ]
 
 { #category : #requests }
@@ -117,10 +159,11 @@ SourcesWriter >> syncClass: aClassName categories: someCategories [
 
 { #category : #requests }
 SourcesWriter >> syncPackage: aPackageName [
-	"The hook of slice WS-E8.2 after a package definition: write <Package>/package.st from PackageManager's record of the package. Answers a read-only { written. warnings }."
+	"The hook of slice WS-E8.2 after a package definition — since slice WS-K42 also a redefinition —: write <Package>/package.st from PackageManager's record of the package, which under a project joins the application's names first (noteApplicationPackage:). Answers a read-only { written. warnings }."
 	| record path |
 	record := PackageManager packageNamed: aPackageName asSymbol.
 	record isNil ifTrue: [ ^ self answerWritten: #() warnings: { 'no source file for the package ', aPackageName asString, ': PackageManager knows no such package' } ].
+	self noteApplicationPackage: aPackageName.
 	(self mayWrite: aPackageName) ifFalse: [ ^ self answerWritten: #() warnings: { aPackageName asString, '/package.st was not written: ', aPackageName asString, ' is a package of the kernel, whose files a project never writes (ADR-035 B.5)' } ].
 	path := aPackageName asString, '/package.st'.
 	^ (self write: (self tonelOfPackage: record) to: path)
@@ -133,8 +176,8 @@ SourcesWriter >> headerExtrasOfClassNamed: aClassName [
 	"What the class's file declares and the image cannot answer, for code.export under --sources-dir (ToolSession >> headerExtrasOf:): a read-only { type. exportDescriber } of its header — Symbols or nil (headerExtrasOf:) —, both nil without a readable file."
 	| class bytes headerEnd extras |
 	class := Smalltalk classNamed: aClassName asSymbol.
-	(class isNil or: [ class package isNil ]) ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
-	bytes := self read: class package asString, '/', class name asString, '.class.st'.
+	(class isNil or: [ (Behavior packageOf: class) isNil ]) ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
+	bytes := self read: (Behavior packageOf: class) asString, '/', (Behavior nameOf: class) asString, '.class.st'.
 	bytes isNil ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
 	headerEnd := self headerEndOf: bytes.
 	headerEnd isNil ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
@@ -160,7 +203,8 @@ SourcesWriter >> classRemoved: aClassName package: aPackageName [
 
 { #category : #requests }
 SourcesWriter >> packageRemoved: aPackageName [
-	"The hook of slice WS-E8.2 after a package removal: the answer's warning names the directory to delete by hand."
+	"The hook of slice WS-E8.2 after a package removal: the answer's warning names the directory to delete by hand. Since slice WS-K42 the package leaves the application's names (forgetApplicationPackage:)."
+	self forgetApplicationPackage: aPackageName.
 	^ self answerWritten: #() warnings: { aPackageName asString, '/ was not deleted: remove the package directory by hand (the sources writer replaces files and deletes none)' }
 ]
 
@@ -173,13 +217,13 @@ SourcesWriter >> sync: aClassName categories: someCategories only: aKeyOrNil hea
 	class := Smalltalk classNamed: aClassName asSymbol.
 	class isNil ifTrue: [ ^ self answerWritten: #() warnings: { 'no source file was written: no class named ', aClassName asString } ].
 	known := PackageManager packageNames.
-	own := class package.
+	own := Behavior packageOf: class.
 	(own notNil and: [ known includes: own ])
 		ifTrue: [
 			"Under a project a kernel class's own file is never written (ADR-035 B.5): the session refused every change of it, so only an extension of the application's brought me here."
 			(self mayWrite: own) ifTrue: [
 				self update: class kind: #class package: own asString only: aKeyOrNil header: aBoolean written: written warnings: warnings ] ]
-		ifFalse: [ warnings add: class name asString, ' belongs to no package PackageManager knows: no source file was written for it' ].
+		ifFalse: [ warnings add: (Behavior nameOf: class) asString, ' belongs to no package PackageManager knows: no source file was written for it' ].
 	extensions := Set new.
 	(someCategories asArray, (self extensionCategoriesOf: class)) do: [ :category |
 		(self packageOfCategory: category among: known) ifNotNil: [ :package |
@@ -193,7 +237,7 @@ SourcesWriter >> sync: aClassName categories: someCategories only: aKeyOrNil hea
 SourcesWriter >> update: aClass kind: aKind package: aPackageName only: aKeyOrNil header: aBoolean written: written warnings: warnings [
 	"Make the file of aClass of aKind (#class, its own file; #extension, aPackageName's extension file of it) hold the image's methods that belong to it — only the chunk aKeyOrNil names, or all —, the header too when aBoolean; add its path to written when it was written, a sentence to warnings when it could not be read or written. A file that would not change is not written."
 	| path methods bytes var text |
-	path := aPackageName, '/', aClass name asString, (aKind == #class ifTrue: [ '.class.st' ] ifFalse: [ '.extension.st' ]).
+	path := aPackageName, '/', (Behavior nameOf: aClass) asString, (aKind == #class ifTrue: [ '.class.st' ] ifFalse: [ '.extension.st' ]).
 	methods := self methodsOf: aClass kind: aKind package: aPackageName.
 	bytes := self read: path.
 	bytes isNil
@@ -287,7 +331,7 @@ SourcesWriter >> headerOf: aClass replacing: aHeaderString [
 	"The comment and class header of aClass rendered from the image (ToolSession >> definitionOf:extras:), with the #type and #exportDescriber of aHeaderString — the header the file had — where the image cannot answer them: #variable, which no reflection tells from #normal, and the export describer, which the image does not keep (ADR-016 section 4)."
 	| out |
 	out := StringBuilder new.
-	aClass comment ifNotNil: [ :comment |
+	(Behavior commentOf: aClass) ifNotNil: [ :comment |
 		comment isEmpty ifFalse: [ out nextPut: $"; nextPutAll: (renderer doubledQuotes: comment); nextPut: $"; lf ] ].
 	out nextPutAll: (renderer definitionOf: aClass extras: (self headerExtrasOf: aHeaderString)).
 	^ out contents
@@ -325,14 +369,14 @@ SourcesWriter >> tonelOfPackage: aPackage [
 { #category : #methods }
 SourcesWriter >> methodsOf: aClass kind: aKind package: aPackageName [
 	"The image's methods that belong to the file: for the class file aClass's own methods of both sides, the class side first, the generated initializeDeclaredBindings left out (ToolSession >> ownMethodsOf:); for an extension file the methods of both sides filed under *aPackageName."
-	aKind == #class ifTrue: [ ^ (renderer ownMethodsOf: aClass class), (renderer ownMethodsOf: aClass) ].
-	^ (renderer extensionMethodsOf: aClass class forPackage: aPackageName), (renderer extensionMethodsOf: aClass forPackage: aPackageName)
+	aKind == #class ifTrue: [ ^ (renderer ownMethodsOf: (Behavior classOf: aClass)), (renderer ownMethodsOf: aClass) ].
+	^ (renderer extensionMethodsOf: (Behavior classOf: aClass) forPackage: aPackageName), (renderer extensionMethodsOf: aClass forPackage: aPackageName)
 ]
 
 { #category : #methods }
 SourcesWriter >> keyOf: aMethod [
 	"{ side. selector } of a method: #class for a metaclass's, #instance otherwise."
-	^ { aMethod methodClass isMeta ifTrue: [ #class ] ifFalse: [ #instance ]. aMethod selector }
+	^ { (Behavior isMeta: aMethod methodClass) ifTrue: [ #class ] ifFalse: [ #instance ]. aMethod selector }
 ]
 
 { #category : #methods }

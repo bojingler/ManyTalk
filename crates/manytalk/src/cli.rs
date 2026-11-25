@@ -75,9 +75,9 @@ Commands:
                                   its image afresh first; serve lets the browser write its
                                   sources alone, test runs its tests, lint reports its findings
                                   (ADR-035 B)
-  mcp [--project <dir> [--kernel <dir>] | --image <image>] [--web-port <n> --token-file <file>]
-      [--trace-file <file>] [--mcp-tools all|read] [--watch on|off] [--approval call|task]
-      [--approve-in any|browser] [--list-tools]
+  mcp [--project <dir> [--kernel <dir>] | --image <image>] [--web-port <n>] [--token-file <file>]
+      [--open] [--browser on|off] [--trace-file <file>] [--mcp-tools all|read] [--watch on|off]
+      [--approval call|task] [--approve-in any|browser] [--list-tools]
                                   serve the image's MCP endpoint over standard input and output,
                                   for Claude Code or another MCP client (ADR-035 C.3)
   mcp header (--token-file <file> | --port <n>)
@@ -520,8 +520,8 @@ pub const SERVE_USAGE: &str =
 /// Help of `manytalk mcp` (ADR-035 C.3; slice WS-MC1b).
 pub const MCP_USAGE: &str = "\
 Usage: manytalk mcp [--project <dir> [--kernel <dir>] | --image <image>]
-                    [--web-port <n> --token-file <file>] [--trace-file <file>]
-                    [runtime options]
+                    [--web-port <n>] [--token-file <file>] [--open] [--browser on|off]
+                    [--trace-file <file>] [runtime options]
        manytalk mcp --list-tools [--project <dir> [--kernel <dir>] | --image <image>]
 
 Serves the image's MCP endpoint (corpus/Mcp-Server, ADR-035) over standard input and standard
@@ -530,7 +530,7 @@ message is one line of JSON-RPC on standard input or standard output; standard o
 endpoint's messages alone, and everything else — the build's messages, the Transcript, the
 command's own notes — goes to standard error. Both eras of MCP are served: the modern revision
 2026-07-28 statelessly, the legacy ones through initialize. No port is bound and no token is made
-or printed unless --web-port asks.
+unless --web-port or --browser on asks, and no token is ever printed.
 
 With --project <dir> and a project.st there, the command takes the project's lock
 (<dir>/build/mcp.lock; a lock whose holder is gone is taken over), removes the temporary files an
@@ -554,10 +554,21 @@ Options:
   --image <image>            without --project: the image to serve instead of the kernel image
   --web-port <n>             also serve the browser tools on 127.0.0.1:<n> (0 picks a free port)
                              on the same image, so that the developer watches the agent's work;
-                             needs --token-file
+                             needs --token-file or --open
   --token-file <file>        with --web-port: the file the browser tools' URL, with its token,
                              is written to — created afresh, readable by its user alone, removed
-                             at a clean stop; standard error names the file, never the token
+                             at a clean stop; standard error names the file, never the token;
+                             optional with --open, but then the URL after a restart of the image
+                             (a crash's, a hang's, rewind_image's) is in no file
+  --open                     with --web-port: launch the default browser on the browser tools
+                             once they serve, for the first image alone — never again after a
+                             restart; off by default — the URL carries the page's token, which
+                             the launcher's command line shows local processes for a moment
+                             (SECURITY.md), so opening it is opt-in
+  --browser on|off           on: the browser tools on a free port and the browser opened on them,
+                             --web-port 0 --open in one word (a --web-port given keeps its port);
+                             off (the default), or a placeholder a plugin left unexpanded:
+                             neither — the plugin's browser option
   --trace-file <file>        copy every line read and written, after the milliseconds since the
                              start and < or >, to <file> (created afresh, readable by its user
                              alone): what the client sent and was answered — sources and print
@@ -1447,6 +1458,8 @@ fn parse_mcp(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
         runtime,
         ..crate::mcp::McpArgs::default()
     };
+    // Slice WS-CC3: `--browser on` is `--web-port 0 --open`, a `--web-port` given keeping its port.
+    let mut browser = false;
     let mut i = 0;
     while i < args.len() {
         if mcp.project.parse_flag(args, &mut i)? {
@@ -1464,6 +1477,10 @@ fn parse_mcp(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
             }
             "--token-file" => {
                 mcp.token_file = Some(PathBuf::from(value(args, &mut i, "--token-file")?));
+            }
+            "--open" => mcp.open = true,
+            "--browser" => {
+                browser = crate::mcp::parse_browser(&value(args, &mut i, "--browser")?)?;
             }
             "--trace-file" => {
                 mcp.trace_file = Some(PathBuf::from(value(args, &mut i, "--trace-file")?));
@@ -1496,18 +1513,30 @@ fn parse_mcp(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
     }
     refuse_test_options(&mcp.runtime, "mcp")?;
     refuse_image_with_project(&mcp.project, mcp.image.as_deref())?;
-    if mcp.web_port.is_some() != mcp.token_file.is_some() {
+    if browser {
+        mcp.web_port.get_or_insert(0);
+        mcp.open = true;
+    }
+    if mcp.list_tools && (mcp.web_port.is_some() || mcp.trace_file.is_some() || mcp.open) {
+        return Err("`--list-tools` prints the tool table and serves nothing".to_string());
+    }
+    // Slice WS-CC3: the browser tools' URL, with its token, goes to the file, to the browser, or
+    // to both — never to standard output, which carries MCP messages alone (ADR-035 C.3, D.3).
+    if mcp.web_port.is_none() && (mcp.token_file.is_some() || mcp.open) {
+        return Err(format!(
+            "`{}` belongs to the browser tools: add `--web-port <n>`, which serves them, or give `--browser on` (a free port, the browser opened on it)",
+            if mcp.open { "--open" } else { "--token-file" }
+        ));
+    }
+    if mcp.web_port.is_some() && mcp.token_file.is_none() && !mcp.open {
         return Err(
-            "`--web-port` and `--token-file` go together: standard output carries MCP messages alone, so the browser tools' URL, with its token, goes to the file (ADR-035 C.3, D.3)"
+            "`--web-port` needs `--token-file` or `--open`: standard output carries MCP messages alone, so the browser tools' URL, with its token, goes to the file or to the browser (ADR-035 C.3, D.3)"
                 .to_string(),
         );
     }
-    if mcp.list_tools && (mcp.web_port.is_some() || mcp.trace_file.is_some()) {
-        return Err("`--list-tools` prints the tool table and serves nothing".to_string());
-    }
     if mcp.notices.approve_in_browser && mcp.web_port.is_none() {
         return Err(
-            "`--approve-in browser` takes the user's approval in the browser page alone: add `--web-port` and `--token-file`, which serve the page on the same image (D142)"
+            "`--approve-in browser` takes the user's approval in the browser page alone: add `--web-port` with `--token-file` or `--open`, or `--browser on`, which serve the page on the same image (D142)"
                 .to_string(),
         );
     }
@@ -2388,8 +2417,14 @@ mod tests {
             Command::Help(Some("mcp".into()))
         );
         for (refused, says) in [
-            (&["mcp", "--web-port", "0"][..], "go together"),
-            (&["mcp", "--token-file", "t"], "go together"),
+            (
+                &["mcp", "--web-port", "0"][..],
+                "needs `--token-file` or `--open`",
+            ),
+            (
+                &["mcp", "--token-file", "t"],
+                "`--token-file` belongs to the browser tools",
+            ),
             (
                 &["mcp", "--web-port", "x", "--token-file", "t"],
                 "not a port number",
@@ -2419,6 +2454,104 @@ mod tests {
             let error = parse(&args(refused)).unwrap_err();
             assert!(error.contains(says), "{refused:?}: {error}");
         }
+    }
+
+    /// Slice WS-CC3: `mcp --open` beside `--web-port`, `--token-file` optional with it, and
+    /// `--browser on|off`, the plugin's `browser` option, as `--web-port 0 --open` — a placeholder
+    /// left unexpanded is off, a `--web-port` given keeps its port.
+    #[test]
+    fn parses_mcp_open_and_browser() {
+        let mcp = |list: &[&str]| match parse(&args(list)) {
+            Ok(Command::Mcp(mcp)) => mcp,
+            other => panic!("{list:?}: {other:?}"),
+        };
+        assert!(!crate::mcp::McpArgs::default().open);
+        let opened = mcp(&["mcp", "--web-port", "0", "--open"]);
+        assert_eq!((opened.web_port, opened.open), (Some(0), true));
+        assert_eq!(opened.token_file, None);
+        let both = mcp(&["mcp", "--web-port", "8797", "--token-file", "t", "--open"]);
+        assert_eq!(both.web_port, Some(8797));
+        assert_eq!(both.token_file, Some(PathBuf::from("t")));
+        assert!(both.open);
+        let on = mcp(&["mcp", "--project", "app", "--browser", "on"]);
+        assert_eq!((on.web_port, on.open, on.token_file), (Some(0), true, None));
+        assert_eq!(mcp(&["mcp", "--browser", "true"]).web_port, Some(0));
+        let kept = mcp(&["mcp", "--web-port", "8798", "--browser", "on"]);
+        assert_eq!((kept.web_port, kept.open), (Some(8798), true));
+        let kept = mcp(&["mcp", "--browser", "on", "--web-port", "8798"]);
+        assert_eq!((kept.web_port, kept.open), (Some(8798), true));
+        for off in ["off", "false", "", "${user_config.browser}"] {
+            assert_eq!(
+                mcp(&["mcp", "--browser", off]),
+                crate::mcp::McpArgs::default(),
+                "--browser {off:?}"
+            );
+        }
+        // The last `--browser` wins; off undoes no `--web-port` given.
+        assert_eq!(
+            mcp(&["mcp", "--browser", "on", "--browser", "off"]),
+            crate::mcp::McpArgs::default()
+        );
+        let given = mcp(&[
+            "mcp",
+            "--browser",
+            "off",
+            "--web-port",
+            "0",
+            "--token-file",
+            "t",
+        ]);
+        assert_eq!((given.web_port, given.open), (Some(0), false));
+        // `--approve-in browser` takes the page `--browser on` serves.
+        assert!(
+            mcp(&["mcp", "--browser", "on", "--approve-in", "browser"])
+                .notices
+                .approve_in_browser
+        );
+        for (refused, says) in [
+            (
+                &["mcp", "--open"][..],
+                "`--open` belongs to the browser tools",
+            ),
+            (
+                &["mcp", "--browser", "off", "--open"],
+                "add `--web-port <n>`",
+            ),
+            (
+                &["mcp", "--token-file", "t", "--open"],
+                "`--open` belongs to the browser tools",
+            ),
+            (
+                &["mcp", "--browser", "maybe"],
+                "are on (served on a free port",
+            ),
+            (&["mcp", "--browser"], "needs a value"),
+            (
+                &["mcp", "--list-tools", "--browser", "on"],
+                "serves nothing",
+            ),
+            (
+                &["mcp", "--list-tools", "--web-port", "0", "--open"],
+                "serves nothing",
+            ),
+            (&["mcp", "--approve-in", "browser"], "or `--browser on`"),
+            (
+                &["mcp", "--browser", "off", "--approve-in", "browser"],
+                "add `--web-port`",
+            ),
+        ] {
+            let error = parse(&args(refused)).unwrap_err();
+            assert!(error.contains(says), "{refused:?}: {error}");
+        }
+        // A plugin's placeholder for the list-tools check: off serves nothing, so it is no error.
+        assert!(mcp(&["mcp", "--list-tools", "--browser", "${user_config.browser}"]).list_tools);
+        // The help names both, and `serve --open` with `--mcp` parses as before.
+        assert!(MCP_USAGE.contains("--open") && MCP_USAGE.contains("--browser on|off"));
+        assert!(USAGE.contains("[--open] [--browser on|off]"));
+        assert!(matches!(
+            parse(&args(&["serve", "--mcp", "--open"])).unwrap(),
+            Command::Serve(ref serve) if serve.open && serve.mcp
+        ));
     }
 
     #[test]

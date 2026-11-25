@@ -16,15 +16,17 @@ Recovery (ADR-035 J.3 to J.7; the administrator's decision D122; slice WS-RJ1). 
 
 Browser tabs on the same image (manytalk mcp --web-port; slice WS-MC1b, m5 of WS-MC1a's review): with a listener I give it a queue for my workspaces' cancels and announce each workspace — its session number and control cell — and withdraw it at its close; a tab's Cancel… of a workspace's evaluation goes on that queue, and serveSlice hands it to the workspace's session (takeBrowserCancel:), which cancels its own evaluation.
 
-Several writers (ADR-035 K.4; the administrator's decision D140; slice WS-MV3). Each workspace is a dependent of the image's code (McpWorkspace >> dependent): a read naming it registers what it read from the stream's seq before it (prepare:, registerFor:), a write its target, watch and unwatch what it names; I drain its notice queue every slice (drainNoticesOf:), and the reply to its next call heads its notices, as many as the client passes inline, which delivers them (headNoticesOf:into:text:budget:). The gate (gate:) refuses a workspace's call that changes or runs code with dependenciesChanged while it has a notice not yet delivered. Every write carries a base — m, c or p, the epoch read at and the hash of the target's text, or absent — checked against the target now and my record of each target's latest writer (refusesBase:of:for:, lastWriters, noteWriterOf:); a write whose target another writer changed last asks the user by elicitation (approves:targets:yours:, McpApproval): an InputRequiredResult whose requestState names the approval (2026-07-28), my elicitation/create on the call's stream (the legacy era, takeClientResponse:session:), or an approval task (--approval task, McpTask), the answer reaching me, never the model; checkpoint's accept asks the same way. The tasks extension's tasks/get, tasks/update and tasks/cancel serve the approval tasks and the watch tasks (watchChanges:), which complete with a workspace's notices without delivering them; notices counts a Claude Code session's workspaces' notices for the plugin's prompt hook (noticesTool:). Since the review of slice WS-MV3: a reply heads notices in batches that fit what Claude Code keeps whole (inlineLimitOf:isError:), a call past two minutes delivering none (isForeground:); every answer settles its write by one path (settle:decision:answer:for:), a resumed write passing the files check and the gate again (resume:); a write's base is compared again in PackageManager's turn (expectationsOf:, expecting:ask:args:for:); my record of latest writers starts from the change journal's (restoreWriters:); a task answers only its client (ownerOf:name:). A workspace's evaluation cannot replace another writer's method: the install point refuses it (CodeChangeConflict).
+Several writers (ADR-035 K.4; the administrator's decision D140; slice WS-MV3). Each workspace is a dependent of the image's code (McpWorkspace >> dependent): a read naming it registers what it read from the stream's seq before it (prepare:, registerFor:), a write its target, watch and unwatch what it names; I drain its notice queue every slice (drainNoticesOf:), and the reply to its next call heads its notices, as many as the client passes inline, which delivers them (headNoticesOf:into:text:budget:). The gate (gate:) refuses a workspace's call that changes or runs code with dependenciesChanged while it has a notice not yet delivered. Every write carries a base — m, c or p, the epoch read at and the hash of the target's text, or absent — checked against the target now and my record of each target's latest writer (refusesBase:of:for:, lastWriters, noteWriterOf:); a write whose target another writer changed last asks the user by elicitation (approves:targets:yours:, McpApproval): an InputRequiredResult whose requestState names the approval (2026-07-28), my elicitation/create on the call's stream (the legacy era, takeClientResponse:session:), or an approval task (--approval task, McpTask), the answer reaching me, never the model; checkpoint's accept asks the same way. The tasks extension's tasks/get, tasks/update and tasks/cancel serve the approval tasks and the watch tasks (watchChanges:), which complete with a workspace's notices without delivering them; notices counts a Claude Code session's workspaces' notices for the plugin's prompt hook (noticesTool:). Since the review of slice WS-MV3: a reply heads notices in batches that fit what Claude Code keeps whole (inlineLimitOf:isError:), a call past two minutes delivering none (isForeground:); every answer settles its write by one path (settle:decision:answer:for:), a resumed write passing the files check and the gate again (resume:); a write's base is compared again in PackageManager's turn (expectationsOf:, expecting:ask:args:for:); my record of latest writers starts from the change journal's (restoreWriters:); a task answers only its client (ownerOf:name:). A workspace's evaluation cannot replace another writer's method: the install point refuses it (CodeChangeConflict). Since slice WS-MV7 (the administrator's decision D144) the writer is the Claude Code session that opened the workspace — open_workspace's client, which I keep for every workspace I opened and every one the change journal names at my start, and tell the notifier and the journal's recorder (noteClient:ofHandle:) —, so that every workspace of one session, and the same session after a restart, overwrites its own code unasked (writerNameOf:, othersOf:for:); a workspace that named none is a writer of its own, every browser tab is the browser, and the notices and the base stay the workspace's. The user may grant a session to replace other writers' versions without asking (D145: the approval's third choice, grantFor:, ungranted:for:), never the image's own code, while it has a workspace open; the page lists the grants and revokes them (revokeGrant:by:), and a restart ends them.
 
 The browser page's approval (the administrator's decision D142; slice WS-MV3b; ADR-035 K.4 item 6 as amended). Every approval I ask is kept and numbered (keep:, drop:how:) and, where a listener serves browser tabs, published to its ApprovalBoard (HttpServer >> approvalAsked:, approvalSettled:how:); the page's answer, which the listener takes only from a live tab, reaches me on the queue I gave it (adoptBrowserApprovals, serveBrowserAnswers) and is settled by the one path (takeBrowserAnswer:): an approval task resumed (resumeTask:decision:answer:by:), a held call applied or declined at once, an approval no call holds decided for the 2026-07-28 retry that names it (answeredApprovalOf:) or the model's repeated call that matches it (matchingApprovalOf:) — the first answer decides. A client that shows no dialog is refused approvalPending where a page serves (pending:approval:). Under --approve-in browser (approveIn, the host's approveIn) only the page says yes: the dialog's continue holds a retry up to browserHoldMillis for it (holdFor:approval:), after which it is asked again, and anything else the dialog says is a no. Since slice WS-MV3b too an MCP task's id is 128 bits of entropy (McpTask class >> newId).
+
+A package's record through the tools (slice WS-K42; ADR-035 K.4 item 3: define_package of an existing package). define_package on the base list_packages answered redefines the package — its requirements and its comment, an argument absent keeping the record's (code.definePackage's redefine) —: the base checked (refusesBase:of:for:) and compared again in the manager's turn, the expectation of a package carrying its comment; another writer's record replaced only on the user's word, the dialog showing the record's difference (proposedRecordOf:for:); a kernel package refused under a project, an unknown requirement and a cycle refused by the manager. Its record is #packageChanged, which the notices of the workspaces that registered the package carry with the record and its new base (addPackageVersionOf:), as a definition's do; the journal's line says redefines, and a replay redefines again. Under a project the application's packages — image_info's applicationPackages, run_tests' default — are the sources writer's names, which a definition through the tools extends and a removal shrinks at once (SourcesWriter >> noteApplicationPackage:, forgetApplicationPackage:); the notifier's set, which the host's setup names (D143), stays as it is: a package defined at run time is no package the image was built with, so never the image's own code whatever the set says.
 
 Stopping (stop): every workspace closed — its evaluation cancelled —, the subscriptions withdrawn. Process-owned."
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient' ],
 	#category : 'Mcp-Server'
 }
 
@@ -213,6 +215,8 @@ McpEndpoint >> setTransport: aTransport [
 	replayed := Set new.
 	deletions := OrderedCollection new.
 	lastWriters := Dictionary new.
+	writerClients := Dictionary new.
+	grants := Dictionary new.
 	approvals := Dictionary new.
 	tasks := Dictionary new.
 	watchOn := false.
@@ -372,6 +376,7 @@ McpEndpoint >> stop [
 	"A clean stop (C.3, C.5): every workspace closed, its evaluation cancelled; the subscriptions withdrawn."
 	started ifFalse: [ ^ self ].
 	workspaces copy do: [ :each | self close: each ].
+	grants values asArray do: [ :each | self endGrant: each how: #closed ].
 	self awaitClosing.
 	calls := OrderedCollection new.
 	self stopJournal.
@@ -1074,12 +1079,15 @@ McpEndpoint >> serveBrowserAnswers [
 
 { #category : #'browser tabs' }
 McpEndpoint >> takeBrowserAnswer: anItem [
-	"The browser page's answer { number. #yes or #no. session number } to one of my approvals (D142; slice WS-MV3b), settled by the one path every answer takes: an approval task resumed (resumeTask:decision:answer:by:), a held call — the legacy era's, a 2026-07-28 retry held for the page — applied or declined at once (settle:decision:answer:for:), and an approval no call holds — Claude Code's dialog still open — decided for the retry that names it, or the model's call that matches it (answeredApprovalOf:). An approval already decided, gone or unknown is passed over: the first answer decides. Answers whether one was settled."
+	"The browser page's answer { number. #yes, #no or — since slice WS-MV7, D145 — #grant. session number } to one of my approvals (D142; slice WS-MV3b), or its revocation of a grant { number. #revoke. session number } (revokeGrant:by:), settled by the one path every answer takes: an approval task resumed (resumeTask:decision:answer:by:), a held call — the legacy era's, a 2026-07-28 retry held for the page — applied or declined at once (settle:decision:answer:for:), and an approval no call holds — Claude Code's dialog still open — decided for the retry that names it, or the model's call that matches it (answeredApprovalOf:). An approval already decided, gone or unknown is passed over: the first answer decides. Answers whether one was settled."
 	| approval decision who task call |
 	((anItem isKindOf: Array) and: [ anItem size = 3 ]) ifFalse: [ ^ false ].
+	(anItem at: 2) == #revoke ifTrue: [ ^ self revokeGrant: (anItem at: 1) by: (anItem at: 3) ].
 	approval := approvals values detect: [ :each | each number = (anItem at: 1) ] ifNone: [ nil ].
 	(approval isNil or: [ approval decision notNil ]) ifTrue: [ ^ false ].
-	decision := (anItem at: 2) == #yes ifTrue: [ #yes ] ifFalse: [ #no ].
+	decision := (anItem at: 2) == #yes
+		ifTrue: [ #yes ]
+		ifFalse: [ ((anItem at: 2) == #grant and: [ approval isGrantable ]) ifTrue: [ #grant ] ifFalse: [ #no ] ].
 	who := 'browser session ', (anItem at: 3) printString.
 	task := tasks values detect: [ :each | each approval == approval and: [ each isTerminal not ] ] ifNone: [ nil ].
 	task isNil ifFalse: [
@@ -1098,9 +1106,10 @@ McpEndpoint >> takeBrowserAnswer: anItem [
 
 { #category : #workspaces }
 McpEndpoint >> close: aWorkspace [
-	"Close aWorkspace (C.4): its handle answers closed from now on, its queued calls and its call in its session are answered closed — nothing for one the client cancelled —, its running request is cancelled through its session's own request and its channel ended, so that the session retires once nothing runs, closing its evaluator. I do not wait for that (serveClosing does): a front process that has not ended within closeGraceMillis is cancelled. Its registrations in the dependency registry end with it (ADR-035 K.2; slice WS-MV1: SystemChangeNotifier releaseDependent:, the owner 'workspace' and its handle) — the idle close and my stop close it here too. Its watch task completes empty and its approval task is cancelled, nothing written (slice WS-MV3)."
+	"Close aWorkspace (C.4): its handle answers closed from now on, its queued calls and its call in its session are answered closed — nothing for one the client cancelled —, its running request is cancelled through its session's own request and its channel ended, so that the session retires once nothing runs, closing its evaluator. I do not wait for that (serveClosing does): a front process that has not ended within closeGraceMillis is cancelled. Its registrations in the dependency registry end with it (ADR-035 K.2; slice WS-MV1: SystemChangeNotifier releaseDependent:, the owner 'workspace' and its handle) — the idle close and my stop close it here too. Its watch task completes empty and its approval task is cancelled, nothing written (slice WS-MV3). A grant of its Claude Code session ends with the session's last open workspace (slice WS-MV7; D145)."
 	(workspaces includes: aWorkspace) ifFalse: [ ^ self ].
 	workspaces remove: aWorkspace.
+	self endGrantsWithoutWorkspace.
 	SystemChangeNotifier releaseDependent: 'workspace ', aWorkspace handle.
 	self endTasksOf: aWorkspace.
 	self withdraw: aWorkspace.
@@ -1328,7 +1337,7 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 
 { #category : #tools }
 McpEndpoint >> describeWorkspace: aWorkspace [
-	"A workspace as image_info lists it."
+	"A workspace as image_info lists it — since the review of slice WS-MV7 (m2) without its client: another Claude Code session's id, which names that session's writer (D144), never reaches the model; open_workspace answers a workspace's own."
 	^ Dictionary new
 		at: 'workspace' put: aWorkspace handle;
 		at: 'name' put: aWorkspace name;
@@ -1336,7 +1345,6 @@ McpEndpoint >> describeWorkspace: aWorkspace [
 		at: 'process' put: aWorkspace processName;
 		at: 'evaluating' put: aWorkspace evaluationPid notNil;
 		at: 'idleSeconds' put: (SystemClock monotonicMillis - aWorkspace lastUsed) // 1000;
-		at: 'client' put: aWorkspace client;
 		at: 'notices' put: aWorkspace pendingNotices size + aWorkspace noticesMore;
 		at: 'watching' put: (aWorkspace watchTask notNil and: [ aWorkspace watchTask isTerminal not ]);
 		at: 'awaitingApproval' put: (aWorkspace approvalTask notNil and: [ aWorkspace approvalTask isTerminal not ]);
@@ -1345,7 +1353,7 @@ McpEndpoint >> describeWorkspace: aWorkspace [
 
 { #category : #tools }
 McpEndpoint >> openWorkspace: aCall [
-	"open_workspace { name?, client? } (C.4; client since slice WS-MV3, K.4 item 4: the Claude Code session that opens it, which the workflow skill passes as ${CLAUDE_SESSION_ID} — a name, no credential: it chooses which workspaces the notices tool counts for the hook, nothing else): within the bound — the least recently used idle workspace closed to make room, refused naming them when none is idle —, a workspace opened and its handle answered."
+	"open_workspace { name?, client? } (C.4; client since slice WS-MV3, K.4 item 4: the Claude Code session that opens it, which the workflow skill passes as ${CLAUDE_SESSION_ID} — a name, no credential: it chooses which workspaces the notices tool counts for the hook, and since slice WS-MV7, the administrator's decision D144, which writer the workspace's changes are, every workspace of one Claude Code session one writer, noteClient:ofHandle:): within the bound — the least recently used idle workspace closed to make room, refused naming them when none is idle —, a workspace opened and its handle answered."
 	| open number workspace |
 	open := workspaces reject: [ :each | each isClosed ].
 	open size >= workspaceLimit ifTrue: [ | idle |
@@ -1355,7 +1363,8 @@ McpEndpoint >> openWorkspace: aCall [
 		self close: (idle inject: idle first into: [ :oldest :each | each lastUsed < oldest lastUsed ifTrue: [ each ] ifFalse: [ oldest ] ]) ].
 	number := self nextSessionNumber.
 	workspace := McpWorkspace open: number named: (McpWorkspace safeName: (aCall argument: 'name') number: number) sourcesWriter: ((sourcesWriter isKindOf: ActorReference) ifTrue: [ sourcesWriter ] ifFalse: [ nil ]).
-	workspace client: (self clientOf: (aCall argument: 'client')).
+	workspace client: (self boundClientOf: aCall).
+	self noteClient: workspace client ofHandle: workspace handle.
 	handleNumbers at: workspace handle put: number.
 	workspaces addLast: workspace.
 	self announce: workspace.
@@ -1369,9 +1378,21 @@ McpEndpoint >> openWorkspace: aCall [
 			at: 'evaluator' put: workspace evaluatorName;
 			at: 'idleCloseSeconds' put: idleMillis // 1000;
 			at: 'client' put: workspace client;
+			at: 'clientRefused' put: (workspace client isNil and: [ (self clientOf: (aCall argument: 'client')) notNil ]);
 			at: 'watch' put: watchOn;
 			yourself)
-		text: 'workspace ', workspace handle, ' (', workspace name, ', session ', number printString, ')'
+		text: 'workspace ', workspace handle, ' (', workspace name, ', session ', number printString, ')', ((workspace client isNil and: [ (self clientOf: (aCall argument: 'client')) notNil ])
+			ifTrue: [ ' — its client is not the Claude Code session this channel''s prompt hook named, so the workspace is a writer of its own (after a fork, open workspaces with the new session''s id)' ]
+			ifFalse: [ '' ])
+]
+
+{ #category : #workspaces }
+McpEndpoint >> boundClientOf: aCall [
+	"open_workspace's client as the workspace keeps it (clientOf:), bound to the channel (the review of slice WS-MV7, m3): over stdio, where one Claude Code session is the channel's one client, a client that differs from the session id the plugin's prompt hook named through notices — Claude Code's own ${session_id}, which the model does not write (channelClient) — names no session, and the workspace is a writer of its own: a forked session that copies its parent's id from the conversation is not its parent's writer. Before the hook named one, and over HTTP — where every holder of the token is one client and nothing ties a request to a session (D.3) —, the client is taken as given: the limit SECURITY.md states under D143."
+	| claimed |
+	claimed := self clientOf: (aCall argument: 'client').
+	(claimed notNil and: [ aCall exchange isNil and: [ channelClient notNil and: [ claimed ~= channelClient ] ] ]) ifTrue: [ ^ nil ].
+	^ claimed
 ]
 
 { #category : #tools }
@@ -1884,12 +1905,19 @@ McpEndpoint >> removeClass: aCall [
 
 { #category : #tools }
 McpEndpoint >> definePackage: aCall [
-	"define_package { workspace, name, base, requires?, comment? } (E.2; toolset 2, K.4 item 3): code.definePackage — base absent, the package new: one that appeared meanwhile is refused as stale —; a package defined again has files to expect (deletions)."
-	| expected |
+	"define_package { workspace, name, base, requires?, comment? } (E.2; toolset 2, K.4 item 3): code.definePackage — base absent, the package new: one that appeared meanwhile is refused as stale —; a package defined again has files to expect (deletions). Since slice WS-K42 K.4 item 3's define_package of an existing package: on the base list_packages answered it redefines the package (code.definePackage's redefine) — its requirements and its comment, an argument absent keeping the record's —, the base checked here and, as an expectation, again in the manager's turn, another writer's record replaced only on the user's word (K.4 item 6), the dialog showing the record's difference; the reply carries the package's new base either way."
+	| target expected redefine args reply |
 	(self prepare: aCall) ifFalse: [ ^ self ].
-	expected := self expectationsOf: { self packageTarget: (aCall argument: 'name') }.
-	(self refusesBase: (aCall argument: 'base') of: (self packageTarget: (aCall argument: 'name')) for: aCall) ifTrue: [ ^ self ].
-	(self finish: aCall reply: (self expecting: expected ask: 'code.definePackage' args: (self args: aCall keys: #(#('name' 'name') #('requires' 'requires') #('comment' 'comment'))) for: aCall) wrap: nil)
+	target := self packageTarget: (aCall argument: 'name').
+	expected := self expectationsOf: { target }.
+	(self refusesBase: (aCall argument: 'base') of: target for: aCall) ifTrue: [ ^ self ].
+	redefine := (aCall argument: 'base') ~= 'absent'.
+	(redefine and: [ (self approves: aCall targets: { target } yours: nil) not ]) ifTrue: [ ^ self ].
+	args := self args: aCall keys: #(#('name' 'name') #('requires' 'requires') #('comment' 'comment')).
+	redefine ifTrue: [ args at: 'redefine' put: true ].
+	reply := self expecting: expected ask: 'code.definePackage' args: args for: aCall.
+	(reply includesKey: 'result') ifTrue: [ (reply at: 'result') at: 'base' put: (self tokenOf: target) ].
+	(self finish: aCall reply: reply wrap: nil)
 		ifTrue: [ deletions remove: { #package. (aCall argument: 'name') asString } ifAbsent: [ nil ] ]
 ]
 
@@ -2131,11 +2159,11 @@ McpEndpoint >> packageOfChange: aSystemChange [
 	"The package a change concerns: an installed method's extension package, else its class's; nil for a global or a removed class."
 	| class category extension |
 	class := Smalltalk at: aSystemChange className ifAbsent: [ nil ].
-	(class notNil and: [ class isClass ]) ifFalse: [ ^ nil ].
+	(class notNil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ nil ].
 	category := aSystemChange categoryName.
 	extension := [ session extensionPackageOf: category ] on: Error do: [ :error | error return: nil ].
 	extension isNil ifFalse: [ ^ extension asString ].
-	^ class package isNil ifTrue: [ nil ] ifFalse: [ class package asString ]
+	^ (Behavior packageOf: class) isNil ifTrue: [ nil ] ifFalse: [ (Behavior packageOf: class) asString ]
 ]
 
 { #category : #draining }
@@ -2371,8 +2399,8 @@ McpEndpoint >> reinstallOne: anItem [
 	"Install anItem — a method an evaluation installed: { kind, className, side, selector, category, source } — again, compiled by the image's compiler, never evaluated (J.3); answer nil, or why it was skipped."
 	| class behavior selector kind application |
 	class := Smalltalk at: (anItem at: 'className') asSymbol ifAbsent: [ nil ].
-	(class notNil and: [ class isClass ]) ifFalse: [ ^ 'the class ', (anItem at: 'className'), ' is gone' ].
-	behavior := (anItem at: 'side') = 'class' ifTrue: [ class class ] ifFalse: [ class ].
+	(class notNil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ 'the class ', (anItem at: 'className'), ' is gone' ].
+	behavior := (anItem at: 'side') = 'class' ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].
 	selector := (anItem at: 'selector') asSymbol.
 	kind := anItem at: 'kind'.
 	application := session applicationPackages.
@@ -2579,7 +2607,7 @@ McpEndpoint >> targetsOfChange: aChange [
 	"The targets of a journal entry's change (targetsOf:), or nil when they cannot be read."
 	| kind |
 	kind := aChange at: 'kind' ifAbsent: [ nil ].
-	(#('packageDefinition' 'packageRemoval' 'packageDefined' 'packageRemoved') includes: kind) ifTrue: [
+	(#('packageDefinition' 'packageRemoval' 'packageDefined' 'packageChanged' 'packageRemoved') includes: kind) ifTrue: [
 		^ { { #package. (aChange at: 'name' ifAbsent: [ aChange at: 'className' ifAbsent: [ '' ] ]) asString } } ].
 	(aChange at: 'className' ifAbsent: [ nil ]) ifNotNil: [ :class | ^ { { #class. class asString } } ].
 	^ (self classNameOfDefinition: (aChange at: 'definition' ifAbsent: [ nil ])) ifNil: [ nil ] ifNotNil: [ :class | { { #class. class } } ]
@@ -2842,7 +2870,8 @@ McpEndpoint >> replayChange: aLine seq: aSeq for: aCall into: aResult [
 		^ aResult at: 'outcome' put: 'refused'; at: 'text' put: (self textOfFiles: filesState conflicts: conflicts); yourself ].
 	operation := self argumentsOfChange: change.
 	operation isNil ifTrue: [ ^ aResult at: 'outcome' put: 'refused'; at: 'text' put: 'the change cannot be made again: ', (change at: 'kind') asString; yourself ].
-	"Under the entry's own writer (the review of slice WS-MV3, m5), so that the record of latest writers names whose version the replay made again."
+	"Under the entry's own writer (the review of slice WS-MV3, m5), so that the record of latest writers names whose version the replay made again — and since the review of slice WS-MV7 (n3) its Claude Code session, the line's client noted for the entry's workspace, so that the replayed line names it too."
+	self noteClientOfLine: aLine.
 	reply := session writing: (aLine at: 'writer' ifAbsent: [ nil ]) during: [ session expecting: (aLine at: 'prior') during: [ self ask: (operation at: 1) args: (operation at: 2) for: aCall ] ].
 	(reply includesKey: 'error') ifTrue: [
 		^ aResult
@@ -2856,6 +2885,17 @@ McpEndpoint >> replayChange: aLine seq: aSeq for: aCall into: aResult [
 		at: 'text' put: (change at: 'kind') asString, ' applied again';
 		at: 'result' put: (reply at: 'result');
 		yourself
+]
+
+{ #category : #journal }
+McpEndpoint >> noteClientOfLine: aLine [
+	"The Claude Code session a journal line names for its workspace writer (client), noted for the workspace's handle (noteClient:ofHandle:), the first naming standing; nothing for a line of another writer or without a client."
+	| word client |
+	word := SystemChange sessionWordOf: (aLine at: 'writer' ifAbsent: [ nil ]).
+	(word notNil and: [ word beginsWith: 'workspace ' ]) ifFalse: [ ^ self ].
+	client := self clientOf: (aLine at: 'client' ifAbsent: [ nil ]).
+	client isNil ifTrue: [ ^ self ].
+	self noteClient: client ofHandle: (word copyFrom: 11 to: word size)
 ]
 
 { #category : #journal }
@@ -2875,12 +2915,13 @@ McpEndpoint >> argumentsOfChange: aChange [
 		^ { 'code.defineClass'. args } ].
 	kind = 'classUpdate' ifTrue: [ | class |
 		class := Smalltalk at: (aChange at: 'className') asSymbol ifAbsent: [ nil ].
-		(class notNil and: [ class isClass and: [ class package notNil ] ]) ifFalse: [ ^ nil ].
-		args at: 'package' put: class package asString; at: 'definition' put: (aChange at: 'definition'); at: 'comment' put: (aChange at: 'comment' ifAbsent: [ nil ]).
+		(class notNil and: [ (Behavior isClass: class) and: [ (Behavior packageOf: class) notNil ] ]) ifFalse: [ ^ nil ].
+		args at: 'package' put: (Behavior packageOf: class) asString; at: 'definition' put: (aChange at: 'definition'); at: 'comment' put: (aChange at: 'comment' ifAbsent: [ nil ]).
 		^ { 'code.defineClass'. args } ].
 	kind = 'classRemoval' ifTrue: [ args at: 'name' put: (aChange at: 'className'). ^ { 'code.removeClass'. args } ].
 	kind = 'packageDefinition' ifTrue: [
 		args at: 'name' put: (aChange at: 'name'); at: 'requires' put: (aChange at: 'requires' ifAbsent: [ #() ]); at: 'comment' put: (aChange at: 'comment' ifAbsent: [ nil ]).
+		(aChange at: 'redefines' ifAbsent: [ false ]) == true ifTrue: [ args at: 'redefine' put: true ].
 		^ { 'code.definePackage'. args } ].
 	kind = 'packageRemoval' ifTrue: [ args at: 'name' put: (aChange at: 'name'). ^ { 'code.removePackage'. args } ].
 	^ nil
@@ -2948,6 +2989,17 @@ McpEndpoint class >> textLimit [
 McpEndpoint class >> backgroundMillis [
 	"How long a call may run and still answer in the foreground: Claude Code moves a call to the background after two minutes; ten seconds' margin."
 	^ 110000
+]
+
+{ #category : #constants }
+McpEndpoint class >> isSessionId: aString [
+	"Whether aString has a Claude Code session id's shape, a UUID: 36 characters, hexadecimal digits in groups of 8, 4, 4, 4 and 12 between hyphens (the review of slice WS-MV7, n1)."
+	(aString isKindOf: String) ifFalse: [ ^ false ].
+	aString size = 36 ifFalse: [ ^ false ].
+	^ (1 to: 36) allSatisfy: [ :i |
+		(#(9 14 19 24) includes: i)
+			ifTrue: [ (aString at: i) = $- ]
+			ifFalse: [ '0123456789abcdefABCDEF' includes: (aString at: i) ] ]
 ]
 
 { #category : #constants }
@@ -3032,7 +3084,8 @@ McpEndpoint >> addNewVersionOf: aChange to: aNotice [
 			aNotice at: (aChange kind == #methodOnDisk ifTrue: [ 'source' ] ifFalse: [ 'definition' ]) put: aChange sourceText ].
 		^ self ].
 	(aChange isMethodChange and: [ aChange kind ~~ #methodRemoved ]) ifTrue: [ ^ self addMethodVersionOf: aChange to: aNotice ].
-	(#(#classDefined #classChanged #classVersioned) includes: aChange kind) ifTrue: [ ^ self addClassVersionOf: aChange to: aNotice ]
+	(#(#classDefined #classChanged #classVersioned) includes: aChange kind) ifTrue: [ ^ self addClassVersionOf: aChange to: aNotice ].
+	(#(#packageDefined #packageChanged) includes: aChange kind) ifTrue: [ ^ self addPackageVersionOf: aChange to: aNotice ]
 ]
 
 { #category : #notices }
@@ -3050,6 +3103,16 @@ McpEndpoint >> addClassVersionOf: aChange to: aNotice [
 	target := self classTarget: aChange className asString.
 	state := self stateOf: target.
 	((state at: 'text') notNil and: [ (state at: 'text') size <= self class noticeSourceLimit ]) ifTrue: [ aNotice at: 'definition' put: (state at: 'text') ].
+	aNotice at: 'base' put: (self tokenOf: target)
+]
+
+{ #category : #notices }
+McpEndpoint >> addPackageVersionOf: aChange to: aNotice [
+	"A package defined or redefined (slice WS-K42): its record's text — requires and comment — within noticeSourceLimit, under record, and its base now, which define_package takes back."
+	| target state |
+	target := self packageTarget: aChange className asString.
+	state := self stateOf: target.
+	((state at: 'text') notNil and: [ (state at: 'text') size <= self class noticeSourceLimit ]) ifTrue: [ aNotice at: 'record' put: (state at: 'text') ].
 	aNotice at: 'base' put: (self tokenOf: target)
 ]
 
@@ -3124,6 +3187,7 @@ McpEndpoint >> textOfNotice: aNotice [
 		^ text contents ].
 	(aNotice at: 'source' ifAbsent: [ nil ]) ifNotNil: [ :source | text nextPutAll: '; its source now:'; nextPutAll: (self indented: source) ].
 	(aNotice at: 'definition' ifAbsent: [ nil ]) ifNotNil: [ :definition | text nextPutAll: '; its definition now:'; nextPutAll: (self indented: definition) ].
+	(aNotice at: 'record' ifAbsent: [ nil ]) ifNotNil: [ :record | text nextPutAll: '; its record now:'; nextPutAll: (self indented: record) ].
 	(aNotice at: 'cut' ifAbsent: [ false ]) == true ifTrue: [ text nextPutAll: '; too long for this reply: read it again' ].
 	^ text contents
 ]
@@ -3142,10 +3206,10 @@ McpEndpoint >> wordsOfNoticeTarget: aNotice [
 McpEndpoint >> wordsOfChange: aKind [
 	"A change's kind as a verb."
 	| kinds index |
-	kinds := #('methodAdded' 'methodChanged' 'methodRemoved' 'classDeclared' 'globalBound' 'classDefined' 'classChanged' 'classVersioned' 'classRemoved' 'packageDefined' 'packageRemoved' 'methodOnDisk' 'classOnDisk' 'packageOnDisk' 'imageLoaded').
+	kinds := #('methodAdded' 'methodChanged' 'methodRemoved' 'classDeclared' 'globalBound' 'classDefined' 'classChanged' 'classVersioned' 'classRemoved' 'packageDefined' 'packageChanged' 'packageRemoved' 'methodOnDisk' 'classOnDisk' 'packageOnDisk' 'imageLoaded').
 	index := kinds indexOf: aKind asString.
 	index = 0 ifTrue: [ ^ 'changed' ].
-	^ #('added' 'changed' 'removed' 'declared' 'bound' 'defined' 'changed' 'given a new version' 'removed' 'defined' 'removed' 'changed on disk' 'changed on disk' 'changed on disk' 'loaded') at: index
+	^ #('added' 'changed' 'removed' 'declared' 'bound' 'defined' 'changed' 'given a new version' 'removed' 'defined' 'redefined' 'removed' 'changed on disk' 'changed on disk' 'changed on disk' 'loaded') at: index
 ]
 
 { #category : #notices }
@@ -3367,8 +3431,8 @@ McpEndpoint >> stateOf: aTarget [
 McpEndpoint >> stateOfMethod: aTarget [
 	| class behavior method text |
 	class := Smalltalk at: (aTarget at: 'class') asSymbol ifAbsent: [ nil ].
-	(class notNil and: [ class isClass ]) ifFalse: [ ^ self absentState ].
-	behavior := (aTarget at: 'side') = 'class' ifTrue: [ class class ] ifFalse: [ class ].
+	(class notNil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ self absentState ].
+	behavior := (aTarget at: 'side') = 'class' ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].
 	method := behavior compiledMethodAt: (aTarget at: 'selector') asSymbol ifAbsent: [ nil ].
 	method isNil ifTrue: [ ^ self absentState ].
 	text := method sourceCode ifNil: [ '' ].
@@ -3393,9 +3457,15 @@ McpEndpoint >> stateOfPackage: aTarget [
 	| record text |
 	record := [ PackageManager packageNamed: (aTarget at: 'package') asSymbol ] on: Error do: [ :error | error return: nil ].
 	record isNil ifTrue: [ ^ self absentState ].
-	text := 'requires ', ((record requires ifNil: [ #() ]) collect: [ :each | each asString ]) printString, '
-comment ', record comment printString.
+	text := self textOfPackageRequiring: (record requires ifNil: [ #() ]) comment: record comment.
 	^ self presentState: text hashing: text
+]
+
+{ #category : #bases }
+McpEndpoint >> textOfPackageRequiring: someNames comment: aCommentOrNil [
+	"A package record's text, as its base hashes it and a dialog shows it: its requirements and its comment."
+	^ 'requires ', (someNames collect: [ :each | each asString ]) printString, '
+comment ', aCommentOrNil printString
 ]
 
 { #category : #bases }
@@ -3499,13 +3569,14 @@ McpEndpoint >> refusesBase: aTokenOrNil of: aTarget for: aCall [
 
 { #category : #bases }
 McpEndpoint >> noteWriterOf: aSystemChange [
-	"The record of latest writers (K.4 item 6: the writer of a target's latest change decides whether a write of it asks the user; K.4 item 3: a change after a base's epoch makes it stale): a method change under its method, a class change under its class, a package change under its package — its writer word, its session word, seq, epoch, when I took it and who in words."
+	"The record of latest writers (K.4 item 6: the writer of a target's latest change decides whether a write of it asks the user; K.4 item 3: a change after a base's epoch makes it stale): a method change under its method, a class change under its class, a package change under its package — its writer word, its session word, since slice WS-MV7 the writer it names (writerNameOf:, D144: a workspace's Claude Code session), seq, epoch, when I took it and who in words."
 	| key |
 	key := self keyOfRecord: aSystemChange.
 	key isNil ifTrue: [ ^ self ].
 	lastWriters at: key put: (Dictionary new
 		at: 'writer' put: aSystemChange writer;
 		at: 'session' put: aSystemChange sessionWord;
+		at: 'name' put: (self writerNameOf: aSystemChange writer);
 		at: 'seq' put: aSystemChange seq;
 		at: 'epoch' put: aSystemChange epoch;
 		at: 'at' put: (aSystemChange time ifNil: [ SystemClock wallMillis ]);
@@ -3535,27 +3606,140 @@ McpEndpoint >> methodTargetsWrittenIn: aClassName [
 
 { #category : #approval }
 McpEndpoint >> othersOf: someTargets for: aCall [
-	"The targets among someTargets whose latest change another writer made (ADR-035 K.4 item 6: whatever base the write names), each { target. its latest writer's entry }: not the calling workspace's own — its tool requests, its evaluations (the change's session word) —, not the endpoint's own (mcp, tools), a recovery's or an unnamed writer's (the build's load, the boot); a target that exists, or — since the review of slice WS-MV3 (m5) — one another writer removed, which a write would re-create."
+	"The targets among someTargets whose latest change another writer made (ADR-035 K.4 item 6: whatever base the write names), each { target. its latest writer's entry }: not the calling workspace's writer's — since slice WS-MV7 (the administrator's decision D144) the writer is the Claude Code session that opened the workspace, every workspace of it and the same session after a restart, or the workspace itself where it named no client (writerNameOf:): their tool requests, their evaluations —, not the endpoint's own (mcp, tools), a recovery's or an unnamed writer's (the build's load, the boot); a target that exists, or — since the review of slice WS-MV3 (m5) — one another writer removed, which a write would re-create."
 	| owner |
-	owner := aCall workspace isNil ifTrue: [ nil ] ifFalse: [ aCall workspace ownerWord ].
+	owner := aCall workspace isNil ifTrue: [ nil ] ifFalse: [ self writerNameOf: aCall workspace ownerWord ].
 	^ ((someTargets collect: [ :each | { each. self writerEntryOf: each } ]) select: [ :pair | | entry |
 		entry := pair at: 2.
 		entry notNil
 			and: [ (entry at: 'session') notNil
-				and: [ (entry at: 'session') ~= owner
+				and: [ (self nameOfEntry: entry) ~= owner
 					and: [ (#('mcp' 'tools') includes: (entry at: 'session')) not
 						and: [ ((self stateOf: (pair at: 1)) at: 'exists') or: [ #('methodRemoved' 'classRemoved' 'packageRemoved') includes: (entry at: 'kind') ] ] ] ] ] ]) asArray
 ]
 
+{ #category : #grants }
+McpEndpoint >> isGrantableFor: aCall others: someOthers [
+	"Whether the approval of aCall over someOthers offers the grant, replace and don't ask again for this session (the administrator's decision D145; slice WS-MV7): the asking workspace was opened by a Claude Code session (open_workspace's client, D144's writer) — a grant is the session's, and a workspace that named none has no session to grant —, and since the review (n2) a target is another writer's than the image's own code, which no grant covers."
+	aCall workspace isNil ifTrue: [ ^ false ].
+	aCall workspace client isNil ifTrue: [ ^ false ].
+	^ someOthers anySatisfy: [ :pair | ((pair at: 2) at: 'session') ~= SystemChangeNotifier imageWriter ]
+]
+
+{ #category : #grants }
+McpEndpoint >> grantOf: aCall [
+	"The grant of the Claude Code session whose workspace makes aCall (D145), or nil."
+	aCall workspace isNil ifTrue: [ ^ nil ].
+	aCall workspace client isNil ifTrue: [ ^ nil ].
+	^ grants at: (self writerNameOf: aCall workspace ownerWord) ifAbsent: [ nil ]
+]
+
+{ #category : #grants }
+McpEndpoint >> ungranted: someOthers for: aCall [
+	"someOthers, the targets another writer changed last (othersOf:for:), less those aCall's Claude Code session may replace under the user's grant (D145; slice WS-MV7): every other writer's version but the image's own code (D143's image, which still asks — the integrator's default, the administrator's to change). Without a grant all of them."
+	(self grantOf: aCall) isNil ifTrue: [ ^ someOthers ].
+	^ someOthers select: [ :pair | ((pair at: 2) at: 'session') = SystemChangeNotifier imageWriter ]
+]
+
+{ #category : #grants }
+McpEndpoint >> grantFor: anApproval [
+	"The user's grant (the administrator's decision D145; slice WS-MV7), given with the yes to anApproval in the dialog or in the browser page — the one answer path, never a tool's argument —: the Claude Code session of the asking workspace replaces other writers' versions without asking from now on (ungranted:for:), not the image's own code, and the gate and the notices hold as before; while the session has a workspace open in this image (endGrantsWithoutWorkspace), kept in memory alone, so that a restart ends it — it fails closed —; numbered as the approvals are and listed in the browser page's Approvals view (HttpServer >> grantGiven:), whose Revoke ends it (revokeGrant:by:). A session that holds one keeps it."
+	| workspace name record |
+	workspace := self workspaceAt: anApproval workspaceHandle.
+	(workspace isNil or: [ workspace client isNil ]) ifTrue: [ ^ self ].
+	name := self writerNameOf: workspace ownerWord.
+	(grants includesKey: name) ifTrue: [ ^ self ].
+	approvalCount := approvalCount + 1.
+	record := Dictionary new
+		at: 'number' put: self approvalBase * self class approvalsPerEndpoint + approvalCount;
+		at: 'writer' put: name;
+		at: 'client' put: workspace client;
+		at: 'session' put: workspace number;
+		at: 'by' put: (anApproval decidedBy ifNil: [ 'the dialog' ]);
+		at: 'at' put: SystemClock wallMillis;
+		at: 'approval' put: anApproval number;
+		yourself.
+	grants at: name put: record.
+	listener isNil ifFalse: [
+		[ listener send: #grantGiven: with: (self boardRecordOfGrant: record) ] on: Error do: [ :error | error return: nil ] ]
+]
+
+{ #category : #grants }
+McpEndpoint >> boardRecordOfGrant: aGrant [
+	"A grant as the page's board keeps it (Web-Server's ApprovalBoard): a read-only Array of values — its number, the Claude Code session's id, the granting workspace's session number, who gave it ('the dialog', 'browser session 3'), when (wall-clock milliseconds) and the number of the approval it was given with."
+	^ { aGrant at: 'number'. aGrant at: 'client'. aGrant at: 'session'. aGrant at: 'by'. aGrant at: 'at'. aGrant at: 'approval' } asReadOnlyCopy
+]
+
+{ #category : #grants }
+McpEndpoint >> grants [
+	"The grants in force (D145), each { number, writer, client, session, by, at, approval }."
+	^ grants values asArray
+]
+
+{ #category : #grants }
+McpEndpoint >> endGrant: aGrant how: aSymbol [
+	"End aGrant — #revoked in the page, #ended with its session's last workspace, #closed at my stop — and withdraw it from the page."
+	(grants includesKey: (aGrant at: 'writer')) ifFalse: [ ^ self ].
+	grants removeKey: (aGrant at: 'writer').
+	listener isNil ifFalse: [
+		[ listener send: #grantEnded:how: with: (aGrant at: 'number') with: aSymbol ] on: Error do: [ :error | error return: nil ] ]
+]
+
+{ #category : #grants }
+McpEndpoint >> endGrantsWithoutWorkspace [
+	"A grant lasts while its Claude Code session works in this image (D145): it ends when no open workspace of mine is the session's."
+	grants values asArray do: [ :each |
+		(workspaces anySatisfy: [ :workspace | workspace isClosed not and: [ (self writerNameOf: workspace ownerWord) = (each at: 'writer') ] ])
+			ifFalse: [ self endGrant: each how: #ended ] ]
+]
+
+{ #category : #grants }
+McpEndpoint >> revokeGrant: aNumber by: aSessionNumber [
+	"The browser page's Revoke of grant aNumber (D145; slice WS-MV7), which the listener took from a live tab alone: the grant ends, and the session's next write over another writer's version asks again. Answers whether one ended."
+	| grant |
+	grant := grants values detect: [ :each | (each at: 'number') = aNumber ] ifNone: [ nil ].
+	grant isNil ifTrue: [ ^ false ].
+	self endGrant: grant how: #revoked.
+	^ true
+]
+
+{ #category : #writers }
+McpEndpoint >> writerNameOf: aWriterOrNil [
+	"The writer a change's writer word names as the conflict check compares writers (the administrator's decision D144; slice WS-MV7; SystemChange class >> writerNameOf:clients:): a workspace's the Claude Code session that opened it — open_workspace's client, kept for every workspace I opened and every one the change journal named at my start (noteClient:ofHandle:) —, or the workspace itself where it named none; every browser tab 'browser'; any other its session word."
+	^ SystemChange writerNameOf: aWriterOrNil clients: writerClients
+]
+
+{ #category : #writers }
+McpEndpoint >> nameOfEntry: anEntry [
+	"The writer of an entry of my record of latest writers: the one it was noted with, else its writer word's now."
+	^ (anEntry at: 'name' ifAbsent: [ nil ]) ifNil: [ self writerNameOf: (anEntry at: 'writer' ifAbsent: [ nil ]) ]
+]
+
+{ #category : #writers }
+McpEndpoint >> noteClient: aClientOrNil ofHandle: aHandle [
+	"Remember the Claude Code session that opened the workspace aHandle (D144; slice WS-MV7) — the first naming stands, nil naming none — where the conflict checks read it: mine (writerNameOf:), the notifier's for a workspace's evaluation (SystemChangeNotifier client:ofWorkspace:), and the change journal's recorder, whose lines name it (client), so that the record restored at a later start names the same writer (restoreWriters:)."
+	| word |
+	(aHandle isKindOf: String) ifFalse: [ ^ self ].
+	word := 'workspace ', aHandle.
+	(writerClients includesKey: word) ifTrue: [ ^ self ].
+	writerClients at: word put: aClientOrNil.
+	[ SystemChangeNotifier client: aClientOrNil ofWorkspace: aHandle ] on: Error do: [ :error | error return: nil ].
+	(aClientOrNil notNil and: [ journal notNil ]) ifTrue: [
+		[ journal send: #client:ofWorkspace: with: aClientOrNil with: aHandle ] on: Error do: [ :error | error return: nil ] ]
+]
+
 { #category : #approval }
 McpEndpoint >> writerEntryOf: aTarget [
-	"The entry of aTarget's latest writer: the one I recorded, or — for a method or a class of the image's own code that nobody changed since the build loaded it (SystemChangeNotifier isImageMethod:side:selector:, isImageName:) — the image's (the administrator's decision D143), so that a write of it asks the user as a write of another writer's version does; nil otherwise."
+	"The entry of aTarget's latest writer: the one I recorded, or — for a method or a class of the image's own code that nobody changed since the build loaded it (SystemChangeNotifier isImageMethod:side:selector:, isImageName:) and, since slice WS-K42, such a package's record (isImagePackageRecord:) — the image's (the administrator's decision D143), so that a write of it asks the user as a write of another writer's version does; nil otherwise."
 	| kind image |
 	(lastWriters at: (aTarget at: 'key') ifAbsent: [ nil ]) ifNotNil: [ :entry | ^ entry ].
 	kind := aTarget at: 'kind'.
 	image := kind == #method
 		ifTrue: [ SystemChangeNotifier isImageMethod: (aTarget at: 'class') side: (aTarget at: 'side') asSymbol selector: (aTarget at: 'selector') ]
-		ifFalse: [ kind == #class and: [ SystemChangeNotifier isImageName: (aTarget at: 'class') ] ].
+		ifFalse: [
+			kind == #class
+				ifTrue: [ SystemChangeNotifier isImageName: (aTarget at: 'class') ]
+				ifFalse: [ self isImagePackageRecord: (aTarget at: 'package') ] ].
 	image ifFalse: [ ^ nil ].
 	^ Dictionary new
 		at: 'writer' put: SystemChangeNotifier imageWriter;
@@ -3569,20 +3753,36 @@ McpEndpoint >> writerEntryOf: aTarget [
 ]
 
 { #category : #approval }
+McpEndpoint >> isImagePackageRecord: aName [
+	"Whether the record of the package aName names is the image's own code as D143 reads it (slice WS-K42: define_package redefines a record, remove_package removes one): without a project, a package the image was built with, whose record nobody changed since — writerEntryOf: asks only after my record of latest writers —; under a project none, since the kernel's records are refused before effect (B.5) and the application's are its own."
+	session applicationPackages isNil ifFalse: [ ^ false ].
+	^ Smalltalk packages anySatisfy: [ :each | each name asString = aName asString ]
+]
+
+{ #category : #approval }
 McpEndpoint >> approves: aCall targets: someTargets yours: aTextOrNil [
-	"The user's approval of a write that would replace another writer's version (ADR-035 K.4 item 6; the administrator's decision D140, K4 (a); slice WS-MV3): true when no target's latest change is another writer's (othersOf:for:), or when the user said yes for this call with its targets still as the dialog or the page showed them — a retry's requestState and inputResponses (2026-07-28), the answer to my elicitation/create (the legacy era) or to an approval task, which resume the call, since slice WS-MV3b the browser page's (D142), and the model's repeated call matching an approval the page answered —; else the user is asked (ask:for:) — again for the same approval when one waits for this call unanswered —, or the call refused or declined, and false answered: the call is answered, or stays in flight until the user's answer."
-	| others approval |
+	"The user's approval of a write that would replace another writer's version (ADR-035 K.4 item 6; the administrator's decision D140, K4 (a); slice WS-MV3): true when no target's latest change is another writer's (othersOf:for:) — since slice WS-MV7 none but the image's own code where the user granted the call's Claude Code session to replace them without asking (ungranted:for:, the administrator's decision D145), a grant the yes to an approval records (grantFor:) —, or when the user said yes for this call with its targets still as the dialog or the page showed them — the user's answer read first, before the grant, so that a keep stands (the review of slice WS-MV7, M1) — a retry's requestState and inputResponses (2026-07-28), the answer to my elicitation/create (the legacy era) or to an approval task, which resume the call, since slice WS-MV3b the browser page's (D142), and the model's repeated call matching an approval the page answered —; else the user is asked (ask:for:) — again for the same approval when one waits for this call unanswered —, or the call refused or declined, and false answered: the call is answered, or stays in flight until the user's answer."
+	| others approval ungranted |
 	others := self othersOf: someTargets for: aCall.
 	others isEmpty ifTrue: [ ^ true ].
+	"The user's answer for this call is read before the grant is (the review of slice WS-MV7, M1): a keep — the dialog's for this retry, the page's for the model's repeated call — declines the write even where a grant would now cover it, and an answered approval leaves the page either way."
 	approval := self answeredApprovalOf: aCall.
 	approval == #refused ifTrue: [ ^ false ].
+	ungranted := self ungranted: others for: aCall.
 	approval isNil ifFalse: [
-		(self targetsOf: approval unchangedIn: others) ifTrue: [
-			approval decision == #yes ifTrue: [ ^ true ].
+		(self targetsOf: approval unchangedIn: ungranted) ifTrue: [
+			approval decision == #yes ifTrue: [
+				approval isGranting ifTrue: [ self grantFor: approval ].
+				^ true ].
+			ungranted isEmpty ifTrue: [
+				"Asked before the grant, unanswered, and covered by it now: applied, the question withdrawn."
+				self drop: approval how: #withdrawn.
+				^ true ].
 			self ask: approval for: aCall.
 			^ false ].
 		approval decision isNil ifTrue: [ self drop: approval how: #withdrawn ] ].
-	self ask: (self approvalOf: aCall others: others yours: aTextOrNil) for: aCall.
+	ungranted isEmpty ifTrue: [ ^ true ].
+	self ask: (self approvalOf: aCall others: ungranted yours: aTextOrNil) for: aCall.
 	^ false
 ]
 
@@ -3683,8 +3883,8 @@ McpEndpoint >> targetsOf: anApproval unchangedIn: someOthers [
 
 { #category : #approval }
 McpEndpoint >> approvalOf: aCall others: someOthers yours: aTextOrNil [
-	"The approval to ask for aCall: the dialog's message — who asks (the workspace), each target another writer changed with who and when, and since the review of slice WS-MV3 (m3) every such target's difference from their version to the call's (proposedTextOf:for:), within McpApproval diffLineLimit lines in all —, the choices replace and keep, the targets as shown and their versions for a declined answer. A target another writer removed is re-created on the user's word (m5)."
-	| per theirs message |
+	"The approval to ask for aCall: the dialog's message — who asks (the workspace), each target another writer changed with who and when, and since the review of slice WS-MV3 (m3) every such target's difference from their version to the call's (proposedTextOf:for:), within McpApproval diffLineLimit lines in all —, the choices replace and keep — since slice WS-MV7, for a workspace a Claude Code session opened, the grant's third where a target is not the image's own code (D145; isGrantableFor:others:) —, the targets as shown and their versions for a declined answer. A target another writer removed is re-created on the user's word (m5)."
+	| per theirs message approval |
 	per := (McpApproval diffLineLimit // someOthers size) max: 6.
 	message := StringBuilder new.
 	message nextPutAll: 'Claude, in ', (self wordsOfWriter: 'workspace ', (aCall argument: 'workspace') asString), ', would ', (self verbOf: aCall), ' code another writer changed last:'.
@@ -3701,6 +3901,9 @@ Their version of '; nextPutAll: (self wordsOfTarget: (pair at: 1)); nextPutAll: 
 … and '; nextPutAll: (someOthers size - 8) printString; nextPutAll: ' more targets, their differences not shown' ].
 	message nextPutAll: '
 replace: Claude''s version replaces theirs. keep: theirs stays, nothing is written.'.
+	(self isGrantableFor: aCall others: someOthers) ifTrue: [
+		message nextPutAll: '
+', McpApproval grantWord, ': ', McpApproval grantMeaning, '.' ].
 	theirs := someOthers size = 1
 		ifTrue: [ (self stateOf: (someOthers first at: 1)) at: 'text' ]
 		ifFalse: [ (someOthers inject: '' into: [ :all :pair |
@@ -3708,7 +3911,7 @@ replace: Claude''s version replaces theirs. keep: theirs stays, nothing is writt
 
 ' ]), '"', (self wordsOfTarget: (pair at: 1)), '"
 ', (((self stateOf: (pair at: 1)) at: 'text') ifNil: [ '(removed)' ]) ]) ].
-	^ McpApproval
+	approval := McpApproval
 		kind: #write
 		tool: aCall toolName
 		arguments: aCall arguments
@@ -3716,7 +3919,9 @@ replace: Claude''s version replaces theirs. keep: theirs stays, nothing is writt
 		targets: (someOthers collect: [ :pair | { (pair at: 1) at: 'key'. (pair at: 2) at: 'seq'. (self stateOf: (pair at: 1)) at: 'hash' } ])
 		message: message contents
 		choices: { 'replace'. 'keep'. 'Claude''s version replaces theirs'. 'theirs stays, nothing is written' }
-		theirs: theirs
+		theirs: theirs.
+	(self isGrantableFor: aCall others: someOthers) ifTrue: [ approval beGrantable ].
+	^ approval
 ]
 
 { #category : #approval }
@@ -3731,6 +3936,7 @@ McpEndpoint >> proposedTextOf: aTarget for: aCall [
 	| tool |
 	tool := aCall toolName.
 	tool = 'save_method' ifTrue: [ ^ aCall argument: 'source' ].
+	tool = 'define_package' ifTrue: [ ^ self proposedRecordOf: aTarget for: aCall ].
 	tool = 'define_class' ifFalse: [ ^ '' ].
 	(aTarget at: 'kind') == #class ifTrue: [ ^ aCall argument: 'definition' ].
 	^ ((aCall argument: 'methods') ifNil: [ #() ])
@@ -3739,6 +3945,20 @@ McpEndpoint >> proposedTextOf: aTarget for: aCall [
 			((self existingMethodTargetOf: each class: (aTarget at: 'class')) ifNil: [ nil ] ifNotNil: [ :target | target at: 'key' ]) = (aTarget at: 'key')
 				ifTrue: [ each at: 'source' ifAbsent: [ '' ] ]
 				ifFalse: [ found ] ]
+]
+
+{ #category : #approval }
+McpEndpoint >> proposedRecordOf: aTarget for: aCall [
+	"The record a define_package of an existing package would leave (slice WS-K42), in its base's text: the call's requires and comment, an absent one the record's now."
+	| record |
+	record := [ PackageManager packageNamed: (aTarget at: 'package') asSymbol ] on: Error do: [ :error | error return: nil ].
+	^ self
+		textOfPackageRequiring: ((aCall arguments includesKey: 'requires')
+			ifTrue: [ (aCall argument: 'requires') ifNil: [ #() ] ]
+			ifFalse: [ record isNil ifTrue: [ #() ] ifFalse: [ record requires ] ])
+		comment: ((aCall arguments includesKey: 'comment')
+			ifTrue: [ aCall argument: 'comment' ]
+			ifFalse: [ record isNil ifTrue: [ nil ] ifFalse: [ record comment ] ])
 ]
 
 { #category : #approval }
@@ -3866,11 +4086,11 @@ McpEndpoint >> takeClientResponse: aMessage session: aKey [
 
 { #category : #approval }
 McpEndpoint >> settle: anApproval decision: aDecision answer: anAnswerOrNil for: aCall [
-	"The one way a user's answer settles a held write, whatever brought it — the legacy era's response, an approval task's tasks/update, and since slice WS-MV3b the browser page's (the administrator's decision D142): the decision recorded in the approval and the approval forgotten, withdrawn from the page, then the call declined on #no or resumed on #yes (resume:, which checks the files, the gate, the base and that the targets are as the dialog showed them)."
+	"The one way a user's answer settles a held write, whatever brought it — the legacy era's response, an approval task's tasks/update, and since slice WS-MV3b the browser page's (the administrator's decision D142): the decision recorded in the approval and the approval forgotten, withdrawn from the page, then the call declined on #no or resumed on #yes (resume:, which checks the files, the gate, the base and that the targets are as the dialog showed them). Since slice WS-MV7 the decision may be #grant (D145), a yes that also grants the call's Claude Code session (approves:targets:yours:, grantFor:)."
 	anApproval decide: aDecision.
-	self drop: anApproval how: (aDecision == #yes ifTrue: [ #applied ] ifFalse: [ #declined ]).
+	self drop: anApproval how: (anApproval decision == #yes ifTrue: [ #applied ] ifFalse: [ #declined ]).
 	anApproval call: nil.
-	aDecision == #yes ifFalse: [ ^ self decline: aCall approval: anApproval answer: anAnswerOrNil ].
+	anApproval decision == #yes ifFalse: [ ^ self decline: aCall approval: anApproval answer: anAnswerOrNil ].
 	aCall approved: anApproval.
 	self resume: aCall
 ]
@@ -4129,6 +4349,8 @@ McpEndpoint >> noticesTool: aCall [
 	"notices { client } (ADR-035 K.4 item 7; slice WS-MV3): the plugin's UserPromptSubmit hook's call between turns. For the workspaces the Claude Code session client opened (open_workspace's client), how many notices each holds not yet delivered — counts and the workspaces' numbers alone, no free text, since the hook's context reaches Claude as a system reminder — as the hook's JSON output, hookSpecificOutput's additionalContext; {} when none, which adds nothing. It delivers nothing (it names no workspace) and carries no other report."
 	| client counts context text |
 	client := aCall argument: 'client'.
+	"The channel's Claude Code session (the review of slice WS-MV7, m3): over stdio the latest session id the hook names, which binds the workspaces opened after it (boundClientOf:) — the latest, since the re-check's m5: after /clear or a /resume inside the same Claude Code process the hook names another session, and the binding moves with it; a workspace opened before stays its session's writer."
+	aCall exchange isNil ifTrue: [ (self clientOf: client) ifNotNil: [ :named | channelClient := named ] ].
 	self settleNotices.
 	counts := OrderedCollection new.
 	workspaces do: [ :each |
@@ -4162,10 +4384,13 @@ McpEndpoint >> finishForHook: aCall text: aString structured: aDictionary [
 
 { #category : #workspaces }
 McpEndpoint >> clientOf: aStringOrNil [
-	"open_workspace's client as a workspace keeps it: visible ASCII, at most clientLimit characters; nil for anything else."
+	"open_workspace's client as a workspace keeps it: visible ASCII, at most clientLimit characters; nil for anything else — since slice WS-MV7 (D144) also for a placeholder left unexpanded (${CLAUDE_SESSION_ID} in a skill whose text was not substituted), since the client now names the writer: two sessions passing the same placeholder would be one writer."
 	(aStringOrNil isKindOf: String) ifFalse: [ ^ nil ].
 	(aStringOrNil isEmpty or: [ aStringOrNil size > self class clientLimit ]) ifTrue: [ ^ nil ].
 	(aStringOrNil allSatisfy: [ :each | each asInteger between: 33 and: 126 ]) ifFalse: [ ^ nil ].
+	(aStringOrNil includesSubstring: '${') ifTrue: [ ^ nil ].
+	"A Claude Code session id is a UUID (the review of slice WS-MV7, n1): anything else — $CLAUDE_SESSION_ID unexpanded, unknown, a made-up name — names no session."
+	(self class isSessionId: aStringOrNil) ifFalse: [ ^ nil ].
 	^ aStringOrNil
 ]
 
@@ -4202,22 +4427,47 @@ McpEndpoint >> approvesAccept: aCall [
 
 { #category : #bases }
 McpEndpoint >> restoreWriters: someEntries [
-	"The record of latest writers as the change journal left it (the review of slice WS-MV3, m5): each entry the host read — { key, writer, seq, time, kind }, the latest change of each target the session's journal, or the session's before, names — kept unless I hold a newer one. A workspace's writes are restored too: its handle does not outlive its image, so every workspace of this one counts them as another writer's — Claude is asked again about what it wrote before a restart, the safe side —, said 'before the restart'. The epoch is 0, since a new image counts its own (the base's check then rests on the hash)."
+	"The record of latest writers as the change journal left it (the review of slice WS-MV3, m5): each entry the host read — { key, writer, client, seq, time, kind }, the latest change of each target the session's journal, or the session's before, names — kept unless I hold a newer one, said 'before the restart'. The epoch is 0, since a new image counts its own (the base's check then rests on the hash). Since slice WS-MV7 (the administrator's decision D144) an entry's client — the Claude Code session that opened the workspace, which the journal's line names — is noted for its old handle (noteClient:ofHandle:), so that the same session's code is its own after the restart, every new workspace of it the same writer; a workspace that named no client is a writer of its own still, whose code a new workspace is asked about. The notifier's record for the install point is restored the same way (SystemChangeNotifier restoreWriters:), so that a workspace's evaluation is refused another writer's version after a restart as before it."
 	(someEntries isKindOf: Array) ifFalse: [ ^ self ].
-	someEntries do: [ :each | | writer session |
+	someEntries do: [ :each | | writer session client |
 		writer := each at: 'writer' ifAbsent: [ nil ].
 		session := SystemChange sessionWordOf: writer.
+		client := self clientOf: (each at: 'client' ifAbsent: [ nil ]).
+		(session notNil and: [ client notNil and: [ session beginsWith: 'workspace ' ] ]) ifTrue: [
+			self noteClient: client ofHandle: (session copyFrom: 11 to: session size) ].
 		(session notNil and: [ (lastWriters includesKey: (each at: 'key' ifAbsent: [ nil ])) not ]) ifTrue: [
 			lastWriters at: (each at: 'key') put: (Dictionary new
 				at: 'writer' put: writer;
 				at: 'session' put: session;
+				at: 'name' put: (self writerNameOf: writer);
 				at: 'seq' put: (each at: 'seq' ifAbsent: [ 0 ]);
 				at: 'epoch' put: 0;
 				at: 'at' put: ((each at: 'time' ifAbsent: [ nil ]) ifNil: [ SystemClock wallMillis ]);
 				at: 'by' put: (self wordsOfWriter: writer), ' (before the restart)';
 				at: 'kind' put: ((each at: 'kind' ifAbsent: [ nil ]) ifNil: [ 'methodChanged' ]);
 				at: 'restored' put: true;
-				yourself) ] ]
+				yourself) ] ].
+	"The install point's record too (slice WS-MV7): after a restart a workspace's evaluation is refused another writer's version as before it."
+	[ SystemChangeNotifier restoreWriters: (someEntries
+		inject: OrderedCollection new
+		into: [ :pairs :each | | key writer |
+			key := self notifierKeyOf: (each at: 'key' ifAbsent: [ nil ]).
+			writer := each at: 'writer' ifAbsent: [ nil ].
+			(key notNil and: [ writer isKindOf: String ]) ifTrue: [ pairs add: { key. writer } ].
+			pairs ]) asArray ]
+		on: Error
+		do: [ :error | error return: nil ]
+]
+
+{ #category : #bases }
+McpEndpoint >> notifierKeyOf: aKeyOrNil [
+	"The notifier's key of one of my record's keys — 'method Shape instance area' as { 'Shape'. 'instance'. 'area' }, 'class Shape' as { 'Shape'. nil. nil } —, or nil (a package's, which the install point does not check)."
+	| parts |
+	(aKeyOrNil isKindOf: String) ifFalse: [ ^ nil ].
+	parts := aKeyOrNil substrings: ' '.
+	(parts size = 4 and: [ (parts at: 1) = 'method' ]) ifTrue: [ ^ { parts at: 2. parts at: 3. parts at: 4 } ].
+	(parts size = 2 and: [ (parts at: 1) = 'class' ]) ifTrue: [ ^ { parts at: 2. nil. nil } ].
+	^ nil
 ]
 
 { #category : #'disk changes' }
