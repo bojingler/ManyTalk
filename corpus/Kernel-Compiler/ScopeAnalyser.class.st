@@ -147,10 +147,10 @@ ScopeAnalyser >> setBehavior: aBehavior [
 	behavior := aBehavior.
 	isMeta := aBehavior isMeta.
 	instanceSide := aBehavior instanceSide.
-	className := instanceSide name asSymbol.
+	className := (Behavior nameOf: instanceSide) asSymbol.
 	chain := aBehavior withAllSuperclasses.
 	names := OrderedCollection new.
-	(isMeta or: [ chain anySatisfy: [ :each | self class classLikeNames includes: each name asSymbol ] ])
+	(isMeta or: [ chain anySatisfy: [ :each | self class classLikeNames includes: (Behavior nameOf: each) asSymbol ] ])
 		ifTrue: [ names addAll: self class classObjectSlotNames ].
 	chain reverseDo: [ :each | names addAll: (each instanceVariableNames collect: [ :name | name asSymbol ]) ].
 	instanceVariables := names asArray.
@@ -161,7 +161,7 @@ ScopeAnalyser >> setBehavior: aBehavior [
 		| declarations |
 		declarations := each classSideDeclarations.
 		each classVariableNames do: [ :name |
-			classVariables add: (BindingReference classVariable: name asSymbol of: each name asSymbol).
+			classVariables add: (BindingReference classVariable: name asSymbol of: (Behavior nameOf: each) asSymbol).
 			forms add: (self class formOf: name asSymbol in: declarations) ].
 		isMeta ifTrue: [
 			each class instanceVariableNames do: [ :name |
@@ -183,7 +183,7 @@ ScopeAnalyser >> setDefinition: aDefinition superclass: aSuperclass meta: aBoole
 	className := aDefinition name asSymbol.
 	chain := aBoolean ifTrue: [ aSuperclass class withAllSuperclasses ] ifFalse: [ aSuperclass withAllSuperclasses ].
 	names := OrderedCollection new.
-	(isMeta or: [ chain anySatisfy: [ :each | self class classLikeNames includes: each name asSymbol ] ])
+	(isMeta or: [ chain anySatisfy: [ :each | self class classLikeNames includes: (Behavior nameOf: each) asSymbol ] ])
 		ifTrue: [ names addAll: self class classObjectSlotNames ].
 	chain reverseDo: [ :each | names addAll: (each instanceVariableNames collect: [ :name | name asSymbol ]) ].
 	names addAll: (isMeta ifTrue: [ aDefinition classInstanceVariableNames ] ifFalse: [ aDefinition slotNames ]).
@@ -202,7 +202,7 @@ ScopeAnalyser >> setDefinition: aDefinition superclass: aSuperclass meta: aBoole
 		| declarations |
 		declarations := each classSideDeclarations.
 		each classVariableNames do: [ :name |
-			classVariables add: (BindingReference classVariable: name asSymbol of: each name asSymbol).
+			classVariables add: (BindingReference classVariable: name asSymbol of: (Behavior nameOf: each) asSymbol).
 			forms add: (self class formOf: name asSymbol in: declarations) ].
 		isMeta ifTrue: [
 			each class instanceVariableNames do: [ :name |
@@ -400,7 +400,7 @@ ScopeAnalyser class >> receiverKindOfChain: classes [
 	IdentityObject, #unknown for a root."
 	classes do: [ :each |
 		| name |
-		name := each name asSymbol.
+		name := (Behavior nameOf: each) asSymbol.
 		(name == #ValueObject or: [ name == #Behavior ]) ifTrue: [ ^ #shareable ].
 		name == #IdentityObject ifTrue: [ ^ #owned ] ].
 	^ #unknown

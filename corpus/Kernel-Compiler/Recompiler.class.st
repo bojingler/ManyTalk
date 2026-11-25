@@ -130,7 +130,7 @@ Recompiler class >> packageGroupsOfImage [
 
 { #category : #reporting }
 Recompiler class >> sortedByName: classes [
-	^ classes asArray sorted: [ :a :b | a name asString <= b name asString ]
+	^ classes asArray sorted: [ :a :b | (Behavior nameOf: a) asString <= (Behavior nameOf: b) asString ]
 ]
 
 { #category : #reporting }
@@ -285,7 +285,7 @@ Recompiler >> compare: aCompiledMethod in: aBehavior source: aString result: aRe
 	disassemblies, then every boundary warning."
 	| prefix model difference |
 	methods := methods + 1.
-	prefix := aBehavior name asString , '>>' , aCompiledMethod selector asString , ': '.
+	prefix := (Behavior nameOf: aBehavior) asString , '>>' , aCompiledMethod selector asString , ': '.
 	aResult isString ifTrue: [
 		^ self difference: prefix , 'compile error: image compiled, recompiled ' , aResult disassemblies: (Array with: aCompiledMethod disassembly) ].
 	model := aResult at: 1.
