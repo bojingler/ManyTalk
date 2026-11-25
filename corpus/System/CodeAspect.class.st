@@ -204,7 +204,7 @@ CodeAspect class >> classesReferredToBy: aCompiledCode [
 	self literalsOf: aCompiledCode do: [ :each |
 		((each isKindOf: Array) and: [ each size >= 2 and: [ (each at: 1) isKindOf: Symbol ] ]) ifTrue: [ | name |
 			name := each at: 1.
-			((found includes: name) not and: [ (each at: 2) isClass and: [ (each at: 2) name asSymbol == name and: [ (Smalltalk includesKey: name) not or: [ (Smalltalk bindingAt: name) == each ] ] ] ])
+			((found includes: name) not and: [ (each at: 2) isClass and: [ (Behavior nameOf: (each at: 2)) asSymbol == name and: [ (Smalltalk includesKey: name) not or: [ (Smalltalk bindingAt: name) == each ] ] ] ])
 				ifTrue: [ found add: name ] ] ].
 	^ found
 ]

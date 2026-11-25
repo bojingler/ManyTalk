@@ -252,7 +252,7 @@ Behavior >> privateAddSelector: aSymbol withMethod: aCompiledMethod [
 	before effect and I announce the change as primAddSelector:withMethod: does."
 	<primitive: #behaviorInstallMethod>
 	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primAddSelector: aSymbol withMethod: aCompiledMethod ].
-	^ self error: 'cannot install ', aSymbol printString, ' in ', self name
+	^ self error: 'cannot install ', aSymbol printString, ' in ', (Behavior nameOf: self)
 ]
 
 { #category : #'code modification' }
@@ -284,7 +284,7 @@ Behavior class >> isCodeModifyingCaller: aContextOrNil [
 	(code isKindOf: CompiledMethod) ifFalse: [ ^ false ].
 	class := code methodClass.
 	class isNil ifTrue: [ ^ false ].
-	^ self codeModifyingClassNames includes: class instanceSide name asSymbol
+	^ self codeModifyingClassNames includes: (Behavior nameOf: class instanceSide) asSymbol
 ]
 
 { #category : #'code modification' }

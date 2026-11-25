@@ -134,7 +134,7 @@ SourcesWriter >> headerExtrasOfClassNamed: aClassName [
 	| class bytes headerEnd extras |
 	class := Smalltalk classNamed: aClassName asSymbol.
 	(class isNil or: [ class package isNil ]) ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
-	bytes := self read: class package asString, '/', class name asString, '.class.st'.
+	bytes := self read: class package asString, '/', (Behavior nameOf: class) asString, '.class.st'.
 	bytes isNil ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
 	headerEnd := self headerEndOf: bytes.
 	headerEnd isNil ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
@@ -179,7 +179,7 @@ SourcesWriter >> sync: aClassName categories: someCategories only: aKeyOrNil hea
 			"Under a project a kernel class's own file is never written (ADR-035 B.5): the session refused every change of it, so only an extension of the application's brought me here."
 			(self mayWrite: own) ifTrue: [
 				self update: class kind: #class package: own asString only: aKeyOrNil header: aBoolean written: written warnings: warnings ] ]
-		ifFalse: [ warnings add: class name asString, ' belongs to no package PackageManager knows: no source file was written for it' ].
+		ifFalse: [ warnings add: (Behavior nameOf: class) asString, ' belongs to no package PackageManager knows: no source file was written for it' ].
 	extensions := Set new.
 	(someCategories asArray, (self extensionCategoriesOf: class)) do: [ :category |
 		(self packageOfCategory: category among: known) ifNotNil: [ :package |
@@ -193,7 +193,7 @@ SourcesWriter >> sync: aClassName categories: someCategories only: aKeyOrNil hea
 SourcesWriter >> update: aClass kind: aKind package: aPackageName only: aKeyOrNil header: aBoolean written: written warnings: warnings [
 	"Make the file of aClass of aKind (#class, its own file; #extension, aPackageName's extension file of it) hold the image's methods that belong to it — only the chunk aKeyOrNil names, or all —, the header too when aBoolean; add its path to written when it was written, a sentence to warnings when it could not be read or written. A file that would not change is not written."
 	| path methods bytes var text |
-	path := aPackageName, '/', aClass name asString, (aKind == #class ifTrue: [ '.class.st' ] ifFalse: [ '.extension.st' ]).
+	path := aPackageName, '/', (Behavior nameOf: aClass) asString, (aKind == #class ifTrue: [ '.class.st' ] ifFalse: [ '.extension.st' ]).
 	methods := self methodsOf: aClass kind: aKind package: aPackageName.
 	bytes := self read: path.
 	bytes isNil

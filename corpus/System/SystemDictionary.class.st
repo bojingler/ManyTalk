@@ -106,7 +106,7 @@ SystemDictionary >> classNamed: aSymbol [
 	| value |
 	value := self at: aSymbol ifAbsent: [ nil ].
 	(value notNil and: [ value isClass ]) ifTrue: [ ^ value ].
-	^ Object allSubclasses detect: [ :each | each name == aSymbol ] ifNone: [ nil ]
+	^ Object allSubclasses detect: [ :each | (Behavior nameOf: each) == aSymbol ] ifNone: [ nil ]
 ]
 
 { #category : #'accessing packages' }
@@ -136,7 +136,7 @@ SystemDictionary >> allClasses [
 	all its subclasses, including classes declared at run time, which are reachable through
 	their superclass's subclasses although no global names them. A read of protected
 	metadata; the result is a fresh owned Array."
-	^ Object withAllSubclasses sorted: [ :a :b | a name <= b name ]
+	^ Object withAllSubclasses sorted: [ :a :b | (Behavior nameOf: a) <= (Behavior nameOf: b) ]
 ]
 
 { #category : #'accessing classes' }

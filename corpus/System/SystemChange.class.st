@@ -103,7 +103,7 @@ SystemChange class >> kind: aKind className: aName side: aSide selector: aSelect
 { #category : #'instance creation' }
 SystemChange class >> kind: aKind ofClass: aClass replacing: anOldClassOrNil since: anEpochOrNil advances: anInteger [
 	"A change of the whole class aClass named after it, its package the class's, its lists those of the methods of the class — and of anOldClassOrNil, the version a new version replaced — for the kinds that add, replace or remove methods (#classDeclared, #classDefined, #classVersioned, #classRemoved; the review of slice WS-MV1, m2), read now, never the classes themselves; the epoch is read now."
-	^ self kind: aKind ofClass: aClass named: aClass name asSymbol replacing: anOldClassOrNil since: anEpochOrNil advances: anInteger
+	^ self kind: aKind ofClass: aClass named: (Behavior nameOf: aClass) asSymbol replacing: anOldClassOrNil since: anEpochOrNil advances: anInteger
 ]
 
 { #category : #'instance creation' }
@@ -167,7 +167,7 @@ SystemChange class >> installed: aCompiledMethod in: aBehavior selector: aSymbol
 	"An installation (Behavior >> primAddSelector:withMethod:; slice WS-MV1): #methodChanged when it replaced aPreviousOrNil, #methodAdded otherwise, naming both methods, its class's package (the notifier refines an extension method's), the epoch before and after, one advance."
 	^ self
 		kind: (aPreviousOrNil isNil ifTrue: [ #methodAdded ] ifFalse: [ #methodChanged ])
-		className: aBehavior instanceSide name asSymbol
+		className: (Behavior nameOf: aBehavior instanceSide) asSymbol
 		side: (aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ])
 		selector: aSymbol
 		epoch: RuntimeDiagnostics codeModificationEpoch
@@ -183,7 +183,7 @@ SystemChange class >> removed: aPreviousOrNil from: aBehavior selector: aSymbol 
 	"A removal (Behavior >> primRemoveSelector:; slice WS-MV1): #methodRemoved naming the method removed, its class's package, the epoch before and after, one advance."
 	^ self
 		kind: #methodRemoved
-		className: aBehavior instanceSide name asSymbol
+		className: (Behavior nameOf: aBehavior instanceSide) asSymbol
 		side: (aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ])
 		selector: aSymbol
 		epoch: RuntimeDiagnostics codeModificationEpoch
@@ -197,7 +197,7 @@ SystemChange class >> removed: aPreviousOrNil from: aBehavior selector: aSymbol 
 { #category : #'instance creation' }
 SystemChange class >> kind: aKind ofClass: aClass since: anEpochOrNil advances: anInteger [
 	"A change of the whole class aClass — #classDeclared, #classDefined, #classChanged, #classVersioned — named after it, its package the class's (slice WS-MV1); the epoch is read now."
-	^ self kind: aKind ofClass: aClass named: aClass name asSymbol replacing: nil since: anEpochOrNil advances: anInteger
+	^ self kind: aKind ofClass: aClass named: (Behavior nameOf: aClass) asSymbol replacing: nil since: anEpochOrNil advances: anInteger
 ]
 
 { #category : #'instance creation' }
@@ -249,7 +249,7 @@ SystemChange class >> kind: aKind behavior: aBehavior selector: aSelector method
 	"An installation into aBehavior under aSelector (#methodAdded or #methodChanged) naming the installed method aCompiledMethod (ADR-035 J.9: the journal takes its source from the record); the epoch is read now."
 	^ self
 		kind: aKind
-		className: aBehavior instanceSide name asSymbol
+		className: (Behavior nameOf: aBehavior instanceSide) asSymbol
 		side: (aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ])
 		selector: aSelector
 		epoch: RuntimeDiagnostics codeModificationEpoch
@@ -261,7 +261,7 @@ SystemChange class >> kind: aKind behavior: aBehavior selector: aSelectorOrNil [
 	"A change of aBehavior (a class or a metaclass): a method change when aSelectorOrNil names the method, a class change otherwise; the epoch is read now."
 	^ self
 		kind: aKind
-		className: aBehavior instanceSide name asSymbol
+		className: (Behavior nameOf: aBehavior instanceSide) asSymbol
 		side: (aSelectorOrNil isNil ifTrue: [ nil ] ifFalse: [ aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ] ])
 		selector: aSelectorOrNil
 		epoch: RuntimeDiagnostics codeModificationEpoch

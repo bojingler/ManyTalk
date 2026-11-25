@@ -231,7 +231,7 @@ SystemChangeNotifier class >> conflictOfEvaluationIn: aBehavior selector: aSymbo
 	ChangeJournal isWorkspaceEvaluation ifFalse: [ ^ nil ].
 	session := self sessionOfEvaluation.
 	side := aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ].
-	className := aBehavior instanceSide name.
+	className := Behavior nameOf: aBehavior instanceSide.
 	last := self lastWriterOf: className side: side selector: aSymbol.
 	(last isNil and: [ self isImageMethod: className side: side selector: aSymbol ]) ifTrue: [
 		^ className asString, (side == #class ifTrue: [ ' class' ] ifFalse: [ '' ]), ' >> ', aSymbol asString, ' is the image''s own code, as the build loaded it: an evaluation does not replace or remove it (the administrator''s decision D143). Read it (method_source) and save it with save_method on that base, which asks the user' ].
