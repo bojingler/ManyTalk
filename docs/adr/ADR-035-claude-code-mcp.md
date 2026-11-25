@@ -5864,7 +5864,7 @@ The administrator's decisions D144 ("Every writer should be able to overwirte it
 approval. Maybe we need some writer identification for that.", choosing "Claude Code session
 (Recommended)") and D145 ("approve all" for one Claude Code session, "just like the basic
 permission system works as well"), K.4 amended above. Begun 2026-11-25 00:36 on main e8a87a3f;
-these notes 01:25.
+these notes 01:13.
 
 **What was built.**
 
