@@ -296,7 +296,8 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    from 0 (R7), one that fails as reason 1; what they write or enqueue is the turn's. A query
    keeps the send form: a send from outside a turn is a query by itself (§1.1.4). The identity
    costs one SHA-384 of the method's disassembly at the caller and one at the home (about 3 KB
-   a method, up to 13 KB in the project), slow until H6.
+   a method, up to 13 KB in the project), slow until H6, which hashes 13 KB in about @@13KB@@
+   (`Sha384 digest:`; slice tessera-hood-sha384).
 
 ### E. The encoding
 
@@ -349,7 +350,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H3 | A work budget on an attempt that ends it at the boundary with a typed failure | TM4 | S–M |
 | H4 | `netConnect`, an outgoing connection, loopback only | TM3 | S |
 | H5 | A data directory grant with append and sync, ranged read, listing, delete (beside main's journal primitives) | TM3 | M |
-| H6 | SHA-384 as a primitive (std only) | TM2–TM3 | S |
+| H6 | SHA-384 as a primitive (std only): `Sha384 class >> digest:` and `hexDigest:` in Kernel-Text over the pure kernel row `sha384Digest`, transactional, admitted in Level 0's speculative attempts; built by slice tessera-hood-sha384 | TM2–TM3; built in TM1 at the administrator's go-ahead (2026-11-26), since the block form hashes code twice a request | S |
 | H7 | Waiting on many long-lived links without one pool thread each | TM3 or later | M |
 | H8 | The trust suite `TS-1`, TLS 1.3 and addresses beyond loopback: crates under ADR-007, ADR-008 and SECURITY.md | TM7 | L |
 | H9 | A `Float` read as, and built from, its eight IEEE 754 bytes, for the float type (E.2) | TM1 | S |
@@ -403,7 +404,8 @@ TM8, the merge into `main`. Each milestone ends ready to merge.
 ## Consequences
 
 - The extension is ManyTalk code over the kernel, with ten changes under the hood, nine of them
-  small, four of them (H1, H2, H9, H10) needed for the first outcome (H10 since T18).
+  small, four of them (H1, H2, H9, H10) needed for the first outcome (H10 since T18) and a fifth,
+  H6, built with it for speed.
 - A remote object is used like any object: outside its home its stand-in is of its class and
   answers `class`, `isKindOf:` and `respondsTo:` truthfully, and every message it does not answer
   itself goes to its home; inside its home it is the object. What `Object` gains in later releases
@@ -755,3 +757,47 @@ Three kernel rows in `mt_interp::primitives::clean_blocks`, rows in `corpus/PRIM
   under the reference executor, `--parallel`, `--level0`, `--level0=broad` and
   `--gc-frozen-code on`; `CleanBlockTest` on a `frozen-verify` build under `--gc-frozen-code on`
   and `MANYTALK_GC_STRESS=200` on both executors (no store into the region) — all green.
+
+## Implementation notes of slice tessera-hood-sha384 (H6, SHA-384 as a primitive; 2026-11-26 00:12 to @@END@@)
+
+Built on the slice's branch from `TESSERA` 18ab0d1c, ahead of the row's TM2–TM3, after the
+administrator's go-ahead of 2026-11-26 00:10 ("Yes, please go on"): `H` is SHA-384 (edition 16
+R0), `TesseraSha384` hashes about 128 KiB in 1.9 s in ManyTalk, and since the block form (T22,
+D.10) every block request hashes a method's disassembly twice (3–13 KB, 45–200 ms each).
+
+- **The function** (`mt_interp::primitives::sha384::sha384`): FIPS 180-4's SHA-384 written in
+  the repository, std only (ADR-007; no crate, no `unsafe`, no platform intrinsics): SHA-512's
+  hash computation (§6.4.2) from SHA-384's initial hash value (§5.3.4), the message's whole
+  128-byte blocks compressed where they lie, the padding (§5.1.2: `0x80`, zeros, the bit length
+  as 16 big-endian bytes) built in a buffer of two blocks, the first six words of the result
+  answered as 48 bytes, most significant first (§6.5). Total for every length.
+- **The row** `sha384Digest` (`Sha384 class >> digest:`), *pure*: a completed `ByteArray` of any
+  length, read with plain loads as immutable storage (ADR-019 C.9) as `floatFromIeeeBytes` reads
+  its eight bytes, answers a fresh completed `ByteArray` of 48 bytes; anything else — a String, a
+  Symbol, a ByteBuffer, an Array, an immediate, a ByteArray still under construction — fails
+  into the body, which signals `InvalidArgument`. The receiver is not read. Transactional by its
+  category, so a turn hashes inside its transaction; Level 0's third column *shared* (the row's
+  own function: storage-free, reading a completed value, its answer allocated into the attempt's
+  chunks), so the kernel table's third column has 73 rows and `mt-tx`'s registry 295 entries
+  (diagnostic 42, forbidden 87, transactional 166). The row stands in the table and in
+  `corpus/PRIMITIVES.md` under "Text, symbols, bytes, characters", beside the byte rows; its code
+  is a module of its own, as `clean_blocks` is, since the algorithm is most of it.
+- **The class** `Sha384` in Kernel-Text, `ByteArray`'s package: a `ValueObject` of kind
+  `#abstract` without instances, whose class side answers `digest:` (the primitive) and
+  `hexDigest:` (96 lowercase digits, in ManyTalk over a `StringBuilder`, since Web-Server's `Hex`
+  is not the kernel's). Its name cannot clash with the project's `TesseraSha384`; its comment says
+  it is a digest and not a general cryptographic facility — no keyed hash, no streaming form, no
+  other member of SHA-2. Web-Server's `Sha1` stays as it is.
+- **1 MiB in one primitive** (brief item 1): @@TIMING@@
+- **Tests**: `mt-interp`'s unit tests of the function — FIPS 180-4's four examples (the empty
+  message, "abc", the 896-bit message, one million "a"), the padding's boundaries at 111, 112,
+  127, 128, 239 and 240 bytes and a mebibyte against Python's `hashlib.sha384`, every prefix of a
+  three-block message distinct —; `tests/image.rs`'s
+  `sha384_digests_a_byte_array_through_the_kernel_image` over the kernel image (a fresh completed
+  ByteArray at every call, the hex form, a mebibyte, a String refused with `InvalidArgument`);
+  `Kernel-Tests`' `Sha384Test` (the examples, the boundaries, a mebibyte, the digest's shape and
+  hex form, a fresh digest each call, the refusals, inside `Transaction atomic:`).
+- **Checks** (targeted, D137): @@CHECKS@@
+- **How the project calls it**: `Sha384 digest: aByteArray` answers what `TesseraSha384 digestOf:
+  aByteArray` answers, byte for byte; `TesseraSha384 class >> digestOf:` can answer it at once and
+  keep its Smalltalk computation under another selector as the tests' second opinion.
