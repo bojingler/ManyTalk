@@ -36,10 +36,10 @@ TesseraHome >> bindingFrom: someBytes [
 
 { #category : #evaluating }
 TesseraHome >> changedVersions [
-	"{ version. its canonical bytes } of every object of the home whose encoding differs from the version applied, in the order of their OIDs, each encoded once; a field that cannot be persisted signals TesseraEncodingError."
+	"{ version. its canonical bytes } of every object of the home whose encoding differs from the version applied, in the order of their OIDs, each candidate of candidateObjects encoded once (the remote objects the attempt wrote, H2, and every other object that may have changed); a field that cannot be persisted signals TesseraEncodingError."
 	| changed |
 	changed := OrderedCollection new.
-	table objectsInOidOrder do: [ :each | | version bytes |
+	self candidateObjects do: [ :each | | version bytes |
 		version := codec versionOf: each.
 		bytes := TesseraTce encode: version.
 		(versionBytes at: (TesseraObjectVersions oidOf: version) ifAbsent: [ nil ]) = bytes ifFalse: [ changed add: { version. bytes } ] ].
@@ -550,4 +550,16 @@ TesseraHome >> outboxItems [
 	| effectIds |
 	effectIds := outbox keys asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ].
 	^ (effectIds collect: [ :each | { each. (outbox at: each) first. (outbox at: each) last } asReadOnlyCopy ]) asArray asReadOnlyCopy
+]
+
+{ #category : #evaluating }
+TesseraHome >> candidateObjects [
+	"The home's objects the running evaluation may have changed, in the order of their OIDs: the remote objects its attempt wrote (Transaction writtenObjects, hood item H2; ADR-T01 C.1), every kernel collection — a collection's write lands in its internal storage, which the home does not register, so collections are compared —, and every object it published."
+	| written |
+	written := IdentitySet new.
+	written addAll: Transaction writtenObjects.
+	^ (table objectsInOidOrder select: [ :each |
+		(written includes: each)
+			or: [ (each isKindOf: TesseraObject) not
+				or: [ (versionBytes includesKey: (table oidOf: each)) not ] ] ]) asArray
 ]

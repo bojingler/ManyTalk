@@ -173,9 +173,11 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    or `[#signal, className, messageText]`; a result that is no value or live reference,
    `[#resultNotAValue, className]`; a field that cannot be persisted, `[#notPersistable, text]`.
    An effect inside the evaluation is `NotAdmitted(LimitExceeded(instructionSet))`, as R5.7 says
-   of an instruction outside the set. Changes are found by comparing every object's version with
-   the one applied: `Transaction writtenObjects` (H2) lists a collection's internal storage, not
-   the collection, so collections stay compared when it narrows the rest. Not yet:
+   of an instruction outside the set. Changes are found by comparing versions with the ones
+   applied, for the candidates alone (`TesseraHome >> candidateObjects`, 2026-11-25): the remote
+   objects in `Transaction writtenObjects` (H2), every other object of the home — H2 lists a
+   collection's internal storage, which has no OID, not the collection, so the home-private
+   objects stay compared —, and every object published by this evaluation. Not yet:
    `NotAdmitted(Unsupported)` for a block operation or preconditions (they need code identities,
    T1), `NotAdmitted(UnstagedDependency)` for a declared object of another home (staging, TM5).
 
