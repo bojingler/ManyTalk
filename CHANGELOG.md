@@ -39,6 +39,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- "Replace, and don't ask again for this session" (ADR-035 K.4 as amended; the administrator's
+  decision D145; slice WS-MV7). The approval of an overwrite asked for a Claude Code session offers
+  a third choice, in the dialog and in the browser page (in the page alone under `--approve-in
+  browser`): the write is applied, and the session then replaces other writers' versions without
+  asking while it has a workspace open in this image — never the image's own code, which still
+  asks, and never past the notices' gate. The grant is the user's answer by the one answer path,
+  kept in memory only (a restart ends it), listed in the page's Approvals view under Standing
+  grants and ended there by Revoke (`approvals.revoke`; the `approval` events `granted` and
+  `grantEnded`; `approvals.list` and `approvals.subscribe` answer `grants`).
 - The user's approval in the browser page, beside Claude Code's dialog (ADR-035 K.4 item 6 as
   amended; the administrator's decision D142; slice WS-MV3b). Where the browser tools serve the
   same image (`manytalk serve --mcp`, `manytalk mcp --web-port`), every approval the MCP endpoint
@@ -423,6 +432,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   built.
 
 ### Changed
+
+- A writer overwrites its own code without the user's approval; the writer of an MCP change is the
+  Claude Code session that made it (ADR-035 K.4 as amended; the administrator's decision D144;
+  slice WS-MV7). Every workspace that `open_workspace`'s `client` names for one session — and the
+  same session after `claude --resume` or a restart of the image or its supervised child — is one
+  writer: the approval and an evaluation's `CodeChangeConflict` compare writers, no longer
+  workspaces, so Claude Code changing its own code in a later workspace is no longer asked. The
+  change journal's lines name the session (`client`), the record of latest writers restored at a
+  start names it too, and a session a crash continued or a rewind recovered keeps the session
+  before's writers under its own. Every tab of the browser page is one writer, the browser. Another
+  session, the browser, files on disk and the image's own code are other writers as before; the
+  notices and the base stay per workspace; a workspace without a `client`, or with an unexpanded
+  `${CLAUDE_SESSION_ID}`, is a writer of its own.
 
 - The project's lock is a marker that refuses no start (ADR-035 C.3, C.5 and K.7 as amended; the
   administrator's decisions D139 and D140, K6 (b); slice WS-MV5). Every `--project` of `manytalk

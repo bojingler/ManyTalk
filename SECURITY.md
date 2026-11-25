@@ -291,7 +291,24 @@ The baseline protections, as implemented in milestones M1 to M9:
   page too.
   `open_workspace`'s `client` (Claude Code's session id, which the plugin's prompt hook passes to
   `notices`) is a name, no credential: it chooses which workspaces the hook's count covers, and
-  that count — numbers alone, no text — is all a hook adds to Claude's context.
+  that count — numbers alone, no text — is all a hook adds to Claude's context. **Since the
+  administrator's decision D144** (slice WS-MV7) it also names the writer: every workspace that
+  passes the same `client` — every workspace of one Claude Code session, and that session after a
+  restart, the change journal naming it on every line — replaces the code another of them wrote
+  without asking, and every tab of the page is one writer, the browser. The other writers are as
+  before: another session, the browser, files on disk and the image's own code are asked about and
+  refused to an evaluation as stated above. A `client` is the model's word: a session that passed
+  another session's id would be that session's writer, which is within the threat model above —
+  a guard against mistakes, not against a model that sets out to get around it —; a placeholder
+  left unexpanded (`${CLAUDE_SESSION_ID}`) names no session, and a workspace without a `client` is
+  a writer of its own. **The grant** (D145): the approval of an overwrite asked for a session offers
+  "replace, and don't ask again for this session"; the user's yes with it — the dialog's, or the
+  page's, by the one answer path above, never a tool's argument — lets that session replace other
+  writers' versions unasked while it has a workspace open in this image. It never covers the image's
+  own code, never opens the gate, is kept in memory only (a restart ends it: it fails closed), is
+  listed in the page's Approvals view, where Revoke — taken from a live tab alone, as an answer is —
+  ends it, and under `--approve-in browser` is given in the page alone. A hook that answers the
+  dialog could choose it, as it could choose `replace`: the dialog's limit above holds for it too.
 - **`manytalk mcp`, the stdio host** (ADR-035 C.3, D.2; the administrator's decision D127; slice
   WS-MC1b). Its channel is the pipes of the process that started it: it needs no credential, binds
   no port and makes no token unless `--web-port` asks, and its standard output carries the

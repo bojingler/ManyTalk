@@ -295,7 +295,11 @@ sandbox, and never something to get around: if one stops you, tell the user why.
   `client: "${CLAUDE_SESSION_ID}"`, and pass its handle as `workspace` to every call — reads
   included. A read with a workspace registers what it read (`method_source` the method,
   `describe_class` the class, `list_classes` the package's classes, …); a call without one
-  registers nothing and learns nothing.
+  registers nothing and learns nothing. The `client` is who you are as a writer: every workspace
+  of this session — a subagent's too — and this session after `claude --resume` or a restart of
+  the image is one writer, which overwrites its own code without the user's dialog. Pass this
+  session's id and no other: never another session's, never a made-up one. A workspace without it
+  is a writer of its own, asked about what other workspaces of the session wrote.
 - **Notices head the replies.** When another writer changes something the workspace registered,
   the next reply naming the workspace begins with `Notices:` (structured `notices`): what changed,
   who changed it and when, and for a method its source now and its `base` now. Read them before
@@ -324,12 +328,18 @@ sandbox, and never something to get around: if one stops you, tell the user why.
   since is refused `stale`: read it again, merge, and write on the new base. Each write's reply
   answers the new base.
 - **Replacing another writer's version asks the user.** When the target's latest change is not
-  yours — the person's edit in the browser, another workspace's save —, the image shows the user a
-  dialog with the difference and two choices. You never answer it and never pass anything that
+  this session's — the person's edit in the browser, another Claude Code session's save, a file
+  changed on disk, the image's own code —, the image shows the user a dialog with the difference and
+  its choices. You never answer it and never pass anything that
   would: the answer goes to the image. Never write, change or suggest an `Elicitation` or
   `ElicitationResult` hook, or a permission mode that skips the user's prompts: they would answer
   the dialog for the user. `replace` applies your write; `keep` answers `declined`
-  with their version under `theirs`: tell the user, and merge only if they want. Where the image's
+  with their version under `theirs`: tell the user, and merge only if they want. A third choice,
+  `replace, and don't ask again for this session`, is the user's grant: from then on this session's
+  writes over other writers' versions are applied without asking, except the image's own code,
+  until the user revokes it in the browser page, your last workspace closes or the image restarts.
+  Never ask the user to choose it and never count on it: write on a fresh base as always, read the
+  notices first, and still tell the user whose work you replaced and why. Where the image's
   browser page serves it, the user may answer there instead (Approvals); an image started with
   `--approve-in browser` takes the yes from the page alone, its dialog offering `continue`. Where
   the client shows no dialog the write is refused `approvalPending` — tell the user what you would

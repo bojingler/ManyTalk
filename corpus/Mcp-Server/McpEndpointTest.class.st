@@ -2470,7 +2470,7 @@ McpEndpointTest >> testEveryWorkspaceOfOneClaudeCodeSessionIsOneWriter [
 
 { #category : #'tests - writers' }
 McpEndpointTest >> testTheSameSessionIsTheSameWriterAfterARestart [
-	"D144 and WS-MV3's m5 (slice WS-MV7): after a restart — here a new endpoint over the image, its record of latest writers restored as the host hands it from the change journal, each entry naming the Claude Code session of its line's workspace (client) — a new workspace of that session replaces what its workspace wrote before the restart with no dialog; the same session is asked about an entry that named no session (a workspace of its own) and a tab's (the browser's), and another session about the session's own."
+	"D144 and WS-MV3's m5 (slice WS-MV7): after a restart — here a new endpoint over the image, its record of latest writers restored as the host hands it from the change journal, each entry naming the Claude Code session of its line's workspace (client) — a new workspace of that session replaces what its workspace wrote before the restart with no dialog; the same session is asked about an entry that named no session (a workspace of its own) and a tab's (the browser's), its evaluation refused the tab's (the install point's record restored too), and another session is asked about the session's own."
 	| s old plain selectors |
 	s := self freshSession.
 	old := 'w', (Hex encode: (SystemEntropy bytes: 8)).
@@ -2509,6 +2509,9 @@ McpEndpointTest >> testTheSameSessionIsTheSameWriterAfterARestart [
 	tab := self call: 'save_method' arguments: (self saveArguments: 'mcpRestartTab ^ 2' in: b base: (self baseOf: #mcpRestartTab in: b)).
 	self assert: 'input_required' equals: (tab at: 'resultType').
 	self assert: ((self dialogTextOf: tab) includesSubstring: 'the browser').
+	"The install point's record is restored too: an evaluation of the session is refused the tab's version."
+	self assert: ((self text: (self change: 'mcpRestartTab ^ 3' by: b)) includesSubstring: 'was changed last by browser session 4').
+	self assert: 1 equals: McpEndpointFixture new mcpRestartTab.
 	c := self open: 'another' client: self freshSession.
 	other := self call: 'save_method' arguments: (self saveArguments: 'mcpRestartOwn ^ 3' in: c base: (self baseOf: #mcpRestartOwn in: c)).
 	self assert: 'input_required' equals: (other at: 'resultType').

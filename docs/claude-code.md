@@ -827,6 +827,20 @@ too — an evaluation that means to can reach past them. The limit there is Clau
 permissions and your settings: which tools and shells the session may use, and whether you let it
 run `evaluate` at all (section 8).
 
+**Who is one writer** (the administrator's decision D144; slice WS-MV7). A writer may overwrite its
+own code without being asked. The writer of Claude's change is the **Claude Code session** that
+made it: `open_workspace`'s `client`, which the workflow skill passes as Claude Code's session id.
+Every workspace of that session — a subagent's included — is the same writer, and so is the same
+session after `claude --resume` or after the image or its supervised child restarted, since the
+change journal names the session on every line and the image starts from it. A workspace opened
+without a `client` (or with a placeholder left unexpanded) is a writer of its own, as before. Every
+tab of the browser page is one writer, **the browser**. Another Claude Code session, the browser,
+files changed on disk and the image's own code stay other writers: the checks below hold for them
+as they did. What stays per workspace: the notices (a workspace still hears of what another
+workspace of its session changed, and the gate still holds it once) and the base (a write on a base
+another workspace's change made stale is still refused `stale`); between tabs, likewise, the
+compare view still opens when another tab's change lands under your unsaved text.
+
 **What registers.** Every read naming a workspace registers what it read with the image's
 dependency registry: `method_source` the method, `describe_class` the class's header, comment and
 protocols, `list_classes` the package's classes, `list_packages` the packages, `implementors`,
@@ -839,7 +853,7 @@ evaluation, a test run and an inspection register nothing.
 
 **An evaluation does not replace another writer's methods directly.** An evaluation or a test run in a
 workspace that would install or remove a method another writer changed last — you in the browser,
-another workspace — is refused inside the evaluation with `CodeChangeConflict`, naming the method
+another Claude Code session, a workspace that named no session — is refused inside the evaluation with `CodeChangeConflict`, naming the method
 and its writer, before anything changes; Claude reads the method and saves it with `save_method`
 on that base, which asks you (below). Nor can an evaluation name another writer or workspace for
 what it changes (`ChangeJournal writer:during:`, `origin:during:`, nor the binding's own
@@ -894,13 +908,27 @@ Your answer goes to the image through Claude Code, not through Claude's tool cal
 for that one write, the targets as you saw them; a call cancelled meanwhile writes nothing on a
 later yes. **replace** applies Claude's write; **keep** writes nothing, and Claude is told
 `declined` with the other version, to tell you and merge only if you want. Once Claude's version
-stands, its next write to the same target asks nothing. The record of who changed what last
-outlives a restart and a `rewind_image` (it is read from the change journal): after one, Claude is
-asked again even about what it wrote itself before. The same dialog asks you before a unit of the
+stands, its next write to the same target asks nothing — from any workspace of the same Claude Code
+session. The record of who changed what last outlives a restart and a `rewind_image` (it is read
+from the change journal, the session before's included after a crash): after one, the same session's
+code is still its own, and your work and other sessions' are still asked about. The same dialog asks you before a unit of the
 change journal closes over files that differ from the image (`checkpoint` with `accept`; section
 11), your answer bound to the files' contents as shown: a file edited again after the dialog is
 asked about again.
 
+- **Don't ask again for this session** (the administrator's decision D145; slice WS-MV7). For a
+  workspace a Claude Code session opened, the dialog — and the page, below — offers a third choice,
+  **replace, and don't ask again for this session**, as Claude Code's own permission prompts offer
+  "don't ask again": the write is applied, and that session then replaces other writers' versions —
+  yours in the browser, another session's, what came from disk — without asking, from any of its
+  workspaces. It never covers the **image's own code**, which still asks; it never opens the gate,
+  so the notices still come first; and it lasts while the session has a workspace open in this
+  image: it ends when the session's last workspace closes (the idle close after an hour included),
+  at a restart of the image or its supervised child — a grant is never restored, it fails closed —
+  and when you **Revoke** it in the page's **Approvals** view, which lists every grant in force. The
+  grant is your answer, given in the dialog or the page like any other; no tool call of Claude's
+  can make one. Under `--approve-in browser` it is given in the page alone. These limits are the
+  integrator's defaults, for the administrator to confirm or change.
 - **What the dialog cannot guarantee.** Claude Code lets an `Elicitation` or `ElicitationResult`
   hook answer a dialog, or change your answer, without showing it to you ([its MCP
   page](https://code.claude.com/docs/en/mcp#respond-to-mcp-elicitation-requests); [its hooks
@@ -920,7 +948,9 @@ asked about again.
   --token-file <file>` — every approval Claude asks for is listed in each tab too: a banner over the
   tools says how many wait, and **Approvals** shows each one with the dialog's text, the
   difference, how long it stays answerable and **Replace** and **Keep** (**Accept the files** and
-  **Keep** for `checkpoint`'s accept). Answer in either place; the first answer decides, and the
+  **Keep** for `checkpoint`'s accept; for a workspace a Claude Code session opened also **Replace,
+  and don't ask again for this session**, whose grants the view lists under **Standing grants**,
+  each with **Revoke**). Answer in either place; the first answer decides, and the
   other is passed over — Claude Code's dialog stays open until you answer it too, and its answer
   then only lets the call go on with the page's. The page's answer comes from a tab's own session,
   which the image checks, and a tab needs the page's token: no Claude Code hook and no MCP tool call
@@ -976,7 +1006,9 @@ a watch task would then become a call Claude waits on, up to its ten minutes.
 (`open_workspace`'s `client`, which the workflow skill passes) it adds a reminder of counts and
 workspace numbers alone — "2 changes by other writers to code that workspace 3 depends on: call a
 manytalk tool naming the workspace" —, nothing when nothing changed. The session id is a name the
-model passes, not a credential: it chooses which workspaces are counted, nothing else.
+model passes, not a credential: it chooses which workspaces are counted and, since D144, which
+writer a workspace's changes are — a guard against mistakes, as the rest of this section, not
+against a model that passes another session's id on purpose.
 
 **What it does not cover.** Claude may act outside the image — a shell command, an edit of a file,
 an answer to you — on what it read before a change it has not been told of yet; the watch task
