@@ -564,7 +564,7 @@ HttpServerTest >> testASessionRequestIsAValue [
 
 { #category : #tests }
 HttpServerTest >> testPublishesTheSessionsActivityToItsSubscribers [
-	"The listener's activity (ADR-035 K.3; slice WS-MV2): a subscribed queue gets { kind. session. role. name. wall-clock milliseconds } for a new session, an MCP workspace opened and closed, a session's note of an evaluation and a session retired, in order; a note that is no record is ignored; an unsubscribed queue gets nothing more."
+	"The listener's activity (ADR-035 K.3; slice WS-MV2): a subscribed queue gets { kind. session. role. name. wall-clock milliseconds } for a new session, an MCP workspace opened and closed, a session's note of an evaluation and a session retired, in order; a note that is no record — since slice WS-MV6 also one that is no Array of plain values — is ignored; an unsubscribed queue gets nothing more."
 	| server record queue records |
 	server := self server.
 	queue := SharedQueue new: 16.

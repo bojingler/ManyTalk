@@ -10,7 +10,9 @@ Under manytalk serve --mcp (ADR-035 C.5, D.3; slice WS-MC3) I carry the route of
 
 The server's activity (ADR-035 K.3; slice WS-MV2). A session's Processes view subscribes a counting SharedQueue (subscribeActivity:, unsubscribeActivity:, one-way messages of ToolSession's activity.subscribe), and I put on it what happens to my sessions, as read-only records { kind. session number. role. name. wall-clock milliseconds }: a new session (#sessionOpened, attach:handle:queue:token:) and a retired one (#sessionClosed, retireSession:), an MCP workspace opened and closed (#workspaceOpened, #workspaceClosed: addMcpWorkspace:control:, removeMcpWorkspace:), and what the sessions note of their evaluations and test runs (noteActivity:: #evaluationStarted, #evaluationEnded, #evaluationCancelled); a queue with no room counts what it misses and is told by a gap mark (ServiceSubscribers' counting queues). Nothing of an evaluation is read: a kind, a number and a name.
 
-The approvals in the page (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b). The MCP endpoint serving this image gives me, at its start, the queue its approvals' answers go on (adoptMcpApprovals:) and tells me of every approval it asks and settles (approvalAsked:, approvalSettled:how:, one-way messages), which my ApprovalBoard keeps; a tab's session reads them (pendingApprovals), subscribes a counting queue for their changes (subscribeApprovals:) and answers one (answerApproval:decision:presenting:), which I take only from a live tab: the session id it presents must be a live session's of my table (sessionPresenting:, constant time), so that no evaluation, MCP workspace or other process answers for the user — the endpoint's own session and its workspaces are no records of mine. The answer goes on the endpoint's queue with the tab's session number, and the endpoint settles the approval. Since slice WS-MV7 (the administrator's decision D145) the endpoint tells me of the grants it records and ends (grantGiven:, grantEnded:how:), a tab's session lists them (standingGrants) and revokes one (revokeGrant:presenting:), taken from a live tab alone as an answer is."
+The approvals in the page (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b). The MCP endpoint serving this image gives me, at its start, the queue its approvals' answers go on (adoptMcpApprovals:) and tells me of every approval it asks and settles (approvalAsked:, approvalSettled:how:, one-way messages), which my ApprovalBoard keeps; a tab's session reads them (pendingApprovals), subscribes a counting queue for their changes (subscribeApprovals:) and answers one (answerApproval:decision:presenting:), which I take only from a live tab: the session id it presents must be a live session's of my table (sessionPresenting:, constant time), so that no evaluation, MCP workspace or other process answers for the user — the endpoint's own session and its workspaces are no records of mine. The answer goes on the endpoint's queue with the tab's session number, and the endpoint settles the approval. Since slice WS-MV7 (the administrator's decision D145) the endpoint tells me of the grants it records and ends (grantGiven:, grantEnded:how:), a tab's session lists them (standingGrants) and revokes one (revokeGrant:presenting:), taken from a live tab alone as an answer is.
+
+Since slice WS-MV6 (the audit's group 7) my actor takes its protocol alone (listenerProtocol; acceptsActorMessage:, ADR-017's amendment on an actor's protocol) — no private method of mine, no instVarAt:put: or perform:with: —, and each request's arguments as plain data told by class without a message to them (SystemChange class >> classOf:): numbers, Symbols, Strings, the board's records as read-only Arrays of values, references told by their class. I hold the ApprovalBoard and every tab's id, so that no object a program made runs a method of its class in my turns; an answer and a revocation still come only from a live tab presenting its id (sessionPresenting:, a String told by class)."
 Class {
 	#name : #HttpServer,
 	#superclass : #IdentityObject,
@@ -42,6 +44,12 @@ HttpServer class >> newActorBehaviour: anHttpListenerSpec [
 		mcpRoute: anHttpListenerSpec mcpRoute;
 		beginServing;
 		yourself
+]
+
+{ #category : #constants }
+HttpServer class >> listenerProtocol [
+	"The selectors my actor takes a turn of (acceptsActorMessage:; slice WS-MV6): what the host (stop), my own slices (serveNext), the connection tasks, the tabs' sessions and the MCP endpoint send me, and the barrier yourself. Every other is refused before it runs, whoever holds my reference."
+	^ #(#serveNext #stop #cancelConnection: #attach:handle:queue:token: #attach:handle:key:queue:token: #retireSession: #cancelEvaluation: #adoptMcpCancels: #addMcpWorkspace:control: #removeMcpWorkspace: #subscribeActivity: #unsubscribeActivity: #noteActivity: #adoptMcpApprovals: #approvalAsked: #approvalSettled:how: #pendingApprovals #subscribeApprovals: #unsubscribeApprovals: #answerApproval:decision:presenting: #grantGiven: #grantEnded:how: #standingGrants #revokeGrant:presenting: #reserveSessionNumber #isRunning #yourself)
 ]
 
 { #category : #constants }
@@ -233,10 +241,31 @@ HttpServer >> endMcp [
 	  inbox isFull ifFalse: [ inbox nextPut: mcpRoute exchangeClass endOfServing ] ] on: Error do: [ :error | error return: nil ]
 ]
 
+{ #category : #'actor behaviour' }
+HttpServer >> acceptsActorMessage: aSelector [
+	"As the listener actor's behaviour, a turn of my protocol alone (listenerProtocol; slice WS-MV6)."
+	^ self class listenerProtocol includes: aSelector
+]
+
+{ #category : #'plain data' }
+HttpServer >> isPlainInteger: anObject [
+	"Whether anObject is an Integer, told by its class without a message to it (slice WS-MV6): a pid, a session number, an approval's number."
+	| class |
+	class := SystemChange classOf: anObject.
+	^ class == SmallInteger or: [ class == LargeInteger ]
+]
+
+{ #category : #'plain data' }
+HttpServer >> isPlainQueue: anObject [
+	"Whether anObject is the SharedReference of a SharedQueue, told by its class (slice WS-MV6)."
+	^ (SystemChange classOf: anObject) == SharedReference
+]
+
 { #category : #lifecycle }
 HttpServer >> cancelConnection: aPid [
 	"server.cancelConnection (ADR-021 D.5; slice WS-E8.4), a request to the listener actor: cancel the connection task whose process has aPid — the pid its task recorded in its control cell when its session started — through the cancellation capability the table keeps (ADR-011 B.4: delivered at the task's next send, backward jump or park; its ensure: blocks close the socket), and answer #cancelled; #notFound when no connection of this server has that pid. A control of the server over its own capabilities, not a debug authority: nothing of the cancelled process is read (section 28.2). The session refuses its own connection before it asks (ToolSession)."
 	| record |
+	(self isPlainInteger: aPid) ifFalse: [ ^ #notFound ].
 	record := connections detect: [ :each | each pid = aPid ] ifNone: [ nil ].
 	record isNil ifTrue: [ ^ #notFound ].
 	record retireSession.
@@ -248,6 +277,7 @@ HttpServer >> cancelConnection: aPid [
 HttpServer >> attach: aPresentedIdOrNil handle: aHandle queue: aQueueReference token: aSessionToken [
 	"A connection task's request after its WebSocket upgrade (the owner's decision D42, slice WS-E9.0): attach the socket aHandle to the live session whose id aPresentedIdOrNil is — handed to its front process as a SessionRequest #attach on its queue, answering #attached (the asking task leaves the socket open and ends), or #busy when that queue is full — or else make the asking task's record a new session with the id aSessionToken, its queue aQueueReference and the next session number, which is the answer. #unknown when no record holds aHandle (a test's request, or a task forgotten meanwhile)."
 	| record requester |
+	((self isPlainInteger: aHandle) and: [ (self isPlainQueue: aQueueReference) and: [ (SystemChange classOf: aSessionToken) == SessionToken ] ]) ifFalse: [ ^ #unknown ].
 	record := self sessionPresenting: aPresentedIdOrNil.
 	(record notNil and: [ record isFinished not ]) ifTrue: [
 		^ (record hand: (SessionRequest attach: aHandle))
@@ -265,6 +295,7 @@ HttpServer >> attach: aPresentedIdOrNil handle: aHandle queue: aQueueReference t
 HttpServer >> attach: aPresentedIdOrNil handle: aHandle key: aKeyOrNil queue: aQueueReference token: aSessionToken [
 	"attach:handle:queue:token: whose socket the asking task handed over (slice WS-MV3b): a live session presenting the id is handed the socket with aKeyOrNil, which it claims."
 	| record |
+	((self isPlainInteger: aHandle) and: [ aKeyOrNil isNil or: [ (SystemChange classOf: aKeyOrNil) == ByteArray or: [ (SystemChange classOf: aKeyOrNil) == String ] ] ]) ifFalse: [ ^ #unknown ].
 	record := self sessionPresenting: aPresentedIdOrNil.
 	(record notNil and: [ record isFinished not ]) ifTrue: [
 		^ (record hand: (SessionRequest attach: aHandle key: aKeyOrNil))
@@ -277,7 +308,9 @@ HttpServer >> attach: aPresentedIdOrNil handle: aHandle key: aKeyOrNil queue: aQ
 HttpServer >> sessionPresenting: aStringOrNil [
 	"The record of the live session whose id is aStringOrNil, or nil: every record is compared, each in constant time (ServerConnection >> presents:), so that the time taken tells nothing of the presented text."
 	| var found |
-	(aStringOrNil isKindOf: String) ifFalse: [ ^ nil ].
+	"Since slice WS-MV6 told by its class without a message to it: the presented id comes from a
+	tab's session, or from whoever holds my reference."
+	(SystemChange classOf: aStringOrNil) == String ifFalse: [ ^ nil ].
 	found := nil.
 	connections do: [ :each | (each presents: aStringOrNil) ifTrue: [ found := each ] ].
 	^ found
@@ -287,6 +320,7 @@ HttpServer >> sessionPresenting: aStringOrNil [
 HttpServer >> retireSession: aPid [
 	"A session's front process, the pid it recorded, asks to be forgotten once its grace period has ended with no connection and no evaluation (ToolSession): its id attaches nothing any more, so a later connection presenting it starts a new session. Answers #retired, or #notFound."
 	| record |
+	(self isPlainInteger: aPid) ifFalse: [ ^ #notFound ].
 	record := connections detect: [ :each | each pid = aPid and: [ each isSession ] ] ifNone: [ nil ].
 	record isNil ifTrue: [ ^ #notFound ].
 	record retireSession.
@@ -298,6 +332,7 @@ HttpServer >> retireSession: aPid [
 HttpServer >> cancelEvaluation: aPid [
 	"server.cancelEvaluation of another tab's evaluation (the administrator's decision D42, slice WS-E9.0): hand a #cancelEvaluation to the session whose evaluation runs in the process aPid — its evaluator recorded the pid in the control cell's third cell —, whose front process cancels its own evaluation through the request it made; the session, its socket, its other tools and its inspector's objects go on. Since slice WS-MC1b (ADR-035 C.4; WS-MC1a's departure 12) an MCP workspace's evaluation on this image too: the pid goes on the MCP endpoint's queue, and the endpoint hands the cancel to the workspace's session (cancelMcpEvaluation:). Answers #cancelled, #notFound when no session's evaluation runs in aPid, #busy when that session's queue is full. A control of the server, the server.* kind (ADR-008), not a debug authority: nothing of the evaluation is read (section 28.2)."
 	| record |
+	(self isPlainInteger: aPid) ifFalse: [ ^ #notFound ].
 	record := connections detect: [ :each | each queue notNil and: [ each evaluationPid = aPid ] ] ifNone: [ nil ].
 	record isNil ifTrue: [ ^ self cancelMcpEvaluation: aPid ].
 	^ (record hand: (SessionRequest cancelEvaluation: aPid))
@@ -308,6 +343,7 @@ HttpServer >> cancelEvaluation: aPid [
 { #category : #'mcp workspaces' }
 HttpServer >> adoptMcpCancels: aQueueReferenceOrNil [
 	"A request of the MCP endpoint serving this image beside the tabs (manytalk mcp --web-port; ADR-035 C.4; slice WS-MC1b): the SharedReference of the queue its workspaces' cancels go on — my turns its one producer, the endpoint its one consumer —, or nil. Answers true."
+	(aQueueReferenceOrNil isNil or: [ self isPlainQueue: aQueueReferenceOrNil ]) ifFalse: [ ^ false ].
 	mcpCancels := aQueueReferenceOrNil.
 	^ true
 ]
@@ -315,6 +351,7 @@ HttpServer >> adoptMcpCancels: aQueueReferenceOrNil [
 { #category : #'mcp workspaces' }
 HttpServer >> addMcpWorkspace: aNumber control: aControl [
 	"A request of the MCP endpoint: a workspace it opened, its session number and its control cell, from whose third cell I read the pid of the evaluation it runs (as a tab's, ServerConnection >> evaluationPid). No connection of mine: the workspace is the endpoint's. Answers true."
+	((self isPlainInteger: aNumber) and: [ (self isPlainQueue: aControl) or: [ (SystemChange classOf: aControl) == Array and: [ SystemChange isPlainData: aControl ] ] ]) ifFalse: [ ^ false ].
 	mcpWorkspaces := (mcpWorkspaces reject: [ :each | (each at: 1) = aNumber ]) addLast: { aNumber. aControl }; yourself.
 	self publishActivity: { #workspaceOpened. aNumber. #mcp. nil }.
 	^ true
@@ -323,6 +360,7 @@ HttpServer >> addMcpWorkspace: aNumber control: aControl [
 { #category : #'mcp workspaces' }
 HttpServer >> removeMcpWorkspace: aNumber [
 	"A message of the MCP endpoint: the workspace of session aNumber was closed."
+	(self isPlainInteger: aNumber) ifFalse: [ ^ self ].
 	mcpWorkspaces := mcpWorkspaces reject: [ :each | (each at: 1) = aNumber ].
 	self publishActivity: { #workspaceClosed. aNumber. #mcp. nil }
 ]
@@ -337,21 +375,23 @@ HttpServer >> activity [
 HttpServer >> subscribeActivity: aQueueReference [
 	"A session's message (ToolSession >> subscribeActivity:; ADR-035 K.3, slice WS-MV2): put what happens to the server's sessions on the SharedQueue aQueueReference names — a session or an MCP workspace opened or closed, an evaluation or a test run started, ended or cancelled — as records { kind. session number. role. name. wall-clock milliseconds }, counting what it has no room for (an Integer gap mark before the next record), my turns its one producer. Something that is no queue's reference is ignored."
 	(ServiceSubscribers isSubscriber: aQueueReference) ifFalse: [ ^ self ].
-	(aQueueReference isKindOf: ActorReference) ifTrue: [ ^ self ].
+	(self isPlainQueue: aQueueReference) ifFalse: [ ^ self ].
 	self activity addCounting: aQueueReference
 ]
 
 { #category : #activity }
 HttpServer >> unsubscribeActivity: aQueueReference [
 	"A session's message: drop its activity queue."
+	(self isPlainQueue: aQueueReference) ifFalse: [ ^ self ].
 	self activity remove: aQueueReference
 ]
 
 { #category : #activity }
 HttpServer >> noteActivity: aRecord [
 	"A session's message (ToolSession >> noteActivity:): { kind. session number. role. name } — #evaluationStarted, #evaluationEnded or #evaluationCancelled —, published with the time I took it. Anything else is ignored."
-	((aRecord isKindOf: Array) and: [ aRecord size = 4 and: [ (aRecord at: 1) isSymbol ] ]) ifFalse: [ ^ self ].
-	self publishActivity: aRecord
+	"Since slice WS-MV6 an Array of plain values, told by class (SystemChange class >> isPlainData:), whose kind is a Symbol: it goes on to every tab's queue."
+	((SystemChange isPlainData: aRecord) and: [ (SystemChange classOf: aRecord) == Array and: [ aRecord size = 4 and: [ (SystemChange classOf: (aRecord at: 1)) == Symbol ] ] ]) ifFalse: [ ^ self ].
+	self publishActivity: aRecord asArray asReadOnlyCopy
 ]
 
 { #category : #activity }
@@ -371,6 +411,7 @@ HttpServer >> approvals [
 { #category : #approvals }
 HttpServer >> adoptMcpApprovals: aQueueReferenceOrNil [
 	"A request of the MCP endpoint (slice WS-MV3b; D142): the SharedReference of the queue the page's answers to its approvals go on — my turns its one producer, the endpoint its one consumer —, or nil at its stop, which clears the board. Answers true."
+	(aQueueReferenceOrNil isNil or: [ self isPlainQueue: aQueueReferenceOrNil ]) ifFalse: [ ^ false ].
 	self approvals adoptAnswers: aQueueReferenceOrNil.
 	^ true
 ]
@@ -384,6 +425,7 @@ HttpServer >> approvalAsked: aRecord [
 { #category : #approvals }
 HttpServer >> approvalSettled: aNumber how: aSymbol [
 	"A one-way message of the MCP endpoint: approval aNumber is no longer answerable."
+	((self isPlainInteger: aNumber) and: [ (SystemChange classOf: aSymbol) == Symbol ]) ifFalse: [ ^ self ].
 	self approvals settled: aNumber how: aSymbol
 ]
 
@@ -396,12 +438,14 @@ HttpServer >> pendingApprovals [
 { #category : #approvals }
 HttpServer >> subscribeApprovals: aQueueReference [
 	"A tab's session's one-way message (approvals.subscribe): put every change of the approvals on its counting queue."
+	(self isPlainQueue: aQueueReference) ifFalse: [ ^ self ].
 	self approvals subscribe: aQueueReference
 ]
 
 { #category : #approvals }
 HttpServer >> unsubscribeApprovals: aQueueReference [
 	"A tab's session's one-way message: drop its approvals queue."
+	(self isPlainQueue: aQueueReference) ifFalse: [ ^ self ].
 	self approvals unsubscribe: aQueueReference
 ]
 
@@ -411,6 +455,7 @@ HttpServer >> answerApproval: aNumber decision: aDecision presenting: aSessionId
 	| record |
 	record := self sessionPresenting: aSessionIdOrNil.
 	(record isNil or: [ record isSession not ]) ifTrue: [ ^ #refused ].
+	((self isPlainInteger: aNumber) and: [ (SystemChange classOf: aDecision) == Symbol ]) ifFalse: [ ^ #notFound ].
 	^ self approvals answer: aNumber decision: aDecision by: record number
 ]
 
@@ -423,6 +468,7 @@ HttpServer >> grantGiven: aRecord [
 { #category : #approvals }
 HttpServer >> grantEnded: aNumber how: aSymbol [
 	"A one-way message of the MCP endpoint: grant aNumber ended (#revoked, #ended, #closed)."
+	((self isPlainInteger: aNumber) and: [ (SystemChange classOf: aSymbol) == Symbol ]) ifFalse: [ ^ self ].
 	self approvals grantEnded: aNumber how: aSymbol
 ]
 
@@ -438,6 +484,7 @@ HttpServer >> revokeGrant: aNumber presenting: aSessionIdOrNil [
 	| record |
 	record := self sessionPresenting: aSessionIdOrNil.
 	(record isNil or: [ record isSession not ]) ifTrue: [ ^ #refused ].
+	(self isPlainInteger: aNumber) ifFalse: [ ^ #notFound ].
 	^ self approvals revoke: aNumber by: record number
 ]
 
@@ -446,6 +493,7 @@ HttpServer >> cancelMcpEvaluation: aPid [
 	"A tab's cancel of an MCP workspace's evaluation: when a workspace the endpoint announced runs it, aPid goes on the endpoint's queue, and the endpoint hands it to the workspace's session, which cancels its own evaluation (ADR-011 C.5: the capability stays with the session). Answers #cancelled, #busy when the queue is full, #notFound when no workspace runs aPid."
 	| record queue |
 	mcpCancels isNil ifTrue: [ ^ #notFound ].
+	(self isPlainInteger: aPid) ifFalse: [ ^ #notFound ].
 	record := mcpWorkspaces detect: [ :each | | control | control := each at: 2. control size >= 3 and: [ (control at: 3) = aPid ] ] ifNone: [ nil ].
 	record isNil ifTrue: [ ^ #notFound ].
 	queue := SharedQueue on: mcpCancels.

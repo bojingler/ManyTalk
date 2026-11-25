@@ -435,6 +435,41 @@ SystemChange class >> plain: anObject depth: anInteger ifNot: aBlock [
 ]
 
 { #category : #'plain data' }
+SystemChange class >> plainText: anObject what: aDescription [
+	"anObject as a String of its own when it is a String or a Symbol, told by its class without a message to it (classOf:), else a String that says what aDescription answered instead — 'the result''s printString answered a Foo, not a String' —, so that a user still sees something (slice WS-MV6: what crosses back as text into the endpoint's, the Transcript's or a tab's process, where a program's own class would run its methods)."
+	| class name |
+	class := self classOf: anObject.
+	(class == String or: [ class == Symbol ]) ifTrue: [ ^ self freshText: anObject ].
+	name := (Behavior nameOf: class) asString.
+	^ aDescription, ' answered ', (('AEIOU' includes: name first) ifTrue: [ 'an ' ] ifFalse: [ 'a ' ]), name, ', not a String'
+]
+
+{ #category : #'plain data' }
+SystemChange class >> isPlainData: anObject [
+	"Whether anObject is plain data, each part told by its class without a message to it (classOf:; slice WS-MV6): nil, a Boolean, an Integer, a Character, a Symbol, a String, a ByteArray, or an Array of such — read-only or not: a request's argument crosses as a copy —, at most six levels deep. What the services take of a request's arguments, where a part of a program's own class would run its methods in their turns."
+	^ self isPlainData: anObject depth: 6
+]
+
+{ #category : #'plain data' }
+SystemChange class >> isPlainData: anObject depth: anInteger [
+	"As isPlainData:, an Array's elements at most anInteger levels down."
+	| class |
+	(anObject == nil or: [ anObject == true or: [ anObject == false ] ]) ifTrue: [ ^ true ].
+	class := self classOf: anObject.
+	(class == SmallInteger or: [ class == LargeInteger or: [ class == Character or: [ class == Symbol or: [ class == String or: [ class == ByteArray ] ] ] ] ]) ifTrue: [ ^ true ].
+	(class == Array and: [ anInteger > 0 ]) ifFalse: [ ^ false ].
+	^ anObject allSatisfy: [ :each | self isPlainData: each depth: anInteger - 1 ]
+]
+
+{ #category : #'plain data' }
+SystemChange class >> isPlainText: anObject [
+	"Whether anObject is a String or a Symbol, told by its class (classOf:; slice WS-MV6)."
+	| class |
+	class := self classOf: anObject.
+	^ class == String or: [ class == Symbol ]
+]
+
+{ #category : #'plain data' }
 SystemChange class >> isPlainName: anObject [
 	"Whether anObject is nil, a Symbol or a String, told by its class (classOf:)."
 	| class |

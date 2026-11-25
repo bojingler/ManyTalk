@@ -77,11 +77,24 @@ McpJournal >> lineLimit: anInteger [
 	limit := anInteger
 ]
 
+{ #category : #constants }
+McpJournal class >> serviceProtocol [
+	"The selectors my turns take as the journal's recorder (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6): the seam's and the endpoint's. Every other — instVarAt:put:, perform:with:, append:entry: — is refused before it runs, whoever holds my reference (ChangeJournal recorder)."
+	^ #(#record: #client:ofWorkspace: #settle #status)
+]
+
+{ #category : #'actor behaviour' }
+McpJournal >> acceptsActorMessage: aSelector [
+	"A turn of my protocol alone (serviceProtocol; slice WS-MV6)."
+	^ self class serviceProtocol includes: aSelector
+]
+
 { #category : #requests }
 McpJournal >> record: aChangeJournalEntry [
-	"The seam's request (ChangeJournal record:): the entry's line appended — synced for a #unitClosed or a #stop — before I answer. Answers whether it was."
+	"The seam's request (ChangeJournal record:): the entry's line appended — synced for a #unitClosed or a #stop — before I answer. Answers whether it was. Since slice WS-MV6 an entry of plain data alone, told by class (ChangeJournalEntry class >> isPlainEntry:), as the seam checked it in the recording process: one sent to me another way is not written."
 	| line |
 	closed isNil ifFalse: [ ^ false ].
+	(ChangeJournalEntry isPlainEntry: aChangeJournalEntry) ifFalse: [ ^ false ].
 	line := self lineOf: aChangeJournalEntry.
 	line isNil ifTrue: [ ^ false ].
 	^ self append: line entry: aChangeJournalEntry
@@ -90,7 +103,7 @@ McpJournal >> record: aChangeJournalEntry [
 { #category : #requests }
 McpJournal >> client: aClient ofWorkspace: aHandle [
 	"The endpoint's one-way message when a workspace opens (slice WS-MV7; the administrator's decision D144): the Claude Code session that opened it, which every later line its writer names carries (client), so that a later start restores its changes as that session's — the first naming stands, at most clientLimit kept."
-	((aClient isKindOf: String) and: [ (self handleOf: aHandle) notNil ]) ifFalse: [ ^ self ].
+	((SystemChange isPlainText: aClient) and: [ (SystemChange isPlainText: aHandle) and: [ (self handleOf: aHandle) notNil ] ]) ifFalse: [ ^ self ].
 	(clients includesKey: aHandle) ifTrue: [ ^ self ].
 	clients size >= self class clientLimit ifTrue: [ ^ self ].
 	clients at: aHandle asString copy put: aClient asString copy

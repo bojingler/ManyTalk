@@ -439,7 +439,12 @@ ToolSession >> beWorkspace: aHandle named: aName [
 ToolSession >> origin [
 	"The handle of the MCP workspace I work for, or nil (a browser tab's session; ADR-035 C.4, J.3): set by beWorkspace:named:, or — for a durable session's evaluator, which shares the control cell — the control cell's fourth cell, which the MCP endpoint writes when it opens the workspace. What ChangeJournal origin is bound to while I evaluate, and what my code changes are applied for."
 	origin isNil ifFalse: [ ^ origin ].
-	(control notNil and: [ control size >= 4 ]) ifTrue: [ ^ control at: 4 ].
+	(control notNil and: [ control size >= 4 ]) ifTrue: [
+		"Since slice WS-MV6 (the audit's group 11) read once and kept, a String told by its class:
+		the endpoint writes the cell before the evaluator exists, and the cell is shared with the
+		turns that run evaluations, so that a later write by one of them names no other workspace."
+		(SystemChange isPlainText: (control at: 4)) ifTrue: [ ^ origin := SystemChange freshText: (control at: 4) ].
+		^ nil ].
 	^ nil
 ]
 
@@ -827,7 +832,13 @@ ToolSession >> answerTextOf: anEvaluatorRequest [
 	"The reply text of a forwarded request: what the evaluator's turn answered, the error evaluationCancelled for an evaluation cancelled from a Processes view, or unavailable when the turn failed."
 	| outcome |
 	outcome := anEvaluatorRequest task awaitOutcome.
-	outcome isSucceeded ifTrue: [ ^ outcome result ].
+	"Since slice WS-MV6 (the audit's group 5) only a String crosses into this process, told by its
+	class: an evaluation that reached its evaluator's reply queue could answer an object of its own
+	class, whose methods the JSON reader would have run here, beside the session's id."
+	outcome isSucceeded ifTrue: [
+		^ (SystemChange isPlainText: outcome result)
+			ifTrue: [ SystemChange freshText: outcome result ]
+			ifFalse: [ self errorText: anEvaluatorRequest id tag: 'unavailable' text: (SystemChange plainText: outcome result what: 'the session''s evaluator') ] ].
 	outcome isCancelled ifTrue: [
 		^ self errorText: anEvaluatorRequest id tag: 'evaluationCancelled' text: 'the evaluation was cancelled (Cancel… in a Processes view): the session and its other objects go on' ].
 	^ self errorText: anEvaluatorRequest id tag: 'unavailable' text: 'the session''s evaluator did not answer: ', (self outcomeText: outcome)
@@ -1210,7 +1221,7 @@ ToolSession >> isSessionFrame: aContext [
 ToolSession >> describeFrame: aContext [
 	"One activation as { className, selector, isBlock }."
 	^ Dictionary new
-		at: 'className' put: (Behavior nameOf: aContext receiver class) asString;
+		at: 'className' put: (Behavior nameOf: (Behavior classOf: aContext receiver)) asString;
 		at: 'selector' put: (self selectorOfFrame: aContext) asString;
 		at: 'isBlock' put: (aContext method isKindOf: CompiledBlock);
 		yourself
@@ -1229,11 +1240,16 @@ ToolSession >> failureText: anException [
 	"The exception's class name and its message text, which names what failed and what to do
 	(slice A13: a capture refusal says which binding and the fix); its description when it has
 	no message of its own."
-	| text |
-	text := anException messageText.
-	^ text = anException description
-		ifTrue: [ text asString ]
-		ifFalse: [ (Behavior nameOf: anException class) , ': ' , text ]
+	| raw text description |
+	"Since slice WS-MV6 (the audit's group 4) both texts are Strings told by their class, or a
+	String saying what was answered instead, and the class is read without a message to the
+	exception, which may be of a program's own class."
+	description := SystemChange plainText: anException description what: 'the exception''s description'.
+	raw := anException messageText.
+	text := raw isNil ifTrue: [ description ] ifFalse: [ SystemChange plainText: raw what: 'the exception''s messageText' ].
+	^ text = description
+		ifTrue: [ text ]
+		ifFalse: [ (Behavior nameOf: (Behavior classOf: anException)) asString , ': ' , text ]
 ]
 
 { #category : #operations }
@@ -1267,8 +1283,10 @@ ToolSession >> keptRegions [
 { #category : #'operations - actors' }
 ToolSession >> keepIfActor: anObject [
 	"Keep anObject for lifecycle.actors when it is an ActorControl or an ActorReference — the value of an evaluation: an actor its process spawned (Actor spawn: answers the control) or one it was handed (slice WS-E9.2; ADR-021 D.7) —; answer anObject. A control's reference is taken now, while the evaluating process may (ActorControl >> reference is its principal's only)."
-	(anObject isKindOf: ActorReference) ifTrue: [ self keepActor: anObject control: nil ].
-	(anObject isKindOf: ActorControl) ifTrue: [
+	"Since slice WS-MV6 (the audit's group 11) told by class without a message to it: what is kept
+	is described in the front process (lifecycle.actors)."
+	(Behavior classOf: anObject) == ActorReference ifTrue: [ self keepActor: anObject control: nil ].
+	(Behavior classOf: anObject) == ActorControl ifTrue: [
 		([ anObject reference ] on: OwnershipError do: [ :error | error return: nil ])
 			ifNotNil: [ :reference | self keepActor: reference control: anObject ] ].
 	^ anObject
@@ -1301,7 +1319,7 @@ ToolSession >> takeSharedActors [
 	actorQueue isNil ifTrue: [ ^ self ].
 	[ actorQueue isEmpty ] whileFalse: [ | reference |
 		reference := actorQueue next.
-		(reference isKindOf: ActorReference) ifTrue: [ self keepActor: reference control: nil ] ]
+		(Behavior classOf: reference) == ActorReference ifTrue: [ self keepActor: reference control: nil ] ]
 ]
 
 { #category : #'operations - actors' }
@@ -1431,10 +1449,13 @@ ToolSession >> describe: anObject [
 ToolSession >> describe: anObject printLimit: aLimitOrNil [
 	"eval.evaluate's answer for the value anObject: its printString and class name and, for a value with state to inspect, its handle among the inspected objects under object (ADR-021 D.3; handleFor:) — kept only once the printString is computed, so an evaluation that fails keeps nothing. With aLimitOrNil (since slice WS-MC1a; ADR-035 E.6) a longer print string is cut at that many characters and ends with a mark saying how many were cut, and printStringSize gives its whole size."
 	| printed result |
-	printed := anObject printString.
+	"Since slice WS-MV6 (the audit's groups 4 and 5) the print string crosses back as a String
+	told by its class, never as what printString answered: an object of a program's own class ran
+	its methods in the JSON writer outside the evaluation, and in the processes the reply reached."
+	printed := SystemChange plainText: anObject printString what: 'the result''s printString'.
 	result := Dictionary new
 		at: 'printString' put: printed;
-		at: 'className' put: (Behavior nameOf: anObject class) asString;
+		at: 'className' put: (Behavior nameOf: (Behavior classOf: anObject)) asString;
 		yourself.
 	(aLimitOrNil notNil and: [ printed size > aLimitOrNil ]) ifTrue: [
 		result
@@ -4474,7 +4495,7 @@ ToolSession >> replyNotReadable: id object: anObject failure: anOwnershipError [
 ToolSession >> printStringOf: anObject [
 	"anObject's printString as this session's task computes it, cut at inspectedTextLimit characters: printOn: runs under the task's authority (section 28.2); when it signals an error — it reads an object the task may not read, or printOn: fails — the text names the error in angle brackets, so that the inspector still shows the object."
 	| text limit |
-	text := [ anObject printString ] on: Error do: [ :e | e return: '<printString failed: ' , (self failureText: e) , '>' ].
+	text := [ SystemChange plainText: anObject printString what: 'printString' ] on: Error do: [ :e | e return: '<printString failed: ' , (self failureText: e) , '>' ].
 	limit := self class inspectedTextLimit.
 	^ text size > limit
 		ifTrue: [ (text copyFrom: 1 to: limit) , '...' ]
