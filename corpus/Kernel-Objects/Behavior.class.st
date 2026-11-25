@@ -611,6 +611,17 @@ Behavior class >> privateBind: aClass [
 ]
 
 { #category : #'class definition' }
+Behavior class >> privateSealClassSideOf: aClass [
+	"aClass privateSealClassSide without a message to aClass (behaviorModifyOf, the row
+	bindingsSeal; slice WS-K44): the boot phase's seal of a class side, which Smalltalk
+	bootstrapSeal runs for every class, so that a class side defining privateSealClassSide — an
+	application's under build --project — leaves none unsealed. It fails anywhere but the boot
+	process."
+	<primitive: #behaviorModifyOf>
+	^ self error: 'class-side state is sealed by the boot phase and code modification only (ADR-014)'
+]
+
+{ #category : #'class definition' }
 Behavior class >> privateIn: aClass update: aClassUpdate [
 	"aClass privateUpdate: aClassUpdate without a message to aClass (behaviorModifyOf, the row
 	classUpdate; slice WS-K44): the ordinary header changes of ADR-021 C.4 in place, as Class >>
@@ -641,7 +652,7 @@ Behavior class >> isCodeModifyingCaller: aContextOrNil [
 	(code isKindOf: CompiledMethod) ifFalse: [ ^ false ].
 	class := code methodClass.
 	class isNil ifTrue: [ ^ false ].
-	^ self codeModifyingClassNames includes: (Behavior nameOf: class instanceSide) asSymbol
+	^ self codeModifyingClassNames includes: (Behavior nameOf: (Behavior instanceSideOf: class)) asSymbol
 ]
 
 { #category : #'code modification' }

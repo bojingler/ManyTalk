@@ -2219,8 +2219,9 @@ const READ_OF: [OfRow; 10] = [
 
 /// The rows `behaviorModifyOf` runs (slice WS-K44), by the selector of the `Behavior class` private
 /// method that declares it: the code-modification rows of `privateAddSelector:withMethod:`,
-/// `privateRemoveSelector:`, `privateSealDefined`, `privateBind` and `privateUpdate:`.
-const MODIFY_OF: [OfRow; 5] = [
+/// `privateRemoveSelector:`, `privateSealDefined`, `privateBind`, `privateUpdate:` and the boot's
+/// `privateSealClassSide`.
+const MODIFY_OF: [OfRow; 6] = [
     (
         b"privateIn:addSelector:withMethod:",
         behavior_install_method,
@@ -2229,6 +2230,7 @@ const MODIFY_OF: [OfRow; 5] = [
     (b"privateSealDefined:", super::system::class_seal),
     (b"privateBind:", super::system::class_bind),
     (b"privateIn:update:", super::system::class_update),
+    (b"privateSealClassSideOf:", super::system::bindings_seal),
 ];
 
 /// `Behavior class >> superclassOf:` and its siblings (slice WS-K44; ADR-021 C.6): a class's
