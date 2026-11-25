@@ -114,3 +114,9 @@ TesseraExampleDeployment >> reserve: anOrderId for: aSession [
 	"TESSERA §1.2's request in its block form, under anOrderId (TesseraExampleDeployment class >> reserveFrom:requestId:orderId:); sell:for: is the same request in the send form."
 	^ self class reserveFrom: stock requestId: (aSession requestId: anOrderId) orderId: anOrderId
 ]
+
+{ #category : #initialization }
+TesseraExampleDeployment >> close [
+	"Drop the deployment's routes (TesseraRouter unregisterTimeline:): from then on its stand-ins reach no home, and once nothing else reaches its actors — the home, its log, the authority — a collection reclaims them (ADR-023 D.4). Answers how many routes were dropped."
+	^ TesseraRouter unregisterTimeline: timeline
+]

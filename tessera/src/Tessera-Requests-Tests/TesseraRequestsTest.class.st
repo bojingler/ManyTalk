@@ -216,3 +216,26 @@ TesseraRequestsTest >> testACapturedStandInOfAnotherHomeIsAnUndeclaredRead [
 	reason := [ Tessera atomicOn: shop requestId: (session requestId: 'b1') do: [ other countOf: 'widget' ] ] on: TesseraRejected do: [ :e | e return: e reason ].
 	self assert: reason = 9 description: 'Rejected(UndeclaredRead), R7 reason 9'
 ]
+
+{ #category : #running }
+TesseraRequestsTest >> tearDown [
+	"Drop the routes of this test's timeline, so that its homes' actors can be reclaimed."
+	timeline ifNotNil: [ :each | TesseraRouter unregisterTimeline: each ]
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testDroppingATimelinesRoutesLeavesTheOthers [
+	"A route holds its home's actor strongly (ADR-023 C.2), so a deployment drops its routes when it is done: TesseraRouter unregisterTimeline: drops those of one timeline and no other's, after which that timeline's stand-ins reach no home."
+	| otherTimeline |
+	self openShop.
+	self assert: (TesseraRouter homesOfTimeline: timeline) size equals: 2.
+	self assert: (TesseraRouter routedTimelines includes: timeline).
+	otherTimeline := TesseraRouter reserveTimeline.
+	TesseraRouter register: (TesseraRouter homeOf: root) timeline: otherTimeline home: 7.
+	self assert: (TesseraRouter unregisterTimeline: timeline) equals: 2.
+	self assert: (TesseraRouter homesOfTimeline: timeline) isEmpty.
+	self deny: (TesseraRouter routedTimelines includes: timeline).
+	self assert: (TesseraRouter homesOfTimeline: otherTimeline) equals: #(7).
+	self should: [ root countOf: 'widget' ] raise: TesseraUnavailable.
+	self assert: (TesseraRouter unregisterTimeline: otherTimeline) equals: 1
+]

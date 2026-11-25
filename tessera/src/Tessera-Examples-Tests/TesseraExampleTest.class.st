@@ -126,3 +126,9 @@ TesseraExampleTest >> testTheExampleInItsOwnText [
 	self assert: deployment stock count equals: 0.
 	self assert: self instructionsInOutbox equals: { TesseraShipOrder for: 'order-1' }
 ]
+
+{ #category : #running }
+TesseraExampleTest >> tearDown [
+	"Drop the deployment's route, so that its actors can be reclaimed."
+	deployment ifNotNil: [ :each | each close ]
+]

@@ -1,4 +1,4 @@
-"I am the routing of an image, class side only (ADR-T01 D.5, D.6). Homes is the SharedReference of a SharedDictionary from a home's route — its timeline × 2^64 + its home ID — to the reference of the actor serving it; every process builds its own facade over it (Kernel-Shared's pattern, spike (b)). forward:arguments:to: is where a stand-in's forwarded message goes: inside a transaction — a turn's evaluation is one, and no turn sends to an actor (C.1) — it signals TesseraUndeclaredRead, which the turn records as Rejected(UndeclaredRead) (§1.1.4); outside, it is a strict query of the stand-in's home (§2.3), answered with its value, each live reference a stand-in of its object's class, or signalled (TesseraMutationRequiresRequest, TesseraRejected for a failed query, TesseraUnavailable). referencesOf: names the classes of the stand-ins among arguments, which an attempt or a query carries beside its bytes. reserveTimeline hands out a timeline no other caller of the image has, so that deployments that share an image — tests running side by side — have routes of their own."
+"I am the routing of an image, class side only (ADR-T01 D.5, D.6). Homes is the SharedReference of a SharedDictionary from a home's route — its timeline × 2^64 + its home ID — to the reference of the actor serving it; every process builds its own facade over it (Kernel-Shared's pattern, spike (b)). forward:arguments:to: is where a stand-in's forwarded message goes: inside a transaction — a turn's evaluation is one, and no turn sends to an actor (C.1) — it signals TesseraUndeclaredRead, which the turn records as Rejected(UndeclaredRead) (§1.1.4); outside, it is a strict query of the stand-in's home (§2.3), answered with its value, each live reference a stand-in of its object's class, or signalled (TesseraMutationRequiresRequest, TesseraRejected for a failed query, TesseraUnavailable). referencesOf: names the classes of the stand-ins among arguments, which an attempt or a query carries beside its bytes. reserveTimeline hands out a timeline no other caller of the image has, so that deployments that share an image — tests running side by side — have routes of their own. A route holds its home's actor strongly, since shared storage holds its entries so (ADR-023 C.2), and through it the home's log: a deployment drops its routes when it is done (unregisterTimeline:, as TesseraExampleDeployment >> close and the tests' tearDown do), after which a collection reclaims its idle actors once nothing else reaches them (ADR-023 D.4); routedTimelines and homesOfTimeline: show what is routed."
 Class {
 	#name : #TesseraRouter,
 	#superclass : #IdentityObject,
@@ -88,4 +88,27 @@ TesseraRouter class >> reserveTimeline [
 { #category : #registry }
 TesseraRouter class >> routeOfTimeline: aTimeline home: aHome [
 	^ (aTimeline bitShift: 64) + aHome
+]
+
+{ #category : #registry }
+TesseraRouter class >> unregisterTimeline: aTimeline [
+	"Drop every route of aTimeline; answer how many. A route holds its home's actor strongly — shared storage holds its entries so (ADR-023 C.2) —, and with it the home's log, so a deployment's idle actors are reclaimed by a collection (ADR-023 D.4) only once its routes are dropped and nothing else reaches them."
+	| routes stale |
+	routes := SharedDictionary on: Homes.
+	stale := routes keys select: [ :each | (each bitShift: -64) = aTimeline ].
+	stale do: [ :each | routes removeKey: each ifAbsent: [ nil ] ].
+	^ stale size
+]
+
+{ #category : #registry }
+TesseraRouter class >> homesOfTimeline: aTimeline [
+	"The home IDs aTimeline has routes for, ascending."
+	^ (((SharedDictionary on: Homes) keys select: [ :each | (each bitShift: -64) = aTimeline ])
+		collect: [ :each | each - (aTimeline bitShift: 64) ]) asArray sorted
+]
+
+{ #category : #registry }
+TesseraRouter class >> routedTimelines [
+	"The timelines that have a route in this image, ascending."
+	^ ((SharedDictionary on: Homes) keys collect: [ :each | each bitShift: -64 ]) asSet asArray sorted
 ]
