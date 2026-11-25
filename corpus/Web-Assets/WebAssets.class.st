@@ -1304,7 +1304,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 212526 bytes, in 27 literals of at most 8192 bytes."
+	"web/mt-browser.js, 212562 bytes, in 27 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -1430,8 +1430,8 @@ const SIDES = [''instance'', ''class''];
 const UNCLASSIFIED = ''as yet unclassified'';
 const UNPACKAGED = ''(unpackaged)'';
 const METHOD_KINDS = [''methodAdded'', ''methodChanged'', ''methodRemoved''];
-const CLASS_KINDS = [''classDeclared'', ''classDefined'', ''classChanged'', ''classRemoved'', ''classVersioned'', ''packageDefined'', ''packageRemoved''];
-const PACKAGE_KINDS = [''packageDefined'', ''packageRemoved''];
+const CLASS_KINDS = [''classDeclared'', ''classDefined'', ''classChanged'', ''classRemoved'', ''classVersioned'', ''packageDefined'', ''packageChanged'', ''packageRemoved''];
+const PACKAGE_KINDS = [''packageDefined'', ''packageChanged'', ''packageRemoved''];
 // A file on disk that differs from the image (ADR-035 K.8; slice WS-MV5): the stream''s records of
 // the writer disk, which change nothing in the image.
 const DISK_KINDS = [''methodOnDisk'', ''classOnDisk'', ''packageOnDisk''];
@@ -1566,10 +1566,10 @@ export function selectorOfSource(source) {
   if (binary) {
     return binary[1];
   }
-  const keyword = /^(?:[A-Za-z_][A-Za-z0-9_]*:\s*[A-Za-z_][A-Za-z0-9_]*\s*)+/.exec(text);
-  if (keyword) {
 '.
-		'    return [...keyword[0].matchAll(/([A-Za-z_][A-Za-z0-9_]*:)/g)].map((match) => match[1]).join('''');
+		'  const keyword = /^(?:[A-Za-z_][A-Za-z0-9_]*:\s*[A-Za-z_][A-Za-z0-9_]*\s*)+/.exec(text);
+  if (keyword) {
+    return [...keyword[0].matchAll(/([A-Za-z_][A-Za-z0-9_]*:)/g)].map((match) => match[1]).join('''');
   }
   const unary = /^[A-Za-z_][A-Za-z0-9_]*/.exec(text);
   return unary ? unary[0] : null;
@@ -1756,10 +1756,10 @@ export function refreshPlan(selection, data, own = false, dirty = false) {
  * alone. Pure: tested without a browser.
  */
 export function compileErrorMarker(source, line, column, text) {
-  const lines = String(source ?? '''').split(''\n'');
-  if (!Number.isInteger(line) || line < 1 || line > lines.length) {
 '.
-		'    return `compile error: ${text}`;
+		'  const lines = String(source ?? '''').split(''\n'');
+  if (!Number.isInteger(line) || line < 1 || line > lines.length) {
+    return `compile error: ${text}`;
   }
   const shown = lines[line - 1];
   const where = Number.isInteger(column) && column >= 1 ? Math.min(column, shown.length + 1) : 1;
@@ -1913,13 +1913,13 @@ export function referencesHeading(operation, answer, shown) {
 export function menuEnabled(action, state) {
   const realPackage = state.package !== null && state.package !== UNPACKAGED;
   const boundClass = state.klass !== null && (state.classHash ?? null) === null;
-  switch (action) {
+'.
+		'  switch (action) {
     case ''findClass'':
     case ''newPackage'':
       return true;
     case ''removePackage'':
-'.
-		'    case ''newClass'':
+    case ''newClass'':
       return realPackage;
     case ''exportPackage'':
       return state.package !== null;
@@ -2173,9 +2173,9 @@ class MtBrowser extends HTMLElement {
           this.#scheduleDisk();
         }
       }),
-      // The stream missed changes, or the image is another run (the review of slice WS-MV2, m2, m3):
 '.
-		'      // this tab''s own evaluations reach no view, so the lists and the open editor are read again.
+		'      // The stream missed changes, or the image is another run (the review of slice WS-MV2, m2, m3):
+      // this tab''s own evaluations reach no view, so the lists and the open editor are read again.
       changeLog.events.on(''reset'', (info) => {
         if (info && info.reason !== ''load'' && client.isConnected) {
           this.#resync(info.reason === ''life'' ? ''the image is another run'' : ''the stream of changes had a gap'');
@@ -2356,11 +2356,11 @@ class MtBrowser extends HTMLElement {
           const keep = document.createElement(''label'');
           keep.className = ''mt-browser-load-keep'';
           const box = document.createElement(''input'');
-          box.type = ''checkbox'';
+'.
+		'          box.type = ''checkbox'';
           box.dataset.path = file.path;
           box.dataset.key = target.key;
-'.
-		'          keep.append(box, document.createTextNode('' Keep the image\''s version (written over the file)''));
+          keep.append(box, document.createTextNode('' Keep the image\''s version (written over the file)''));
           row.append(keep);
         }
         if (target.kind !== ''file'') {
@@ -2521,10 +2521,10 @@ class MtBrowser extends HTMLElement {
     try {
       const [info, protocols] = await Promise.all([
         client.request(''code.class'', classArgs(name, classHash)),
-        client.request(''code.protocols'', sideArgs(name, this.#selection.side, classHash)),
-      ]);
 '.
-		'      if (this.#selection.klass !== name || this.#selection.classHash !== classHash) {
+		'        client.request(''code.protocols'', sideArgs(name, this.#selection.side, classHash)),
+      ]);
+      if (this.#selection.klass !== name || this.#selection.classHash !== classHash) {
         return;
       }
       this.#classInfo = info;
@@ -2724,9 +2724,9 @@ class MtBrowser extends HTMLElement {
     const template = newClassTemplate(pkg);
     this.#heading.textContent = `${pkg}  ·  (new class)`;
     delete this.#heading.dataset.changed;
-    this.#editing = null;
 '.
-		'    this.#classEditing = { mode: ''new'', klass: null, package: pkg, definition: template, comment: NEW_CLASS_COMMENT };
+		'    this.#editing = null;
+    this.#classEditing = { mode: ''new'', klass: null, package: pkg, definition: template, comment: NEW_CLASS_COMMENT };
     this.#showClassEditor(template, NEW_CLASS_COMMENT, '''');
     const start = template.indexOf(NEW_CLASS_NAME);
     this.#headerEditor.setSelectionRange(start, start + NEW_CLASS_NAME.length);
@@ -6071,7 +6071,7 @@ customElements.define(''mt-browser'', MtBrowser);
 
 { #category : #assets }
 WebAssets class >> mtChangesJs [
-	"web/mt-changes.js, 24271 bytes, in 3 literals of at most 8192 bytes."
+	"web/mt-changes.js, 24300 bytes, in 3 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-changes>: the Changes view (ADR-035 K.3; the administrator''s decision D140; slice WS-MV2) and
 // the page''s log of the image''s one ordered stream of code changes, which the browser reads too.
@@ -6163,7 +6163,7 @@ export function changeSubject(change) {
   if (METHOD_KINDS.includes(kind)) {
     return `${change.class}${change.side === ''class'' ? '' class'' : ''''} >> ${change.selector}`;
   }
-  if (kind === ''packageDefined'' || kind === ''packageRemoved'') {
+  if (kind === ''packageDefined'' || kind === ''packageChanged'' || kind === ''packageRemoved'') {
     return `package ${change.class}`;
   }
   return String(change.class ?? '''');

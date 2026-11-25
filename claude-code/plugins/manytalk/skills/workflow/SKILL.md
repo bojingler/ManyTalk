@@ -73,8 +73,9 @@ build/                      git-ignored: the image and the server's files
   directory of the sources root with its `package.st`; its `#requires` name the kernel's packages
   (`Kernel-Objects`, `Kernel-Numbers`, `SUnit`, …) as they name each other.
 - **The application's packages** are the package directories under the sources root, and a
-  package defined through `define_package` joins them. `image_info` lists them
-  (`applicationPackages`); `list_packages` marks every package `application` or `kernel`.
+  package defined through `define_package` joins them at once (`remove_package` takes it out).
+  `image_info` lists them (`applicationPackages`), `run_tests` runs their tests by default;
+  `list_packages` marks every package `application` or `kernel`.
 - **The kernel is read-only.** Under a project the image refuses, before any effect, a change to a
   kernel method, class or package. An application may add *new* methods to a kernel class — a
   selector the class does not understand, not even by inheritance — filed under the extension
@@ -120,6 +121,7 @@ Which tool for what:
 | read code | `describe_class`, `method_source`, `export_tonel` |
 | add or change a method | `method_source` (for its `base`), then `save_method` |
 | add a class, change its header, make a new version | `describe_class` (for its `base`), `classify_class`, then `define_class` |
+| add a package, change its comment or `#requires` | `list_packages` (for its `base`), then `define_package`: `absent` defines, the base redefines, an argument left out keeps the package's own |
 | hear of other writers' changes | the notices heading the replies; `watch`, `unwatch`, `watch_changes` (section 10) |
 | remove code | `remove_method`, `remove_protocol`, `remove_class`, `remove_package`, then delete the file the reply names |
 | evaluate, look at objects | `open_workspace`, `evaluate`, `inspect`, `release`, `close_workspace` |
@@ -328,7 +330,8 @@ sandbox, and never something to get around: if one stops you, tell the user why.
 - **Every write carries its `base`**: the `base` `method_source` (for `save_method`,
   `remove_method`, each method of `remove_protocol`'s `bases` and of `define_class`'s
   `methods`), `describe_class` (for `define_class` of an existing class and `remove_class`) or
-  `list_packages` (for `remove_package`) answered — `absent` for something new. A target changed
+  `list_packages` (for `define_package` of an existing package and `remove_package`) answered —
+  `absent` for something new. A target changed
   since is refused `stale`: read it again, merge, and write on the new base. Each write's reply
   answers the new base.
 - **Replacing another writer's version asks the user.** When the target's latest change is not

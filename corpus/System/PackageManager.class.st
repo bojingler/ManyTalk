@@ -17,8 +17,8 @@ boundaries (§28.3: each advances the code-modification epoch under its own publ
 direct Behavior >> addSelector:withMethod: or removeSelector: from application code — the tests'
 fixtures use them — stays legal and safe outside me; I serialise compound changes, and every
 change I apply is published to SystemChangeNotifier (ADR-021 C.7): #methodAdded, #methodChanged,
-#methodRemoved from addSelector:withMethod: and removeSelector:; #packageDefined and
-#packageRemoved from my registry; #classDefined, #classChanged, #classVersioned and
+#methodRemoved from addSelector:withMethod: and removeSelector:; #packageDefined,
+#packageChanged (since slice WS-K42) and #packageRemoved from my registry; #classDefined, #classChanged, #classVersioned and
 #classRemoved for the classes.
 
 One method save, end to end (C.2): in my turn (1) Compiler compile: source in: C classified: cat
@@ -110,8 +110,15 @@ dictionary in my init turn at boot, and the packages defined at run time as Pack
 their own (#immutable policies, ADR-012, ADR-014). A class is created into an existing package
 only, its PACKAGE slot naming it, so classNamesInPackage: and the package removal's check see it;
 a package removal refuses a package with classes bound to their names or one another package
-requires. packageNames, packageNamed:, includesPackage:, classNamesInPackage:, versionOf: and
-appliedCount are requests. I load no parcel (the staged-conformance statement, ADR-021 A.2:
+requires. Since slice WS-K42 (ADR-035 K.4 item 3) a PackageDefinition that redefines
+(redefining:requires:comment:) replaces the record of a package the registry holds — its
+requirements and its comment, its policies kept — and publishes #packageChanged, or answers
+#noChange when the record would stay as it is; notFound for a package the registry does not hold,
+refused for a requirement it does not hold or one that would make the package require itself (a
+cycle, requirementCycleOf:through:); a workspace's evaluation is refused any redefinition before
+its request (CodeChangeConflict, redefinitionConflictOfEvaluation:), and a package's prior state
+carries its comment (priorStateOfPackage:). packageNames, packageNamed:, includesPackage:,
+classNamesInPackage:, versionOf: and appliedCount are requests. I load no parcel (the staged-conformance statement, ADR-021 A.2:
 parcels are M10's).
 
 The selector index (ADR-022 J row 7; slice WS-E9.1). implementorsOf: aSymbol answers the classes
@@ -262,10 +269,11 @@ PackageManager class >> apply: aCodeChange ifRefused: aBlock [
 
 { #category : #private }
 PackageManager class >> conflictOfEvaluation: aCodeChange [
-	"Why a workspace's evaluation may not make aCodeChange — a method's save or removal whose method another writer changed last (SystemChangeNotifier conflictOfEvaluationIn:selector:), since slice WS-MV3b (WS-MV3's follow-up 1) a class's definition, new version, header change or removal over a class another writer changed last, or one of whose methods another writer changed last — the methods a definition brings are installed by my private sequence, past the install point's check —, and a package's removal over such a class of it (conflictOfEvaluationForName:methods:) —, or nil."
+	"Why a workspace's evaluation may not make aCodeChange — a method's save or removal whose method another writer changed last (SystemChangeNotifier conflictOfEvaluationIn:selector:), since slice WS-MV3b (WS-MV3's follow-up 1) a class's definition, new version, header change or removal over a class another writer changed last, or one of whose methods another writer changed last — the methods a definition brings are installed by my private sequence, past the install point's check —, and a package's removal over such a class of it (conflictOfEvaluationForName:methods:) —, since the review of slice WS-K42 (M1) any redefinition of a package's record (redefinitionConflictOfEvaluation:) —, or nil."
 	| kind class behavior selector |
 	kind := aCodeChange kind.
 	(#(#classSave #classUpdate #classRemoval #packageRemoval) includes: kind) ifTrue: [ ^ self classConflictOfEvaluation: aCodeChange ].
+	(kind == #packageDefinition and: [ aCodeChange redefines ]) ifTrue: [ ^ self redefinitionConflictOfEvaluation: aCodeChange ].
 	(kind == #methodSave or: [ kind == #methodRemoval ]) ifFalse: [ ^ nil ].
 	class := Smalltalk at: aCodeChange className asSymbol ifAbsent: [ nil ].
 	(class notNil and: [ class isClass ]) ifFalse: [ ^ nil ].
@@ -275,6 +283,13 @@ PackageManager class >> conflictOfEvaluation: aCodeChange [
 		ifFalse: [ [ (Parser parseMethod: aCodeChange source) selector ] on: Error do: [ :error | error return: nil ] ].
 	selector isNil ifTrue: [ ^ nil ].
 	^ SystemChangeNotifier conflictOfEvaluationIn: behavior selector: selector asSymbol
+]
+
+{ #category : #private }
+PackageManager class >> redefinitionConflictOfEvaluation: aPackageDefinition [
+	"conflictOfEvaluation: for a package's redefinition (the review of slice WS-K42, M1): a workspace's evaluation or test run never redefines a package's record — before the slice it could change no record of a package that exists, and the notifier keeps no writer of a record to ask by —, so that its own apply: cannot replace another writer's record, the image's own (D143) or, under a project, the kernel's unasked; define_package on the base list_packages answered does, and asks the user. Answers the refusal's text, or nil outside such an evaluation."
+	ChangeJournal isWorkspaceEvaluation ifFalse: [ ^ nil ].
+	^ 'an evaluation or a test run in an MCP workspace does not redefine the package ', aPackageDefinition name printString, ': redefine its comment or requirements with define_package on the base list_packages answered, which asks the user where another writer changed it last'
 ]
 
 { #category : #private }
@@ -865,7 +880,7 @@ PackageManager >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil 
 
 { #category : #journal }
 PackageManager >> priorStateOf: aCodeChange [
-	"The state of aCodeChange's target before the apply, as the change journal records it (ADR-035 J.3: the method's source or absent, the class definition, the package record; WS-RJ1 hashes it): for a method save or removal the source of the method the side defines under the selector — read from the save's source with the in-image Parser — or #absent; for a class change the class bound to the name described by its definition's deciding parts (priorStateOfClass:) or #absent; for a package change { #package. name. requires } or #absent. A value: Symbols, Strings, Integers and read-only Arrays of them."
+	"The state of aCodeChange's target before the apply, as the change journal records it (ADR-035 J.3: the method's source or absent, the class definition, the package record; WS-RJ1 hashes it): for a method save or removal the source of the method the side defines under the selector — read from the save's source with the in-image Parser — or #absent; for a class change the class bound to the name described by its definition's deciding parts (priorStateOfClass:) or #absent; for a package change { #package. name. requires. comment } or #absent (priorStateOfPackage:; the comment since the review of slice WS-K42, n1). A value: Symbols, Strings, Integers, nil and read-only Arrays of them."
 	| kind |
 	kind := aCodeChange kind.
 	(kind == #methodSave or: [ kind == #methodRemoval ]) ifTrue: [
@@ -887,7 +902,7 @@ PackageManager >> priorStateOf: aCodeChange [
 	(kind == #packageDefinition or: [ kind == #packageRemoval ]) ifTrue: [
 		^ (packages at: aCodeChange name ifAbsent: [ nil ])
 			ifNil: [ #absent ]
-			ifNotNil: [ :record | { #package. record name. record requires asArray } asReadOnlyCopy ] ].
+			ifNotNil: [ :record | self priorStateOfPackage: record ] ].
 	^ #absent
 ]
 
@@ -922,7 +937,7 @@ PackageManager >> staleTextOf: aCodeChange expected: anExpectation now: aStateTe
 
 { #category : #journal }
 PackageManager >> expectationOf: aTargetKey [
-	"A request (the class side's): an expectation list's entry for the target, its state and, for a class, its comment, read in this one turn."
+	"A request (the class side's): an expectation list's entry for the target, its state and, for a class, its comment, read in this one turn (a package's comment is part of its state, priorStateOfPackage:)."
 	| state parts class |
 	state := self stateTextOf: aTargetKey.
 	parts := aTargetKey substrings: ' '.
@@ -966,7 +981,7 @@ PackageManager >> stateTextOf: aTargetKey [
 	(kind = 'package' and: [ parts size = 2 ]) ifTrue: [
 		^ ChangeJournal textOfState: ((packages at: (parts at: 2) asSymbol ifAbsent: [ nil ])
 			ifNil: [ #absent ]
-			ifNotNil: [ :record | { #package. record name. record requires asArray } asReadOnlyCopy ]) ].
+			ifNotNil: [ :record | self priorStateOfPackage: record ]) ].
 	^ 'absent'
 ]
 
@@ -998,6 +1013,12 @@ PackageManager >> commentOfTargetOf: aCodeChange [
 	class := self boundClassNamed: name.
 	class isNil ifTrue: [ ^ nil ].
 	^ class comment ifNil: [ '' ]
+]
+
+{ #category : #journal }
+PackageManager >> priorStateOfPackage: aPackage [
+	"A package record's state, for the journal and an expectation (priorStateOf:, stateTextOf:): { #package. name. requires. comment } — its requirements and, since the review of slice WS-K42 (n1), its comment, which a redefinition changes, so that a replayed redefinition is refused where either changed since its entry was made."
+	^ { #package. aPackage name. aPackage requires asArray. aPackage comment } asReadOnlyCopy
 ]
 
 { #category : #journal }
@@ -1083,8 +1104,10 @@ PackageManager >> applyMethodRemoval: aMethodRemoval [
 PackageManager >> applyPackageDefinition: aPackageDefinition [
 	"ADR-021 C.6: the definition joins the registry as a Package record — its policies #immutable,
 	code written in the image being ADR-012's and ADR-014's — and #packageDefined is published; a
-	name already defined or a requirement the registry does not know is refused."
+	name already defined or a requirement the registry does not know is refused. A redefinition
+	is applyPackageRedefinition:'s (slice WS-K42)."
 	| name |
+	aPackageDefinition redefines ifTrue: [ ^ self applyPackageRedefinition: aPackageDefinition ].
 	name := aPackageDefinition name.
 	(packages includesKey: name)
 		ifTrue: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' is already defined' ].
@@ -1099,6 +1122,72 @@ PackageManager >> applyPackageDefinition: aPackageDefinition [
 		comment: aPackageDefinition comment).
 	applied := applied + 1.
 	^ self publish: #packageDefined for: name
+]
+
+{ #category : #applying }
+PackageManager >> applyPackageRedefinition: aPackageDefinition [
+	"Slice WS-K42 (ADR-035 K.4 item 3: define_package of an existing package): the record of the
+	package the registry holds is replaced by one of the definition's requirements and comment and
+	the record's own policies — a package of the image may be #classic, and its code was compiled
+	so —, and #packageChanged is published; a record that would stay as it is answers #noChange,
+	publishing nothing. notFound for a package the registry does not hold; refused, before
+	effect, for a requirement the registry does not hold or one that would make the package
+	require itself, the cycle named."
+	| name record cycle |
+	name := aPackageDefinition name.
+	record := packages at: name ifAbsent: [ ^ CodeChangeRefusal tag: #notFound text: 'no package named ', name printString, ': a redefinition changes a package the registry holds (define it first)' ].
+	aPackageDefinition requires do: [ :each |
+		(packages includesKey: each)
+			ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' would require the unknown package ', each printString ] ].
+	cycle := self requirementCycleOf: name through: aPackageDefinition requires.
+	cycle isNil ifFalse: [
+		^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' would require itself: ', (self textOfRequirementPath: cycle), ' (#requires is the load order, which a cycle cannot have)' ].
+	(record requires asArray = aPackageDefinition requires asArray and: [ record comment = aPackageDefinition comment ])
+		ifTrue: [ ^ CodeChangeResult kind: #noChange named: name epoch: RuntimeDiagnostics codeModificationEpoch ].
+	packages at: name put: (Package
+		name: name
+		requires: aPackageDefinition requires
+		temporaries: record temporaries
+		classVariables: record classVariables
+		comment: aPackageDefinition comment).
+	applied := applied + 1.
+	^ self publish: #packageChanged for: name
+]
+
+{ #category : #applying }
+PackageManager >> requirementCycleOf: aName through: someNames [
+	"The cycle the requirements someNames would give the package aName — the names from aName
+	through its requirements back to aName, a read-only Array of Symbols, { aName. aName } when it
+	would require itself — or nil: whether aName can be reached from someNames along the
+	registry's requirements (slice WS-K42)."
+	| seen |
+	seen := Set new.
+	someNames do: [ :each |
+		(self requirementPathFrom: each to: aName seen: seen) ifNotNil: [ :path | ^ ({ aName }, path) asReadOnlyCopy ] ].
+	^ nil
+]
+
+{ #category : #applying }
+PackageManager >> requirementPathFrom: aName to: aTarget seen: aSet [
+	"The names from aName along the registry's requirements to aTarget, an Array, or nil; aSet the
+	names already walked, so that every package is walked once."
+	aName == aTarget ifTrue: [ ^ { aTarget } ].
+	(aSet includes: aName) ifTrue: [ ^ nil ].
+	aSet add: aName.
+	((packages at: aName ifAbsent: [ nil ]) ifNil: [ #() ] ifNotNil: [ :record | record requires ]) do: [ :each |
+		(self requirementPathFrom: each to: aTarget seen: aSet) ifNotNil: [ :path | ^ { aName }, path ] ].
+	^ nil
+]
+
+{ #category : #applying }
+PackageManager >> textOfRequirementPath: somePackageNames [
+	"A requirement path in words: Shapes requires Geometry, which requires Shapes."
+	| text |
+	text := StringBuilder new.
+	somePackageNames doWithIndex: [ :each :index |
+		index = 1 ifFalse: [ text nextPutAll: (index = 2 ifTrue: [ ' requires ' ] ifFalse: [ ', which requires ' ]) ].
+		text nextPutAll: each asString ].
+	^ text contents
 ]
 
 { #category : #applying }

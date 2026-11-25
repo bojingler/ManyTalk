@@ -3,8 +3,9 @@
 code.definePackage, code.removePackage, code.defineClass and code.removeClass): kind is the
 SystemChange kind the manager published for the change (#methodAdded, #methodChanged,
 #methodRemoved, #packageDefined, #packageRemoved; since slice WS-C8.2 #classDefined,
-#classChanged, #classVersioned and #classRemoved; C.7) — or #noChange for a header change that
-changed nothing, which publishes nothing —, className, side and selector address what changed as
+#classChanged, #classVersioned and #classRemoved; C.7; since slice WS-K42 #packageChanged) — or
+#noChange for a header change or a package's redefinition that changed nothing, which publishes
+nothing —, className, side and selector address what changed as
 SystemChange does — for a package kind className is the package's name, side and selector nil —,
 category is the installed method's protocol (nil for anything but a save), epoch the
 code-modification epoch read after the change (§28.3; the change record the subscribers receive
@@ -99,8 +100,9 @@ CodeChangeResult >> sequence [
 { #category : #accessing }
 CodeChangeResult >> kind [
 	"The SystemChange kind the manager published: #methodAdded, #methodChanged, #methodRemoved,
-	#packageDefined, #packageRemoved, #classDefined, #classChanged, #classVersioned or
-	#classRemoved — or #noChange for a header change that changed nothing (nothing published)."
+	#packageDefined, #packageChanged, #packageRemoved, #classDefined, #classChanged,
+	#classVersioned or #classRemoved — or #noChange for a header change or a package's
+	redefinition that changed nothing (nothing published)."
 	^ kind
 ]
 

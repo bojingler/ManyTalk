@@ -8,12 +8,21 @@ packages holds for the packages the image was built from, WS-B7.1) and #packageD
 published; a name the registry already holds, or a requirement it does not, answers the refusal
 refused and changes nothing. I am a value of Symbols, Strings and a read-only Array of Symbols,
 which crosses every boundary as data (the Array keeps me from the reference-free mark of ADR-016
-§2)."
+§2).
+
+Since slice WS-K42 (ADR-035 K.4 item 3: define_package of an existing package) I also redefine a
+package in place: redefining:requires:comment: makes a definition whose redefines is true, which
+the manager's turn applies to a package its registry holds — notFound otherwise —, its record
+replaced by one of the requirements and the comment given and the policies the record had (a
+package of the image may be #classic), #packageChanged published. A requirement the registry does
+not hold, or one through which the package would require itself (a cycle, the package itself
+among them), is refused before effect. The requirements and the comment are given whole: a tool
+that keeps one of them reads it from the record first."
 Class {
 	#name : #PackageDefinition,
 	#superclass : #CodeChange,
 	#kind : #value,
-	#fields : [ #name, #requires, #comment ],
+	#fields : [ #name, #requires, #comment, #redefines ],
 	#category : 'System'
 }
 
@@ -29,7 +38,19 @@ PackageDefinition class >> name: aName requires: aCollectionOfNames comment: aSt
 		(each isSymbol or: [ each isString ]) ifFalse: [ ^ InvalidArgument signal: 'a package requirement is named by a Symbol' ].
 		each asSymbol ].
 	^ self basicNew
-		setName: aName asSymbol requires: requirements asReadOnlyCopy comment: aStringOrNil;
+		setName: aName asSymbol requires: requirements asReadOnlyCopy comment: aStringOrNil redefines: false;
+		complete
+]
+
+{ #category : #'instance creation' }
+PackageDefinition class >> redefining: aName requires: aCollectionOfNames comment: aStringOrNil [
+	"The redefinition of the existing package aName names (slice WS-K42): its record's
+	requirements become aCollectionOfNames and its comment aStringOrNil, its policies kept.
+	InvalidArgument as for name:requires:comment:."
+	| definition |
+	definition := self name: aName requires: aCollectionOfNames comment: aStringOrNil.
+	^ self basicNew
+		setName: definition name requires: definition requires comment: definition comment redefines: true;
 		complete
 ]
 
@@ -40,10 +61,11 @@ PackageDefinition class >> name: aName [
 ]
 
 { #category : #initialization }
-PackageDefinition >> setName: aName requires: anArray comment: aStringOrNil [
+PackageDefinition >> setName: aName requires: anArray comment: aStringOrNil redefines: aBoolean [
 	name := aName.
 	requires := anArray.
-	comment := aStringOrNil
+	comment := aStringOrNil.
+	redefines := aBoolean
 ]
 
 { #category : #accessing }
@@ -70,6 +92,13 @@ PackageDefinition >> comment [
 ]
 
 { #category : #accessing }
+PackageDefinition >> redefines [
+	"Whether I redefine a package the registry holds (redefining:requires:comment:) rather than
+	define a new one."
+	^ redefines == true
+]
+
+{ #category : #accessing }
 PackageDefinition >> temporaries [
 	"The temporaries policy of a package defined in the image (ADR-012 §6): #immutable."
 	^ #immutable
@@ -88,7 +117,7 @@ PackageDefinition >> applyIn: aPackageManager [
 
 { #category : #printing }
 PackageDefinition >> printOn: aStream [
-	aStream nextPutAll: 'PackageDefinition('; print: name.
+	aStream nextPutAll: (self redefines ifTrue: [ 'PackageDefinition(redefining ' ] ifFalse: [ 'PackageDefinition(' ]); print: name.
 	requires isEmpty ifFalse: [ aStream nextPutAll: ' requires '; print: requires ].
 	aStream nextPut: $)
 ]

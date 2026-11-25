@@ -39,6 +39,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- A package's comment and requirements change through the tools (ADR-035 K.4 item 3; slice
+  WS-K42). `define_package` on the base `list_packages` answered for an existing package redefines
+  it — its comment and its `#requires`, an argument left out keeping the package's own, `null`
+  removing the comment — and writes its `package.st`, where it took `absent` alone and a hand edit
+  of `package.st` was reported as `filesChanged`. It is a code change like the others: the base is
+  checked and compared again in the package manager's turn, the notices' gate holds it, another
+  writer's record is replaced only on the user's word, and without a project a package the image
+  was built with is the image's own code (D143). A requirement no package meets, a requirement
+  cycle and, under a project, a kernel package are refused before effect; the reply carries the
+  package's new base, a definition's too. A workspace's evaluation or test run is refused any
+  redefinition of a package through its own `PackageManager apply:` (`CodeChangeConflict`, pointing
+  to `define_package`), as before the change it could alter no existing package's record; a
+  replay of a redefinition is refused where the package's requirements or comment changed since
+  (a package's prior state in the change journal now carries its comment). The record of a redefinition is the new change kind
+  `packageChanged` (`SystemChange`, the notices — with the record and its base —, the change
+  journal's lines, which say `redefines`, the browser's `code.changed`); the browser's
+  `code.definePackage` takes `redefine: true` for it, which the page does not send.
 - "Replace, and don't ask again for this session" (ADR-035 K.4 as amended; the administrator's
   decision D145; slice WS-MV7). The approval of an overwrite asked for a Claude Code session offers
   a third choice, in the dialog and in the browser page (in the page alone under `--approve-in
@@ -559,6 +576,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- A package defined through `define_package` under a project is the application's at once
+  (ADR-035 B.4; slice WS-K42): `image_info`'s `applicationPackages` names it and `run_tests`
+  without a package runs its tests, in the front process's default selection and in the list it
+  forwards to a workspace's evaluator, and `remove_package` takes it out again. Before, it joined
+  them only at the next start. The sources writer's names, which every session asks, follow the
+  definitions and removals through the tools, and a package of the project's that was removed is
+  the application's again as soon as it is defined again, by the tools or an evaluation; while no
+  package of that name exists, the tools' refusals for it read `kernel`.
 - A start by hand after a crash (`manytalk mcp --project . < /dev/null`) no longer ends the
   recovered session before a reply carried its offer (slice WS-RJ2; WS-CC2's finding): such a stop
   keeps the session, and the next start recovers to the same unit and offers the same entries.

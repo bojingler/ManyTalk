@@ -505,6 +505,13 @@ The workflow skill teaches it; this is its outline (ADR-035 F).
   at every turn's end, snapshots the project's files into the change journal (section 11).
 - **A stop or a crash** loses the image's state alone — objects, workspaces, handles, changes made
   by evaluation; the next start is a fresh image from the files (F.5).
+- **Packages**: `define_package` with the base `absent` defines one and writes its `package.st`;
+  on the base `list_packages` answered it redefines an existing package's comment and requirements
+  (an argument left out keeps the package's own; `null` removes the comment), refusing a
+  requirement no package meets and a requirement cycle, and asking you first when another writer
+  changed the package last. A package defined so is the application's at once: `image_info` lists
+  it among the project's packages and `run_tests` runs its tests by default; `remove_package`
+  takes it out again (slice WS-K42).
 - **Kernel code is read-only** under a project: a change to a kernel method, class or package is
   refused before effect, with the fix in its text; a new method on a kernel class is filed under
   an extension category of an application package (`*Greetings`) and lands in
@@ -871,7 +878,10 @@ name (`Behavior primDefine:`, `primBind`, `primUpdate:`, `Smalltalk at:put:`, `r
 `ValueClass named:…`, and its own `PackageManager apply:` of a class definition, a header change, a
 class's or a package's removal), or replace a class one of whose methods another writer changed
 last, is refused with `CodeChangeConflict` naming the class, the global or the method; Claude
-changes it with `define_class` or `remove_class`, which ask you. An actor an evaluation spawns
+changes it with `define_class` or `remove_class`, which ask you. Since slice WS-K42 an evaluation
+is refused any redefinition of a package's record (`PackageManager apply:` of `PackageDefinition
+redefining:…`): `define_package` on the package's base does it, and asks you where another writer
+changed the package last. An actor an evaluation spawns
 changes code for that evaluation in every turn, and so does a future or a task it starts: their
 installs are checked as the evaluation's own. A method the workspace itself changed last, the
 image's build and a recovery are not affected; the notices still tell every other workspace of what
@@ -880,13 +890,15 @@ build loaded and nobody changed since — without a project every package the im
 under a project every package that is not the application's — is refused to an evaluation that would
 replace or remove one of its methods or change, rebind or remove one of its classes or globals,
 naming it "the image's own code"; `save_method`, `define_class` and `remove_class` ask you, the
-dialog naming the build (under a project the kernel's code is refused to the tools anyway, B.5). New
+dialog naming the build, and since slice WS-K42 so do `define_package` and `remove_package` of such a
+package's record (under a project the kernel's code is refused to the tools anyway, B.5). New
 methods on its classes stay free, and the application's code follows the rules above.
 
 **Notices.** When another writer changes something a workspace registered, the next reply to a
 call naming that workspace begins with `Notices:` — what changed, who changed it (the browser by
 its session, a workspace by its number, an evaluation) and when, and for a method its source now,
-within 2 000 characters, and its new base — before the call's own result. A notice is delivered
+within 2 000 characters, and its new base — for a class its definition, for a package defined or
+redefined its record (requirements and comment) — before the call's own result. A notice is delivered
 once a reply carrying it was sent whole within what Claude Code passes to the model: a successful
 reply within 45 000 characters (Claude Code saves one over 50 000 to a file), an error reply —
 the gate's refusal among them — within 9 500 (Claude Code keeps an error text over about 11 000

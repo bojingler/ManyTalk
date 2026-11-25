@@ -2172,6 +2172,82 @@ ToolSessionTest >> testDefinesAndRemovesAPackage [
 ]
 
 { #category : #'tests - class editing' }
+ToolSessionTest >> testRedefinesAPackagesRequirementsAndComment [
+	"Slice WS-K42 (ADR-035 K.4 item 3; ADR-021 C.6): code.definePackage with redefine true redefines a package the registry holds — the comment alone, its requirements kept; the requirements alone, its comment kept; the comment removed with null —, each answering { name, epoch, change } with packageChanged and its package.st written, named under written; the same record again is noChange, nothing written. Refused before effect, the record as it was: notFound for a package the registry does not hold, an unknown requirement, a requirement cycle (named), inside a transaction (TransactionEffectError); badRequest for a mistyped redefine or requires. Without redefine a name the registry holds stays refused, so that the browser's New package… never redefines one."
+	| files session package other path var reply var refusal var record |
+	files := RecordingFiles new.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	package := self scratchPackageIn: session.
+	path := '/sources/', package, '/package.st'.
+	reply := (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'comment'. 'Redefined by ToolSessionTest.' })) at: 'result'.
+	self assert: { package. 'packageChanged'. { package, '/package.st' } } equals: { reply at: 'name'. reply at: 'change'. reply at: 'written' }.
+	self assert: (reply at: 'epoch') isInteger.
+	self assert: ((files textAt: path) beginsWith: '"Redefined by ToolSessionTest."').
+	self assert: ((files textAt: path) includesSubstring: '#requires : [ #''Kernel-Objects'' ]').
+	reply := (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'requires'. #('Kernel-Objects' 'Kernel-Collections') })) at: 'result'.
+	self assert: 'packageChanged' equals: (reply at: 'change').
+	self assert: ((files textAt: path) includesSubstring: '#requires : [ #''Kernel-Objects'', #''Kernel-Collections'' ]').
+	self assert: ((files textAt: path) beginsWith: '"Redefined by ToolSessionTest."').
+	record := PackageManager packageNamed: package asSymbol.
+	self assert: { #(#'Kernel-Objects' #'Kernel-Collections'). 'Redefined by ToolSessionTest.'. #immutable } equals: { record requires asArray. record comment. record temporaries }.
+	reply := (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'requires'. #('Kernel-Objects' 'Kernel-Collections'). 'comment'. 'Redefined by ToolSessionTest.' })) at: 'result'.
+	self assert: 'noChange' equals: (reply at: 'change').
+	self deny: (reply includesKey: 'written').
+	reply := (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'comment'. nil })) at: 'result'.
+	self assert: 'packageChanged' equals: (reply at: 'change').
+	self assert: (PackageManager packageNamed: package asSymbol) comment isNil.
+	self assert: ((files textAt: path) beginsWith: 'Package {').
+	"The refusals, each before effect."
+	other := (self freshName: 'K42Requiring') asString.
+	self ask: session op: 'code.definePackage' args: (self args: { 'name'. other. 'requires'. { package } }).
+	refusal := self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'requires'. { 'Kernel-Objects'. other } })).
+	self assert: 'refused' equals: (refusal at: 'tag').
+	self assert: ((refusal at: 'text') includesSubstring: package, ' requires ', other, ', which requires ', package).
+	refusal := self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'requires'. #('No-Such-Package') })).
+	self assert: 'refused' equals: (refusal at: 'tag').
+	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. (self freshName: 'K42Absent') asString. 'redefine'. true }))) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. 'yes' }))) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'requires'. 'Kernel-Objects' }))) at: 'tag').
+	self assert: 'refused' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'comment'. 'Not redefined.' }))) at: 'tag').
+	connection queue: (Json render: (Dictionary new at: 'id' put: 1; at: 'op' put: 'code.definePackage'; at: 'args' put: (self args: { 'name'. package. 'redefine'. true. 'comment'. 'In a transaction.' }); yourself)).
+	Transaction atomic: [ session step ].
+	refusal := self errorOf: connection sentObjects last.
+	self assert: { 'refused'. 'TransactionEffectError' } equals: { refusal at: 'tag'. refusal at: 'reason' }.
+	record := PackageManager packageNamed: package asSymbol.
+	self assert: { #(#'Kernel-Objects' #'Kernel-Collections'). nil } equals: { record requires asArray. record comment }.
+	self ask: session op: 'code.removePackage' args: (self args: { 'name'. other }).
+	self ask: session op: 'code.removePackage' args: (self args: { 'name'. package })
+]
+
+{ #category : #'tests - project' }
+ToolSessionTest >> testUnderAProjectTheApplicationsPackagesFollowItsDefinitions [
+	"Slice WS-K42 (ADR-035 B.4, B.5): under a project a package defined at run time joins the application's names at its definition — the session and the test runs' default see it at once — and leaves them with its removal; redefined, its package.st is written; a package of the kernel is never redefined (refused, kernel) and never joins the names, and a name of the host's leaves them only once the registry no longer holds it."
+	| files session writer package var reply forwarded |
+	files := RecordingFiles new.
+	session := self projectSessionOver: files.
+	self assertRefusedKernel: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. 'Kernel-Objects'. 'redefine'. true. 'comment'. 'Redefined by ToolSessionTest.' })).
+	self deny: (PackageManager packageNamed: #'Kernel-Objects') comment = 'Redefined by ToolSessionTest.'.
+	self assertRefusedKernel: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. 'Examples-ProgrammingModel'. 'redefine'. true. 'requires'. #() })).
+	self assert: #(#'Web-Tools') equals: session applicationPackages.
+	package := self scratchPackageIn: session.
+	self assert: { #'Web-Tools'. package asSymbol } equals: session applicationPackages asArray.
+	forwarded := (Json parse: (session forwardedTestRun: Dictionary new id: 7)) at: 'args'.
+	self assert: { 'Web-Tools'. package } equals: (forwarded at: 'application') asArray.
+	reply := (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'comment'. 'The application''s, redefined.' })) at: 'result'.
+	self assert: { 'packageChanged'. { package, '/package.st' } } equals: { reply at: 'change'. reply at: 'written' }.
+	self assert: ((files textAt: '/sources/', package, '/package.st') beginsWith: '"The application''s, redefined."').
+	self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }).
+	self assert: #(#'Web-Tools') equals: session applicationPackages asArray.
+	writer := SourcesWriter on: '/sources' files: files applicationPackages: #(#'Web-Tools').
+	writer noteApplicationPackage: 'Kernel-Numbers'.
+	writer noteApplicationPackage: (self freshName: 'K42NotHeld').
+	writer forgetApplicationPackage: 'Web-Tools'.
+	writer syncPackage: 'Kernel-Numbers'.
+	self assert: #(#'Web-Tools') equals: writer applicationPackages asArray
+]
+
+{ #category : #'tests - class editing' }
 ToolSessionTest >> testWritesTheSourcesOfClassAndPackageChanges [
 	"Under manytalk serve --sources-dir (ADR-021 D.6; slice WS-E8.2) the session asks its sources writer — here a SourcesWriter over RecordingFiles, a plain object — after every class and package change: code.definePackage writes the package.st, code.defineClass writes the new class's file whole, a header change rewrites its header in place and a new version the whole file, each reply naming the file under written; code.removeClass and code.removePackage write nothing and warn, naming the file and the directory to delete by hand."
 	| files session package name path var reply text |
@@ -2500,6 +2576,40 @@ ToolSessionTest >> testADurableSessionAnswersWhileItsEvaluationRuns [
 	self assert: own notNil.
 	self assert: { pid. session number. session evaluatorName }
 		equals: { own at: 'pid'. own at: 'session'. own at: 'evaluator' }
+]
+
+{ #category : #'tests - durable sessions' }
+ToolSessionTest >> testATabsPackageRedefinitionIsRecordedAsItsOtherChanges [
+	"The review of slice WS-K42, n3 (D144: every tab of the page is one writer, the browser): a tab's code.definePackage with redefine — a durable session as manytalk serve makes one, the page's path — is recorded under the tab's writer, browser session N, as the same tab's code.save is, and no other writer than another tab's."
+	| session queue package records |
+	session := self durableSessionOn: connection.
+	queue := SharedQueue new: 256.
+	package := (self freshName: 'K42Tab') asString.
+	SystemChangeNotifier flush.
+	SystemChangeNotifier subscribe: queue reference.
+	[ session announce: false.
+	connection queue: (Json render: (Dictionary new at: 'id' put: 1; at: 'op' put: 'code.definePackage'; at: 'args' put: (self args: { 'name'. package. 'requires'. #('Kernel-Objects') }); yourself)).
+	connection queue: (Json render: (Dictionary new at: 'id' put: 2; at: 'op' put: 'code.definePackage'; at: 'args' put: (self args: { 'name'. package. 'redefine'. true. 'comment'. 'Redefined by a tab.' }); yourself)).
+	connection queue: (self saveRequest: 3 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolTabWriter ^ 1' category: nil epoch: nil).
+	self serve: session until: [ (self reply: 3 on: connection) notNil ].
+	SystemChangeNotifier flush ]
+		ensure: [
+			SystemChangeNotifier unsubscribe: queue reference.
+			session finish ].
+	records := OrderedCollection new.
+	[ queue isEmpty ] whileFalse: [ records add: queue next ].
+	[ | redefined saved |
+	self assert: 'packageChanged' equals: (((self reply: 2 on: connection) at: 'result') at: 'change').
+	redefined := records detect: [ :each | each kind == #packageChanged and: [ each className == package asSymbol ] ] ifNone: [ nil ].
+	saved := records detect: [ :each | each kind == #methodAdded and: [ each selector == #toolTabWriter ] ] ifNone: [ nil ].
+	self assert: redefined notNil.
+	self assert: saved notNil.
+	self assert: 'browser session ', session number printString equals: redefined writer.
+	self assert: saved writer equals: redefined writer.
+	self deny: (SystemChangeNotifier isAnotherWriter: redefined writer than: 'browser session 5') ]
+		ensure: [
+			(ToolSessionEditFixture includesSelector: #toolTabWriter) ifTrue: [ ToolSessionEditFixture removeSelector: #toolTabWriter ].
+			PackageManager apply: (PackageRemoval name: package asSymbol) ifRefused: [ :each | each ] ]
 ]
 
 { #category : #'tests - durable sessions' }

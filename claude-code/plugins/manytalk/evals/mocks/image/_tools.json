@@ -816,16 +816,16 @@
     "readOnlyHint": false,
     "title": "Define a package"
    },
-   "description": "Define a new package and write its package.st; base is absent (a package that appeared meanwhile is refused as stale).",
+   "description": "Define a package, or redefine one that exists, and write its package.st. base is absent for a new package, or the base list_packages answered for one that exists, whose requirements and comment the call replaces, an argument left out keeping the package's own: a package changed since is refused as stale, and one another writer changed last is replaced only when the user approves it. Under a project a kernel package is never redefined. Answers the package's new base.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
      "base": {
-      "description": "absent: the package is new.",
+      "description": "absent for a new package, or the base list_packages answered.",
       "type": "string"
      },
      "comment": {
-      "description": "Optional: the package comment.",
+      "description": "Optional: the package comment; left out, a redefinition keeps it, null removes it.",
       "type": "string"
      },
      "name": {
@@ -833,7 +833,7 @@
       "type": "string"
      },
      "requires": {
-      "description": "Optional: the packages it requires.",
+      "description": "Optional: the packages it requires; left out, a redefinition keeps them.",
       "items": {
        "type": "string"
       },

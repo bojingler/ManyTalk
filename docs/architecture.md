@@ -1829,8 +1829,9 @@ refused by the primitive) and answers a `CodeChangeResult` (`kind`, `className`,
 (`ToolSession`, WS-E8.1) are one `apply:` each. The primitives stay individually atomic (§28.3), so
 a direct `addSelector:withMethod:` outside the manager stays legal; every change the manager applies
 is published to `SystemChangeNotifier` as the direct path publishes it, the package operations as
-`#packageDefined` and `#packageRemoved` (C.7). Inside a transaction the request is refused before
-effect (ADR-019 H.4). The class changes the manager applies since slice WS-C8.2 — a class defined
+`#packageDefined` and `#packageRemoved` (C.7) — and since slice WS-K42 a package's redefinition in
+place (its requirements and comment, ADR-035 K.4 item 3) as `#packageChanged`. Inside a
+transaction the request is refused before effect (ADR-019 H.4). The class changes the manager applies since slice WS-C8.2 — a class defined
 at run time, the classifier, new versions, removal — and the browser that sends every change are
 §9's. Beside the manager, `Kernel-Shared` gained the facilities of D19's forms (ADR-021 F.1,
 F.2): `WriteOnce`, the once form's cell — unbound until a first store that wins by one `Transaction

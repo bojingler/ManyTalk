@@ -2159,7 +2159,9 @@ B.7; the administrator's decision D119, questions 3 to 5).
   applicationPackages:` as a literal Array of Symbols; the `SourcesWriter` holds them
   (`applicationPackages`, `mayWrite:`). A package defined at run time counts as the application's:
   it is the application's when it is no package the image was built with (`Smalltalk packages`),
-  so the set needs no state that changes.
+  so the set needs no state that changes. *Amended by slice WS-K42 (2026-11-25):* the rules still
+  need none, but the names the writer answers — `image_info`'s, `run_tests`' default — now follow
+  the tools' definitions and removals (its implementation notes below).
 - **The writer's confinement and B.5's refusals.** The `SourcesWriter` writes the files of an
   application package alone: a kernel class's own file is left alone when an application's
   extension of it changes, a kernel package's `package.st` is a warning. `ToolSession` asks the
@@ -4648,7 +4650,9 @@ last commit); these notes 13:54. A.4 is amended above as built.
 7. *The hook's answer is the hook's JSON*, `{}` when nothing changed — the no-op output of the
    hooks page — rather than no content, so that the hook never reads an empty answer as a failure.
 8. *`define_package` takes `base: "absent"`*: a package that exists is refused by the manager
-   anyway; `remove_package`'s base comes from `list_packages`.
+   anyway; `remove_package`'s base comes from `list_packages`. *Amended by slice WS-K42
+   (2026-11-25):* on the base `list_packages` answered, `define_package` redefines an existing
+   package — its comment and requirements — as K.4 item 3 has it (its implementation notes below).
 9. *The watch option is a string*, `on` or `off`, without `options` (which keeps a plugin from
    loading before Claude Code v2.1.271); the binary takes `true` and `false` too and a placeholder
    left unexpanded as `off`, so that the server starts all the same.
@@ -6086,3 +6090,200 @@ failed); `cargo test -p manytalk` for the unit tests (127), `--test mcp` (18), `
 (40), `--test journal` (7) and `--test supervisor` (17); clippy for macOS and
 `x86_64-pc-windows-msvc`, rustdoc, rustfmt; `tools/plugin_check.py` (10 of 10); `manytalk lint
 corpus`; `tools/docs_check.py`; `cli_doc_check`; `web/embed.py --check`.
+
+## Implementation notes of slice WS-K42 (2026-11-25)
+
+Two findings of an application session that works on its project through the tools: no tool changed
+a package once defined — `define_package` took `base: "absent"` alone (WS-MV3's departure 8), so a
+package's comment and `#requires` were edited by hand, which the server then reported as
+`filesChanged` —, and a package defined during a run joined `image_info`'s `applicationPackages` and
+`run_tests`' default set only at the next start, although B.4 counts it as the application's. Both
+complete what this record states (K.4 item 3 names "`define_package` of an existing package" among
+the writes that carry a base); no decision of the administrator was needed. Begun 08:14 on main
+31ed66a5; these notes 08:43.
+
+**What was built.**
+
+- **`define_package` on the package's base redefines it** (`McpEndpoint >> definePackage:`). The
+  base is the one `list_packages` answers; `absent` defines a new package as before, and `absent`
+  for a package that exists stays refused `stale`. On a base the endpoint checks it
+  (`refusesBase:of:for:`), asks the user where another writer changed the record last
+  (`approves:targets:yours:`, the dialog's difference from their record to the one the call would
+  leave, `proposedRecordOf:for:`), and asks `code.definePackage` with `redefine: true` under the
+  expectation it read before the check (`expectationsOf:`), so that the manager's turn compares the
+  record once more. The reply carries the package's new base, and since this slice a definition's
+  reply does too. The gate holds the call as every write (it was among K.4 item 2's tools already).
+- **`code.definePackage { …, redefine: true }`** (`ToolSession >> redefinePackage:args:id:`): under
+  a project a kernel package is refused (`kernel`, B.5); `requires` or `comment` absent keeps the
+  record's value (`null` requires nothing, or removes the comment), read from the record just before
+  the request; one `PackageManager apply:` of `PackageDefinition redefining:requires:comment:`; the
+  answer `{ name, epoch, change }`; after a change the `package.st` is written (`syncPackage:`).
+  Without `redefine` a name the registry holds stays refused, so the browser's New package… — which
+  sends no `redefine` — never redefines one; its calls are unchanged.
+- **The manager's turn** (`PackageManager >> applyPackageRedefinition:`): notFound for a package the
+  registry does not hold; refused, before effect, for a requirement it does not hold or one that
+  would make the package require itself (`requirementCycleOf:through:`, the cycle named: "Shapes
+  requires Geometry, which requires Shapes"); the record replaced by one of the given requirements
+  and comment and the record's own policies — a package of the image may be `#classic` —;
+  `#noChange` when the record would stay as it is (no record, no journal entry, no file written).
+  Inside a transaction the request is refused as every request to the manager is.
+- **A package's state carries its comment** (`PackageManager >> priorStateOfPackage:`; since the
+  review, n1, below): the journal's prior state of a package and the expectation a write carries
+  were `{ #package. name. requires }`, so a comment changed between a base's check and the turn, or
+  since a journal entry was made, would have passed; both are now `{ #package. name. requires.
+  comment }`.
+- **The application's packages follow the tools** (`SourcesWriter >> noteApplicationPackage:`,
+  `forgetApplicationPackage:`). The writer stays the one source of the names, which every session
+  asks before every change and for `test.run`'s default (the front's own and the list it forwards to
+  a workspace's evaluator), and `image_info` reads through its session. Under a project a package
+  joins the names when its `package.st` is written after a definition or a redefinition
+  (`syncPackage:`) and leaves them with its removal (`packageRemoved:`). The host's names are kept
+  apart (`project`), so that a project's package removed and defined again joins again.
+- **The tests.** `PackageManagerTest >> testAPackageIsRedefinedInPlaceThroughTheManager` (the record
+  replaced, the policies kept, `#packageChanged` published, `#noChange`, notFound, an unknown
+  requirement, a cycle through another package and the package itself, a transaction, the value);
+  `ToolSessionTest >> testRedefinesAPackagesRequirementsAndComment` (the comment alone, the
+  requirements alone, the comment removed, `noChange`, the `package.st` each time, every refusal, a
+  call without `redefine` refused) and
+  `testUnderAProjectTheApplicationsPackagesFollowItsDefinitions` (a kernel package refused, the
+  names and the forwarded list after a definition and a removal, a kernel package and an unknown one
+  never joining); `McpEndpointTest >> testDefinePackageOnItsBaseRedefinesIt` (both redefinitions,
+  the stale and mistyped bases, the manager's refusals, a kernel package under a project, workspace
+  B's notice — `packageChanged`, who, the record, the base — and A's none, a comment changed after
+  the check refused in the turn), `testRedefiningAnotherWritersPackageAsksTheUser` (the dialog's
+  difference, keep, replace on the retry; a package the image was built with asking without a
+  project, the dialog naming the build) and
+  `testTheApplicationsPackagesFollowDefinePackageAndRemovePackage` (`image_info` and `run_tests`'
+  default after `define_package` and after `remove_package`);
+  `McpJournalTest >> testAPackagesRedefinitionIsALineThatSaysSo`; the host's
+  `journal::read::tests::a_packages_redefinition_is_its_latest_change`.
+
+**The change kind: `#packageChanged`, a new one.** A redefinition is a package's record changed in
+place, as `#classChanged` is a header's change in place beside `#classDefined`. Publishing
+`#packageDefined` again would have told every consumer that a package came into being that was there
+already: the dependency registry would notify the workspaces that registered the package's classes
+(`CodeAspect`: a definition touches the record, the packages, the classes and the package; a
+redefinition touches the record, the packages and the package, its classes being as they were), the
+notices would read "defined" for a package Claude may have just read, and the journal's latest
+writers could not tell a definition from a change. The new kind needed: `SystemChange` (`kinds`,
+`advancesOf:` — no epoch advance, as the other package kinds —, `isPackageChange`), `CodeAspect`,
+the notices (`wordsOfChange:` "redefined"; a package's definition or redefinition now carries the
+record's text and its base, `addPackageVersionOf:`), the journal (`McpJournal` writes `redefines:
+true` into the `packageDefinition` line of a redefinition and nothing into a definition's, so old
+lines read as before; the replay maps it to `redefine`, `argumentsOfChange:`; the host's reader
+takes the key and an installed `packageChanged` record, and names the latest writer of a redefined
+package with that kind), and the page (`CLASS_KINDS`, `PACKAGE_KINDS` and `changeSubject` in `web/`,
+their mirror in `tools/browser_check.py`, `WebAssets` regenerated: a tree refresh, as a package's
+definition gets).
+
+**Why no new route is open to an evaluation** (WS-MV6, the re-check of 2026-11-24 23:37; corrected
+after the review, below). The new change form is one: a workspace's evaluation, through its own
+`PackageManager apply:` of `PackageDefinition redefining:…`, changed the record of another
+workspace's package unasked, a package the image was built with, and under a project a kernel
+package's, which the tool refuses — before the slice an evaluation changed no existing package's
+record. It is refused now, before the request, at the class-level checks of an evaluation's changes
+(`PackageManager class >> redefinitionConflictOfEvaluation:`, `CodeChangeConflict` pointing to
+`define_package`), as its removal of the image's class is. The notifier's set of the application's
+packages (`SystemChangeNotifier applicationPackages:`, which the host's setup sends and a
+workspace's evaluation is refused) is not touched, and need not grow: its one use,
+`isImagePackage:`, counts as the image's own code only a package the image was built with
+(`Smalltalk packages`), so a package defined at run time is never the image's code whatever the set
+holds. The names that grow are the sources writer's, and they grow only on the front's own path — a
+definition or redefinition through `ToolSession` asks `syncPackage:`, a removal `packageRemoved:` —
+and only within what is already true: a name joins only for a package the registry holds that is the
+application's anyway (one the host named, or one that is no package the image was built with), and
+leaves only once the registry no longer holds it; a name of the host's joins again as soon as the
+registry holds its package again, however it was defined (`rejoinProjectPackages`, the review's n2).
+So whoever sends the writer those requests changes, for a package the registry holds, no decision of
+the kernel's rules — `ToolSession >> isKernelPackage:among:` and the writer's `mayWrite:` treat
+every package of the host's and every run-time package as the application's, as before the slice,
+and a package of the kernel never joins —, only the report and the default selection of tests. The
+one difference is a package of the host's while the registry holds none of that name, after its
+removal: the tools then take the name for the kernel's, so that a refusal for a package that does
+not exist reads `kernel` rather than `notFound`. No request was added to the notifier's protocol;
+the writer's new methods only add or drop names under those guards.
+
+**Readings, each with its reason.**
+
+1. *The redefinition is a `PackageDefinition` that says so* (`redefines`), not a new code change
+   class: the manager's one dispatch stays `applyPackageDefinition:`, and the journal's line stays a
+   `packageDefinition` whose reader needed one optional key. Its requirements and comment are given
+   whole — the session fills an absent argument from the record —, so the journal holds the record
+   the change made and a replay remakes it exactly.
+2. *An absent argument keeps, `null` clears.* The tool's schema lets `null` through for any type;
+   `requires: null` (or `[]`) requires nothing, `comment: null` removes the comment.
+3. *A package the image was built with is the image's own code without a project* (D143, extended to
+   a package's record: `McpEndpoint >> isImagePackageRecord:`), so its redefinition through the
+   tools — and its removal, which `remove_package` already guarded by the same approval — asks the
+   user, the dialog naming the build, as `define_class` of such a class does; an evaluation is
+   refused any redefinition (the review's M1). Under a project none asks: the kernel's records are
+   refused before effect (B.5) and the application's are its own; asking first would have the user
+   approve a write that is then refused.
+4. *The plain definition's answer is unchanged* (`{ name, epoch }`): the browser and its tests read
+   it so; the redefinition's adds `change`.
+5. *A package defined by an evaluation's own `PackageManager apply:` does not join the names*: no
+   file is written for it (F.3), and the names follow what the tools wrote. It is the application's
+   for B.5's rules all the same — and since the review (n2) a name of the host's it defines again
+   joins them again, so that it is never the kernel's while it exists.
+6. *A package's record changed on disk is still not taken in* (WS-MV5's `adopt_changes` and the
+   page's Load from disk… leave `package.st` to a restart): a redefinition of a package whose
+   `package.st` differs on disk is refused `conflict` like any write of a target whose file changed.
+   Left as it was.
+
+Checks (2026-11-25 08:52; targeted, the integrator's batch runs `scripts/check.sh`): `Mcp-Server`
+(109), `Web-Tools` (147) and `Web-Server` (103) under the reference and the parallel executor, 0
+failed; `Kernel-Tests`' `PackageManagerTest`, `PackageTest`, `SystemChangeNotifierTest`,
+`CodeRegistryTest` and `ClassDefinitionTest` under both (105 each, 0 failed); the image suite once
+on a fresh image (2 073 tests: 1 943 passed, 130 skipped, 0 failed); `cargo test -p manytalk` for
+the unit tests (128), `--test mcp` (18) and `--test journal` (7); clippy, rustdoc and rustfmt for
+`manytalk`; `manytalk lint corpus`; `tools/plugin_check.py` (10 of 10, its generated files written);
+`tools/docs_check.py`; `cli_doc_check`; `web/embed.py --check`; `test_browser_check`.
+
+### After the review (2026-11-25 09:41)
+
+The independent review of 44d87f12 (merge after M1), each finding with its fix:
+
+- **M1, an evaluation redefined a package's record unasked.** `conflictOfEvaluation:` listed no
+  `#packageDefinition`, so a workspace's evaluation could `PackageManager apply:` a redefinition of
+  another workspace's package (`#packageChanged`), of `Kernel-Tests` without a project — the image's
+  own code by reading 3 — and of `Kernel-Objects` under a project, which the tool refuses as the
+  kernel's. A workspace's evaluation or test run is now refused any redefinition before its request
+  (`PackageManager class >> redefinitionConflictOfEvaluation:`, `CodeChangeConflict` pointing to
+  `define_package`), unconditionally: the notifier keeps no writer of a package's record to ask by,
+  and before the slice no evaluation changed an existing package's record at all. An evaluation's
+  definition of a new package stays its own.
+  `McpEndpointTest >> testAnEvaluationDoesNotRedefineAPackagesRecord` (another workspace's package,
+  `Kernel-Tests`, the image class's removal as the control, a new package allowed) and
+  `testAnEvaluationDoesNotRedefineAKernelPackagesRecordUnderAProject`, the review's probes.
+- **n1, a replay's prior state left out the comment.** A replayed comment-only redefinition would
+  have overwritten a comment changed since. A package's state is now `{ #package. name. requires.
+  comment }` (`priorStateOfPackage:`), in the journal's prior state and in a write's expectation
+  alike, so the replay is refused `stale` where either differs; the expectation's own comment entry
+  for packages, which this slice had added, is gone (a class's is unchanged). A journal line of a
+  package change written before this fix names the older state and is refused on replay.
+  `McpJournalTest >> testAReplayedRedefinitionExpectsTheRecordsComment`.
+- **n2, a removed package of the host's.** Made right where it exists: a name of the host's that a
+  removal dropped joins the writer's names again as soon as the registry holds its package again —
+  defined again through the tools or by an evaluation's own `apply:` —, checked when the names are
+  asked (`SourcesWriter >> rejoinProjectPackages`, a request to the registry only while such a name
+  is missing), and the writer writes its files meanwhile (`mayWrite:`). Stated exactly where it does
+  not: while the registry holds no package of that name, the tools take the name for the kernel's
+  (the class comment and "Why no new route" above).
+  `McpEndpointTest >> testAProjectsPackageRemovedIsTheApplicationsAgainOnceDefinedAgain`, the
+  review's third probe.
+- **n3, the tab's path and the replay end to end.** A tab's `code.definePackage` with `redefine` is
+  recorded under the tab's writer, `browser session N`, as the same tab's `code.save` is — the
+  writer every tab's change carries, which the notifier and the endpoint take as the browser's
+  (D144) —: nothing to fix.
+  `ToolSessionTest >> testATabsPackageRedefinitionIsRecordedAsItsOtherChanges` over a durable
+  session; `tests/journal.rs`
+  `a_packages_redefinition_is_replayed_only_while_its_record_is_as_it_was` (a redefinition, the
+  crash, `replay_entry` refused while the comment differs and applied once the record is as it was,
+  the `package.st` written again).
+
+Checks of the fixes (2026-11-25 09:49): `Mcp-Server` (113), `Web-Tools` (148) and `Web-Server`
+(103) under the reference and the parallel executor, 0 failed; `Kernel-Tests`' package and change
+tests under both (105 each, 0 failed); the image suite once on a fresh image (2 078 tests: 1 948
+passed, 130 skipped, 0 failed); `cargo test -p manytalk` for the unit tests (128), `--test mcp`
+(18) and `--test journal` (8); clippy, rustdoc and rustfmt for `manytalk`; `manytalk lint corpus`;
+`tools/plugin_check.py` (10 of 10); `tools/docs_check.py`; `cli_doc_check`; `web/embed.py --check`.
