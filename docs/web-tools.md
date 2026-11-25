@@ -311,7 +311,9 @@ closes it. A retired version is not found: Find class finds the class a name is 
 listed (*References to Foo · 3 methods*), the methods that refer to the selected class: those whose
 literal frame, or one of their blocks', holds the class's global binding (`code.references`) — on
 the class side too, the references being the class's —; a line browses its method, More pages, the
-list is asked for again after every change, as the method menu's lists are.
+list is asked for again after every change, as the method menu's lists are. After them, marked
+retired (*bound to a removed Foo*), come the methods still compiled against a removed class of the
+name, with the text that saving one again with its source rebinds it (slice WS-K43).
 
 The classes' **Hierarchy** shows the package's classes indented under their superclasses; a
 superclass of another package is shown **greyed**, with its package, where it places its
@@ -1538,9 +1540,18 @@ global, compared by identity; ADR-021 B.2, C.3), as `code.senders` finds a selec
 by a walk of the session's own bracketed by the code-modification epoch and repeated when a
 modification came between: `{ name, total, from, limit, methods }`, sorted, paged and rendered as
 `code.senders`' are. The binding is the class's whichever side the browser shows; a name used as a
-Symbol (`#Foo`, `Smalltalk at: #Foo`) is no reference. `notFound` for a name no class is bound to (a
-retired version: its name finds another class or none), `badRequest` for a missing or empty name or
-a mistyped `from` or `limit`. `code.removeProtocol { class, side, protocol, selectors? }` removes
+Symbol (`#Foo`, `Smalltalk at: #Foo`) is no reference. Since slice WS-K43 (ADR-021 C.6; §28.6.2,
+§28.6.6) the walk — a primitive's over the class table, `Behavior methodsHoldingBindingsNamed:`,
+which copies no method dictionary and no frame — answers apart the methods whose frame holds a
+*retired* binding of the name instead: the binding of a class removed since, which keeps its value
+for the code compiled against it, where a class defined again under the name has a binding of its
+own (a new version rebinds the name's binding in place, so the code compiled before it refers to the
+new version and is among `methods`). They come, only when there are any, as `retired` — paged by the
+same `from` and `limit`, each a row with `retiredVersion { name, version, identityHash }` of the
+removed class —, `retiredTotal` and `retiredText`, which says that saving such a method again with
+its source rebinds it; nothing rebinds it by itself. `notFound` for a name no class is bound to and
+no method holds a retired binding of (a retired version: its name finds another class or none),
+`badRequest` for a missing or empty name or a mistyped `from` or `limit`. `code.removeProtocol { class, side, protocol, selectors? }` removes
 every method of the side filed under the protocol (`Behavior >> selectorsInProtocol:`; `as yet
 unclassified` the methods without a category), in selector order, each one `PackageManager apply:`
 of a `MethodRemoval` as `code.removeMethod` applies it — its `#methodRemoved` change record and
@@ -1582,7 +1593,9 @@ WS-E8.2 the saved method's boundary-capture warnings (`MethodCompiler warningsFo
 compiler's analysis of slice A13's rule — a block literal sent to a boundary operation that captures
 a `var` cell without a snapshot or `self` of an identity class —, worded as `eval.evaluate` words
 its own, `line 1:13: the block of #future captures self; …`; only a source with a block literal is
-analysed, over the boundary declarations of the selectors it sends). Its error tags, each refusing
+analysed, over the boundary declarations of the selectors it sends), and since slice WS-K43 the
+warning of a class-side method that overrides what the class says of itself (`name`, `package` and
+the others `code.defineClass` warns of). Its error tags, each refusing
 before any effect: `compileFailed { line, column, text }` (the compiler's position and message;
 `line` and `column` `null` when the message carries no position), `stale { epoch }` (the method
 changed since the page loaded it; `epoch` is the epoch of that change, with which a second save
@@ -1751,7 +1764,7 @@ C.3–C.7; §28.3, §28.6.1–28.6.6, §1.10):
                           "identityHash": 2381757 } ] }
 
 { "id": 46, "op": "code.removeClass", "args": { "name": "Point2" } }
-{ "id": 46, "result": { "epoch": 1260 } }
+{ "id": 46, "result": { "epoch": 1260, "retiredReferences": 0 } }
 
 { "id": 47, "op": "code.removePackage", "args": { "name": "Shapes" } }
 { "id": 47, "result": { "name": "Shapes", "epoch": 1260 } }
@@ -1780,7 +1793,12 @@ inside a transaction, `badRequest`. `code.defineClass { package, definition, com
 methods? }` answers D.1's `{ name, kind, version, epoch }` — the class's name, its kind (`identity`,
 `value`, `abstract`), its number among the versions of its name, the code-modification epoch after
 the change — with `change`, what happened (`classDefined`, `classVersioned`, `classChanged`,
-`noChange`), and `package`, the class's package after it:
+`noChange`), and `package`, the class's package after it. Since slice WS-K43 a definition or a new
+version warns of a class side that overrides `name`, `class`, `isClass`, `isMeta`, `instanceSide`,
+`package`, `category`, `comment` or `superclass` — legal, never refused: the tools read the class's
+own state without a message to it (`Behavior nameOf:`, `classOf:`, `packageOf:` and kin), the
+superclass excepted — and, with their count and the fix, of the methods still bound to a removed
+class of the name:
 
 - a header whose name no class is bound to **defines a class** of any kind — an identity, a value,
   an abstract value or an exception class — into `package` (a package of the registry, never
@@ -1811,9 +1829,11 @@ from a new version (named as the properties), a header change's properties with 
 class-side `initialize` stored a fresh identity object (ADR-011 E.3, abandoned: the text adds that a
 class defined at run time holds only shareable data in its class-side bindings, C.8),
 `InvalidDeclaration` for a header the class-definition primitives refuse, `TransactionEffectError`
-inside a transaction —, and `badRequest`. `code.removeClass { name }` answers `{ epoch }`: the name
-is unbound (`Smalltalk removeKey:`, `classRemoved`) and the class retired, still linked, listed by
-`code.classes` with its mark; refused with `package` for a class of the kernel's packages and with
+inside a transaction —, and `badRequest`. `code.removeClass { name }` answers `{ epoch,
+retiredReferences }`: the name is unbound (`Smalltalk removeKey:`, `classRemoved`) and the class
+retired, still linked, listed by `code.classes` with its mark; `retiredReferences` counts the methods
+that still refer to it and keep it (since slice WS-K43, §28.6.2), with a warning naming the fix when
+there are any; refused with `package` for a class of the kernel's packages and with
 the subclasses' names for a class with subclasses bound to their names; `notFound` for a name no
 class is bound to. `code.definePackage { name, requires?, comment? }` answers `{ name, epoch }`: the
 package joins the registry with the `#immutable` policies of code written in the image

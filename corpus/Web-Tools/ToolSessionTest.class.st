@@ -2227,7 +2227,7 @@ ToolSessionTest >> testAClassWhoseClassSideOverridesNameIsEditedByItsDefinedName
 			self args: { 'side'. 'class'. 'source'. 'name ^ ''' , other , ''''. 'category'. 'accessing' }.
 			self args: { 'side'. 'instance'. 'source'. 'size ^ 1'. 'category'. 'accessing' } } })) at: 'result'.
 	self assert: { name. 'classDefined'. { package , '/' , name , '.class.st' } } equals: { reply at: 'name'. reply at: 'change'. reply at: 'written' }.
-	self assert: ((reply at: 'warnings') anySatisfy: [ :each | each includesSubstring: name , ' class >> name overrides the name the class answers' ]).
+	self assert: ((reply at: 'warnings') anySatisfy: [ :each | each includesSubstring: name , ' class >> name overrides name: the class may answer another name than ' , name ]).
 	self deny: ((reply at: 'warnings') anySatisfy: [ :each | each includesSubstring: 'no class named' ]).
 	self assert: other equals: (Smalltalk at: name asSymbol) name.
 	self assert: name asSymbol equals: (Behavior nameOf: (Smalltalk at: name asSymbol)).
@@ -2251,7 +2251,7 @@ ToolSessionTest >> testAClassWhoseClassSideOverridesNameIsEditedByItsDefinedName
 	self assert: ((files textAt: path) includesSubstring: name , ' >> double [').
 	reply := self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'class'. 'source'. 'name ^ ''' , other , 'Again'''. 'category'. 'accessing' }).
 	self assert: (reply includesKey: 'result') description: (Json render: reply).
-	self assert: (((reply at: 'result') at: 'warnings') anySatisfy: [ :each | each includesSubstring: name , ' class >> name overrides the name the class answers' ]).
+	self assert: (((reply at: 'result') at: 'warnings') anySatisfy: [ :each | each includesSubstring: name , ' class >> name overrides name: the class may answer another name than ' , name ]).
 	self assert: other , 'Again' equals: (Smalltalk at: name asSymbol) name.
 	reply := self ask: session op: 'code.removeMethod' args: (self args: { 'class'. name. 'side'. 'class'. 'selector'. 'name' }).
 	self assert: (reply includesKey: 'result') description: (Json render: reply).
@@ -2263,6 +2263,76 @@ ToolSessionTest >> testAClassWhoseClassSideOverridesNameIsEditedByItsDefinedName
 		ensure: [
 			(Smalltalk includesKey: name asSymbol) ifTrue: [ self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }) ].
 			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testAClassSideOverrideOfItsOwnStateMisleadsNoTool [
+	"The review of slice WS-K43 (its m1; ADR-021 C.5, C.6; ADR-035 B.5; decision D6): a class whose class side overrides one of the messages that tell what a class is — isClass, isMeta, class, instanceSide, package (without a project and under one), comment, category — is defined, described, edited on both sides, its override removed and the class removed as any other, the tools reading its own state without a message to it (Behavior isClass:, isMeta:, classOf:, instanceSideOf:, packageOf:, commentOf:, categoryOf:): the reply warns of the override; the file is <package>/<name>.class.st with the class's own comment and category; code.class answers them; a save lands in the class or its metaclass, never in the class an override names, and is written to the class's own file; the removals succeed. The review's probes, made tests."
+	{ { 'isClass ^ false'. false }.
+	  { 'isMeta ^ true'. false }.
+	  { 'class ^ ToolSessionEditFixture class'. false }.
+	  { 'instanceSide ^ ToolSessionEditFixture'. false }.
+	  { 'package ^ #''Kernel-Tests'''. false }.
+	  { 'package ^ #''Kernel-Objects'''. true }.
+	  { 'comment ^ ''Fake comment.'''. false }.
+	  { 'category ^ #Elsewhere'. false } } do: [ :case |
+		self assertNoToolIsMisledBy: (case at: 1) underAProject: (case at: 2) ]
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> assertNoToolIsMisledBy: aSource underAProject: aBoolean [
+	"testAClassSideOverrideOfItsOwnStateMisleadsNoTool's one case: a class whose class side defines aSource, through a session with a sources writer — under a project confined to Web-Tools when aBoolean, in a scratch package otherwise."
+	| files var session var package name selector path var reply var class var text |
+	files := RecordingFiles new.
+	aBoolean
+		ifTrue: [
+			session := self projectSessionOver: files.
+			package := 'Web-Tools' ]
+		ifFalse: [
+			session := ToolSession on: connection.
+			session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+			package := self scratchPackageIn: session ].
+	name := (self freshName: 'K43Own') asString.
+	selector := (Parser parseMethod: aSource) selector.
+	path := '/sources/' , package , '/' , name , '.class.st'.
+	[ reply := self ask: session op: 'code.defineClass' args: (self args: {
+		'package'. package. 'definition'. self header: name keys: ', #superclass : #IdentityObject, #category : ''' , package , ''''.
+		'comment'. 'Real comment.'.
+		'methods'. { self args: { 'side'. 'class'. 'source'. aSource. 'category'. 'probing' } } }).
+	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
+	self assert: { package , '/' , name , '.class.st' } equals: ((reply at: 'result') at: 'written').
+	self assert: (((reply at: 'result') at: 'warnings') anySatisfy: [ :each | each beginsWith: name , ' class >> ' , selector , ' overrides ' , selector ]) description: aSource.
+	class := Smalltalk at: name asSymbol.
+	text := files textAt: path.
+	self assert: (text beginsWith: '"Real comment."') description: aSource.
+	self assert: (text includesSubstring: '#category : ''' , package , '''') description: aSource.
+	reply := (self ask: session op: 'code.class' args: (self args: { 'name'. name })) at: 'result'.
+	self assert: { name. package. package. 'Real comment.'. false } equals: { reply at: 'name'. reply at: 'package'. reply at: 'category'. reply at: 'comment'. reply at: 'retired' }.
+	reply := self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'instance'. 'source'. 'k43Double ^ 2'. 'category'. 'accessing' }).
+	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
+	self assert: { package , '/' , name , '.class.st' } equals: ((reply at: 'result') at: 'written').
+	reply := self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'class'. 'source'. 'k43Triple ^ 3'. 'category'. 'accessing' }).
+	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
+	self assert: { package , '/' , name , '.class.st' } equals: ((reply at: 'result') at: 'written').
+	self assert: (class includesSelector: #k43Double) description: aSource.
+	self assert: ((Behavior classOf: class) includesSelector: #k43Triple) description: aSource.
+	self deny: (ToolSessionEditFixture includesSelector: #k43Double).
+	self deny: ((Behavior classOf: ToolSessionEditFixture) includesSelector: #k43Triple).
+	self assert: ((files textAt: path) includesSubstring: name , ' >> k43Double [') description: aSource.
+	reply := self ask: session op: 'code.removeMethod' args: (self args: { 'class'. name. 'side'. 'class'. 'selector'. selector asString }).
+	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
+	self deny: ((Behavior classOf: class) includesSelector: selector).
+	reply := self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
+	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
+	self deny: (Smalltalk includesKey: name asSymbol) ]
+		ensure: [
+			(Smalltalk includesKey: name asSymbol) ifTrue: [
+				class := Smalltalk at: name asSymbol.
+				((Behavior classOf: class) includesSelector: selector) ifTrue: [ (Behavior classOf: class) removeSelector: selector ].
+				self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }) ].
+			self removeSelector: #k43Double from: ToolSessionEditFixture.
+			self removeSelector: #k43Triple from: (Behavior classOf: ToolSessionEditFixture).
+			aBoolean ifFalse: [ self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ] ]
 ]
 
 { #category : #'support - project' }

@@ -51,6 +51,12 @@ Class {
 	#category : 'Web-Tools'
 }
 
+{ #category : #constants }
+ToolSession class >> ownStateSelectors [
+	"The class-side selectors whose override the tools warn of (slice WS-K43 and its review): the messages that tell what a class is and where it belongs — its name, class, kind, sides, package, category and comment, which the tools read through Behavior's nameOf:, classOf:, isClass:, isMeta:, instanceSideOf:, packageOf:, categoryOf: and commentOf: instead, never by a message to the class —, and superclass, which they still send in places (the known limit of ADR-035's notes of slice WS-K43)."
+	^ #(#name #class #isClass #isMeta #instanceSide #package #category #comment #superclass)
+]
+
 { #category : #'instance creation' }
 ToolSession class >> on: aWebSocketConnection [
 	^ self basicNew setConnection: aWebSocketConnection
@@ -2021,7 +2027,7 @@ ToolSession >> pageArgumentsOf: args id: id [
 
 { #category : #'operations - references' }
 ToolSession >> classReferences: args id: id [
-	"code.references { name, from?, limit? } → { name, total, from, limit, methods: [{ class, side, selector, package, protocol }], retired?, retiredTotal?, retiredText? } (slice WS-E10.1): the browser's Class references — the methods of the classes bound to their names whose literal frame, or the literal frame of one of their blocks (nested ones included), holds the global binding of the class bound to name: Smalltalk bindingAt:, the object a compiled method's frame holds for a global, compared by identity (ADR-021 B.2, C.3). They are found as code.senders finds a selector's Symbol, by a walk of the session's own bracketed by the code-modification epoch (referencesTo:binding:), sorted by class, side and selector, paged as code.senders pages (pageArgumentsOf:id:) and rendered as its rows (methodRowOf:selector:). The binding is the class's whichever side the browser shows: a class-side method that names the class refers to it, and so does one that names its metaclass (Foo class sends class to the binding's value). A name used as a Symbol — #Foo, Smalltalk at: #Foo — is no reference. Since slice WS-K43 (ADR-021 C.5, C.6; section 28.6.2, 28.6.6) the same walk answers, apart, the methods whose frame or a block's holds a retired binding of the name instead (isRetiredBinding:of:current:): the binding of a class removed since, which keeps its value for the code compiled against it — a class defined again under the name has a binding of its own, which that code does not take; a new version rebinds the name's binding in place (C.5), so the code compiled before it refers to the new version and is among methods —, answered only when there are any: at most limit of them under retired, each a row with retiredVersion { name, version, identityHash } of the class its binding holds (retiredReferenceRowOf:), counted apart in retiredTotal, and retiredText saying that saving such a method again with its source rebinds it (retiredReferencesText:of:bound:); no method is rebound by itself (section 28.6.2). notFound for a name no class is bound to and no method holds a retired binding of (a retired version: its name finds another class or none); badRequest for a missing or empty name or a mistyped from or limit."
+	"code.references { name, from?, limit? } → { name, total, from, limit, methods: [{ class, side, selector, package, protocol }], retired?, retiredTotal?, retiredText? } (slice WS-E10.1): the browser's Class references — the methods of the classes bound to their names whose literal frame, or the literal frame of one of their blocks (nested ones included), holds the global binding of the class bound to name: Smalltalk bindingAt:, the object a compiled method's frame holds for a global, compared by identity (ADR-021 B.2, C.3). They are found as code.senders finds a selector's Symbol, by a walk of the session's own bracketed by the code-modification epoch (referencesTo:binding:), sorted by class, side and selector, paged as code.senders pages (pageArgumentsOf:id:) and rendered as its rows (methodRowOf:selector:). The binding is the class's whichever side the browser shows: a class-side method that names the class refers to it, and so does one that names its metaclass (Foo class sends class to the binding's value). A name used as a Symbol — #Foo, Smalltalk at: #Foo — is no reference. Since slice WS-K43 (ADR-021 C.5, C.6; section 28.6.2, 28.6.6) the same walk answers, apart, the methods whose frame or a block's holds a retired binding of the name instead (isRetiredBinding:of:current:): the binding of a class removed since, which keeps its value for the code compiled against it — a class defined again under the name has a binding of its own, which that code does not take; a new version rebinds the name's binding in place (C.5), so the code compiled before it refers to the new version and is among methods —, answered only when there are any: under retired, paged by the same from and limit as methods (the review of slice WS-K43: a page of either list is a page of both), each a row with retiredVersion { name, version, identityHash } of the class its binding holds (retiredReferenceRowOf:), counted apart in retiredTotal, and retiredText saying that saving such a method again with its source rebinds it (retiredReferencesText:of:bound:); no method is rebound by itself (section 28.6.2). notFound for a name no class is bound to and no method holds a retired binding of (a retired version: its name finds another class or none); badRequest for a missing or empty name or a mistyped from or limit."
 	| name page from limit class references entries retired rows last result |
 	name := self stringArgument: 'name' of: args.
 	(name isNil or: [ name isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.references needs the name of a class' ].
@@ -2046,7 +2052,7 @@ ToolSession >> classReferences: args id: id [
 		yourself.
 	retired isEmpty ifFalse: [
 		result
-			at: 'retired' put: ((retired copyFrom: 1 to: (limit min: retired size)) collect: [ :each | self retiredReferenceRowOf: each ]) asArray;
+			at: 'retired' put: ((from to: ((from + limit - 1) min: retired size)) collect: [ :index | self retiredReferenceRowOf: (retired at: index) ]) asArray;
 			at: 'retiredTotal' put: retired size;
 			at: 'retiredText' put: (self retiredReferencesText: retired size of: name bound: class notNil) ].
 	self reply: id result: result
@@ -2080,48 +2086,32 @@ ToolSession >> retiredReferenceCountOf: aName [
 
 { #category : #'operations - references' }
 ToolSession >> collectReferencesTo: aSymbol binding: aBindingOrNil into: bound retired: retired [
-	"Add to bound the { className. side. selector } of every method of a class bound to its name (linkedClasses less the retired versions), either side, whose literal frame or a block's holds aBindingOrNil, and to retired the { className. side. selector. class } of every one whose frame holds a retired binding of aSymbol instead (referenceIn:to:retired:)."
-	self linkedClasses do: [ :class |
+	"Add to bound the { className. side. selector } of every method of a class bound to its name (a retired version's methods left out), either side, whose literal frame or a block's holds aBindingOrNil, and to retired the { className. side. selector. class } of every one whose frame holds a retired binding of aSymbol instead (isRetiredBinding:of:current:), class the class that binding holds. The methods are those Behavior methodsHoldingBindingsNamed: answers — a primitive's walk over the class table that copies no method dictionary and no literal frame (the review of slice WS-K43: the walk in Smalltalk over those copies took about 0.4 s in a release build) —, each told by its behavior's own state (Behavior instanceSideOf:, isMeta:, nameOf:)."
+	| found |
+	found := Behavior methodsHoldingBindingsNamed: aSymbol.
+	1 to: found size by: 3 do: [ :index |
+		| behavior class binding |
+		behavior := found at: index.
+		binding := found at: index + 2.
+		class := Behavior instanceSideOf: behavior.
 		(self isRetiredClass: class) ifFalse: [
-			self methodsOf: class side: #instance referringTo: aSymbol binding: aBindingOrNil into: bound retired: retired.
-			self methodsOf: (Behavior classOf: class) side: #class referringTo: aSymbol binding: aBindingOrNil into: bound retired: retired ] ]
-]
-
-{ #category : #'operations - references' }
-ToolSession >> methodsOf: aBehavior side: aSide referringTo: aSymbol binding: aBindingOrNil into: bound retired: retired [
-	"Add to bound the { className. side. selector } of each of aBehavior's own methods (its method dictionary's snapshot) whose literal frame or a block's holds aBindingOrNil, and to retired the { className. side. selector. class } of each that holds a retired binding of aSymbol instead."
-	| name |
-	name := (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asSymbol.
-	aBehavior methodDictionary keysAndValuesDo: [ :selector :method |
-		(self referenceIn: method to: aBindingOrNil retired: aSymbol) ifNotNil: [ :found |
-			found == #bound
-				ifTrue: [ bound add: (Array with: name with: aSide with: selector) ]
-				ifFalse: [ retired add: (Array with: name with: aSide with: selector with: found) ] ] ]
-]
-
-{ #category : #'operations - references' }
-ToolSession >> referenceIn: aCompiledCode to: aBindingOrNil retired: aSymbol [
-	"What the literal frame of aCompiledCode — a CompiledMethod or a CompiledBlock —, or of one of its blocks, nested ones included, holds of the name aSymbol: #bound when it holds aBindingOrNil, compared by identity (CompiledMethod >> literals, a fresh copy of the frame: immediates, values, binding objects, the CompiledBlocks, literal Arrays, which are data and not looked into; ADR-021 B.2); otherwise the class a retired binding of aSymbol holds (isRetiredBinding:of:current:); otherwise nil."
-	| var retired |
-	retired := nil.
-	aCompiledCode literals do: [ :each |
-		(aBindingOrNil notNil and: [ each == aBindingOrNil ]) ifTrue: [ ^ #bound ].
-		each class == CompiledBlock
-			ifTrue: [
-				(self referenceIn: each to: aBindingOrNil retired: aSymbol) ifNotNil: [ :found |
-					found == #bound ifTrue: [ ^ #bound ].
-					retired := found ] ]
-			ifFalse: [ (self isRetiredBinding: each of: aSymbol current: aBindingOrNil) ifTrue: [ retired := each at: 2 ] ] ].
-	^ retired
+			| name side |
+			name := (Behavior nameOf: class) asSymbol.
+			side := (Behavior isMeta: behavior) ifTrue: [ #class ] ifFalse: [ #instance ].
+			binding == aBindingOrNil
+				ifTrue: [ bound add: (Array with: name with: side with: (found at: index + 1)) ]
+				ifFalse: [
+					(self isRetiredBinding: binding of: aSymbol current: aBindingOrNil)
+						ifTrue: [ retired add: (Array with: name with: side with: (found at: index + 1) with: (binding at: 2)) ] ] ] ]
 ]
 
 { #category : #'operations - references' }
 ToolSession >> isRetiredBinding: anObject of: aSymbol current: aBindingOrNil [
 	"Whether anObject, a literal of a compiled method's frame, is a retired binding of the name aSymbol (slice WS-K43; ADR-021 C.6, section 28.6.6): a global binding — the read-only { key. value } Array Smalltalk bindingAt: answers — of that key, whose value is a class of that defined name (Behavior nameOf:), other than aBindingOrNil, the name's bound binding. A removed class's binding is such a binding: Smalltalk removeKey: leaves it its value for the code that holds it."
-	^ (anObject isKindOf: Array)
+	^ anObject ~~ aBindingOrNil
+		and: [ (Behavior classOf: anObject) == Array
 		and: [ anObject size >= 2
 		and: [ (anObject at: 1) == aSymbol
-		and: [ anObject ~~ aBindingOrNil
 		and: [ (Behavior isClass: (anObject at: 2))
 		and: [ (Behavior nameOf: (anObject at: 2)) == aSymbol ] ] ] ] ]
 ]
@@ -2143,10 +2133,12 @@ ToolSession >> retiredReferenceRowOf: aQuadruple [
 { #category : #'operations - references' }
 ToolSession >> retiredReferencesText: anInteger of: aName bound: aBoolean [
 	"What code.references, code.defineClass and code.removeClass say of the anInteger methods that hold a retired binding of aName (slice WS-K43; ADR-021 C.6, section 28.6.2, 28.6.6): they still refer to a removed class of that name, which their compiled code keeps; nothing rebinds them by itself, and saving one again with its source compiles it against the class bound to the name — with aBoolean false none is bound yet: define the class first."
-	^ anInteger printString, (anInteger = 1 ifTrue: [ ' method refers' ] ifFalse: [ ' methods refer' ]), ' to a retired version of ', aName asString, ' — a class of that name removed since, whose binding their compiled code keeps (section 28.6.2, 28.6.6) —',
+	| one |
+	one := anInteger = 1.
+	^ anInteger printString, (one ifTrue: [ ' method refers' ] ifFalse: [ ' methods refer' ]), ' to a retired version of ', aName asString, ' — a class of that name removed since, whose binding ', (one ifTrue: [ 'its' ] ifFalse: [ 'their' ]), ' compiled code keeps (section 28.6.2, 28.6.6) —',
 		(aBoolean
-			ifTrue: [ ', not to the class bound to ', aName asString, ': save each again with its source to rebind it to the bound class (class_references lists them under retired)' ]
-			ifFalse: [ ': no class is bound to ', aName asString, ' now; once one is defined, save each again with its source to rebind it (class_references lists them under retired)' ])
+			ifTrue: [ ', not to the class bound to ', aName asString, ': save ', (one ifTrue: [ 'it' ] ifFalse: [ 'each' ]), ' again with its source to rebind it to the bound class (class_references lists ', (one ifTrue: [ 'it' ] ifFalse: [ 'them' ]), ' under retired)' ]
+			ifFalse: [ ': no class is bound to ', aName asString, ' now; once one is defined, save ', (one ifTrue: [ 'it' ] ifFalse: [ 'each' ]), ' again with its source to rebind it (class_references lists ', (one ifTrue: [ 'it' ] ifFalse: [ 'them' ]), ' under retired)' ])
 ]
 
 { #category : #'operations - references' }
@@ -3086,7 +3078,7 @@ ToolSession >> ledgerDiagnostics [
 
 { #category : #'operations - editing' }
 ToolSession >> save: args id: id [
-	"code.save { class, side, source, category, epoch? | absent? } (ADR-021 D.1, D.2, C.2; section 28.3; absent since slice WS-MV2, ADR-035 K.3: a New method pane's base — refused stale { exists: true } when the method exists by the manager's turn, applyExpectingAbsent:change:): one PackageManager apply: of a MethodSave (WS-C8.1). In the manager's turn the source is compiled as a method of the class or metaclass, the save is refused as stale when the method changed since the epoch the page read it at (any announced writer's change), and the method is installed through Behavior >> addSelector:withMethod:, which publishes the method dictionary's new version, advances the code-modification epoch and announces #methodAdded or #methodChanged; the answer is { selector, category, epoch, warnings } with the epoch read after the install. Every refusal comes before any effect and maps onto D.1's error tags (reply:refusal:): compileFailed { line, column, text }, stale { epoch }, refused { reason, properties } (a protected selector of a value class: ProtectedSemanticsError, section 1.10), notFound. A request the manager cannot be asked — inside a transaction, TransactionEffectError — is refused { reason, properties } here, and so, since slice WS-E8.2, are a save of the class side's generated initializeDeclaredBindings, which the class header derives (ADR-021 F.1; refusedDerived:), and a save addressed to a retired version (editableBehaviorFor:id:). warnings are the saved method's boundary-capture warnings since slice WS-E8.2 (methodWarningsFor:in:, MethodCompiler warningsFor:in:, worded as eval.evaluate words its own), and since slice WS-K43 a class-side name's warning that the tools go by the class's defined name (nameWarningsOf:in:). With a sources writer (manytalk serve --sources-dir) the class's Tonel files are rewritten after the install (writeSourcesOf:in:categories:into:): the reply gains written, and a file not written adds a sentence to warnings; the image keeps the change either way."
+	"code.save { class, side, source, category, epoch? | absent? } (ADR-021 D.1, D.2, C.2; section 28.3; absent since slice WS-MV2, ADR-035 K.3: a New method pane's base — refused stale { exists: true } when the method exists by the manager's turn, applyExpectingAbsent:change:): one PackageManager apply: of a MethodSave (WS-C8.1). In the manager's turn the source is compiled as a method of the class or metaclass, the save is refused as stale when the method changed since the epoch the page read it at (any announced writer's change), and the method is installed through Behavior >> addSelector:withMethod:, which publishes the method dictionary's new version, advances the code-modification epoch and announces #methodAdded or #methodChanged; the answer is { selector, category, epoch, warnings } with the epoch read after the install. Every refusal comes before any effect and maps onto D.1's error tags (reply:refusal:): compileFailed { line, column, text }, stale { epoch }, refused { reason, properties } (a protected selector of a value class: ProtectedSemanticsError, section 1.10), notFound. A request the manager cannot be asked — inside a transaction, TransactionEffectError — is refused { reason, properties } here, and so, since slice WS-E8.2, are a save of the class side's generated initializeDeclaredBindings, which the class header derives (ADR-021 F.1; refusedDerived:), and a save addressed to a retired version (editableBehaviorFor:id:). warnings are the saved method's boundary-capture warnings since slice WS-E8.2 (methodWarningsFor:in:, MethodCompiler warningsFor:in:, worded as eval.evaluate words its own), and since slice WS-K43 a class-side name's warning that the tools go by the class's defined name, since its review that of every one of the ownStateSelectors (overrideWarningsOf:in:). With a sources writer (manytalk serve --sources-dir) the class's Tonel files are rewritten after the install (writeSourcesOf:in:categories:into:): the reply gains written, and a file not written adds a sentence to warnings; the image keeps the change either way."
 	| behavior source category epoch absent categories outcome result |
 	behavior := self editableBehaviorFor: args id: id.
 	behavior isNil ifTrue: [ ^ self ].
@@ -3115,7 +3107,7 @@ ToolSession >> save: args id: id [
 		at: 'selector' put: outcome selector asString;
 		at: 'category' put: (outcome category ifNil: [ nil ] ifNotNil: [ :each | each asString ]);
 		at: 'epoch' put: outcome epoch;
-		at: 'warnings' put: outcome warnings asArray, (self methodWarningsFor: source in: behavior), (self nameWarningsOf: outcome selector in: behavior);
+		at: 'warnings' put: outcome warnings asArray, (self methodWarningsFor: source in: behavior), (self overrideWarningsOf: outcome selector in: behavior);
 		yourself.
 	self writeSourcesOf: outcome selector in: behavior categories: categories into: result.
 	self journalFilesOfResult: result change: outcome.
@@ -3759,7 +3751,7 @@ ToolSession >> describeClassification: aClassification [
 
 { #category : #'operations - class editing' }
 ToolSession >> defineClass: args id: id [
-	"code.defineClass { package, definition, comment?, newVersion?, methods?, absent? | base? } → { name, kind, version, epoch, change, package } (ADR-021 D.1, C.3–C.6; section 28.3, 28.6.1, 28.6.2; slice WS-E8.2; since slice WS-MV2, ADR-035 K.3, the editor's base: absent for a New class pane, refused stale { exists: true } when a class is bound to the header's name by the manager's turn — replyClassExists:name: —, base { definition, comment, state? } for the class pane over an existing class, refused stale { definition, comment, state } when the class's header or comment is no longer what the pane loaded — the header compared here, the deciding parts (state, which code.class answered) and the comment again in PackageManager's turn (classBaseOf:class:) — and stale { removed: true } when no class is bound to the name any more (replyClassStale:class:), so that none overwrites another writer's class unseen or makes a removed one again), one PackageManager apply: — the header read first (readHeader:id:), so that the session knows which change it is: a name bound to no class, or newVersion true, is a ClassSave package:definition:comment:newVersion:methods: — a new class of any kind defined into the package with its methods, every one compiled before anything is defined, or a new version of the class bound to the header's name, its methods recompiled from their sources against the new definition, the name rebound and the old class retired with its descriptor, domain and values (C.5) —; a name bound to a class without newVersion is the header change in place, a ClassUpdate (updateClass:header:definition:package:comment:methods:id:). methods are [{ side, source, category }] (methodTriplesOf:id:), side instance or class; comment null keeps the header's leading comment or the class's. The answer is D.1's { name, kind, version, epoch } — the class's name and kind (identity, value, abstract), its number among the versions of its name and the code-modification epoch after the change — with change, the change's kind (classDefined, classVersioned; classChanged or noChange for a header change), and package. Every refusal before effect, as reply:refusal: maps the manager's: compileFailed (a header that does not read, at its line and column; methods that do not compile, listed in the text), notFound (no such package, no class bound to a new version's name, no superclass), refused { reason, properties } (the kernel's packages, a bound name, the subclasses that keep a class from a new version — named as the properties —, a protected selector of a value class, a definition whose class-side initialize was abandoned with ADR-011 E.3's violation and ADR-021 C.8's sentence, an invalid declaration) with the classification of a refused header change or new version; refused inside a transaction; badRequest for a missing or mistyped argument. Under manytalk serve --sources-dir the class's Tonel files are rewritten afterwards (syncClass:categories:): the reply gains written and the writer's warnings, and a class moved to another package warns that its old file stays to be deleted by hand. Since slice WS-K43 a definition or a new version warns of a class side that defines name and of the methods that still hold a retired binding of the name, with their count and the fix (addClassWarningsOf:into:)."
+	"code.defineClass { package, definition, comment?, newVersion?, methods?, absent? | base? } → { name, kind, version, epoch, change, package } (ADR-021 D.1, C.3–C.6; section 28.3, 28.6.1, 28.6.2; slice WS-E8.2; since slice WS-MV2, ADR-035 K.3, the editor's base: absent for a New class pane, refused stale { exists: true } when a class is bound to the header's name by the manager's turn — replyClassExists:name: —, base { definition, comment, state? } for the class pane over an existing class, refused stale { definition, comment, state } when the class's header or comment is no longer what the pane loaded — the header compared here, the deciding parts (state, which code.class answered) and the comment again in PackageManager's turn (classBaseOf:class:) — and stale { removed: true } when no class is bound to the name any more (replyClassStale:class:), so that none overwrites another writer's class unseen or makes a removed one again), one PackageManager apply: — the header read first (readHeader:id:), so that the session knows which change it is: a name bound to no class, or newVersion true, is a ClassSave package:definition:comment:newVersion:methods: — a new class of any kind defined into the package with its methods, every one compiled before anything is defined, or a new version of the class bound to the header's name, its methods recompiled from their sources against the new definition, the name rebound and the old class retired with its descriptor, domain and values (C.5) —; a name bound to a class without newVersion is the header change in place, a ClassUpdate (updateClass:header:definition:package:comment:methods:id:). methods are [{ side, source, category }] (methodTriplesOf:id:), side instance or class; comment null keeps the header's leading comment or the class's. The answer is D.1's { name, kind, version, epoch } — the class's name and kind (identity, value, abstract), its number among the versions of its name and the code-modification epoch after the change — with change, the change's kind (classDefined, classVersioned; classChanged or noChange for a header change), and package. Every refusal before effect, as reply:refusal: maps the manager's: compileFailed (a header that does not read, at its line and column; methods that do not compile, listed in the text), notFound (no such package, no class bound to a new version's name, no superclass), refused { reason, properties } (the kernel's packages, a bound name, the subclasses that keep a class from a new version — named as the properties —, a protected selector of a value class, a definition whose class-side initialize was abandoned with ADR-011 E.3's violation and ADR-021 C.8's sentence, an invalid declaration) with the classification of a refused header change or new version; refused inside a transaction; badRequest for a missing or mistyped argument. Under manytalk serve --sources-dir the class's Tonel files are rewritten afterwards (syncClass:categories:): the reply gains written and the writer's warnings, and a class moved to another package warns that its old file stays to be deleted by hand. Since slice WS-K43 a definition or a new version warns of a class side that defines name — since the slice's review any of the ownStateSelectors — and of the methods that still hold a retired binding of the name, with their count and the fix (addClassWarningsOf:into:)."
 	| package text comment newVersion methods absent base definition bound categories oldPackage outcome result |
 	package := self stringArgument: 'package' of: args.
 	package isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.defineClass needs a package string: the package the class is in' ].
@@ -3826,33 +3818,37 @@ ToolSession >> defineClass: args id: id [
 
 { #category : #'operations - class editing' }
 ToolSession >> addClassWarningsOf: aCodeChangeResult into: aResult [
-	"code.defineClass's warnings after a definition or a new version (slice WS-K43; ADR-021 C.3, C.5, C.6): a class side that defines name (nameWarningFor:), and the methods that still hold a retired binding of the class's name — compiled against a class of that name removed since —, with their count and the fix (retiredReferencesText:of:bound:), looked for only when another class of the name is linked: a name no other class was defined under has no retired binding."
-	| name class warnings var count |
+	"code.defineClass's warnings after a definition or a new version (slice WS-K43 and its review; ADR-021 C.3, C.5, C.6): a class side that defines one of the ownStateSelectors (overrideWarningFor:selector:), and the methods that still hold a retired binding of the class's name — compiled against a class of that name removed since —, with their count and the fix (retiredReferencesText:of:bound:), found by the primitive's walk (collectReferencesTo:binding:into:retired:)."
+	| name class warnings count |
 	(#(#classDefined #classVersioned) includes: aCodeChangeResult kind) ifFalse: [ ^ self ].
 	name := aCodeChangeResult className asSymbol.
 	class := self boundClassNamed: name.
 	class isNil ifTrue: [ ^ self ].
 	warnings := OrderedCollection new.
-	((Behavior classOf: class) includesSelector: #name) ifTrue: [ warnings add: (self nameWarningFor: class) ].
-	(self linkedClasses anySatisfy: [ :each | each ~~ class and: [ (Behavior nameOf: each) == name ] ]) ifTrue: [
-		count := self retiredReferenceCountOf: name.
-		count > 0 ifTrue: [ warnings add: (self retiredReferencesText: count of: name bound: true) ] ].
+	self class ownStateSelectors do: [ :each |
+		((Behavior classOf: class) includesSelector: each) ifTrue: [ warnings add: (self overrideWarningFor: class selector: each) ] ].
+	count := self retiredReferenceCountOf: name.
+	count > 0 ifTrue: [ warnings add: (self retiredReferencesText: count of: name bound: true) ].
 	warnings isEmpty ifFalse: [ aResult at: 'warnings' put: (aResult at: 'warnings' ifAbsent: [ #() ]) asArray, warnings asArray ]
 ]
 
 { #category : #'operations - class editing' }
-ToolSession >> nameWarningFor: aClass [
-	"The warning of a class side that defines name (slice WS-K43; ADR-021 C.5, decision D6): an override that is legal and the application's own business — its printString, its own code —, but the tools go by the name the class was defined under (Behavior nameOf:)."
+ToolSession >> overrideWarningFor: aClass selector: aSymbol [
+	"The warning of a class side that defines aSymbol, one of the ownStateSelectors (slice WS-K43 and its review; ADR-021 C.5, decision D6): an override that is legal and the application's own business — its printString, its own code —, while the tools, the change records and the files go by the class's own state, read without a message to the class (Behavior nameOf:, classOf:, isClass:, isMeta:, instanceSideOf:, packageOf:, categoryOf:, commentOf:); superclass is the known limit, which the tools still send in places."
 	| name |
 	name := (Behavior nameOf: aClass) asString.
-	^ name, ' class >> name overrides the name the class answers: ', name, ' may answer another name than ', name, ', the name it was defined under, and the tools, the change records and the files go by the defined name, never by what name answers'
+	aSymbol == #name ifTrue: [
+		^ name, ' class >> name overrides name: the class may answer another name than ', name, ', the name it was defined under; the tools, the change records and the files go by ', name, ', never by what name answers' ].
+	aSymbol == #superclass ifTrue: [
+		^ name, ' class >> superclass overrides superclass: the class may answer another superclass than its own, and the tools still send superclass to the class in places — the header they render, the chains they walk —, so they may follow the override (a known limit)' ].
+	^ name, ' class >> ', aSymbol, ' overrides ', aSymbol, ': the class may answer otherwise than its own state says; the tools, the change records and the files read that state without a message to the class and never go by what ', aSymbol, ' answers'
 ]
 
 { #category : #'operations - class editing' }
-ToolSession >> nameWarningsOf: aSelector in: aBehavior [
-	"The warnings of a method saved as aSelector into aBehavior that concern the class's name (slice WS-K43): a class-side name, nameWarningFor:'s."
-	^ ((Behavior isMeta: aBehavior) and: [ aSelector == #name ])
-		ifTrue: [ { self nameWarningFor: (Behavior instanceSideOf: aBehavior) } ]
+ToolSession >> overrideWarningsOf: aSelector in: aBehavior [
+	"The warnings of a method saved as aSelector into aBehavior that concern what the class is (slice WS-K43 and its review): a class-side method of one of the ownStateSelectors, overrideWarningFor:selector:'s."
+	^ ((Behavior isMeta: aBehavior) and: [ self class ownStateSelectors includes: aSelector ])
+		ifTrue: [ { self overrideWarningFor: (Behavior instanceSideOf: aBehavior) selector: aSelector } ]
 		ifFalse: [ #() ]
 ]
 

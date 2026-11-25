@@ -912,10 +912,9 @@ fn a_class_whose_class_side_overrides_name_is_written_recovered_and_replayed_by_
         return;
     };
     let mut mcp = Mcp::start(&project);
-    mcp.workspace = Some(open_for(&mut mcp, Some(SESSION)));
+    let workspace = open_for(&mut mcp, Some(SESSION));
     let header =
         "Class {\n\t#name : #Tag,\n\t#superclass : #IdentityObject,\n\t#category : 'Shapes'\n}";
-    let workspace = mcp.workspace();
     let defined = mcp.call(
         "define_class",
         &format!(
@@ -937,20 +936,20 @@ fn a_class_whose_class_side_overrides_name_is_written_recovered_and_replayed_by_
         &format!(r#"{{"workspace":"{workspace}","class":"Tag"}}"#),
     );
     assert!(described.contains(r#""retired":false"#), "{described}");
-    let saved = mcp.save_in("Tag", "double ^ 2", "accessing");
+    let saved = save_on(&mut mcp, &workspace, "double ^ 2");
     assert!(saved.contains(r#""isError":false"#), "{saved}");
     assert!(read(&file).contains("Tag >> double ["));
     mcp.checkpoint();
     let at_unit = read(&file);
     // Unit 2, never closed: another save, then the crash.
-    let again = mcp.save_in("Tag", "triple ^ 3", "accessing");
+    let again = save_on(&mut mcp, &workspace, "triple ^ 3");
     assert!(again.contains(r#""isError":false"#), "{again}");
     mcp.kill();
 
     let mut mcp = Mcp::start(&project);
     let info = mcp.call("image_info", "{}");
     assert!(info.contains(r#""reason":"crash""#), "{info}");
-    mcp.workspace = Some(open_for(&mut mcp, Some(SESSION)));
+    let workspace = open_for(&mut mcp, Some(SESSION));
     assert_eq!(read(&file), at_unit);
     let source = mcp.call(
         "method_source",
@@ -971,7 +970,6 @@ fn a_class_whose_class_side_overrides_name_is_written_recovered_and_replayed_by_
     assert!(read(&file).contains("Tag >> triple ["));
 
     // The override removed through the tools, then the class.
-    let workspace = mcp.workspace();
     let read_name = mcp.call(
         "method_source",
         &format!(r#"{{"workspace":"{workspace}","class":"Tag","side":"class","selector":"name"}}"#),
@@ -1003,4 +1001,25 @@ fn a_class_whose_class_side_overrides_name_is_written_recovered_and_replayed_by_
     assert!(journal.contains(r#""className":"Tag""#), "{journal}");
     assert!(!journal.contains(r#""className":"Label""#), "{journal}");
     let _ = std::fs::remove_dir_all(&project);
+}
+
+/// A save on `Tag`'s instance side through the known `workspace` on the base its read answers —
+/// the handle passed, never probed (`Mcp::workspace` asks `list_packages` first; the review of
+/// slice WS-K43, m3).
+fn save_on(mcp: &mut Mcp, workspace: &str, source: &str) -> String {
+    let selector = source.split_whitespace().next().unwrap_or("").to_string();
+    let read = mcp.call(
+        "method_source",
+        &format!(
+            r#"{{"workspace":"{workspace}","class":"Tag","side":"instance","selector":"{selector}"}}"#
+        ),
+    );
+    let base = base_in(&read).unwrap_or_else(|| "absent".to_string());
+    mcp.call(
+        "save_method",
+        &format!(
+            r#"{{"workspace":"{workspace}","class":"Tag","side":"instance","source":{},"category":"accessing","base":"{base}"}}"#,
+            quoted(source)
+        ),
+    )
 }
