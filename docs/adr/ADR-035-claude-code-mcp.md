@@ -6216,5 +6216,11 @@ protocol, and none to the notifier's.
    `package.st` differs on disk is refused `conflict` like any write of a target whose file changed.
    Left as it was.
 
-**Checks** (targeted; the integrator's batch runs `scripts/check.sh`): see the list below, added
-when they ran.
+Checks (2026-11-25 08:52; targeted, the integrator's batch runs `scripts/check.sh`): `Mcp-Server`
+(109), `Web-Tools` (147) and `Web-Server` (103) under the reference and the parallel executor, 0
+failed; `Kernel-Tests`' `PackageManagerTest`, `PackageTest`, `SystemChangeNotifierTest`,
+`CodeRegistryTest` and `ClassDefinitionTest` under both (105 each, 0 failed); the image suite once on
+a fresh image (2 073 tests: 1 943 passed, 130 skipped, 0 failed); `cargo test -p manytalk` for the
+unit tests (128), `--test mcp` (18) and `--test journal` (7); clippy, rustdoc and rustfmt for
+`manytalk`; `manytalk lint corpus`; `tools/plugin_check.py` (10 of 10, its generated files
+written); `tools/docs_check.py`; `cli_doc_check`; `web/embed.py --check`; `test_browser_check`.
