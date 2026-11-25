@@ -618,7 +618,9 @@ PackageManager class >> isKernelPackage: aPackageNameOrNil [
 
 { #category : #classifying }
 PackageManager class >> superclassNameOf: aClass [
-	^ (Behavior superclassOf: aClass) ifNil: [ nil ] ifNotNil: [ :superclass | (Behavior nameOf: superclass) asSymbol ]
+	| superclass |
+	superclass := Behavior superclassOf: aClass.
+	^ superclass == nil ifTrue: [ nil ] ifFalse: [ (Behavior nameOf: superclass) asSymbol ]
 ]
 
 { #category : #classifying }

@@ -300,7 +300,7 @@ Behavior class >> lookupSelector: aSymbol in: aBehavior [
 	methodOf:at: (slice WS-K44)."
 	| var class |
 	class := aBehavior.
-	[ class isNil ] whileFalse: [
+	[ class == nil ] whileFalse: [
 		(self methodOf: class at: aSymbol) ifNotNil: [ :method | ^ method ].
 		class := self superclassOf: class ].
 	^ nil
@@ -309,11 +309,12 @@ Behavior class >> lookupSelector: aSymbol in: aBehavior [
 { #category : #'reading a class' }
 Behavior class >> withAllSuperclassesOf: aBehavior [
 	"aBehavior and its superclasses, nearest first, as an OrderedCollection — what Behavior >>
-	withAllSuperclasses answers — walked through superclassOf: (slice WS-K44)."
+	withAllSuperclasses answers — walked through superclassOf: (slice WS-K44), its end told by
+	identity (==, which no class overrides; isNil is a message)."
 	| all var class |
 	all := OrderedCollection new.
 	class := aBehavior.
-	[ class isNil ] whileFalse: [
+	[ class == nil ] whileFalse: [
 		all add: class.
 		class := self superclassOf: class ].
 	^ all
@@ -353,8 +354,9 @@ Behavior class >> withAllSubclassesOf: aBehavior [
 { #category : #'reading a class' }
 Behavior class >> isValueClass: aBehavior [
 	"Whether aBehavior's instances belong to the value branch — what Behavior >> isValueClass
-	answers — told along withAllSuperclassesOf: (slice WS-K44)."
-	^ (self withAllSuperclassesOf: aBehavior) includes: ValueObject
+	answers — told along withAllSuperclassesOf: (slice WS-K44), each class compared by identity:
+	includes: would send it =, which a class side may override (the review's M1)."
+	^ (self withAllSuperclassesOf: aBehavior) anySatisfy: [ :each | each == ValueObject ]
 ]
 
 { #category : #'reading a class' }
@@ -618,7 +620,7 @@ Behavior class >> privateBind: aClass [
 	PackageManager's sequences call me under their own record. Sent from elsewhere outside the
 	build's load step, the class's primBind announces it."
 	<primitive: #behaviorModifyOf>
-	(Behavior isClass: aClass) ifFalse: [ ^ InvalidArgument signal: 'privateBind: takes a class' ].
+	((Behavior isClass: aClass) and: [ (Behavior isMeta: aClass) not ]) ifFalse: [ ^ InvalidArgument signal: 'privateBind: takes a class' ].
 	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ aClass primBind ].
 	^ self error: 'cannot bind ', (Behavior nameOf: aClass), ': a class is bound once, after privateSealDefined, under a name that is free or names a class (ADR-021 C.3)'
 ]
@@ -642,7 +644,7 @@ Behavior class >> privateIn: aClass update: aClassUpdate [
 	calls me under its own record. Sent from elsewhere outside the build's load step, the class's
 	primUpdate: announces it."
 	<primitive: #behaviorModifyOf>
-	(Behavior isClass: aClass) ifFalse: [ ^ InvalidArgument signal: 'privateIn:update: takes a class' ].
+	((Behavior isClass: aClass) and: [ (Behavior isMeta: aClass) not ]) ifFalse: [ ^ InvalidArgument signal: 'privateIn:update: takes a class' ].
 	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ aClass primUpdate: aClassUpdate ].
 	^ InvalidDeclaration signal: 'invalid class update for ', (Behavior nameOf: aClass), ': ', aClassUpdate printString
 ]

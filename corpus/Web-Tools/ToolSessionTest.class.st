@@ -2413,7 +2413,7 @@ ToolSessionTest >> assertNoToolIsMisledBy: aSource underAProject: aBoolean [
 
 { #category : #'tests - class editing' }
 ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool1 [
-	"Slice WS-K44 (ADR-021 C.5, C.6; ADR-035's notes of the slice; decision D6): a class whose class side overrides one of the reflective protocol's messages — a row of reflectiveOverrides, each a lie or a swallowed change — is defined, described, listed, browsed, inspected, edited on both sides, its method removed as a journal's replay removes it, defined again, given a new version and removed as any other, its file written with its own header, and the journal's prior states read from its own state: the tools read the class and change its code without a message to it (Behavior's readers and writers, the behaviorReadOf and behaviorModifyOf primitives). The table's 32 rows two at a time — rows 1 and 2 here —, without a project and under one (UnderAProject1 to 16): each case takes some 0.4 s, and every test's own steps fit the runner's budget whatever the suite defined before it."
+	"Slice WS-K44 (ADR-021 C.5, C.6; ADR-035's notes of the slice; decision D6): a class whose class side overrides one of the reflective protocol's messages — a row of reflectiveOverrides, each a lie or a swallowed change — is defined, described, listed, browsed, inspected, edited on both sides, its method removed as a journal's replay removes it, defined again, given a new version and removed as any other, its file written with its own header, and the journal's prior states read from its own state: the tools read the class and change its code without a message to it (Behavior's readers and writers, the behaviorReadOf and behaviorModifyOf primitives). The table's 34 rows two at a time — rows 1 and 2 here —, without a project and under one (UnderAProject1 to 17): each case takes some 0.4 s, and every test's own steps fit the runner's budget whatever the suite defined before it."
 	(self reflectiveOverridesPart: 1) do: [ :source | self assertNoToolFollows: source underAProject: false ]
 ]
 
@@ -2604,6 +2604,18 @@ ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject16
 ]
 
 { #category : #'tests - class editing' }
+ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool17 [
+	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 33 and 34, = and hash (the review of slice WS-K44, M1: a class-side = anObject ^ true made the class a value class to Behavior isValueClass:, its kind abstract and its file's header lose its instance variables), without a project."
+	(self reflectiveOverridesPart: 17) do: [ :source | self assertNoToolFollows: source underAProject: false ]
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject17 [
+	"testAClassSideOverrideOfTheTableMisleadsNoTool17 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
+	(self reflectiveOverridesPart: 17) do: [ :source | self assertNoToolFollows: source underAProject: true ]
+]
+
+{ #category : #'tests - class editing' }
 ToolSessionTest >> testTheMetaclassOfAClassWithOverridesIsReadAndChangedAsItsOwn [
 	"Slice WS-K44 (ADR-021 C.6; decision D6), the metaclass's side: a message to a metaclass is Metaclass's, the kernel's, so a class side's overrides — here superclass, subclasses, methodDictionary, instanceVariableNames, isValueClass, addSelector:withMethod: and removeSelector: at once — mislead no message to the metaclass, and Behavior's readers answer for the metaclass exactly what its own messages answer: its superclass, chain, class-side instance variables, method dictionary and kind; for the class they answer its own state where its overrides lie. Saves and removals on the class side land in the metaclass through the writers, and the overrides themselves are listed, removed one by one and gone."
 	| session package name var class var meta overrides var reply |
@@ -2662,7 +2674,7 @@ ToolSessionTest >> reflectiveOverridesPart: anInteger [
 
 { #category : #'support - class editing' }
 ToolSessionTest >> reflectiveOverrides [
-	"The class-side methods of the reflective protocol's table (slice WS-K44): every selector the tools sent a class before the slice beyond those slice WS-K43 covers — the chain, the subclasses, the method dictionary, the methods, the protocols, the variables and declarations, the shape and the value kind, the installs, the removals and a definition's steps —, each answering a lie or doing nothing: ToolSession class >> ownStateSelectors' second part."
+	"The class-side methods of the reflective protocol's table (slice WS-K44): every selector the tools sent a class before the slice beyond those slice WS-K43 covers — the chain, the subclasses, the method dictionary, the methods, the protocols, the variables and declarations, the shape and the value kind, the installs, the removals and a definition's steps —, each answering a lie or doing nothing: ToolSession class >> ownStateSelectors' second part; and since the slice's review (M1) = and hash, the object protocol a comparison of classes would send, which the tools compare by identity instead."
 	^ #(
 		'superclass ^ ToolSessionEditFixture'
 		'withAllSuperclasses ^ OrderedCollection new'
@@ -2695,7 +2707,9 @@ ToolSessionTest >> reflectiveOverrides [
 		'privateSealDefined ^ self'
 		'privateBind ^ self'
 		'privateUpdate: anUpdate ^ self'
-		'privateSealClassSide ^ self' )
+		'privateSealClassSide ^ self'
+		'= anObject ^ true'
+		'hash ^ 0' )
 ]
 
 
@@ -2738,11 +2752,12 @@ ToolSessionTest >> assertNoToolFollows: aSource underAProject: aBoolean [
 			self args: { 'side'. 'instance'. 'source'. 'k44Slot ^ k44Slot'. 'category'. 'accessing' } } }).
 	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
 	self assert: { 'classDefined'. 'identity'. { package , '/' , name , '.class.st' } } equals: { (reply at: 'result') at: 'change'. (reply at: 'result') at: 'kind'. (reply at: 'result') at: 'written' } for: aSource.
-	self assert: (((reply at: 'result') at: 'warnings') anySatisfy: [ :each | each beginsWith: name , ' class >> ' , selector , ' overrides ' , selector , ': only the application''s own code sees the override' ]) description: aSource.
+	"The warning for a selector of ownStateSelectors; none for the object protocol's = and hash, which the tools never send a class to compare it (they compare by identity) and which are not warned of."
+	self assert: (((reply at: 'result') at: 'warnings') anySatisfy: [ :each | each beginsWith: name , ' class >> ' , selector , ' overrides ' , selector , ': only the application''s own code sees the override' ]) = (ToolSession ownStateSelectors includes: selector) description: aSource.
 	class := Smalltalk at: name asSymbol.
 	self assert: (Behavior includesSelector: selector in: (Behavior classOf: class)) description: aSource.
 	self assert: (Behavior includesSelector: #k44Slot in: class) description: aSource.
-	self assert: ((Behavior subclassesOf: IdentityObject) includes: class) description: aSource.
+	self assert: ((Behavior subclassesOf: IdentityObject) anySatisfy: [ :each | each == class ]) description: aSource.
 	text := files textAt: path.
 	self assert: (text notNil and: [ text includesSubstring: '#superclass : #IdentityObject' ]) description: aSource.
 	self assert: ((text includesSubstring: '''k44Slot''') and: [ text includesSubstring: '''var K44Shared''' ]) description: aSource.

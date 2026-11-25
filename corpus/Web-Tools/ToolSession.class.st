@@ -1543,6 +1543,14 @@ ToolSession >> isListedPackage: aPackageName classes: someClasses [
 ]
 
 { #category : #'operations - browsing' }
+ToolSession >> superclassOf: aBehavior then: aBlock else: anObject [
+	"aBlock's value with aBehavior's superclass, anObject for the root (Behavior superclassOf:; the review of slice WS-K44, M1): the superclass told from nil by identity, never by a message to it — ifNil: and isNil are messages its class side may override."
+	| superclass |
+	superclass := Behavior superclassOf: aBehavior.
+	^ superclass == nil ifTrue: [ anObject ] ifFalse: [ aBlock value: superclass ]
+]
+
+{ #category : #'operations - browsing' }
 ToolSession >> kindOf: aClass [
 	"identity, value (a concrete value class with a descriptor) or abstract (a value class without one)."
 	(Behavior isValueClass: aClass) ifFalse: [ ^ 'identity' ].
@@ -1605,7 +1613,7 @@ ToolSession >> classEntry: aClass duplicated: aBoolean [
 	entry
 		at: 'retired' put: retired;
 		at: 'version' put: (aBoolean ifTrue: [ self versionOf: aClass ] ifFalse: [ 1 ]);
-		at: 'superclassPackage' put: ((Behavior superclassOf: aClass) ifNil: [ nil ] ifNotNil: [ :superclass | self packageNameOf: superclass ]).
+		at: 'superclassPackage' put: (self superclassOf: aClass then: [ :superclass | self packageNameOf: superclass ] else: nil).
 	retired ifTrue: [ entry at: 'identityHash' put: aClass identityHash ].
 	^ entry
 ]
@@ -1625,7 +1633,7 @@ ToolSession >> entry: anEntry precedes: anotherEntry [
 ToolSession >> classSummary: aClass [
 	^ Dictionary new
 		at: 'name' put: (Behavior nameOf: aClass) asString;
-		at: 'superclass' put: ((Behavior superclassOf: aClass) ifNil: [ nil ] ifNotNil: [ :superclass | (Behavior nameOf: superclass) asString ]);
+		at: 'superclass' put: (self superclassOf: aClass then: [ :superclass | (Behavior nameOf: superclass) asString ] else: nil);
 		at: 'kind' put: (self kindOf: aClass);
 		at: 'category' put: ((Behavior categoryOf: aClass) ifNil: [ nil ] ifNotNil: [ :category | category asString ]);
 		yourself
@@ -1714,7 +1722,7 @@ ToolSession >> definitionOf: aClass extras: aDictionaryOrNil [
 	type := self typeOf: aClass extras: aDictionaryOrNil.
 	out nextPutAll: 'Class {'; lf; tab; nextPutAll: '#name : #'; nextPutAll: (Behavior nameOf: aClass) asString; nextPut: $,; lf.
 	out tab; nextPutAll: '#superclass : '.
-	out nextPutAll: ((Behavior superclassOf: aClass) ifNil: [ 'nil' ] ifNotNil: [ :superclass | '#', (Behavior nameOf: superclass) asString ]).
+	out nextPutAll: (self superclassOf: aClass then: [ :superclass | '#', (Behavior nameOf: superclass) asString ] else: 'nil').
 	((Behavior isValueClass: aClass) not and: [ type notNil ]) ifTrue: [ out nextPut: $,; lf; tab; nextPutAll: '#type : #'; nextPutAll: type asString ].
 	(Behavior isValueClass: aClass) ifFalse: [ self listKey: '#instVars' values: (Behavior instanceVariableNamesOf: aClass) quoted: true on: out ].
 	self listKey: '#classVars' values: (self classSideEntriesOf: aClass names: (Behavior classVariableNamesOf: aClass)) quoted: true on: out.
@@ -3194,7 +3202,7 @@ ToolSession >> testClassesFor: aPackageOrNil class: aClassNameOrNil kernel: aBoo
 	"The test classes test.run selects (ADR-035 E.3), or nil after replying the refusal: a class named — a concrete TestCase subclass bound to its name, in the package named when one is —, else a package's test classes, else the application's packages' (none without a project) and with kernel true every package's."
 	aClassNameOrNil isNil ifFalse: [ | class |
 		class := self boundClassNamed: aClassNameOrNil.
-		(class notNil and: [ ((Behavior withAllSuperclassesOf: class) includes: TestCase) and: [ class isAbstract not ] ]) ifFalse: [
+		(class ~~ nil and: [ ((Behavior withAllSuperclassesOf: class) anySatisfy: [ :each | each == TestCase ]) and: [ class isAbstract not ] ]) ifFalse: [
 			self replyError: id tag: 'notFound' text: 'no test class ', aClassNameOrNil, ' is bound in this image: name a concrete subclass of TestCase'.
 			^ nil ].
 		(aPackageOrNil notNil and: [ ((Behavior packageOf: class) ifNil: [ '' ]) asString ~= aPackageOrNil ]) ifTrue: [
@@ -3363,7 +3371,7 @@ ToolSession >> kernelRefusalOfMethod: aSelector in: aBehavior category: aCategor
 	(self isKernelPackage: target among: someApplicationPackages) ifTrue: [
 		^ 'a method filed under ', (aCategoryOrNil ifNil: [ 'no category' ] ifNotNil: [ :each | each asString ]), ' in ', (Behavior nameOf: aBehavior) asString, ' would belong to the kernel''s package ', target asString, ', whose files a project never writes (ADR-035 B.5): file it under an extension category of an application package (', (self extensionCategoryExampleFrom: someApplicationPackages), '), which writes it to that package''s ', (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asString, '.extension.st' ].
 	(existing isNil and: [ self isKernelPackage: (Behavior packageOf: aBehavior) among: someApplicationPackages ]) ifTrue: [
-		((Behavior superclassOf: aBehavior) ifNotNil: [ :superclass | Behavior lookupSelector: aSelector in: superclass ]) ifNotNil: [ :inherited | | owner |
+		(self superclassOf: aBehavior then: [ :superclass | Behavior lookupSelector: aSelector in: superclass ] else: nil) ifNotNil: [ :inherited | | owner |
 			owner := self packageOfMethodIn: inherited methodClass category: inherited category.
 			(self isKernelPackage: owner among: someApplicationPackages) ifTrue: [
 				^ (Behavior nameOf: aBehavior) asString, ' >> ', aSelector asString, ' would override ', (Behavior nameOf: inherited methodClass) asString, ' >> ', aSelector asString, ', a method of the kernel''s package ', owner asString, ': an extension of a kernel class adds only a selector the class does not understand from the kernel, since an override in effect would change the kernel for every process of the image (ADR-035 B.5; D119 question 4). Choose a selector of your own' ] ] ].
