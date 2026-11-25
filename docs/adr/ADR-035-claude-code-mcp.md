@@ -6819,7 +6819,7 @@ against `serve --project --mcp` and `serve --mcp --image`.
 The Windows visit (I's row, J8's "an hour longer", K.9's "half an hour more"): the console's
 Ctrl-C (D139, WS-K38's point 3), the supervisor's Windows half (WS-RJ2's "For WS-MC4's Windows
 visit"), WS-RJ3 there, and the rest of the row as far as the window allowed. The administrator's
-Windows machine, ours alone this evening; begun 21:28 on `ws-rj3` (f72559d9), these notes 22:20.
+Windows machine, ours alone this evening; begun 21:28 on `ws-rj3` (f72559d9), these notes 22:13.
 Every leg over ssh, its servers on `--port 0`, every process stopped by its exact pid; the debug
 build but where a release is named. What needs a person's keyboard, a visible window or Claude Code
 is written as steps for the administrator (kept outside the repository).
@@ -6936,9 +6936,11 @@ the option's default; Claude Code's elicitation dialog on Windows; which shell r
 whether its debug log records the header; two Claude Code sessions on one project; another user's
 process at the private port.
 
-**Checks.** On Windows (the branch's last commit): `mt-net` 24, 12 and 8, `mt-platform` 52,
-`mt-syntax`, `manytalk`'s unit tests, `tests/supervisor.rs` 18, `tests/serve.rs` 37, `tests/mcp.rs`
-13 — the counts of the final run are in the hand-back. On the Mac: the same crates' tests,
-`tests/serve.rs`, `tests/supervisor.rs` and `tests/mcp.rs`; clippy for macOS and
-`x86_64-pc-windows-msvc`; rustdoc; rustfmt; `tools/docs_check.py`; `cli_doc_check`;
-`tools/plugin_check.py`.
+**Checks.** On Windows (the branch at c3266e5b, a debug build): `mt-net` 24, 12 and 8,
+`mt-platform` 52, `mt-syntax` 57, 2 and 1, `manytalk`'s unit tests 136 (five times in a row),
+`tests/supervisor.rs` 18, `tests/serve.rs` 37, `tests/mcp.rs` 13, `tests/journal.rs` 9 and
+`tests/project.rs` 6, every one passing. On the Mac: `mt-net`, `mt-platform` 37 and `mt-syntax`;
+`manytalk`'s unit tests 136, `tests/serve.rs` 42, `tests/supervisor.rs` 19, `tests/mcp.rs` 18,
+`tests/journal.rs` 9 and `tests/project.rs` 6; clippy (`-D warnings`, all targets) of the four
+crates for macOS and `x86_64-pc-windows-msvc`; rustdoc of them for both; rustfmt;
+`tools/docs_check.py`; `cli_doc_check`; `tools/plugin_check.py --static` (6 of 6).
