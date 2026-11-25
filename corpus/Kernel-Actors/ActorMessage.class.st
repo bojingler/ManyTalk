@@ -56,7 +56,7 @@ ActorMessage >> refuseOn: aTarget [
 	"The turn of a selector outside aTarget's protocol (acceptsActorMessage:; slice WS-MV6): it
 	fails with InvalidArgument before any of the target's methods runs — a request's Task fails
 	with it, a one-way message's failure is reported."
-	^ InvalidArgument signal: 'this actor takes no ', self selector printString, ': it is outside its protocol (Object >> acceptsActorMessage:)' 
+	^ InvalidArgument signal: 'this actor takes no ', self selector printString, ': it is outside its protocol (Object >> acceptsActorMessage:)'
 ]
 
 { #category : #private }

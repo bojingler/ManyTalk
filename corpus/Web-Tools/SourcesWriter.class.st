@@ -846,7 +846,7 @@ SourcesWriter >> diskChangesOf: somePathsOrNil [
 SourcesWriter >> refusalForTargets: someTargets [
 	"The check a session makes before a code change (ADR-035 K.7, K.8; slice WS-MV5): nil when the change may go on; { #readOnly. text } in a process that serves the project read-only (K6 (b)); { #conflict. paths. text } when a file of someTargets — { #class. name }: its class file and every extension file of it; { #package. name }: its package.st — changed on disk since the image read or wrote it, polled now: a write of such a target waits until the file is taken in (Load from disk…, adopt_changes) or is the image's again."
 	| paths changed |
-	(self isPlain: someTargets) ifFalse: [ ^ { #conflict. 'the sources writer takes plain data alone: nothing was changed' } asReadOnlyCopy ].
+	(self isPlain: someTargets) ifFalse: [ ^ { #readOnly. 'the sources writer takes plain data alone (slice WS-MV6): nothing was changed' } asReadOnlyCopy ].
 	self readOnly ifNotNil: [ :writer |
 		^ { #readOnly. 'this process serves the project read-only: ', writer, ' writes it (ADR-035 K.7); nothing was changed' } asReadOnlyCopy ].
 	paths := OrderedCollection new.
