@@ -300,3 +300,82 @@ TesseraHomeTest >> testEffectsThatCannotBeRecorded [
 	self assert: exhausted kind equals: #notAdmitted.
 	self assert: exhausted text = #AllocationExhausted description: 'a home without effect IDs refuses effect-producing work (§6.4.1)'
 ]
+
+{ #category : #'tests - receipts' }
+TesseraHomeTest >> testTheLargestReceipt [
+	"§7.2, receipt cases: a result exactly at the result bound commits; a replica rebuilt from the log answers the retry with the receipt byte for byte; the status observation holds no part of the result; one byte more is not admitted."
+	| committed replica retry lookup last over |
+	committed := self submit: #bytesOfSize: with: { 65527 } token: 't1'.
+	self assert: committed isCommitted.
+	self assert: committed outcome size = TesseraProfile resultBound description: 'the RES is exactly at the result bound'.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self ask: replica to: #recover.
+	retry := self ask: replica to: #submit: with: (self attempt: #bytesOfSize: with: { 65527 } token: 't1').
+	self assert: retry receipt = committed receipt description: 'the receipt, byte for byte, from the replica that took over'.
+	lookup := self ask: replica to: #lookUp: with: (self attempt: #bytesOfSize: with: { 65527 } token: 't1').
+	self assert: lookup receipt equals: committed receipt.
+	last := (self ask: log to: #entriesFrom: with: 1) last.
+	self assert: last type equals: #strictObservation.
+	self assert: last payload size < 2048 description: 'the status observation holds no part of the result'.
+	over := self submit: #bytesOfSize: with: { 65528 } token: 't2'.
+	self assert: over kind equals: #notAdmitted.
+	self assert: over text equals: #'LimitExceeded(resultBytes)'
+]
+
+{ #category : #'tests - receipts' }
+TesseraHomeTest >> testTheLargestRead [
+	"§7.2: a strict read whose result is at the result bound is answered, and its observation fits an entry."
+	| read last |
+	read := self query: #bytesOfSize: with: { 65527 }.
+	self assert: read kind equals: #read.
+	self assert: read result size equals: 65527.
+	last := (self ask: log to: #entriesFrom: with: 1) last.
+	self assert: last type equals: #strictObservation.
+	self assert: last payload size < TesseraProfile entryBound
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> labelForBindingOfSize: aSize [
+	"A label whose stock:count: binding encodes to exactly aSize bytes."
+	| base |
+	base := (self rawBindingOf: #stock:count: with: { ''. 1 }) size.
+	^ (self labelsNear: aSize - base) detect: [ :each | (self rawBindingOf: #stock:count: with: { each. 1 }) size = aSize ]
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> labelsNear: anInteger [
+	"Labels of lengths around anInteger, longest first (a byte string's head grows with its length)."
+	^ ((anInteger + 1 to: anInteger - 4 by: -1) collect: [ :n | (ByteArray new: n) asString ]) asArray
+]
+
+{ #category : #'tests - receipts' }
+TesseraHomeTest >> testTooLargeAKeyOrBinding [
+	"§7.2: a key past the key bound, a binding one byte over the binding bound, and a lookup presenting either are malformed and leave no record; a binding exactly at the bound is accepted."
+	| before longToken overKey label overLabel overBinding exact |
+	before := self entries.
+	longToken := (ByteArray new: TesseraProfile keyBound) asString.
+	overKey := TesseraAttempt key: (self keyOf: longToken caller: caller session: session) binding: (self bindingOf: #stock:count: with: { 'widget'. 1 }) statement: statement attempt: 1.
+	self assert: (self ask: home to: #submit: with: overKey) kind equals: #malformed.
+	self assert: (self ask: home to: #lookUp: with: overKey) kind equals: #malformed.
+	label := self labelForBindingOfSize: TesseraProfile bindingBound.
+	overLabel := label , 'x'.
+	self assert: (self rawBindingOf: #stock:count: with: { overLabel. 1 }) size = (TesseraProfile bindingBound + 1) description: 'one byte over'.
+	overBinding := TesseraAttempt key: (self keyOf: 't1' caller: caller session: session) binding: (self rawBindingOf: #stock:count: with: { overLabel. 1 }) statement: statement attempt: 1.
+	self assert: (self ask: home to: #submit: with: overBinding) kind equals: #malformed.
+	self assert: (self ask: home to: #lookUp: with: overBinding) kind equals: #malformed.
+	self assert: self entries = before description: 'no record of a malformed request'.
+	exact := self submit: #stock:count: with: { label. 1 } token: 't1'.
+	self assert: exact isCommitted description: 'a binding exactly at the bound is accepted'
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> rawBindingOf: aSelector with: someArguments [
+	"The bytes of a BIND (R6) built without TesseraRecords' checks, so that one past the binding bound can be sent."
+	^ TesseraTce encode: {
+		11.
+		TesseraValues structureOf: rootRef.
+		TesseraRecords sendOperation: aSelector.
+		(someArguments collect: [ :each | TesseraValues structureOf: each ]) asArray.
+		#().
+		(TesseraRecords declared: #()) asArray }
+]

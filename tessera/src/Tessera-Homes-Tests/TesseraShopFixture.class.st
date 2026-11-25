@@ -137,3 +137,9 @@ TesseraShopFixture >> enqueueMany: anInteger [
 	1 to: anInteger do: [ :i | TesseraOutbox enqueue: i ].
 	^ anInteger
 ]
+
+{ #category : #queries }
+TesseraShopFixture >> bytesOfSize: anInteger [
+	"A result of a size the caller chooses: at 65527 bytes its RES is exactly the result bound (§7.2's largest receipt)."
+	^ ByteArray new: anInteger
+]
