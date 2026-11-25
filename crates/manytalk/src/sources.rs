@@ -537,9 +537,13 @@ impl Sources {
             if texts {
                 let size = base.as_ref().map_or(0, |base| base.bytes.len())
                     + now.bytes.as_ref().map_or(0, Vec::len);
+                // A leading byte-order mark is no part of the text, as the build reads it (an
+                // editor on Windows may save one; slice WS-MC4): the image compares the texts.
                 let text = |bytes: Option<&[u8]>| match bytes {
                     None => Some(Value::Null),
-                    Some(bytes) => std::str::from_utf8(bytes).ok().map(Value::str),
+                    Some(bytes) => std::str::from_utf8(bytes)
+                        .ok()
+                        .map(|text| Value::str(text.strip_prefix('\u{feff}').unwrap_or(text))),
                 };
                 if handed > 0 && (handed >= POLL_TEXT_FILES || size > budget) {
                     more += 1;
@@ -711,6 +715,22 @@ mod tests {
             .join("Other/Thing.class.st");
         write(&sources, &other, "Class { #name : #Thing }\n").unwrap();
         assert!(other.is_file());
+    }
+
+    /// Slice WS-MC4: a file saved again with a UTF-8 byte-order mark differs on disk, and its text
+    /// reaches the image without the mark, as the build reads it, so that the image's compare
+    /// finds the change it holds and nothing more.
+    #[test]
+    fn a_byte_order_mark_is_no_part_of_a_texts_poll() {
+        let scratch = Scratch::new("bom");
+        let shape = scratch.file("Shapes/Shape.class.st");
+        fs::write(&shape, "one\n").unwrap();
+        let sources = Sources::take(&scratch.0, None).unwrap();
+        fs::write(&shape, "\u{feff}one\n").unwrap();
+        let files = files_of(&parse(&sources.diverged(None, true).unwrap()));
+        assert_eq!(files.len(), 1, "the bytes differ");
+        assert_eq!(files[0].get("base").and_then(Value::as_str), Some("one\n"));
+        assert_eq!(files[0].get("disk").and_then(Value::as_str), Some("one\n"));
     }
 
     #[test]
