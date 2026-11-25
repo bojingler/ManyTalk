@@ -120,3 +120,53 @@ TesseraExampleDeployment >> close [
 	"Drop the deployment's routes (TesseraRouter unregisterTimeline:): from then on its stand-ins reach no home, and once nothing else reaches its actors — the home, its log, the authority — a collection reclaims them (ADR-023 D.4). Answers how many routes were dropped."
 	^ TesseraRouter unregisterTimeline: timeline
 ]
+
+{ #category : #walking }
+TesseraExampleDeployment class >> say: aString [
+	Transcript show: aString; cr
+]
+
+{ #category : #walking }
+TesseraExampleDeployment class >> describe: aResponse [
+	"A response in a few words: committed with its answer, or rejected with the recorded detail."
+	aResponse isCommitted ifTrue: [ ^ 'committed, answer ' , aResponse value printString ].
+	aResponse isRejected ifTrue: [ ^ 'rejected, ' , (TesseraRejected outcome: aResponse outcome) detail printString ].
+	^ aResponse printString
+]
+
+{ #category : #walking }
+TesseraExampleDeployment class >> shipmentsOf: aDeployment [
+	"The instructions of the deployment's outbox items, in the order of their effect IDs."
+	^ (aDeployment outboxItems collect: [ :each | TesseraValues valueOf: ((TesseraTce decode: (each at: 3)) at: 7) ]) asArray
+]
+
+{ #category : #walking }
+TesseraExampleDeployment class >> walk [
+	"A walk through TESSERA §1.2's example in one image (milestone TM1), each step written to the Transcript: deploy; two buyers race for the last item; both retry under their keys after a restock; a receipt and its log entry; §1.2's block as written; a replica rebuilt from the log; close. Evaluate TesseraExampleDeployment walk in a workspace and read the Transcript; the Processes view shows the deployment's actors meanwhile. Answers the state digest the two replicas agree on, in hex."
+	| d alice bob a b ra rb before alicesRetry bobsRetry receipt entry transition reserved replica digest |
+	d := self withStock: 1.
+	self say: '1. Deployed: an identity authority, a log and a home whose root is a TesseraStock with 1 item. Its stand-in is of class ' , d stock class name asString , ', OID ' , (TesseraTce hexOf: d stock oid) , ' (the home''s ID in the upper 8 bytes), timeline ' , d stock timeline printString , '; its count, a strict query of its home and logged as an observation: ' , d stock count printString , '.'.
+	alice := d sessionFor: 'alice'.
+	bob := d sessionFor: 'bob'.
+	a := d home request: #submit: with: (d attemptFor: alice token: 'order-a' send: #sellOneFor: withArguments: { 'order-a' }).
+	b := d home request: #submit: with: (d attemptFor: bob token: 'order-b' send: #sellOneFor: withArguments: { 'order-b' }).
+	ra := a observation value.
+	rb := b observation value.
+	self say: '2. Alice and Bob race for the last item, their requests sent side by side. Alice: ' , (self describe: ra) , '. Bob: ' , (self describe: rb) , '. The outbox: ' , (self shipmentsOf: d) printString , ' — the sale and its shipment are one transition.'.
+	d replenish: 5 token: 'restock'.
+	before := d entries size.
+	alicesRetry := (d home request: #submit: with: (d attemptFor: alice token: 'order-a' send: #sellOneFor: withArguments: { 'order-a' })) observation value.
+	bobsRetry := (d home request: #submit: with: (d attemptFor: bob token: 'order-b' send: #sellOneFor: withArguments: { 'order-b' })) observation value.
+	self say: '3. After a restock of 5, both retry under their keys (same session, same token). Alice: ' , (self describe: alicesRetry) , ', the same receipt: ' , (alicesRetry receipt = ra receipt) printString , '. Bob: ' , (self describe: bobsRetry) , ' — a recorded outcome is permanent. New log entries for the two retries: ' , (d entries size - before) printString , '.'.
+	receipt := TesseraTce decode: ra receipt.
+	entry := d entries detect: [ :each | (TesseraTce decode: each payload) first = 64 and: [ ((TesseraTce decode: each payload) at: 2) = (receipt at: 2) ] ].
+	transition := TesseraTce decode: entry payload.
+	self say: '4. Alice''s receipt (record 22): home revision ' , (receipt at: 4) printString , ', outcome ' , (receipt at: 6) printString , ', effects ' , ((receipt at: 7) collect: [ :each | { each first. TesseraTce hexOf: each last } ]) printString , '. Its log entry, index ' , entry index printString , ' (record 64), holds no method to rerun but the stock''s new version — object ' , (TesseraTce hexOf: (TesseraObjectVersions oidOf: (transition at: 5) first)) , ', fields ' , (TesseraObjectVersions namedOf: (transition at: 5) first) printString , ' — and the instruction ' , (TesseraValues valueOf: (transition at: 6) first last) printString , '.'.
+	reserved := d reserve: 'order-c' for: alice.
+	self say: '5. §1.2''s request in its own text (TesseraExampleDeployment class >> reserveFrom:requestId:orderId:), its block shipped to the home by its code identity: ' , reserved printString , ' left; again under its key: ' , (d reserve: 'order-c' for: alice) printString , '. The outbox: ' , (self shipmentsOf: d) printString , '.'.
+	replica := TesseraHome spawnWith: d configuration log: d log.
+	self say: '6. A second replica replays the log to revision ' , (replica request: #recover) observation value printString , ' (the home''s: ' , (d home request: #revision) observation value printString , '); the same state digest: ' , ((replica request: #stateDigest) observation value = (d home request: #stateDigest) observation value) printString , '.'.
+	digest := TesseraTce hexOf: (d home request: #stateDigest) observation value.
+	self say: '7. Closed: ' , d close printString , ' route dropped; the next collection reclaims the deployment''s actors.'.
+	^ digest
+]

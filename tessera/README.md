@@ -25,11 +25,16 @@ its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 | `Tessera-Trust` | the trust seam (ADR-T01 H) with the open stub suite `TS-0`: credentials, the floor, signed statements, verification records |
 | `Tessera-Authority` | the Phase 0 identity authority as an actor: homes, OID and effect-ID reservations, sessions |
 | `Tessera-Log` | log entries with their checksums and a one-replica local log |
-| `Tessera-Objects` | `TesseraObject`, the application's remote objects, under the kernel's third root `RemoteObject` (hood item H1), a home's object table and allocation block, the object codec of R3 |
-| `Tessera-Homes` | a home as an actor: one keyed request as one turn that evaluates in a transaction it abandons and applies the committed transition, its operation a send or a clean block found by its code identity (`TesseraCode`, decision T22) and run after its preconditions, recorded rejections, refusals that record nothing, sessions verified by their statement of issuance, logged status lookups and strict queries, effects as self-contained outbox items, recovery from the log |
+| `Tessera-Objects` | `TesseraObject`, the application's remote objects, under the kernel's third root `RemoteObject` (hood item H1), a home's object table and allocation block with the immutable flag, the object codec of R3 and the copy of a graph |
+| `Tessera-Homes` | a home as an actor: one keyed request as one turn that evaluates in a transaction it abandons and applies the committed transition, its operation a send or a clean block found by its code identity (`TesseraCode`, decision T22) and run after its preconditions, TESSERA §1.1.3's deeply immutable objects (`publishDeeplyImmutable`, `deeplyImmutableCopy`, `isDeeplyImmutable`; T23), recorded rejections, refusals that record nothing, sessions verified by their statement of issuance, logged status lookups and strict queries, effects as self-contained outbox items, recovery from the log |
 | `Tessera-Requests` | the caller's side: the router (stand-ins' forwarded messages as strict queries, or as Rejected(UndeclaredRead) inside a turn), sessions and request IDs, the façade: §1.2's block form `Tessera atomicOn:requestId:do:` (with preconditions `atomicOn:requestId:provided:do:`) and edition 16's send form `atomicOn:requestId:send:withArguments:` |
 | `Tessera-Examples` | TESSERA §1.2's example: a stock whose last item two buyers race for, each sale with its shipment instruction in one transition, deployed in one image by `TesseraExampleDeployment`, the request in §1.2's own text; its tests are §7.2's one-home cases, with a sequential model that explains the log's history |
 | `Tessera-Spikes` | TM0's spikes, which tested the design's load-bearing assumptions |
+
+To walk through the example, evaluate `TesseraExampleDeployment walk` in a workspace of the image
+(the browser tools' or an MCP one) and read the Transcript: it deploys the example, races two
+buyers for the last item, retries both, shows a receipt and its log entry, sends §1.2's block
+request, rebuilds a replica from the log, and closes the deployment.
 
 Edition 16's vectors TCE, VAL, OBJ, KEY, BIND, QRY, SKEY, RES, REJ, RCPT, CMP, OBS, OBX, JREG, CHG
 and the trust suite's records are reproduced byte for byte, and the port's float type (T12) has
