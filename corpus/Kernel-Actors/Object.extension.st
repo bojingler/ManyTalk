@@ -16,3 +16,16 @@ Object >> actorFailure: anActorFailureReport [
 	behaviour that is spawned as some actor's reporter overrides this."
 	^ self
 ]
+
+{ #category : #'*Kernel-Actors' }
+Object >> acceptsActorMessage: aSelector [
+	"Whether, as an actor's behaviour, I take a turn of aSelector (ADR-017's amendment on an
+	actor's protocol, slice WS-MV6): a turn performs its selector on me by a flat re-dispatch, so that
+	without this every method I have — instVarAt:put:, perform:with:, a private one of my class —
+	answers whoever holds my actor's reference. The default takes every selector; a service whose
+	reference a program can reach — the change notifier, the package manager, the Transcript, the
+	change journal's recorder, the listener, the sources writer — overrides this with its
+	protocol, so that a turn of any other selector fails before any of my methods runs
+	(ActorMessage >> runOn:)."
+	^ true
+]

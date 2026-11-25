@@ -258,7 +258,7 @@ SystemChangeNotifierTest >> testAWorkspacesEvaluationDoesNotReplaceAnotherWriter
 
 { #category : #tests }
 SystemChangeNotifierTest >> testOnlyARecordOfTheNotifiersOwnIsTaken [
-	"The second review of slice WS-MV3b (ADR-035 K.3): notify: takes only a SystemChange itself, of plain data, copied in the notifying process — an instance of a subclass, whose methods would run in the service's or a subscriber's process, and a record holding anything else or a kind not of the vocabulary are refused with InvalidArgument, before anything reaches the service, and are told by their class, never asked —; what the notifier publishes is a SystemChange, never a subclass's (published:package:), named after the notifying process's writer, not the one the record carries; and a record a workspace's evaluation notifies does not make it the latest writer of another writer's method."
+	"The second review of slice WS-MV3b (ADR-035 K.3): notify: takes only a SystemChange itself, of plain data, copied in the notifying process — an instance of a subclass, whose methods would run in the service's or a subscriber's process, and a record holding anything else or a kind not of the vocabulary are refused with InvalidArgument, before anything reaches the service, and are told by their class, never asked —; what the notifier publishes is a SystemChange, never a subclass's (published:package:), named after the notifying process's writer, not the one the record carries; and a record a workspace's evaluation notifies does not make it the latest writer of another writer's method — since slice WS-MV6 such a record is refused (CodeChangeConflict)."
 	| subclass odd changes forged |
 	subclass := Behavior primDefine: { #name -> (self freshName: 'MV3bRecord'). #superclass -> #SystemChange. #kind -> #value }.
 	subclass privateSealDefined.
@@ -280,8 +280,12 @@ SystemChangeNotifierTest >> testOnlyARecordOfTheNotifiersOwnIsTaken [
 	self assert: ChangeJournal writer equals: changes first writer.
 	[ ChangeJournal writer: 'browser session 7' during: [
 		SystemChangeFixture addSelector: #claimed withMethod: (Compiler compile: 'claimed ^ 1' in: SystemChangeFixture classified: #probes) ].
-	  ChangeJournal writer: 'evaluation in workspace w00000000000000ac' during: [
-		SystemChangeNotifier notify: (SystemChange installed: SystemChangeFixture >> #claimed in: SystemChangeFixture selector: #claimed replacing: SystemChangeFixture >> #claimed since: RuntimeDiagnostics codeModificationEpoch) ].
+	  "Since slice WS-MV6 a workspace's evaluation notifies nothing itself: only the kernel's
+	  announcing methods hand over its records."
+	  self
+		should: [ ChangeJournal writer: 'evaluation in workspace w00000000000000ac' during: [
+			SystemChangeNotifier notify: (SystemChange installed: SystemChangeFixture >> #claimed in: SystemChangeFixture selector: #claimed replacing: SystemChangeFixture >> #claimed since: RuntimeDiagnostics codeModificationEpoch) ] ]
+		raise: CodeChangeConflict.
 	  SystemChangeNotifier flush.
 	  self assert: 'browser session 7' equals: (SystemChangeNotifier lastWriterOf: #SystemChangeFixture side: #instance selector: #claimed) ]
 		ensure: [ (SystemChangeFixture includesSelector: #claimed) ifTrue: [ SystemChangeFixture removeSelector: #claimed ] ]

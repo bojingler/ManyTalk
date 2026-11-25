@@ -1320,6 +1320,15 @@ pub fn prim_spawn(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // Slice WS-MV6 (ADR-035 K.4 item 6, D143; ADR-017's amendment): only `Actor class`'s own
+    // methods spawn through the primitive — `spawn:with:`, which starts an evaluation's actor
+    // through System's `ChangeJournalCarrier`, so that it carries the evaluation's writer —, the
+    // build's load step aside; sent from anywhere else it fails before any effect, and
+    // `privateSpawn:spec:`'s body spawns through `spawn:with:`. A method an evaluation added to
+    // `Actor class` passes, as one added to a code-modifying class passes `code_change_permitted`.
+    if !interp.load_step() && !spawn_permitted(interp, heap, process) {
+        return Ok(PrimResult::Fail);
+    }
     let class = call.arg(process, 0);
     if !interp.is_class_object(heap, class) {
         return Ok(PrimResult::Fail);
@@ -2452,6 +2461,41 @@ pub fn prim_current_control(
     )?;
     rt_set_slot(heap, control, actor_control::REFERENCE, reference)?;
     Ok(PrimResult::Return(control))
+}
+
+/// Whether the method sending `Actor class >> privateSpawn:spec:` is one of `Actor`'s own, either
+/// side, the class compared by identity with the global `Actor` (slice WS-MV6, [`prim_spawn`]).
+fn spawn_permitted(interp: &Interpreter, heap: &Heap, process: &Process) -> bool {
+    match (
+        crate::primitives::caller_instance_class(interp, heap, process),
+        interp.global(heap, "Actor"),
+    ) {
+        (Some(caller), Some(actor)) => caller == actor,
+        _ => false,
+    }
+}
+
+/// `ActorMessage >> selector` (slice WS-MV6; ADR-017's amendment "an actor's protocol"): the
+/// selector the turn performs, a Symbol, read from the message's runtime-protected slot, so that
+/// `ActorMessage >> runOn:` asks the behaviour whether it takes a turn of it before any of its
+/// methods runs (`Object >> acceptsActorMessage:`). Fails for any receiver that is no message.
+pub fn prim_message_selector(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let message = call.receiver(process);
+    if !interp.is_instance_of_well_known(heap, message, well_known_classes::ACTOR_MESSAGE)
+        || heap.len(message) < actor_message::SLOT_COUNT
+    {
+        return Ok(PrimResult::Fail);
+    }
+    Ok(PrimResult::Return(rt_slot(
+        heap,
+        message,
+        actor_message::SELECTOR,
+    )?))
 }
 
 /// `ActorMessage >> privateRunOn: aTarget` (C.5): the message's selector with its

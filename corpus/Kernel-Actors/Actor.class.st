@@ -52,7 +52,10 @@ Actor class >> spawn: aBehaviourClass with: anActorSpec [
 	(declareEnvironment:, spec §13.3)."
 	| spec |
 	spec := self withDefaultReporter: anActorSpec.
-	(aBehaviourClass isClass and: [ (spec isNil or: [ spec isKindOf: ActorSpec ]) and: [ ChangeJournal isEvaluation ] ])
+	"Since slice WS-MV6 the class is told without a message to it (Behavior isClass:, as the
+	primitive tells it): a class side may override isClass, and one that answered false took its
+	evaluation's actor past the carrier, writerless."
+	((Behavior isClass: aBehaviourClass) and: [ ChangeJournal isEvaluation ])
 		ifTrue: [ ^ self privateSpawn: ChangeJournalCarrier spec: (ChangeJournalCarrier spec: spec for: aBehaviourClass) ].
 	^ self privateSpawn: aBehaviourClass spec: spec
 ]
@@ -127,7 +130,27 @@ Actor class >> privateDeclareEnvironment: anArray [
 { #category : #private }
 Actor class >> privateSpawn: aBehaviourClass spec: anActorSpecOrNil [
 	"The actorSpawn primitive (ADR-017 E.1). It signals TransactionEffectError,
-	BoundaryViolation, InvalidArgument and ResourceExhausted itself, before any effect."
+	BoundaryViolation, InvalidArgument and ResourceExhausted itself, before any effect. Since
+	slice WS-MV6 (ADR-017's amendment; ADR-035 K.4 item 6) the primitive spawns only for my own
+	methods — spawn:with:, which starts an evaluation's actor through System's
+	ChangeJournalCarrier so that it changes code for the evaluation — and inside the build's load
+	step; sent from anywhere else it fails before any effect, and I spawn through spawn:with:, so
+	that an actor an evaluation starts this way carries its writer too (WS-MV3b's residue)."
 	<primitive: #actorSpawn>
+	(self isOwnCaller: thisContext sender) ifFalse: [ ^ self spawn: aBehaviourClass with: anActorSpecOrNil ].
 	^ InvalidArgument signal: 'Actor spawn: takes a class and an ActorSpec or nil'
+]
+
+{ #category : #private }
+Actor class >> isOwnCaller: aContextOrNil [
+	"Whether aContextOrNil runs one of my methods, either side — a block's home method's —, the class
+	compared by identity, as the actorSpawn primitive compares it (slice WS-MV6)."
+	| var code class |
+	aContextOrNil isNil ifTrue: [ ^ false ].
+	code := aContextOrNil method.
+	(code isKindOf: CompiledMethod) ifFalse: [ code := [ code method ] on: Error do: [ :error | error return: nil ] ].
+	(code isKindOf: CompiledMethod) ifFalse: [ ^ false ].
+	class := code methodClass.
+	class isNil ifTrue: [ ^ false ].
+	^ (Behavior instanceSideOf: class) == Actor
 ]
