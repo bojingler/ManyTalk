@@ -6743,11 +6743,13 @@ integrator renumbers at the merge — these two rows are this slice's.
 - SUnit's protocol in `test.run`/`run_tests`: a test class's `isAbstract`, and the runner's
   `TestCase allSubclasses`, `testSelectors` and `suite` — SUnit's override points, followed as
   SUnit means them;
-- the object protocol every object answers, sent to classes as to any object: `identityHash` (an
-  IdentityDictionary's key, the manager's `versions`), `printString` and `printOn:` (the
-  inspector's text of a class), `isNil`, `notNil`, `ifNil:` (real sends here, in the tools' older
-  nil tests of a class they looked up), `isKindOf:`, `respondsTo:` — never warned of. `=` and
-  `hash` are no longer among them since the review (M1): the tools compare classes by identity
+- the rest of the object protocol every object answers, sent to classes as to any object:
+  `identityHash` (an IdentityDictionary's key, the manager's `versions`, and the retired versions'
+  handles), `printString` and `printOn:` (the inspector's and an error's text of a class),
+  `respondsTo:` — never warned of. `isNil`, `notNil`, `ifNil:`, `ifNotNil:`, `isKindOf:` and
+  `isMemberOf:` are no longer among them since the re-check (m2): the tools' nil and kind tests of
+  a class are `== nil`, `~~ nil` and `Behavior isClass:`. `=` and `hash` are no longer among them
+  since the review (M1): the tools compare classes by identity
   (`==`, a special selector no class overrides), so a class-side `= anObject ^ true`, which made
   `Behavior isValueClass:` answer true — `define_class` answered kind `abstract`, `describe_class`
   and the written file said `#kind : #abstract` without the `#instVars`, and a rebuild from the
@@ -6839,3 +6841,24 @@ suite on a fresh image (2121 tests: 1991 passed, 130 skipped); `Conformance-Leve
 `cargo test -p mt-interp` with the contract tests and mt-tx's registry test; clippy for
 mt-interp, mt-tx and manytalk's targets and rustdoc for mt-interp and mt-tx; `lint corpus`;
 `docs_check.py`.
+
+### After the re-check (2026-11-25 23:5x)
+
+The re-check passed (merged into the batch branch); its m2, pre-existing before the slice: three
+object-protocol overrides still broke the tools — a class-side `isNil ^ true` wrote no file
+(SourcesWriter's `sync:…`), `notNil ^ false` made a save `notFound` (the manager's and the
+session's `boundClassNamed:`), `isKindOf: aClass ^ false` made a save fail to compile
+(MethodCompiler's argument check). The tools' nil tests of a class or metaclass — a looked-up
+class, a bound global, a behavior, a superclass, an old version — are `== nil` and `~~ nil` now
+(`==` and `~~` are special selectors no class overrides), in ToolSession, SourcesWriter,
+McpEndpoint, McpTools, PackageManager, SystemChangeNotifier, SystemChange, CodeAspect (the bound
+class's package, through a literal block's `value:` instead of `ifNotNil:`), SystemDictionary,
+`Class >> primBind`, ScopeAnalyser and `Behavior class >> isCodeModifyingCaller:`; MethodCompiler
+asks `Behavior isClass:`. Behavior's instance-side walks keep their messages, the application's
+own. The table's rows 35 to 40 are `isNil`, `notNil`, `ifNil:`, `ifNotNil:`, `isKindOf:` and
+`isMemberOf:` (`testAClassSideOverrideOfTheTableMisleadsNoTool18` to `20` and their project
+twins), none warned of; "what remains" says what of the object protocol is left.
+
+**Checks after the re-check** (the Mac): Mcp-Server, Web-Tools, Web-Server, Kernel-Tests and
+Kernel-Compiler-Tests under both executors (1622 tests: 1605 passed, 17 skipped, each); the image
+suite on a fresh image (2127 tests: 1997 passed, 130 skipped); `docs_check.py`.
