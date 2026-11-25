@@ -45,13 +45,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `rewind_image` —, and makes `--token-file` optional; `--browser on|off` is `--web-port 0 --open`
   in one word, a placeholder left unexpanded `off`. The plugin's new option `browser` (`off` by
   default) passes it, so that the plugin's own entry serves what needed an entry of one's own, and
-  its hooks fire. A checkout's binary, `<checkout>/target/<profile>/manytalk`, finds the
-  checkout's `corpus/` when none is in the working directory or beside it, so the plugin's
-  `manytalk` option may name it with no `--kernel` (ADR-035 B.2's note; the rule is narrow: the
-  workspace's `Cargo.toml` and `crates/manytalk/` beside the corpus). The guide's new section 5.1
-  gives the plugin's hooks to copy for an entry of one's own, with what Claude Code's hooks page
-  says of a server that is not connected and of both sets firing. `MANYTALK_OPEN_STUB=FILE`
-  records the opens instead of launching a browser, for the tests.
+  its hooks fire. A URL of another shape than the page's is never launched. A checkout's binary,
+  `<checkout>/target/<profile>/manytalk`, finds the checkout's `corpus/` for a project when none
+  is in the working directory or beside it, so the plugin's `manytalk` option may name it with no
+  `--kernel` (ADR-035 B.2's note; the rule is narrow: the workspace's `Cargo.toml` and
+  `crates/manytalk/` beside the corpus; outside a project it still finds no image). The guide's
+  new section 5.1 gives the plugin's hooks to copy for an entry of one's own, says when such an
+  entry is needed at all and which server to switch off when both would serve one project, with
+  what Claude Code's hooks page says of a server that is not connected and of both sets firing. A
+  debug build's `MANYTALK_OPEN_STUB=FILE` records the opens instead of launching a browser, for
+  the tests.
 - "Replace, and don't ask again for this session" (ADR-035 K.4 as amended; the administrator's
   decision D145; slice WS-MV7). The approval of an overwrite asked for a Claude Code session offers
   a third choice, in the dialog and in the browser page (in the page alone under `--approve-in

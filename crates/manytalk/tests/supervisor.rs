@@ -529,7 +529,13 @@ fn opened_until(stub: &Path, count: usize) -> Vec<String> {
 /// browser tools' URL, which serves the page; neither the image a `rewind_image` restarts nor the
 /// child restarted after a crash opens it again, and standard error says each time that the new
 /// URL is in no file. No token file is written, and the token reaches no line of standard error.
+/// Ignored in a release build: the stub is a debug build's (its review's m2), and without it the
+/// test would open a real browser.
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "MANYTALK_OPEN_STUB is read by a debug build alone; a release build would open a real browser"
+)]
 fn the_browser_opens_once_across_a_rewind_and_a_restart() {
     let Some(project) = shapes("open") else {
         return;
@@ -720,7 +726,9 @@ fn modern_call(port: u16, token: &str, id: u32, tool: &str, arguments: &str) -> 
 /// new image on the same port with the same MCP token and the same page token — the files
 /// unchanged, the lock the parent's —; a `stop` line then stops it cleanly, the files removed.
 /// With `--open` (a stub opener, slice WS-CC3) the browser opens once, on the page's URL, and not
-/// again for the restarted child, which serves the same URL.
+/// again for the restarted child, which serves the same URL — in a debug build alone, whose
+/// binary reads the stub: a release build runs the rest without `--open`, which would open a real
+/// browser.
 #[test]
 fn serve_project_mcp_keeps_its_port_and_both_tokens_across_a_restart() {
     let Some(project) = shapes("serve") else {
@@ -739,10 +747,15 @@ fn serve_project_mcp_keeps_its_port_and_both_tokens_across_a_restart() {
             mcp_file.to_str().unwrap(),
             "--token-file",
             page_file.to_str().unwrap(),
-            "--open",
         ]
         .map(str::to_string),
     );
+    let stubbed = cfg!(debug_assertions);
+    if stubbed {
+        args.push("--open".to_string());
+    } else {
+        println!("--open left out: a release build reads no MANYTALK_OPEN_STUB");
+    }
     let mut child = manytalk()
         .env("MANYTALK_OPEN_STUB", &stub)
         .args(&args)
@@ -855,11 +868,13 @@ fn serve_project_mcp_keeps_its_port_and_both_tokens_across_a_restart() {
     assert_eq!(status, 200);
     assert_eq!(std::fs::read_to_string(&mcp_file).unwrap().trim(), token);
     assert_eq!(std::fs::read_to_string(&page_file).unwrap(), page_url);
-    assert_eq!(
-        opened_until(&stub, 1),
-        [page_url.trim_end().to_string()],
-        "the browser opened once, on the page's URL"
-    );
+    if stubbed {
+        assert_eq!(
+            opened_until(&stub, 1),
+            [page_url.trim_end().to_string()],
+            "the browser opened once, on the page's URL"
+        );
+    }
     let lock = std::fs::read_to_string(project.join("build/mcp.lock")).unwrap();
     assert_eq!(lock.trim(), child.id().to_string());
     assert!(

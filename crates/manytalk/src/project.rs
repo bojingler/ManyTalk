@@ -341,6 +341,28 @@ mod tests {
         );
     }
 
+    /// A fake checkout at `root` (slice WS-CC3): its `Cargo.toml` the workspace's or a package's,
+    /// `crates/manytalk/` or not, `corpus/` or not, and three profiles' directories.
+    fn checkout(root: &Path, workspace: bool, member: bool, corpus: bool) {
+        std::fs::create_dir_all(root).unwrap();
+        let manifest = if workspace {
+            "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n"
+        } else {
+            "[package]\nname = \"other\"\n"
+        };
+        std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
+        if member {
+            std::fs::create_dir_all(root.join("crates/manytalk")).unwrap();
+            std::fs::write(root.join("crates/manytalk/Cargo.toml"), "[package]\n").unwrap();
+        }
+        if corpus {
+            std::fs::create_dir_all(root.join("corpus/Kernel-Objects")).unwrap();
+        }
+        for profile in ["target/release", "target/debug", "target/optimised"] {
+            std::fs::create_dir_all(root.join(profile)).unwrap();
+        }
+    }
+
     /// Slice WS-CC3 (ADR-035 B.2's note): a checkout's binary, `<root>/target/<profile>/`, finds
     /// `<root>/corpus/` beside the workspace's `Cargo.toml` — and no other `corpus/`: a fake
     /// layout in a temporary directory, found and not found.
@@ -349,25 +371,6 @@ mod tests {
         use crate::session::checkout_corpus;
         let base = std::env::temp_dir().join(format!("manytalk-checkout-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let checkout = |root: &Path, workspace: bool, member: bool, corpus: bool| {
-            std::fs::create_dir_all(root).unwrap();
-            let manifest = if workspace {
-                "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n"
-            } else {
-                "[package]\nname = \"other\"\n"
-            };
-            std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
-            if member {
-                std::fs::create_dir_all(root.join("crates/manytalk")).unwrap();
-                std::fs::write(root.join("crates/manytalk/Cargo.toml"), "[package]\n").unwrap();
-            }
-            if corpus {
-                std::fs::create_dir_all(root.join("corpus/Kernel-Objects")).unwrap();
-            }
-            for profile in ["target/release", "target/debug", "target/optimised"] {
-                std::fs::create_dir_all(root.join(profile)).unwrap();
-            }
-        };
         // Found: every profile's directory of the checkout.
         let root = base.join("ManyTalk");
         checkout(&root, true, true, true);
@@ -414,6 +417,71 @@ mod tests {
         let nested = root.join("examples/app");
         std::fs::create_dir_all(nested.join("target/release")).unwrap();
         assert_eq!(checkout_corpus(&nested.join("target/release")), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Slice WS-CC3, its review's n4: G.1's order is kept — the working directory's `corpus/`,
+    /// then the executable's, then the checkout's — and `--kernel` comes before all of them.
+    #[test]
+    fn the_working_directory_the_executable_and_kernel_come_before_the_checkout() {
+        use crate::session::find_corpus_from;
+        let base = std::env::temp_dir().join(format!("manytalk-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("ManyTalk");
+        checkout(&root, true, true, true);
+        let release = root.join("target/release");
+        let here = base.join("work/corpus");
+        // Nothing in the working directory or beside the executable: the checkout's.
+        assert_eq!(
+            find_corpus_from(&here, Some(&release)),
+            Some((root.join("corpus"), CorpusFound::Checkout))
+        );
+        assert_eq!(find_corpus_from(&here, None), None);
+        // A corpus/ beside the executable comes before the checkout's.
+        std::fs::create_dir_all(release.join("corpus")).unwrap();
+        assert_eq!(
+            find_corpus_from(&here, Some(&release)),
+            Some((release.join("corpus"), CorpusFound::Executable))
+        );
+        // The working directory's comes before both.
+        std::fs::create_dir_all(&here).unwrap();
+        assert_eq!(
+            find_corpus_from(&here, Some(&release)),
+            Some((here.clone(), CorpusFound::WorkingDirectory))
+        );
+        // `--kernel` names the kernel whatever the binary would find: no `kernel_found`, and the
+        // roots' words say nothing of a checkout.
+        let project = base.join("app");
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        std::fs::write(
+            project.join("project.st"),
+            "\"An app.\"\nProject {\n\t#name : 'App',\n\t#sources : 'src'\n}\n",
+        )
+        .unwrap();
+        let resolved = resolve(&ProjectArgs {
+            project: Some(project.clone()),
+            kernel: Some(root.join("corpus")),
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(resolved.kernel, root.join("corpus"));
+        assert_eq!(resolved.kernel_found, None);
+        assert!(
+            !resolved.describe().contains("checkout"),
+            "{}",
+            resolved.describe()
+        );
+        let found = ResolvedProject {
+            kernel_found: Some(CorpusFound::Checkout),
+            ..resolved
+        };
+        assert!(
+            found
+                .describe()
+                .contains("(the cargo checkout's that built this binary) and"),
+            "{}",
+            found.describe()
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

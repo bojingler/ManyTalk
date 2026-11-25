@@ -276,22 +276,31 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
     }
 }
 
-/// Whether `url` may be handed to `cmd.exe` (ADR-024 B.3): the corpus's URL,
-/// `http://127.0.0.1:<port>/?token=<32 hex digits>`, holds no character outside
-/// `[A-Za-z0-9:/?=._-]`, so none of `cmd`'s metacharacters can reach it.
-#[cfg_attr(not(windows), allow(dead_code))]
+/// Whether `url` is the browser tools' page URL, the one shape `--open` launches (ADR-024 B.3;
+/// since slice WS-CC3, its review's m3, on every platform): `http://127.0.0.1:<port>/?token=<32
+/// hex digits>`, the port 1 to 65535 in decimal — the URL the image's setup answers, which
+/// application code runs before (ADR-035 B.7), so it is checked before any launcher sees it. The
+/// shape holds no character outside `[A-Za-z0-9:/?=.]`, so none of `cmd`'s metacharacters can
+/// reach `start` on Windows, and no option or other scheme reaches `/usr/bin/open` on macOS.
 fn launchable_url(url: &str) -> bool {
-    !url.is_empty()
-        && url
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b":/?=._-".contains(&b))
+    let Some(rest) = url.strip_prefix("http://127.0.0.1:") else {
+        return false;
+    };
+    let Some((port, token)) = rest.split_once("/?token=") else {
+        return false;
+    };
+    (1..=5).contains(&port.len())
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|port| port != 0)
+        && crate::mcp::is_token(token)
 }
 
 /// Launches the platform's default browser on `url` (ADR-021 G.4; ADR-024 B.3): on Windows
 /// `%SystemRoot%\System32\cmd.exe /d /c start "" <url>` — the absolute path, as macOS names
 /// `/usr/bin/open`, so that no `cmd.exe` in the working directory or on `PATH` stands in; `/d`
 /// skips the AutoRun commands; `start` hands the URL to the default browser through the shell. A
-/// URL [`launchable_url`] refuses is not launched. The child's standard output and error are
+/// URL [`launchable_url`] refuses is not launched ([`open_browser`] refuses it first). The
+/// child's standard output and error are
 /// discarded so nothing of the browser reaches the serving terminal.
 #[cfg(windows)]
 fn open_in_browser(url: &str) -> std::io::Result<()> {
@@ -317,25 +326,45 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
 }
 
 /// The test knob that stands in for the browser (slice WS-CC3): set to a file, `--open` — of
-/// `serve` and of `manytalk mcp` — launches nothing and appends the URL it would have opened, one
-/// line, to that file (created readable by its user alone), so that a test counts the opens
-/// without opening a browser. A debugging aid the shipped binary reads too, as
-/// `MANYTALK_GC_STRESS`; empty is unset.
+/// `serve` and of `manytalk mcp`, `--browser on` among them — launches nothing and appends the
+/// URL it would have opened, one line, to that file (created readable by its user alone; a link
+/// or anything but a regular file there is refused), so that a test counts the opens without
+/// opening a browser. Read by a debug build alone (`debug_assertions`, the tests' build; the
+/// review's m2): the shipped binary has no such knob. Empty is unset.
+#[cfg(debug_assertions)]
 pub const OPEN_STUB_ENV: &str = "MANYTALK_OPEN_STUB";
 
 /// Launches the default browser on `url` for `--open` (ADR-021 G.4; `serve`'s and, since slice
-/// WS-CC3, `manytalk mcp`'s): the platform's launcher ([`open_in_browser`]), or under
-/// [`OPEN_STUB_ENV`] the line appended to the stub's file instead. The URL carries the page's
-/// token, and the launcher's argument is visible to local `ps` for a moment (SECURITY.md).
+/// WS-CC3, `manytalk mcp`'s): a URL of any other shape than the page's ([`launchable_url`]) is
+/// refused before anything runs, on every platform; then the platform's launcher
+/// ([`open_in_browser`]), or in a debug build under [`OPEN_STUB_ENV`] the line appended to the
+/// stub's file instead. The URL carries the page's token, and the launcher's argument is visible
+/// to local `ps` for a moment (SECURITY.md).
 pub(crate) fn open_browser(url: &str) -> std::io::Result<()> {
-    match std::env::var_os(OPEN_STUB_ENV).filter(|value| !value.is_empty()) {
-        Some(stub) => record_open(Path::new(&stub), url),
-        None => open_in_browser(url),
+    if !launchable_url(url) {
+        return Err(std::io::Error::other(
+            "the URL is not the browser tools' page, http://127.0.0.1:<port>/?token=<32 hex digits>, so nothing was launched",
+        ));
     }
+    #[cfg(debug_assertions)]
+    if let Some(stub) = std::env::var_os(OPEN_STUB_ENV).filter(|value| !value.is_empty()) {
+        return record_open(Path::new(&stub), url);
+    }
+    open_in_browser(url)
 }
 
-/// [`OPEN_STUB_ENV`]'s line: `url` appended to `stub`, a file created readable by its user alone.
+/// [`OPEN_STUB_ENV`]'s line: `url` appended to `stub`, a file created readable by its user alone;
+/// a link or anything but a regular file at the path is refused.
+#[cfg(debug_assertions)]
 fn record_open(stub: &Path, url: &str) -> std::io::Result<()> {
+    if let Ok(meta) = std::fs::symlink_metadata(stub)
+        && !meta.file_type().is_file()
+    {
+        return Err(std::io::Error::other(format!(
+            "{OPEN_STUB_ENV} names {}, which is not a regular file",
+            stub.display()
+        )));
+    }
     let mut options = std::fs::File::options();
     options.append(true).create(true);
     #[cfg(unix)]
@@ -1628,21 +1657,47 @@ mod tests {
     }
 
     #[test]
-    fn only_the_corpus_url_shape_is_handed_to_the_windows_shell() {
-        // ADR-024 B.3: none of `cmd`'s metacharacters can reach `start`.
-        assert!(launchable_url(
-            "http://127.0.0.1:8765/?token=0123456789abcdef0123456789abcdef"
-        ));
+    fn only_the_page_url_shape_is_launched() {
+        // ADR-024 B.3: none of `cmd`'s metacharacters can reach `start`; since slice WS-CC3 (its
+        // review's m3) the page's own shape alone, on every platform, refused before any launcher.
+        let token = "0123456789abcdef0123456789ABCDEF";
+        assert!(launchable_url(&format!(
+            "http://127.0.0.1:8765/?token={token}"
+        )));
+        assert!(launchable_url(&format!(
+            "http://127.0.0.1:1/?token={token}"
+        )));
+        assert!(launchable_url(&format!(
+            "http://127.0.0.1:65535/?token={token}"
+        )));
         for refused in [
-            "",
-            "http://x/?a=1&b=2",
-            "http://x/|calc",
-            "http://x/\"q\"",
-            "http://x/%PATH%",
-            "http://x/ ^",
-            "http://x/(y)",
+            String::new(),
+            "http://x/?a=1&b=2".to_string(),
+            "http://x/|calc".to_string(),
+            "http://x/\"q\"".to_string(),
+            "http://x/%PATH%".to_string(),
+            "http://x/ ^".to_string(),
+            "http://x/(y)".to_string(),
+            format!("https://127.0.0.1:8765/?token={token}"),
+            format!("http://localhost:8765/?token={token}"),
+            format!("http://127.0.0.1.evil:8765/?token={token}"),
+            format!("http://127.0.0.1/?token={token}"),
+            format!("http://127.0.0.1:0/?token={token}"),
+            format!("http://127.0.0.1:65536/?token={token}"),
+            format!("http://127.0.0.1:-1/?token={token}"),
+            format!("http://127.0.0.1:8765/x?token={token}"),
+            format!("http://127.0.0.1:8765/?token={token}&x=1"),
+            format!("http://127.0.0.1:8765/?token={token}0"),
+            "http://127.0.0.1:8765/?token=0123".to_string(),
+            "http://127.0.0.1:8765/?token=0123456789abcdef0123456789abcdeg".to_string(),
+            format!("file:///etc/passwd#http://127.0.0.1:8765/?token={token}"),
+            format!("-a Calculator http://127.0.0.1:8765/?token={token}"),
+            format!("http://127.0.0.1:8765/?token={token}\n"),
         ] {
-            assert!(!launchable_url(refused), "{refused}");
+            assert!(!launchable_url(&refused), "{refused:?}");
+            // Refused before any launcher (or the stub) runs: nothing is launched here.
+            let error = open_browser(&refused).unwrap_err().to_string();
+            assert!(error.contains("not the browser tools' page"), "{error}");
         }
     }
 
@@ -1692,7 +1747,8 @@ mod tests {
     }
 
     /// Slice WS-CC3: the stub opener's file — each URL a line, appended, readable by its user
-    /// alone; nothing launched.
+    /// alone, a link refused; nothing launched. A debug build's alone, as the knob is.
+    #[cfg(debug_assertions)]
     #[test]
     fn the_stub_opener_appends_each_url_to_a_private_file() {
         let dir = std::env::temp_dir().join(format!("manytalk-open-stub-{}", std::process::id()));
@@ -1710,7 +1766,15 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&stub).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
+            // A link at the path is refused, its target left as it was.
+            let target = dir.join("target");
+            std::fs::write(&target, "kept\n").unwrap();
+            let link = dir.join("link");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(record_open(&link, "http://127.0.0.1:3/?token=22").is_err());
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept\n");
         }
+        assert!(record_open(&dir, "http://127.0.0.1:4/?token=33").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

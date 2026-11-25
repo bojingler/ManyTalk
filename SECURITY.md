@@ -39,8 +39,10 @@ The baseline protections, as implemented in milestones M1 to M9:
   for as long as it keeps its events, readable by the machine's administrators. Where such auditing
   is on, open the printed URL yourself rather than with `--open`. The same holds for `manytalk mcp
   --open` and its `--browser on`, the Claude Code plugin's `browser` option (slice WS-CC3), which
-  launch the browser the same way once per server, on the browser tools of the agent's image:
-  leave that option off on such a machine. `--token-file <file>` (slice
+  launch the browser the same way once per server, on the browser tools of the agent's image —
+  a URL of any other shape than `http://127.0.0.1:<port>/?token=<32 hex digits>` is never handed
+  to the launcher, since the image's setup answers it —: leave that option off on such a
+  machine. `--token-file <file>` (slice
   WS-MC3) also writes the URL, token included, to that file, for a script: created afresh,
   readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the
   serving line and removed at a clean stop; it replaces only an empty file or one manytalk wrote.

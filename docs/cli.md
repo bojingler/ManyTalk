@@ -74,11 +74,11 @@ G.1, slice WS-H1.1):
    `build/`;
 5. when none exists, the command builds `build/kernel.mtimage` in the working directory, as
    `manytalk build` builds it, from `corpus/` in the working directory, else from `corpus/` next to
-   the executable, else — since slice WS-CC3 — from the corpus of the cargo checkout that built
-   the executable ([below](#a-checkouts-binary)), and says so on standard error; with none it
-   fails, naming every place it looked, and a corpus that does not compile builds nothing (exit
-   1). On Windows that image is built on the reservation, as `build` builds it, whatever
-   `--zeroed-semispaces` says.
+   the executable, and says so on standard error; with neither it fails, naming every place it
+   looked, and a corpus that does not compile builds nothing (exit 1). On Windows that image is
+   built on the reservation, as `build` builds it, whatever `--zeroed-semispaces` says. The
+   checkout's corpus a project's kernel is found in ([below](#a-checkouts-binary)) is not looked
+   for here.
 
 #### A checkout's binary
 
@@ -88,14 +88,21 @@ the release archive's layout gives (slice WS-CC3; [ADR-035 B.2](adr/ADR-035-clau
 It finds the checkout's: when no `corpus/` is in the working directory or next to the executable,
 and the executable's directory — canonicalised, so that a link into `PATH` resolves — is
 `target/<profile>/` under a directory that holds the workspace's `Cargo.toml` (one with a
-`[workspace]` table), `crates/manytalk/Cargo.toml` and `corpus/`, that `corpus/` is the kernel's,
-for the image built here and for every `--project` without `--kernel`. The rule is narrow on
-purpose: no `corpus/` further up the tree, none beside another workspace, none for a
-`CARGO_TARGET_DIR` elsewhere or a cross build's `target/<triple>/<profile>/` (give `--kernel`
-there). The order is kept: a `corpus/` in the working directory or next to the executable comes
-first. The build's message names the corpus it took, `… from the kernel's corpus <dir> (the cargo
-checkout's that built this binary) and the project's sources <dir>`, and so does the message of an
-image built here.
+`[workspace]` table), `crates/manytalk/Cargo.toml` and `corpus/`, that `corpus/` is the kernel's
+for every `--project` without `--kernel`. The rule is narrow on purpose: no `corpus/` further up
+the tree, none beside another workspace, none for a `CARGO_TARGET_DIR` elsewhere or a cross
+build's `target/<triple>/<profile>/` (give `--kernel` there). It reads where the binary is, not
+where its sources were: a `CARGO_TARGET_DIR` that names another ManyTalk checkout's `target/`
+makes the binaries built there take that checkout's corpus. The order is kept: `--kernel`, then a
+`corpus/` in the working directory, then one next to the executable come first. The build's
+message names the corpus it took, `… from the kernel's corpus <dir> (the cargo checkout's that
+built this binary) and the project's sources <dir>`.
+
+Outside a project the rule does not apply (the slice's review, m1): a checkout's binary that finds
+no image as [above](#where-the-image-comes-from) — no `--image`, no `$MANYTALK_IMAGE`, no
+`build/kernel.mtimage` in the working directory, no `kernel.mtimage` beside it — fails, naming the
+places it looked, rather than writing a kernel image into whatever directory it runs in. A release
+binary there takes the `kernel.mtimage` beside it and writes nothing.
 
 `inspect` and `verify` take their image as an argument. `run`, `test` and `serve` load an image
 without comparing its runtime layout, so an image an older layout's binary built is rebuilt with
@@ -715,7 +722,7 @@ not on the terminal.
 | `--assets-dir <dir>` | Serves the page, scripts and styles from the files of the directory (the repository's `web/` while developing them) instead of the copies embedded in the image; the image may then read that directory |
 | `--sources-dir <dir>` | Lets the browser's edits rewrite the Tonel files of the directory, a working copy of `corpus/` ([ADR-021 D.6](adr/ADR-021-m7-first-outcome.md); [web-tools.md](web-tools.md)) |
 | `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and serves it, the browser's write-back granted the project's sources root and confined to the application's packages ([below](#serving-a-project)); it first takes the project's lock, as `manytalk mcp --project` does, and serves the project read-only while another process holds it (slice WS-MV5; [below](#the-mcp-endpoint-at-mcp)); not with `--image` or `--sources-dir` |
-| `--open` | After the serving line, launches the default browser on the URL: `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows (ADR-021 G.4, slice WS-E8.1; ADR-024 B.3). Off by default: the URL carries the session token ([SECURITY.md](../SECURITY.md)), so opening it is opt-in. Under `--project --mcp` the supervisor opens it once, when its first child serves; a restarted child serves the same URL and opens nothing (slice WS-CC3). `MANYTALK_OPEN_STUB` stands in for the browser in the tests ([section 4](#4-environment-variables)) |
+| `--open` | After the serving line, launches the default browser on the URL: `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows (ADR-021 G.4, slice WS-E8.1; ADR-024 B.3). Off by default: the URL carries the session token ([SECURITY.md](../SECURITY.md)), so opening it is opt-in. Under `--project --mcp` the supervisor opens it once, when its first child serves; a restarted child serves the same URL and opens nothing (slice WS-CC3). Since slice WS-CC3 a URL of any other shape than `http://127.0.0.1:<port>/?token=<32 hex digits>` is refused before the launcher runs, on every platform, a note on standard error. In a debug build `MANYTALK_OPEN_STUB` stands in for the browser in the tests ([section 4](#4-environment-variables)) |
 | `--token-file <file>` | Also writes the URL with the page's token to the file, for a script (ADR-035 D.3; slice WS-MC3): created afresh, readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the serving line and removed at a clean stop and at `SIGHUP`, `SIGINT` and `SIGTERM` — only while it is still the file this server wrote, so that a second server given the same path keeps its own. It replaces only an empty file or one manytalk wrote; a link, a directory or another file at the path is refused, exit 1, and so is the path of `--mcp-token-file`: each token has a file of its own |
 | `--mcp` | Also serves the image's MCP endpoint at `/mcp` ([below](#the-mcp-endpoint-at-mcp)) |
 | `--mcp-token-file <file>` | With `--mcp`: the file the MCP token is written to, alone — by default `~/.manytalk/tokens/<port>.mcp.token`, in the user's home and outside every project —, under `--token-file`'s rules; standard error names the file, never the token. Without `--mcp` a usage error |
@@ -887,7 +894,7 @@ Code](claude-code.md)), with `--browser` its `browser` option.
 | `--image <image>` | Without `--project`: the image to serve, found otherwise as `run` finds it ([where the image comes from](#where-the-image-comes-from)) |
 | `--web-port <n>` | Also serves the browser tools on 127.0.0.1 at the port (0 picks a free one) on the same image, sharing its sources writer, so that the developer watches the agent's work; a tab's **Cancel…** of a workspace's evaluation reaches the endpoint. Needs `--token-file` or `--open` (else a usage error, exit 2): standard output carries MCP messages alone, so the URL goes to the file, the browser or both |
 | `--token-file <file>` | With `--web-port`: the file the browser tools' URL, with the page's token, is written to — created afresh, readable by its user alone (mode 0600 on POSIX), removed at a clean stop; standard error names the file, never the token ([SECURITY.md](../SECURITY.md)). It replaces only an empty file or one it wrote; a link, a directory or another file at the path is a usage error. Without `--web-port` (or `--browser on`) a usage error. Optional with `--open` (slice WS-CC3): its readers are a script that connects to the page and the person after a restart of the image — a crash's, a hang's or `rewind_image`'s —, whose listener has a new token (with port 0 a new port) while the browser opens once; nothing else reads it, neither the plugin nor the image |
-| `--open` | With `--web-port` (slice WS-CC3; ADR-021 G.4, as `serve --open`): once the browser tools serve, launches the default browser on their URL with `serve`'s launcher — `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows — and says so on standard error, naming the port, never the token; a launch that fails is a note there, not an error. **Once per command**: for the first image of the first supervised child alone — a child restarted after a crash or a hang, and the image a `rewind_image` restarts, open nothing, and without `--token-file` standard error says that their new URL is in no file and that reconnecting the server opens the browser again. Off by default: the URL carries the page's token, and the launcher's argument is visible to local processes for a moment ([SECURITY.md](../SECURITY.md)), so opening it is opt-in. Without `--web-port` (or `--browser on`) a usage error |
+| `--open` | With `--web-port` (slice WS-CC3; ADR-021 G.4, as `serve --open`): once the browser tools serve, launches the default browser on their URL with `serve`'s launcher — `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows, a URL the image's setup answered in any other shape than `http://127.0.0.1:<port>/?token=<32 hex digits>` refused first — and says so on standard error, naming the port, never the token; a launch that fails is a note there, not an error. **Once per command**: for the first image of the first supervised child alone — a child restarted after a crash or a hang, and the image a `rewind_image` restarts, open nothing, and without `--token-file` standard error says that their new URL is in no file and that reconnecting the server opens the browser again. Off by default: the URL carries the page's token, and the launcher's argument is visible to local processes for a moment ([SECURITY.md](../SECURITY.md)), so opening it is opt-in. Without `--web-port` (or `--browser on`) a usage error |
 | `--browser on\|off` | `on`: the browser tools on a free port and the browser opened on them — `--web-port 0 --open` in one word, a `--web-port` given beside it keeping its port, a `--token-file` optional (slice WS-CC3) —; `off`, the default: neither, and nothing undone that `--web-port` or `--open` asked. `true` and `false` are taken too, and a value that begins with `${` — a placeholder Claude Code left unexpanded, a plugin installed before the option — is `off`, as `--watch` reads it. The plugin's `browser` option ([Claude Code](claude-code.md#2-the-plugin)), a string flag its `.mcp.json` always passes |
 | `--trace-file <file>` | Copies every line read and every message written, each after the milliseconds since the start and `<` or `>`, to the file, created afresh and readable by its user alone: what the client sent and was answered, sources and print strings among them. It replaces only an empty file or a trace; anything else at the path is a usage error |
 | `--mcp-tools all\|read` | Every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md); slice WS-MC3): browsing, the transcript, `image_info`, the diagnostics and, since slice WS-RJ1, `checkpoint` (it writes the journal, not code), and since slice WS-MV3 `notices` (the hook's count of other writers' changes) alone. Over stdio a profile, not a boundary: the process that starts the image owns it |
@@ -1075,12 +1082,10 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_LEDGER_WATCH` | — | `test` | Any value turns it on | development.md |
 | `MANYTALK_SUPERVISED` | — | `mcp`, `serve --project --mcp` | Set by the supervisor for the child it starts, `mcp` or `serve` (slice WS-RJ2); not for people: a process started with it waits for its parent's start line and exits 1 without one; any other value is unset | ADR-035 J.6 |
 | `MANYTALK_SUPERVISOR_LIMITS` | — | `mcp`, `serve --project --mcp` (the supervisor) | `name=seconds` pairs, separated by commas, over the defaults ([`mcp`](#mcp), "Supervision"); a malformed value is reported on standard error and the defaults kept | ADR-035 J.6, J.11 |
-| `MANYTALK_OPEN_STUB=FILE` | — | `serve --open`, `mcp --open` (and `--browser on`) | Empty is unset. Set: no browser is launched; the URL `--open` would open is appended to the file, one line, the file created readable by its user alone — for the tests, which never open a browser (slice WS-CC3) | ADR-021 G.4 |
 | `SystemRoot` | — | `serve --open` and `mcp --open` on Windows | Unset: `C:\Windows` | ADR-024 B.3 |
 
-The option wins over its variable. `MANYTALK_GC_STRESS`, `MANYTALK_GC_EAGER`,
-`MANYTALK_LEDGER_WATCH` and `MANYTALK_OPEN_STUB` are debugging aids and test knobs the shipped
-binary reads too:
+The option wins over its variable. `MANYTALK_GC_STRESS`, `MANYTALK_GC_EAGER` and
+`MANYTALK_LEDGER_WATCH` are debugging aids and test knobs the shipped binary reads too:
 `MANYTALK_GC_STRESS=N` collects at every N-th allocation of each worker, in either executor, with a
 full world stop each time (`N=1`: at every allocation), turning a missed root into a prompt failure;
 `MANYTALK_GC_EAGER=1` creates the copy threads with the heap instead of after the first collection
@@ -1099,6 +1104,7 @@ any other value names a file the lines are appended to, unset nothing.
 
 | Variable | Build | What it does |
 |---|---|---|
+| `MANYTALK_OPEN_STUB=FILE` | every debug build (`debug_assertions`: `cargo build`, `cargo test`), no feature | `serve --open` and `mcp --open` (`--browser on` among them) launch no browser; the URL they would open is appended to the file, one line, created readable by its user alone, a link or anything but a regular file there refused; empty is unset. For the tests, which never open a browser; the shipped (release) binary has no such knob (slice WS-CC3, its review's m2) |
 | `MANYTALK_BARRIER_STATS` | `barrier-stats` | Report: one line `barrier-stats: <command line> key=value …` (`serve` reports when it stops cleanly) |
 | `MANYTALK_LEVEL0_STATS` | `level0-stats` | Report: restricted Level 0's per-method table, tab-separated, with a `# totals:` line |
 | `MANYTALK_LEVEL0_TRACE=FILE` | `level0-trace` | Appends the shared cells' accesses in projection order under the reference executor, for `tools/level0_diff.py trace` |

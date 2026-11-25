@@ -82,8 +82,9 @@ pub const IMAGE_ENV: &str = "MANYTALK_IMAGE";
 pub const BUNDLED_IMAGE: &str = "kernel.mtimage";
 
 /// The corpus the default image is built from: `corpus/` in the working directory, then next
-/// to the executable (ADR-021 G.1; the archive carries `corpus/` beside `manytalk`), then the
-/// cargo checkout's that built the executable ([`find_corpus`]; slice WS-CC3).
+/// to the executable (ADR-021 G.1; the archive carries `corpus/` beside `manytalk`). A project's
+/// kernel is found a third way too, the cargo checkout's that built the executable
+/// ([`find_corpus`]; slice WS-CC3).
 pub const DEFAULT_CORPUS: &str = "corpus";
 
 /// The directory of the running executable, canonicalised (a symlink into `PATH` resolves to
@@ -107,21 +108,31 @@ pub enum CorpusFound {
     Checkout,
 }
 
-/// The kernel's corpus the binary finds, and where (ADR-021 G.1's order, ADR-035 B.2): `corpus/`
-/// in the working directory, else next to the executable, else — for a binary a cargo checkout
-/// built, `<checkout>/target/<profile>/manytalk` — the checkout's own ([`checkout_corpus`]; slice
-/// WS-CC3), so that a checkout's binary needs no `--kernel`.
+/// The kernel's corpus of an application project the binary finds without `--kernel`, and where
+/// (ADR-021 G.1's order, ADR-035 B.2): `corpus/` in the working directory, else next to the
+/// executable, else — for a binary a cargo checkout built, `<checkout>/target/<profile>/manytalk`
+/// — the checkout's own ([`checkout_corpus`]; slice WS-CC3), so that a checkout's binary needs no
+/// `--kernel` under `--project`. [`ensure_image`] does not take the third way (the review's m1):
+/// it would build `build/kernel.mtimage` into whatever directory the command runs in.
 pub fn find_corpus() -> Option<(PathBuf, CorpusFound)> {
-    let here = PathBuf::from(DEFAULT_CORPUS);
+    find_corpus_from(Path::new(DEFAULT_CORPUS), executable_dir().as_deref())
+}
+
+/// [`find_corpus`] from `here`, the working directory's `corpus/`, and `exe_dir`, the
+/// executable's directory: the order alone, for the tests.
+pub(crate) fn find_corpus_from(
+    here: &Path,
+    exe_dir: Option<&Path>,
+) -> Option<(PathBuf, CorpusFound)> {
     if here.is_dir() {
-        return Some((here, CorpusFound::WorkingDirectory));
+        return Some((here.to_path_buf(), CorpusFound::WorkingDirectory));
     }
-    let dir = executable_dir()?;
+    let dir = exe_dir?;
     let beside = dir.join(DEFAULT_CORPUS);
     if beside.is_dir() {
         return Some((beside, CorpusFound::Executable));
     }
-    checkout_corpus(&dir).map(|corpus| (corpus, CorpusFound::Checkout))
+    checkout_corpus(dir).map(|corpus| (corpus, CorpusFound::Checkout))
 }
 
 /// The corpus of the cargo checkout whose build directory is `exe_dir` (slice WS-CC3; ADR-035
@@ -129,7 +140,9 @@ pub fn find_corpus() -> Option<(PathBuf, CorpusFound)> {
 /// `target` —, `<root>/Cargo.toml` is the workspace's (a `[workspace]` table) with
 /// `<root>/crates/manytalk/Cargo.toml` beside it, and `<root>/corpus/` is a directory. Narrow on
 /// purpose: no `corpus/` further up the tree, none beside another workspace's `target/`, none
-/// under a `CARGO_TARGET_DIR` elsewhere or a cross build's `target/<triple>/<profile>/`.
+/// under a `CARGO_TARGET_DIR` elsewhere or a cross build's `target/<triple>/<profile>/`. The rule
+/// reads where the binary is, not where it was built from: a `CARGO_TARGET_DIR` that names another
+/// ManyTalk checkout's `target/` makes its binaries take that checkout's corpus.
 pub fn checkout_corpus(exe_dir: &Path) -> Option<PathBuf> {
     let target = exe_dir.parent()?;
     if target.file_name()? != "target" {
@@ -998,8 +1011,11 @@ impl From<Run> for Outcome {
 /// exist), then `$MANYTALK_IMAGE` (which must exist), then [`DEFAULT_IMAGE`] in the working
 /// directory, then [`BUNDLED_IMAGE`] next to the executable — the archive's layout. When none is
 /// found, the default image is built into the working directory from the corpus, looked up the
-/// same way: `corpus/` in the working directory, then next to the executable, then, since slice
-/// WS-CC3, the cargo checkout's that built the executable ([`find_corpus`]).
+/// same way: `corpus/` in the working directory, then next to the executable — never the cargo
+/// checkout's that [`find_corpus`] finds for a project (slice WS-CC3, its review's m1): a
+/// checkout's binary, which has no `kernel.mtimage` beside it, would then write
+/// `build/kernel.mtimage` into any directory it runs in, where a release binary takes the image
+/// beside it and writes nothing; it fails here instead, naming the places it looked.
 pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, String> {
     if let Some(path) = image {
         return if path.is_file() {
@@ -1028,21 +1044,20 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
     {
         return Ok(bundled);
     }
-    let (corpus, found) = find_corpus().ok_or_else(|| {
-        format!(
-            "no image: {} is not set, neither {} nor {} next to the executable exists, and no {}/ to build one from is in the working directory, next to the executable or in the cargo checkout that built it (give --image)",
-            IMAGE_ENV, DEFAULT_IMAGE, BUNDLED_IMAGE, DEFAULT_CORPUS
-        )
-    })?;
+    let corpus = [PathBuf::from(DEFAULT_CORPUS)]
+        .into_iter()
+        .chain(executable_dir().map(|dir| dir.join(DEFAULT_CORPUS)))
+        .find(|dir| dir.is_dir())
+        .ok_or_else(|| {
+            format!(
+                "no image: {} is not set, neither {} nor {} next to the executable exists, and no {}/ to build one from is in the working directory or next to the executable (give --image)",
+                IMAGE_ENV, DEFAULT_IMAGE, BUNDLED_IMAGE, DEFAULT_CORPUS
+            )
+        })?;
     errln!(
-        "manytalk {command}: {} does not exist; building it from {}/{}",
+        "manytalk {command}: {} does not exist; building it from {}/",
         path.display(),
-        corpus.display(),
-        if found == CorpusFound::Checkout {
-            " (the corpus of the cargo checkout that built this binary)"
-        } else {
-            ""
-        }
+        corpus.display()
     );
     let options = BootOptions {
         primitive_effects: primitive_effects(),

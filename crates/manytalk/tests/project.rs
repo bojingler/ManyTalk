@@ -213,10 +213,14 @@ fn a_checkouts_binary_finds_the_checkouts_corpus() {
         .unwrap();
     let target = exe.parent().and_then(Path::parent);
     if target.and_then(Path::file_name) != Some("target".as_ref())
-        || target.and_then(Path::parent).map(Path::to_path_buf)
-            != kernel.parent().map(Path::to_path_buf)
+        || target.and_then(Path::parent) != kernel.parent()
     {
-        println!("skipped: the binary is not in the checkout's target/<profile>/");
+        // Cargo built elsewhere (`CARGO_TARGET_DIR`): the rule finds nothing there on purpose.
+        eprintln!(
+            "skipped: the binary {} is not in {}'s target/<profile>/, where the checkout rule looks",
+            exe.display(),
+            kernel.parent().unwrap().display()
+        );
         return;
     }
     let project = shapes("checkout");

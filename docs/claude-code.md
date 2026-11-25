@@ -108,9 +108,11 @@ your word (section 12).
 
 - **The options.** `manytalk` is the command the server starts: `manytalk` on `PATH` by default,
   else the binary's path in an unpacked release — or, while you work on ManyTalk itself, a
-  checkout's `target/release/manytalk`, which finds the checkout's `corpus/` (slice WS-CC3; [the
-  command line](cli.md#a-checkouts-binary)). `watch`, `off` by default, turns on the watch task
-  (section 12): `on` where Claude Code runs MCP tasks and does not wait for its calls. `browser`,
+  checkout's `target/release/manytalk`, which finds the checkout's `corpus/` for a project (slice
+  WS-CC3; [the command line](cli.md#a-checkouts-binary)); in a directory without `project.st` it
+  has no kernel image to serve, which a release binary carries beside it. `watch`, `off` by
+  default, turns on the watch task (section 12): `on` where Claude Code runs MCP tasks and does
+  not wait for its calls. `browser`,
   `off` by default, is the browser tools beside Claude (slice WS-CC3): `on` serves them on a free
   port of 127.0.0.1 on the session's image and opens your default browser on them once it serves
   (`manytalk mcp --browser on`; section 5). Claude Code shows each option's text in the plugin's
@@ -152,9 +154,11 @@ beside it ([the README](../README.md#the-release-archive)); from a checkout,
 `scripts/package.sh` makes the same archive in `build/release/`. A checkout's
 `target/release/manytalk` serves too, while you work on ManyTalk itself: it has no kernel's corpus
 beside it, which the archive's layout gives the binary, and finds the checkout's `corpus/` instead
-(slice WS-CC3; [the command line](cli.md#a-checkouts-binary)) — name it in the plugin's `manytalk`
-option (section 3.5). Unpack the archive once under `~/manytalk`, point `~/manytalk/current` at the
-release's directory and put `manytalk` on `PATH` through a link into `~/.local/bin`:
+for a project (slice WS-CC3; [the command line](cli.md#a-checkouts-binary)) — name it in the
+plugin's `manytalk` option (section 3.5). Outside a project it finds no image, where the archive's
+binary serves the `kernel.mtimage` beside it. Unpack the archive once under `~/manytalk`, point
+`~/manytalk/current` at the release's directory and put `manytalk` on `PATH` through a link into
+`~/.local/bin`:
 
 ```sh
 version=0.6.0                                   # the version in the archive's name
@@ -493,7 +497,7 @@ server.
   `serve --open` does ([SECURITY.md](../SECURITY.md)). By hand, `manytalk mcp --web-port <n>
   [--token-file <file>] [--open]` ([the command line](cli.md#mcp)): a fixed port, the URL in a file
   that a restart rewrites — in a `.mcp.json` entry of the project's own, which then needs the hooks
-  of section 5.1.
+  of section 5.1 and, for the session's own project, the plugin's server off (section 5.1).
 - **Read-only**: `manytalk serve --project . --mcp --mcp-tools read --port 8796` lists 14 tools —
   browsing, the transcript, `image_info`, the diagnostics and `checkpoint`, which writes the change
   journal alone — and no request on `/mcp` evaluates, changes code or cancels (section 8).
@@ -505,14 +509,45 @@ session whose project is served through an entry of its own — a `.mcp.json` se
 project's, or one `claude mcp add` made — gets no automatic `checkpoint` at a turn's end or before
 a prompt, so no unit closes unless Claude calls `checkpoint` itself, and no `notices` reminder —
 nor, over stdio, the binding of its workspaces to the session's id that this hook brings (section
-12). Since slice WS-CC3 two reasons for such an entry are gone: a checkout's binary finds its corpus, so
-the plugin's `manytalk` option may name `<checkout>/target/release/manytalk` (no `--kernel`), and
-the plugin's `browser` option serves the browser tools — keep the plugin's entry there, and its
-hooks fire. An entry of your own is still needed to serve another directory than the session's
-(`--project <dir>`), to pass other flags (`--kernel`, a fixed `--web-port` with `--token-file`,
-`--approve-in browser`, `--trace-file`, `--mcp-tools read`), and to attach to `serve --mcp`
-(section 5). Give it the plugin's hooks with its own server name, in the project's
-`.claude/settings.json` — here `manytalk`, section 5's entry; replace it with your entry's name:
+12).
+
+**Prefer the plugin's options.** Since slice WS-CC3 the plugin's own entry serves what used to
+need an entry of one's own: a checkout's binary in its `manytalk` option
+(`<checkout>/target/release/manytalk`, which finds the checkout's corpus for a project, with no
+`--kernel`) and the browser tools with its `browser` option. Then no entry of your own is needed,
+and the plugin's hooks fire.
+
+An entry of your own is for what the options cannot say: another project directory than the
+session's (`--project <dir>`), or flags the plugin does not pass (`--kernel`, a fixed `--web-port`
+with `--token-file`, `--approve-in browser`, `--trace-file`, `--mcp-tools read`), and attaching to
+`serve --mcp` (section 5).
+
+- **Another directory than the session's.** Both servers start, the plugin's on the session's
+  directory and yours on its project; nothing needs to be off. Give yours the hooks below. (A
+  session's directory without `project.st` is served as the kernel image by a release binary; a
+  checkout's binary in the plugin's `manytalk` option has no kernel image beside it and fails
+  there, and then the plugin's hooks fail as below.)
+- **The session's own project, with other flags.** Both servers would serve the same project:
+  whichever starts first takes its lock (`build/mcp.lock`) and writes, and the other serves the
+  project read-only (section 5) — which one is not yours to choose, so `--approve-in browser`, say,
+  could sit on the read-only one while the plugin's server writes with `--approve-in any`. One of
+  the two must be off:
+  - **the plugin's server**, disabled for the project in `/mcp` (Claude Code remembers it per
+    project): the skills and `/manytalk:rewind-image` stay, but the plugin's hooks, which name
+    that server, then fail at every prompt and every turn's end (below); copy the hooks for your
+    entry. The way that keeps the skills.
+  - **or the plugin itself**, for you in this project: `claude plugin disable manytalk@manytalk
+    --scope local`, which turns a project-enabled plugin off for you alone. Its server, hooks,
+    skills and command go with it, so no hook fails and no skill is there; copy the hooks for your
+    entry.
+  - **or your entry**: back to the plugin's options.
+- **Attaching** (section 5) is the session's own project too: start `manytalk serve --project .
+  --mcp` before `claude`, and the plugin's server finds the lock held and serves read-only, as
+  section 5 says; started the other way round, the plugin's server writes and `serve` reads only.
+  Give `manytalk` the hooks, and keep or disable the plugin's server as above.
+
+The hooks for your entry go into the project's `.claude/settings.json`, with its own server name —
+here `manytalk`, section 5's entry; replace it with your entry's name:
 
 ```json
 {
@@ -565,27 +600,26 @@ Claude Code's hooks page says ([hooks](https://code.claude.com/docs/en/hooks) an
   above, whose tools are `mcp__manytalk__<tool>`.
 - **A server that is not connected.** "If the server isn't connected at that point, the hook
   fails": an MCP failure, which without `onFailure: "block"` is a non-blocking error — the prompt
-  goes on, the turn ends —, and the page says that a failed hook shows a "`<hook name>` hook
-  error" notice in the transcript on events such as `PreToolUse`; it names no silent skip. On
-  `Stop` "Claude Code waits for a connecting server before it calls the tool, for at most
+  goes on, the turn ends —, and the page says that a non-blocking error shows a "`<hook name>`
+  hook error" notice in the transcript "on events such as `PreToolUse`"; it names no silent skip.
+  On `Stop` "Claude Code waits for a connecting server before it calls the tool, for at most
   `MCP_TIMEOUT` and within the hook's own `timeout`" (5 s here), and `onFailure` has no effect on
-  `Stop`. So the plugin's hooks with its server disabled in `/mcp` fail at every prompt and every
-  turn's end, harmlessly but visibly.
+  `Stop`. The page says nothing of a server disabled in `/mcp` in particular; such a server is not
+  connected, so the plugin's hooks then fail at every prompt and every turn's end, without effect
+  on the session. Whether Claude Code shows the notice for these two events is for the
+  administrator's session to confirm.
 - **Both sets firing.** "When a plugin is enabled, its hooks merge with your user and project
   hooks"; "When an event fires, its matching hooks run in parallel"; and "If you define the same
   handler in more than one settings file, it runs once. A plugin's or skill's copy of the same
-  handler stays separate." So the plugin's hooks and yours both run, in parallel, each on its own
-  server. That is harmless: the plugin's server serves the session's directory — the project
-  read-only while your entry writes it, or a directory without `project.st` as the kernel image,
-  neither keeping a change journal, so that its `checkpoint` answers quietly (`recording: false`);
-  or another project than yours, whose units it closes as always —, and each `notices` counts
+  handler stays separate." So where both servers run, the plugin's hooks and yours both run, in
+  parallel, each on its own server, and that is harmless: each `checkpoint` closes units of its
+  own server's project, or answers `recording: false` where its server keeps no change journal (a
+  directory served as the kernel image, a project served read-only), and each `notices` counts
   only the workspaces of its own image.
-- **What to switch off: nothing.** Leave the plugin's server enabled; its hooks then answer quietly
-  and the skills stay. Disabling it in `/mcp` keeps `/mcp` to one server at the cost of a failing
-  hook at every prompt and turn's end. The MCP page also says that a plugin's server is matched
-  against yours "by endpoint, so one that points at the same URL or command as an enabled server
-  above counts as a duplicate" and is not started: an entry of your own with the plugin's very
-  command and arguments would leave the plugin's hooks failing the same way — check `/mcp`.
+- **A duplicate.** The MCP page also says that a plugin's server is matched against yours "by
+  endpoint, so one that points at the same URL or command as an enabled server above counts as a
+  duplicate" and is not started: an entry of your own with the plugin's very command and arguments
+  would leave the plugin's hooks failing as above — check `/mcp`.
 - Claude Code "checks workspace trust before it runs any hook from a settings file", so the copy in
   `.claude/settings.json` runs once the project is trusted; `/hooks` lists both sets. Whether the
   failure notice shows on `Stop` and `UserPromptSubmit` is for the administrator's session to
@@ -833,7 +867,8 @@ headers is unconfirmed: treat a debug log of an attached session as holding the 
 | A result saved to a file | Claude Code keeps a result over 50 000 characters in a file the model reads on demand: ask for less (a class rather than a package), or let Claude read the file. |
 | Standard error: `the image runs in process <pid> (supervised by process <pid>)` | The two processes of one server (section 11): the first holds the channel, the lock and, attached, the port and the tokens; the second serves the image. End the first to stop both; ending the second alone is a crash, which the first recovers from. |
 | Windows: the last Transcript lines missing, a lock taken over at the next start | Claude Code's stop ends the process 300 ms after closing its input (section 4); nothing written is lost. |
-| A hook error naming `plugin:manytalk:image` at every prompt or turn's end | The plugin's server is disabled in `/mcp`, failed, or not started as a duplicate of an entry of yours: its hooks cannot reach it (section 5.1). Enable it, or leave it; an entry of your own needs the hooks copied. |
+| A hook error naming `plugin:manytalk:image` at every prompt or turn's end | The plugin's server is disabled in `/mcp`, failed, or not started as a duplicate of an entry of yours: its hooks cannot reach it (section 5.1). Enable it where no entry of yours serves the same project; else keep it off and live with the errors, or disable the plugin for yourself in the project (`claude plugin disable manytalk@manytalk --scope local`), losing its skills. |
+| `/mcp` shows the plugin's server failed, standard error `no image: …`, with a checkout's binary in the `manytalk` option | The session's directory has no `project.st`: a checkout's binary serves projects, and has no kernel image beside it for anything else ([the command line](cli.md#a-checkouts-binary)). Use a release binary there, or start the session in a project. |
 | With the `browser` option, the tab stopped answering | The image restarted — a crash, a hang or `/manytalk:rewind-image` — and serves the page on a new token: **Reconnect** in `/mcp` opens a new tab; the browser opens once per server (section 5). |
 | `manytalk mcp: … could not be opened` with the `browser` option | The default browser did not start (no browser, a headless machine): the server serves all the same; a `.mcp.json` entry of your own with `--web-port <n> --token-file <file>` gives you the URL in a file (section 5.1). |
 
@@ -1111,7 +1146,8 @@ contents as shown: a file edited again after the dialog is asked about again.
   setting belongs in a project whose `.mcp.json` attaches to `serve --mcp`
   ([section 5](#5-attaching-to-a-running-image)) or starts `manytalk mcp` with `--web-port` or
   `--browser on` — an entry of its own, with the hooks of
-  [section 5.1](#51-hooks-for-an-entry-of-your-own).
+  [section 5.1](#51-hooks-for-an-entry-of-your-own) and the plugin's server off for that project,
+  so that the entry with `--approve-in browser` is the one that writes.
 
 - **How it is asked.** On the call itself: under revision 2026-07-28 Claude Code's v2 runtime is
   answered with `input_required` and retries the call with your answer; in the legacy revisions the
