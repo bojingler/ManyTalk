@@ -926,12 +926,18 @@ struct Served {
 
 impl Served {
     fn start(project: &Path, limits: Option<&str>) -> Served {
+        Served::start_with(project, limits, None)
+    }
+
+    /// [`start`](Self::start), the server under a soft limit of `descriptors` open files when
+    /// given (slice WS-RJ3; `common::manytalk_with_descriptors`), which its child inherits.
+    fn start_with(project: &Path, limits: Option<&str>, descriptors: Option<u32>) -> Served {
         let files = project.parent().unwrap().join("tokens");
         let mcp_file = files.join("mcp.token");
         let mut args = vec!["serve".to_string(), "--port".to_string(), "0".to_string()];
         args.extend(project_args(project));
         args.extend(["--mcp", "--mcp-token-file", mcp_file.to_str().unwrap()].map(str::to_string));
-        let mut command = manytalk();
+        let mut command = descriptors.map_or_else(manytalk, common::manytalk_with_descriptors);
         command.args(&args);
         if let Some(limits) = limits {
             command.env("MANYTALK_SUPERVISOR_LIMITS", limits);
@@ -1388,6 +1394,100 @@ fn silent_connections_to_the_private_port_neither_slow_nor_restart_the_server() 
     done.store(true, std::sync::atomic::Ordering::Release);
     let silent = flood.join().unwrap();
     assert!(silent >= 30, "{silent} silent connections");
+    assert!(
+        slowest < Duration::from_secs(2),
+        "a genuine request took {slowest:?} beside {silent} silent connections"
+    );
+    let errors = served.errors();
+    assert!(
+        !errors.contains("hung") && !errors.contains("restarting"),
+        "{errors}"
+    );
+    let (status, errors) = served.stop();
+    assert!(status.success(), "{errors}");
+}
+
+/// Slice WS-RJ3 (ADR-035 C.5, D.3): silent connections to the held port under the macOS default
+/// descriptor limit, 256, set in the server before it starts — up to a hundred a second for eight
+/// seconds, each kept open without a byte, twice what the limit holds — leave its clients
+/// served: a genuine request through the held port answered within two seconds every time (its
+/// latency alone a tenth of one), a tab's WebSocket and an evaluation's event stream open across
+/// the flood and answering after it. The parent closes the silent ones unanswered, all but the
+/// last few that wait for their request, and nothing is taken for hung or restarted. Before the
+/// slice the parent's descriptors ran out within three seconds and the genuine requests went
+/// unanswered.
+#[test]
+fn silent_connections_to_the_held_port_leave_its_clients_served() {
+    use std::net::{Ipv4Addr, TcpStream};
+    let Some(project) = shapes("flood") else {
+        return;
+    };
+    let served = Served::start_with(&project, None, Some(256));
+    let mut page = tab(served.port, &served.page);
+    let (_, opened) = served.call(1, "open_workspace", "{}");
+    let handle = json_string(&opened, "workspace").expect("a handle");
+    // An evaluation answered as an event stream: a progress every five seconds, its answer at
+    // fourteen.
+    let stream = {
+        let (port, token) = (served.port, served.token.clone());
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"evaluate","arguments":{{"workspace":"{handle}","source":"(SystemClock sleepMillis: 14000). 6 * 7","timeoutSeconds":60}},"_meta":{{"progressToken":"p-2",{}}}}}}}"#,
+            &MODERN_META[9..MODERN_META.len() - 1]
+        );
+        std::thread::spawn(move || {
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            stream.set_read_timeout(Some(PATIENCE)).unwrap();
+            let request = format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: evaluate\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(request.as_bytes()).unwrap();
+            let mut answer = Vec::new();
+            let _ = stream.read_to_end(&mut answer);
+            String::from_utf8_lossy(&answer).into_owned()
+        })
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    let flood = common::Flood::start(served.port, 100);
+    let mut slowest = Duration::ZERO;
+    let until = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < until {
+        let started = Instant::now();
+        let (status, _) = http(
+            served.port,
+            "GET",
+            "/mcp",
+            &[("Authorization", format!("Bearer {}", served.token))],
+            "",
+        );
+        assert_eq!(status, 405, "a genuine request beside the flood");
+        slowest = slowest.max(started.elapsed());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let (silent, closed, _) = flood.stop();
+    // The tab and the stream went on through the flood.
+    tab_send(
+        &mut page,
+        r#"{"id": 3, "op": "eval.evaluate", "args": {"source": "3 + 4"}}"#,
+    );
+    let reply = tab_reply(&mut page, 3);
+    assert!(reply.contains("\"printString\":\"7\""), "{reply}");
+    let answer = stream.join().unwrap();
+    assert!(
+        answer.contains("text/event-stream")
+            && answer.contains("notifications/progress")
+            && answer.contains("42"),
+        "{answer}"
+    );
+    let (status, info) = served.call(4, "image_info", "{}");
+    assert_eq!(status, 200, "{info}");
+    // More than the limit holds (a hundred a second asked, the connects' own time between them).
+    assert!(silent > 400, "{silent} silent connections");
+    // All but those still waiting for their request (48 at this limit) were closed.
+    assert!(
+        closed + mt_net::PENDING_MAX >= silent,
+        "{closed} of {silent} silent connections closed"
+    );
     assert!(
         slowest < Duration::from_secs(2),
         "a genuine request took {slowest:?} beside {silent} silent connections"

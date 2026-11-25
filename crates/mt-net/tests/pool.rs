@@ -537,3 +537,90 @@ fn silent_connections_delay_no_genuine_one() {
         assert!(rest.is_empty(), "a silent connection was sent {rest:?}");
     }
 }
+
+/// Slice WS-RJ3 (ADR-035 C.5, D.3): a listener `netListen` binds while the host holds the pool's
+/// listens to an admission rule answers a connection only once it sent its request — silent ones
+/// and one that sent half a head wait unanswered, the oldest closed when more come than the rule
+/// lets wait, the rest closed at the rule's wait —, a genuine one is accepted at once beside them
+/// and the image reads its whole request, the bytes read while it waited first; once the rule is
+/// cleared, a listener bound then accepts a silent connection as before.
+#[test]
+fn an_admitted_listener_answers_only_connections_that_sent_a_request() {
+    use std::io::{Read, Write};
+    let pool = ServicePool::new(2);
+    pool.admit_listens(Some(
+        mt_net::AdmissionRule::for_descriptors(None)
+            .with_pending(4)
+            .with_first_request(Duration::from_millis(1500)),
+    ));
+    let (listener, port) = listen(&pool);
+    pool.admit_listens(None);
+    let mut silent: Vec<TcpStream> = Vec::new();
+    for _ in 0..6 {
+        silent.push(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap());
+        // Each waits past the time before a newer one may close it.
+        let id = pool
+            .submit(Operation::Accept {
+                listener,
+                timeout: Some(Duration::from_millis(150)),
+            })
+            .unwrap();
+        assert!(matches!(wait(&pool, id), Ok(Outcome::AcceptTimedOut)));
+    }
+    silent[5].write_all(b"GET / HTTP/1.1\r\n").unwrap();
+    // The first two were closed for the newer ones, unanswered, within the rule's wait: their
+    // ends are there to read.
+    for stranger in &mut silent[..2] {
+        stranger
+            .set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
+        let mut rest = [0u8; 8];
+        assert_eq!(stranger.read(&mut rest).unwrap(), 0, "closed, unanswered");
+    }
+    let started = Instant::now();
+    let request = b"GET /web/app.js HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+    let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    client.write_all(&request[..20]).unwrap();
+    thread::sleep(Duration::from_millis(30));
+    client.write_all(&request[20..]).unwrap();
+    let connection = accept(&pool, listener);
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "a genuine connection waited {:?}",
+        started.elapsed()
+    );
+    let mut read = Vec::new();
+    while read.len() < request.len() {
+        let id = pool
+            .submit(Operation::Read {
+                connection,
+                max: 7,
+                timeout: PATIENT,
+            })
+            .unwrap();
+        match wait(&pool, id) {
+            Ok(Outcome::Data(data)) if !data.is_empty() => read.extend(data),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert_eq!(read, request);
+    // Past the rule's wait the rest are closed at the accept's next turn, the half head too.
+    thread::sleep(Duration::from_millis(1600));
+    let id = pool
+        .submit(Operation::Accept {
+            listener,
+            timeout: Some(Duration::from_millis(50)),
+        })
+        .unwrap();
+    assert!(matches!(wait(&pool, id), Ok(Outcome::AcceptTimedOut)));
+    for stranger in &mut silent[2..] {
+        stranger.set_read_timeout(PATIENT).unwrap();
+        let mut rest = Vec::new();
+        let _ = stranger.read_to_end(&mut rest);
+        assert!(rest.is_empty(), "a silent connection was sent {rest:?}");
+    }
+    // A listener bound after the rule was cleared is plain.
+    let (plain, plain_port) = listen(&pool);
+    let _quiet = TcpStream::connect((Ipv4Addr::LOCALHOST, plain_port)).unwrap();
+    let _connection = accept(&pool, plain);
+}

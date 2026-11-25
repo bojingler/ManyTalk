@@ -118,7 +118,13 @@ impl Server {
     /// `manytalk serve --port 0` with `args` (ADR-035 B: `--project` and `--kernel` instead of
     /// `--image`), standard input as [`start_with`](Self::start_with) has it.
     fn start_args(args: &[&str], piped: bool) -> Server {
-        let mut child = manytalk()
+        Server::start_from(manytalk(), args, piped)
+    }
+
+    /// [`start_args`](Self::start_args) from `command`, the binary's command line so far (slice
+    /// WS-RJ3: `common::manytalk_with_descriptors`).
+    fn start_from(mut command: Command, args: &[&str], piped: bool) -> Server {
+        let mut child = command
             .args(["serve", "--port", "0"])
             .args(args)
             .stdin(if piped { Stdio::piped() } else { Stdio::null() })
@@ -2730,6 +2736,11 @@ impl McpServer {
     /// Starts `manytalk serve --mcp --mcp-token-file <dir>/mcp.token` on `image` with `extra`
     /// arguments, standard input a pipe the test holds.
     fn start(image: &Path, extra: &[&str]) -> McpServer {
+        McpServer::start_from(manytalk(), image, extra)
+    }
+
+    /// [`start`](Self::start) from `command` (slice WS-RJ3: `common::manytalk_with_descriptors`).
+    fn start_from(command: Command, image: &Path, extra: &[&str]) -> McpServer {
         let token_file = image.parent().unwrap().join("tokens").join("mcp.token");
         let mut args = vec![
             "--image",
@@ -2739,7 +2750,7 @@ impl McpServer {
             token_file.to_str().unwrap(),
         ];
         args.extend_from_slice(extra);
-        let server = Server::start_args(&args, true);
+        let server = Server::start_from(command, &args, true);
         let token = std::fs::read_to_string(&token_file)
             .expect("the MCP token's file is written before the serving line")
             .trim()
@@ -2879,6 +2890,183 @@ fn modern(
         r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{{{params}{comma}{MODERN_META}}}}}"#
     );
     mcp_post(port, token, &extra, &body)
+}
+
+/// Slice WS-RJ3 (ADR-035 C.5, D.3): silent connections to an unsupervised `serve --mcp` under the
+/// macOS default descriptor limit, 256, set in the server before it starts — up to a hundred a
+/// second for eight seconds, each kept open without a byte — leave its clients served: a genuine
+/// request answered within two seconds every time, a tab's WebSocket and an evaluation's event
+/// stream open across the flood and answering after it; the server closes the silent ones
+/// unanswered, all but the last few that wait for their request. Before the slice each became a
+/// connection task polling it on one of the pool's four threads, and the genuine requests queued
+/// behind them unanswered.
+#[test]
+fn silent_connections_to_the_served_port_leave_its_clients_served() {
+    let Some(image) = kernel("flood") else {
+        return;
+    };
+    let mcp = McpServer::start_from(common::manytalk_with_descriptors(256), &image, &[]);
+    let port = mcp.server.port;
+    let mut socket = upgrade(port, &mcp.server.token);
+    let opened = modern_call(port, &mcp.token, 1, "open_workspace", "{}");
+    let handle = json_string(&opened.body, "workspace").expect("a handle");
+    // An evaluation answered as an event stream: a progress every five seconds, its answer at
+    // fourteen.
+    let stream = {
+        let token = mcp.token.clone();
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"evaluate","arguments":{{"workspace":"{handle}","source":"(SystemClock sleepMillis: 14000). 6 * 7","timeoutSeconds":60}},"_meta":{{"progressToken":"p-2",{}}}}}}}"#,
+            &MODERN_META[9..MODERN_META.len() - 1]
+        );
+        std::thread::spawn(move || {
+            let mut stream = connect(port);
+            let headers = mcp_headers(
+                &token,
+                &[
+                    ("MCP-Protocol-Version", "2026-07-28"),
+                    ("Mcp-Method", "tools/call"),
+                    ("Mcp-Name", "evaluate"),
+                ],
+            );
+            let borrowed: Vec<(&str, &str)> =
+                headers.iter().map(|(n, v)| (*n, v.as_str())).collect();
+            write_request(&mut stream, port, "POST", "/mcp", &borrowed, &body);
+            let mut answer = Vec::new();
+            let _ = stream.read_to_end(&mut answer);
+            String::from_utf8_lossy(&answer).into_owned()
+        })
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    let flood = common::Flood::start(port, 100);
+    let bearer = format!("Bearer {}", mcp.token);
+    let mut slowest = Duration::ZERO;
+    let until = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < until {
+        let started = Instant::now();
+        let reply = http(port, "GET", "/mcp", &[("Authorization", &bearer)], "");
+        assert_eq!(reply.status, 405, "a genuine request beside the flood");
+        slowest = slowest.max(started.elapsed());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let (silent, closed, _) = flood.stop();
+    send_text(
+        &mut socket,
+        r#"{"id": 3, "op": "eval.evaluate", "args": {"source": "3 + 4"}}"#,
+    );
+    let reply = reply_to(&mut socket, 3);
+    assert!(reply.contains("\"printString\":\"7\""), "{reply}");
+    let answer = stream.join().unwrap();
+    assert!(
+        answer.contains("text/event-stream")
+            && answer.contains("notifications/progress")
+            && answer.contains("42"),
+        "{answer}"
+    );
+    let info = modern_call(port, &mcp.token, 4, "image_info", "{}");
+    assert_eq!(info.status, 200, "{info:?}");
+    // More than the limit holds (a hundred a second asked, the connects' own time between them).
+    assert!(silent > 400, "{silent} silent connections");
+    assert!(
+        closed + mt_net::PENDING_MAX >= silent,
+        "{closed} of {silent} silent connections closed"
+    );
+    assert!(
+        slowest < Duration::from_secs(2),
+        "a genuine request took {slowest:?} beside {silent} silent connections"
+    );
+    drop(socket);
+    let (status, _, errors) = mcp.stop();
+    assert!(status.success(), "{errors}");
+}
+
+/// Slice WS-RJ3: an accept that finds no descriptor free is no error. Under a limit of 24
+/// descriptors, set in the server before it starts, two dozen tabs' WebSockets take what the
+/// connections that wait for their request leave (three at this limit), and silent connections
+/// keep coming beside them: the server stays up — before each accept it looks for a free
+/// descriptor (macOS's accept drops a connection it finds none for), and closes a waiting
+/// connection for it or waits —, its CPU time is printed (the tabs' sessions poll, so a debug
+/// build's is no bound), and once the tabs have closed and the server answers again, the next
+/// requests beside the flood are each served within two seconds.
+/// Before the slice the accepts failed and dropped what came, and a genuine request waited some
+/// twelve seconds. (Windows counts no socket against a descriptor limit: there the leg runs
+/// without one.)
+#[test]
+fn an_accept_that_finds_no_descriptor_keeps_the_server_serving() {
+    let Some(image) = kernel("exhausted") else {
+        return;
+    };
+    let mut mcp = McpServer::start_from(common::manytalk_with_descriptors(24), &image, &[]);
+    let port = mcp.server.port;
+    let tabs: Vec<TcpStream> = (0..24)
+        .map(|_| {
+            let mut tab = connect(port);
+            write!(
+                tab,
+                "GET /ws?token={} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+                mcp.server.token
+            )
+            .unwrap();
+            tab
+        })
+        .collect();
+    let flood = common::Flood::start(port, 50);
+    std::thread::sleep(Duration::from_millis(1500));
+    let pid = mcp.server.child.id();
+    let before = common::cpu_seconds(pid);
+    std::thread::sleep(Duration::from_secs(3));
+    let after = common::cpu_seconds(pid);
+    if let (Some(before), Some(after)) = (before, after) {
+        println!(
+            "the server used {:.2} s of CPU in three seconds without descriptors",
+            after - before
+        );
+    }
+    assert!(
+        mcp.server.child.try_wait().unwrap().is_none(),
+        "the server ended without descriptors"
+    );
+    drop(tabs);
+    let closed_at = Instant::now();
+    let bearer = format!("Bearer {}", mcp.token);
+    // One genuine request through the port: answered 405, or `None` when the connection is
+    // refused, dropped or not answered within two seconds.
+    let genuine = || {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).ok()?;
+        // A connection the server dropped refuses even its options (macOS: `EINVAL`).
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+        write!(
+            stream,
+            "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: {bearer}\r\n\r\n"
+        )
+        .ok()?;
+        let mut reply = Vec::new();
+        stream.read_to_end(&mut reply).ok()?;
+        reply.starts_with(b"HTTP/1.1 405").then_some(())
+    };
+    // The image winds the tabs' sessions down in its own time — a debug build under load takes
+    // longer (the review of slice WS-RJ3, m3) —, so the first answer may wait for that; from then
+    // on the accept is healthy: three requests more, beside the flood, each answered within its
+    // two seconds.
+    let served = loop {
+        if genuine().is_some() {
+            break closed_at.elapsed();
+        }
+        assert!(
+            closed_at.elapsed() < Duration::from_secs(45),
+            "no genuine request was served after the tabs closed"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    for _ in 0..3 {
+        assert!(
+            genuine().is_some(),
+            "a request after the first was not answered in time"
+        );
+    }
+    let (silent, _, _) = flood.stop();
+    println!("served {served:?} after the tabs closed, beside {silent} silent connections");
+    let (status, _, errors) = mcp.stop();
+    assert!(status.success(), "{errors}");
 }
 
 /// A modern `tools/call` of `tool` with `arguments` (an object's text).

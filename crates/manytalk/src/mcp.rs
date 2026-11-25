@@ -813,12 +813,15 @@ fn resolve_project(
 
 fn front(args: &McpArgs) -> Result<ExitCode, String> {
     // D127: SIGINT and SIGTERM, and since slice WS-K38 SIGHUP unless it is ignored (D139: `nohup`
-    // keeps it ignored), end the channel's input instead of the process (nothing on Windows, where
-    // Claude Code closes standard input) — caught first, so that a signal during the start is a
-    // stop too (the review's m4).
-    if cfg!(unix) && !mt_platform::on_termination(&TERMINATION) {
+    // keeps it ignored), end the channel's input instead of the process — and since slice WS-MC4 a
+    // Windows console's Ctrl-C, Ctrl-Break and closed window (D139), where Claude Code closes
+    // standard input — caught first, so that a signal during the start is a stop too (the
+    // review's m4).
+    if !mt_platform::on_termination(&TERMINATION) {
         errln!(
-            "manytalk mcp: cannot catch SIGHUP, SIGINT and SIGTERM; they end the process at once"
+            "manytalk mcp: cannot catch {}; {} the process at once",
+            crate::output::TERMINATIONS,
+            if cfg!(windows) { "it ends" } else { "they end" }
         );
     }
     let (project, note) = resolve_project(&args.project)?;
@@ -1284,7 +1287,9 @@ pub(crate) fn packages_literal(application: Option<&[String]>) -> String {
 }
 
 /// A file created afresh at `path` for `flag`, readable by its user alone (mode 0600 on POSIX; on
-/// Windows the directory's ACL, which WS-MC4 verifies): an old file there is removed first, a
+/// Windows the directory's ACL — under the profile owner-only, as slice WS-MC4 read it for the token
+/// files; elsewhere, a project's journal outside the profile, unverified): an old file there is
+/// removed first, a
 /// missing parent directory created.
 pub(crate) fn create_private_file(path: &Path, flag: &str) -> Result<File, String> {
     let failed = |error: std::io::Error| format!("cannot write {flag} {}: {error}", path.display());
@@ -1293,7 +1298,7 @@ pub(crate) fn create_private_file(path: &Path, flag: &str) -> Result<File, Strin
         && !parent.is_dir()
     {
         // A directory made here is its user's alone on POSIX (D.3); on Windows it inherits the
-        // profile's owner-only ACL, which WS-MC4 verifies.
+        // profile's owner-only ACL (read by slice WS-MC4 for the token files' directory).
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
         #[cfg(unix)]
@@ -1639,6 +1644,14 @@ fn serve_body(
     let pid = session
         .spawn_eval(method)
         .map_err(|error| error.to_string())?;
+    // Slice WS-RJ3 (ADR-035 C.5, D.3): `--web-port`'s listener, which the doit binds, answers a
+    // connection only once it sent its request, as `manytalk serve`'s does; the page's token is
+    // the image's here, so a whole head admits it (`mt_net::admission`).
+    if config.web_port.is_some() {
+        session.admit_listens(Some(mt_net::AdmissionRule::for_descriptors(
+            mt_platform::descriptor_limit(),
+        )));
+    }
     // The channel is this process's alone (the review's m1): no other may read or write a line.
     *session.settings.channel_owner.borrow_mut() = Some(pid.0);
     // The setup in slices, the channel's end read between them (the review's m4).
@@ -1661,6 +1674,7 @@ fn serve_body(
             }
         }
     };
+    session.admit_listens(None);
     let (carrier, url, listener) = setup_answer(&session, pair)?;
     // The listener's reference is pinned, so that the collections of the following slices
     // update it in place; the host reads its actor's state at the stop.

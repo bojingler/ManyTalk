@@ -190,7 +190,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   change with the source it replaced, the test runs' selections, and copies of the sources root's
   Tonel files at each unit's close (`store/`). The directory is created owner-only (0700, its files
   0600, on POSIX; on Windows a project outside the user's profile does not inherit its owner-only
-  ACL, which WS-MC4 verifies), a symbolic link where it or the journal is expected is refused, and
+  ACL — unverified: slice WS-MC4's visit read the token files' access, not the journal's, which a
+  later visit reads), a symbolic link where it or the journal is expected is refused, and
   the journal is appended through one handle opened at the start, capped at 256 MiB. No prompt
   text reaches it unless the administrator opts in through the plugin's configuration, and then a
   unit's label is the first line, cut at 80 characters. `build/` is git-ignored; remove
@@ -397,21 +398,25 @@ The baseline protections, as implemented in milestones M1 to M9:
   which is no secret), and never on standard output or standard error, in the transcript, a reply
   or a log. The file is created afresh, readable by its user alone (mode 0600 on POSIX; the
   directory the command makes for it 0700; on Windows the directory under the user's profile
-  inherits the profile's owner-only ACL, which slice WS-MC4 verifies), holds the MCP token alone
+  inherits the profile's owner-only ACL — the user, `SYSTEM` and the Administrators, as slice
+  WS-MC4 read it; a file named outside the profile takes its directory's access —), holds the MCP
+  token alone
   and is removed at a clean stop — only while it is still the file this server wrote, holding its
   token, so that a second server given the same path keeps its own; one path for both tokens is
   refused. `SIGINT` (Ctrl-C), `SIGTERM` and, since slice WS-K38, `SIGHUP` (the terminal closed)
   remove it too (the administrator's decision D134, slice WS-MC3b): a handler that stores two
   atomics (D127's `signal`), a watcher thread that removes the files the server wrote and still
   holds and then ends the process as the signal would have — by `/bin/kill`, and where that cannot
-  run, by an exit with 130, 143 or 129, an exit code its parent tells from the signal. A server
-  ended otherwise — `SIGKILL`, a crash, Ctrl-C in a Windows console or its window closed, which
-  nothing catches there — leaves the file behind, holding a
+  run, by an exit with 130, 143 or 129, an exit code its parent tells from the signal; on Windows
+  (D139; slice WS-MC4) a console's Ctrl-C and Ctrl-Break and its closed window do the same through
+  `SetConsoleCtrlHandler`, the process ending with `0xC000013A`. A server ended otherwise —
+  `SIGKILL`, a crash, a console host that ends without its close event — leaves the file behind,
+  holding a
   token no server accepts any more, and the next start on that port replaces it; meanwhile a
   client's helper still presents that dead token to whatever listens on the port, which then also
   receives the client's requests (their sources and arguments): another local process that took
-  the port could read them. Stop the server with `stop` or its Stop server button, or on macOS and
-  Linux with Ctrl-C, each of which removes the file; in a Windows console Ctrl-C does not. Under
+  the port could read them. Stop the server with `stop` or its Stop server button, or with Ctrl-C,
+  each of which removes the file. Under
   `--project` the server takes the project's lock (`build/mcp.lock`), as `manytalk mcp --project`
   does, so that one process writes a project's sources (slice WS-MC3b); since slice WS-MV5 a
   browser-only `serve --project` takes it too, as a marker that refuses no start (a second process
@@ -439,7 +444,9 @@ The baseline protections, as implemented in milestones M1 to M9:
   that connects to the private port learns the greeting, and one that took a dead child's private
   port receives at most that dead child's parent secret, which opens nothing, never a request or a
   token; a connection that sends nothing holds one of at most 64 pending handshakes for a second
-  and delays no other; the parent stops routing to a child before it kills or stops it. A request the parent
+  and delays no other; the parent forwards only a connection that has sent its request (the
+  bounded input below: one that has not costs the parent one descriptor and the child nothing); the
+  parent stops routing to a child before it kills or stops it. A request the parent
   answers itself (one a dead child left unanswered, and only one the image would take: the MCP
   token presented, `Host` the held port) carries the restart's text alone, never a token. A crash or a hang is answered by killing the
   child (`SIGKILL`, `TerminateProcess`) and starting another, three times within ten minutes at
@@ -456,8 +463,15 @@ The baseline protections, as implemented in milestones M1 to M9:
   their class sides afterwards. An application's defect is therefore never a defect of the image's
   shared region 0.
 - **Bounded input.** Request heads above 16 KiB, bodies above 1 MiB and WebSocket messages above
-  the frame limit are refused; a connection that sends nothing for ten seconds is dropped by
-  its own task. Only `/mcp` reads a body: every other route refuses a request that declares one
+  the frame limit are refused. A connection that has sent no request never reaches the image
+  (slice WS-RJ3; ADR-035 C.5, D.3): the port answers it only once its whole head has come, or a
+  line of it presenting a token of the server's, and until then it waits without a task, at most a
+  quarter of what the descriptor limit leaves once 64 descriptors are set aside (48 at macOS's
+  default of 256, 8 to 64), for ten seconds each, the oldest closed first, unanswered — so a local
+  process without a token that opens connections and sends nothing takes neither the server's
+  descriptors nor its accept, as a hundred a second did within seconds before. An accept that
+  finds no descriptor free closes a waiting connection for the next one or waits, and the server
+  goes on serving. Only `/mcp` reads a body: every other route refuses a request that declares one
   before a byte of it is read, and a body or a payload is read in time proportional to its length
   (slice WS-MC3b: before, each 4 KiB chunk copied the whole buffer again, and a 1 MiB body —
   without any token, on any route — held its connection's task for about twelve minutes).

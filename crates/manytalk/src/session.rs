@@ -1376,6 +1376,13 @@ impl Session {
             .map_err(|error| format!("cannot adopt the listener: {error}"))
     }
 
+    /// Holds every listener the image's `netListen` binds from now on to `rule`, `None` to none
+    /// (slice WS-RJ3; [`mt_net::ServicePool::admit_listens`]): set around the doit that binds a
+    /// server's port, so that its accepts answer a connection only once it sent a request.
+    pub fn admit_listens(&self, rule: Option<mt_net::AdmissionRule>) {
+        self.net.admit_listens(&self.sched, rule);
+    }
+
     /// Opens `image` and wires the interpreter with `options`.
     pub fn open_with(
         image: &Path,

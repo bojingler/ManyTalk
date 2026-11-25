@@ -33,7 +33,10 @@
 //! whose reader has closed fails with `ERROR_NO_DATA` (or `ERROR_BROKEN_PIPE`), both of which the
 //! standard library answers as [`io::ErrorKind::BrokenPipe`], so the process ends with the same
 //! status 141 — no convention of Windows' own names another, and a Git Bash `set -o pipefail`
-//! pipeline reads it as on macOS.
+//! pipeline reads it as on macOS. A console whose host ended (its window gone without the close
+//! event, its `conhost` ended) answers every write with `ERROR_PIPE_NOT_CONNECTED` (233), which
+//! the standard library leaves uncategorised: since slice WS-MC4 that is a reader gone too
+//! ([`reader_gone`]), so that `manytalk serve` removes its token files there rather than panic.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -45,6 +48,15 @@ use std::time::Duration;
 /// The exit status of a command whose standard output or standard error lost its reader: 141,
 /// what a shell reports for a process that `SIGPIPE` stopped (128 + 13).
 pub const BROKEN_PIPE_STATUS: i32 = 141;
+
+/// What a process's termination handler catches, in words for its messages: the three signals on
+/// POSIX, a console's Ctrl-C and Ctrl-Break and its closed window on Windows (the administrator's
+/// decision D139; slice WS-MC4).
+pub const TERMINATIONS: &str = if cfg!(windows) {
+    "a console's Ctrl-C, Ctrl-Break and closed window"
+} else {
+    "SIGHUP, SIGINT and SIGTERM"
+};
 
 /// `print!` that ends the process quietly when standard output's reader is gone (see the module).
 macro_rules! out {
@@ -96,12 +108,19 @@ pub fn before_broken_pipe_exit(hook: Option<BeforeExit>) {
     *BEFORE_EXIT.lock().unwrap_or_else(PoisonError::into_inner) = hook;
 }
 
-/// Answers `written` unless it failed because the stream's reader is gone, in which case the
-/// process ends here with [`BROKEN_PIPE_STATUS`] and prints nothing, after the hook of
-/// [`before_broken_pipe_exit`].
+/// Whether a write's `error` says that the stream's reader is gone: a broken pipe, and on Windows
+/// a console whose host ended (`ERROR_PIPE_NOT_CONNECTED`, 233; slice WS-MC4).
+pub fn reader_gone(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::BrokenPipe
+        || (cfg!(windows) && error.raw_os_error() == Some(233))
+}
+
+/// Answers `written` unless it failed because the stream's reader is gone ([`reader_gone`]), in
+/// which case the process ends here with [`BROKEN_PIPE_STATUS`] and prints nothing, after the
+/// hook of [`before_broken_pipe_exit`].
 pub fn ending_on_broken_pipe(written: io::Result<()>) -> io::Result<()> {
     match written {
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+        Err(error) if reader_gone(&error) => {
             let hook = BEFORE_EXIT
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -317,6 +336,17 @@ fn finish(written: io::Result<()>, stream: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Slice WS-MC4: a console whose host ended answers 233 on Windows, a reader gone there.
+    #[test]
+    fn a_vanished_console_is_a_reader_gone_on_windows() {
+        assert!(reader_gone(&io::ErrorKind::BrokenPipe.into()));
+        assert_eq!(
+            reader_gone(&io::Error::from_raw_os_error(233)),
+            cfg!(windows)
+        );
+        assert!(!reader_gone(&io::ErrorKind::Other.into()));
+    }
 
     /// A writer that waits until it is let go, then keeps what it was given.
     #[derive(Clone)]

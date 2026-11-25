@@ -367,9 +367,10 @@ claude
 
 ## 4. Setup on Windows
 
-Written from ADR-035, the README's Windows notes and the notes of slices WS-K35, WS-K38 and WS-MC3;
-**not yet walked through**: slice WS-MC4's visit to the administrator's Windows machine walks it
-through and corrects it. The same steps as on macOS, in PowerShell with `manytalk.exe`:
+Written from ADR-035, the README's Windows notes and the notes of slices WS-K35, WS-K38 and WS-MC3,
+and corrected by slice WS-MC4's visit to the administrator's Windows machine, which ran the
+commands below but the `PATH` line (a user setting the visit changes nothing of) and Claude Code's
+steps, the administrator's own. The same steps as on macOS, in PowerShell with `manytalk.exe`:
 
 ```powershell
 $version = '0.6.0'                              # the version in the archive's name
@@ -389,15 +390,19 @@ New-Item -ItemType Junction -Path $HOME\manytalk\current -Target $HOME\manytalk\
 - **SmartScreen and Smart App Control**: the archive is unsigned; `Unblock-File` before the
   extraction, and the README's notes on what Smart App Control refuses
   ([the README](../README.md#the-release-archive)).
-- **The project**: the files of section 3.3, saved as UTF-8 by an editor, then
-  `manytalk test --project .`.
+- **The project**: the files of section 3.3, saved as UTF-8 by an editor — with or without a
+  byte-order mark, with CRLF or LF line ends: the build, the poll and the image's saves read them
+  alike, a save keeping the mark (slice WS-MC4) —, then `manytalk test --project .`. A known limit:
+  a file rewritten with the same size within a few milliseconds of the image's own write of it can
+  go unnoticed when nothing polls within two seconds (ADR-035's notes of slice WS-MC4).
 - **Claude Code**: `claude plugin marketplace add $HOME\manytalk\current\claude-code` once, and
   `claude plugin install manytalk@manytalk --scope project` in the project, as on macOS. Whether
   Claude Code starts the option's default, `manytalk`, as `manytalk.exe` from `PATH` is for
   WS-MC4 to confirm; if it does not, give the option the full path
   (`$HOME\manytalk\current\manytalk.exe`, written out).
 - **The stop**: Claude Code closes the server's standard input and ends its process tree 300 ms
-  later, before the image's clean stop can finish (it has 5 s after the end of its input). Nothing
+  later, which can come before the image's clean stop has finished (it has 5 s after the end of
+  its input; an idle image's stop took under 300 ms on the visit). Nothing
   written is lost — the image is never saved, and every file is whole, written as a temporary and
   renamed over its target —, but the last Transcript lines may not reach standard error, a change
   that rewrites several files may be left half renamed (`git diff` shows it), and the operating
@@ -405,13 +410,16 @@ New-Item -ItemType Junction -Path $HOME\manytalk\current -Target $HOME\manytalk\
   gone pid, and removes the temporaries left behind.
 - **The project's lock** is held on `build\mcp.held` beside `build\mcp.lock`, which holds the pid
   unlocked, so that a read-only second process names the holder as on macOS (slice WS-K35).
-- **A console's Ctrl-C** ends `manytalk serve` and a `manytalk mcp` run by hand at once, without
-  their clean stop, and leaves the token files (catching it needs `SetConsoleCtrlHandler`,
-  approved by the administrator's decision D139 and built in WS-MC4's visit). Stop a server with
-  `stop` or its **Stop server…** button.
+- **A console's Ctrl-C** (and Ctrl-Break, and the window closed) stops a `manytalk mcp` run by
+  hand cleanly, exit 0, the lock released and `--token-file`'s file removed, and makes `manytalk
+  serve` remove its token files before it ends with `0xC000013A` (`SetConsoleCtrlHandler`, the
+  administrator's decision D139; slice WS-MC4). `stop` or **Stop server…** stop a server cleanly
+  too.
 - **Attaching** (section 5): the same `.mcp.json`; the MCP token's file is
   `$HOME\.manytalk\tokens\<port>.mcp.token`, its directory inheriting the profile's owner-only
-  access, and which shell runs the `headersHelper` is for WS-MC4 to read.
+  access (the user, `SYSTEM` and the Administrators). `manytalk mcp header --port <n>` prints the
+  same header from PowerShell and from `cmd`; which shell Claude Code runs the `headersHelper` in
+  is the administrator's to read.
 
 ## 5. Attaching to a running image
 
@@ -487,8 +495,8 @@ server.
   What is missing today — Claude learning of your edits before it acts on them, the browser
   showing who changed what, your approval asked before Claude replaces your version — is section
   K's design ([ADR-035 K](adr/ADR-035-claude-code-mcp.md)), not built yet.
-- **Stopping.** `stop`, the page's **Stop server…**, or on macOS Ctrl-C (which removes both token
-  files first) ends the server; Claude Code retries a dropped HTTP server five times, then marks
+- **Stopping.** `stop`, the page's **Stop server…**, or Ctrl-C (which removes both token files
+  first; in a Windows console since slice WS-MC4) ends the server; Claude Code retries a dropped HTTP server five times, then marks
   it failed. A restart makes both tokens afresh, and the helper reads the new file: **Reconnect**
   in `/mcp` needs no edit.
 - **The browser on the plugin's image instead** (slice WS-CC3): the plugin's option `browser`
@@ -900,7 +908,7 @@ headers is unconfirmed: treat a debug log of an attached session as holding the 
 | `dependenciesChanged`, `declined`, `approvalUnavailable`, `awaitingApproval` | The gate held a call until Claude read the notices; you kept your version; this client shows no approval dialog, so nothing was written; a write waits for your answer in a dialog (section 12). |
 | `401` on `/mcp` after a restart | The helper presented an old token: the server's new token is in its file, which the helper reads at every connection; **Reconnect**. Still `401`: check that `.mcp.json`'s port and the helper's `--port` name the server's port, and that `manytalk` is on the `PATH` of the shell that runs the helper. |
 | `Unhandled NetError: cannot listen on 127.0.0.1 port 8796` | Another process holds the port: stop it or choose another port, in the command and in `.mcp.json`. |
-| `manytalk mcp header` prints a token, yet `/mcp` refuses it | A server ended without its clean stop (`SIGKILL`, a crash, a Windows console's Ctrl-C) left its token file; the next start on that port replaces it. Meanwhile whatever listens on the port would receive the client's requests. |
+| `manytalk mcp header` prints a token, yet `/mcp` refuses it | A server ended without its clean stop (`SIGKILL`, a crash) left its token file; the next start on that port replaces it. Meanwhile whatever listens on the port would receive the client's requests. |
 | A call moves to the background, or ends naming a limit | Claude Code moves a call still running after two minutes to a background task; the image ends an evaluation at its `timeoutSeconds` (60 s by default) and a test at its limit, with a reply naming the limit. Give a longer limit for known long work; a `cancel_evaluation` or **Cancel…** in the browser ends one at once. |
 | A result saved to a file | Claude Code keeps a result over 50 000 characters in a file the model reads on demand: ask for less (a class rather than a package), or let Claude read the file. |
 | Standard error: `the image runs in process <pid> (supervised by process <pid>)` | The two processes of one server (section 11): the first holds the channel, the lock and, attached, the port and the tokens; the second serves the image. End the first to stop both; ending the second alone is a crash, which the first recovers from. |
@@ -1003,7 +1011,8 @@ The workflow skill's section 9 tells Claude the same.
   and their print strings — whatever Claude typed or an evaluation printed, secrets included — for
   the last five sessions, and every replaced source. No prompt text reaches it: the hooks pass
   none. Its directory is owner-only (0700, its files 0600, on POSIX; on Windows a project outside
-  the user's profile does not inherit the profile's owner-only access, which WS-MC4 verifies).
+  the user's profile does not inherit the profile's owner-only access — unverified: WS-MC4's visit
+  read the token files' access, not the journal's, which a later visit reads).
   Remove `build/journal/` to forget the sessions. Recovery reads the journal as untrusted data:
   every line validated, a line that fails stopping the reading and set aside, a stored file checked
   against its hash, a source compiled under the session's rules and never evaluated for being

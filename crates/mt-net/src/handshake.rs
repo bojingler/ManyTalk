@@ -123,6 +123,12 @@ impl Handshake {
         None
     }
 
+    /// Closes the oldest pending connection, a descriptor freed for an accept that found none
+    /// (slice WS-RJ3): whether there was one.
+    pub(crate) fn shed_oldest(&self) -> bool {
+        self.pending().pop_front().is_some()
+    }
+
     /// Reads what of the secret arrived, without blocking, and greets the connection once the
     /// secret is whole and right (compared in time that does not depend on where it differs).
     fn look(&self, pending: &mut Pending) -> Look {

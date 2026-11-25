@@ -57,8 +57,28 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   evaluation starts through `Actor privateSpawn:spec:` carries its writer (the spawn primitive
   spawns for `Actor`'s own methods alone). What stays — a service's own protocol sent past its
   class side with another writer's words — is stated in SECURITY.md and ADR-035's notes (D149).
+- Connections that send nothing no longer take a server's descriptors or its accept (slice
+  WS-RJ3). A local process without a token that opened connections to `serve`'s port and kept
+  them silent took every descriptor of `serve --project --mcp`'s supervisor within about six
+  seconds at macOS's default limit of 256, its clients unanswered, and starved an unsupervised
+  server's accept, each connection a task that polled it on one of four pool threads. A served
+  port — `serve`'s, `serve --mcp`'s, the supervisor's held port, `mcp --web-port`'s — now answers a
+  connection only once it has sent its request's head, or a line presenting a token; the others
+  wait outside the image, at most a quarter of what the descriptor limit leaves once 64 are set
+  aside (48 at 256; read at the start, without a foreign function), ten seconds each, the oldest
+  closed first. A tab's WebSocket and an MCP event stream are never closed by this. An accept
+  that finds no descriptor free closes a waiting connection or waits, rather than failing to the
+  image or spinning; it looks for one first, since macOS's accept drops the connection it finds
+  none for. Under a flood of 200 silent connections a second, a genuine request is answered
+  within 0.4 s on either server, where none was answered before (ADR-035's notes of the slice).
 
 ### Added
+
+- A Windows console's Ctrl-C, Ctrl-Break and closed window are caught (the administrator's
+  decision D139; slice WS-MC4): `SetConsoleCtrlHandler`, whose handler only sets the host's flag.
+  `manytalk serve` removes its token files first and then ends with `0xC000013A`, as before; a
+  `manytalk mcp` run by hand stops cleanly, exit 0, its lock released and `--token-file`'s file
+  removed. A Ctrl-C a server inherited ignored stays ignored; Ctrl-Break never is.
 
 - A package's comment and requirements change through the tools (ADR-035 K.4 item 3; slice
   WS-K42). `define_package` on the base `list_packages` answered for an existing package redefines
@@ -644,6 +664,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   collector's work and that record; `build` forms no region, as before.
 
 ### Fixed
+
+- `manytalk serve --project --mcp` served nothing on Windows (slice WS-MC4): its image's child
+  built the project and then waited for ever, asking what its standard input was while its own
+  reader held the parent's pipe, which Windows makes such a query wait for. The child no longer
+  asks. Found by WS-MC4's Windows visit, which ran `tests/supervisor.rs` there for the first time.
+- A Tonel file saved with a UTF-8 byte-order mark, as editors on Windows may save one, is read as
+  without it (slice WS-MC4): the build refused it, and the poll listed it as a file that does not
+  read as Tonel text, its changes not taken in.
+- A file rewritten with the same size within a moment of its last write is seen as changed on
+  Windows too (slice WS-MC4): a stamp there is the size and the time alone, which NTFS takes from a
+  clock that ticks every few milliseconds, so the change journal's compare and the sources' poll
+  missed such a rewrite. A file modified within the last two seconds is now read and hashed
+  whatever its stamp.
+- A console whose window went without its close event no longer leaves `manytalk serve`'s token
+  files behind (slice WS-MC4): Windows answers every write to it `ERROR_PIPE_NOT_CONNECTED`, which
+  is now a reader gone, as a broken pipe is, where the stop's next line panicked.
 
 - A class whose class side overrides `name` is browsed, edited, written to its file, removed and
   recovered like any other (slice WS-K43; a finding of the TESSERA session). The tools named a
