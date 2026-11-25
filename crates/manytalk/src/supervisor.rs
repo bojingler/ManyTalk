@@ -81,7 +81,7 @@
 //! or a hop, under the descriptor limit's bounds, and an accept that finds no descriptor free
 //! closes one of them or waits, never spinning.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::io::{BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, ExitCode, ExitStatus, Stdio};
@@ -106,6 +106,11 @@ pub const LIMITS_ENV: &str = "MANYTALK_SUPERVISOR_LIMITS";
 pub const HEALTH_EVERY: Duration = Duration::from_millis(200);
 /// `evaluate`'s limit when the call names none (E.4: 60 seconds).
 const EVALUATE_DEFAULT: Duration = Duration::from_secs(60);
+
+/// How long a request of the image's to the client holds the deadlines at most (slice WS-MV9,
+/// the review's m2): an approval's question lives ten minutes (`McpApproval lifetimeMillis`) and is
+/// withdrawn then, so one still open a minute later is one nobody will answer or withdraw.
+const SERVER_REQUEST_HOLD: Duration = Duration::from_secs(600 + 60);
 
 /// The watchdog's limits (J.6, J.11: judgements, each default with its reason), set by
 /// [`LIMITS_ENV`] as `name=seconds` pairs separated by commas — `silence`, `slice`, `round`,
@@ -1006,8 +1011,11 @@ pub(crate) struct Tracker {
     requests: Vec<Request>,
     /// The requests a dead child left, answered once a new one is ready.
     held: Vec<Request>,
-    /// The ids, as JSON text, of the server's requests to the client not yet answered.
-    server_requests: BTreeSet<String>,
+    /// The ids, as JSON text, of the server's requests to the client not yet answered — nor
+    /// withdrawn by the image's `notifications/cancelled` (an approval's question that expired or
+    /// was answered elsewhere; slice WS-MV9).
+    /// Each with when it was sent: one older than [`SERVER_REQUEST_HOLD`] holds nothing.
+    server_requests: BTreeMap<String, Instant>,
     /// The client's `initialize` line, and its `notifications/initialized`.
     initialize: Option<Vec<u8>>,
     initialized: Option<Vec<u8>>,
@@ -1132,7 +1140,15 @@ impl Tracker {
                 }
             }
             (Some(_), Some(id)) => {
-                self.server_requests.insert(json::render(id));
+                self.server_requests.insert(json::render(id), now);
+            }
+            (Some("notifications/cancelled"), None) => {
+                // The image withdrew a request of its own (an elicitation whose approval expired,
+                // was answered in the browser page, or whose call or workspace ended; slice
+                // WS-MV9): it waits for the client no longer, so it holds no deadline.
+                if let Some(id) = value.get("params").and_then(|p| p.get("requestId")) {
+                    self.server_requests.remove(&json::render(id));
+                }
             }
             _ => {}
         }
@@ -1142,6 +1158,8 @@ impl Tracker {
     /// Holds or releases the deadlines: held while the child does not serve or a request of the
     /// server's waits for the client, the time held added back when they run again.
     fn hold(&mut self, serving: bool, now: Instant) {
+        self.server_requests
+            .retain(|_, sent| now.saturating_duration_since(*sent) < SERVER_REQUEST_HOLD);
         let held = !serving || !self.server_requests.is_empty();
         match (held, self.held_since) {
             (true, None) => self.held_since = Some(now),
@@ -1216,18 +1234,23 @@ impl Tracker {
         }
     }
 
-    /// Child `generation` is gone: its requests are held for the answer.
-    fn child_gone(&mut self, generation: u64) {
+    /// Child `generation` is gone: its requests are held for the answer. Answers the ids, as JSON
+    /// text, of its requests to the client still open — an approval's question —, which the parent
+    /// withdraws toward the client (slice WS-MV9, the review's m1): nobody else will.
+    fn child_gone(&mut self, generation: u64) -> Vec<String> {
         let (gone, kept): (Vec<Request>, Vec<Request>) = self
             .requests
             .drain(..)
             .partition(|r| r.generation <= generation);
         self.held.extend(gone);
         self.requests = kept;
-        self.server_requests.clear();
+        let open = std::mem::take(&mut self.server_requests)
+            .into_keys()
+            .collect();
         self.swallow.clear();
         self.held_since = None;
         self.probe = None;
+        open
     }
 
     /// The lines a new child is sent first, so that a legacy client's session goes on: its
@@ -1257,6 +1280,28 @@ impl Tracker {
     fn take_held(&mut self) -> Vec<Request> {
         std::mem::take(&mut self.held)
     }
+}
+
+/// The parent's `notifications/cancelled` of a request a dead child sent the client and left open
+/// (`id` its JSON text; slice WS-MV9, the review's m1): the client's dialog for it answers no image
+/// now, and its late answer would reach the new child, whose questions are numbered afresh.
+pub(crate) fn withdrawal_line(id: &str, what: &str) -> Vec<u8> {
+    let id = json::parse(id.as_bytes()).unwrap_or(Value::Null);
+    let message = Value::object([
+        ("jsonrpc", Value::str("2.0")),
+        ("method", Value::str("notifications/cancelled")),
+        (
+            "params",
+            Value::object([
+                ("requestId", id),
+                (
+                    "reason",
+                    Value::str(format!("the image {what}: nothing was written")),
+                ),
+            ]),
+        ),
+    ]);
+    json::render(&message).into_bytes()
 }
 
 /// The answer to `request`, which a dead child left in flight: a tool error for a `tools/call`
@@ -1722,7 +1767,9 @@ impl Parent {
             // A first start that failed (a build error, a project that does not load): no restart,
             // but the calls the client made meanwhile are answered and the reason said (the
             // re-check's n).
-            self.tracker.child_gone(running.generation);
+            for id in self.tracker.child_gone(running.generation) {
+                let _ = client.output.write_line(&withdrawal_line(&id, what));
+            }
             errln!(
                 "manytalk {}: the image {what} before it served; a first start is not restarted (its messages above say why)",
                 self.role.name()
@@ -1738,7 +1785,9 @@ impl Parent {
                 code => code,
             }));
         }
-        self.tracker.child_gone(running.generation);
+        for id in self.tracker.child_gone(running.generation) {
+            let _ = client.output.write_line(&withdrawal_line(&id, what));
+        }
         errln!("manytalk {}: the image {what}", self.role.name());
         if !self.restarts.allow(&self.limits, Instant::now()) {
             errln!(
@@ -2156,7 +2205,9 @@ impl Parent {
         let gone = running.generation;
         proxy.update(|state| {
             state.gone.insert(gone, what.to_string());
-            state.tracker.child_gone(gone);
+            // Over HTTP the questions travel on their calls' streams, which the tracker does not
+            // read: it knows none to withdraw.
+            let _ = state.tracker.child_gone(gone);
             let _ = state.tracker.take_held();
             state.last_accept = None;
         });
@@ -2906,6 +2957,100 @@ mod tests {
             &line(r#"{"jsonrpc":"2.0","id":"manytalk-supervisor-initialize-2","result":{}}"#),
             t1
         ));
+    }
+
+    /// Slice WS-MV9: an elicitation the client never answers holds the deadlines only until the
+    /// image withdraws it — its approval expired and its call answered `approvalTimedOut` —; before,
+    /// its id stayed among the server's requests and every later deadline was held for the
+    /// child's life, so that a hung image was never asked.
+    #[test]
+    fn an_elicitation_the_image_withdraws_holds_the_deadlines_no_longer() {
+        let t0 = Instant::now();
+        let limits = limits();
+        let mut tracker = Tracker::new(limits, Duration::from_secs(1500));
+        tracker.client_line(&line(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"save_method","arguments":{"workspace":"w1","source":"x"}}}"#), 1, t0);
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-1","method":"elicitation/create","params":{}}"#),
+            t0
+        ));
+        tracker.hold(true, t0);
+        let expiry = t0 + Duration::from_secs(600);
+        assert_eq!(tracker.overdue(expiry), None);
+        // Ten minutes on: the image cancels its request and answers the call.
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"manytalk-approval-1","reason":"the approval expired"}}"#),
+            expiry
+        ));
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":3,"result":{"isError":true}}"#),
+            expiry
+        ));
+        tracker.hold(true, expiry);
+        // A later browsing call is watched again.
+        tracker.client_line(
+            &line(r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#),
+            1,
+            expiry,
+        );
+        assert!(
+            tracker
+                .overdue(expiry + limits.call + Duration::from_secs(1))
+                .is_some_and(|why| why.contains("tools/list"))
+        );
+    }
+
+    /// Slice WS-MV9, the review's m2: a request of the image's that nobody answers or withdraws
+    /// holds the deadlines no longer than the approval's lifetime and a minute; and m1: the
+    /// questions a dead child left open are answered for the parent to withdraw.
+    #[test]
+    fn an_open_question_holds_the_deadlines_for_a_bounded_time_and_a_dead_childs_are_withdrawn() {
+        let t0 = Instant::now();
+        let limits = limits();
+        let mut tracker = Tracker::new(limits, Duration::from_secs(1500));
+        tracker.client_line(
+            &line(r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#),
+            1,
+            t0,
+        );
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-1","method":"elicitation/create","params":{}}"#),
+            t0
+        ));
+        tracker.hold(true, t0);
+        let late = t0 + SERVER_REQUEST_HOLD - Duration::from_secs(1);
+        tracker.hold(true, late);
+        assert_eq!(tracker.overdue(late), None);
+        let past = t0 + SERVER_REQUEST_HOLD + Duration::from_secs(1);
+        tracker.hold(true, past);
+        assert!(
+            tracker
+                .overdue(past + limits.call + Duration::from_secs(1))
+                .is_some_and(|why| why.contains("tools/list"))
+        );
+        // A dead child's open question: answered once, withdrawn by the parent's line.
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-2","method":"elicitation/create","params":{}}"#),
+            past
+        ));
+        assert_eq!(
+            tracker.child_gone(1),
+            vec![r#""manytalk-approval-ab-2""#.to_string()]
+        );
+        assert!(tracker.child_gone(1).is_empty());
+        let text =
+            String::from_utf8(withdrawal_line(r#""manytalk-approval-ab-2""#, "crashed")).unwrap();
+        let value = json::parse(text.as_bytes()).unwrap();
+        assert_eq!(
+            value.get("method").and_then(Value::as_str),
+            Some("notifications/cancelled")
+        );
+        assert_eq!(
+            value
+                .get("params")
+                .and_then(|p| p.get("requestId"))
+                .and_then(Value::as_str),
+            Some("manytalk-approval-ab-2")
+        );
     }
 
     /// The review's M2: a cancelled request leaves the tracker — no deadline, no answer at a crash.
