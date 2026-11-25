@@ -285,7 +285,9 @@ fn value_classes_can_be_declared_at_run_time() {
 /// definition path makes one — `Behavior primDefine:` refuses a `#superclass` of `nil` and a
 /// definition without one, and `PackageManager` refuses a header declaring `#superclass : nil`
 /// as a new class, as a new version and as a header change, each before effect. A guard in
-/// Rust, since a corpus test would change the image.
+/// Rust, since a corpus test would change the image. `Object` has three subclasses, the roots
+/// `ValueObject`, `IdentityObject` and, on the branch TESSERA, `RemoteObject` (§1 as the
+/// administrator revised it; ADR-T01 B.1, F row H1).
 #[test]
 fn no_run_time_definition_makes_a_class_without_a_superclass() {
     let Some(image) = kernel("second-root") else {
@@ -294,12 +296,12 @@ fn no_run_time_definition_makes_a_class_without_a_superclass() {
     expect(
         &image,
         "| nilSuper noSuper | nilSuper := [ Behavior primDefine: { #name -> #K10Root. #superclass -> nil }. nil ] on: InvalidDeclaration do: [ :e | e return: e messageText ]. noSuper := [ Behavior primDefine: { #name -> #K10Root }. nil ] on: InvalidDeclaration do: [ :e | e return: e messageText ]. { nilSuper. noSuper. Smalltalk includesKey: #K10Root. Object subclasses size }",
-        "#('superclass: not a class or the name of one' 'superclass: a class definition names its superclass' false 2)",
+        "#('superclass: not a class or the name of one' 'superclass: a class definition names its superclass' false 3)",
     );
     expect(
         &image,
         "| defined save version update | defined := PackageManager apply: (ClassSave package: #'Examples-ProgrammingModel' definition: 'Class { #name : #K10Leaf, #superclass : #IdentityObject }' comment: 'A class to re-parent.'). save := PackageManager apply: (ClassSave package: #'Examples-ProgrammingModel' definition: 'Class { #name : #K10Root, #superclass : nil }' comment: 'A second root.') ifRefused: [ :each | each ]. version := PackageManager apply: (ClassSave package: #'Examples-ProgrammingModel' definition: 'Class { #name : #K10Leaf, #superclass : nil }' comment: 'A second root.' newVersion: true methods: #()) ifRefused: [ :each | each ]. update := PackageManager apply: (ClassUpdate className: #K10Leaf definition: 'Class { #name : #K10Leaf, #superclass : nil }' comment: nil) ifRefused: [ :each | each ]. { defined kind. save tag. save text. version tag. version properties. update tag. update properties. Smalltalk includesKey: #K10Root. (Smalltalk at: #K10Leaf) superclass name. Object subclasses size }",
-        "#(#classDefined #notFound 'no class named nil to define #K10Root under' #refused #(#superclass) #refused #(#superclass) false #IdentityObject 2)",
+        "#(#classDefined #notFound 'no class named nil to define #K10Root under' #refused #(#superclass) #refused #(#superclass) false #IdentityObject 3)",
     );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
