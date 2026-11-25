@@ -125,7 +125,8 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
 5. **Publication and immutability** (§1.1.1, §1.1.3). An object becomes persistent when the turn
    that made it commits with it reachable from a published object; `publishDeeplyImmutable`,
    `deeplyImmutableCopy` and `isDeeplyImmutable` are methods of the extension; a deeply immutable
-   object is materialized read-only.
+   object is materialized read-only. (As built in TM1, C.9: the kernel cannot make an object
+   read-only in place, so the flag is kept by the home and enforced at the commit.)
 
 ### C. A request is one turn
 
@@ -207,6 +208,30 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    home, revision]` of its entry, `Pending` (§1.5, §6.4.1); the outbox is in the state digest.
    Not yet: the outbox quota (`OutboxBacklogExceeded`), registration with the journal (JREG),
    dispatch to the recipient and the `OutboxControl` transitions (Phase 0c, TM6).
+9. **Deep immutability as built in TM1** (decision T23 of the TESSERA session within B.5 and C,
+   2026-11-26). §1.1.3's three primitives are extensions of `Object` (`*Tessera-Requests`) that
+   signal a resumable notification (`TesseraImmutability`), answered by the turn as the outbox's
+   is; outside a turn the publishing two are `MutationRequiresRequest` and the flag test answers
+   whether the receiver is a value, and in a strict query the flag test is answered and the
+   other two refuse the query (R5.6). A stand-in forwards them like any message. The flag is
+   kept in the home's table (`TesseraHomeTable` 2) and written as R3's `flags` bit 0, so the log
+   holds it and a replica or a recovered home sets it again on apply. `publishDeeplyImmutable`
+   answers a value or a deeply immutable receiver unchanged, refuses a published mutable one
+   (no in-place conversion), and freezes a temporary with the unpublished objects it reaches,
+   each of which may hold only values, frozen temporaries and flagged objects of the home;
+   `deeplyImmutableCopy` copies a graph into new objects (`TesseraObjectCodec >>
+   copyGraphOf:sharing:`), sharing values and deeply immutable parts, and freezes the copies;
+   the frozen objects are published with the turn, flagged, whether or not anything else reaches
+   them. **No hood item**: the kernel cannot make an existing identity object read-only, so
+   freezing is enforced at the commit rather than at the store — a frozen temporary whose
+   children are no longer the same objects (`==`), or whose bytes changed, is
+   `Rejected(ImmutabilityViolation)` with `null`, and a published deeply immutable object whose
+   version changed is rejected naming it; a store of an equal value is not seen, since it changes
+   nothing that is published (G item 10). The turn records its first violation in its
+   `TesseraTurn` before it signals `TesseraImmutabilityViolation`, so a handler of the
+   application that swallows the signal does not keep the turn from aborting. In TM1 a referent
+   or receiver of another home is `Rejected(UndeclaredRead)`, as an undeclared send is; the
+   cross-home rules of §1.1.3 (staged facts, `CrossHomeTransaction`) come with staging (TM5).
 
 ### D. Stand-ins and routing
 
@@ -392,6 +417,9 @@ The port publishes a profile of its own, working name `MT-P0-1` (§1.3): the siz
 8. Hashes per image (E.4).
 9. A request whose block names code that the home does not hold is malformed (D.10); edition 16
    names no answer for it.
+10. A store into a frozen temporary or a published deeply immutable object is found at the commit
+   from what the turn publishes, not refused at the store (C.9): a store of an equal value goes
+   unseen, and the turn runs on to its end before it is recorded as rejected.
 
 ### H. The security layer: late, with its seam from the start
 

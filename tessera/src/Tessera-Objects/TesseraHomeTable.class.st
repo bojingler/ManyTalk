@@ -1,8 +1,8 @@
-"I am a home's object table (TESSERA §1.1.1; ADR-T01 B.4, T16): every identity object of the home with its OID, both ways, and the allocation block the home's leader allocates OIDs from (grantSerials:to:, a block of serials of the home's reservation). allocateOid answers the next OID or signals TesseraAllocationExhausted. A turn allocates inside the transaction it abandons, which rolls my counter back with everything else; the turn carries the highest serial it took out with its change, and advanceSerialTo: moves the counter past it, never back, so that no OID is given out twice, published or not (§1.1.1: 'Aborted temporaries disappear, but allocated OIDs are not reused'). I belong to the home's actor and live in its region."
+"I am a home's object table (TESSERA §1.1.1; ADR-T01 B.4, T16): every identity object of the home with its OID, both ways, and the allocation block the home's leader allocates OIDs from (grantSerials:to:, a block of serials of the home's reservation). allocateOid answers the next OID or signals TesseraAllocationExhausted. A turn allocates inside the transaction it abandons, which rolls my counter back with everything else; the turn carries the highest serial it took out with its change, and advanceSerialTo: moves the counter past it, never back, so that no OID is given out twice, published or not (§1.1.1: 'Aborted temporaries disappear, but allocated OIDs are not reused'). immutable holds the OIDs published with the immutable flag (§1.1.3; R3's flags bit 0), which the codec writes into their versions and sets again from them on apply; the flag is never cleared. I belong to the home's actor and live in its region."
 Class {
 	#name : #TesseraHomeTable,
 	#superclass : #IdentityObject,
-	#instVars : [ 'home', 'oids', 'objects', 'nextSerial', 'limit' ],
+	#instVars : [ 'home', 'oids', 'objects', 'nextSerial', 'limit', 'immutable' ],
 	#category : 'Tessera-Objects'
 }
 
@@ -82,7 +82,8 @@ TesseraHomeTable >> setHome: aHome [
 	oids := IdentityDictionary new.
 	objects := Dictionary new.
 	nextSerial := 1.
-	limit := 0
+	limit := 0.
+	immutable := Set new
 ]
 
 { #category : #accessing }
@@ -94,4 +95,23 @@ TesseraHomeTable >> size [
 TesseraHomeTable >> objectsInOidOrder [
 	"The home's objects in the order of their OIDs' bytes, which within one home is the order of their serials: a turn's trace and its versions follow it, so that they do not depend on the image's hashes."
 	^ ((objects keys asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ]) collect: [ :oid | objects at: oid ]) asArray
+]
+
+{ #category : #immutability }
+TesseraHomeTable >> isImmutable: anObject [
+	"Whether anObject is an object of the home that carries the immutable flag."
+	^ (oids at: anObject ifAbsent: [ nil ]) ifNil: [ false ] ifNotNil: [ :oid | immutable includes: oid ]
+]
+
+{ #category : #immutability }
+TesseraHomeTable >> isImmutableOid: anOid [
+	"Whether the object of anOid carries the immutable flag."
+	^ immutable includes: anOid
+]
+
+{ #category : #immutability }
+TesseraHomeTable >> markImmutable: anOid [
+	"Give the object of anOid the immutable flag (§1.1.3), for good."
+	immutable add: anOid.
+	^ anOid
 ]

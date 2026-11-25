@@ -808,7 +808,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   form, `Tessera atomicOn: stock requestId: id do: [ … ]`, or edition 16's send form; its block,
   and each precondition, is a clean block (H10) shipped by its code identity, the port's record 67
   (the branch's decision T22), and its captured inputs, and the home runs it only when the code it
-  finds has that identity.
+  finds has that identity. TESSERA §1.1.3's deeply immutable objects work in one home: the three
+  primitives, the immutable flag in the object versions, and the rejections of what breaks them,
+  found at the commit (T23).
 - `Transaction writtenObjects` (ADR-T01 F row H2; the branch's decision T11; slice
   tessera-hood-tx-float): inside a transaction a fresh Array of the distinct objects the running
   attempt has written, read from its undo log and redo buffer — owned objects in the order of their

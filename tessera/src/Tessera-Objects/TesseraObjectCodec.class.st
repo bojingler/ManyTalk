@@ -1,4 +1,4 @@
-"I translate between the objects of one home (its TesseraHomeTable) and the object versions of TESSERA edition 16, R3 (ADR-T01 E.3). Persistent are the instances of TesseraObject's subclasses — encoded by their named fields, the field identifier the instance variable's index and the shape version 1 (decision T15), their class by the port's class identity, C of [4, name] (T14) — and the kernel's collections they hold — OrderedCollection and Array by their elements, Set by its elements and Dictionary by its keys and values, each in the order of their encodings' bytes, ByteBuffer by its bytes (format 2). A field holding a persistent object of the home is the stored reference [6, oid]; a TesseraStoredReference names an object of another home the same way; a value is its form in R2 (TesseraValues); anything else cannot be persisted and is refused with TesseraEncodingError. versionOf: answers an object's version; reachableUnpublishedFrom: the persistent objects not yet in the table that some objects reach, which a turn publishes (T16); applyAll: installs versions in the table in two passes — every object made or found, then every field filled — so that versions may refer to each other in any order; a stored reference of the home that no version and no object of the table has is refused, one of another home becomes a TesseraStoredReference."
+"I translate between the objects of one home (its TesseraHomeTable) and the object versions of TESSERA edition 16, R3 (ADR-T01 E.3). Persistent are the instances of TesseraObject's subclasses — encoded by their named fields, the field identifier the instance variable's index and the shape version 1 (decision T15), their class by the port's class identity, C of [4, name] (T14) — and the kernel's collections they hold — OrderedCollection and Array by their elements, Set by its elements and Dictionary by its keys and values, each in the order of their encodings' bytes, ByteBuffer by its bytes (format 2). A field holding a persistent object of the home is the stored reference [6, oid]; a TesseraStoredReference names an object of another home the same way; a value is its form in R2 (TesseraValues); anything else cannot be persisted and is refused with TesseraEncodingError. versionOf: answers an object's version, its flags bit 0 the immutable flag the table holds for it (§1.1.3); reachableUnpublishedFrom: the persistent objects not yet in the table that some objects reach, which a turn publishes (T16); applyAll: installs versions in the table in two passes — every object made or found, with its flag, then every field filled — so that versions may refer to each other in any order; a stored reference of the home that no version and no object of the table has is refused, one of another home becomes a TesseraStoredReference. copyGraphOf:sharing: copies a persistent object and what it reaches into new objects, sharing values and the parts a block names (deeplyImmutableCopy, §1.1.3)."
 Class {
 	#name : #TesseraObjectCodec,
 	#superclass : #IdentityObject,
@@ -24,8 +24,10 @@ TesseraObjectCodec class >> on: aTable classes: someClasses [
 
 { #category : #applying }
 TesseraObjectCodec >> applyAll: someVersions [
-	"Install versions in the table: every object made or found first, then every field filled."
-	someVersions do: [ :version | self objectFor: version ].
+	"Install versions in the table: every object made or found first, with the immutable flag a version carries (§1.1.3, R3's flags bit 0), then every field filled."
+	someVersions do: [ :version |
+		self objectFor: version.
+		(TesseraObjectVersions isImmutable: version) ifTrue: [ table markImmutable: (TesseraObjectVersions oidOf: version) ] ].
 	someVersions do: [ :version | self fill: (table objectAt: (TesseraObjectVersions oidOf: version)) from: version ].
 	^ someVersions size
 ]
@@ -51,7 +53,7 @@ TesseraObjectCodec >> collectionVersionOf: aCollection oid: anOid [
 		oid: anOid
 		classOid: (self class classOidOf: aCollection class)
 		shape: 1
-		immutable: false
+		immutable: (table isImmutable: aCollection)
 		format: (bytes ifTrue: [ 2 ] ifFalse: [ 1 ])
 		named: Dictionary new
 		indexed: (bytes ifTrue: [ aCollection asByteArray ] ifFalse: [ self indexedOf: aCollection ])
@@ -140,7 +142,7 @@ TesseraObjectCodec >> namedVersionOf: anObject oid: anOid [
 	| named |
 	named := Dictionary new.
 	1 to: anObject class allInstanceVariableNames size do: [ :i | named at: i put: (self fieldStructureOf: (anObject instVarAt: i)) ].
-	^ TesseraObjectVersions oid: anOid classOid: (self class classOidOf: anObject class) shape: 1 immutable: false format: 0 named: named indexed: nil
+	^ TesseraObjectVersions oid: anOid classOid: (self class classOidOf: anObject class) shape: 1 immutable: (table isImmutable: anObject) format: 0 named: named indexed: nil
 ]
 
 { #category : #applying }
@@ -230,4 +232,51 @@ TesseraObjectCodec >> versionOf: anObject [
 TesseraObjectCodec >> isStandIn: anObject [
 	"A stand-in answers isKindOf: and isRemote itself (ADR-T01 D.3); a resident answers isRemote false."
 	^ (anObject isKindOf: RemoteObject) and: [ anObject isRemote ]
+]
+
+{ #category : #copying }
+TesseraObjectCodec >> copyGraphOf: anObject sharing: aBlock [
+	"A copy of the persistent object anObject and of every persistent object it reaches through objects copied, each a new object of its class whose children are the copies; a child that is no persistent object (a value), or for which aBlock answers true (a part to share), is the child itself (§1.1.3, deeplyImmutableCopy). Answers { the copy of anObject. every copy, in the order made }."
+	| copies order queue |
+	copies := IdentityDictionary new.
+	order := OrderedCollection new.
+	queue := OrderedCollection new.
+	copies at: anObject put: (self emptyCopyOf: anObject).
+	order add: anObject.
+	queue add: anObject.
+	[ queue isEmpty ] whileFalse: [ | next |
+		next := queue removeFirst.
+		(self childrenOf: next) do: [ :child |
+			((self isPersistent: child) and: [ (copies includesKey: child) not and: [ (aBlock value: child) not ] ]) ifTrue: [
+				copies at: child put: (self emptyCopyOf: child).
+				order add: child.
+				queue add: child ] ] ].
+	order do: [ :each | self fillCopy: (copies at: each) of: each from: copies ].
+	^ { copies at: anObject. (order collect: [ :each | copies at: each ]) asArray }
+]
+
+{ #category : #copying }
+TesseraObjectCodec >> emptyCopyOf: anObject [
+	"A new, empty object of anObject's class, of its size where the class is indexed."
+	(anObject isKindOf: TesseraObject) ifTrue: [ ^ self newInstanceOf: anObject class size: 0 ].
+	^ self newInstanceOf: anObject class size: anObject size
+]
+
+{ #category : #copying }
+TesseraObjectCodec >> fillCopy: aCopy of: anOriginal from: someCopies [
+	"Fill aCopy with anOriginal's children, each its copy in someCopies or, if it has none, itself."
+	| mapped |
+	mapped := [ :each | someCopies at: each ifAbsent: [ each ] ].
+	(anOriginal isKindOf: TesseraObject) ifTrue: [
+		1 to: anOriginal class allInstanceVariableNames size do: [ :i | aCopy instVarAt: i put: (mapped value: (anOriginal instVarAt: i)) ].
+		^ aCopy ].
+	(anOriginal isKindOf: ByteBuffer) ifTrue: [ ^ self fillBytes: aCopy from: anOriginal asByteArray ].
+	(anOriginal isKindOf: Dictionary) ifTrue: [
+		anOriginal keysAndValuesDo: [ :key :value | aCopy at: (mapped value: key) put: (mapped value: value) ].
+		^ aCopy ].
+	anOriginal class == Array ifTrue: [
+		1 to: anOriginal size do: [ :i | aCopy at: i put: (mapped value: (anOriginal at: i)) ].
+		^ aCopy ].
+	anOriginal do: [ :each | aCopy add: (mapped value: each) ].
+	^ aCopy
 ]

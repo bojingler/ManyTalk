@@ -239,3 +239,78 @@ TesseraRequestsTest >> testDroppingATimelinesRoutesLeavesTheOthers [
 	self should: [ root countOf: 'widget' ] raise: TesseraUnavailable.
 	self assert: (TesseraRouter unregisterTimeline: otherTimeline) equals: 1
 ]
+
+{ #category : #helpers }
+TesseraRequestsTest >> rejectionOf: aBlock [
+	"{ reason. detail } of the TesseraRejected aBlock signals, or #none."
+	^ [ aBlock value. #none ] on: TesseraRejected do: [ :e | e return: { e reason. e detail } ]
+]
+
+{ #category : #helpers }
+TesseraRequestsTest >> referenceOf: aStandIn [
+	^ TesseraQualifiedReference timeline: aStandIn timeline oid: aStandIn oid
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testPublishDeeplyImmutableFreezesAndPublishes [
+	"TESSERA §1.1.3, §7.2's object-model cases: a temporary published deeply immutable is published with the turn and carries the flag — the flag test answers true inside a turn and as a strict query, publishDeeplyImmutable answers it unchanged —, and a later store into it is Rejected(ImmutabilityViolation) naming it, every retry the same, the object unchanged."
+	| item |
+	item := self on: root request: 'i1' send: #publishNew:count: with: { 'catalog'. 3 }.
+	self assert: (item isKindOf: TesseraItemFixture) description: 'a live reference, a stand-in of its class'.
+	self assert: item isDeeplyImmutable description: 'the flag test, a strict query of its home'.
+	self assert: item count equals: 3.
+	self assert: (self on: root request: 'i2' send: #isImmutable: with: { item }) description: 'and inside a turn'.
+	self assert: (self on: root request: 'i3' send: #republish: with: { item }) == item description: 'a deeply immutable receiver is answered unchanged'.
+	self assert: (self rejectionOf: [ self on: root request: 'i4' send: #restock:by: with: { item. 1 } ]) equals: { 4. self referenceOf: item }.
+	self assert: (self rejectionOf: [ self on: root request: 'i4' send: #restock:by: with: { item. 1 } ]) equals: { 4. self referenceOf: item }.
+	self assert: item count equals: 3
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testWhatBreaksImmutabilityAbortsTheTurn [
+	"TESSERA §1.1.3, §7.2's object-model cases, one home: a store into a frozen temporary (null), publishDeeplyImmutable sent to a published mutable object (no in-place conversion, naming it), and a frozen graph that references a published mutable object (naming that one) are each Rejected(ImmutabilityViolation) and publish nothing; so is a violation the application catches. The flag test of a mutable object answers false, and its turn commits."
+	| widget |
+	self on: root request: 'r1' send: #stock:count: with: { 'widget'. 5 }.
+	widget := root item: 'widget'.
+	self assert: (self rejectionOf: [ self on: root request: 'r2' send: #publishNewThenRestock: with: { 'catalog' } ]) equals: #(4 nil).
+	self assert: (self rejectionOf: [ self on: root request: 'r3' send: #publishItem: with: { 'widget' } ]) equals: { 4. self referenceOf: widget }.
+	self assert: (self rejectionOf: [ self on: root request: 'r3' send: #publishItem: with: { 'widget' } ]) equals: { 4. self referenceOf: widget }.
+	self assert: (self rejectionOf: [ self on: root request: 'r4' send: #publishPairWith: with: { 'widget' } ]) equals: { 4. self referenceOf: widget }.
+	self assert: (self rejectionOf: [ self on: root request: 'r5' send: #publishItemCatching: with: { 'widget' } ]) equals: { 4. self referenceOf: widget }.
+	self deny: (self on: root request: 'r6' send: #isItemImmutable: with: { 'widget' }).
+	self deny: widget isDeeplyImmutable.
+	self assert: (self on: root request: 'r7' send: #restock:by: with: { widget. 1 }) equals: 6
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testDeeplyImmutableCopy [
+	"TESSERA §1.1.3, §7.2's object-model cases: deeplyImmutableCopy yields new objects under new OIDs, shares the parts already deeply immutable, is published with the flag, and does not change when the original is later mutated."
+	| widget catalog copy shared |
+	self on: root request: 'r1' send: #stock:count: with: { 'widget'. 5 }.
+	widget := root item: 'widget'.
+	copy := self on: root request: 'r2' send: #copyOf: with: { 'widget' }.
+	self deny: copy oid = widget oid description: 'a new OID'.
+	self assert: copy isDeeplyImmutable.
+	self assert: copy count equals: 5.
+	self on: root request: 'r3' send: #restock:by: with: { widget. 4 }.
+	self assert: widget count equals: 9.
+	self assert: copy count = 5 description: 'the copy is a value as of its turn'.
+	catalog := self on: root request: 'r4' send: #publishNew:count: with: { 'catalog'. 1 }.
+	shared := self on: root request: 'r5' send: #copyOfPair:with: with: { catalog. 'widget' }.
+	self assert: shared equals: #(true false true true 9)
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testThePublishingPrimitivesNeedATurn [
+	"TESSERA §1.1.3, 'Context': outside a turn the two publishing primitives stop with MutationRequiresRequest — sent to a stand-in, as a strict query of its home; sent to an object of no home, at once — while the flag test is a query; a value is deeply immutable as it is."
+	| widget |
+	self on: root request: 'r1' send: #stock:count: with: { 'widget'. 5 }.
+	widget := root item: 'widget'.
+	self should: [ widget publishDeeplyImmutable ] raise: TesseraMutationRequiresRequest.
+	self should: [ widget deeplyImmutableCopy ] raise: TesseraMutationRequiresRequest.
+	self should: [ OrderedCollection new publishDeeplyImmutable ] raise: TesseraMutationRequiresRequest.
+	self deny: OrderedCollection new isDeeplyImmutable.
+	self assert: 3 isDeeplyImmutable.
+	self assert: 'text' publishDeeplyImmutable equals: 'text'.
+	self deny: (self on: root request: 'r2' send: #isItemImmutable: with: { 'widget' })
+]

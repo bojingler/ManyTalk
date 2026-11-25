@@ -1,4 +1,4 @@
-"I am the behaviour of the actor that is one replica of a TESSERA home (§1.1.2, §1.2, §1.4, §2.2; ADR-T01 A, C), its turn the home's serialized admission slot. open publishes the home's root; recover rebuilds the applied state from the log, applying every entry of the home in order. submit: is one keyed request as one turn: key, binding and receiver checked (malformed otherwise), the request table consulted (a completion answers a retry exactly, or RequestIdConflict for another binding), the binding's blocks found from the attempt's locators — each the clean block of a method of this image whose identity is the one the binding carries (TesseraCode, decision T22; malformed otherwise) —, the session's evidence checked (a recorded session, or a statement of issuance that verifies under the authority's credential and floor; NotAdmitted(SessionUnverified) otherwise), then the preconditions and the operation evaluated inside Transaction atomic: — a send of its selector, or its block rebuilt from its code and inputs (hood item H10) and valued with the arguments (edition 16 R6). A precondition that does not answer true is recorded as a rejection (REJ reason 2, its index from 0), an application failure as one of reason 1, a send to another home's object as Rejected(UndeclaredRead) (reason 9); a refusal (an effect other than the outbox's, a bound passed, an exhausted block of OIDs or effect IDs) answers NotAdmitted and records nothing. The operation's outbox instructions (TesseraOutbox enqueue:, a TesseraEnqueue the evaluation handles) become the transition's effects, each with an effect ID of the home's reservation (§6.4.1). The evaluation publishes the objects its result, its instructions and the home's objects reach (T16), finds what changed by comparing the versions of its candidates with the ones applied (candidateObjects: the remote objects Transaction writtenObjects lists, H2, every home-private object, since a collection's write lands in its internal storage, and every object published now), charges the transition (R5.5), and leaves the transaction by TesseraTurnLeft with the entry, every write rolled back. The entry is proposed to the log; once committed I apply it in a transaction of my own, as every replica does, and answer the completion's response, naming the class of every live reference of its result (TesseraResponse references); each effect becomes a self-contained outbox item (OBX, edition 16 R8), Pending (§1.5, §6.4.1). lookUp: and query: are logged observations (§2.3); a query names a selector, and one that stores or enqueues is refused (R5.6). One serial actor holding the slot across the commit: a retry queued behind its key's first attempt finds the completion (coalescing proper, §6.2, comes with TM2's replicas). Not yet: staging of other homes' objects (NotAdmitted(UnstagedDependency)), the outbox quota, registration with the journal and dispatch (Phase 0c), retirement."
+"I am the behaviour of the actor that is one replica of a TESSERA home (§1.1.2, §1.2, §1.4, §2.2; ADR-T01 A, C), its turn the home's serialized admission slot. open publishes the home's root; recover rebuilds the applied state from the log, applying every entry of the home in order. submit: is one keyed request as one turn: key, binding and receiver checked (malformed otherwise), the request table consulted (a completion answers a retry exactly, or RequestIdConflict for another binding), the binding's blocks found from the attempt's locators — each the clean block of a method of this image whose identity is the one the binding carries (TesseraCode, decision T22; malformed otherwise) —, the session's evidence checked (a recorded session, or a statement of issuance that verifies under the authority's credential and floor; NotAdmitted(SessionUnverified) otherwise), then the preconditions and the operation evaluated inside Transaction atomic: — a send of its selector, or its block rebuilt from its code and inputs (hood item H10) and valued with the arguments (edition 16 R6). What the evaluation keeps beside the objects it changes is a TesseraTurn. A precondition that does not answer true is recorded as a rejection (REJ reason 2, its index from 0), an application failure as one of reason 1, a send to another home's object as Rejected(UndeclaredRead) (reason 9), a break of §1.1.3's rules as Rejected(ImmutabilityViolation) (reason 4); a refusal (an effect other than the outbox's, a bound passed, an exhausted block of OIDs or effect IDs) answers NotAdmitted and records nothing. The operation's outbox instructions (TesseraOutbox enqueue:, a TesseraEnqueue the evaluation handles) become the transition's effects, each with an effect ID of the home's reservation (§6.4.1). §1.1.3's primitives (TesseraImmutability) are answered in the turn: publishDeeplyImmutable freezes a temporary and what it reaches, deeplyImmutableCopy copies, sharing what is deeply immutable already, and the frozen objects are published with the turn under the immutable flag (R3's flags bit 0, kept in the table); isDeeplyImmutable reads the flag, in a query too. The commit enforces what the kernel cannot at the store (ADR-T01 C.9): a frozen temporary whose children changed, or a published deeply immutable object whose version changed, is Rejected(ImmutabilityViolation). The evaluation publishes the objects its result, its instructions and the home's objects reach (T16), finds what changed by comparing the versions of its candidates with the ones applied (candidateObjects: the remote objects Transaction writtenObjects lists, H2, every home-private object, since a collection's write lands in its internal storage, and every object published now), charges the transition (R5.5), and leaves the transaction by TesseraTurnLeft with the entry, every write rolled back. The entry is proposed to the log; once committed I apply it in a transaction of my own, as every replica does, and answer the completion's response, naming the class of every live reference of its result (TesseraResponse references); each effect becomes a self-contained outbox item (OBX, edition 16 R8), Pending (§1.5, §6.4.1). lookUp: and query: are logged observations (§2.3); a query names a selector, and one that stores, enqueues or publishes is refused (R5.6). One serial actor holding the slot across the commit: a retry queued behind its key's first attempt finds the completion (coalescing proper, §6.2, comes with TM2's replicas). Not yet: staging of other homes' objects (NotAdmitted(UnstagedDependency)), the outbox quota, registration with the journal and dispatch (Phase 0c), retirement."
 Class {
 	#name : #TesseraHome,
 	#superclass : #IdentityObject,
@@ -73,8 +73,9 @@ TesseraHome >> evaluateLeaving: aBlock [
 
 { #category : #evaluating }
 TesseraHome >> failureOf: anError [
-	"The REJ of a failure the turn met: Rejected(UndeclaredRead) for a send to another home's object (§1.1.4; R7 reason 9), otherwise an application-signalled failure (R5.3; the port's details, T17)."
+	"The REJ of a failure the turn met: Rejected(UndeclaredRead) for a send to another home's object (§1.1.4; R7 reason 9), Rejected(ImmutabilityViolation) for a break of §1.1.3's rules (reason 4), otherwise an application-signalled failure (R5.3; the port's details, T17)."
 	(anError isKindOf: TesseraUndeclaredRead) ifTrue: [ ^ TesseraRecords undeclaredRead: anError reference ].
+	(anError isKindOf: TesseraImmutabilityViolation) ifTrue: [ ^ TesseraRecords immutabilityViolation: anError reference ].
 	(anError isKindOf: MessageNotUnderstood) ifTrue: [ ^ TesseraRecords applicationFailure: { #doesNotUnderstand. anError message selector } ].
 	^ TesseraRecords applicationFailure: { #signal. anError class name asSymbol. (anError messageText ifNil: [ '' ]) asString }
 ]
@@ -194,10 +195,10 @@ TesseraHome >> outcomeOf: anObject [
 
 { #category : #evaluating }
 TesseraHome >> perform: aSelector on: aReceiver with: someArguments [
-	"A strict query's evaluation: { #answer. the result } or { #failure. its REJ }; an outbox instruction refuses it as a store into a published object does (R5.6), a refusal passes on."
+	"A strict query's evaluation: { #answer. the result } or { #failure. its REJ }; an outbox instruction or a publishing primitive refuses it as a store into a published object does (R5.6), the flag test is answered (queryAnswerTo:), a refusal passes on."
 	^ [ [ { #answer. aReceiver perform: aSelector withArguments: someArguments } ]
-		on: TesseraEnqueue
-		do: [ :n | TesseraNotAdmitted new signal: 'MutationRequiresRequest' ] ]
+		on: TesseraEnqueue, TesseraImmutability
+		do: [ :n | n resume: (self queryAnswerTo: n) ] ]
 		on: Error
 		do: [ :e | (self isRefusal: e) ifTrue: [ e pass ] ifFalse: [ e return: { #failure. self failureOf: e } ] ]
 ]
@@ -421,34 +422,6 @@ TesseraHome >> query: someBytes references: somePairs [
 ]
 
 { #category : #evaluating }
-TesseraHome >> leaveCommitting: anObject instructions: someInstructions key: aKey binding: aBinding [
-	"Publish what the turn made reachable, encode its result, its effects and the versions of what it changed, charge the transition (R5.5: the objects' term from the bytes already encoded), and leave with it."
-	| fresh outcome structures effects changed charge |
-	someInstructions size > TesseraProfile effectsPerRequest ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(effectsPerRequest)' ].
-	fresh := codec reachableUnpublishedFrom: table objectsInOidOrder , (self resultRoots: anObject) , (self instructionRoots: someInstructions).
-	fresh do: [ :each | table register: each as: table allocateOid ].
-	outcome := self outcomeOf: anObject.
-	outcome first = 21 ifTrue: [ ^ self leaveRejecting: outcome key: aKey binding: aBinding ].
-	(TesseraRecords encode: outcome) size > TesseraProfile resultBound ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(resultBytes)' ].
-	structures := self instructionStructuresOf: someInstructions.
-	structures ifNil: [ ^ self leaveRejecting: (TesseraRecords applicationFailure: { #instructionNotAValue }) key: aKey binding: aBinding ].
-	effects := (1 to: structures size) collect: [ :i | { i. self allocateEffectId. structures at: i } ].
-	changed := [ self changedVersions ] on: TesseraEncodingError do: [ :e | e return: e messageText ].
-	changed isString ifTrue: [ ^ self leaveRejecting: (TesseraRecords applicationFailure: { #notPersistable. changed }) key: aKey binding: aBinding ].
-	charge := (TesseraRecords chargeOfBinding: aBinding dependencies: (aBinding at: 6) size objects: #() outcome: outcome effects: (structures collect: [ :each | { aKey. each } ]))
-		+ (changed inject: 0 into: [ :sum :pair | sum + pair last size ]).
-	charge > TesseraProfile transitionBound ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(transitionBytes)' ].
-	^ self leaveWith: (TesseraHomeEntries
-		transitionKey: aKey
-		binding: aBinding
-		outcome: outcome
-		versions: (changed collect: [ :pair | pair first ])
-		effects: effects asArray
-		nextSerial: table nextSerial
-		nextEffect: nextEffect)
-]
-
-{ #category : #evaluating }
 TesseraHome >> instructionRoots: someInstructions [
 	"The residents an instruction names are published with the turn: an instruction's references stay roots (§1.5, §4.1)."
 	^ (someInstructions select: [ :each | (each isKindOf: TesseraObject) and: [ (codec isStandIn: each) not ] ]) asArray
@@ -574,26 +547,6 @@ TesseraHome >> closureOf: aBlock [
 ]
 
 { #category : #evaluating }
-TesseraHome >> evaluate: aBlock into: someInstructions [
-	"A request's evaluation of aBlock, its operation or one of its preconditions: { #answer. its result } or { #failure. its REJ } (R7 reason 1, R5.3's details); each outbox instruction it enqueues is added to someInstructions and answered its ordinal (TesseraEnqueue); a refusal passes on."
-	^ [ [ { #answer. aBlock value } ]
-		on: TesseraEnqueue
-		do: [ :n | someInstructions add: n instruction. n resume: someInstructions size ] ]
-		on: Error
-		do: [ :e | (self isRefusal: e) ifTrue: [ e pass ] ifFalse: [ e return: { #failure. self failureOf: e } ] ]
-]
-
-{ #category : #evaluating }
-TesseraHome >> failedPreconditionOf: someBlocks into: someInstructions [
-	"nil when every precondition, evaluated in order against the home's state inside the turn, answers true (R6); otherwise the REJ of the first that does not: reason 2 with its index from 0 (R7), or the failure it met. What a precondition writes or enqueues belongs to the turn (T22)."
-	1 to: someBlocks size do: [ :i | | answer |
-		answer := self evaluate: [ (self closureOf: (someBlocks at: i)) value ] into: someInstructions.
-		answer first = #failure ifTrue: [ ^ answer last ].
-		answer last == true ifFalse: [ ^ TesseraRecords failedPrecondition: i - 1 ] ].
-	^ nil
-]
-
-{ #category : #evaluating }
 TesseraHome >> operationOf: aBinding block: aBlockOrNil on: aReceiver with: someArguments [
 	"The request's operation as a block of no argument (R6): a send of the binding's selector to aReceiver with the arguments, or the request's block, rebuilt from its code and inputs, valued with them."
 	aBlockOrNil ifNil: [ ^ [ aReceiver perform: (self selectorOf: aBinding) withArguments: someArguments ] ].
@@ -602,14 +555,172 @@ TesseraHome >> operationOf: aBinding block: aBlockOrNil on: aReceiver with: some
 
 { #category : #evaluating }
 TesseraHome >> leaveFromRequest: aBinding arguments: someArguments blocks: someBlocks key: aKey [
-	"Inside the transaction: evaluate the preconditions in order, then the operation, and leave with the transition (R6); someBlocks are blocksOf:attempt:'s."
-	| receiver instructions failure answer |
+	"Inside the transaction: evaluate the preconditions in order, then the operation, and leave with the transition (R6); someBlocks are blocksOf:attempt:'s. An immutability violation the turn met is the rejection, whatever came after it (§1.1.3: it aborts the turn)."
+	| receiver turn failure answer |
 	receiver := table objectAt: ((aBinding at: 2) at: 3).
 	receiver ifNil: [ ^ self leaveRejecting: (self unpublished: (aBinding at: 2)) key: aKey binding: aBinding ].
-	instructions := OrderedCollection new.
-	failure := self failedPreconditionOf: someBlocks last into: instructions.
-	failure ifNotNil: [ ^ self leaveRejecting: failure key: aKey binding: aBinding ].
-	answer := self evaluate: (self operationOf: aBinding block: someBlocks first on: receiver with: someArguments) into: instructions.
-	answer first = #failure ifTrue: [ ^ self leaveRejecting: answer last key: aKey binding: aBinding ].
-	^ self leaveCommitting: answer last instructions: instructions asArray key: aKey binding: aBinding
+	turn := TesseraTurn new.
+	failure := self failedPreconditionOf: someBlocks last in: turn.
+	failure ifNotNil: [ ^ self leaveRejecting: (turn violation ifNil: [ failure ]) key: aKey binding: aBinding ].
+	answer := self evaluate: (self operationOf: aBinding block: someBlocks first on: receiver with: someArguments) in: turn.
+	answer first = #failure ifTrue: [ ^ self leaveRejecting: (turn violation ifNil: [ answer last ]) key: aKey binding: aBinding ].
+	^ self leaveCommitting: answer last turn: turn key: aKey binding: aBinding
+]
+
+{ #category : #immutability }
+TesseraHome >> immutability: aNotification in: aTurn [
+	"The answer to one of TESSERA §1.1.3's primitives sent in the turn."
+	aNotification kind == #test ifTrue: [ ^ self isDeeplyImmutable: aNotification object in: aTurn ].
+	aNotification kind == #publish ifTrue: [ ^ self publishDeeplyImmutable: aNotification object in: aTurn ].
+	^ self deeplyImmutableCopyOf: aNotification object in: aTurn
+]
+
+{ #category : #immutability }
+TesseraHome >> isDeeplyImmutable: anObject in: aTurn [
+	"§1.1.3's flag test, answered from the receiver's publication record and from nothing it holds: a value, a temporary frozen in this turn, or an object of the home published with the flag."
+	anObject isValue ifTrue: [ ^ true ].
+	(aTurn isFrozen: anObject) ifTrue: [ ^ true ].
+	^ table isImmutable: anObject
+]
+
+{ #category : #immutability }
+TesseraHome >> publishDeeplyImmutable: anObject in: aTurn [
+	"§1.1.3: a deeply immutable receiver answered unchanged; a published mutable one aborts the turn (no in-place conversion); a temporary frozen with the unpublished objects it reaches and published by the turn with the flag."
+	(self isDeeplyImmutable: anObject in: aTurn) ifTrue: [ ^ anObject ].
+	(table includes: anObject) ifTrue: [ ^ self violate: (self referenceOf: anObject) in: aTurn ].
+	(codec isPersistent: anObject) ifFalse: [ ^ TesseraEncodingError new signal: 'a ' , anObject class name , ' cannot be published' ].
+	(codec reachableUnpublishedFrom: { anObject }) do: [ :each | self freeze: each in: aTurn ].
+	^ anObject
+]
+
+{ #category : #immutability }
+TesseraHome >> deeplyImmutableCopyOf: anObject in: aTurn [
+	"§1.1.3: a copy of the receiver and of everything it reaches, new objects that share the parts already deeply immutable, frozen and published by the turn with the flag; a deeply immutable receiver is its own copy."
+	| copy |
+	(self isDeeplyImmutable: anObject in: aTurn) ifTrue: [ ^ anObject ].
+	(codec isPersistent: anObject) ifFalse: [ ^ TesseraEncodingError new signal: 'a ' , anObject class name , ' cannot be copied' ].
+	copy := codec copyGraphOf: anObject sharing: [ :each | self isDeeplyImmutable: each in: aTurn ].
+	copy last do: [ :each | self freeze: each in: aTurn ].
+	^ copy first
+]
+
+{ #category : #immutability }
+TesseraHome >> freeze: anObject in: aTurn [
+	"Freeze a temporary at the send (§1.1.3): every other object it holds must be deeply immutable — a value, a frozen temporary or a flagged object of the home; one of another home is Rejected(UndeclaredRead) until staging (TM5), a published mutable one an immutability violation."
+	(codec childrenOf: anObject) do: [ :child |
+		(codec isStandIn: child) ifTrue: [ ^ (TesseraUndeclaredRead timeline: child timeline oid: child oid) signal: 'a frozen graph that references an object of another home, which the request did not declare (TESSERA §1.1.3)' ].
+		(child isKindOf: TesseraStoredReference) ifTrue: [ ^ (TesseraUndeclaredRead timeline: configuration timeline oid: child oid) signal: 'a frozen graph that references an object of another home, which the request did not declare (TESSERA §1.1.3)' ].
+		((table includes: child) and: [ (table isImmutable: child) not ]) ifTrue: [ ^ self violate: (self referenceOf: child) in: aTurn ] ].
+	^ aTurn freeze: anObject snapshot: (self snapshotOf: anObject)
+]
+
+{ #category : #immutability }
+TesseraHome >> snapshotOf: anObject [
+	"What a frozen temporary holds, to be compared at the commit: its children, or a ByteBuffer's bytes."
+	(anObject isKindOf: ByteBuffer) ifTrue: [ ^ { anObject asByteArray } ].
+	^ (codec childrenOf: anObject) asArray
+]
+
+{ #category : #immutability }
+TesseraHome >> isChangedSinceFrozen: anObject in: aTurn [
+	"Whether a store changed what a frozen temporary holds since it was frozen: a child that is not the same object, or other bytes."
+	| before now |
+	before := aTurn snapshotOf: anObject.
+	now := self snapshotOf: anObject.
+	(anObject isKindOf: ByteBuffer) ifTrue: [ ^ before ~= now ].
+	before size = now size ifFalse: [ ^ true ].
+	1 to: now size do: [ :i | (before at: i) == (now at: i) ifFalse: [ ^ true ] ].
+	^ false
+]
+
+{ #category : #immutability }
+TesseraHome >> violate: aReferenceOrNil in: aTurn [
+	"Record Rejected(ImmutabilityViolation) (R7 reason 4: the object's qualified reference, or nil for a temporary) in the turn, which the commit records even if the application swallows the signal, and signal it."
+	aTurn violation: (TesseraRecords immutabilityViolation: aReferenceOrNil).
+	^ (TesseraImmutabilityViolation reference: aReferenceOrNil) signal: 'Rejected(ImmutabilityViolation) (TESSERA §1.1.3)'
+]
+
+{ #category : #immutability }
+TesseraHome >> referenceOf: anObject [
+	"The qualified reference of a published object of the home."
+	^ TesseraQualifiedReference timeline: configuration timeline oid: (table oidOf: anObject)
+]
+
+{ #category : #immutability }
+TesseraHome >> violationAtCommit: aTurn changed: someChanged [
+	"The REJ the commit records for §1.1.3's rules, or nil: the turn's first violation; a store into a frozen temporary (null); a change of a published deeply immutable object, whose value never changes (its qualified reference)."
+	aTurn violation ifNotNil: [ :rejection | ^ rejection ].
+	(aTurn frozen anySatisfy: [ :each | self isChangedSinceFrozen: each in: aTurn ]) ifTrue: [ ^ TesseraRecords immutabilityViolation: nil ].
+	someChanged do: [ :pair | | oid |
+		oid := TesseraObjectVersions oidOf: pair first.
+		((versionBytes includesKey: oid) and: [ table isImmutableOid: oid ]) ifTrue: [
+			^ TesseraRecords immutabilityViolation: (TesseraQualifiedReference timeline: configuration timeline oid: oid) ] ].
+	^ nil
+]
+
+{ #category : #evaluating }
+TesseraHome >> answerTo: aNotification in: aTurn [
+	"An outbox instruction is added to the turn and answered its ordinal (TesseraEnqueue); one of §1.1.3's primitives is answered by immutability:in:."
+	(aNotification isKindOf: TesseraEnqueue) ifTrue: [ ^ aTurn addInstruction: aNotification instruction ].
+	^ self immutability: aNotification in: aTurn
+]
+
+{ #category : #evaluating }
+TesseraHome >> evaluate: aBlock in: aTurn [
+	"A request's evaluation of aBlock, its operation or one of its preconditions: { #answer. its result } or { #failure. its REJ } (R7 reasons 1, 4 and 9; R5.3's details); outbox instructions and §1.1.3's primitives are answered by answerTo:in:; a refusal passes on."
+	^ [ [ { #answer. aBlock value } ]
+		on: TesseraEnqueue, TesseraImmutability
+		do: [ :n | n resume: (self answerTo: n in: aTurn) ] ]
+		on: Error
+		do: [ :e | (self isRefusal: e) ifTrue: [ e pass ] ifFalse: [ e return: { #failure. self failureOf: e } ] ]
+]
+
+{ #category : #evaluating }
+TesseraHome >> failedPreconditionOf: someBlocks in: aTurn [
+	"nil when every precondition, evaluated in order against the home's state inside the turn, answers true (R6); otherwise the REJ of the first that does not: reason 2 with its index from 0 (R7), or the failure it met. What a precondition writes or enqueues belongs to the turn (T22)."
+	1 to: someBlocks size do: [ :i | | answer |
+		answer := self evaluate: [ (self closureOf: (someBlocks at: i)) value ] in: aTurn.
+		answer first = #failure ifTrue: [ ^ answer last ].
+		answer last == true ifFalse: [ ^ TesseraRecords failedPrecondition: i - 1 ] ].
+	^ nil
+]
+
+{ #category : #evaluating }
+TesseraHome >> leaveCommitting: anObject turn: aTurn key: aKey binding: aBinding [
+	"Publish what the turn made reachable and what it froze (with the immutable flag, §1.1.3), encode its result, its effects and the versions of what it changed, refuse what breaks §1.1.3's rules (violationAtCommit:changed:), charge the transition (R5.5: the objects' term from the bytes already encoded), and leave with it."
+	| instructions fresh outcome structures effects changed violation charge |
+	aTurn violation ifNotNil: [ :rejection | ^ self leaveRejecting: rejection key: aKey binding: aBinding ].
+	instructions := aTurn instructions.
+	instructions size > TesseraProfile effectsPerRequest ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(effectsPerRequest)' ].
+	fresh := codec reachableUnpublishedFrom: table objectsInOidOrder , (self resultRoots: anObject) , (self instructionRoots: instructions) , aTurn frozen.
+	fresh do: [ :each | table register: each as: table allocateOid ].
+	aTurn frozen do: [ :each | table markImmutable: (table oidOf: each) ].
+	outcome := self outcomeOf: anObject.
+	outcome first = 21 ifTrue: [ ^ self leaveRejecting: outcome key: aKey binding: aBinding ].
+	(TesseraRecords encode: outcome) size > TesseraProfile resultBound ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(resultBytes)' ].
+	structures := self instructionStructuresOf: instructions.
+	structures ifNil: [ ^ self leaveRejecting: (TesseraRecords applicationFailure: { #instructionNotAValue }) key: aKey binding: aBinding ].
+	effects := (1 to: structures size) collect: [ :i | { i. self allocateEffectId. structures at: i } ].
+	changed := [ self changedVersions ] on: TesseraEncodingError do: [ :e | e return: e messageText ].
+	changed isString ifTrue: [ ^ self leaveRejecting: (TesseraRecords applicationFailure: { #notPersistable. changed }) key: aKey binding: aBinding ].
+	violation := self violationAtCommit: aTurn changed: changed.
+	violation ifNotNil: [ ^ self leaveRejecting: violation key: aKey binding: aBinding ].
+	charge := (TesseraRecords chargeOfBinding: aBinding dependencies: (aBinding at: 6) size objects: #() outcome: outcome effects: (structures collect: [ :each | { aKey. each } ]))
+		+ (changed inject: 0 into: [ :sum :pair | sum + pair last size ]).
+	charge > TesseraProfile transitionBound ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(transitionBytes)' ].
+	^ self leaveWith: (TesseraHomeEntries
+		transitionKey: aKey
+		binding: aBinding
+		outcome: outcome
+		versions: (changed collect: [ :pair | pair first ])
+		effects: effects asArray
+		nextSerial: table nextSerial
+		nextEffect: nextEffect)
+]
+
+{ #category : #evaluating }
+TesseraHome >> queryAnswerTo: aNotification [
+	"In a strict query (R5.6; §1.1.3, 'Context'): the flag test is answered; an outbox instruction or a publishing primitive is MutationRequiresRequest."
+	((aNotification isKindOf: TesseraImmutability) and: [ aNotification kind == #test ]) ifTrue: [ ^ self isDeeplyImmutable: aNotification object in: TesseraTurn new ].
+	^ TesseraNotAdmitted new signal: 'MutationRequiresRequest'
 ]

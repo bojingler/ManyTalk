@@ -379,3 +379,19 @@ TesseraHomeTest >> rawBindingOf: aSelector with: someArguments [
 		#().
 		(TesseraRecords declared: #()) asArray }
 ]
+
+{ #category : #tests }
+TesseraHomeTest >> testTheImmutableFlagIsLoggedAndRebuilt [
+	"TESSERA §1.1.3, edition 16 R3: the immutable flag is bit 0 of the published version's flags in the transition the log holds; a home rebuilt from its log has the same state and finds the object deeply immutable."
+	| response item transition replica answer |
+	response := self submit: #publishNew:count: with: { 'catalog'. 3 } token: 't1'.
+	self assert: response isCommitted.
+	item := response value.
+	transition := TesseraTce decode: ((self ask: log to: #entriesFrom: with: 1) last payload).
+	self assert: ((transition at: 5) anySatisfy: [ :each | (TesseraObjectVersions isImmutable: each) and: [ (TesseraObjectVersions oidOf: each) = item oid ] ]) description: 'the version carries the flag'.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
+	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest).
+	answer := self ask: replica to: #query: with: (TesseraTce encode: (TesseraRecords queryReceiver: rootRef operation: (TesseraRecords sendOperation: #isImmutable:) arguments: { item } declared: #())).
+	self assert: answer value description: 'the rebuilt home holds the flag'
+]
