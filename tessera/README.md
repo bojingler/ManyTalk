@@ -26,7 +26,7 @@ its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 | `Tessera-Authority` | the Phase 0 identity authority as an actor: homes, OID and effect-ID reservations, sessions |
 | `Tessera-Log` | log entries with their checksums and a one-replica local log |
 | `Tessera-Objects` | `TesseraObject`, the application's remote objects, under the kernel's third root `RemoteObject` (hood item H1), a home's object table and allocation block, the object codec of R3 |
-| `Tessera-Homes` | a home as an actor: one keyed request as one turn that evaluates in a transaction it abandons and applies the committed transition, recorded rejections, refusals that record nothing, sessions verified by their statement of issuance, logged status lookups and strict queries, recovery from the log |
+| `Tessera-Homes` | a home as an actor: one keyed request as one turn that evaluates in a transaction it abandons and applies the committed transition, recorded rejections, refusals that record nothing, sessions verified by their statement of issuance, logged status lookups and strict queries, effects as self-contained outbox items, recovery from the log |
 | `Tessera-Requests` | the caller's side: the router (stand-ins' forwarded messages as strict queries, or as Rejected(UndeclaredRead) inside a turn), sessions and request IDs, the façade `Tessera atomicOn:requestId:send:withArguments:` |
 | `Tessera-Spikes` | TM0's spikes, which tested the design's load-bearing assumptions |
 

@@ -28,6 +28,7 @@ TesseraHomeTest >> bindingOf: aSelector with: someArguments [
 
 { #category : #helpers }
 TesseraHomeTest >> configurationOfHome: aHome [
+	"A home with blocks of the authority's OIDs and effect IDs."
 	^ TesseraHomeConfiguration
 		home: aHome
 		timeline: 1
@@ -35,6 +36,7 @@ TesseraHomeTest >> configurationOfHome: aHome [
 		root: #TesseraShopFixture
 		classes: #(#TesseraShopFixture #TesseraItemFixture)
 		serials: (authority request: #reserveOidsFor:incarnation: with: aHome with: 1) observation value
+		effects: (authority request: #reserveEffectIdsFor:incarnation: with: aHome with: 1) observation value
 		manifest: (TesseraSha384 digestOf: 'tessera-homes-test' utf8Encoded)
 		credential: (self ask: authority to: #credentialBytes)
 		floor: (self ask: authority to: #floorBytes)
@@ -83,10 +85,12 @@ TesseraHomeTest >> testAHomeRebuiltFromItsLogHasTheSameState [
 	self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
 	self submit: #reserve:of: with: { 2. 'widget' } token: 't2'.
 	self submit: #reserve:of: with: { 9. 'widget' } token: 't3'.
+	self submit: #ship:of: with: { 1. 'widget' } token: 't4'.
 	self query: #countOf: with: { 'widget' }.
 	replica := TesseraHome spawnWith: configuration log: log.
 	self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
 	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest).
+	self assert: (self ask: replica to: #outboxItems) equals: (self ask: home to: #outboxItems).
 	self assert: (self ask: replica to: #rootReference) equals: rootRef.
 	retry := self ask: replica to: #submit: with: (self attempt: #reserve:of: with: { 2. 'widget' } token: 't2').
 	self assert: retry isCommitted.
@@ -226,4 +230,73 @@ TesseraHomeTest >> testWhatCannotBePersistedIsRejected [
 	self assert: refused isRejected.
 	self assert: refused detail first equals: #notPersistable.
 	self assert: (self query: #sold with: #()) result equals: 0
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testEffectsBecomeSelfContainedOutboxItems [
+	| shipped effectId items item obx again |
+	self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
+	shipped := self submit: #ship:of: with: { 2. 'widget' } token: 't2'.
+	self assert: shipped isCommitted.
+	self assert: shipped result equals: 1.
+	self assert: (shipped receiptRecord at: 7) size = 1 description: 'the receipt lists the effect (R7)'.
+	effectId := ((shipped receiptRecord at: 7) first) at: 2.
+	self assert: (TesseraOids homeOf: effectId) equals: configuration home.
+	self assert: (TesseraOids serialOf: effectId) = 1 description: 'the first effect ID of the reservation (§6.4.1)'.
+	items := self ask: home to: #outboxItems.
+	self assert: items size equals: 1.
+	item := items first.
+	self assert: item first equals: effectId.
+	self assert: (item at: 2) equals: #pending.
+	obx := TesseraTce decode: (item at: 3).
+	self assert: obx first equals: 32.
+	self assert: (obx at: 2) equals: (TesseraTce decode: (self attempt: #ship:of: with: { 2. 'widget' } token: 't2') key).
+	self assert: (obx at: 4) = (TesseraRecords digestOf: shipped receiptRecord) description: 'the item names its receipt by its digest (R8)'.
+	self assert: (obx at: 6) equals: { 1. 1. effectId }.
+	self assert: (TesseraValues valueOf: (obx at: 7)) equals: #(#ship 'widget' 2).
+	again := self submit: #ship:of: with: { 2. 'widget' } token: 't2'.
+	self assert: again receipt equals: shipped receipt.
+	self assert: (self ask: home to: #outboxItems) size = 1 description: 'a retry enqueues nothing'.
+	self assert: (self query: #countOf: with: { 'widget' }) result equals: 3
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testARejectedTurnOrAQueryHasNoEffects [
+	self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
+	self assert: (self submit: #shipAndFail: with: { 'widget' } token: 't2') isRejected.
+	self assert: (self ask: home to: #outboxItems) isEmpty description: 'a rejected turn has no effect (R5.5)'.
+	self assert: (self query: #notify: with: { 'widget' }) kind equals: #mutationRequiresRequest.
+	self assert: (self ask: home to: #outboxItems) isEmpty.
+	self should: [ TesseraOutbox enqueue: 1 ] raise: TesseraEncodingError
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testEffectsThatCannotBeRecorded [
+	| unbounded refused bareId bare bareRoot attempt exhausted |
+	unbounded := self submit: #enqueueMany: with: { 17 } token: 't1'.
+	self assert: unbounded kind equals: #notAdmitted.
+	self assert: unbounded text equals: #'LimitExceeded(effectsPerRequest)'.
+	refused := self submit: #enqueueBlock with: #() token: 't2'.
+	self assert: refused isRejected.
+	self assert: refused detail first equals: #instructionNotAValue.
+	bareId := self ask: authority to: #createHome.
+	bare := TesseraHome spawnWith: (TesseraHomeConfiguration
+		home: bareId
+		timeline: 1
+		group: 'group-1' utf8Encoded
+		root: #TesseraShopFixture
+		classes: #(#TesseraShopFixture #TesseraItemFixture)
+		serials: (authority request: #reserveOidsFor:incarnation: with: bareId with: 1) observation value
+		manifest: (TesseraSha384 digestOf: 'tessera-homes-test' utf8Encoded)
+		credential: (self ask: authority to: #credentialBytes)
+		floor: (self ask: authority to: #floorBytes)) log: log.
+	bareRoot := self ask: bare to: #open.
+	attempt := TesseraAttempt
+		key: (TesseraTce encode: (TesseraRecords keyTimeline: 1 home: bareId caller: caller session: session token: 'b1' utf8Encoded))
+		binding: (TesseraTce encode: (TesseraRecords bindingReceiver: bareRoot operation: (TesseraRecords sendOperation: #notify:) arguments: { 'widget' } preconditions: #() declared: (TesseraRecords declared: #())))
+		statement: statement
+		attempt: 1.
+	exhausted := self ask: bare to: #submit: with: attempt.
+	self assert: exhausted kind equals: #notAdmitted.
+	self assert: exhausted text = #AllocationExhausted description: 'a home without effect IDs refuses effect-producing work (§6.4.1)'
 ]

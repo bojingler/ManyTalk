@@ -166,7 +166,8 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    the commit, so a retry queued behind its key's first attempt finds the completion. The port's
    entry records, type codes from 64 up, which edition 16 does not use (it leaves an entry's
    framing to the implementation, R5.5, R8): TRN `[64, KEY, BIND, outcome, versions, effects,
-   nextSerial]`, GEN `[65, homeId, rootOid, versions, nextSerial]` (the root's publication), OBV
+   nextSerial, nextEffect]`, GEN `[65, homeId, rootOid, versions, nextSerial]` (the root's
+   publication), OBV
    `[66, OBS]` (a status lookup or a strict read); every applied entry advances the home revision.
    An application failure is REJ reason 1 with the detail `[#doesNotUnderstand, selector]` (R5.3)
    or `[#signal, className, messageText]`; a result that is no value or live reference,
@@ -177,6 +178,22 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    the collection, so collections stay compared when it narrows the rest. Not yet:
    `NotAdmitted(Unsupported)` for a block operation or preconditions (they need code identities,
    T1), `NotAdmitted(UnstagedDependency)` for a declared object of another home (staging, TM5).
+
+8. **Effects as built in TM1** (decision T20 of the TESSERA session within C, 2026-11-25).
+   `Tessera outbox enqueue: anInstruction` signals a resumable notification (`TesseraEnqueue`)
+   that the turn's evaluation handles around the operation, inside its transaction: a
+   notification is dynamically scoped, so the outbox needs no class-side state, and an evaluation
+   rolled back takes its instructions with it; outside a turn nobody handles it and `enqueue:`
+   refuses; inside a strict query it refuses the query, as a store does (R5.6). An instruction is
+   a value of kinds nil to 5 or a live reference (R8), a resident named by its own; at most
+   `effectsPerRequest`; each gets an effect ID of the home's reservation (`reserveEffectIdsFor:`,
+   the home in the upper 64 bits as for OIDs), counted as `nextEffect` in TRN so that none is
+   given out twice. A rejected turn has none. The charge counts them (R5.5's fifth term). On
+   application the receipt lists `[ordinal, effectId]` and each effect becomes a self-contained
+   outbox item, the canonical bytes of its OBX (R8) with the transition `[group, term, index,
+   home, revision]` of its entry, `Pending` (§1.5, §6.4.1); the outbox is in the state digest.
+   Not yet: the outbox quota (`OutboxBacklogExceeded`), registration with the journal (JREG),
+   dispatch to the recipient and the `OutboxControl` transitions (Phase 0c, TM6).
 
 ### D. Stand-ins and routing
 

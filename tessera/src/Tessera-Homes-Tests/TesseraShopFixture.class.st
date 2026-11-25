@@ -103,3 +103,37 @@ TesseraShopFixture >> countAt: aShop of: aLabel [
 	"aShop of another home, undeclared: inside a turn, Rejected(UndeclaredRead) (TESSERA §1.1.4)."
 	^ aShop countOf: aLabel
 ]
+
+{ #category : #effects }
+TesseraShopFixture >> ship: anInteger of: aLabel [
+	"Reserve and enqueue the shipment: one outbox instruction (TESSERA §1.2's ShipOrder); answer its ordinal."
+	self reserve: anInteger of: aLabel.
+	^ TesseraOutbox enqueue: { #ship. aLabel. anInteger }
+]
+
+{ #category : #effects }
+TesseraShopFixture >> notify: aLabel [
+	"Enqueue and change nothing: as a query, refused all the same (R5.6)."
+	^ TesseraOutbox enqueue: { #notify. aLabel }
+]
+
+{ #category : #effects }
+TesseraShopFixture >> shipAndFail: aLabel [
+	"Enqueue, then fail: a rejected turn has no effect (R5.5)."
+	TesseraOutbox enqueue: { #ship. aLabel. 1 }.
+	^ Error signal: 'no carrier for ' , aLabel
+]
+
+{ #category : #effects }
+TesseraShopFixture >> enqueueBlock [
+	"An instruction that is no value (edition 16 R8)."
+	TesseraOutbox enqueue: [ 1 ].
+	^ 0
+]
+
+{ #category : #effects }
+TesseraShopFixture >> enqueueMany: anInteger [
+	"More effects than the profile allows a request (P0-default-22: 16)."
+	1 to: anInteger do: [ :i | TesseraOutbox enqueue: i ].
+	^ anInteger
+]

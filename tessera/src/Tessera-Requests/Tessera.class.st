@@ -43,3 +43,9 @@ Tessera class >> attemptOn: aStandIn requestId: aRequestId send: aSelector withA
 	binding := TesseraRecords bindingReceiver: aStandIn operation: (TesseraRecords sendOperation: aSelector) arguments: someArguments preconditions: #() declared: (TesseraRecords declared: #()).
 	^ TesseraAttempt key: (TesseraTce encode: key) binding: (TesseraTce encode: binding) statement: aRequestId statement attempt: anInteger references: (TesseraRouter referencesOf: someArguments)
 ]
+
+{ #category : #effects }
+Tessera class >> outbox [
+	"The outbox of the turn that runs (TESSERA §1.2: Tessera outbox enqueue: (ShipOrder for: orderId)); see TesseraOutbox."
+	^ TesseraOutbox
+]
