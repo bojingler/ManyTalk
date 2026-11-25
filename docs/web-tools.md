@@ -1595,7 +1595,8 @@ a `var` cell without a snapshot or `self` of an identity class —, worded as `e
 its own, `line 1:13: the block of #future captures self; …`; only a source with a block literal is
 analysed, over the boundary declarations of the selectors it sends), and since slice WS-K43 the
 warning of a class-side method that overrides what the class says of itself (`name`, `package` and
-the others `code.defineClass` warns of). Its error tags, each refusing
+the others `code.defineClass` warns of, since slice WS-K44 the whole reflective protocol's: only
+the application's own code sees it). Its error tags, each refusing
 before any effect: `compileFailed { line, column, text }` (the compiler's position and message;
 `line` and `column` `null` when the message carries no position), `stale { epoch }` (the method
 changed since the page loaded it; `epoch` is the epoch of that change, with which a second save
@@ -1796,10 +1797,15 @@ methods? }` answers D.1's `{ name, kind, version, epoch }` — the class's name,
 the change — with `change`, what happened (`classDefined`, `classVersioned`, `classChanged`,
 `noChange`), and `package`, the class's package after it. Since slice WS-K43 a definition or a new
 version warns of a class side that overrides `name`, `class`, `isClass`, `isMeta`, `instanceSide`,
-`package`, `category`, `comment` or `superclass` — legal, never refused: the tools read the class's
-own state without a message to it (`Behavior nameOf:`, `classOf:`, `packageOf:` and kin), the
-superclass excepted — and, with their count and the fix, of the methods still bound to a removed
-class of the name:
+`package`, `category` or `comment`, and since slice WS-K44 any other selector of
+`ToolSession class >> ownStateSelectors` — the superclass chain, `subclasses`, `methodDictionary`,
+`selectors`, `compiledMethodAt:`, the protocols, the instance and class variables, the class-side
+declarations, `instanceShape`, `isValueClass`, `valueDescriptor`, `addSelector:withMethod:`,
+`removeSelector:` and a definition's private steps — that only the application's own code sees
+the override: legal, never refused, and the tools read the class's state and change its code
+without a message to it (`Behavior nameOf:`, `superclassOf:`, `methodDictionaryOf:`,
+`in:addSelector:withMethod:` and kin) — and, with their count and the fix, of the methods still
+bound to a removed class of the name:
 
 - a header whose name no class is bound to **defines a class** of any kind — an identity, a value,
   an abstract value or an exception class — into `package` (a package of the registry, never

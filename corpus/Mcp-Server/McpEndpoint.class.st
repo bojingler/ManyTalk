@@ -2405,14 +2405,14 @@ McpEndpoint >> reinstallOne: anItem [
 	kind := anItem at: 'kind'.
 	application := session applicationPackages.
 	kind = 'methodRemoved' ifTrue: [ | method |
-		method := behavior compiledMethodAt: selector ifAbsent: [ nil ].
+		method := Behavior methodOf: behavior at: selector.
 		method isNil ifTrue: [ ^ 'already absent' ].
 		(application notNil and: [ session isKernelPackage: (session packageOfMethodIn: behavior category: method category) among: application ]) ifTrue: [
 			^ 'a method of the kernel: under a project an evaluation''s removal of it is not repeated (ADR-035 B.5)' ].
-		behavior removeSelector: selector.
+		Behavior in: behavior removeSelector: selector.
 		^ nil ].
-	(kind = 'methodAdded' and: [ behavior includesSelector: selector ]) ifTrue: [ ^ 'the files define ', selector printString, ' now' ].
-	(kind = 'methodChanged' and: [ (behavior includesSelector: selector) not ]) ifTrue: [ ^ 'the files no longer define ', selector printString ].
+	(kind = 'methodAdded' and: [ Behavior includesSelector: selector in: behavior ]) ifTrue: [ ^ 'the files define ', selector printString, ' now' ].
+	(kind = 'methodChanged' and: [ (Behavior includesSelector: selector in: behavior) not ]) ifTrue: [ ^ 'the files no longer define ', selector printString ].
 	application isNil ifFalse: [
 		(session kernelRefusalOfMethod: selector in: behavior category: ((anItem at: 'category' ifAbsent: [ nil ]) ifNotNil: [ :each | each asSymbol ]) application: application)
 			ifNotNil: [ :refusal | ^ refusal ] ].
@@ -2421,11 +2421,11 @@ McpEndpoint >> reinstallOne: anItem [
 
 { #category : #journal }
 McpEndpoint >> installUnwritten: aSource in: aBehavior category: aCategoryOrNil selector: aSelector [
-	"Compile aSource as a method of aBehavior under aCategoryOrNil and install it through Behavior >> addSelector:withMethod: — announced, written to no file (F.3) —; answer nil, or why not."
+	"Compile aSource as a method of aBehavior under aCategoryOrNil and install it through Behavior class >> in:addSelector:withMethod: (addSelector:withMethod:'s body, without a message to the class since slice WS-K44) — announced, written to no file (F.3) —; answer nil, or why not."
 	| method |
 	method := Compiler compile: aSource in: aBehavior classified: (aCategoryOrNil ifNotNil: [ :each | each asSymbol ]).
 	method selector = aSelector ifFalse: [ ^ 'the source defines ', method selector printString, ', not ', aSelector printString ].
-	aBehavior addSelector: method selector withMethod: method.
+	Behavior in: aBehavior addSelector: method selector withMethod: method.
 	^ nil
 ]
 
@@ -3433,7 +3433,7 @@ McpEndpoint >> stateOfMethod: aTarget [
 	class := Smalltalk at: (aTarget at: 'class') asSymbol ifAbsent: [ nil ].
 	(class notNil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ self absentState ].
 	behavior := (aTarget at: 'side') = 'class' ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].
-	method := behavior compiledMethodAt: (aTarget at: 'selector') asSymbol ifAbsent: [ nil ].
+	method := Behavior methodOf: behavior at: (aTarget at: 'selector') asSymbol.
 	method isNil ifTrue: [ ^ self absentState ].
 	text := method sourceCode ifNil: [ '' ].
 	^ self presentState: text hashing: text, '

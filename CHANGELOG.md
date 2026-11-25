@@ -606,10 +606,27 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `classOf:`, `packageOf:` and kin; the primitives `behaviorPackageOf`, `behaviorCategoryOf` and
   `behaviorCommentOf`). Saving or defining a class-side override of one of them, or of
   `superclass`, warns; what the application does with its own answers is its business (decision
-  D6: never refused). Every other message the tools send a class they still send to it — a known
-  limit, for a later slice: a class-side `isValueClass ^ true`, say, makes `define_class` answer
-  `refused`, and a class-side `addSelector:withMethod:` makes `save_method` report a save that
-  installed and wrote nothing.
+  D6: never refused). Every other message the tools sent a class they still sent to it until
+  slice WS-K44 (the next entry).
+- A class whose class side overrides any other message of the reflective protocol is described,
+  browsed, edited, saved, written to its file, removed, given a new version and recovered like any
+  other (slice WS-K44; ADR-021 C.4 to C.6). A class-side `isValueClass ^ true` made `define_class`
+  answer `refused` while the class was bound and `describe_class` raise; a class-side
+  `addSelector:withMethod:` made `save_method` report a save that installed and wrote nothing;
+  `superclass`, `subclasses`, `methodDictionary`, `compiledMethodAt:`, `instanceVariableNames`,
+  `classVariableNames`, `instanceShape`, `privateBind` and kin misled the header, the classifier,
+  the in-image compiler, the export or a definition likewise. The tools, the classifier, the
+  change records and the journal, the files, the in-image compiler and the boot now read a class's
+  state through `Behavior`'s class-side readers (`superclassOf:`, `subclassesOf:`,
+  `methodDictionaryOf:`, `methodOf:at:`, `instanceVariableNamesOf:`, `isValueClass:` and kin) and
+  change its code through its writers (`in:addSelector:withMethod:`, `in:removeSelector:`, a
+  definition's `privateSealDefined:` and `privateBind:`, `privateIn:update:`), over two new
+  primitives that run the kernel's own row on the class passed as an argument and send it nothing
+  (`behaviorReadOf`, `behaviorModifyOf`); a change is still checked, announced and recorded once.
+  A definition or a save of such an override warns that only the application's own code sees it.
+  The tools compare classes by identity, so a class-side `=` or `hash` misleads them neither. What
+  still follows a class's own answers: SUnit's protocol in `run_tests` (`isAbstract`,
+  `testSelectors`) and the rest of the object protocol (`printString`, `isNil` …).
 - `class_references` finds the code still bound to a removed class (slice WS-K43; ADR-021 C.6,
   §28.6.2, §28.6.6). A method compiled before `remove_class` keeps the removed class's binding,
   and a class defined again under the name has a binding of its own, so such methods kept

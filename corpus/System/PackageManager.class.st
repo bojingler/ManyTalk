@@ -104,7 +104,15 @@ read a class's name through Behavior nameOf:, the name it was defined under, whe
 — isRetired:, the removal's removeKey:, the results' className, the selector index, the classes of
 a package —, never through name, which the class's own class side may override (D6); since the
 slice's review its kind, sides, package, category and comment likewise (Behavior isClass:,
-isMeta:, classOf:, instanceSideOf:, packageOf:, categoryOf:, commentOf:).
+isMeta:, classOf:, instanceSideOf:, packageOf:, categoryOf:, commentOf:). Since slice WS-K44 every
+other read of a class too — the classifier's superclass, instance and class variables, class-side
+declarations, shape, value kind and descriptor, the sources, the selector index, the journal's
+prior states (Behavior superclassOf:, methodDictionaryOf:, methodOf:at: and kin) — and every
+change I make to one: a save's and a removal's install (Behavior in:addSelector:withMethod:,
+in:removeSelector:), the header change in place (privateIn:update:) and a definition's and a new
+version's steps (privateIn:addSelector:withMethod:, privateSealDefined:, privateBind:), so that a
+class side overriding any of them, legal, neither misleads my classification nor keeps a change
+from being made; the class-side initialize alone is sent to the class, as its own.
 
 Removal and packages (C.6). A ClassRemoval refuses a class of the kernel's packages and a class
 with subclasses (the refusal names them), otherwise unbinds the name through Smalltalk removeKey:
@@ -568,8 +576,8 @@ PackageManager class >> compiled: aTriple definition: aClassDefinition superclas
 PackageManager class >> kindOf: aClass [
 	"The kind a header gives the class: #identity, #value (a value class with a descriptor) or
 	#abstract (a value class without one)."
-	aClass isValueClass ifFalse: [ ^ #identity ].
-	^ aClass valueDescriptor isNil ifTrue: [ #abstract ] ifFalse: [ #value ]
+	(Behavior isValueClass: aClass) ifFalse: [ ^ #identity ].
+	^ (Behavior valueDescriptorOf: aClass) isNil ifTrue: [ #abstract ] ifFalse: [ #value ]
 ]
 
 { #category : #classifying }
@@ -610,22 +618,24 @@ PackageManager class >> isKernelPackage: aPackageNameOrNil [
 
 { #category : #classifying }
 PackageManager class >> superclassNameOf: aClass [
-	^ aClass superclass isNil ifTrue: [ nil ] ifFalse: [ (Behavior nameOf: aClass superclass) asSymbol ]
+	| superclass |
+	superclass := Behavior superclassOf: aClass.
+	^ superclass == nil ifTrue: [ nil ] ifFalse: [ (Behavior nameOf: superclass) asSymbol ]
 ]
 
 { #category : #classifying }
 PackageManager class >> instanceVariablesOf: aClass [
 	"The instance variables a header declares for the class: an identity class's own, none for a
 	value class (a value declares its slots as #fields)."
-	aClass isValueClass ifTrue: [ ^ #() ].
-	^ (aClass instanceVariableNames collect: [ :each | each asSymbol ]) asArray
+	(Behavior isValueClass: aClass) ifTrue: [ ^ #() ].
+	^ ((Behavior instanceVariableNamesOf: aClass) collect: [ :each | each asSymbol ]) asArray
 ]
 
 { #category : #classifying }
 PackageManager class >> fieldsOf: aClass [
 	"A value class's fields, as Symbols; none for an identity or abstract value class."
 	| descriptor |
-	descriptor := aClass isValueClass ifTrue: [ aClass valueDescriptor ] ifFalse: [ nil ].
+	descriptor := (Behavior isValueClass: aClass) ifTrue: [ Behavior valueDescriptorOf: aClass ] ifFalse: [ nil ].
 	descriptor isNil ifTrue: [ ^ #() ].
 	^ (descriptor fieldNames collect: [ :each | each asSymbol ]) asArray
 ]
@@ -633,7 +643,7 @@ PackageManager class >> fieldsOf: aClass [
 { #category : #classifying }
 PackageManager class >> equalityKeyOf: aClass [
 	| descriptor |
-	descriptor := aClass isValueClass ifTrue: [ aClass valueDescriptor ] ifFalse: [ nil ].
+	descriptor := (Behavior isValueClass: aClass) ifTrue: [ Behavior valueDescriptorOf: aClass ] ifFalse: [ nil ].
 	descriptor isNil ifTrue: [ ^ #() ].
 	^ (descriptor equalityKeyNames collect: [ :each | each asSymbol ]) asArray
 ]
@@ -642,7 +652,7 @@ PackageManager class >> equalityKeyOf: aClass [
 PackageManager class >> constraintsOf: aClass [
 	"The declared constraints of a value class as { field. constraint } pairs sorted by field."
 	| descriptor pairs |
-	descriptor := aClass isValueClass ifTrue: [ aClass valueDescriptor ] ifFalse: [ nil ].
+	descriptor := (Behavior isValueClass: aClass) ifTrue: [ Behavior valueDescriptorOf: aClass ] ifFalse: [ nil ].
 	descriptor isNil ifTrue: [ ^ #() ].
 	pairs := OrderedCollection new.
 	descriptor fieldNames with: descriptor constraints do: [ :field :constraint |
@@ -659,7 +669,7 @@ PackageManager class >> constraintsOfDefinition: aClassDefinition [
 PackageManager class >> domainOf: aClass [
 	"The privileged equality domain of a value class (§1.8), nil for every other class."
 	| descriptor |
-	descriptor := aClass isValueClass ifTrue: [ aClass valueDescriptor ] ifFalse: [ nil ].
+	descriptor := (Behavior isValueClass: aClass) ifTrue: [ Behavior valueDescriptorOf: aClass ] ifFalse: [ nil ].
 	^ (descriptor notNil and: [ descriptor domain isSymbol ]) ifTrue: [ descriptor domain ] ifFalse: [ nil ]
 ]
 
@@ -729,7 +739,7 @@ PackageManager class >> declaredRulesOf: aClass [
 	notes of slice B6.3). Empty for a class without the method or its source."
 	| rules method node |
 	rules := Dictionary new.
-	method := (Behavior classOf: aClass) compiledMethodAt: #initializeDeclaredBindings ifAbsent: [ nil ].
+	method := Behavior methodOf: (Behavior classOf: aClass) at: #initializeDeclaredBindings.
 	(method isNil or: [ method sourceCode isNil ]) ifTrue: [ ^ rules ].
 	node := [ Parser parseMethod: method sourceCode ] on: Error do: [ :error | error return: nil ].
 	node isNil ifTrue: [ ^ rules ].
@@ -748,7 +758,7 @@ PackageManager class >> declarationsOf: names in: aClass rules: rules [
 	"{ name. form. rule } of the class-side variables names — the form from the class side's
 	declarations record (#constant without an entry), the rule from rules for a facility form."
 	| forms |
-	forms := aClass classSideDeclarations.
+	forms := Behavior classSideDeclarationsOf: aClass.
 	^ (names collect: [ :each |
 		| name pair form |
 		name := each asSymbol.
@@ -776,7 +786,7 @@ PackageManager class >> liveSubclassNamesOf: aClass [
 	"The names of the direct subclasses bound to their names, sorted: the subclasses a new version
 	or a removal would leave under the retired class (a former version or a removed subclass, still
 	linked, does not count)."
-	^ ((aClass subclasses select: [ :each | (Smalltalk at: (Behavior nameOf: each) asSymbol ifAbsent: [ nil ]) == each ])
+	^ (((Behavior subclassesOf: aClass) select: [ :each | (Smalltalk at: (Behavior nameOf: each) asSymbol ifAbsent: [ nil ]) == each ])
 		collect: [ :each | (Behavior nameOf: each) asSymbol ]) asArray sorted: [ :a :b | a asString <= b asString ]
 ]
 
@@ -786,9 +796,9 @@ PackageManager class >> hasSourcesOf: aClass [
 	initializeDeclaredBindings has its source (an image built with --no-sources keeps none): what
 	the new-version workflow recompiles."
 	(Array with: aClass with: (Behavior classOf: aClass)) do: [ :behavior |
-		behavior selectors do: [ :selector |
+		(Behavior methodDictionaryOf: behavior) keysAndValuesDo: [ :selector :method |
 			((Behavior isMeta: behavior) and: [ selector == #initializeDeclaredBindings ]) ifFalse: [
-				(behavior compiledMethodAt: selector) sourceCode isNil ifTrue: [ ^ false ] ] ] ].
+				method sourceCode isNil ifTrue: [ ^ false ] ] ] ].
 	^ true
 ]
 
@@ -799,11 +809,12 @@ PackageManager class >> sourcesOf: aClass [
 	(classDefine generates a new version's own, ADR-021's notes of slice A11.1)."
 	| entries |
 	entries := OrderedCollection new.
-	(Array with: aClass with: (Behavior classOf: aClass)) do: [ :behavior |
-		(behavior selectors asArray sorted: [ :a :b | a asString <= b asString ]) do: [ :selector |
+	(Array with: aClass with: (Behavior classOf: aClass)) do: [ :behavior | | methods |
+		methods := Behavior methodDictionaryOf: behavior.
+		(methods keys asArray sorted: [ :a :b | a asString <= b asString ]) do: [ :selector |
 			((Behavior isMeta: behavior) and: [ selector == #initializeDeclaredBindings ]) ifFalse: [
 				| method |
-				method := behavior compiledMethodAt: selector.
+				method := methods at: selector.
 				entries add: (Array
 					with: ((Behavior isMeta: behavior) ifTrue: [ #class ] ifFalse: [ #instance ])
 					with: selector
@@ -896,7 +907,7 @@ PackageManager >> priorStateOf: aCodeChange [
 			ifTrue: [ aCodeChange selector ]
 			ifFalse: [ [ (Parser parseMethod: aCodeChange source) selector ] on: Error do: [ :error | error return: nil ] ].
 		selector isNil ifTrue: [ ^ #absent ].
-		method := behavior compiledMethodAt: selector asSymbol ifAbsent: [ nil ].
+		method := Behavior methodOf: behavior at: selector asSymbol.
 		^ method isNil ifTrue: [ #absent ] ifFalse: [ (method sourceCode ifNil: [ #noSource ]) ] ].
 	kind == #classSave ifTrue: [
 		| name |
@@ -980,7 +991,7 @@ PackageManager >> stateTextOf: aTargetKey [
 	(kind = 'method' and: [ parts size = 4 ]) ifTrue: [ | behavior method |
 		behavior := self behaviorNamed: (parts at: 2) side: (parts at: 3) asSymbol.
 		behavior isNil ifTrue: [ ^ 'absent' ].
-		method := behavior compiledMethodAt: (parts at: 4) asSymbol ifAbsent: [ nil ].
+		method := Behavior methodOf: behavior at: (parts at: 4) asSymbol.
 		^ ChangeJournal textOfState: (method isNil ifTrue: [ #absent ] ifFalse: [ method sourceCode ifNil: [ #noSource ] ]) ].
 	(kind = 'class' and: [ parts size = 2 ]) ifTrue: [ ^ ChangeJournal textOfState: (self priorStateOfClass: (self boundClassNamed: (parts at: 2))) ].
 	(kind = 'package' and: [ parts size = 2 ]) ifTrue: [
@@ -1039,7 +1050,7 @@ PackageManager >> priorStateOfClass: aClassOrNil [
 		(Behavior packageOf: aClassOrNil).
 		self class categoryOf: aClassOrNil.
 		(self class instanceVariablesOf: aClassOrNil) asArray asReadOnlyCopy.
-		(aClassOrNil classVariableNames collect: [ :each | each asSymbol ]) asArray asReadOnlyCopy } asReadOnlyCopy
+		((Behavior classVariableNamesOf: aClassOrNil) collect: [ :each | each asSymbol ]) asArray asReadOnlyCopy } asReadOnlyCopy
 ]
 
 { #category : #applying }
@@ -1054,9 +1065,9 @@ PackageManager >> applyMethodSave: aMethodSave [
 	Checkpoint reach: #packageManagerCompiled.
 	selector := method selector.
 	(self staleRefusalFor: aMethodSave selector: selector) ifNotNil: [ :refusal | ^ refusal ].
-	kind := (behavior includesSelector: selector) ifTrue: [ #methodChanged ] ifFalse: [ #methodAdded ].
+	kind := (Behavior includesSelector: selector in: behavior) ifTrue: [ #methodChanged ] ifFalse: [ #methodAdded ].
 	before := RuntimeDiagnostics codeModificationEpoch.
-	[ behavior addSelector: selector withMethod: method ]
+	[ Behavior in: behavior addSelector: selector withMethod: method ]
 		on: Error
 		do: [ :e | ^ self refusalFor: e concerning: selector ].
 	epoch := RuntimeDiagnostics codeModificationEpoch.
@@ -1083,10 +1094,10 @@ PackageManager >> applyMethodRemoval: aMethodRemoval [
 	| behavior before epoch |
 	behavior := self behaviorNamed: aMethodRemoval className side: aMethodRemoval side.
 	behavior isNil ifTrue: [ ^ self noClassNamed: aMethodRemoval className ].
-	(behavior includesSelector: aMethodRemoval selector)
+	(Behavior includesSelector: aMethodRemoval selector in: behavior)
 		ifFalse: [ ^ CodeChangeRefusal tag: #notFound text: (Behavior nameOf: behavior), ' does not define ', aMethodRemoval selector printString ].
 	before := RuntimeDiagnostics codeModificationEpoch.
-	[ behavior removeSelector: aMethodRemoval selector ]
+	[ Behavior in: behavior removeSelector: aMethodRemoval selector ]
 		on: Error
 		do: [ :e | ^ self refusalFor: e concerning: aMethodRemoval selector ].
 	epoch := RuntimeDiagnostics codeModificationEpoch.
@@ -1253,7 +1264,7 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 	classification isOrdinary ifFalse: [ ^ CodeChangeRefusal refusedBy: classification ].
 	update := self updateOf: class to: definition comment: aClassUpdate comment.
 	before := RuntimeDiagnostics codeModificationEpoch.
-	class privateUpdate: update.
+	Behavior privateIn: class update: update.
 	self index: [ self enterClass: class ] afterAdvancing: 1 from: before.
 	applied := applied + 1.
 	^ self publishClass: #classChanged of: class replacing: nil since: before advances: 1
@@ -1352,11 +1363,11 @@ PackageManager >> complete: aClass with: models sources: triples kind: aKind ver
 		| behavior method |
 		behavior := (triple at: 1) == #class ifTrue: [ (Behavior classOf: aClass) ] ifFalse: [ aClass ].
 		method := model privateAssembleIn: behavior source: (triple at: 2) category: (self categorySymbolOf: (triple at: 3)).
-		behavior privateAddSelector: method selector withMethod: method ].
+		Behavior privateIn: behavior addSelector: method selector withMethod: method ].
 	((Behavior classOf: aClass) includesSelector: #initialize) ifTrue: [
 		[ aClass initialize ] on: Error do: [ :e | ^ self abandoned: aClass by: e since: anEpoch advances: models size + 1 ] ].
-	aClass privateSealDefined.
-	aClass privateBind.
+	Behavior privateSealDefined: aClass.
+	Behavior privateBind: aClass.
 	self
 		index: [
 			anOldClassOrNil isNil ifFalse: [ self withdrawClass: anOldClassOrNil ].
@@ -1516,7 +1527,7 @@ PackageManager >> updateOf: aClass to: aDefinition comment: aCommentOrNil [
 	(self class categoryOf: aClass) = aDefinition category ifFalse: [ pairs add: #category -> aDefinition category ].
 	package := self packageOf: aDefinition explicit: nil for: aClass.
 	package = (Behavior packageOf: aClass) ifFalse: [ pairs add: #package -> package ].
-	names := aClass classVariableNames collect: [ :each | each asSymbol ].
+	names := (Behavior classVariableNamesOf: aClass) collect: [ :each | each asSymbol ].
 	added := aDefinition classVariables reject: [ :each | names includes: each name asSymbol ].
 	added isEmpty ifFalse: [ pairs add: #classVars -> (added collect: [ :each | self declarationOf: each ]) asArray ].
 	^ pairs asArray
@@ -1546,7 +1557,7 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 	(self class superclassNameOf: aClass) == aDefinition superclassName ifFalse: [
 		self classifySuperclass: aDefinition superclassName refused: refused changing: changing reasons: reasons ].
 	(self class kindOf: aClass) == aDefinition kind ifFalse: [ changing add: #kind ].
-	(self class shapeOfType: aDefinition type) == aClass instanceShape ifFalse: [
+	(self class shapeOfType: aDefinition type) == (Behavior instanceShapeOf: aClass) ifFalse: [
 		((self class definableTypesOf: aDefinition kind) includes: aDefinition type)
 			ifTrue: [ changing add: #type ]
 			ifFalse: [
@@ -1616,7 +1627,7 @@ PackageManager >> classifyClassSideOf: aClass to: aDefinition changing: changing
 	object's layout cannot grow in place (Class >> primUpdate:, ADR-021's notes of slice A11.1)."
 	| rules current proposed currentNames proposedNames |
 	rules := self class declaredRulesOf: aClass.
-	current := self class declarationsOf: aClass classVariableNames in: aClass rules: rules.
+	current := self class declarationsOf: (Behavior classVariableNamesOf: aClass) in: aClass rules: rules.
 	proposed := self class declarationsOfDefinition: aDefinition classVariables.
 	currentNames := current collect: [ :each | each at: 1 ].
 	proposedNames := proposed collect: [ :each | each at: 1 ].
@@ -1624,7 +1635,7 @@ PackageManager >> classifyClassSideOf: aClass to: aDefinition changing: changing
 		or: [ proposedNames size ~= proposedNames asSet size ])
 		ifTrue: [ changing add: #classVariables ]
 		ifFalse: [ (proposedNames anySatisfy: [ :each | (currentNames includes: each) not ]) ifTrue: [ ordinary add: #classVariables ] ].
-	(self class declarationsOf: (Behavior classOf: aClass) instanceVariableNames in: aClass rules: rules)
+	(self class declarationsOf: (Behavior instanceVariableNamesOf: (Behavior classOf: aClass)) in: aClass rules: rules)
 		= (self class declarationsOfDefinition: aDefinition classInstanceVariables)
 		ifFalse: [ changing add: #classInstanceVariables ]
 ]
@@ -1919,13 +1930,11 @@ PackageManager >> senders: aSymbol on: aSide in: anIndex into: triples [
 	"Add to triples the { className. side. selector } of every method of anIndex — the index of
 	aSide — whose literal frame or a block's holds aSymbol; a name or a method that went meanwhile
 	is passed over (the walk's epoch tells)."
-	| absent |
-	absent := [ nil ].
 	anIndex keysAndValuesDo: [ :selector :names |
 		names do: [ :name |
 			| behavior method |
 			behavior := self behaviorNamed: name side: aSide.
-			method := behavior isNil ifTrue: [ nil ] ifFalse: [ behavior compiledMethodAt: selector ifAbsent: absent ].
+			method := behavior isNil ifTrue: [ nil ] ifFalse: [ Behavior methodOf: behavior at: selector ].
 			(method notNil and: [ self literalsOf: method include: aSymbol ]) ifTrue: [
 				triples add: (Array with: name with: aSide with: selector) asReadOnlyCopy ] ] ]
 ]
@@ -2021,8 +2030,8 @@ PackageManager >> enterClass: aClass [
 	dictionaries' snapshots, Behavior >> methodDictionary)."
 	| name |
 	name := (Behavior nameOf: aClass) asSymbol.
-	aClass methodDictionary keysDo: [ :each | self enter: name under: each in: instanceImplementors ].
-	(Behavior classOf: aClass) methodDictionary keysDo: [ :each | self enter: name under: each in: classImplementors ]
+	(Behavior methodDictionaryOf: aClass) keysDo: [ :each | self enter: name under: each in: instanceImplementors ].
+	(Behavior methodDictionaryOf: (Behavior classOf: aClass)) keysDo: [ :each | self enter: name under: each in: classImplementors ]
 ]
 
 { #category : #'selector index' }
@@ -2031,8 +2040,8 @@ PackageManager >> withdrawClass: aClass [
 	class, a version a new one replaced."
 	| name |
 	name := (Behavior nameOf: aClass) asSymbol.
-	aClass methodDictionary keysDo: [ :each | self withdraw: name under: each in: instanceImplementors ].
-	(Behavior classOf: aClass) methodDictionary keysDo: [ :each | self withdraw: name under: each in: classImplementors ]
+	(Behavior methodDictionaryOf: aClass) keysDo: [ :each | self withdraw: name under: each in: instanceImplementors ].
+	(Behavior methodDictionaryOf: (Behavior classOf: aClass)) keysDo: [ :each | self withdraw: name under: each in: classImplementors ]
 ]
 
 { #category : #'selector index' }

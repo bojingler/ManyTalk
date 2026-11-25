@@ -174,7 +174,7 @@ CodeAspect class >> listsOfMethodsOf: someClasses do: aBlock [
 	"Evaluate aBlock with the query lists the methods of someClasses, either side, are in — the implementors of their selectors, the senders of what their literal frames name, the references to the classes they name —: what a class's definition, new version or removal changes in those lists (the review of slice WS-MV1, m2)."
 	someClasses do: [ :each |
 		{ each. (Behavior classOf: each) } do: [ :behavior |
-			behavior methodDictionary keysAndValuesDo: [ :selector :method |
+			(Behavior methodDictionaryOf: behavior) keysAndValuesDo: [ :selector :method |
 				aBlock value: (self implementorsOf: selector).
 				(self selectorsNamedBy: method) do: [ :sent | aBlock value: (self sendersOf: sent) ].
 				(self classesReferredToBy: method) do: [ :name | aBlock value: (self referencesTo: name) ] ] ] ]

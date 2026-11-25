@@ -661,10 +661,18 @@ The workflow skill teaches it; this is its outline (ADR-035 F).
   legal Smalltalk and the application's own business (its `printString`, its code), never refused;
   the tools, the change records, the journal and the files go by the defined name (`Behavior
   nameOf:`), and saving or defining such a method warns so. The same holds for `class`, `isClass`,
-  `isMeta`, `instanceSide`, `package`, `category` and `comment`, which the tools read from the
-  class's own state. Every other message the tools send a class is still sent to it (a known
-  limit): a class-side `superclass`, which the reply warns of, `isValueClass` or
-  `addSelector:withMethod:` can mislead them.
+  `isMeta`, `instanceSide`, `package`, `category` and `comment`, and since slice WS-K44 for the
+  rest of the reflective protocol — `superclass` and the chain, `subclasses`, `methodDictionary`,
+  `selectors`, `compiledMethodAt:`, the protocols, `instanceVariableNames`, `classVariableNames`,
+  `classSideDeclarations`, `instanceShape`, `isValueClass`, `valueDescriptor` — and for the
+  changes, `addSelector:withMethod:`, `removeSelector:` and a definition's steps: the tools read
+  the class's own state and change its code without a message to it (`Behavior superclassOf:`,
+  `methodDictionaryOf:`, `in:addSelector:withMethod:` and kin), and the reply's warning says only
+  that the application's own code sees the override. What still follows a class's own answer is
+  SUnit's protocol, which `run_tests` follows as SUnit means it to (a test class's `isAbstract`,
+  the runner's `allSubclasses` and `testSelectors`), and the object protocol every object answers
+  (`printString`, `isNil` …; the tools compare classes by identity, so `=` and `hash` are not
+  among them).
 - **Files edited on disk** while the image runs — by hand, a checkout, Claude Code's own edit of a
   Tonel file or its `/rewind` — are not taken into the image (F.4), but noticed: a call whose
   target's file changed is refused `filesChanged`, and the image is rebuilt from the files by a
