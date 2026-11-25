@@ -420,7 +420,7 @@ mod tests {
         assert_eq!(TerminationSignal::of_number(9), None);
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     #[test]
     fn nothing_is_installed_elsewhere() {
         static FLAG: AtomicBool = AtomicBool::new(false);
