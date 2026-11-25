@@ -272,12 +272,13 @@ mod tests {
         // Slice WS-MV3b (ADR-035 K.4; D142, D143): `objectClassOf`, an object's class read
         // without a send (transactional); `netHandOver` and `netClaim`, a socket handed on by a
         // one-time key, and `actorDeclareEnvironment`, an actor's declared environment in its
-        // init turn (forbidden).
+        // init turn (forbidden). Slice WS-K43 (ADR-021 C.5, C.6): `behaviorNameOf`, a class's
+        // defined name read without a send (transactional).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 280);
+        assert_eq!(entries.len(), 281);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -287,7 +288,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 42),
                 ("forbidden", 87),
-                ("transactional", 151),
+                ("transactional", 152),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

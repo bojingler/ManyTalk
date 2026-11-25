@@ -1262,6 +1262,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // that the change notifier tells a record of its own from one of an evaluation's subclass.
     // Last, as the two above.
     entry("objectClassOf", E::ImmutableRead, objects::object_class_of),
+    // Slice WS-K43 (ADR-021 C.5, C.6): a class's defined name read without a message to it, so
+    // that the tools go by the name a class was bound under whatever its class side answers to
+    // `name`. Last, as the three above.
+    entry(
+        "behaviorNameOf",
+        E::ImmutableRead,
+        objects::behavior_name_of,
+    ),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1701,10 +1709,11 @@ mod tests {
         // `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`;
         // slice WS-MV5's two of the sources root's poll (ADR-035 K.8): `sourcesDiverged`,
         // `sourcesRebase`; slice WS-MV3b's two of the socket handles' holders, `netHandOver` and
-        // `netClaim`, and its `objectClassOf`, an object's class read without a message to it.
+        // `netClaim`, and its `objectClassOf`, an object's class read without a message to it;
+        // slice WS-K43's `behaviorNameOf`, a class's defined name read without a message to it.
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 1
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

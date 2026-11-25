@@ -23,7 +23,10 @@ image-shared region by the primitive itself from the declarations' rules (the ow
 D37, question 16), so the method never runs at run time. methodDictionary and subclasses answer copies of one
 published version (ADR-021 L.12): a snapshot taken while another process installs or defines is
 consistent. instanceShape (slice WS-E8.4) answers the shape a header's #type gives the
-instances, which PackageManager's classifier compares a header with (slice WS-C8.2)."
+instances, which PackageManager's classifier compares a header with (slice WS-C8.2). Behavior
+nameOf: aClass (slice WS-K43) answers the name a class was defined under without a message to
+it: the name the tools, the change records and the files go by, whatever the class's own name
+answers."
 Class {
 	#name : #Behavior,
 	#superclass : #IdentityObject,
@@ -66,6 +69,17 @@ Behavior >> superclass [
 Behavior >> name [
 	<primitive: #behaviorName>
 	self primitiveFailed
+]
+
+{ #category : #accessing }
+Behavior class >> nameOf: aBehavior [
+	"The name aBehavior was defined and bound under (ADR-021 C.5, C.6; §28.6.6; slice WS-K43): a
+	class's name Symbol, 'Foo class' for its metaclass — what Behavior >> name answers — read
+	without a message to aBehavior (the behaviorNameOf primitive), so that a class whose class
+	side overrides name, which is legal, is still named by its binding's name. The tools, the
+	change records and the files go by it; what an application's name answers is its own."
+	<primitive: #behaviorNameOf>
+	^ InvalidArgument signal: 'nameOf: takes a class or a metaclass'
 ]
 
 { #category : #accessing }

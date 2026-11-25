@@ -198,6 +198,7 @@ selector (`primAddSelector:withMethod:` and kin, System's) does.
 | `basicNewSize` | `Behavior >> basicNew: anInteger` | Allocates with `anInteger` indexed slots, nil- or zero-filled; under a selected allocation lease as `basicNew` does, a refused allocation signalling `ResourceExhausted` (ADR-018 C.6). | not an indexable class, negative or non-Integer size, exhaustion, a receiver the class table does not record (slice WS-K34) | managed write |
 | `behaviorSuperclass` | `Behavior >> superclass` | The superclass, nil for Object. | never | immutable read |
 | `behaviorName` | `Behavior >> name` | The class name as a String. | never | immutable read |
+| `behaviorNameOf` | `Behavior class >> nameOf: aBehavior` (slice WS-K43; the receiver plays no part) | The argument's defined name — what `behaviorName` answers for its receiver: the name Symbol a class was defined and bound under, `'Foo class'` for its metaclass —, read without a message to it, so that the tools, the change records and the files name a class whose class side overrides `name` by its binding's name (ADR-021 C.5, C.6; §28.6.6). Last in the table, so that no other primitive's index moves. | anything but a class or metaclass the class table records | immutable read |
 | `behaviorInstVarNames` | `Behavior >> instanceVariableNames` | Array of Strings: the slots declared by the receiver itself. | never | immutable read |
 | `behaviorInstanceShape` | `Behavior >> instanceShape` | The shape of the receiver's instances as far as the runtime records it, as the Symbol a class header's `#type` names it (slice WS-E8.4; ADR-021 D.6's file writes, D.1's export): `#immediate` for the class of an immediate kind (`SmallInteger`, `Character`, `SmallFloat`), else by the instances' heap format `#bytes`, `#words`, `#weak`, `#ephemeron` (since slice WS-W2.2, ADR-023 D.1) or `#compiledMethod`, and `#pointers` for named and indexed slots alike — `#normal` and `#variable` lower to the one format, and nothing records which of the two a header declared; a metaclass answers `#pointers`. `ToolSession >> definitionOf:` renders it as the exported header's `#type` (`#variableByte`, `#variableWord`, …). | not a class or metaclass object | immutable read |
 | `behaviorSubclasses` | `Behavior >> subclasses` | Array of the direct subclasses: a fresh copy of **one published version** of the `SUBCLASSES` Array (ADR-021 L.12, slice WS-A11.1) — every publisher installs a fresh, longer Array under the world stop and never writes one in place, so the copy's length and entries come from the one Array whose reference the primitive took, whatever `classBind` or `valueClassDeclare` publishes meanwhile. | never | managed read |
@@ -767,7 +768,8 @@ other), and the send re-executes inline. Every row's third column is one of thre
   the transactions' table, and these rows of the three admitted categories, whose reach the
   guarded barrier does not cover — process state behind an *immutable read* row, authority-table
   state, shared cells, reflective frames, re-entering rows: `basicResize`,
-  `behaviorMethodDictionary`, `blockCompiledBlock`, `blockNumArgs`, `contextTempAt`,
+  `behaviorMethodDictionary`, `behaviorNameOf` (slice WS-K43's, guarded as `objectClassOf` is),
+  `blockCompiledBlock`, `blockNumArgs`, `contextTempAt`,
   `contextTempAtPut`, `escapeSchemaFor`, `exportProjectionFor`, `footprintIsValid`,
   `footprintUnion`, `globalBinding`, `handlerMarker`,
   `methodDisassemble`, `methodPragmas`, `objectClassOf` (slice WS-MV3b's, guarded for now),

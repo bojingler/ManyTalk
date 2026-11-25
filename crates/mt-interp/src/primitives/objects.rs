@@ -708,6 +708,35 @@ pub fn behavior_name(
     call: &PrimCall,
 ) -> Out {
     let class = recorded_receiver_or_fail!(interp, heap, process, call);
+    defined_name(interp, heap, process, class)
+}
+
+/// `Behavior class >> nameOf: aBehavior` (slice WS-K43; ADR-021 C.5, C.6; §28.6.6): the name the
+/// argument was defined and bound under — what `behaviorName` answers for its receiver, the NAME
+/// slot's Symbol or `'Foo class'` for a metaclass — read without a message to it, so that the
+/// tools name a class whose class side overrides `name` (legal Smalltalk, D6) by its binding's
+/// name. The receiver plays no part; anything but a recorded behavior fails into the body.
+pub fn behavior_name_of(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let class = call.arg(process, 0);
+    if !interp.is_recorded_behavior(heap, class) {
+        return Ok(PrimResult::Fail);
+    }
+    defined_name(interp, heap, process, class)
+}
+
+/// The defined name of a recorded behavior: its NAME slot, or for a metaclass its sole instance's
+/// followed by `' class'` (`behaviorName`, `behaviorNameOf`).
+fn defined_name(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    class: Oop,
+) -> Out {
     let name = rt_slot(heap, class, class_object::NAME)?;
     if !name.is_null() && name != interp.nil {
         return ret(name);
