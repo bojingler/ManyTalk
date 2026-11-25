@@ -878,7 +878,10 @@ name (`Behavior primDefine:`, `primBind`, `primUpdate:`, `Smalltalk at:put:`, `r
 `ValueClass named:…`, and its own `PackageManager apply:` of a class definition, a header change, a
 class's or a package's removal), or replace a class one of whose methods another writer changed
 last, is refused with `CodeChangeConflict` naming the class, the global or the method; Claude
-changes it with `define_class` or `remove_class`, which ask you. An actor an evaluation spawns
+changes it with `define_class` or `remove_class`, which ask you. Since slice WS-K42 an evaluation
+is refused any redefinition of a package's record (`PackageManager apply:` of `PackageDefinition
+redefining:…`): `define_package` on the package's base does it, and asks you where another writer
+changed the package last. An actor an evaluation spawns
 changes code for that evaluation in every turn, and so does a future or a task it starts: their
 installs are checked as the evaluation's own. A method the workspace itself changed last, the
 image's build and a recovery are not affected; the notices still tell every other workspace of what
