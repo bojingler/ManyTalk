@@ -3870,6 +3870,56 @@ ToolSessionTest >> testTheManagerComparesAClassBaseInItsTurn [
 ]
 
 { #category : #'tests - approvals' }
+ToolSessionTest >> testGrantsAreListedGivenAndRevokedFromTheTab [
+	"The grants of the administrator's decision D145 (slice WS-MV7), the listener played by ToolSessionListenerFixture: an overwrite's approval asked for a Claude Code session lists its third choice, grant, and approvals.answer with it puts { number. #grant. the tab's session number } on the endpoint's queue; a grant the endpoint recorded is listed by approvals.list (grants) and pushed as an approval event of kind granted; approvals.revoke puts { number. #revoke. the tab's session number } on the queue — notFound for no such grant, refused for a session that is no live tab's, badRequest without a number —; the endpoint's end of it is pushed as grantEnded and the list is empty again."
+	| listener answers var session var record var list var event var grant |
+	listener := Actor spawn: ToolSessionListenerFixture.
+	answers := SharedQueue new: 4.
+	session := nil.
+	[ (listener reference request: #adoptMcpApprovals: with: answers reference) value.
+	record := { 3. #write. 'w00000000000000ab'. 2. 'save_method'. 'Claude, in workspace 2, would replace code another writer changed last'. { 'replace'. 'keep'. 'replaces theirs'. 'theirs stays'. 'replace, and don''t ask again for this session'. 'and this session asks no more' } asReadOnlyCopy. 0. 600000. #pending. nil } asReadOnlyCopy.
+	listener reference send: #approvalAsked: with: record.
+	session := ToolSession on: connection.
+	session graceMillis: 200; connections: self.
+	session
+		serveAs: 900000 + (self identityHash \\ 99991)
+		token: (SessionToken withText: ToolSessionListenerFixture liveTabId)
+		queue: (SharedQueue new: 16)
+		control: (SharedStorage size: 3 initial: nil).
+	session listener: listener reference.
+	list := ((self ask: session op: 'approvals.subscribe' args: Dictionary new) at: 'result').
+	self assert: 'replace, and don''t ask again for this session' equals: (((list at: 'approvals') first at: 'choices') at: 'grant').
+	self assert: (list at: 'grants') isEmpty.
+	self assert: 'replace, and don''t ask again for this session' equals: (((self ask: session op: 'approvals.answer' args: (Dictionary new at: 'approval' put: 3; at: 'decision' put: 'replace, and don''t ask again for this session'; yourself)) at: 'result') at: 'decision').
+	self assert: { 3. #grant. ToolSessionListenerFixture liveTabNumber } equals: answers next asArray.
+	listener reference send: #grantGiven: with: { 11. 'mv7-tab-session'. 2. 'browser session 7'. 0. 3 } asReadOnlyCopy.
+	(listener reference request: #standingGrants) value.
+	session pump.
+	event := (connection sentObjects select: [ :each | (each at: 'event' ifAbsent: [ nil ]) = 'approval' ]) last.
+	self assert: 'granted' equals: ((event at: 'data') at: 'kind').
+	self assert: 11 equals: (((event at: 'data') at: 'grant') at: 'grant').
+	grant := ((self ask: session op: 'approvals.list' args: Dictionary new) at: 'result') at: 'grants'.
+	self assert: 1 equals: grant size.
+	self assert: 'mv7-tab-session' equals: (grant first at: 'client').
+	self assert: 3 equals: (grant first at: 'approval').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'approvals.revoke' args: Dictionary new)) at: 'tag').
+	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'approvals.revoke' args: (Dictionary new at: 'grant' put: 12; yourself))) at: 'tag').
+	self assert: 'refused' equals: ((self errorOf: (self ask: ((ToolSession on: connection) listener: listener reference; yourself) op: 'approvals.revoke' args: (Dictionary new at: 'grant' put: 11; yourself))) at: 'tag').
+	self assert: 11 equals: (((self ask: session op: 'approvals.revoke' args: (Dictionary new at: 'grant' put: 11; yourself)) at: 'result') at: 'grant').
+	self assert: { 11. #revoke. ToolSessionListenerFixture liveTabNumber } equals: answers next asArray.
+	listener reference send: #grantEnded:how: with: 11 with: #revoked.
+	(listener reference request: #standingGrants) value.
+	session pump.
+	event := (connection sentObjects select: [ :each | (each at: 'event' ifAbsent: [ nil ]) = 'approval' ]) last.
+	self assert: 'grantEnded' equals: ((event at: 'data') at: 'kind').
+	self assert: 'revoked' equals: ((event at: 'data') at: 'how').
+	self assert: (((self ask: session op: 'approvals.list' args: Dictionary new) at: 'result') at: 'grants') isEmpty ]
+		ensure: [
+			session isNil ifFalse: [ session finish ].
+			listener close ]
+]
+
+{ #category : #'tests - approvals' }
 ToolSessionTest >> testApprovalsAreListedAndAnsweredFromTheTab [
 	"The browser page's approvals (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b), the listener played by ToolSessionListenerFixture: approvals.subscribe answers the pending approvals described — number, tool, the dialog's text, the choices — and pushes each later one as an approval event; approvals.answer with another decision than the approval's choices is a badRequest, with replace it is taken — the endpoint's queue gets { number. #yes. the tab's session number } —, a second answer is refused answered, an unknown approval notFound; a session that is no live tab's is refused; without a listener every approvals operation is unavailable."
 	| listener answers var session var record var list var reply var event |

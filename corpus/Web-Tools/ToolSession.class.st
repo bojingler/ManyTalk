@@ -4991,7 +4991,8 @@ ToolSession >> describeApproval: aRecord [
 			at: 'no' put: (choices at: 2);
 			at: 'yesMeans' put: (choices at: 3);
 			at: 'noMeans' put: (choices at: 4);
-			yourself).
+			yourself);
+		yourself.
 	choices size >= 6 ifTrue: [
 		(out at: 'choices')
 			at: 'grant' put: (choices at: 5);

@@ -210,3 +210,22 @@ McpJournalTest >> meta [
 		at: 'io.modelcontextprotocol/clientCapabilities' put: Dictionary new;
 		yourself
 ]
+
+{ #category : #tests }
+McpJournalTest >> testALineNamesTheClaudeCodeSessionOfItsWorkspace [
+	"The administrator's decision D144 (slice WS-MV7): once the endpoint told me the Claude Code session that opened a workspace (client:ofWorkspace:, the first naming standing), every line whose writer is that workspace — its tools' change, its evaluation — carries client, which the host's reader hands to the next start (read.rs, last_writers); a line of another writer — a tab, a workspace nobody named — carries none."
+	| journal save |
+	journal := self journalFrom: 1 unit: 1 cap: 1000000.
+	journal client: '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10' ofWorkspace: 'w0123456789abcdef'.
+	journal client: 'another-session' ofWorkspace: 'w0123456789abcdef'.
+	journal client: 'no-handle' ofWorkspace: 'not a handle'.
+	save := MethodSave className: #Integer side: #instance source: 'isTiny ^ self < 3' category: #'*Shapes' epoch: nil.
+	self assert: (journal record: (ChangeJournalEntry change: save prior: #absent sequence: 1 epoch: 2 workspace: 'w0123456789abcdef' writer: 'workspace w0123456789abcdef' filesFollow: false)).
+	self assert: (journal record: (ChangeJournalEntry evaluation: '3 + 4' handles: 0 outcome: #succeeded printString: '7' since: 2 epoch: 2 workspace: 'w0123456789abcdef' writer: 'evaluation in workspace w0123456789abcdef')).
+	self assert: (journal record: (ChangeJournalEntry change: save prior: #absent sequence: 2 epoch: 3 workspace: nil writer: 'browser session 3' filesFollow: false)).
+	self assert: (journal record: (ChangeJournalEntry change: save prior: #absent sequence: 3 epoch: 4 workspace: 'w00000000000000ab' writer: 'workspace w00000000000000ab' filesFollow: false)).
+	self assert: '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10' equals: ((self line: 1) at: 'client').
+	self assert: '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10' equals: ((self line: 2) at: 'client').
+	self deny: ((self line: 3) includesKey: 'client').
+	self deny: ((self line: 4) includesKey: 'client')
+]

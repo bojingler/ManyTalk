@@ -2399,3 +2399,268 @@ McpEndpointTest >> testAChangeOnDiskIsANoticeRefusesAWriteAndIsTakenInOnTheUsers
 			capabilities := nil.
 			self removeFixtureSelector: #mcpDisk ]
 ]
+
+{ #category : #'support - writers' }
+McpEndpointTest >> open: aName client: aClientOrNil [
+	"Open a workspace named aName for the Claude Code session aClientOrNil (open_workspace's client; slice WS-MV7); its handle."
+	| arguments |
+	arguments := Dictionary new at: 'name' put: aName; yourself.
+	aClientOrNil isNil ifFalse: [ arguments at: 'client' put: aClientOrNil ].
+	^ (self structured: (self call: 'open_workspace' arguments: arguments)) at: 'workspace'
+]
+
+{ #category : #'support - writers' }
+McpEndpointTest >> freshSession [
+	"A Claude Code session id of the test's own, never used in this image before: the notifier keeps a workspace's session for the image's run (slice WS-MV7)."
+	^ 'mv7-', (Hex encode: (SystemEntropy bytes: 8))
+]
+
+{ #category : #'support - writers' }
+McpEndpointTest >> enumOf: anInputRequiredResult [
+	"The choices the dialog of an InputRequiredResult offers."
+	^ (((((((anInputRequiredResult at: 'inputRequests') at: 'approval') at: 'params') at: 'requestedSchema') at: 'properties') at: 'decision') at: 'enum') asArray
+]
+
+{ #category : #'support - writers' }
+McpEndpointTest >> dialogTextOf: anInputRequiredResult [
+	"The text of the dialog of an InputRequiredResult."
+	^ (((anInputRequiredResult at: 'inputRequests') at: 'approval') at: 'params') at: 'message'
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testEveryWorkspaceOfOneClaudeCodeSessionIsOneWriter [
+	"The administrator's decision D144 (slice WS-MV7): the writer of an MCP change is the Claude Code session that made it, open_workspace's client. Workspace B of session S replaces the version workspace A of S saved, with no dialog, and A's evaluation then replaces B's — the install point compares writers too —; the notices stay the workspace's (A hears of B's change); a workspace of another session, C, is asked and its evaluation refused, and so is one that named no client, D, a writer of its own as before; a placeholder left unexpanded names no session, so two workspaces that pass it are two writers."
+	| s a b c d e f |
+	s := self freshSession.
+	a := self open: 'first' client: s.
+	b := self open: 'second' client: s.
+	c := self open: 'other' client: self freshSession.
+	d := self open: 'plain' client: nil.
+	e := self open: 'unexpanded' client: '${CLAUDE_SESSION_ID}'.
+	f := self open: 'unexpandedToo' client: '${CLAUDE_SESSION_ID}'.
+	#(#mcpOneWriter #mcpPlaceholder) do: [ :each | self removeFixtureSelector: each ].
+	[ | saved own notice evaluated asked refused plain placeholder unexpanded |
+	capabilities := self asking.
+	saved := self save: 'mcpOneWriter ^ 1' in: a base: 'absent'.
+	self assert: false equals: (saved at: 'isError').
+	own := self save: 'mcpOneWriter ^ 2' in: b base: (self baseOf: #mcpOneWriter in: b).
+	self assert: false equals: (own at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpOneWriter.
+	notice := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: a; yourself).
+	self assert: (((self structured: notice) at: 'notices') anySatisfy: [ :each | (each at: 'selector') = 'mcpOneWriter' ]).
+	evaluated := self change: 'mcpOneWriter ^ 3' by: a.
+	self assert: false equals: (evaluated at: 'isError').
+	self assert: 3 equals: McpEndpointFixture new mcpOneWriter.
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpOneWriter ^ 4' in: c base: (self baseOf: #mcpOneWriter in: c)).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	refused := self change: 'mcpOneWriter ^ 4' by: c.
+	self assert: ((self text: refused) includesSubstring: 'CodeChangeConflict').
+	plain := self call: 'save_method' arguments: (self saveArguments: 'mcpOneWriter ^ 5' in: d base: (self baseOf: #mcpOneWriter in: d)).
+	self assert: 'input_required' equals: (plain at: 'resultType').
+	self assert: 3 equals: McpEndpointFixture new mcpOneWriter.
+	placeholder := self save: 'mcpPlaceholder ^ 1' in: e base: 'absent'.
+	self assert: false equals: (placeholder at: 'isError').
+	unexpanded := self call: 'save_method' arguments: (self saveArguments: 'mcpPlaceholder ^ 2' in: f base: (self baseOf: #mcpPlaceholder in: f)).
+	self assert: 'input_required' equals: (unexpanded at: 'resultType').
+	self assert: 1 equals: McpEndpointFixture new mcpPlaceholder ]
+		ensure: [
+			capabilities := nil.
+			#(#mcpOneWriter #mcpPlaceholder) do: [ :each | self removeFixtureSelector: each ] ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testTheSameSessionIsTheSameWriterAfterARestart [
+	"D144 and WS-MV3's m5 (slice WS-MV7): after a restart — here a new endpoint over the image, its record of latest writers restored as the host hands it from the change journal, each entry naming the Claude Code session of its line's workspace (client) — a new workspace of that session replaces what its workspace wrote before the restart with no dialog; the same session is asked about an entry that named no session (a workspace of its own) and a tab's (the browser's), and another session about the session's own."
+	| s old plain selectors |
+	s := self freshSession.
+	old := 'w', (Hex encode: (SystemEntropy bytes: 8)).
+	plain := 'w', (Hex encode: (SystemEntropy bytes: 8)).
+	selectors := #(#mcpRestartOwn #mcpRestartPlain #mcpRestartTab).
+	selectors do: [ :each | self removeFixtureSelector: each ].
+	[ | entry b own asked tab c other |
+	endpoint stop.
+	selectors do: [ :each |
+		McpEndpointFixture addSelector: each withMethod: (Compiler compile: each asString, ' ^ 1' in: McpEndpointFixture classified: nil) ].
+	SystemChangeNotifier flush.
+	endpoint := McpEndpoint on: transport.
+	endpoint start.
+	entry := [ :selector :writer :client | | each |
+		each := Dictionary new
+			at: 'key' put: 'method McpEndpointFixture instance ', selector;
+			at: 'writer' put: writer;
+			at: 'seq' put: 1;
+			at: 'time' put: nil;
+			at: 'kind' put: 'methodChanged';
+			yourself.
+		client isNil ifFalse: [ each at: 'client' put: client ].
+		each ].
+	endpoint restoreWriters: {
+		entry value: 'mcpRestartOwn' value: 'workspace ', old value: s.
+		entry value: 'mcpRestartPlain' value: 'workspace ', plain value: nil.
+		entry value: 'mcpRestartTab' value: 'browser session 4' value: nil }.
+	b := self open: 'after' client: s.
+	capabilities := self asking.
+	own := self save: 'mcpRestartOwn ^ 2' in: b base: (self baseOf: #mcpRestartOwn in: b).
+	self assert: false equals: (own at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpRestartOwn.
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpRestartPlain ^ 2' in: b base: (self baseOf: #mcpRestartPlain in: b)).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: ((self dialogTextOf: asked) includesSubstring: '(before the restart)').
+	tab := self call: 'save_method' arguments: (self saveArguments: 'mcpRestartTab ^ 2' in: b base: (self baseOf: #mcpRestartTab in: b)).
+	self assert: 'input_required' equals: (tab at: 'resultType').
+	self assert: ((self dialogTextOf: tab) includesSubstring: 'the browser').
+	c := self open: 'another' client: self freshSession.
+	other := self call: 'save_method' arguments: (self saveArguments: 'mcpRestartOwn ^ 3' in: c base: (self baseOf: #mcpRestartOwn in: c)).
+	self assert: 'input_required' equals: (other at: 'resultType').
+	self assert: 2 equals: McpEndpointFixture new mcpRestartOwn ]
+		ensure: [
+			capabilities := nil.
+			selectors do: [ :each | self removeFixtureSelector: each ] ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testTheTabsOfThePageAreOneWriterAndStayAnotherOne [
+	"D144's principle for the browser (slice WS-MV7): every tab of the page is one writer, the browser — a change of browser session 3 and one of an evaluation in browser session 5 are the same writer's —, and stays another writer to a workspace: a save over a tab's version asks, the dialog naming the browser, and an evaluation is refused it."
+	| b |
+	b := self open: 'mine' client: self freshSession.
+	self removeFixtureSelector: #mcpTabs.
+	[ | asked refused |
+	self deny: (SystemChangeNotifier isAnotherWriter: 'browser session 3' than: 'browser session 5').
+	self deny: (SystemChangeNotifier isAnotherWriter: 'evaluation in browser session 5' than: 'browser session 3').
+	self assert: 'browser' equals: (endpoint writerNameOf: 'evaluation in browser session 5').
+	self browserChange: 'mcpTabs ^ 1'.
+	ChangeJournal writer: 'evaluation in browser session 98' during: [
+		McpEndpointFixture addSelector: #mcpTabs withMethod: (Compiler compile: 'mcpTabs ^ 2' in: McpEndpointFixture classified: nil) ].
+	SystemChangeNotifier flush.
+	capabilities := self asking.
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpTabs ^ 3' in: b base: (self baseOf: #mcpTabs in: b)).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: ((self dialogTextOf: asked) includesSubstring: 'the browser (session 98)').
+	refused := self change: 'mcpTabs ^ 4' by: b.
+	self assert: ((self text: refused) includesSubstring: 'CodeChangeConflict').
+	self assert: 2 equals: McpEndpointFixture new mcpTabs ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpTabs ]
+]
+
+{ #category : #'tests - grants' }
+McpEndpointTest >> testAGrantLetsOneSessionReplaceOtherWritersVersionsUnasked [
+	"The administrator's decision D145 (slice WS-MV7): the approval of an overwrite asked for a Claude Code session offers a third choice, replace and don't ask again for this session, in the dialog and in the page; the dialog's answer grants it — the write applied, the grant listed in the page —; the session's later writes over other writers' versions are applied unasked, the notices' gate still first; the image's own code still asks; another session is still asked; an approval for a workspace that named no session offers no grant; the page's Revoke, from a live tab alone, ends it and the next write asks again; a grant the page gives is the page's; a restart — a new endpoint — knows none."
+	| s fixed var b c d |
+	self withPage.
+	s := self freshSession.
+	fixed := McpEndpointFixture >> #fixed.
+	b := self open: 'granted' client: s.
+	c := self open: 'other' client: self freshSession.
+	d := self open: 'plain' client: nil.
+	#(#mcpGranted #mcpGrantedToo) do: [ :each | self removeFixtureSelector: each ].
+	[ | var arguments asked granted grants gated later too image other plain number again paged restarted |
+	self browserChange: 'mcpGranted ^ 1'.
+	self browserChange: 'mcpGrantedToo ^ 1'.
+	capabilities := self asking.
+	arguments := self saveArguments: 'mcpGranted ^ 2' in: b base: (self baseOf: #mcpGranted in: b).
+	asked := self call: 'save_method' arguments: arguments.
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: { 'replace'. 'keep'. McpApproval grantWord } equals: (self enumOf: asked).
+	self assert: ((self dialogTextOf: asked) includesSubstring: McpApproval grantWord).
+	self assert: ((self board first at: 7) includes: McpApproval grantWord).
+	granted := self retry: arguments state: (asked at: 'requestState') decision: McpApproval grantWord.
+	self assert: false equals: (granted at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpGranted.
+	self assert: 1 equals: endpoint grants size.
+	grants := (listener reference request: #standingGrants) value.
+	self assert: 1 equals: grants size.
+	self assert: s equals: (grants first at: 2).
+	self assert: 'the dialog' equals: (grants first at: 4).
+	self browserChange: 'mcpGranted ^ 3'.
+	gated := self save: 'mcpGranted ^ 4' in: b base: ((self structured: granted) at: 'base').
+	self assert: 'dependenciesChanged' equals: (self tagOf: gated).
+	later := self save: 'mcpGranted ^ 4' in: b base: (self baseOf: #mcpGranted in: b).
+	self assert: false equals: (later at: 'isError').
+	self assert: 4 equals: McpEndpointFixture new mcpGranted.
+	too := self save: 'mcpGrantedToo ^ 2' in: b base: (self baseOf: #mcpGrantedToo in: b).
+	self assert: false equals: (too at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpGrantedToo.
+	image := self call: 'save_method' arguments: (self saveArguments: 'fixed ^ 0' in: b base: (self baseOf: #fixed in: b)).
+	self assert: 'input_required' equals: (image at: 'resultType').
+	self assert: (McpEndpointFixture >> #fixed) == fixed.
+	other := self call: 'save_method' arguments: (self saveArguments: 'mcpGranted ^ 5' in: c base: (self baseOf: #mcpGranted in: c)).
+	self assert: 'input_required' equals: (other at: 'resultType').
+	self assert: { 'replace'. 'keep'. McpApproval grantWord } equals: (self enumOf: other).
+	plain := self call: 'save_method' arguments: (self saveArguments: 'mcpGranted ^ 6' in: d base: (self baseOf: #mcpGranted in: d)).
+	self assert: #('replace' 'keep') equals: (self enumOf: plain).
+	self assert: 4 equals: McpEndpointFixture new mcpGranted.
+	number := (endpoint grants first) at: 'number'.
+	self assert: #refused equals: ((listener reference request: #revokeGrant:presenting: withArguments: { number. 'notalivetab' }) value).
+	self assert: 1 equals: endpoint grants size.
+	self assert: #taken equals: ((listener reference request: #revokeGrant:presenting: withArguments: { number. ToolSessionListenerFixture liveTabId }) value).
+	1 to: 5 do: [ :i | endpoint serveSlice ].
+	self assert: endpoint grants isEmpty.
+	self assert: (listener reference request: #standingGrants) value isEmpty.
+	self browserChange: 'mcpGranted ^ 7'.
+	arguments := self saveArguments: 'mcpGranted ^ 8' in: b base: (self baseOf: #mcpGranted in: b).
+	again := self call: 'save_method' arguments: arguments.
+	self assert: 'input_required' equals: (again at: 'resultType').
+	"The newest approval on the board, again's (the image's code, C's and D's still wait there)."
+	paged := self board last.
+	self assert: 'save_method' equals: (paged at: 5).
+	self assert: #taken equals: (self pageAnswers: (paged at: 1) decision: #grant).
+	self assert: false equals: ((self retry: arguments state: (again at: 'requestState') decision: 'keep') at: 'isError').
+	self assert: 8 equals: McpEndpointFixture new mcpGranted.
+	self assert: 'browser session 7' equals: (endpoint grants first at: 'by').
+	endpoint stop.
+	listener close.
+	self withPage.
+	b := self open: 'restarted' client: s.
+	self browserChange: 'mcpGranted ^ 9'.
+	restarted := self call: 'save_method' arguments: (self saveArguments: 'mcpGranted ^ 10' in: b base: (self baseOf: #mcpGranted in: b)).
+	self assert: 'input_required' equals: (restarted at: 'resultType').
+	self assert: endpoint grants isEmpty.
+	self assert: 9 equals: McpEndpointFixture new mcpGranted ]
+		ensure: [
+			capabilities := nil.
+			#(#mcpGranted #mcpGrantedToo) do: [ :each | self removeFixtureSelector: each ] ]
+]
+
+{ #category : #'tests - grants' }
+McpEndpointTest >> testUnderTheBrowserSettingTheGrantIsGivenInThePageAlone [
+	"D145 under --approve-in browser (slice WS-MV7): the dialog offers continue and keep and no grant, and the grant's word sent to it anyway writes nothing; the page offers the grant and its answer grants it, the model's repeated call applied; the grant is the session's, every workspace of it, and lasts while the session has a workspace open: closing one of two keeps it, closing the last ends it, withdrawn from the page."
+	| s b b2 |
+	self withPage.
+	endpoint approveIn: #browser.
+	s := self freshSession.
+	b := self open: 'granted' client: s.
+	b2 := self open: 'also' client: s.
+	self removeFixtureSelector: #mcpPageGrant.
+	[ | arguments var asked refused number applied later |
+	self browserChange: 'mcpPageGrant ^ 1'.
+	capabilities := self asking.
+	arguments := self saveArguments: 'mcpPageGrant ^ 2' in: b base: (self baseOf: #mcpPageGrant in: b).
+	asked := self call: 'save_method' arguments: arguments.
+	self assert: #('continue' 'keep') equals: (self enumOf: asked).
+	refused := self retry: arguments state: (asked at: 'requestState') decision: McpApproval grantWord.
+	self assert: 'declined' equals: (self tagOf: refused).
+	self assert: endpoint grants isEmpty.
+	self assert: 1 equals: McpEndpointFixture new mcpPageGrant.
+	asked := self call: 'save_method' arguments: arguments.
+	number := self board first at: 1.
+	self assert: ((self board first at: 7) includes: McpApproval grantWord).
+	self assert: #taken equals: (self pageAnswers: number decision: #grant).
+	applied := self call: 'save_method' arguments: arguments.
+	self assert: false equals: (applied at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpPageGrant.
+	self assert: 'browser session 7' equals: (endpoint grants first at: 'by').
+	self browserChange: 'mcpPageGrant ^ 3'.
+	later := self save: 'mcpPageGrant ^ 4' in: b2 base: (self baseOf: #mcpPageGrant in: b2).
+	self assert: false equals: (later at: 'isError').
+	self assert: 4 equals: McpEndpointFixture new mcpPageGrant.
+	self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: b; yourself).
+	self assert: 1 equals: endpoint grants size.
+	self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: b2; yourself).
+	self assert: endpoint grants isEmpty.
+	self assert: (listener reference request: #standingGrants) value isEmpty ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpPageGrant ]
+]
