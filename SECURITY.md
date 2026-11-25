@@ -238,7 +238,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   when it checked the change becomes its own. What stays outside (the administrator's decision
   D149): a message of a service's own protocol sent past its class side, which names whatever words
   its sender writes into it (a change record naming another writer or none, a tools' request to
-  the package manager); a new method an evaluation adds to the kernel classes trusted by their
+  the package manager) — such a record naming the tools, `mcp`, a recovery or no writer makes the
+  image's own code replaceable without an approval; a new method an evaluation adds to the kernel classes trusted by their
   class (`Behavior`, `Class`, `ValueClass`, `SystemDictionary`, `PackageManager`, `DynamicBinding`
   for the binding, `Actor` for the spawn); a primitive method a program compiles under a name of
   its own; an actor or service the evaluation did not start that installs code on its request; and

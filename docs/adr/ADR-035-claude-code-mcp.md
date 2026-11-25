@@ -6986,7 +6986,10 @@ language rule, D143's option (b); the administrator kept it a stated limit, D149
   `PackageManager`'s tools forms naming a tool's writer, which apply as the tools' (the gate and
   the install point's evaluation check do not see them); the registry's `releaseDependent:` of
   another owner. It takes `classVarNamed: 'Service'`, a deliberate reach. A record naming the
-  sender's own workspace's evaluation claims no image code (group 1).
+  sender's own workspace's evaluation claims no image code (group 1); one naming `'tools'`, `mcp`,
+  a recovery or no writer, built with `basicNew … complete` and sent to `changed:`, makes the
+  image's own code replaceable without an approval (the re-check's n3, probe `r1_claim`'s tools
+  and none forms: patched).
 - A method an evaluation adds to a class whose methods the kernel trusts by their class: the
   code-modifying classes, `DynamicBinding`, `Actor class` (WS-MV1's and WS-MV3b's residue).
   `notify:`'s check is by the listed methods' identity and leaves no such residue.
