@@ -573,7 +573,11 @@ G.5 (only `build` saves, from a heap no load gave a region). **On Windows** (sin
 ADR-024 B.6 as amended) the region is a reservation of its own, committed up to its words as the
 load and each re-form's fold fill it — about 16 MiB for the kernel image — and given back above a
 re-form's new top; the heap's commit charge counts it once, so that `--heap-limit` holds the
-semispaces, the compaction's side tables and the region together (D124, D125).
+semispaces, the compaction's side tables and the region together (D124, D125). **A known limit**
+(the review of slice WS-FC2, n1): a re-form's fold commits the words it adds inside the stop,
+after the copy's commit ahead was capped at the room the ceiling left, so during that stop the
+charge may pass the ceiling by the words folded — the region's growth, which the semispace's copy
+then no longer carries —; the rule step at the stop's end holds it within the ceiling again.
 
 ## 3. Each command's own options
 
@@ -1172,7 +1176,7 @@ and what it measures). The default build compiles none of them.
 | `count-up-knobs` | measuring | `MANYTALK_COUNT_UP_SALT`, `MANYTALK_COUNT_UP_KNEE_TIMES`, `MANYTALK_COUNT_UP_REF_STRIDE`, `MANYTALK_COUNT_UP_NIL`, `MANYTALK_GC_PROBE`; `RuntimeDiagnostics copyThreads` gains a twelfth field | ADR-032 D.4, D.5; D105, D108 |
 | `placement` | measuring | `MT_PLACEMENT`, `MANYTALK_PLACEMENT_REPORT`, `MT_CACHE_SIMS` | ADR-025 H.4, H.5; ADR-026 B.5 |
 | `timer-period` | measuring, Windows | Nothing to give: a 1 ms system timer for the process's life; changes nothing elsewhere | ADR-025 V3 |
-| `zeroed-semispaces` | measuring, Windows | Nothing to give: the zeroed semispaces always (the option `--zeroed-semispaces` asks for them per run); changes nothing elsewhere | ADR-025 V4 |
+| `zeroed-semispaces` | measuring, Windows | Nothing to give: the zeroed semispaces always (the option `--zeroed-semispaces` asks for them per run), and with the region formed the frozen code region's whole reservation as a zeroed allocation, at least 64 MiB committed at once (slice WS-FC2), where the shipped build commits the region's words alone; changes nothing elsewhere | ADR-025 V4 |
 | `worker-groups` | measuring, Windows | `MANYTALK_WORKER_GROUPS`: the workers' processor groups by a rule of the reading's, the only build that sets them (D123); changes nothing elsewhere | ADR-024 (the workers' groups) |
 | `copier-oracle` | test | `--gc-threads 0` and `MANYTALK_GC_THREADS=0`: every collection, the save and the load copied by the serial copy, the collector's oracle | ADR-032 A.2, G.4 |
 | `heap-verify` | test | `MANYTALK_SLIDE_ORACLE=1`; the heap verifier after every collection, a fault a panic naming it | ADR-034 E.4, ADR-033 D.4 |

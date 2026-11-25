@@ -421,8 +421,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - The frozen code region on Windows (ADR-033 H.3; ADR-024 B.6, ADR-034 C.6 as amended; D124, D125,
   D126, D136; slice WS-FC2), where `--gc-frozen-code` had no effect: the load forms the region and
   a re-form re-forms it as on macOS and Linux. On the reservation arm the region is a reservation
-  of its own beyond its load's words, committed up to them alone (about 16 MiB of the kernel
-  image's 64 MiB reservation) and by each re-form's fold as it adds to them, the pages above a
+  of its own beyond its load's words, committed up to them alone (15.55 MiB, 2 038 557 words in
+  193 328 objects with 22 384 outward slots, of the kernel image's 64 MiB reservation) and by each re-form's fold as it adds to them, the pages above a
   re-form's new top given back; a fold whose commit the system refuses folds nothing, counted as
   cut. The heap's commit charge counts the region once, beside the compaction's side tables and
   never cut, so that `--heap-limit` holds the semispaces, the tables and the region together.

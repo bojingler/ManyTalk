@@ -3854,7 +3854,8 @@ ADR-033's stage C in the shipped build (the administrator's decisions D135, D136
   should also count R in its pause term is slice WS-FC5's bounded look (H.5's first effect).
 - **D.4's scratch heap** lies four strides above the default base, past the default heap's
   semispaces, region and empty fourth space (A.2's move), on macOS and Linux whether a session
-  forms the region or not; on Windows two strides until slice WS-FC2.
+  forms the region or not; on Windows two strides until slice WS-FC2, four since (its amendment
+  below).
 - **A.2's oracle**, the serial copy (`Copier`, `copier-oracle`), refuses a heap with the region by
   an assertion naming it until slice WS-FC4 teaches it the address test and the outward list.
 
@@ -3953,3 +3954,25 @@ nothing of the count-up's copies of its scratch heap (`Cause::CountUp`), but the
 (ADR-033 H.5, slice WS-FC5's probe) still wrote a `gc-rule:` line, `clock=off`, for each of them,
 so the lines did not count the records' collections. `Rule::after_in` takes a `logged` flag, false
 for those copies; ADR-033's note of this slice says the rest.
+
+## Amendment (ADR-033 slice WS-FC2: A.1's offsets, D.4's scratch heap on Windows, 2026-11-25)
+
+The frozen code region compiles on Windows since slice WS-FC2 (ADR-033 H.3; ADR-024 B.6 as
+amended), so `SharedHeap` holds four spaces there too, in its declared order (`repr(C)`):
+
+- **A.1's offsets.** `active` lies at 224 on Windows' reservation arm (four `Space`s of 56 bytes;
+  112 before), at 128 in the measuring build `zeroed-semispaces` (four of 32) and at 192 with
+  `placement` beside it (four of 48), all within the bound of 248 that the crate-level assertion
+  checks (slice WS-K41). **One build is let off the assertion**: `placement` on the reservation
+  arm, whose `Space` holds its reservation's lent words beside the reservation, 64 bytes, puts
+  `active` at 256 and `threshold` at 264. The bound is the AArch64 `LDAPUR`'s reach (at most 255);
+  that build runs on x86-64 alone, where no immediate offset bounds a load, Windows' ARM64 build
+  is compiled and never run (ADR-024 A.5), and `placement` is never shipped, so the assertion's
+  condition is `cfg!(all(windows, feature = "placement", not(feature = "zeroed-semispaces")))` or
+  the bound. Every other build, the shipped ones among them, is checked as before; check.sh's
+  Windows lints (the default features and `--all-features`, which takes `zeroed-semispaces`) never
+  build the exempted one.
+- **D.4's scratch heap** lies four strides above the default base on Windows too, past the
+  default heap's semispaces, region and fourth space (the amendment of slice WS-FC1 above; two
+  strides there until WS-FC2).
+

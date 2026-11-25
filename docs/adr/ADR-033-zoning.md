@@ -4658,3 +4658,40 @@ branch, everything built there; first on the arm's commits, then again with the 
 - *The commit charge with the region* is WS-P12.2's reading (H.3), under the default ceiling and
   `--zeroed-semispaces`; this slice read the record and the arm's unit test, not the process's
   private bytes.
+
+**The review and its fixes** (an independent review of 3edb561e; the integrator's message of
+2026-11-25, evening: merge as is, with small fixes after it, no change to the shipped code —
+WS-P12.2 reads the Windows binaries of 3edb561e —, the release machine alone, the Windows machine
+in quiet holds).
+
+- *m1, barrier-verify's log near its cap* (the Findings' item): `barrier_verify::LOG_RECORDS` is
+  2²² now, in the test build alone. Its cost: 32 MiB a log, allocated zeroed at a worker's attach
+  and the heap's own at its creation; on macOS and Linux the pages are backed as records touch
+  them — the verifying binary's reference leg peaked at 764 MB resident against 739 MB at 2²⁰ on
+  the release machine —, on Windows the process heap commits each log whole, about 2 GiB at 63
+  workers where 2²⁰ committed 512 MiB, beside the machine's 255 GB. The leg at `on` (reference
+  executor, `MANYTALK_GC_STRESS=10000`) passed with it: 1 954 passed, 0 failed, 130 skipped, 2 376
+  intervals, no store bypassing the site, the largest log 944 947 of 4 194 304 records (22.5 %;
+  944 039 of 2²⁰ on the old binary in the same session); B.8's seven unit tests pass, the
+  overflowed interval's at 2²² + 1 records.
+- *n1, the fold's commit after the copy's cap* (departure 3): **a known limit**, not changed —
+  inside a re-form's stop on Windows' reservation arm the commit charge may pass the ceiling by the
+  words the fold adds, the rule step at the stop's end holding it within again; `docs/cli.md`
+  says so beside the region's commit, and 0.6.0's CHANGELOG states it (the integrator's).
+- *n2, the refused commit's path is untested*: a fold whose commit the system refuses folds
+  nothing (departure 2), but no test refuses the region's commit — the commit-limit hook of the
+  arm's tests (`limit_commits_here`) names a semispace's base, and the region's reservation is not
+  made through `Space::try_new` —; stated, not built tonight.
+- *n3, the measuring build `zeroed-semispaces` on Windows*: there `Space::region` takes the
+  mapping arm, whose fallback is the zeroed allocation, so the region's whole reservation, at
+  least 64 MiB, is committed at once; `docs/cli.md`'s feature table and `docs/development.md`'s row
+  of the measuring binaries say so.
+- *n4*: ADR-032's amendment of this date states A.1's exemption of `placement` on the arm and D.4's
+  scratch heap at four strides on Windows, its stale sentence corrected.
+- *n5, a compile-time guard dropped*: `Space::load`, `store`, `index` and `shape_at` were the
+  tests' alone on the reservation arm, so that no operation could read a semispace through the
+  committed prefix (ADR-027 B.1 (ii)); since departure 1 they compile there in every build, and
+  only review keeps the mutator's operations on a view's borrow.
+- *For 0.6.0's CHANGELOG*: the region on this tree's kernel image is 2 038 557 words (15.55 MiB),
+  193 328 objects and 22 384 outward slots, the same on both machines, in a reservation of 64 MiB.
+
