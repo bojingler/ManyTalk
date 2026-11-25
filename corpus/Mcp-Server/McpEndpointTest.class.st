@@ -860,6 +860,76 @@ McpEndpointTest >> testClassReferencesShowsTheMethodsOfARemovedClassWithTheirFix
 ]
 
 { #category : #'tests - code' }
+McpEndpointTest >> testAClassSideIsValueClassOverrideIsDefinedAndDescribedAsWhatItIs [
+	"Slice WS-K44, the first case slice WS-K43's re-check confirmed (ADR-021 C.4, C.6; decision D6): a class whose class side answers isValueClass ^ true is an identity class all the same — define_class defines it, describe_class describes it as identity with its instance variable, and define_class of its header again on the base describe_class answers changes its comment in place instead of being refused while the class is bound —, since the tools read its kind and descriptor without a message to it (Behavior isValueClass:, valueDescriptorOf:); its own code still sees true."
+	| handle package name |
+	handle := self open: 'k44value'.
+	package := self freshName: 'McpK44Package'.
+	name := self freshName: 'McpK44Value'.
+	[ | header define defined described again |
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
+	header := 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ''k44Slot'' ], #category : ''' , package , ''' }'.
+	define := [ :aBase :aComment | self call: 'define_class' arguments: (Dictionary new
+		at: 'workspace' put: handle; at: 'package' put: package asString; at: 'definition' put: header; at: 'comment' put: aComment; at: 'base' put: aBase;
+		at: 'methods' put: { Dictionary new at: 'side' put: 'class'; at: 'source' put: 'isValueClass ^ true'; at: 'category' put: 'testing'; yourself };
+		yourself) ].
+	defined := define value: 'absent' value: 'First.'.
+	self assert: (defined at: 'isError') == false description: (self text: defined).
+	self assert: { 'classDefined'. 'identity' } equals: { (self structured: defined) at: 'change'. (self structured: defined) at: 'kind' }.
+	self assert: (Smalltalk at: name) isValueClass.
+	self deny: (Behavior isValueClass: (Smalltalk at: name)).
+	described := self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: name asString; yourself).
+	self assert: (described at: 'isError') == false description: (self text: described).
+	self assert: 'identity' equals: ((self structured: described) at: 'kind').
+	self assert: (((self structured: described) at: 'definition') includesSubstring: '#instVars : [ ''k44Slot'' ]') description: (self text: described).
+	again := self call: 'define_class' arguments: (Dictionary new
+		at: 'workspace' put: handle; at: 'package' put: package asString; at: 'definition' put: header; at: 'comment' put: 'Second.';
+		at: 'base' put: ((self structured: described) at: 'base'); yourself).
+	self assert: (again at: 'isError') == false description: (self text: again).
+	self assert: 'classChanged' equals: ((self structured: again) at: 'change').
+	self assert: 'Second.' equals: (Behavior commentOf: (Smalltalk at: name)) ]
+		ensure: [
+			(Smalltalk includesKey: name) ifTrue: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ] ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #'tests - code' }
+McpEndpointTest >> testAClassSideAddSelectorOverrideKeepsNoSaveFromBeingMade [
+	"Slice WS-K44, the second case slice WS-K43's re-check confirmed (ADR-021 C.2; ADR-035 K.2; decision D6): a class whose class side defines addSelector:withMethod: ^ self, swallowing what its own code installs, has every save_method installed all the same — announced and recorded once, its method_source the saved one —, and remove_method removes, since the tools install and remove through Behavior in:addSelector:withMethod: and in:removeSelector:, never by a message to the class; the class's own code still sees the override."
+	| handle package name |
+	handle := self open: 'k44install'.
+	package := self freshName: 'McpK44Package'.
+	name := self freshName: 'McpK44Install'.
+	[ | header defined saved read removed |
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
+	header := 'Class { #name : #' , name , ', #superclass : #IdentityObject, #category : ''' , package , ''' }'.
+	defined := self call: 'define_class' arguments: (Dictionary new
+		at: 'workspace' put: handle; at: 'package' put: package asString; at: 'definition' put: header; at: 'base' put: 'absent';
+		at: 'methods' put: {
+			Dictionary new at: 'side' put: 'class'; at: 'source' put: 'addSelector: aSymbol withMethod: aMethod ^ self'; at: 'category' put: 'swallowing'; yourself.
+			Dictionary new at: 'side' put: 'class'; at: 'source' put: 'removeSelector: aSymbol ^ self'; at: 'category' put: 'swallowing'; yourself };
+		yourself).
+	self assert: (defined at: 'isError') == false description: (self text: defined).
+	saved := self call: 'save_method' arguments: (Dictionary new
+		at: 'workspace' put: handle; at: 'class' put: name asString; at: 'side' put: 'instance'; at: 'source' put: 'k44Answer ^ 42'; at: 'category' put: 'accessing'; at: 'base' put: 'absent'; yourself).
+	self assert: (saved at: 'isError') == false description: (self text: saved).
+	self assert: 42 equals: (Smalltalk at: name) new k44Answer.
+	read := self structured: (self call: 'method_source' arguments: (Dictionary new
+		at: 'workspace' put: handle; at: 'class' put: name asString; at: 'side' put: 'instance'; at: 'selector' put: 'k44Answer'; yourself)).
+	self assert: ((read at: 'source') includesSubstring: '^ 42') description: (Json render: read).
+	removed := self call: 'remove_method' arguments: (Dictionary new
+		at: 'workspace' put: handle; at: 'class' put: name asString; at: 'side' put: 'instance'; at: 'selector' put: 'k44Answer'; at: 'base' put: (read at: 'base'); yourself).
+	self assert: (removed at: 'isError') == false description: (self text: removed).
+	self deny: (Behavior includesSelector: #k44Answer in: (Smalltalk at: name)).
+	"The class's own code sees its override: nothing is installed through it."
+	(Smalltalk at: name) addSelector: #k44Other withMethod: (Compiler compile: 'k44Other ^ 1' in: (Smalltalk at: name) classified: nil).
+	self deny: (Behavior includesSelector: #k44Other in: (Smalltalk at: name)) ]
+		ensure: [
+			(Smalltalk includesKey: name) ifTrue: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ] ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #'tests - code' }
 McpEndpointTest >> testAChangeMadeByEvaluationIsReportedAsNotWritten [
 	"F.3 (D119 question 6 (b)): a method an evaluation installs with addSelector:withMethod: is the image's alone — the next reply's notWritten and image_info's changesNotWritten list it, marked by evaluation with its workspace —, and a save through the tools takes it off the list."
 	| handle |
