@@ -105,7 +105,7 @@ SystemDictionary >> classNamed: aSymbol [
 	(ValueClass named:..., which no global names); nil when there is none."
 	| value |
 	value := self at: aSymbol ifAbsent: [ nil ].
-	(value notNil and: [ (Behavior isClass: value) ]) ifTrue: [ ^ value ].
+	(value ~~ nil and: [ (Behavior isClass: value) ]) ifTrue: [ ^ value ].
 	^ (Behavior allSubclassesOf: Object) detect: [ :each | (Behavior nameOf: each) == aSymbol ] ifNone: [ nil ]
 ]
 
@@ -214,7 +214,7 @@ SystemDictionary >> bootstrapGlobals [
 	#(#Processor #Transcript) do: [ :name |
 		| global |
 		global := self at: name ifAbsent: [ nil ].
-		global isNil ifFalse: [ global initialize ] ]
+		global == nil ifFalse: [ global initialize ] ]
 ]
 
 { #category : #bootstrap }

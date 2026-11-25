@@ -676,9 +676,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   primitives that run the kernel's own row on the class passed as an argument and send it nothing
   (`behaviorReadOf`, `behaviorModifyOf`); a change is still checked, announced and recorded once.
   A definition or a save of such an override warns that only the application's own code sees it.
-  The tools compare classes by identity, so a class-side `=` or `hash` misleads them neither. What
-  still follows a class's own answers: SUnit's protocol in `run_tests` (`isAbstract`,
-  `testSelectors`) and the rest of the object protocol (`printString`, `isNil` …).
+  The tools compare classes and test them for nil by identity, so a class-side `=`, `hash`,
+  `isNil`, `notNil`, `ifNil:`, `ifNotNil:`, `isKindOf:` or `isMemberOf:` misleads them neither.
+  What still follows a class's own answers: SUnit's protocol in `run_tests` (`isAbstract`,
+  `testSelectors`) and the rest of the object protocol (`printString`, `identityHash` …).
 - `class_references` finds the code still bound to a removed class (slice WS-K43; ADR-021 C.6,
   §28.6.2, §28.6.6). A method compiled before `remove_class` keeps the removed class's binding,
   and a class defined again under the name has a binding of its own, so such methods kept

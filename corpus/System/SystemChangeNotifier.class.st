@@ -882,7 +882,7 @@ SystemChangeNotifier >> lastChangeOf: aClassName side: aSide selector: aSelector
 	method := methodChanges at: { aClassName. aSide. aSelector } ifAbsent: [ nil ].
 	class := methodChanges at: { aClassName. nil. nil } ifAbsent: [ nil ].
 	method isNil ifTrue: [ ^ class ].
-	class isNil ifTrue: [ ^ method ].
+	class == nil ifTrue: [ ^ method ].
 	^ method max: class
 ]
 

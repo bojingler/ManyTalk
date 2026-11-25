@@ -2183,7 +2183,7 @@ McpEndpoint >> packageOfChange: aSystemChange [
 	"The package a change concerns: an installed method's extension package, else its class's; nil for a global or a removed class."
 	| class category extension |
 	class := Smalltalk at: aSystemChange className ifAbsent: [ nil ].
-	(class notNil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ nil ].
+	(class ~~ nil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ nil ].
 	category := aSystemChange categoryName.
 	extension := [ session extensionPackageOf: category ] on: Error do: [ :error | error return: nil ].
 	extension isNil ifFalse: [ ^ extension asString ].
@@ -2423,7 +2423,7 @@ McpEndpoint >> reinstallOne: anItem [
 	"Install anItem — a method an evaluation installed: { kind, className, side, selector, category, source } — again, compiled by the image's compiler, never evaluated (J.3); answer nil, or why it was skipped."
 	| class behavior selector kind application |
 	class := Smalltalk at: (anItem at: 'className') asSymbol ifAbsent: [ nil ].
-	(class notNil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ 'the class ', (anItem at: 'className'), ' is gone' ].
+	(class ~~ nil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ 'the class ', (anItem at: 'className'), ' is gone' ].
 	behavior := (anItem at: 'side') = 'class' ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].
 	selector := (anItem at: 'selector') asSymbol.
 	kind := anItem at: 'kind'.
@@ -2939,7 +2939,7 @@ McpEndpoint >> argumentsOfChange: aChange [
 		^ { 'code.defineClass'. args } ].
 	kind = 'classUpdate' ifTrue: [ | class |
 		class := Smalltalk at: (aChange at: 'className') asSymbol ifAbsent: [ nil ].
-		(class notNil and: [ (Behavior isClass: class) and: [ (Behavior packageOf: class) notNil ] ]) ifFalse: [ ^ nil ].
+		(class ~~ nil and: [ (Behavior isClass: class) and: [ (Behavior packageOf: class) notNil ] ]) ifFalse: [ ^ nil ].
 		args at: 'package' put: (Behavior packageOf: class) asString; at: 'definition' put: (aChange at: 'definition'); at: 'comment' put: (aChange at: 'comment' ifAbsent: [ nil ]).
 		^ { 'code.defineClass'. args } ].
 	kind = 'classRemoval' ifTrue: [ args at: 'name' put: (aChange at: 'className'). ^ { 'code.removeClass'. args } ].
@@ -3466,7 +3466,7 @@ McpEndpoint >> stateOf: aTarget [
 McpEndpoint >> stateOfMethod: aTarget [
 	| class behavior method text |
 	class := Smalltalk at: (aTarget at: 'class') asSymbol ifAbsent: [ nil ].
-	(class notNil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ self absentState ].
+	(class ~~ nil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ self absentState ].
 	behavior := (aTarget at: 'side') = 'class' ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].
 	method := Behavior methodOf: behavior at: (aTarget at: 'selector') asSymbol.
 	method isNil ifTrue: [ ^ self absentState ].

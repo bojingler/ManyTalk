@@ -136,7 +136,7 @@ SystemChange class >> kind: aKind ofClass: aClass named: aSymbol replacing: anOl
 	(#(#classDeclared #classDefined #classVersioned #classRemoved) includes: aKind) ifFalse: [ ^ change ].
 	lists := OrderedCollection new.
 	CodeAspect
-		listsOfMethodsOf: (anOldClassOrNil isNil ifTrue: [ { aClass } ] ifFalse: [ { aClass. anOldClassOrNil } ])
+		listsOfMethodsOf: (anOldClassOrNil == nil ifTrue: [ { aClass } ] ifFalse: [ { aClass. anOldClassOrNil } ])
 		do: [ :aspect | (lists includes: aspect) ifFalse: [ lists add: aspect ] ].
 	^ change withLists: lists asArray asReadOnlyCopy
 ]

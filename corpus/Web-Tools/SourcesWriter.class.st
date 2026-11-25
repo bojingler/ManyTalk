@@ -204,7 +204,7 @@ SourcesWriter >> headerExtrasOfClassNamed: aClassName [
 	| class bytes headerEnd extras |
 	(aClassName ~~ nil and: [ self isPlain: aClassName ]) ifFalse: [ ^ { nil. nil } asReadOnlyCopy ].
 	class := Smalltalk classNamed: aClassName asSymbol.
-	(class isNil or: [ (Behavior packageOf: class) isNil ]) ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
+	(class == nil or: [ (Behavior packageOf: class) isNil ]) ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
 	bytes := self read: (Behavior packageOf: class) asString, '/', (Behavior nameOf: class) asString, '.class.st'.
 	bytes isNil ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
 	headerEnd := self headerEndOf: bytes.
@@ -246,7 +246,7 @@ SourcesWriter >> sync: aClassName categories: someCategories only: aKeyOrNil hea
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
 	class := Smalltalk classNamed: aClassName asSymbol.
-	class isNil ifTrue: [ ^ self answerWritten: #() warnings: { 'no source file was written: no class named ', aClassName asString } ].
+	class == nil ifTrue: [ ^ self answerWritten: #() warnings: { 'no source file was written: no class named ', aClassName asString } ].
 	known := PackageManager packageNames.
 	own := Behavior packageOf: class.
 	(own notNil and: [ known includes: own ])
@@ -1023,7 +1023,7 @@ SourcesWriter >> classTargetsOf: aClassName kind: aKind package: aPackageName ba
 		ifTrue: [ ^ { self unreadTargetOf: aPath hash: nil } ].
 	class := Smalltalk classNamed: aClassName asSymbol.
 	methods := Dictionary new.
-	class isNil ifFalse: [
+	class == nil ifFalse: [
 		(self methodsOf: class kind: aKind package: aPackageName) do: [ :method |
 			compareSteps := compareSteps + 1.
 			methods at: (self wordOfKey: (self keyOf: method)) put: method ] ].
@@ -1097,13 +1097,13 @@ SourcesWriter >> headerTargetOf: aClassOrNil named: aClassName base: baseBytes s
 	baseHeader := baseSplit ifNotNil: [ :split | baseBytes decodeUtf8From: 1 to: (split at: 1) ].
 	diskHeader := diskSplit ifNotNil: [ :split | diskBytes decodeUtf8From: 1 to: (split at: 1) ].
 	baseHeader = diskHeader ifTrue: [ ^ nil ].
-	image := aClassOrNil ifNotNil: [ :class | self headerOf: class replacing: (diskHeader ifNil: [ baseHeader ifNil: [ '' ] ]) ].
+	image := aClassOrNil == nil ifTrue: [ nil ] ifFalse: [ self headerOf: aClassOrNil replacing: (diskHeader ifNil: [ baseHeader ifNil: [ '' ] ]) ].
 	(diskHeader isNil
 		ifTrue: [ image isNil ]
 		ifFalse: [ image notNil and: [ image trimmed = diskHeader trimmed ] ]) ifTrue: [ ^ nil ].
 	changed := baseHeader isNil
 		ifTrue: [ image notNil ]
-		ifFalse: [ aClassOrNil isNil or: [ (self headerOf: aClassOrNil replacing: baseHeader) trimmed ~= baseHeader trimmed ] ].
+		ifFalse: [ aClassOrNil == nil or: [ (self headerOf: aClassOrNil replacing: baseHeader) trimmed ~= baseHeader trimmed ] ].
 	^ { 'class ', aClassName. #class. aClassName. nil. nil. (changed ifTrue: [ #both ] ifFalse: [ #disk ]). diskHeader. nil. image. baseHeader } asReadOnlyCopy
 ]
 
@@ -1245,6 +1245,6 @@ SourcesWriter >> syncTarget: aTarget [
 	kind == #package ifTrue: [ ^ self syncPackage: (aTarget at: 3) ].
 	class := Smalltalk classNamed: (aTarget at: 3) asSymbol.
 	kind == #method ifTrue: [
-		^ self syncMethod: (aTarget at: 5) side: (aTarget at: 4) className: (aTarget at: 3) categories: (class isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: class ]) ].
-	^ self syncClass: (aTarget at: 3) categories: (class isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: class ])
+		^ self syncMethod: (aTarget at: 5) side: (aTarget at: 4) className: (aTarget at: 3) categories: (class == nil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: class ]) ].
+	^ self syncClass: (aTarget at: 3) categories: (class == nil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: class ])
 ]
