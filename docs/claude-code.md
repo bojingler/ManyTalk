@@ -671,7 +671,8 @@ The workflow skill teaches it; this is its outline (ADR-035 F).
   that the application's own code sees the override. What still follows a class's own answer is
   SUnit's protocol, which `run_tests` follows as SUnit means it to (a test class's `isAbstract`,
   the runner's `allSubclasses` and `testSelectors`), and the object protocol every object answers
-  (`=`, `hash`, `printString`, `isNil` …).
+  (`printString`, `isNil` …; the tools compare classes by identity, so `=` and `hash` are not
+  among them).
 - **Files edited on disk** while the image runs — by hand, a checkout, Claude Code's own edit of a
   Tonel file or its `/rewind` — are not taken into the image (F.4), but noticed: a call whose
   target's file changed is refused `filesChanged`, and the image is rebuilt from the files by a

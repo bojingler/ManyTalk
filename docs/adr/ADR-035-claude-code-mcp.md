@@ -6743,10 +6743,16 @@ integrator renumbers at the merge — these two rows are this slice's.
 - SUnit's protocol in `test.run`/`run_tests`: a test class's `isAbstract`, and the runner's
   `TestCase allSubclasses`, `testSelectors` and `suite` — SUnit's override points, followed as
   SUnit means them;
-- the object protocol every object answers, sent to classes as to any object: `=`, `hash`,
-  `identityHash` (an IdentityDictionary's key, the manager's `versions`), `printString` and
-  `printOn:` (the inspector's text of a class), `isNil`, `notNil`, `ifNil:` (real sends here),
-  `isKindOf:`, `respondsTo:` — never warned of;
+- the object protocol every object answers, sent to classes as to any object: `identityHash` (an
+  IdentityDictionary's key, the manager's `versions`), `printString` and `printOn:` (the
+  inspector's text of a class), `isNil`, `notNil`, `ifNil:` (real sends here, in the tools' older
+  nil tests of a class they looked up), `isKindOf:`, `respondsTo:` — never warned of. `=` and
+  `hash` are no longer among them since the review (M1): the tools compare classes by identity
+  (`==`, a special selector no class overrides), so a class-side `= anObject ^ true`, which made
+  `Behavior isValueClass:` answer true — `define_class` answered kind `abstract`, `describe_class`
+  and the written file said `#kind : #abstract` without the `#instVars`, and a rebuild from the
+  files lost the slot — and made `test.run` take any class for a TestCase, misleads none of them;
+  both are rows of the table, and neither is warned of;
 - `primBind`, `primUpdate:` and `primDefine:`, the announcing forms an application's own code
   calls, which no tool sends;
 - Behavior's instance-side walks (`withAllSuperclasses`, `allInstanceVariableNames`,
@@ -6793,3 +6799,43 @@ executors; `cargo test -p mt-interp` and mt-tx's registry test; `manytalk`'s `te
 the contract's and lint's unit tests; clippy for mt-interp, mt-tx and manytalk's targets, rustdoc
 for mt-interp and mt-tx; `manytalk lint corpus`; the browser legs `--edit` and `--menus`;
 `docs_check.py`, `cli_doc_check.py` and `plugin_check` (all ten checks).
+
+### After the review (2026-11-25 23:24)
+
+The integrator's review of 24237585: merge after fixes.
+
+- **M1, a regression.** `Behavior class >> isValueClass:` and `test.run`'s check of a test class
+  took the chain with `includes:`, which sends `=` to each class, where main went by `==`
+  (`includesBehavior:`, `inheritsFrom:`); a class-side `= anObject ^ true` made an identity class
+  an abstract value class to the tools and its file. Both compare by identity now
+  (`anySatisfy: [ :each | each == ValueObject ]`, `== TestCase`), and the sweep's other tests of
+  a class went the same way: the readers' chain walks end at `== nil` (`withAllSuperclassesOf:`,
+  `lookupSelector:in:`; `isNil` is a message), the superclass's nil test in the header, the
+  summary, the classifier and the kernel's refusals (`ToolSession >> superclassOf:then:else:`,
+  `PackageManager class >> superclassNameOf:`), `test.run`'s `class ~~ nil`. `=` and `hash` are
+  the table's rows 33 and 34 (`testAClassSideOverrideOfTheTableMisleadsNoTool17` and its project
+  twin), without a warning, which the case asserts for every row as `ownStateSelectors` says; the
+  `=` row fails on 24237585 ("got … 'abstract'").
+- **n1.** `corpus/PRIMITIVES.md`'s `behaviorModifyOf` row names `privateSealClassSideOf:`
+  `bindingsSeal`.
+- **n2.** A row that is a class's alone — `classVariableNamesOf:`, `classSideDeclarationsOf:`,
+  `classVariableBindingOf:at:`, `valueDescriptorOf:`, and the writers `privateSealDefined:`,
+  `privateBind:`, `privateIn:update:`, `privateSealClassSideOf:` — refuses a metaclass, as a send
+  to it would (`OfRow`'s third field, `Interpreter::is_class_object`); `privateBind:`'s and
+  `privateIn:update:`'s bodies refuse it with InvalidArgument instead of sending it `primBind`.
+- **n3.** `behaviorReadOf` is a managed read, the broadest of its rows' categories
+  (`behaviorSubclasses`, `behaviorMethodDictionary`, `behaviorMethodAt`); the transaction class
+  and the registry's counts are unchanged, and it stays a Level 0 guard.
+- **n4.** The receiver slot is put back whenever the row leaves its operands in place for the send
+  to go on with them: a failure, a park, and now a control step that truncated nothing — broader
+  Level 0's barrier inside a primitive (`fault`), whose chain issues the send again (the stack at
+  its direct height with the class in the receiver's slot); a return, a pushed frame and a signal
+  (which truncated) keep it out.
+
+**Checks after the fixes** (the Mac): Mcp-Server, Web-Tools, Web-Server, Kernel-Tests and
+Kernel-Compiler-Tests under both executors (1616 tests: 1599 passed, 17 skipped, each); the image
+suite on a fresh image (2121 tests: 1991 passed, 130 skipped); `Conformance-LevelZero` under
+`--level0` (48 passed, 34 skipped) and `--level0=broad` (82 passed), each under both executors;
+`cargo test -p mt-interp` with the contract tests and mt-tx's registry test; clippy for
+mt-interp, mt-tx and manytalk's targets and rustdoc for mt-interp and mt-tx; `lint corpus`;
+`docs_check.py`.
