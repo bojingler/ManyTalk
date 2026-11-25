@@ -2788,7 +2788,6 @@ McpEndpointTest >> testAWorkspaceIsBoundToTheSessionTheHookNamed [
 	capabilities := self asking.
 	self assert: false equals: ((self save: 'mcpBound ^ 1' in: early base: 'absent') at: 'isError').
 	self call: 'notices' arguments: (Dictionary new at: 'client' put: fork; yourself).
-	self call: 'notices' arguments: (Dictionary new at: 'client' put: parent; yourself).
 	opened := self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'copied'; at: 'client' put: parent; yourself)).
 	forked := opened at: 'workspace'.
 	self assert: nil equals: (opened at: 'client').
@@ -2802,4 +2801,32 @@ McpEndpointTest >> testAWorkspaceIsBoundToTheSessionTheHookNamed [
 		ensure: [
 			capabilities := nil.
 			#(#mcpBound #mcpOwnBound) do: [ :each | self removeFixtureSelector: each ] ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testTheBindingMovesWithTheSessionTheHookNames [
+	"The re-check of slice WS-MV7, m5: the hook names session A, then — after /clear or a /resume inside the same Claude Code process — session B; the binding is the latest: a workspace B opens is B's, and the hook counts its notices; one opened with A after the switch is refused its client; the workspace A opened before stays A's writer, so that B's save over A's code asks."
+	| a b |
+	a := self freshSession.
+	b := self freshSession.
+	self removeFixtureSelector: #mcpMoved.
+	[ | first second late counted asked |
+	capabilities := self asking.
+	self call: 'notices' arguments: (Dictionary new at: 'client' put: a; yourself).
+	first := self open: 'first' client: a.
+	self assert: false equals: ((self save: 'mcpMoved ^ 1' in: first base: 'absent') at: 'isError').
+	self call: 'notices' arguments: (Dictionary new at: 'client' put: b; yourself).
+	second := self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'second'; at: 'client' put: b; yourself)).
+	self assert: b equals: (second at: 'client').
+	self assert: false equals: (second at: 'clientRefused').
+	late := self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'late'; at: 'client' put: a; yourself)).
+	self assert: true equals: (late at: 'clientRefused').
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpMoved ^ 2' in: (second at: 'workspace') base: (self baseOf: #mcpMoved in: (second at: 'workspace'))).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: false equals: ((self save: 'mcpMoved ^ 3' in: first base: (self baseOf: #mcpMoved in: first)) at: 'isError').
+	counted := self call: 'notices' arguments: (Dictionary new at: 'client' put: b; yourself).
+	self assert: ((self text: counted) includesSubstring: '1 change') ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpMoved ]
 ]

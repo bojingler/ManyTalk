@@ -6041,7 +6041,7 @@ now.
   writer, grant included. Over **stdio**, where the channel's one client is one Claude Code session,
   the image now binds a workspace to the session id the plugin's `UserPromptSubmit` hook names
   through `notices` — Claude Code's own `${session_id}`, which the model does not write
-  (`channelClient`, the first the hook names): a workspace opened after it with another `client` is
+  (`channelClient`, the latest the hook named): a workspace opened after it with another `client` is
   a writer of its own and is told so (`clientRefused`, `boundClientOf:`). **The limit**, stated in
   SECURITY.md, the guide and the skill under D143's reading: over HTTP (`serve --mcp`), where every
   holder of the token is one client (D.3) and nothing ties a request to a session, before the hook
@@ -6059,6 +6059,11 @@ now.
   `tests/journal.rs`' `the_writers_after_rewind_image_are_the_units_and_a_replay_names_its_session`
   (the same session unasked after `rewind_image`, another session and a workspace of its own asked,
   the replayed line's `client`).
+- **m5, the re-check's** (2026-11-25 02:05): the channel kept the first id the hook named, so after
+  `/clear` or a `/resume` inside the same Claude Code process — the hook then names another session
+  — that session's workspaces were refused their client and the hook counted none of their notices.
+  The binding is the latest id the hook named now; a workspace opened under the earlier id stays
+  that id's writer. `testTheBindingMovesWithTheSessionTheHookNames`.
 
 Checks of the fixes (2026-11-25 01:58): the image suite once on a fresh image (2 065 tests: 1 935
 passed, 130 skipped, 0 failed); `Mcp-Server`, `Web-Server`, `Web-Tools` and `Kernel-Tests`'

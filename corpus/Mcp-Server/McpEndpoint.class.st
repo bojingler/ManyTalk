@@ -4296,8 +4296,8 @@ McpEndpoint >> noticesTool: aCall [
 	"notices { client } (ADR-035 K.4 item 7; slice WS-MV3): the plugin's UserPromptSubmit hook's call between turns. For the workspaces the Claude Code session client opened (open_workspace's client), how many notices each holds not yet delivered — counts and the workspaces' numbers alone, no free text, since the hook's context reaches Claude as a system reminder — as the hook's JSON output, hookSpecificOutput's additionalContext; {} when none, which adds nothing. It delivers nothing (it names no workspace) and carries no other report."
 	| client counts context text |
 	client := aCall argument: 'client'.
-	"The channel's Claude Code session (the review of slice WS-MV7, m3): over stdio the first session id the hook names, which binds the workspaces opened after it (boundClientOf:)."
-	(aCall exchange isNil and: [ channelClient isNil ]) ifTrue: [ channelClient := self clientOf: client ].
+	"The channel's Claude Code session (the review of slice WS-MV7, m3): over stdio the latest session id the hook names, which binds the workspaces opened after it (boundClientOf:) — the latest, since the re-check's m5: after /clear or a /resume inside the same Claude Code process the hook names another session, and the binding moves with it; a workspace opened before stays its session's writer."
+	aCall exchange isNil ifTrue: [ (self clientOf: client) ifNotNil: [ :named | channelClient := named ] ].
 	self settleNotices.
 	counts := OrderedCollection new.
 	workspaces do: [ :each |
