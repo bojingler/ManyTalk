@@ -52,8 +52,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   redefinition of a package through its own `PackageManager apply:` (`CodeChangeConflict`, pointing
   to `define_package`), as before the change it could alter no existing package's record; a
   replay of a redefinition is refused where the package's requirements or comment changed since
-  (a package's prior state in the change journal now carries its comment). The record of a redefinition is the new change kind
-  `packageChanged` (`SystemChange`, the notices — with the record and its base —, the change
+  (a package's prior state in the change journal now carries its comment, so that a line written
+  before the change is refused as stale, never replayed wrongly). The record of a redefinition is
+  the new change kind `packageChanged` (`SystemChange`, the notices — with the record and its base —, the change
   journal's lines, which say `redefines`, the browser's `code.changed`); the browser's
   `code.definePackage` takes `redefine: true` for it, which the page does not send.
 - The browser tools beside Claude from the plugin's own server (slice WS-CC3). `manytalk mcp
