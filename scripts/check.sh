@@ -133,8 +133,9 @@ lane_l() {
 
     # ADR-033 stage C (slice WS-FC4; WS-FC1's review, n3): the frozen code region's measuring and
     # test builds, never shipped. Each also compiles on Linux, where this script lints the host;
-    # the Windows targets below lint them under --all-features (the region compiled off there
-    # until slice WS-FC2).
+    # the Windows targets below lint them under --all-features, which takes the measuring arm
+    # `zeroed-semispaces` (the reservation's arm with the region is linted at the default
+    # features; slice WS-FC2 linted these builds on it by hand).
     step "cargo clippy --features frozen-knobs (ADR-033 H.2's measuring build, never shipped; slice WS-FC1)"
     ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p manytalk --all-targets \
         --features mt-heap/frozen-knobs,manytalk/frozen-knobs --quiet -- -D warnings

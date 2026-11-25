@@ -173,8 +173,7 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
   --gc-frozen-code <on|off> lay the image's code out at the load in a region of its own that no
                             collection copies or traces — its methods and blocks, their literals,
                             the Symbols and the completed values (ADR-033 G.1; the same commands
-                            and `mcp`; not `build`); default MANYTALK_GC_FROZEN_CODE, else off; on
-                            Windows accepted with no effect for now
+                            and `mcp`; not `build`); default MANYTALK_GC_FROZEN_CODE, else on
 "
 );
 
@@ -290,8 +289,8 @@ Options:
   --gc-compact <when>        compact collections in place: auto (the default), never or
                              always (ADR-034 B.1); default MANYTALK_GC_COMPACT
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
-                             copies (ADR-033 G.1): off (the default) or on; default
-                             MANYTALK_GC_FROZEN_CODE; on Windows no effect for now
+                             copies (ADR-033 G.1): on (the default) or off; default
+                             MANYTALK_GC_FROZEN_CODE
 ";
 
 /// Help of `manytalk run`.
@@ -329,8 +328,8 @@ Options:
   --gc-compact <when>        compact collections in place: auto (the default), never or
                              always (ADR-034 B.1); default MANYTALK_GC_COMPACT
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
-                             copies (ADR-033 G.1): off (the default) or on; default
-                             MANYTALK_GC_FROZEN_CODE; on Windows no effect for now
+                             copies (ADR-033 G.1): on (the default) or off; default
+                             MANYTALK_GC_FROZEN_CODE
 ";
 
 /// Help of `manytalk test`.
@@ -387,8 +386,8 @@ Options:
   --gc-compact <when>        compact collections in place: auto (the default), never or
                              always (ADR-034 B.1); default MANYTALK_GC_COMPACT
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
-                             copies (ADR-033 G.1): off (the default) or on; default
-                             MANYTALK_GC_FROZEN_CODE; on Windows no effect for now
+                             copies (ADR-033 G.1): on (the default) or off; default
+                             MANYTALK_GC_FROZEN_CODE
 ";
 
 /// The text of [`SERVE_USAGE`] with the platform's words (ADR-024 B.15): what standard input is
@@ -499,8 +498,8 @@ Options:
   --gc-compact <when>        compact collections in place: auto (the default), never or
                              always (ADR-034 B.1); default MANYTALK_GC_COMPACT
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
-                             copies (ADR-033 G.1): off (the default) or on; default
-                             MANYTALK_GC_FROZEN_CODE; on Windows no effect for now
+                             copies (ADR-033 G.1): on (the default) or off; default
+                             MANYTALK_GC_FROZEN_CODE
 "
         )
     };
@@ -927,7 +926,7 @@ fn parse_runtime_flag(
         }
         // ADR-033 stage C, H.3 (slice WS-FC1): whether the load forms the frozen code region,
         // handed to the image's load (`RuntimeOptions::heap_config`); `MANYTALK_GC_FROZEN_CODE`
-        // when it is absent. Accepted on Windows, where it has no effect until slice WS-FC2.
+        // when it is absent. On every platform since slice WS-FC2 (Windows' arm).
         "--gc-frozen-code" => {
             runtime.gc_frozen_code = Some(crate::session::parse_gc_frozen_code(&value(
                 args,
@@ -3080,7 +3079,8 @@ mod tests {
     /// a quarter of physical memory (or 4 GiB where nothing answers), the rule's clock by the
     /// executor — counts under the reference executor (E.7), the wall clock under the parallel one
     /// (E.2) — and the work between rounds on; everything else is `HeapConfig::default()`'s but the
-    /// copying threads (ADR-032 D.6; slice WS-R1P.1).
+    /// copying threads (ADR-032 D.6; slice WS-R1P.1) and, since slice WS-FC4, the frozen code
+    /// region, formed by default (ADR-033 H.4, D136).
     #[test]
     fn without_an_option_the_heap_has_the_default_ceiling_and_the_rule() {
         let config = RuntimeOptions::default().heap_config();
@@ -3092,6 +3092,7 @@ mod tests {
                 copy_threads_at_live_words: config.copy_threads_at_live_words,
                 clock: mt_heap::RuleClock::Steps,
                 pages: true,
+                frozen: crate::session::DEFAULT_GC_FROZEN_CODE,
                 ..mt_heap::HeapConfig::with_ceiling(ceiling)
             }
         );
@@ -3239,9 +3240,9 @@ mod tests {
 
     /// ADR-033 stage C, H.3 (slice WS-FC1): `--gc-frozen-code on|off` for `run`, `test`, `serve`,
     /// `verify --fixpoint` and `mcp`, before the command and after it, carried into the session's
-    /// heap as `HeapConfig::frozen`, off without it (the default until slice WS-FC4, H.4); another
+    /// heap as `HeapConfig::frozen`, on without it (the default since slice WS-FC4, H.4); another
     /// word, a missing value and `build`, which forms no region (G.1, G.5), are usage errors. On
-    /// Windows the option is accepted alike and has no effect (the heap compiles no region).
+    /// Windows alike since slice WS-FC2.
     #[test]
     fn the_gc_frozen_code_setting_is_parsed_for_run_test_serve_verify_and_mcp() {
         let runtime_of = |words: &[&str]| match parse(&args(words)).unwrap() {
@@ -3280,11 +3281,11 @@ mod tests {
                 );
             }
         }
-        // Off until slice WS-FC4 switches the default (ADR-033 H.4, D136), which changes this line.
+        // On since slice WS-FC4 switched the default (ADR-033 H.4, D136).
         const {
             assert!(
-                !crate::session::DEFAULT_GC_FROZEN_CODE,
-                "off until slice WS-FC4 switches the default (ADR-033 H.4, D136)"
+                crate::session::DEFAULT_GC_FROZEN_CODE,
+                "on since slice WS-FC4 switched the default (ADR-033 H.4, D136)"
             );
         }
         for word in ["yes", "ON", "1", ""] {

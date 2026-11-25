@@ -232,8 +232,8 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-threads N` | 1 to 4 096 (0 in the build `copier-oracle`) | the count-up | `MANYTALK_GC_THREADS` | all four | use | The threads each collection copies with; skips the count-up; changeable while the session runs ([at run time](#the-copy-threads)) | ADR-032 B, D.4, D.6; D107, D109 |
 | `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
 | `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
-| `--gc-frozen-code on\|off` | `on` or `off` | `off` (until slice WS-FC4) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)); on Windows accepted with no effect until slice WS-FC2 | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
-| `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once, and the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
+| `--gc-frozen-code on\|off` | `on` or `off` | `on` (since slice WS-FC4; D136) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)) | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
+| `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once; the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling, and the frozen code region's words, about 16 MiB, above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
 
 ### Executors, seeds and the clock
 
@@ -359,7 +359,10 @@ review, m4). The compaction's side tables are zeroed allocations under it
 too, about 22.5 MiB at its 2 GiB ceiling, committed whole at the first compaction and freed when
 given back (ADR-034 C.4; slice WS-RC3): **once the heap has compacted they are committed above
 the ceiling**, about 1.1 % of it, since the semispaces stay exactly half the ceiling each (the
-administrator's decision D126, "Keep half, document it").
+administrator's decision D126, "Keep half, document it"). **So are the frozen code region's
+words** (ADR-033 H.5; slice WS-FC2), with the region formed (`--gc-frozen-code on`): the region is
+a reservation of its own, committed as the load and each re-form fill it — about 16 MiB for the
+kernel image —, above the semispaces' halves of the ceiling, as the side tables are.
 
 ### The copy threads
 
@@ -520,7 +523,7 @@ count); a session started under `always` compacts with the count it found.
 **`--gc-frozen-code on|off`** ([ADR-033 stage C, G.1 to G.5, H](adr/ADR-033-zoning.md); the
 administrator's decisions D133, D135 and D136; slice WS-FC1) says whether the session's load lays
 the image's code out in a region of its own (`HeapConfig::frozen`). Without it
-`MANYTALK_GC_FROZEN_CODE=on|off`, then `off`; another word is a usage error, exit status 2, and
+`MANYTALK_GC_FROZEN_CODE=on|off`, then `on`; another word is a usage error, exit status 2, and
 `build` refuses it (its heap is the one a save writes). `run`, `test`, `serve`, `verify
 --fixpoint` and `mcp` take it, before the command or after it.
 
@@ -533,10 +536,11 @@ the image's code out in a region of its own (`HeapConfig::frozen`). Without it
   collection. Code compiled after the load lives in the ordinary heap, as before, until a
   re-form folds it in (below). The heap rule's floor counts the region's words, so that
   collections fall where they fall at `off`; a ceiling and a fixed heap count them once (G.2).
-  WS-Z5r read the load about 5 ms longer (the rule's walk and the layout).
-- **`off`**, the default until slice WS-FC4 switches it on (D136; ADR-033 H.4: once Windows' arm
-  is built, so that the gates check both settings first): the heap's two semispaces alone, as
-  before slice WS-FC1.
+  WS-Z5r read the load about 5 ms longer (the rule's walk and the layout). The default since slice
+  WS-FC4 (the administrator's decision D136; H.4).
+- **`off`**, the opt-out (the default from slice WS-FC1 until slice WS-FC4): the heap's two
+  semispaces alone, as before slice WS-FC1 — the way back for a workload of rung 10's shape at
+  many workers (ADR-033 H.6, question 1).
 
 What it changes for a program: nothing it may observe but the collector's work and
 `RuntimeDiagnostics frozenCode` (`{ setting. words. objects. outwardSlots. formMillis.
@@ -565,8 +569,15 @@ counted, and the collection runs as it would have. The region is reserved beyond
 would pass it folds what fits. No option and no variable of the shipped binary: the measuring
 build `frozen-knobs`' `MANYTALK_FROZEN_REFORM=<n>` re-forms every n-th collection for the checks.
 **A session's heap with the region does not save**: `mt_heap::ImageError::FrozenRegion` names
-G.5 (only `build` saves, from a heap no load gave a region). On Windows the option is accepted and
-changes nothing until slice WS-FC2 builds the region there; `frozenCode` answers `#off`.
+G.5 (only `build` saves, from a heap no load gave a region). **On Windows** (since slice WS-FC2;
+ADR-024 B.6 as amended) the region is a reservation of its own, committed up to its words as the
+load and each re-form's fold fill it — about 16 MiB for the kernel image — and given back above a
+re-form's new top; the heap's commit charge counts it once, so that `--heap-limit` holds the
+semispaces, the compaction's side tables and the region together (D124, D125). **A known limit**
+(the review of slice WS-FC2, n1): a re-form's fold commits the words it adds inside the stop,
+after the copy's commit ahead was capped at the room the ceiling left, so during that stop the
+charge may pass the ceiling by the words folded — the region's growth, which the semispace's copy
+then no longer carries —; the rule step at the stop's end holds it within the ceiling again.
 
 ## 3. Each command's own options
 
@@ -1165,7 +1176,7 @@ and what it measures). The default build compiles none of them.
 | `count-up-knobs` | measuring | `MANYTALK_COUNT_UP_SALT`, `MANYTALK_COUNT_UP_KNEE_TIMES`, `MANYTALK_COUNT_UP_REF_STRIDE`, `MANYTALK_COUNT_UP_NIL`, `MANYTALK_GC_PROBE`; `RuntimeDiagnostics copyThreads` gains a twelfth field | ADR-032 D.4, D.5; D105, D108 |
 | `placement` | measuring | `MT_PLACEMENT`, `MANYTALK_PLACEMENT_REPORT`, `MT_CACHE_SIMS` | ADR-025 H.4, H.5; ADR-026 B.5 |
 | `timer-period` | measuring, Windows | Nothing to give: a 1 ms system timer for the process's life; changes nothing elsewhere | ADR-025 V3 |
-| `zeroed-semispaces` | measuring, Windows | Nothing to give: the zeroed semispaces always (the option `--zeroed-semispaces` asks for them per run); changes nothing elsewhere | ADR-025 V4 |
+| `zeroed-semispaces` | measuring, Windows | Nothing to give: the zeroed semispaces always (the option `--zeroed-semispaces` asks for them per run), and with the region formed the frozen code region's whole reservation as a zeroed allocation, at least 64 MiB committed at once (slice WS-FC2), where the shipped build commits the region's words alone; changes nothing elsewhere | ADR-025 V4 |
 | `worker-groups` | measuring, Windows | `MANYTALK_WORKER_GROUPS`: the workers' processor groups by a rule of the reading's, the only build that sets them (D123); changes nothing elsewhere | ADR-024 (the workers' groups) |
 | `copier-oracle` | test | `--gc-threads 0` and `MANYTALK_GC_THREADS=0`: every collection, the save and the load copied by the serial copy, the collector's oracle | ADR-032 A.2, G.4 |
 | `heap-verify` | test | `MANYTALK_SLIDE_ORACLE=1`; the heap verifier after every collection, a fault a panic naming it | ADR-034 E.4, ADR-033 D.4 |

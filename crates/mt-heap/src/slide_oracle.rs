@@ -360,18 +360,10 @@ impl Marker<'_> {
 
     /// Whether the reference `w` lies in the frozen code region, which no collection marks, moves
     /// or traces (ADR-033 stage C, G.2's address test; slice WS-FC4, H.3): always reached, left as
-    /// it is. Never so on Windows until slice WS-FC2.
+    /// it is (on Windows too since slice WS-FC2).
     #[inline]
     fn frozen(&self, w: Oop) -> bool {
-        #[cfg(not(windows))]
-        {
-            crate::space::in_region_range(self.space.base, w.raw())
-        }
-        #[cfg(windows)]
-        {
-            let _ = w;
-            false
-        }
+        crate::space::in_region_range(self.space.base, w.raw())
     }
 
     /// A reference's visit (A.2): its target's bit set, nothing more; clear, the target's H0 read —
@@ -724,7 +716,6 @@ fn visit_roots(
     // ADR-033 stage C (G.3; slice WS-FC4, H.3): the frozen region's outward list, marked in the
     // first visit, mapped and stored back in the second, read in the third, as the compaction
     // visits it.
-    #[cfg(not(windows))]
     heap.trace_outward(visit, visitor);
     for r in roots.iter_mut() {
         r.trace(visit, visitor);
@@ -1101,7 +1092,6 @@ impl SharedHeap {
             panic!("ADR-034 A.5: the third visit is handed {o:?}, no live object's first word");
         }
         // ADR-033 stage C: the region's report line after the compaction, as the compaction's.
-        #[cfg(not(windows))]
         crate::frozen::region::note(self.region_space(), self.region_state());
     }
 }
