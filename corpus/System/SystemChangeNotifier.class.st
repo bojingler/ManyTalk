@@ -672,7 +672,7 @@ SystemChangeNotifier >> isImageMethod: aClassName side: aSide selector: aSelecto
 	class := Smalltalk at: aClassName ifAbsent: [ nil ].
 	(class notNil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ false ].
 	behavior := aSide == #class ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].
-	method := behavior compiledMethodAt: aSelector ifAbsent: [ nil ].
+	method := Behavior methodOf: behavior at: aSelector.
 	method isNil ifTrue: [ ^ false ].
 	^ self isImagePackage: ((registry packageOfCategory: method category) ifNil: [ (Behavior packageOf: class) ])
 ]
