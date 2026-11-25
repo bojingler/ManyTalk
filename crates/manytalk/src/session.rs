@@ -441,11 +441,11 @@ fn env_gc_compact() -> Option<mt_heap::Compaction> {
 }
 
 /// Whether a session's load forms the frozen code region when neither `--gc-frozen-code` nor
-/// `MANYTALK_GC_FROZEN_CODE` says (ADR-033 stage C, H.3, H.4; slice WS-FC1): off. The
-/// administrator's decision D136 makes the region on by default; H.4 switches the default at
-/// slice WS-FC4's end, once WS-FC2 has built Windows' arm, so that the gates check both settings
-/// first and the readings read the default that ships.
-pub const DEFAULT_GC_FROZEN_CODE: bool = false;
+/// `MANYTALK_GC_FROZEN_CODE` says (ADR-033 stage C, H.3, H.4; slices WS-FC1, WS-FC4): on, the
+/// administrator's decision D136, `--gc-frozen-code off` the opt-out. Off from slice WS-FC1 until
+/// WS-FC4's last commit, which H.4 places after WS-FC2 built Windows' arm, so that the gates
+/// checked both settings first.
+pub const DEFAULT_GC_FROZEN_CODE: bool = true;
 
 /// `--gc-frozen-code on|off`'s and `MANYTALK_GC_FROZEN_CODE`'s value (ADR-033 stage C, H.3; slice
 /// WS-FC1): `on` forms the frozen code region at the session's load, `off` keeps the heap's two
@@ -598,7 +598,7 @@ pub struct RuntimeOptions {
     /// objects and read-only literals, the Symbols and the completed values (G.1's rule) — out in
     /// a region of its own that no collection copies or traces, its slots that refer out of it
     /// roots of every collection (G.3). Without it `MANYTALK_GC_FROZEN_CODE`, then
-    /// [`DEFAULT_GC_FROZEN_CODE`], off until slice WS-FC4 ([`RuntimeOptions::gc_frozen_code`];
+    /// [`DEFAULT_GC_FROZEN_CODE`], on since slice WS-FC4 ([`RuntimeOptions::gc_frozen_code`];
     /// `HeapConfig::frozen`). On every platform since slice WS-FC2 (Windows' arm).
     pub gc_frozen_code: Option<bool>,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
@@ -697,8 +697,8 @@ impl RuntimeOptions {
             ..config
         };
         // ADR-033 stage C (G.1, H.3; slice WS-FC1): the session's load forms the frozen code
-        // region where `--gc-frozen-code on` (or `MANYTALK_GC_FROZEN_CODE=on`) asks — off by
-        // default until slice WS-FC4 —; on Windows too since slice WS-FC2.
+        // region unless `--gc-frozen-code off` (or `MANYTALK_GC_FROZEN_CODE=off`) opts out — on
+        // by default since slice WS-FC4 (D136) —; on Windows too since slice WS-FC2.
         let config = mt_heap::HeapConfig {
             frozen: self.gc_frozen_code(),
             ..config
@@ -760,7 +760,7 @@ impl RuntimeOptions {
 
     /// Whether the session's load forms the frozen code region (ADR-033 stage C, H.3: the option
     /// first): `--gc-frozen-code`, else `MANYTALK_GC_FROZEN_CODE`, else
-    /// [`DEFAULT_GC_FROZEN_CODE`] (off until slice WS-FC4).
+    /// [`DEFAULT_GC_FROZEN_CODE`] (on since slice WS-FC4, D136).
     pub fn gc_frozen_code(&self) -> bool {
         self.gc_frozen_code
             .or_else(env_gc_frozen_code)

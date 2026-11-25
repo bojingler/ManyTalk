@@ -516,7 +516,7 @@ Every option and environment variable below is listed with its value, default an
   `Copier` at the counts `MT_COPY_COUNTS` lists, with switches of their own for E.4's seeded
   defects, a tiny marking stack and the adversarial order of the slides.
 - **The frozen code region** (ADR-033 stage C, G.8, H; slice WS-FC1; `mt_heap::frozen`).
-  `--gc-frozen-code on` (or `MANYTALK_GC_FROZEN_CODE=on`; off by default until slice WS-FC4) has the
+  `--gc-frozen-code on` (or `MANYTALK_GC_FROZEN_CODE=on`; on by default since slice WS-FC4) has the
   session's load lay the image's code out in a region no collection copies or traces, read by
   `RuntimeDiagnostics frozenCode`. The heap verifier knows it (a reference may reach a region
   object's first word; its headers valid, none forwarded or marked). The test build

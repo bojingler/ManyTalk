@@ -492,7 +492,7 @@ engine plan's rows RZ and RC).*
   B.1 and ADR-032 B, D.4 as amended).
 - *The frozen code region* (ADR-033 stage C, G.1 to G.8, H; the administrator's decisions D133,
   D135, D136; slice WS-FC1; `mt_heap::frozen`). Under `--gc-frozen-code on` (or
-  `MANYTALK_GC_FROZEN_CODE=on`; `off`, the default until slice WS-FC4) a session's load runs G.1's
+  `MANYTALK_GC_FROZEN_CODE=on`; on by default since slice WS-FC4) a session's load runs G.1's
   rule over the saved words — every compiled method and block, their inner objects and read-only
   literals that are no binding, every Symbol, `nil`, `true`, `false` and every completed value:
   about 13 MiB of the kernel image's 13.9, 94.8 % — and lays the selection out at `base +

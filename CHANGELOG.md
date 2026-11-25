@@ -600,6 +600,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   below the 4 534 without it (now 4 481); no collection point moves, and the other cells read the
   same. The measuring builds' `MANYTALK_FROZEN_FLOOR=own` (`frozen-knobs`, with the bench's `:own`
   key) and the probe's `MANYTALK_FC5_TOUCH` and `MANYTALK_FC5_BSTAR` (`gc-log`) are retired.
+- **The frozen code region is on by default** (the administrator's decision D136; ADR-033 H.3,
+  H.4; slice WS-FC4's last commit, after Windows' arm, slice WS-FC2): `run`, `test`, `serve`,
+  `verify --fixpoint` and `mcp` lay the image's code out at the load in its region unless
+  `--gc-frozen-code off` (or `MANYTALK_GC_FROZEN_CODE=off`) opts out, and `RuntimeDiagnostics
+  frozenCode` answers `#on` by default. What a program may observe is unchanged but the
+  collector's work and that record; `build` forms no region, as before.
 
 ### Fixed
 

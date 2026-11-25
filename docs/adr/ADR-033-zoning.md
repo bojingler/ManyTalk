@@ -4240,6 +4240,25 @@ the machine at 75 to 97 % CPU, its readings no measurement).
   limit once under `--gc-compact always` at 15 workers; alone at either setting it took 4 to 11.7 s
   in six runs under the same load, at `off` as at `on`: the load's, not the region's.
 
+**The default switched on** (the branch's last commit, held: H.4 places it after WS-FC2, Windows'
+arm, has merged, and the brief has it merged no sooner). `session::DEFAULT_GC_FROZEN_CODE` is
+true: a session's load forms the region unless `--gc-frozen-code off` (or
+`MANYTALK_GC_FROZEN_CODE=off`) opts out, and `RuntimeDiagnostics frozenCode` answers `#on` by
+default; the help, `cli.rs`' and `tests/frozen.rs`' assertions of the default, `docs/cli.md`,
+`docs/architecture.md`, `docs/development.md`, the primitive's rustdoc and the CHANGELOG say so.
+No session saves an image (only `build` does, which forms no region), so `ImageError::FrozenRegion`
+meets no command at the default. Two tests assumed the default `off` and say the default now:
+`cli.rs`' `without_an_option_the_heap_has_the_default_ceiling_and_the_rule` (the session's
+`HeapConfig` with `frozen` the default's) and `tests/frozen.rs`' variable test (an unusable value
+ignored, the default deciding); and `heap_limit.rs`' `out_of_memory_falls_at_c_prime` read C′ and
+`never`'s half at the default's region, so it reads both settings now, at `on` over the ceiling
+less the region's words that `frozenCode` reports (1 727 665 in this branch's image: C′ 6 460 698
+words on the release machine, 8 152 026 at `off`). Checked on the commit: `cargo test -p manytalk`
+whole (every test binary passing), clippy `-D warnings` for `manytalk` on macOS and both Windows
+targets, rustdoc, `tools/docs_check.py` and `tools/cli_doc_check.py`. **Left for when WS-FC2 is
+in** (H.4; the brief): the image suite, the fixpoint, C.4's determinism and the release gate's dry
+run with the default on, on the merged tree, and check.sh's run of the batch.
+
 ## Implementation notes of slice WS-FC5 (ADR-033 H.3, H.5; D136, question 3; 2026-11-24)
 
 The bounded look of H.3's row (D75, in D131's form, about two hours) at H.5's first two effects:

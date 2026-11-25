@@ -3034,8 +3034,9 @@ pub fn heap_stats(
 /// frozen code region the session's load formed, a read-only record `{ setting. words. objects.
 /// outwardSlots. formMillis. loadMillis. reforms. declined. reclaimedWords. foldedWords. lastReform
 /// }` — `#on` where the load formed it (`manytalk --gc-frozen-code on`, or
-/// `MANYTALK_GC_FROZEN_CODE=on`; on Windows since slice WS-FC2) and `#off` otherwise (the option
-/// off, the default until slice WS-FC4); the region's words and
+/// `MANYTALK_GC_FROZEN_CODE=on`; on Windows since slice WS-FC2) and `#off` otherwise
+/// (`--gc-frozen-code off`, the opt-out — the region is on by default since slice WS-FC4 —); the
+/// region's words and
 /// objects as they stand (G.1's selection at the load, changed by each re-form since slice WS-FC3);
 /// the outward list's slots, the region's slots that refer out of it, which every collection
 /// visits as roots (G.3); the milliseconds the region itself cost the load — the rule's walk and

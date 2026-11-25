@@ -232,7 +232,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-threads N` | 1 to 4 096 (0 in the build `copier-oracle`) | the count-up | `MANYTALK_GC_THREADS` | all four | use | The threads each collection copies with; skips the count-up; changeable while the session runs ([at run time](#the-copy-threads)) | ADR-032 B, D.4, D.6; D107, D109 |
 | `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
 | `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
-| `--gc-frozen-code on\|off` | `on` or `off` | `off` (until slice WS-FC4) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)) | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
+| `--gc-frozen-code on\|off` | `on` or `off` | `on` (since slice WS-FC4; D136) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)) | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
 | `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once; the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling, and the frozen code region's words, about 16 MiB, above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
 
 ### Executors, seeds and the clock
@@ -523,7 +523,7 @@ count); a session started under `always` compacts with the count it found.
 **`--gc-frozen-code on|off`** ([ADR-033 stage C, G.1 to G.5, H](adr/ADR-033-zoning.md); the
 administrator's decisions D133, D135 and D136; slice WS-FC1) says whether the session's load lays
 the image's code out in a region of its own (`HeapConfig::frozen`). Without it
-`MANYTALK_GC_FROZEN_CODE=on|off`, then `off`; another word is a usage error, exit status 2, and
+`MANYTALK_GC_FROZEN_CODE=on|off`, then `on`; another word is a usage error, exit status 2, and
 `build` refuses it (its heap is the one a save writes). `run`, `test`, `serve`, `verify
 --fixpoint` and `mcp` take it, before the command or after it.
 
@@ -536,10 +536,11 @@ the image's code out in a region of its own (`HeapConfig::frozen`). Without it
   collection. Code compiled after the load lives in the ordinary heap, as before, until a
   re-form folds it in (below). The heap rule's floor counts the region's words, so that
   collections fall where they fall at `off`; a ceiling and a fixed heap count them once (G.2).
-  WS-Z5r read the load about 5 ms longer (the rule's walk and the layout).
-- **`off`**, the default until slice WS-FC4 switches it on (D136; ADR-033 H.4: once Windows' arm
-  is built, so that the gates check both settings first): the heap's two semispaces alone, as
-  before slice WS-FC1.
+  WS-Z5r read the load about 5 ms longer (the rule's walk and the layout). The default since slice
+  WS-FC4 (the administrator's decision D136; H.4).
+- **`off`**, the opt-out (the default from slice WS-FC1 until slice WS-FC4): the heap's two
+  semispaces alone, as before slice WS-FC1 — the way back for a workload of rung 10's shape at
+  many workers (ADR-033 H.6, question 1).
 
 What it changes for a program: nothing it may observe but the collector's work and
 `RuntimeDiagnostics frozenCode` (`{ setting. words. objects. outwardSlots. formMillis.

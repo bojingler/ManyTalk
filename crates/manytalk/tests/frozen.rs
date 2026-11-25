@@ -1,10 +1,10 @@
 //! The frozen code region in the shipped build (ADR-033 stage C, G.1 to G.8, H.1 to H.3; the
 //! administrator's decisions D133, D135 and D136; slices WS-Z5, WS-FC1): `--gc-frozen-code on`
 //! (or `MANYTALK_GC_FROZEN_CODE=on`) has a session's load form the region, which
-//! `RuntimeDiagnostics frozenCode` reads; `off`, the default until slice WS-FC4 (H.4), keeps the
-//! heap's semispaces alone; the first collection after the load falls where the base puts it at
-//! both settings (the review's M1); a heap with a region does not save (G.5). Under the measuring
-//! build `frozen-knobs` the report and the floor's alternative read; under the test build
+//! `RuntimeDiagnostics frozenCode` reads, the default since slice WS-FC4 (D136, H.4); `off` keeps
+//! the heap's semispaces alone; the first collection after the load falls where the base puts it
+//! at both settings (the review's M1); a heap with a region does not save (G.5). Under the
+//! measuring build `frozen-knobs` the report and the floor's alternative read; under the test build
 //! `frozen-verify` the region verifier passes a run under GC stress, and each seeded defect of G.8
 //! is caught by the verifier that names it. On every platform since slice WS-FC2 (Windows' arm).
 
@@ -144,8 +144,9 @@ fn record(stdout: &str) -> Record {
         .unwrap_or_else(|| panic!("no record in {stdout}"))
 }
 
-/// H.1, H.3: off by default — `#off`, no words, the region's cost 0.0, the whole load's time —,
-/// and `--gc-frozen-code on` forms the region at the load: most of the image's words, its outward
+/// H.1, H.3, H.4: on by default since slice WS-FC4 (D136), `--gc-frozen-code off` — `#off`, no
+/// words, the region's cost 0.0, the whole load's time — its opt-out, and `--gc-frozen-code on`
+/// forms the region at the load as the default does: most of the image's words, its outward
 /// slots, the region's cost within the whole load's (the review of slice WS-FC1, m2); the doit's
 /// answer the same at both settings, the ID observed on a region object (G.3's `IdTable` entries)
 /// and a requested collection among its work, under both executors.
@@ -157,10 +158,7 @@ fn the_option_forms_the_region_and_the_record_reads_it() {
     for executor in [&[][..], &["--parallel", "--workers", "4"]] {
         let (ok, out, err) = run(&image, DOIT, executor, &[]);
         assert!(ok, "{err}");
-        assert!(out.contains("#(3000 #(#off 0 0 0 0.0 "), "{out}");
-        let r = record(&out);
-        assert!(r.form == 0.0 && r.load > 0.0, "{out}");
-        assert_eq!((r.reforms, r.reclaimed, r.folded), (0, 0, 0), "{out}");
+        assert!(out.contains("#(3000 #(#on "), "the default: {out}");
         let explicit = run(
             &image,
             DOIT,
@@ -169,6 +167,14 @@ fn the_option_forms_the_region_and_the_record_reads_it() {
         );
         assert!(explicit.0, "{}", explicit.2);
         assert!(explicit.1.contains("#(#off 0 0 0 0.0 "), "{}", explicit.1);
+        let r = record(&explicit.1);
+        assert!(r.form == 0.0 && r.load > 0.0, "{}", explicit.1);
+        assert_eq!(
+            (r.reforms, r.reclaimed, r.folded),
+            (0, 0, 0),
+            "{}",
+            explicit.1
+        );
         let (ok, out, err) = run(
             &image,
             DOIT,
@@ -195,7 +201,8 @@ fn the_option_forms_the_region_and_the_record_reads_it() {
 }
 
 /// H.3: `MANYTALK_GC_FROZEN_CODE` stands in for the option when it is absent; the option wins; a
-/// value that is no setting is reported on standard error and ignored.
+/// value that is no setting is reported on standard error and ignored, the default then deciding
+/// (`on` since slice WS-FC4, D136).
 #[test]
 fn the_environment_variable_stands_in_for_the_option() {
     let Some(image) = kernel("env") else {
@@ -225,7 +232,10 @@ fn the_environment_variable_stands_in_for_the_option() {
         "the option wins: {out}{err}"
     );
     let (ok, out, err) = run(&image, doit, &[], &[("MANYTALK_GC_FROZEN_CODE", "yes")]);
-    assert!(ok && out.trim_end().ends_with("#off"), "{out}{err}");
+    assert!(
+        ok && out.trim_end().ends_with("#on"),
+        "ignored, the default: {out}{err}"
+    );
     assert!(
         err.contains("manytalk: MANYTALK_GC_FROZEN_CODE ignored: `yes` is not"),
         "{err}"
