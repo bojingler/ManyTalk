@@ -370,21 +370,25 @@ The baseline protections, as implemented in milestones M1 to M9:
   which is no secret), and never on standard output or standard error, in the transcript, a reply
   or a log. The file is created afresh, readable by its user alone (mode 0600 on POSIX; the
   directory the command makes for it 0700; on Windows the directory under the user's profile
-  inherits the profile's owner-only ACL, which slice WS-MC4 verifies), holds the MCP token alone
+  inherits the profile's owner-only ACL — the user, `SYSTEM` and the Administrators, as slice
+  WS-MC4 read it; a file named outside the profile takes its directory's access —), holds the MCP
+  token alone
   and is removed at a clean stop — only while it is still the file this server wrote, holding its
   token, so that a second server given the same path keeps its own; one path for both tokens is
   refused. `SIGINT` (Ctrl-C), `SIGTERM` and, since slice WS-K38, `SIGHUP` (the terminal closed)
   remove it too (the administrator's decision D134, slice WS-MC3b): a handler that stores two
   atomics (D127's `signal`), a watcher thread that removes the files the server wrote and still
   holds and then ends the process as the signal would have — by `/bin/kill`, and where that cannot
-  run, by an exit with 130, 143 or 129, an exit code its parent tells from the signal. A server
-  ended otherwise — `SIGKILL`, a crash, Ctrl-C in a Windows console or its window closed, which
-  nothing catches there — leaves the file behind, holding a
+  run, by an exit with 130, 143 or 129, an exit code its parent tells from the signal; on Windows
+  (D139; slice WS-MC4) a console's Ctrl-C and Ctrl-Break and its closed window do the same through
+  `SetConsoleCtrlHandler`, the process ending with `0xC000013A`. A server ended otherwise —
+  `SIGKILL`, a crash, a console host that ends without its close event — leaves the file behind,
+  holding a
   token no server accepts any more, and the next start on that port replaces it; meanwhile a
   client's helper still presents that dead token to whatever listens on the port, which then also
   receives the client's requests (their sources and arguments): another local process that took
-  the port could read them. Stop the server with `stop` or its Stop server button, or on macOS and
-  Linux with Ctrl-C, each of which removes the file; in a Windows console Ctrl-C does not. Under
+  the port could read them. Stop the server with `stop` or its Stop server button, or with Ctrl-C,
+  each of which removes the file. Under
   `--project` the server takes the project's lock (`build/mcp.lock`), as `manytalk mcp --project`
   does, so that one process writes a project's sources (slice WS-MC3b); since slice WS-MV5 a
   browser-only `serve --project` takes it too, as a marker that refuses no start (a second process

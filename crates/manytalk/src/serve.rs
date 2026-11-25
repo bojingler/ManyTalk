@@ -173,12 +173,12 @@
 //! signal the process started ignoring stays ignored (a background job of a script has `SIGINT`
 //! ignored, and `serve … &` went on serving through it; `nohup manytalk serve …` has `SIGHUP`
 //! ignored and goes on serving after its terminal closed). Without a token file — no `--mcp`, no
-//! `--token-file` — nothing is caught. `SIGKILL`, a crash and, on Windows, a console's Ctrl-C or
-//! its window closed (exit status `0xC000013A`; catching it needs `SetConsoleCtrlHandler`, not yet
-//! built — ADR-035's notes of slice WS-K38 hold the design) still
-//! end the process at once and leave the files: the next start on the port replaces a default MCP
-//! token file. (D139 approved `SetConsoleCtrlHandler` for them, to be built and tested in slice
-//! WS-MC4's Windows visit.)
+//! `--token-file` — nothing is caught. On Windows (D139, built by slice WS-MC4) a console's Ctrl-C
+//! and Ctrl-Break and its window closed do the same through `SetConsoleCtrlHandler`, and the
+//! process ends with `0xC000013A`, the status the console's default handler gave it; a Ctrl-C the
+//! process inherited ignored stays ignored, Ctrl-Break never is. `SIGKILL` and a crash still end
+//! the process at once and leave the files: the next start on the port replaces a default MCP
+//! token file.
 //!
 //! # Output policy (SECURITY.md)
 //!

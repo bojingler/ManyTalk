@@ -752,10 +752,11 @@ and still holds, and the process then ends as the signal ended it before, its st
 minimal container without it), the process exits at once with 130, 143 or 129 as an exit code,
 which a parent's `waitpid` tells from a signal —; a signal the process started ignoring — `SIGINT`
 in a script's background job, `SIGHUP` under `nohup` — stays ignored, so such a job keeps serving
-through it, as before. `SIGKILL` and a crash leave the files; so do Ctrl-C in a Windows console and
-the console's window closed, which end the process with status `0xC000013A` and are not caught
-there (catching them needs `SetConsoleCtrlHandler`, approved by the administrator's decision D139
-and to be built in slice WS-MC4's Windows visit; ADR-035's notes of slice WS-K38). A standard
+through it, as before. On Windows (the administrator's decision D139; slice WS-MC4) a console's
+Ctrl-C and Ctrl-Break and its window closed remove the files too, through `SetConsoleCtrlHandler`,
+and the process then ends with status `0xC000013A`, as the console's default handler ended it
+before; a server started with Ctrl-C ignored (its parent ignored it) keeps serving through one,
+and Ctrl-Break, which nothing ignores, still stops it. `SIGKILL` and a crash leave the files. A standard
 output or standard error whose reader went away ends the server quietly with status 141 (slice
 WS-K7) at whichever write meets it — the serving line, the MCP token's note, the `stopped` line —,
 since slice WS-K38 only after it has removed its token files and released the project's lock.
@@ -934,9 +935,9 @@ handed to the output written, the lock released, exit 0. After a signal the imag
 its stop (Claude Code sends `SIGTERM` 100 ms after `SIGINT` and `SIGKILL` 400 ms after that), after
 the end of the input 5 s; a stop the image does not finish in time exits 1, the lock released all
 the same. A standard output whose reader went away is a stop too. On Windows Claude Code closes
-standard input and ends the process tree 300 ms later; nothing catches a signal there, and a
-console's Ctrl-C ends the process at once (catching it needs `SetConsoleCtrlHandler`, approved by
-D139 and to be built in slice WS-MC4's Windows visit; ADR-035's notes of slice WS-K38). Lines on
+standard input and ends the process tree 300 ms later; a console's Ctrl-C and Ctrl-Break and its
+window closed are the clean stop there (`SetConsoleCtrlHandler`, D139; slice WS-MC4), exit 0, a
+closed window's within the 4 s the handler holds the system's close for. Lines on
 standard input longer than 1 MiB are dropped and answered as a parse error; blank lines are
 skipped. A signal during the start is acted on between its steps — the build and the image's load
 run to their end first —, and the command then stops before serving, exit 0.

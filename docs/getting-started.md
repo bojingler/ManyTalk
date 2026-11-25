@@ -438,13 +438,15 @@ connection, closes the listener and exits with status 0 (`manytalk serve: stoppe
   or close the pipe;
 - from the page: **Stop server…** in the Processes view (the `server.stop` operation).
 
-Ctrl-C still ends the process at once, and on macOS and Linux it first removes the token files a
-server with `--token-file` or `--mcp` wrote (the administrator's decision D134), as `SIGTERM` and,
-since slice WS-K38, the terminal's closing (`SIGHUP`) do. On Windows the
+Ctrl-C still ends the process at once, and it first removes the token files a server with
+`--token-file` or `--mcp` wrote (the administrator's decision D134), as `SIGTERM` and, since slice
+WS-K38, the terminal's closing (`SIGHUP`) do — on Windows since slice WS-MC4 a console's Ctrl-C,
+Ctrl-Break and closed window (D139). On Windows the
 hint says
 `type stop to stop the server cleanly; Ctrl-C ends it at once` — the end-of-input key differs
 between consoles (Ctrl-Z and Enter in a Windows console, Ctrl-D in Git Bash) —, `NUL` is Windows'
-`/dev/null`, and Ctrl-C ends the process with status `0xC000013A`. Standard input is watched only
+`/dev/null`, and Ctrl-C ends the process with status `0xC000013A`, as it did before the handler.
+Standard input is watched only
 when it is a terminal, a pipe or a socket: when it is `/dev/null` or a file — what a background job
 of a script or of a non-interactive shell gets — nothing on it stops the server, and the hint says
 `press Ctrl-C to stop`. A background job of an *interactive* shell still has the terminal as its
