@@ -1180,10 +1180,13 @@ impl Journal {
         for file in &listed {
             seen.insert(file.rel.clone());
             let known = state.expected.get(&file.rel).cloned();
+            // A file modified within the last moments is read whatever its stamp (slice WS-MC4:
+            // `crate::sources::SETTLED_AFTER`).
             if let Some(known) = &known
                 && known.size == file.size
                 && known.modified.is_some()
                 && known.modified == file.modified
+                && crate::sources::settled(file.modified)
             {
                 current.insert(file.rel.clone(), known.hash.clone());
                 continue;
