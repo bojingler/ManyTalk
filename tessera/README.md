@@ -28,6 +28,7 @@ its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 | `Tessera-Objects` | `TesseraObject`, the application's remote objects, under the kernel's third root `RemoteObject` (hood item H1), a home's object table and allocation block, the object codec of R3 |
 | `Tessera-Homes` | a home as an actor: one keyed request as one turn that evaluates in a transaction it abandons and applies the committed transition, recorded rejections, refusals that record nothing, sessions verified by their statement of issuance, logged status lookups and strict queries, effects as self-contained outbox items, recovery from the log |
 | `Tessera-Requests` | the caller's side: the router (stand-ins' forwarded messages as strict queries, or as Rejected(UndeclaredRead) inside a turn), sessions and request IDs, the façade `Tessera atomicOn:requestId:send:withArguments:` |
+| `Tessera-Examples` | TESSERA §1.2's example: a stock whose last item two buyers race for, each sale with its shipment instruction in one transition, deployed in one image by `TesseraExampleDeployment`; its tests are §7.2's one-home cases, with a sequential model that explains the log's history |
 | `Tessera-Spikes` | TM0's spikes, which tested the design's load-bearing assumptions |
 
 Edition 16's vectors TCE, VAL, OBJ, KEY, BIND, QRY, SKEY, RES, REJ, RCPT, CMP, OBS, OBX, JREG, CHG

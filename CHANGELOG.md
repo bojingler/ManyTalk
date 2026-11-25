@@ -705,8 +705,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   once as turns that evaluate in a transaction they abandon and apply the committed transition, its
   effects kept as self-contained outbox items, and the caller's side — stand-ins of remote objects
   whose messages go to their home as strict queries, and keyed requests through the façade `Tessera`
-  —, each package with its tests, against edition 16's vectors where it has them (milestone TM1, in
-  progress).
+  —, and TESSERA §1.2's example with §7.2's one-home cases, each package with its tests, against
+  edition 16's vectors where it has them (milestone TM1, in progress).
 - `Transaction writtenObjects` (ADR-T01 F row H2; the branch's decision T11; slice
   tessera-hood-tx-float): inside a transaction a fresh Array of the distinct objects the running
   attempt has written, read from its undo log and redo buffer — owned objects in the order of their
