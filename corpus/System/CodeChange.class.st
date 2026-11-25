@@ -16,7 +16,8 @@ uses: each subclass sends the manager its own applyXxx: message. kind names the 
 a Symbol (#methodSave, #methodRemoval, #classSave, #classUpdate, #classRemoval,
 #packageDefinition, #packageRemoval), which is not the SystemChange kind the change publishes
 (#methodAdded, #methodChanged, #methodRemoved, #packageDefined, #packageRemoved, #classDefined,
-#classChanged, #classVersioned, #classRemoved; ADR-021 C.7)."
+#classChanged, #classVersioned, #classRemoved; ADR-021 C.7; a PackageDefinition that redefines
+publishes #packageChanged since slice WS-K42)."
 Class {
 	#name : #CodeChange,
 	#superclass : #ValueObject,

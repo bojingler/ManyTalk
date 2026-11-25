@@ -7,7 +7,7 @@ My kinds (kinds), each made by a class-side message:
 - #implementors and #senders — the query lists of a selector (implementorsOf:, sendersOf:), #references — the methods that refer to a class (referencesTo:);
 - #class and #package, coarse — anything of a whole class, either side (wholeClass:), or of a whole package (wholePackage:), the aspects a bounded registry coarsens to (coarse).
 
-aspectsTouchedBy:packageOf: answers, most specific first, the aspects a change touches (K.2's matching): a method change its method; its side's protocols when a selector came or went or its category changed; the implementors of its selector when it came or went; the senders of every selector and the references to every class the replaced or the new method names in its literal frame (blocks' included; the replaced method's as its record keeps them, SystemChange >> previousNames); its class and its package, the extension packages of either method's category too. A class change its definition, comment, its package's classes, its class and its package, and — a definition, a declaration, a new version or a removal — the implementors, senders and references lists of the methods it added, replaced or removed, which the record keeps (SystemChange >> lists; the review of slice WS-MV1, m2); a global's binding the references to it and the class of its name; a package change its record, the packages, its classes and the package. What a class's removal or new version and a package's removal end besides is the registry's (CodeRegistry >> deliver:).
+aspectsTouchedBy:packageOf: answers, most specific first, the aspects a change touches (K.2's matching): a method change its method; its side's protocols when a selector came or went or its category changed; the implementors of its selector when it came or went; the senders of every selector and the references to every class the replaced or the new method names in its literal frame (blocks' included; the replaced method's as its record keeps them, SystemChange >> previousNames); its class and its package, the extension packages of either method's category too. A class change its definition, comment, its package's classes, its class and its package, and — a definition, a declaration, a new version or a removal — the implementors, senders and references lists of the methods it added, replaced or removed, which the record keeps (SystemChange >> lists; the review of slice WS-MV1, m2); a global's binding the references to it and the class of its name; a package change its record, the packages, its classes and the package — a record redefined in place (#packageChanged, slice WS-K42) its record, the packages and the package, its classes being as they were. What a class's removal or new version and a package's removal end besides is the registry's (CodeRegistry >> deliver:).
 
 I define no =, hash or new of my own (spec §1.7.4); my factories build me over basicNew and complete."
 Class {
@@ -160,7 +160,7 @@ CodeAspect class >> aspectsTouchedBy: aSystemChange packageOf: aBlock [
 	aSystemChange isPackageChange ifTrue: [
 		add value: (self packageRecordOf: class).
 		add value: self packages.
-		add value: (self classesOf: class).
+		kind == #packageChanged ifFalse: [ add value: (self classesOf: class) ].
 		add value: (self wholePackage: class).
 		^ aspects asArray ].
 	kind == #globalBound ifTrue: [
