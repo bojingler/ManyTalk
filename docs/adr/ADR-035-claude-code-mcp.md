@@ -6101,7 +6101,8 @@ before effect. Begun 2026-11-25 08:14 on main 31ed66a5; these notes 08:54.
   answers the name a class was defined and bound under — its NAME slot's Symbol, `'Foo class'` for
   its metaclass, what `Behavior >> name` answers — through the new primitive `behaviorNameOf`,
   which takes the class as its argument and sends it nothing (the sibling of WS-MV3b's
-  `objectClassOf`; last in the kernel table, mt-tx's registry 281 with 152 transactional,
+  `objectClassOf`; last in the kernel table, mt-tx's registry 281 with 152 transactional — 285
+  and 156 with the review's four —,
   `corpus/PRIMITIVES.md`, a Level 0 guard as `objectClassOf` is). A selector on Behavior would
   not do: the class's own class side could override it again. `Behavior >> name` and
   `Metaclass >> name` stay as they were: what an application's `name` answers, and its
@@ -6131,8 +6132,8 @@ before effect. Begun 2026-11-25 08:14 on main 31ed66a5; these notes 08:54.
   (`referencesTo:binding:`) and answers, beside the methods holding the name's bound binding, the
   methods whose literal frame or a block's holds a retired binding of the name
   (`isRetiredBinding:of:current:`: a `{ key. value }` binding of that key whose value is a class of
-  that defined name, other than the bound one), under `retired` — at most `limit`, each row with
-  `retiredVersion { name, version, identityHash }`, under which `describe_class` reads the
+  that defined name, other than the bound one), under `retired` — paged as the methods are since
+  the review, each row with `retiredVersion { name, version, identityHash }`, under which `describe_class` reads the
   removed version —, `retiredTotal` and `retiredText`: saving such a method again with its source
   rebinds it. The three keys come only when there are such methods; a name no class is bound to
   is answered so too while a method holds a retired binding of it, `notFound` otherwise.
@@ -6183,19 +6184,74 @@ before effect. Begun 2026-11-25 08:14 on main 31ed66a5; these notes 08:54.
 4. *The removal's count is always answered* (`retiredReferences`, 0 included): "how many methods
    refer to the class" has an answer when it is none. The references' retired keys come only when
    there are any, so that a reply without them is what it was.
-5. *`code.defineClass` looks for retired references only when another linked class has the
-   name*: a name no other class was defined under has no retired binding, and the walk over every
-   method is spared to every ordinary definition.
-6. *Other reflective selectors stay as they are.* A class side may override `package`,
-   `category`, `comment`, `isClass` or `class` in the same way; the tools still send those. The
-   findings named `name`, the name is the class's identity for the tools, and the others decide
-   no lookup by themselves; left for a later slice should one strand a class.
+5. *`code.defineClass` looked for retired references only when another linked class had the
+   name*, to spare every ordinary definition the walk over every method. Since the review the walk
+   is a primitive's and costs a few milliseconds, and every definition and new version looks.
+6. *Corrected by the review (its m1).* These notes said first that the other reflective selectors
+   decide no lookup by themselves and could stay. They do: a class-side `isClass ^ false` made
+   every write answer `notFound`, `package ^ #'Kernel-Objects'` under a project wrote no file and
+   refused every change as the kernel's, `class` and `instanceSide` sent saves and their records to
+   another class and its file, and `comment` and `category` were written into the file. They are
+   fixed by the same rule below; `superclass` and the rest of the reflective protocol are the known
+   limit stated there.
 
-**Checks** (targeted, the Mac): Mcp-Server, Web-Tools, Web-Server and Kernel-Tests under both
-executors (1396 tests: 1379 passed, 17 skipped, each); the image suite once on a fresh image (2070
-tests: 1940 passed, 130 skipped); mt-interp's primitive table and contract tests and mt-tx's
-registry test; `manytalk`'s `tests/mcp.rs` (18) and `tests/journal.rs` (8, the new one about
-115 s on the debug binary); clippy for mt-interp, mt-tx and manytalk's targets and rustdoc for
+**The review's fixes** (2026-11-25 09:5x to 10:3x; the integrator's review of 39ce6483).
+
+- **m1, a class's own state.** Behavior's class side reads it without a message to the class:
+  `classOf:` (the `objectClassOf` primitive of WS-MV3b, no new one), `isClass:` and `isMeta:`
+  over it, `instanceSideOf:` and `classSideOf:` (a metaclass's messages are Metaclass's, the
+  kernel's, so `soleInstance` sent to one is safe), and `packageOf:`, `categoryOf:`, `commentOf:`
+  through three primitives whose receiver plays no part, `behaviorPackageOf`,
+  `behaviorCategoryOf`, `behaviorCommentOf` (the class's PACKAGE, CATEGORY and COMMENT slots; no
+  existing path reads them without a message to the class). The sweep, a commit of its own:
+  where the tools sent a class `isClass`, `isMeta`, `class`, `instanceSide`, `package`,
+  `category` or `comment` they ask those readers — ToolSession, SourcesWriter, PackageManager,
+  SystemChange, MethodSave, MethodRemoval, SystemChangeNotifier, CodeAspect, CodeRegistry,
+  `Class`'s checks, SystemDictionary (`classNamed:`, the boot's initialize, the bindings'
+  announcements), McpEndpoint's targets and replays, ScopeAnalyser. The warning covers
+  `ToolSession class >> ownStateSelectors`: `name`, `class`, `isClass`, `isMeta`,
+  `instanceSide`, `package`, `category`, `comment` and `superclass`. Test: `ToolSessionTest >>
+  testAClassSideOverrideOfItsOwnStateMisleadsNoTool`, the review's probes over eight overrides,
+  without a project and under one.
+- **The known limit, a follow-up.** `superclass` and the rest of the reflective protocol a tool
+  sends a class — `withAllSuperclasses` and `allInstanceVariableNames` (which send `superclass`
+  to the class), `subclasses`, `methodDictionary`, `includesSelector:`, `compiledMethodAt:`,
+  `instanceVariableNames`, `classVariableNames`, `classSideDeclarations`, `instanceShape`,
+  `protocolOf:` — are still sent to the class, so a class-side override of one of them misleads
+  the tools as `name` did; `superclass` most, which the header the tools render, the classifier's
+  comparison and the in-image compiler's chains take. Fixing it means a reader per selector or a
+  reflective mirror of the class's slots for the whole protocol, through the compiler and
+  Behavior's own chain walks: a slice of its own. Until then a definition or a save of a
+  class-side `superclass` warns that the tools may follow it.
+- **n1, the walk.** The primitive `methodsHoldingBindingsNamed` (`Behavior class >>
+  methodsHoldingBindingsNamed: aSymbol`) walks the class table's method dictionaries and literal
+  frames, nested blocks included, and answers the methods holding a global binding of a key as
+  behavior, selector, binding triples; it allocates nothing before its answer, so no safepoint
+  comes in it and every dictionary is read in one published version, and it copies nothing.
+  `code.references` and `code.removeClass`'s count take it: two walks in 20 ms in a release
+  build, where the Smalltalk walk over copies of every method dictionary and frame took 866 ms.
+- **n2.** The retired rows are paged by the same `from` and `limit` as the methods.
+- **n3.** One method's texts are singular ("1 method refers … whose binding its compiled code
+  keeps … save it again"); the name warning names the defined name once ("the class may answer
+  another name than Tag, the name it was defined under").
+- **n4, the page.** The browser's Class references shows the retired rows after the methods,
+  marked retired (*bound to a removed Foo*), the answer's `retiredText` as the list's note; More
+  and the list's keys go over both lists (`web/mt-browser.js`, `WebAssets` regenerated).
+- **m2.** `docs/web-tools.md` says what `code.references`, `code.removeClass`, `code.defineClass`
+  and `code.save` answer now.
+- **m3.** `tests/journal.rs`' test passes its workspace's handle to every call instead of
+  `Mcp::workspace`, which probed it with `list_packages` (about 20 s each on the debug binary):
+  18 s, where it took 115 s.
+- **Found on the way.** `Behavior isClass:` answers true for a metaclass, as `Behavior >> isClass`
+  does (the inspector told a metaclass an identity object), and the sweep's tidying had dropped
+  the parentheses of `(Behavior isClass: bound)` before a keyword message on the next line in
+  PackageManager's refusal of a bound name; both fixed in a commit of their own.
+
+**Checks** (targeted, the Mac), before the review: Mcp-Server, Web-Tools, Web-Server and
+Kernel-Tests under both executors (1396 tests: 1379 passed, 17 skipped, each); the image suite once
+on a fresh image (2070 tests: 1940 passed, 130 skipped); mt-interp's primitive table and contract
+tests and mt-tx's registry test; `manytalk`'s `tests/mcp.rs` (18) and `tests/journal.rs` (8, the
+new one about 115 s on the debug binary); clippy for mt-interp, mt-tx and manytalk's targets and rustdoc for
 mt-interp and mt-tx; `manytalk lint corpus`; the browser legs `--edit` and `--menus`;
 `docs_check.py`, `cli_doc_check.py`, and `plugin_check --write` (the tools reference and the
 evals' table regenerated) and its check.

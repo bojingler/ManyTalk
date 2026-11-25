@@ -504,7 +504,10 @@ The workflow skill teaches it; this is its outline (ADR-035 F).
 - **A class is the name it was defined under.** A class-side `name` answering another string is
   legal Smalltalk and the application's own business (its `printString`, its code), never refused;
   the tools, the change records, the journal and the files go by the defined name (`Behavior
-  nameOf:`), and saving or defining such a method warns so.
+  nameOf:`), and saving or defining such a method warns so. The same holds for `class`, `isClass`,
+  `isMeta`, `instanceSide`, `package`, `category` and `comment`, which the tools read from the
+  class's own state; a class-side `superclass` they may still follow (a known limit), and the reply
+  warns of it too.
 - **Files edited on disk** while the image runs — by hand, a checkout, Claude Code's own edit of a
   Tonel file or its `/rewind` — are not taken into the image (F.4), but noticed: a call whose
   target's file changed is refused `filesChanged`, and the image is rebuilt from the files by a

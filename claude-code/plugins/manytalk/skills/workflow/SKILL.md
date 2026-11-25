@@ -191,7 +191,9 @@ Which tool for what:
   leaves none behind.
 - **A class-side `name`** answering another string is legal, but the tools, the files and the
   change records go by the name the class was defined under, and the reply warns so; for a
-  display name a selector of its own (`label`) keeps the two apart.
+  display name a selector of its own (`label`) keeps the two apart. Likewise for a class side's
+  `class`, `isClass`, `isMeta`, `instanceSide`, `package`, `category`, `comment` (the class's own
+  state counts) and `superclass` (which the tools may still follow): choose selectors of your own.
 - **A write that failed** leaves the image's change in place, with a warning naming the file:
   saving again closes the gap. Check `git status` after a batch of changes.
 - **Files edited on disk while the server runs** — a hand edit, a checkout, your own `Edit` of a

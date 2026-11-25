@@ -566,16 +566,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   named …"). Every place where the code tools, the change records, the journal, the files, the
   Tonel export and the in-image compiler take a class's name now reads the name it was defined
   under through `Behavior nameOf:` — the new primitive `behaviorNameOf`, which takes the class as
-  its argument and sends it nothing; the metaclass's is that name and ` class`. Saving or defining
-  a class-side `name` warns that the tools go by the defined name; what the application does with
-  its own `name` is its business (decision D6: never refused).
+  its argument and sends it nothing; the metaclass's is that name and ` class`. The same holds for
+  what else tells a class's identity and place: `isClass`, `isMeta`, `class`, `instanceSide`,
+  `package`, `category` and `comment` are read without a message to the class (`Behavior isClass:`,
+  `classOf:`, `packageOf:` and kin; the primitives `behaviorPackageOf`, `behaviorCategoryOf` and
+  `behaviorCommentOf`). Saving or defining a class-side override of one of them, or of
+  `superclass`, warns; what the application does with its own answers is its business (decision
+  D6: never refused). A class-side `superclass`, and the rest of the reflective protocol, the tools
+  still send: a known limit, for a later slice.
 - `class_references` finds the code still bound to a removed class (slice WS-K43; ADR-021 C.6,
   §28.6.2, §28.6.6). A method compiled before `remove_class` keeps the removed class's binding,
   and a class defined again under the name has a binding of its own, so such methods kept
   referring to the old class while `class_references` of the new one answered none of them. They
-  are now answered apart, under `retired` with `retiredTotal`, each with the removed class's
-  `retiredVersion`, and a short text: saving the method again with its source rebinds it — nothing
-  rebinds it by itself. `remove_class` answers how many methods keep the removed class
+  are now answered apart, under `retired` with `retiredTotal`, paged as the methods are, each with
+  the removed class's `retiredVersion`, and a short text: saving the method again with its source
+  rebinds it — nothing rebinds it by itself; the browser's Class references lists them after the
+  methods, marked. The walk is a primitive's now (`methodsHoldingBindingsNamed`), which copies no
+  method dictionary or literal frame: a few milliseconds where it took most of a second. `remove_class` answers how many methods keep the removed class
   (`retiredReferences`) and `define_class` of the name again warns with their count. A new version
   (`newVersion: true`) rebinds the name's binding in place, so the code compiled before it refers
   to the new version and is never retired.
