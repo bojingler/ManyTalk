@@ -493,6 +493,18 @@ The workflow skill teaches it; this is its outline (ADR-035 F).
   compiled) or a global it binds (`Smalltalk at:put:`) is the image's alone: `image_info` lists
   it among the changes not written and the next replies warn about it; saving it through
   `save_method` writes it.
+- **Code bound to a removed class** (ADR-021 C.6; slice WS-K43). A method keeps the binding of the
+  class it was compiled against (§28.6.2, §28.6.6): after `remove_class` and a `define_class` of
+  the name again, it still refers to the removed class, and nothing rebinds it by itself.
+  `remove_class` answers how many methods keep the removed class (`retiredReferences`, and a
+  warning), `define_class` of the name warns with their count, and `class_references` lists them
+  apart, under `retired` with `retiredTotal` and the removed `retiredVersion`; saving each again
+  with its source rebinds it. A new version (`newVersion: true`) rebinds the name's binding in
+  place: the code compiled before it refers to the new version.
+- **A class is the name it was defined under.** A class-side `name` answering another string is
+  legal Smalltalk and the application's own business (its `printString`, its code), never refused;
+  the tools, the change records, the journal and the files go by the defined name (`Behavior
+  nameOf:`), and saving or defining such a method warns so.
 - **Files edited on disk** while the image runs — by hand, a checkout, Claude Code's own edit of a
   Tonel file or its `/rewind` — are not taken into the image (F.4), but noticed: a call whose
   target's file changed is refused `filesChanged`, and the image is rebuilt from the files by a

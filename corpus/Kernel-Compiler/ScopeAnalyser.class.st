@@ -10,7 +10,9 @@ subclass's variable shadows a superclass's), the globals of Smalltalk and the sp
 super, thisContext, nil, true and false, which the code generator resolves in that order: a
 temporary, an instance variable, a class variable, a global, else `undeclared variable x`. The
 class context of a metaclass is the class side: className is the instance side's name,
-methodClassName #'Foo class'.
+methodClassName #'Foo class'. Since slice WS-K43 the names of the class and of its chain are read
+through Behavior nameOf:, the names they were defined under, so that a class whose class side
+overrides name compiles for itself, as the assembling primitive checks.
 
 Every class-side name carries its form (ADR-021 F.1; slice WS-B6.3), read from the declarations
 record of its declaring class (Class >> classSideDeclarations, the metaclass's { name. form } pairs)

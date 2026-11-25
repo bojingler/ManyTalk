@@ -6086,3 +6086,112 @@ failed); `cargo test -p manytalk` for the unit tests (127), `--test mcp` (18), `
 (40), `--test journal` (7) and `--test supervisor` (17); clippy for macOS and
 `x86_64-pc-windows-msvc`, rustdoc, rustfmt; `tools/plugin_check.py` (10 of 10); `manytalk lint
 corpus`; `tools/docs_check.py`; `cli_doc_check`; `web/embed.py --check`.
+
+## Implementation notes of slice WS-K43 (2026-11-25)
+
+Two findings of the TESSERA session (its finding 2 of 2026-11-24 22:56 and its observation of
+2026-11-25 00:4x): a class whose class side overrides `name` was stranded for the code tools, and
+`class_references` did not find code still bound to a removed class. No decision of the
+administrator was needed; the integrator chose to keep the override legal (D6) over refusing it
+before effect. Begun 2026-11-25 08:14 on main 31ed66a5; these notes 08:54.
+
+**What was built.**
+
+- **The defined name** (ADR-021 C.5, C.6; §28.6.6). `Behavior class >> nameOf: aBehavior`
+  answers the name a class was defined and bound under — its NAME slot's Symbol, `'Foo class'` for
+  its metaclass, what `Behavior >> name` answers — through the new primitive `behaviorNameOf`,
+  which takes the class as its argument and sends it nothing (the sibling of WS-MV3b's
+  `objectClassOf`; last in the kernel table, mt-tx's registry 281 with 152 transactional,
+  `corpus/PRIMITIVES.md`, a Level 0 guard as `objectClassOf` is). A selector on Behavior would
+  not do: the class's own class side could override it again. `Behavior >> name` and
+  `Metaclass >> name` stay as they were: what an application's `name` answers, and its
+  metaclass's after it, is its own business.
+- **The sweep**, in commits of its own. Every place where the code tools, the change records and
+  the files take a class's name reads it through `nameOf:`: ToolSession (`isRetiredClass:`, the
+  class lookups `classNamed:` and `classNamed:identityHash:`, `code.classes`' entries and
+  duplicates, `code.class`, `definitionOf:` and the export's headers and paths, `code.findClass`,
+  `code.references`, the replies' texts, the inspector's and the stack's `className`, the
+  headers' updates and stale checks), SourcesWriter (the class file's path, its header extras, the
+  warning), PackageManager (`isRetired:`, the removal's `removeKey:`, every result's `className`,
+  the rename check, the subclasses' names, the journal's prior state, `classesInPackage:`, the
+  selector index), `SystemChange`'s, `MethodSave`'s and `MethodRemoval`'s `className` (the
+  records' keys, D144's writers, the journal's lines and replay), SystemChangeNotifier,
+  CodeAspect's references, `Class`'s conflict checks and error texts, `Behavior >>
+  isCodeModifyingCaller:`, and `SystemDictionary >> classNamed:` and `allClasses`. The in-image
+  compiler too (a separate commit): ScopeAnalyser's `className` — the model's class, which the
+  assembling primitive compares with the class's NAME slot, so that a save into a class with the
+  override was refused "the model is compiled for …" — and its chain's names, BoundaryRules' and
+  Recompiler's sorts. McpEndpoint and the journal's host take the names the records carry, now
+  the defined ones; recovery reads the files, which carry them.
+- **The warning.** A save of a class-side `name` (`code.save`, `nameWarningsOf:in:`) and a
+  definition or a new version whose class side defines it (`code.defineClass`,
+  `addClassWarningsOf:into:`) warn that the class may answer another name than its defined one
+  and that the tools, the change records and the files go by the defined name. Never refused.
+- **Code bound to a removed class.** `code.references` (`class_references`) walks once
+  (`referencesTo:binding:`) and answers, beside the methods holding the name's bound binding, the
+  methods whose literal frame or a block's holds a retired binding of the name
+  (`isRetiredBinding:of:current:`: a `{ key. value }` binding of that key whose value is a class of
+  that defined name, other than the bound one), under `retired` — at most `limit`, each row with
+  `retiredVersion { name, version, identityHash }`, under which `describe_class` reads the
+  removed version —, `retiredTotal` and `retiredText`: saving such a method again with its source
+  rebinds it. The three keys come only when there are such methods; a name no class is bound to
+  is answered so too while a method holds a retired binding of it, `notFound` otherwise.
+  `code.removeClass` answers `retiredReferences` (and a warning when there are any) and
+  `code.defineClass` of a name another linked class had warns with their count and the fix
+  (`retiredReferencesText:of:bound:`). Nothing rebinds by itself (§28.6.2).
+- **How C.5 rebinds.** `classBind` (`mt_interp::primitives::system::class_bind`) rebinds a bound
+  name in place: the existing binding object takes the new class as its value (`rebind`). The
+  methods compiled before a new version hold that binding, so they refer to the new version and
+  are listed among the bound references — a new version leaves no retired binding. Only a removal
+  (`globalRemove`, which takes the table's entry out and leaves the binding its value) followed by
+  a definition (`prepare_global_binding`, a fresh binding) does. ADR-021 C.5 and C.6 say so now.
+- **Tests.** `ToolSessionTest >> testAClassWhoseClassSideOverridesNameIsEditedByItsDefinedName`
+  (defined with the override and a method under a sources writer: the reply's name, the warning,
+  no "no class named", the file's name and header, `code.classes` and `code.class` not retired,
+  the export, a save, the class-side `name` saved again with its warning, the override removed,
+  the class removed with `retiredReferences` 0; `nameOf:` of the class and its metaclass beside
+  their own `name`), `testAnswersTheMethodsBoundToARetiredVersionApart` (a method and a
+  class-side block naming the class; the removal's count and warning; the retired rows with the
+  removed version; the definition's warning; a bound reference beside them; `limit`; a method
+  saved again moved to the bound ones; a new version keeping them bound), the updated
+  `testAnswersTheReferencesToAClassThroughItsBlocks` (a removed class's referrer answered under
+  retired, `notFound` once none is left) and `testRemovesAClassWhichStaysListedRetired`;
+  `PackageManagerTest >> testTheManagerGoesByTheDefinedNameOfAClassThatOverridesName` (the
+  results, the records' className, `isRetired:`, `versionOf:`, `classNamesInPackage:`,
+  `classNamed:`, a method change, a header edit, the removal; `nameOf:`'s refusals);
+  `McpEndpointTest >> testClassReferencesShowsTheMethodsOfARemovedClassWithTheirFix` (over MCP:
+  `remove_class`'s count, `define_class`'s warning on the removed class's base,
+  `class_references`' retired list and text, a save again); `tests/journal.rs`'
+  `a_class_whose_class_side_overrides_name_is_written_recovered_and_replayed_by_its_defined_name`
+  (the file and warning, a crash recovered to the files with the class, the offered save
+  replayed onto it, the override and the class removed, the journal's records naming the class).
+
+**Departures and readings, each with its reason.**
+
+1. *`corpus/PRIMITIVES.md`, not `corpus/Web-Server/PRIMITIVES.md`.* The brief names the latter;
+   the kernel table's contract is the former, where `objectClassOf` is, and `interp.rs`' and
+   `level0.rs`' contract tests read it.
+2. *`Behavior class >> nameOf:` in Kernel-Objects*, beside `Behavior >> name`, rather than beside
+   `SystemChange class >> classOf:`: every package that names classes loads after
+   Kernel-Objects, and `Behavior nameOf: aClass` reads as what it answers. Its receiver is
+   `Behavior`, a kernel class whose class side the tools never let an application change.
+3. *The sweep reached past the brief's list* where the edit needed it: the in-image compiler (a
+   save into the class was refused without it), `SystemDictionary >> classNamed:` (SourcesWriter
+   finds the class to write by it) and `allClasses`, and the error texts of `Class` and `Behavior`
+   that a tool's refusal carries. Instantiation errors and `printOn:` are left to the class's own
+   `name`: they are the application's.
+4. *The removal's count is always answered* (`retiredReferences`, 0 included): "how many methods
+   refer to the class" has an answer when it is none. The references' retired keys come only when
+   there are any, so that a reply without them is what it was.
+5. *`code.defineClass` looks for retired references only when another linked class has the
+   name*: a name no other class was defined under has no retired binding, and the walk over every
+   method is spared to every ordinary definition.
+6. *Other reflective selectors stay as they are.* A class side may override `package`,
+   `category`, `comment`, `isClass` or `class` in the same way; the tools still send those. The
+   findings named `name`, the name is the class's identity for the tools, and the others decide
+   no lookup by themselves; left for a later slice should one strand a class.
+
+**Checks** (targeted, the Mac): Mcp-Server, Web-Tools, Web-Server and Kernel-Tests under both
+executors (1396 tests: 1379 passed, 17 skipped, each); mt-interp's primitive table and contract
+tests and mt-tx's registry test; `tests/journal.rs`' new test; `plugin_check --write` (the tools
+reference and the evals' table regenerated) and its check.

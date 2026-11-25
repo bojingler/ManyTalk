@@ -99,7 +99,10 @@ instances kept, so old values keep their class, domain and hash and no state mig
 step 5; Example07ValueVersions shows the application's migration). versionOf: answers a class's
 number among the versions of its name; isRetired: applies C.5's rule as written — the class's name
 is not bound to it, which a removed class and a class defined at run time and never bound meet
-too —, the rule ToolSession >> isRetiredClass: applies for the browser.
+too —, the rule ToolSession >> isRetiredClass: applies for the browser. Since slice WS-K43 I
+read a class's name through Behavior nameOf:, the name it was defined under, wherever I take it
+— isRetired:, the removal's removeKey:, the results' className, the selector index, the classes of
+a package —, never through name, which the class's own class side may override (D6).
 
 Removal and packages (C.6). A ClassRemoval refuses a class of the kernel's packages and a class
 with subclasses (the refusal names them), otherwise unbinds the name through Smalltalk removeKey:

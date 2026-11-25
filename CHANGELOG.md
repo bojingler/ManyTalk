@@ -559,6 +559,26 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- A class whose class side overrides `name` is browsed, edited, written to its file, removed and
+  recovered like any other (slice WS-K43; a finding of the TESSERA session). The tools named a
+  class by what its `name` answers, so one legal method made the class "retired" to
+  `describe_class` and `method_source`, its methods read-only and its file unwritten ("no class
+  named …"). Every place where the code tools, the change records, the journal, the files, the
+  Tonel export and the in-image compiler take a class's name now reads the name it was defined
+  under through `Behavior nameOf:` — the new primitive `behaviorNameOf`, which takes the class as
+  its argument and sends it nothing; the metaclass's is that name and ` class`. Saving or defining
+  a class-side `name` warns that the tools go by the defined name; what the application does with
+  its own `name` is its business (decision D6: never refused).
+- `class_references` finds the code still bound to a removed class (slice WS-K43; ADR-021 C.6,
+  §28.6.2, §28.6.6). A method compiled before `remove_class` keeps the removed class's binding,
+  and a class defined again under the name has a binding of its own, so such methods kept
+  referring to the old class while `class_references` of the new one answered none of them. They
+  are now answered apart, under `retired` with `retiredTotal`, each with the removed class's
+  `retiredVersion`, and a short text: saving the method again with its source rebinds it — nothing
+  rebinds it by itself. `remove_class` answers how many methods keep the removed class
+  (`retiredReferences`) and `define_class` of the name again warns with their count. A new version
+  (`newVersion: true`) rebinds the name's binding in place, so the code compiled before it refers
+  to the new version and is never retired.
 - A start by hand after a crash (`manytalk mcp --project . < /dev/null`) no longer ends the
   recovered session before a reply carried its offer (slice WS-RJ2; WS-CC2's finding): such a stop
   keeps the session, and the next start recovers to the same unit and offers the same entries.

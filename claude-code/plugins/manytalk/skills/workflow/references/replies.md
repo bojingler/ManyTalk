@@ -187,11 +187,23 @@ understand from the kernel, … Choose a selector of your own
  "text": "a descriptor-changing change of Square (fields, equalityKey, constraints): never applied to the existing class (§28.6.1); a new version applies it (§28.6.2)"}
 ```
 
-`remove_class` deletes no file:
+`remove_class` deletes no file, and counts the methods that still refer to the removed class
+(`retiredReferences`, a warning when there are any):
 
 ```json
-{"epoch": 9, "written": [],
+{"epoch": 9, "written": [], "retiredReferences": 0,
  "warnings": ["Shapes/Circle.class.st was not deleted: remove it by hand (the sources writer replaces files and deletes none)"]}
+```
+
+`class_references` answers, apart from the methods that refer to the class, those still compiled
+against a removed class of its name, each with the removed version; saving one again with its
+source rebinds it:
+
+```json
+{"name": "Circle", "total": 0, "from": 1, "limit": 100, "methods": [], "retiredTotal": 1,
+ "retired": [{"class": "ShapeCatalog", "side": "instance", "selector": "unit", "package": "Shapes",
+   "protocol": "accessing", "retiredVersion": {"name": "Circle", "version": 1, "identityHash": 1234}}],
+ "retiredText": "1 method refers to a retired version of Circle — a class of that name removed since, whose binding their compiled code keeps (section 28.6.2, 28.6.6) —, not to the class bound to Circle: save each again with its source to rebind it to the bound class (class_references lists them under retired)"}
 ```
 
 ## Testing

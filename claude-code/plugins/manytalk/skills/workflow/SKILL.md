@@ -182,6 +182,16 @@ Which tool for what:
 - **Removals delete no file.** The image's writer replaces files and deletes none: `remove_class`
   and `remove_package` answer a warning naming the file or directory to delete by hand; delete it
   (`git rm`). A class moved to another package leaves its old file, named the same way.
+- **Code that still names a removed class.** A method keeps the binding of the class it was
+  compiled against: after `remove_class` and a `define_class` of the name again it still refers
+  to the removed class, and nothing rebinds it by itself. `remove_class` answers how many
+  (`retiredReferences`), `define_class` of the name warns, and `class_references` lists them
+  apart under `retired`: save each again with its source (`method_source` for its base, then
+  `save_method`) to rebind it. A new version (`newVersion: true`) rebinds the name in place and
+  leaves none behind.
+- **A class-side `name`** answering another string is legal, but the tools, the files and the
+  change records go by the name the class was defined under, and the reply warns so; for a
+  display name a selector of its own (`label`) keeps the two apart.
 - **A write that failed** leaves the image's change in place, with a warning naming the file:
   saving again closes the gap. Check `git status` after a batch of changes.
 - **Files edited on disk while the server runs** — a hand edit, a checkout, your own `Edit` of a

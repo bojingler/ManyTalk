@@ -157,7 +157,7 @@ The methods that send a selector (by their literals: special and inlined selecto
 
 ### `class_references`
 
-The methods that refer to a class, a page at a time.
+The methods that refer to a class, a page at a time; apart, under retired, the methods still compiled against a removed class of that name, which saving them again with their source rebinds.
 
 - `class` (string; required): The class name.
 - `from` (integer; optional): Optional: the first, 1 by default.
@@ -227,7 +227,7 @@ Define a class from its Tonel header with its methods, change a header in place,
 
 ### `remove_class`
 
-Remove a class; the reply names its file to delete by hand. base is the base describe_class answered.
+Remove a class; the reply names its file to delete by hand and how many methods still refer to the removed class. base is the base describe_class answered.
 
 - `workspace` (string; required): The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.
 - `class` (string; required): The class name.

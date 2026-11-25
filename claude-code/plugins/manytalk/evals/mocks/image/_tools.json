@@ -444,7 +444,7 @@
     "readOnlyHint": true,
     "title": "Class references"
    },
-   "description": "The methods that refer to a class, a page at a time.",
+   "description": "The methods that refer to a class, a page at a time; apart, under retired, the methods still compiled against a removed class of that name, which saving them again with their source rebinds.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -781,7 +781,7 @@
     "readOnlyHint": false,
     "title": "Remove a class"
    },
-   "description": "Remove a class; the reply names its file to delete by hand. base is the base describe_class answered.",
+   "description": "Remove a class; the reply names its file to delete by hand and how many methods still refer to the removed class. base is the base describe_class answered.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
