@@ -1448,8 +1448,11 @@ fn serve_with(
     };
     // The token files (D.3), before the serving line, so that a script that read it finds them;
     // a supervised child's parent writes them and prints the line (ADR-035 J.6, slice WS-RJ2).
-    let stdin = stdin_kind();
-    if child.is_none() {
+    // A supervised child never asks what its standard input is: its demultiplexer reads the
+    // parent's pipe, and on Windows a query of a pipe's handle waits behind the synchronous read
+    // pending on it — the child hung there before it served (slice WS-MC4).
+    let stdin = child.is_none().then(stdin_kind);
+    if let Some(stdin) = stdin {
         let port = port_of(&url)
             .ok_or_else(|| "the server could not start: no port in its URL".to_string())?;
         // The writer says how to reach it, for a second process that serves the project
@@ -1464,7 +1467,7 @@ fn serve_with(
     let stop = match child {
         // The parent's `stop` line, or the end of its pipe.
         Some(child) => Some(Arc::clone(&child.stop)),
-        None => stdin.is_watched().then(watch_stdin),
+        None => stdin.is_some_and(StdinKind::is_watched).then(watch_stdin),
     };
     phase(crate::mcp::Phase::Serving);
     // ADR-021 D.5: from now on an unhandled error's report goes to the Transcript tool.
