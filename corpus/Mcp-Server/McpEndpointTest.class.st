@@ -598,6 +598,45 @@ McpEndpointTest >> testCodeToolsWriteOnTheirBaseAndReadsRegister [
 ]
 
 { #category : #'tests - code' }
+McpEndpointTest >> testClassReferencesShowsTheMethodsOfARemovedClassWithTheirFix [
+	"Slice WS-K43 (ADR-021 C.6; section 28.6.2, 28.6.6; TESSERA's observation of 2026-11-25): over MCP remove_class says how many methods still refer to the removed class, define_class of its name again — on the base describe_class answers for the removed class — warns with their count and the fix, and class_references shows them apart, under retired, with the short text that saving them again with their source rebinds them; save_method of one with its source moves it to the bound references."
+	| handle package name |
+	handle := self open: 'retired'.
+	package := self freshName: 'McpRetiredPackage'.
+	name := self freshName: 'McpRetired'.
+	self removeFixtureSelector: #mcpRefersRetired.
+	[ | header define defined var saved described removed again var references |
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
+	header := 'Class { #name : #' , name , ', #superclass : #IdentityObject, #category : ''' , package , ''' }'.
+	define := [ :aBase | self call: 'define_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'package' put: package asString; at: 'definition' put: header; at: 'base' put: aBase; yourself) ].
+	defined := define value: 'absent'.
+	self assert: (defined at: 'isError') == false description: (self text: defined).
+	saved := self save: 'mcpRefersRetired ^ ' , name in: handle base: 'absent'.
+	self assert: (saved at: 'isError') == false description: (self text: saved).
+	described := self structured: (self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: name asString; yourself)).
+	removed := self call: 'remove_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: name asString; at: 'base' put: (described at: 'base'); yourself).
+	self assert: (removed at: 'isError') == false description: (self text: removed).
+	self assert: 1 equals: ((self structured: removed) at: 'retiredReferences').
+	self assert: (((self structured: removed) at: 'warnings') anySatisfy: [ :each | each beginsWith: '1 method refers to a retired version of ' , name ]).
+	again := define value: ((self structured: (self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: name asString; yourself))) at: 'base').
+	self assert: (again at: 'isError') == false description: (self text: again).
+	self assert: (((self structured: again) at: 'warnings') anySatisfy: [ :each | (each beginsWith: '1 method refers to a retired version of ' , name) and: [ each includesSubstring: 'save each again with its source' ] ]).
+	references := self structured: (self call: 'class_references' arguments: (Dictionary new at: 'class' put: name asString; yourself)).
+	self assert: { 0. 1. 'mcpRefersRetired' } equals: { references at: 'total'. references at: 'retiredTotal'. (references at: 'retired') first at: 'selector' }.
+	self assert: ((references at: 'retiredText') includesSubstring: 'save each again with its source to rebind it').
+	saved := self save: 'mcpRefersRetired ^ ' , name in: handle base: (self baseOf: #mcpRefersRetired in: handle).
+	self assert: (saved at: 'isError') == false description: (self text: saved).
+	self assert: (Smalltalk at: name) == McpEndpointFixture new mcpRefersRetired.
+	references := self structured: (self call: 'class_references' arguments: (Dictionary new at: 'class' put: name asString; yourself)).
+	self assert: 1 equals: (references at: 'total').
+	self deny: (references includesKey: 'retired') ]
+		ensure: [
+			self removeFixtureSelector: #mcpRefersRetired.
+			(Smalltalk includesKey: name) ifTrue: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ] ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #'tests - code' }
 McpEndpointTest >> testAChangeMadeByEvaluationIsReportedAsNotWritten [
 	"F.3 (D119 question 6 (b)): a method an evaluation installs with addSelector:withMethod: is the image's alone — the next reply's notWritten and image_info's changesNotWritten list it, marked by evaluation with its workspace —, and a save through the tools takes it off the list."
 	| handle |

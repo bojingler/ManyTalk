@@ -26,7 +26,9 @@ subscribes withdraws its subscription, and the fixture's probes are removed afte
 class tests define their classes into packages of their own under fresh names and remove them.
 Since slice WS-E9.1 (ADR-022 J row 7) the selector index: implementorsOf: as a walk of the global
 table finds the implementors, as read-only values, and the index maintained in place by every
-change the manager applies, never walked again for one."
+change the manager applies, never walked again for one. Since slice WS-K43 a class whose class
+side overrides name is still its defined name (Behavior nameOf:) to the manager, its results and
+its records, from its definition to its removal."
 Class {
 	#name : #PackageManagerTest,
 	#superclass : #TestCase,
@@ -537,6 +539,41 @@ PackageManagerTest >> testAMethodChangeNamingNoBoundClassIsRefusedBeforeEffect [
 		self deny: (each includesSelector: #probe).
 		self deny: (each class includesSelector: #probe).
 		self assert: (each includesSelector: #kept) ].
+	self assert: #packageRemoved equals: (PackageManager apply: (PackageRemoval name: package)) kind
+]
+
+{ #category : #tests }
+PackageManagerTest >> testTheManagerGoesByTheDefinedNameOfAClassThatOverridesName [
+	"Slice WS-K43 (ADR-021 C.5, C.6; section 28.6.6; decision D6): a class whose class side overrides name is still its defined name to the manager and to its records. Behavior nameOf: answers the name the class was defined under, and its metaclass's with ' class', without a message to it (InvalidArgument for anything but a behavior); the definition's result and #classDefined name the class so, it is not retired, its package lists it, Smalltalk classNamed: finds it, a method change finds it and its record names it, its header edit is no rename, and its removal unbinds its defined name, #classRemoved naming it. Meanwhile the class answers its own name to the application, and its metaclass follows it."
+	| package name other var changes class var result |
+	package := self scratchPackageNamed: 'PMNamed'.
+	name := self freshName: 'PMNamed'.
+	other := name , 'Elsewhere'.
+	changes := self changesDuring: [
+		result := PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject, #category : ''PM'' }' comment: nil newVersion: false methods: { { #class. 'name ^ ''' , other , ''''. #accessing } }) ].
+	class := Smalltalk at: name.
+	self assert: other equals: class name.
+	self assert: other , ' class' equals: class class name.
+	self assert: name equals: (Behavior nameOf: class).
+	self assert: name , ' class' equals: (Behavior nameOf: class class).
+	self should: [ Behavior nameOf: 3 ] raise: InvalidArgument.
+	self should: [ Behavior nameOf: class new ] raise: InvalidArgument.
+	self assert: { #classDefined. name } equals: { result kind. result className }.
+	self assert: { name } equals: (changes collect: [ :each | each className ]) asArray.
+	self deny: (PackageManager isRetired: class).
+	self assert: 1 equals: (PackageManager versionOf: class).
+	self assert: { name } equals: (PackageManager classNamesInPackage: package).
+	self assert: (Smalltalk classNamed: name) == class.
+	changes := self changesDuring: [ result := PackageManager apply: (MethodSave className: name side: #instance source: 'probe ^ #named' category: #probing epoch: nil) ].
+	self assert: { #methodAdded. name } equals: { result kind. result className }.
+	self assert: { name } equals: (changes collect: [ :each | each className ]) asArray.
+	result := PackageManager apply: (ClassUpdate className: name definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject, #category : ''PM-Edited'' }' comment: 'edited').
+	self assert: { #classChanged. name } equals: { result kind. result className }.
+	changes := self changesDuring: [ result := PackageManager apply: (ClassRemoval className: name) ].
+	self assert: { #classRemoved. name } equals: { result kind. result className }.
+	self assert: { name } equals: (changes collect: [ :each | each className ]) asArray.
+	self deny: (Smalltalk includesKey: name).
+	self assert: (PackageManager isRetired: class).
 	self assert: #packageRemoved equals: (PackageManager apply: (PackageRemoval name: package)) kind
 ]
 
