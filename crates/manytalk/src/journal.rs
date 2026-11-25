@@ -586,9 +586,7 @@ impl Journal {
         match continued {
             None => {
                 // A new session: the writers of the session before (`previous/1`), if any.
-                let before = fs::read(journal.layout.previous().join("1").join("journal.jsonl"))
-                    .map(|bytes| read::read(&bytes))
-                    .unwrap_or_default();
+                let before = journal.session_before();
                 let writers = read::last_writers(&before, before.lines.len());
                 let record = journal.record_of(1, 0, "new", None, Value::Null, &notes, writers);
                 lock(&journal.state).record = record;
@@ -632,6 +630,15 @@ impl Journal {
         self.recover(&reading, unit, Reason::Rewind, force, pending)
     }
 
+    /// The session before's journal (`previous/1`) as read, empty when there is none or it does
+    /// not read: the writers its lines name are where this session's record of latest writers
+    /// starts (`read::last_writers`, `read::last_writers_after`).
+    fn session_before(&self) -> Reading {
+        fs::read(self.layout.previous().join("1").join("journal.jsonl"))
+            .map(|bytes| read::read(&bytes))
+            .unwrap_or_default()
+    }
+
     /// After a rewind that could not recover (`reason`): the record the next image reads says so,
     /// carrying `pending`, with the next numbers read from the journal, so that the session goes
     /// on over the files as they are.
@@ -641,7 +648,8 @@ impl Journal {
             .unwrap_or_default();
         let next_seq = reading.last_seq() + 1;
         let next_unit = self.next_unit(&reading);
-        let writers = read::last_writers(&reading, reading.lines.len());
+        let writers =
+            read::last_writers_after(&self.session_before(), &reading, reading.lines.len());
         let mut record = self.record_of(
             next_seq,
             next_unit,
@@ -811,7 +819,9 @@ impl Journal {
             .iter()
             .position(|line| line.kind == Kind::UnitClosed && line.unit == unit)
             .map_or(reading.lines.len(), |index| index + 1);
-        let writers = read::last_writers(reading, upto);
+        // Over the session before's (slice WS-MV7): a continued session's journal does not repeat
+        // them.
+        let writers = read::last_writers_after(&self.session_before(), reading, upto);
         let record = self.record_of(
             next_seq,
             next_unit,

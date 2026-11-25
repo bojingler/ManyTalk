@@ -861,6 +861,25 @@ pub fn last_writers(reading: &Reading, upto: usize) -> Vec<Value> {
     latest.into_values().collect()
 }
 
+/// [`last_writers`] of every line of `before`, the session before's journal, and then of the first
+/// `upto` lines of `reading`, this session's, the later where both name a target (slice WS-MV7, the
+/// administrator's decision D144): a session a crash continued or a rewind recovered keeps the
+/// writers of the session before its start, which its own journal does not repeat, so that the
+/// same Claude Code session's code is its own after the restart and another writer's stays
+/// another's.
+pub fn last_writers_after(before: &Reading, reading: &Reading, upto: usize) -> Vec<Value> {
+    let mut latest: BTreeMap<String, Value> = BTreeMap::new();
+    for value in last_writers(before, before.lines.len())
+        .into_iter()
+        .chain(last_writers(reading, upto))
+    {
+        if let Some(key) = value.get("key").and_then(Value::as_str) {
+            latest.insert(key.to_string(), value);
+        }
+    }
+    latest.into_values().collect()
+}
+
 /// A tools' code change's target key and its change record's kind.
 fn code_change_target(change: &Value) -> Option<(String, &'static str)> {
     match change.get("kind").and_then(Value::as_str)? {

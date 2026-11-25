@@ -6697,7 +6697,7 @@ customElements.define(''mt-changes'', MtChanges);
 
 { #category : #assets }
 WebAssets class >> mtApprovalsJs [
-	"web/mt-approvals.js, 11724 bytes, in 2 literals of at most 8192 bytes."
+	"web/mt-approvals.js, 16486 bytes, in 3 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-approvals>: the Approvals view and the banner over the tools (ADR-035 K.4 item 6 as
 // amended; the administrator''s decision D142; slice WS-MV3b).
@@ -6715,13 +6715,22 @@ WebAssets class >> mtApprovalsJs [
 // the tools says how many wait while any does, and Review opens the view; the view shows each
 // approval: its number, who asks (the workspace), the tool, the dialog''s text with the difference
 // of the two versions, how long it stays answerable, and its two choices — Replace and Keep, or
-// Accept the files and Keep. Operations (docs/web-tools.md):
-//   approvals.subscribe {}                       → { approvals }; events approval { kind: asked,
-//                                                  approval } | { kind: answered, approval,
+// Accept the files and Keep.
+//
+// Since slice WS-MV7 (the administrator''s decision D145) an overwrite asked for a Claude Code
+// session offers a third choice, "Replace, and don''t ask again for this session": a grant to that
+// session to replace other writers'' versions without asking while it works in this image — not the
+// image''s own code, which still asks. The view lists the grants in force under Standing grants,
+// each with Revoke, which ends it; a grant also ends with the session''s last workspace and with a
+// restart of the image. Operations (docs/web-tools.md):
+//   approvals.subscribe {}                       → { approvals, grants }; events approval { kind:
+//                                                  asked, approval } | { kind: answered, approval,
 //                                                  decision, session } | { kind: settled, approval,
-//                                                  how } | { kind: gap, lost }
-//   approvals.list      {}                       → { approvals }
+//                                                  how } | { kind: granted, grant } | { kind:
+//                                                  grantEnded, grant, how } | { kind: gap, lost }
+//   approvals.list      {}                       → { approvals, grants }
 //   approvals.answer    { approval, decision }   → { approval, decision }
+//   approvals.revoke    { grant }                → { grant }
 //
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): the classes live in
 // style.css under .mt-approvals-*. Every text from the image is set as textContent, never as
@@ -6749,6 +6758,13 @@ export function bannerText(count) {
     : `Claude asks your approval: ${count} changes wait for your answer`;
 }
 
+/** What a standing grant says (slice WS-MV7; D145): its session, who gave it and when. Pure. */
+export function grantText(grant) {
+  const session = typeof grant?.client === ''string'' ? grant.client : ''?'';
+  const by = typeof grant?.by === ''string'' ? ` · given ${grant.by === ''the dialog'' ? "in Claude Code''s dialog" : `in ${grant.by}`}` : '''';
+  return `Claude Code session ${session} replaces other writers'' versions without asking (not the image''s own code)${by}`;
+}
+
 /** The button label of a choice word: replace → Replace, accept → Accept the files, keep → Keep. Pure. */
 export function choiceLabel(word) {
   if (word === ''accept'') {
@@ -6760,11 +6776,17 @@ export function choiceLabel(word) {
 /** The pending approvals of this tab''s image, by number, kept from the approval events. */
 class ApprovalLog {
   #approvals = new Map();
+  #grants = new Map();
   events = new EventBus();
 
   /** Every approval kept, oldest first. */
   get approvals() {
     return [...this.#approvals.values()].sort((a, b) => a.approval - b.approval);
+  }
+
+  /** The grants in force (D145), oldest first. */
+  get grants() {
+    return [...this.#grants.values()].sort((a, b) => a.grant - b.grant);
   }
 
   get pendingCount() {
@@ -6782,27 +6804,33 @@ class ApprovalLog {
   async #subscribe() {
     try {
       const answer = await client.request(''approvals.subscribe'');
-      this.#replace(answer?.approvals);
+      this.#replace(answer?.approvals, answer?.grants);
     } catch {
       // No listener answers approvals (a session the page cannot subscribe): nothing to show.
-      this.#replace([]);
+      this.#replace([], []);
     }
   }
 
   async refresh() {
     try {
       const answer = await client.request(''approvals.list'');
-      this.#replace(answer?.approvals);
+      this.#replace(answer?.approvals, answer?.grants);
     } catch {
       // Kept as it was: the next attach subscribes again.
     }
   }
 
-  #replace(list) {
+  #replace(list, grants) {
     this.#approvals.clear();
     for (const each of Array.isArray(list) ? list : []) {
       if (Number.isInteger(each?.approval)) {
         this.#approvals.set(each.approval, { ...each });
+      }
+    }
+    this.#grants.clear();
+    for (const each of Array.isArray(grants) ? grants : []) {
+      if (Number.isInteger(each?.grant)) {
+        this.#grants.set(each.grant, { ...each });
       }
     }
     this.events.emit(''changed'');
@@ -6814,10 +6842,14 @@ class ApprovalLog {
     } else if (data.kind === ''answered'' && this.#approvals.has(data.approval)) {
       const kept = this.#approvals.get(data.approval);
       kept.state = ''answered'';
-      kept.decision = data.decision === ''yes'' ? kept.choices?.yes : kept.choices?.no;
+      kept.decision = data.decision === ''yes'' ? kept.choices?.yes : data.decision === ''grant'' ? kept.choices?.grant : kept.choices?.no;
       kept.answeredBy = data.session;
     } else if (data.kind === ''settled'') {
       this.#approvals.delete(data.approval);
+    } else if (data.kind === ''granted'' && Number.isInteger(data.grant?.grant)) {
+      this.#grants.set(data.grant.grant, { ...data.grant });
+    } else if (data.kind === ''grantEnded'') {
+      this.#grants.delete(data.grant);
     } else if (data.kind === ''gap'') {
       this.refresh();
       return;
@@ -6839,6 +6871,11 @@ class ApprovalLog {
     }
     return reply;
   }
+
+  /** The user''s Revoke of grant `number` (D145); answers the reply or throws. The grantEnded event removes it. */
+  async revoke(number) {
+    return client.request(''approvals.revoke'', { grant: number });
+  }
 }
 
 export const approvalLog = new ApprovalLog();
@@ -6846,7 +6883,8 @@ export const approvalLog = new ApprovalLog();
 // The banner over the tools (index.html''s #approvals-banner), in every view.
 const banner = document.getElementById(''approvals-banner'');
 const bannerLabel = document.getElementById(''approvals-banner-text'');
-const bannerReview = document.getElementById(''approvals-review'');
+'.
+		'const bannerReview = document.getElementById(''approvals-review'');
 const menuItem = document.getElementById(''menu-approvals'');
 
 function updateBanner() {
@@ -6869,6 +6907,8 @@ if (bannerReview) {
 class MtApprovals extends HTMLElement {
   #list = null;
   #note = null;
+  #grantsHeading = null;
+  #grantsList = null;
   #timer = 0;
   #offChanged = null;
   #errors = new Map();
@@ -6882,7 +6922,13 @@ class MtApprovals extends HTMLElement {
       this.#list = document.createElement(''ol'');
       this.#list.className = ''mt-list mt-approvals-list'';
       this.#list.setAttribute(''aria-label'', ''Pending approvals'');
-      this.append(this.#note, this.#list);
+      this.#grantsHeading = document.createElement(''h3'');
+      this.#grantsHeading.className = ''mt-approvals-grants-heading'';
+      this.#grantsHeading.textContent = ''Standing grants'';
+      this.#grantsList = document.createElement(''ol'');
+      this.#grantsList.className = ''mt-list mt-approvals-grants'';
+      this.#grantsList.setAttribute(''aria-label'', ''Standing grants'');
+      this.append(this.#note, this.#list, this.#grantsHeading, this.#grantsList);
     }
     this.#offChanged = approvalLog.events.on(''changed'', () => this.#render());
     this.#timer = setInterval(() => this.#tick(), TICK_MS);
@@ -6911,8 +6957,28 @@ class MtApprovals extends HTMLElement {
     }));
   }
 
-'.
-		'  /** Answers approval `number` with the choice word `decision`, as its button does. */
+  /** What the view shows of the grants: [{ grant, client, by, error? }]. */
+  get shownGrants() {
+    return approvalLog.grants.map((each) => ({
+      grant: each.grant,
+      client: each.client,
+      by: each.by,
+      error: this.#errors.get(`grant ${each.grant}`) ?? null,
+    }));
+  }
+
+  /** Revokes grant `number`, as its Revoke button does. */
+  async revoke(number) {
+    this.#errors.delete(`grant ${number}`);
+    try {
+      await approvalLog.revoke(number);
+    } catch (error) {
+      this.#errors.set(`grant ${number}`, `${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`);
+      this.#render();
+    }
+  }
+
+  /** Answers approval `number` with the choice word `decision`, as its button does. */
   async choose(number, decision) {
     this.#errors.delete(number);
     try {
@@ -6933,6 +6999,7 @@ class MtApprovals extends HTMLElement {
     if (this.#list === null) {
       return;
     }
+    this.#renderGrants();
     const approvals = approvalLog.approvals;
     if (approvals.length === 0) {
       const empty = document.createElement(''li'');
@@ -6942,6 +7009,38 @@ class MtApprovals extends HTMLElement {
       return;
     }
     this.#list.replaceChildren(...approvals.map((each) => this.#item(each)));
+  }
+
+  #renderGrants() {
+    const grants = approvalLog.grants;
+    this.#grantsHeading.hidden = grants.length === 0;
+    this.#grantsList.hidden = grants.length === 0;
+    this.#grantsList.replaceChildren(...grants.map((each) => {
+      const li = document.createElement(''li'');
+      li.className = ''mt-list-item mt-approvals-grant'';
+      li.dataset.grant = String(each.grant);
+      const text = document.createElement(''p'');
+      text.className = ''mt-approvals-grant-text'';
+      text.textContent = grantText(each);
+      const revoke = document.createElement(''button'');
+      revoke.type = ''button'';
+      revoke.className = ''mt-button'';
+      revoke.dataset.revoke = String(each.grant);
+      revoke.textContent = ''Revoke'';
+      revoke.title = ''End the grant: this session\''s next write over another writer\''s version asks again'';
+      revoke.addEventListener(''click'', () => this.revoke(each.grant));
+      const parts = [text, revoke];
+      const error = this.#errors.get(`grant ${each.grant}`);
+      if (error) {
+        const note = document.createElement(''p'');
+        note.className = ''mt-approvals-error'';
+        note.setAttribute(''role'', ''alert'');
+        note.textContent = error;
+        parts.push(note);
+      }
+      li.append(...parts);
+      return li;
+    }));
   }
 
   #item(each) {
@@ -6971,7 +7070,13 @@ class MtApprovals extends HTMLElement {
         status.dataset.expires = String(each.expiresAt);
         status.textContent = `answerable for ${timeLeftLabel(each.expiresAt - Date.now())}`;
       }
-      for (const [word, means] of [[each.choices?.yes, each.choices?.yesMeans], [each.choices?.no, each.choices?.noMeans]]) {
+      const offered = [[each.choices?.yes, each.choices?.yesMeans]];
+      if (typeof each.choices?.grant === ''string'') {
+        // D145 (slice WS-MV7): replace, and don''t ask again for this session.
+        offered.push([each.choices.grant, each.choices.grantMeans]);
+      }
+      offered.push([each.choices?.no, each.choices?.noMeans]);
+      for (const [word, means] of offered) {
         const button = document.createElement(''button'');
         button.type = ''button'';
         button.className = ''mt-button'';
@@ -6991,7 +7096,8 @@ class MtApprovals extends HTMLElement {
       const note = document.createElement(''p'');
       note.className = ''mt-approvals-error'';
       note.setAttribute(''role'', ''alert'');
-      note.textContent = error;
+'.
+		'      note.textContent = error;
       parts.push(note);
     }
     li.append(...parts);
@@ -11508,7 +11614,7 @@ customElements.define(''mt-system'', MtSystem);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 39396 bytes, in 5 literals of at most 8192 bytes."
+	"web/style.css, 39971 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
@@ -13424,6 +13530,35 @@ mt-inspector[data-busy="true"] * {
 .mt-approvals-error {
   margin: 6px 0 0;
   color: var(--mt-warn);
+}
+
+/* The grants in force (the administrator''s decision D145; slice WS-MV7): a Claude Code session that
+   replaces other writers'' versions without asking, each with Revoke. */
+.mt-approvals-grants-heading {
+  margin: 12px 0 6px;
+  font-size: 14px;
+}
+
+.mt-approvals-grants {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.mt-approvals-grant {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border: 1px dashed var(--mt-warn);
+  border-radius: 6px;
+}
+
+.mt-approvals-grant-text {
+  margin: 0;
+  flex: 1;
+  font-size: 13px;
 }
 
 /* Files changed on disk (ADR-035 K.8; slice WS-MV5): the bar above the status line and the Load from

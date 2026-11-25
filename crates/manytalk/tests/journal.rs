@@ -7,8 +7,9 @@
 //! detected before the next call, a code change refused, `rewind_image` rebuilds the image in
 //! place and answers in the client's era, and `replay_unit` undoes it; a line that does not
 //! validate stops the reading there and the journal from it on is set aside; the journal is
-//! owner-only; and `serve --project --mcp` keeps the journal from its start unit to its clean
-//! stop. Standard library only (ADR-007): JSON is matched as text.
+//! owner-only; `serve --project --mcp` keeps the journal from its start unit to its clean stop;
+//! and since slice WS-MV7 (D144) the same Claude Code session's code is its own after a restart.
+//! Standard library only (ADR-007): JSON is matched as text.
 
 mod common;
 
@@ -574,6 +575,93 @@ fn serve_with_a_project_and_mcp_keeps_the_journal_too() {
         "{journal}"
     );
     assert!(project.join("build/journal/units/0.json").is_file());
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+/// Opens a workspace for the Claude Code session `client` (`open_workspace`'s `client`; none
+/// without) and answers its handle.
+fn open_for(mcp: &mut Mcp, client: Option<&str>) -> String {
+    let arguments = client.map_or_else(|| "{}".to_string(), |c| format!(r#"{{"client":"{c}"}}"#));
+    let opened = mcp.call("open_workspace", &arguments);
+    opened
+        .split("\"workspace\":\"")
+        .nth(1)
+        .and_then(|rest| rest.get(..17))
+        .unwrap_or_else(|| panic!("no workspace: {opened}"))
+        .to_string()
+}
+
+/// A save of `source` on Integer under `*Shapes` through `workspace`, on the base its read answers.
+fn save_through(mcp: &mut Mcp, workspace: &str, source: &str) -> String {
+    let selector = source.split_whitespace().next().unwrap_or("").to_string();
+    let read = mcp.call(
+        "method_source",
+        &format!(
+            r#"{{"workspace":"{workspace}","class":"Integer","side":"instance","selector":"{selector}"}}"#
+        ),
+    );
+    let base = base_in(&read).unwrap_or_else(|| "absent".to_string());
+    mcp.call(
+        "save_method",
+        &format!(
+            r#"{{"workspace":"{workspace}","class":"Integer","side":"instance","source":{},"category":"*Shapes","base":"{base}"}}"#,
+            quoted(source)
+        ),
+    )
+}
+
+/// The administrator's decision D144 (slice WS-MV7): the writer of an MCP change is the Claude
+/// Code session that made it (`open_workspace`'s `client`), whose lines name it (`client`). After
+/// a clean stop and a new start — `claude --resume` starts the server again — a new workspace of
+/// the same session replaces the code it wrote with no question, the record of latest writers
+/// restored from the session before; a workspace of another session, and one that named no
+/// session, are asked (this client declares no elicitation: `approvalUnavailable`). After a crash
+/// the continued session, recovered to its start unit, keeps the session before's writers under
+/// its own (`read::last_writers_after`): the same session unasked, another one asked still.
+#[test]
+fn the_same_claude_code_session_replaces_its_own_code_after_a_restart_unasked() {
+    const SESSION: &str = "8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10";
+    const OTHER: &str = "0f1e2d3c-4b5a-4968-8776-655443322110";
+    let Some(project) = shapes("session") else {
+        return;
+    };
+    let extension = project.join("src/Shapes/Integer.extension.st");
+    let mut mcp = Mcp::start(&project);
+    let first = open_for(&mut mcp, Some(SESSION));
+    let saved = save_through(&mut mcp, &first, "isTiny ^ self < 3");
+    assert!(saved.contains(r#""isError":false"#), "{saved}");
+    mcp.stop();
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    assert!(
+        journal.contains(&format!(r#""client":"{SESSION}""#)),
+        "{journal}"
+    );
+
+    let mut mcp = Mcp::start(&project);
+    let resumed = open_for(&mut mcp, Some(SESSION));
+    let own = save_through(&mut mcp, &resumed, "isTiny ^ self < 4");
+    assert!(own.contains(r#""isError":false"#), "{own}");
+    let other = open_for(&mut mcp, Some(OTHER));
+    let asked = save_through(&mut mcp, &other, "isTiny ^ self < 5");
+    assert!(asked.contains("approvalUnavailable"), "{asked}");
+    let plain = open_for(&mut mcp, None);
+    let asked = save_through(&mut mcp, &plain, "isTiny ^ self < 5");
+    assert!(asked.contains("approvalUnavailable"), "{asked}");
+    assert!(read(&extension).contains("self < 4"));
+    mcp.kill();
+
+    let mut mcp = Mcp::start(&project);
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains(r#""reason":"crash""#), "{info}");
+    assert!(read(&extension).contains("self < 3"));
+    let after = open_for(&mut mcp, Some(SESSION));
+    let own = save_through(&mut mcp, &after, "isTiny ^ self < 6");
+    assert!(own.contains(r#""isError":false"#), "{own}");
+    let other = open_for(&mut mcp, Some(OTHER));
+    let asked = save_through(&mut mcp, &other, "isTiny ^ self < 7");
+    assert!(asked.contains("approvalUnavailable"), "{asked}");
+    assert!(read(&extension).contains("self < 6"));
+    mcp.stop();
     let _ = std::fs::remove_dir_all(&project);
 }
 

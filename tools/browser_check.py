@@ -737,7 +737,8 @@ def run_steps(cdp, summary):
 def run_approvals_steps(cdp, summary):
     """The Approvals view through a real click on its menu item (slice WS-MV3b; ADR-035 K.4 item 6
     as amended, D142): shown, its list saying that nothing waits, the banner over the tools hidden
-    and the menu item without a count — a plain serve asks no approval."""
+    and the menu item without a count — a plain serve asks no approval —, and since slice WS-MV7
+    (D145) no standing grant listed, the grants' heading hidden."""
     click_element(cdp, "document.querySelector('.mt-menu [data-view=\"approvals\"]')")
     wait_until(cdp, "!document.getElementById('view-approvals').hidden && document.querySelector('mt-approvals .mt-approvals-empty') !== null")
     result = json.loads(cdp.evaluate("""
@@ -745,10 +746,13 @@ def run_approvals_steps(cdp, summary):
                               empty: (document.querySelector('mt-approvals .mt-approvals-empty') || {}).textContent || null,
                               banner_hidden: document.getElementById('approvals-banner').hidden,
                               menu: document.getElementById('menu-approvals').textContent,
-                              pending: document.querySelector('mt-approvals').shown.length }))()
+                              pending: document.querySelector('mt-approvals').shown.length,
+                              grants: document.querySelector('mt-approvals').shownGrants.length,
+                              grants_hidden: document.querySelector('mt-approvals .mt-approvals-grants-heading').hidden }))()
     """))
     result["ok"] = (result["shown"] and result["empty"] == "Nothing waits for your approval."
-                    and result["banner_hidden"] is True and result["menu"] == "Approvals" and result["pending"] == 0)
+                    and result["banner_hidden"] is True and result["menu"] == "Approvals" and result["pending"] == 0
+                    and result["grants"] == 0 and result["grants_hidden"] is True)
     summary["approvals"] = result
 
 def wait_for_devtools():
