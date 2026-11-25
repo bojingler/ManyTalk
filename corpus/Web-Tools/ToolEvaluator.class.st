@@ -30,12 +30,18 @@ ToolEvaluator >> evaluationCell: aControlReferenceOrNil [
 ToolEvaluator >> answer: aRequestText [
 	"One forwarded request, handled in this turn: the reply as JSON text, exactly one per request. Since slice WS-MC1a an MCP workspace's evaluator records its turn's pid in the control cell's third cell for every request, an inspection's too (recordingTurn:), so that a request that does not answer — a printOn: that never returns — is cancelled as an evaluation is (ADR-035 E.4)."
 	replies := OrderedCollection new.
-	(control notNil and: [ control size >= 4 ])
-		ifTrue: [ self recordingTurn: [ self handleText: aRequestText ] ]
-		ifFalse: [ self handleText: aRequestText ].
-	^ replies isEmpty
-		ifTrue: [ self errorText: nil tag: 'unavailable' text: 'the evaluator answered nothing' ]
-		ifFalse: [ replies first ]
+	"Since slice WS-MV6 every request runs as my session's evaluation (asEvaluationDo:): an
+	inspection prints and reads the objects evaluations left, whose methods then change code as
+	the evaluation's — a workspace's checked at the install point (D143) — rather than as nobody's."
+	self asEvaluationDo: [
+		(control notNil and: [ control size >= 4 ])
+			ifTrue: [ self recordingTurn: [ self handleText: aRequestText ] ]
+			ifFalse: [ self handleText: aRequestText ] ].
+	replies isEmpty ifTrue: [ ^ self errorText: nil tag: 'unavailable' text: 'the evaluator answered nothing' ].
+	"Only a String crosses back, told by its class (slice WS-MV6)."
+	^ (SystemChange isPlainText: replies first)
+		ifTrue: [ SystemChange freshText: replies first ]
+		ifFalse: [ self errorText: nil tag: 'unavailable' text: (SystemChange plainText: replies first what: 'the evaluator''s reply') ]
 ]
 
 { #category : #replying }
@@ -54,6 +60,7 @@ ToolEvaluator >> shareActorsThrough: aSharedReference [
 ToolEvaluator >> shareActor: anActorReference [
 	"Hand the front process the reference of an actor I keep (keepActor:control:), unless its queue is full — it takes them within a poll slice —: a reference crosses every boundary, the control does not (owner-bound, and mine)."
 	(actorQueue isNil or: [ actorQueue isFull ]) ifTrue: [ ^ self ].
+	(Behavior classOf: anActorReference) == ActorReference ifFalse: [ ^ self ].
 	actorQueue nextPut: anActorReference
 ]
 

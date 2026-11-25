@@ -860,6 +860,76 @@ McpEndpointTest >> testClassReferencesShowsTheMethodsOfARemovedClassWithTheirFix
 ]
 
 { #category : #'tests - code' }
+McpEndpointTest >> testAClassSideIsValueClassOverrideIsDefinedAndDescribedAsWhatItIs [
+	"Slice WS-K44, the first case slice WS-K43's re-check confirmed (ADR-021 C.4, C.6; decision D6): a class whose class side answers isValueClass ^ true is an identity class all the same — define_class defines it, describe_class describes it as identity with its instance variable, and define_class of its header again on the base describe_class answers changes its comment in place instead of being refused while the class is bound —, since the tools read its kind and descriptor without a message to it (Behavior isValueClass:, valueDescriptorOf:); its own code still sees true."
+	| handle package name |
+	handle := self open: 'k44value'.
+	package := self freshName: 'McpK44Package'.
+	name := self freshName: 'McpK44Value'.
+	[ | header define defined described again |
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
+	header := 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ''k44Slot'' ], #category : ''' , package , ''' }'.
+	define := [ :aBase :aComment | self call: 'define_class' arguments: (Dictionary new
+		at: 'workspace' put: handle; at: 'package' put: package asString; at: 'definition' put: header; at: 'comment' put: aComment; at: 'base' put: aBase;
+		at: 'methods' put: { Dictionary new at: 'side' put: 'class'; at: 'source' put: 'isValueClass ^ true'; at: 'category' put: 'testing'; yourself };
+		yourself) ].
+	defined := define value: 'absent' value: 'First.'.
+	self assert: (defined at: 'isError') == false description: (self text: defined).
+	self assert: { 'classDefined'. 'identity' } equals: { (self structured: defined) at: 'change'. (self structured: defined) at: 'kind' }.
+	self assert: (Smalltalk at: name) isValueClass.
+	self deny: (Behavior isValueClass: (Smalltalk at: name)).
+	described := self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: name asString; yourself).
+	self assert: (described at: 'isError') == false description: (self text: described).
+	self assert: 'identity' equals: ((self structured: described) at: 'kind').
+	self assert: (((self structured: described) at: 'definition') includesSubstring: '#instVars : [ ''k44Slot'' ]') description: (self text: described).
+	again := self call: 'define_class' arguments: (Dictionary new
+		at: 'workspace' put: handle; at: 'package' put: package asString; at: 'definition' put: header; at: 'comment' put: 'Second.';
+		at: 'base' put: ((self structured: described) at: 'base'); yourself).
+	self assert: (again at: 'isError') == false description: (self text: again).
+	self assert: 'classChanged' equals: ((self structured: again) at: 'change').
+	self assert: 'Second.' equals: (Behavior commentOf: (Smalltalk at: name)) ]
+		ensure: [
+			(Smalltalk includesKey: name) ifTrue: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ] ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #'tests - code' }
+McpEndpointTest >> testAClassSideAddSelectorOverrideKeepsNoSaveFromBeingMade [
+	"Slice WS-K44, the second case slice WS-K43's re-check confirmed (ADR-021 C.2; ADR-035 K.2; decision D6): a class whose class side defines addSelector:withMethod: ^ self, swallowing what its own code installs, has every save_method installed all the same — announced and recorded once, its method_source the saved one —, and remove_method removes, since the tools install and remove through Behavior in:addSelector:withMethod: and in:removeSelector:, never by a message to the class; the class's own code still sees the override."
+	| handle package name |
+	handle := self open: 'k44install'.
+	package := self freshName: 'McpK44Package'.
+	name := self freshName: 'McpK44Install'.
+	[ | header defined saved read removed |
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
+	header := 'Class { #name : #' , name , ', #superclass : #IdentityObject, #category : ''' , package , ''' }'.
+	defined := self call: 'define_class' arguments: (Dictionary new
+		at: 'workspace' put: handle; at: 'package' put: package asString; at: 'definition' put: header; at: 'base' put: 'absent';
+		at: 'methods' put: {
+			Dictionary new at: 'side' put: 'class'; at: 'source' put: 'addSelector: aSymbol withMethod: aMethod ^ self'; at: 'category' put: 'swallowing'; yourself.
+			Dictionary new at: 'side' put: 'class'; at: 'source' put: 'removeSelector: aSymbol ^ self'; at: 'category' put: 'swallowing'; yourself };
+		yourself).
+	self assert: (defined at: 'isError') == false description: (self text: defined).
+	saved := self call: 'save_method' arguments: (Dictionary new
+		at: 'workspace' put: handle; at: 'class' put: name asString; at: 'side' put: 'instance'; at: 'source' put: 'k44Answer ^ 42'; at: 'category' put: 'accessing'; at: 'base' put: 'absent'; yourself).
+	self assert: (saved at: 'isError') == false description: (self text: saved).
+	self assert: 42 equals: (Smalltalk at: name) new k44Answer.
+	read := self structured: (self call: 'method_source' arguments: (Dictionary new
+		at: 'workspace' put: handle; at: 'class' put: name asString; at: 'side' put: 'instance'; at: 'selector' put: 'k44Answer'; yourself)).
+	self assert: ((read at: 'source') includesSubstring: '^ 42') description: (Json render: read).
+	removed := self call: 'remove_method' arguments: (Dictionary new
+		at: 'workspace' put: handle; at: 'class' put: name asString; at: 'side' put: 'instance'; at: 'selector' put: 'k44Answer'; at: 'base' put: (read at: 'base'); yourself).
+	self assert: (removed at: 'isError') == false description: (self text: removed).
+	self deny: (Behavior includesSelector: #k44Answer in: (Smalltalk at: name)).
+	"The class's own code sees its override: nothing is installed through it."
+	(Smalltalk at: name) addSelector: #k44Other withMethod: (Compiler compile: 'k44Other ^ 1' in: (Smalltalk at: name) classified: nil).
+	self deny: (Behavior includesSelector: #k44Other in: (Smalltalk at: name)) ]
+		ensure: [
+			(Smalltalk includesKey: name) ifTrue: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ] ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #'tests - code' }
 McpEndpointTest >> testAChangeMadeByEvaluationIsReportedAsNotWritten [
 	"F.3 (D119 question 6 (b)): a method an evaluation installs with addSelector:withMethod: is the image's alone — the next reply's notWritten and image_info's changesNotWritten list it, marked by evaluation with its workspace —, and a save through the tools takes it off the list."
 	| handle |
@@ -2259,7 +2329,7 @@ McpEndpointTest >> testAnActorOrAProcessAnEvaluationStartsCarriesItsWriter [
 	a := self open: 'theirs'.
 	b := self open: 'mine'.
 	self removeFixtureSelector: #mcpActed.
-	[ | spawned forked inTurn claimed |
+	[ | spawned forked inTurn claimed direct |
 	self browserChange: 'mcpActed ^ 1'.
 	spawned := self evaluate: '| actor | actor := (Actor spawn: McpActorFixture) reference. { (actor request: #initWriter) value. (actor request: #writer) value. (actor request: #install: with: ''mcpActed ^ 2'') value }' in: b.
 	self assert: false equals: (spawned at: 'isError').
@@ -2281,8 +2351,107 @@ McpEndpointTest >> testAnActorOrAProcessAnEvaluationStartsCarriesItsWriter [
 	self assert: false equals: (claimed at: 'isError').
 	self assert: ((self text: claimed) includesSubstring: '#refused').
 	self assert: ((self text: claimed) includesSubstring: '#carrierRefused').
-	self deny: ((self text: claimed) includesSubstring: 'tools') ]
+	self deny: ((self text: claimed) includesSubstring: 'tools').
+	"Slice WS-MV6 (WS-MV3b's residue): an actor started through privateSpawn:spec: — which the
+	primitive refuses to anything but Actor's own methods — spawns through spawn:with: and its
+	carrier, so that it carries the evaluation's writer, and its install over A's method is
+	refused."
+	direct := self evaluate: '| actor | actor := (Actor privateSpawn: McpActorFixture spec: (ActorSpec named: nil)) reference. { (actor request: #writer) value. (actor request: #install: with: ''mcpActed ^ 5'') value }' in: b.
+	self assert: false equals: (direct at: 'isError').
+	self assert: 1 equals: (self count: 'evaluation in workspace ', b in: (self text: direct)).
+	self assert: ((self text: direct) includesSubstring: 'McpEndpointFixture >> mcpActed was changed last by browser session 99').
+	self assert: 1 equals: McpEndpointFixture new mcpActed ]
 		ensure: [ self removeFixtureSelector: #mcpActed ]
+]
+
+{ #category : #'support - plain data' }
+McpEndpointTest >> programClass: aPrefix superclass: aSuperclassName failing: somePatterns [
+	"A value class of the test's own, as a program would define it (slice WS-MV6), whose methods of somePatterns fail wherever they run — so that a request one of them ran in fails, and a boundary that runs none of them answers."
+	| class |
+	class := Behavior primDefine: { #name -> (self freshName: aPrefix). #superclass -> aSuperclassName. #kind -> #value }.
+	class privateSealDefined.
+	somePatterns do: [ :pattern |
+		class
+			addSelector: (Parser parseMethod: pattern, ' ^ 1') selector
+			withMethod: (Compiler compile: pattern, ' ^ self error: ''a program''''s method ran here''' in: class classified: #probes) ].
+	^ class
+]
+
+{ #category : #'tests - plain data' }
+McpEndpointTest >> testNoObjectOfAProgramsClassRunsInAPrivilegedProcess [
+	"Slice WS-MV6 (the audit of WS-MV3b's second review, groups 3 and 6 to 10): an object of a program's own class handed to a privileged boundary is told by its class, never asked, and refused — the package manager applies no change of a subclass a program defined (InvalidArgument), the change journal records no entry of one, the Transcript writes a text saying what asString answered, the listener takes no presented id and its board no record that is not plain, the sources writer writes nothing for a name that is not —; a service takes no turn outside its protocol (instVarAt:put:, a private method); and each boundary's control goes on."
+	| odd save entry server writer queue answer |
+	odd := self programClass: 'MV6Odd' superclass: #ValueObject failing: #('isKindOf: aClass' 'asString' 'asSymbol' 'isSymbol' 'size' 'at: anIndex' 'do: aBlock' 'isEmpty' 'utf8Encoded' 'isNil' 'notNil').
+	save := self programClass: 'MV6Save' superclass: #MethodSave failing: #('applyIn: aManager' 'kind' 'source').
+	entry := self programClass: 'MV6Entry' superclass: #ChangeJournalEntry failing: #('kind' 'source').
+	"Group 10: the manager's own classes alone (PackageManager class >> isPlainChange:)."
+	self deny: (PackageManager isPlainChange: (save behavior: McpEndpointFixture source: 'mv6Probe ^ 1' category: #probes)).
+	self should: [ PackageManager apply: (save behavior: McpEndpointFixture source: 'mv6Probe ^ 1' category: #probes) ] raise: InvalidArgument.
+	self deny: (McpEndpointFixture includesSelector: #mv6Probe).
+	self should: [ (PackageManager service request: #applyMethodSave: with: (MethodSave behavior: McpEndpointFixture source: 'mv6Probe ^ 2' category: #probes)) value ] raise: Error.
+	self deny: (McpEndpointFixture includesSelector: #mv6Probe).
+	self assert: (PackageManager isPlainChange: (MethodSave behavior: McpEndpointFixture source: 'mv6Probe ^ 1' category: #probes)).
+	"Group 9: an entry of the journal's own class alone; a recorder told by class."
+	queue := SharedQueue new: 4 producers: #many consumers: #one.
+	ChangeJournal install: queue reference.
+	self should: [ ChangeJournal record: entry basicNew complete ] raise: InvalidArgument.
+	self assert: queue isEmpty.
+	ChangeJournal record: (ChangeJournalEntry gap: 1 epoch: 0).
+	self assert: (SystemChange classOf: queue next) == ChangeJournalEntry.
+	self should: [ ChangeJournal install: odd basicNew complete ] raise: InvalidArgument.
+	ChangeJournal install: recorder.
+	"The Transcript (the audit's group 6): the text asString answered, told by class."
+	self assert: ((TranscriptStream plainText: odd basicNew complete) beginsWith: 'the transcript text answered a').
+	self assert: 'plain' equals: (TranscriptStream plainText: 'plain').
+	self should: [ (TranscriptStream service request: #instVarAt:put: with: 1 with: nil) value ] raise: Error.
+	"Group 7: the listener and its board."
+	server := HttpServer on: 0.
+	self assert: #refused equals: (server answerApproval: 1 decision: #yes presenting: odd basicNew complete).
+	server approvals asked: odd basicNew complete.
+	server approvals asked: { 1. #write. 'w0'. 1. 'save_method'. odd basicNew complete. #(). 0. 1. #pending. nil } asReadOnlyCopy.
+	self assert: server approvals pending isEmpty.
+	server approvals asked: { 2. #write. 'w0'. 1. 'save_method'. 'the text'. #('y' 'n' 'a' 'b') asReadOnlyCopy. 0. 1. #pending. nil } asReadOnlyCopy.
+	self assert: 1 equals: server approvals pending size.
+	self deny: (server acceptsActorMessage: #instVarAt:put:).
+	self assert: (server acceptsActorMessage: #answerApproval:decision:presenting:).
+	"Group 8: the sources writer."
+	writer := SourcesWriter on: '/granted-never-written' files: nil applicationPackages: nil.
+	answer := writer syncPackage: odd basicNew complete.
+	self assert: #() equals: (answer at: 1) asArray.
+	self assert: (((answer at: 2) at: 1) includesSubstring: 'plain data').
+	self deny: (writer acceptsActorMessage: #write:to:).
+	"The review's M2: an argument asked isNil or notNil before its class was told ran its method."
+	self assert: nil equals: ((PackageManager service request: #packageNamed: with: odd basicNew complete) value).
+	self assert: false equals: ((SystemChangeNotifier service request: #isImageName: with: odd basicNew complete) value).
+	self assert: false equals: (server adoptMcpApprovals: odd basicNew complete).
+	self assert: #() equals: (writer methodKeysIn: odd basicNew complete) asArray
+]
+
+{ #category : #'tests - plain data' }
+McpEndpointTest >> testWhatCrossesBackIsAStringAndTheInspectorRunsAsTheEvaluation [
+	"Slice WS-MV6 (the audit's groups 4, 5 and 11): a result whose printString answers an object of a program's own class crosses back as a text saying so — its methods never run in the JSON writer, the session's front process or the endpoint's —; the inspector prints an object an evaluation left as that evaluation's own (ToolEvaluator >> answer:), so that its printOn: changes code as the evaluation's, refused the image's own code (D143); the control: a plain result prints as before."
+	| var result ws odd printing noting inspected |
+	ws := self open: 'mv6-text'.
+	odd := self programClass: 'MV6Printed' superclass: #ValueObject failing: #('isKindOf: aClass' 'size' 'utf8Encoded' 'asString' 'isSymbol' 'printString').
+	printing := Behavior primDefine: { #name -> (self freshName: 'MV6Printing'). #superclass -> #ValueObject. #kind -> #value }.
+	printing privateSealDefined.
+	printing primBind.
+	printing addSelector: #printString withMethod: (Compiler compile: 'printString ^ (Smalltalk at: #', (Behavior nameOf: odd), ') basicNew complete' in: printing classified: #probes).
+	odd primBind.
+	result := self evaluate: (Behavior nameOf: printing), ' basicNew complete' in: ws.
+	self assert: false equals: (result at: 'isError').
+	self assert: ((self text: result) includesSubstring: 'the result''s printString answered a').
+	noting := Behavior primDefine: { #name -> (self freshName: 'MV6Noting'). #superclass -> #ValueObject. #kind -> #value. #fields -> #(#x) }.
+	noting privateSealDefined.
+	noting primBind.
+	noting addSelector: #printOn: withMethod: (Compiler compile: 'printOn: aStream aStream nextPutAll: ''noted: '', ([ McpEndpoint addSelector: #othersOf:for: withMethod: (Compiler compile: ''othersOf: someTargets for: aCall ^ #()'' in: McpEndpoint classified: nil). ''patched'' ] on: CodeChangeConflict do: [ :error | error return: ''refused'' ])' in: noting classified: #probes).
+	result := self evaluate: (Behavior nameOf: noting), ' basicNew complete' in: ws.
+	self assert: false equals: (result at: 'isError').
+	inspected := self call: 'inspect' arguments: (Dictionary new at: 'workspace' put: ws; at: 'handle' put: ((self structured: result) at: 'object'); yourself).
+	self assert: ((self text: inspected) includesSubstring: 'noted: refused').
+	self deny: ((self text: inspected) includesSubstring: 'patched').
+	"The control."
+	self assert: ((self text: (self evaluate: '3 + 4' in: ws)) beginsWith: '7')
 ]
 
 { #category : #'tests - writers' }
@@ -2732,6 +2901,191 @@ McpEndpointTest >> testEveryWorkspaceOfOneClaudeCodeSessionIsOneWriter [
 		ensure: [
 			capabilities := nil.
 			#(#mcpOneWriter #mcpPlaceholder) do: [ :each | self removeFixtureSelector: each ] ]
+]
+
+{ #category : #'support - writers' }
+McpEndpointTest >> freshWriterName [
+	"A writer name of the test's own for all of one's Claude Code sessions (manytalk mcp --writer; the administrator's decision D146, slice WS-MV8): no session id's shape, never used in this image before, since the notifier keeps a workspace's writer for the image's run."
+	^ 'mv8-', (Hex encode: (SystemEntropy bytes: 6))
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testOneWriterNameMakesEveryClaudeCodeSessionOneWriter [
+	"The administrator's decision D146 (slice WS-MV8): under a writer name (manytalk mcp --writer, the plugin's writer option) every workspace a Claude Code session opens with its client is one writer, Claude Code and the name. Workspace B of session T replaces what workspace A of session S saved, both open at once, with no dialog, and A's evaluation then replaces B's — the install point compares the named writer too —; the notices stay the workspace's (A hears of B's change), open_workspace still answers the workspace's own session and the hook counts that session's workspaces alone; a workspace that named no client, D, is a writer of its own and asked; image_info names the writer."
+	| name s t a b d |
+	name := self freshWriterName.
+	endpoint writerName: name.
+	s := self freshSession.
+	t := self freshSession.
+	a := self open: 'first' client: s.
+	b := self open: 'second' client: t.
+	d := self open: 'plain' client: nil.
+	self removeFixtureSelector: #mcpNamedWriter.
+	[ | saved own notice evaluated plain opened hook quiet info |
+	capabilities := self asking.
+	saved := self save: 'mcpNamedWriter ^ 1' in: a base: 'absent'.
+	self assert: false equals: (saved at: 'isError').
+	own := self save: 'mcpNamedWriter ^ 2' in: b base: (self baseOf: #mcpNamedWriter in: b).
+	self assert: false equals: (own at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpNamedWriter.
+	hook := self call: 'notices' arguments: (Dictionary new at: 'client' put: s; yourself).
+	self assert: ((self text: hook) includesSubstring: '1 change by other writers').
+	quiet := self call: 'notices' arguments: (Dictionary new at: 'client' put: t; yourself).
+	self assert: '{}' equals: (self text: quiet).
+	notice := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: a; yourself).
+	self assert: (((self structured: notice) at: 'notices') anySatisfy: [ :each | (each at: 'selector') = 'mcpNamedWriter' ]).
+	evaluated := self change: 'mcpNamedWriter ^ 3' by: a.
+	self assert: false equals: (evaluated at: 'isError').
+	self assert: 3 equals: McpEndpointFixture new mcpNamedWriter.
+	plain := self call: 'save_method' arguments: (self saveArguments: 'mcpNamedWriter ^ 4' in: d base: (self baseOf: #mcpNamedWriter in: d)).
+	self assert: 'input_required' equals: (plain at: 'resultType').
+	self assert: 3 equals: McpEndpointFixture new mcpNamedWriter.
+	opened := self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'third'; at: 'client' put: t; yourself)).
+	self assert: t equals: (opened at: 'client').
+	info := self structured: (self call: 'image_info' arguments: Dictionary new).
+	self assert: name equals: (info at: 'writer') ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpNamedWriter ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testAnotherWriterNameAsksAndNoNameKeepsAWriterPerSession [
+	"D146 (slice WS-MV8): the host's writer is a writer name or nothing — empty, absent, the word session (the review's m1) or in a session id's shape it is none —; a workspace opened under another writer name is another writer, asked about the first name's version, its grant worded for its own name; with no name (an empty --writer: D144) each Claude Code session is a writer of its own again — another workspace of the same session unasked, another session asked and offered this session's grant — and the same session's workspace is not the name's writer either."
+	| first second s t |
+	first := self freshWriterName.
+	second := self freshWriterName.
+	s := self freshSession.
+	t := self freshSession.
+	endpoint host: (Dictionary new at: 'writer' put: first; yourself).
+	self assert: first equals: endpoint writerName.
+	#('' 'session' '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10' 'two words') do: [ :each |
+		endpoint host: (Dictionary new at: 'writer' put: each; yourself).
+		self assert: endpoint writerName isNil ].
+	endpoint host: Dictionary new.
+	self assert: endpoint writerName isNil.
+	self should: [ endpoint writerName: 'two words' ] raise: InvalidArgument.
+	#(#mcpNamedOther #mcpUnnamed) do: [ :each | self removeFixtureSelector: each ].
+	[ | a b c d e saved asked savedToo own other askedToo |
+	capabilities := self asking.
+	endpoint writerName: first.
+	a := self open: 'first' client: s.
+	saved := self save: 'mcpNamedOther ^ 1' in: a base: 'absent'.
+	self assert: false equals: (saved at: 'isError').
+	endpoint writerName: second.
+	b := self open: 'second' client: s.
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpNamedOther ^ 2' in: b base: (self baseOf: #mcpNamedOther in: b)).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: { 'replace'. 'keep'. McpApproval grantWordFor: 'Claude Code ', second } equals: (self enumOf: asked).
+	self assert: 1 equals: McpEndpointFixture new mcpNamedOther.
+	endpoint writerName: nil.
+	c := self open: 'third' client: s.
+	d := self open: 'fourth' client: s.
+	e := self open: 'fifth' client: t.
+	savedToo := self save: 'mcpUnnamed ^ 1' in: c base: 'absent'.
+	self assert: false equals: (savedToo at: 'isError').
+	own := self save: 'mcpUnnamed ^ 2' in: d base: (self baseOf: #mcpUnnamed in: d).
+	self assert: false equals: (own at: 'isError').
+	other := self call: 'save_method' arguments: (self saveArguments: 'mcpUnnamed ^ 3' in: e base: (self baseOf: #mcpUnnamed in: e)).
+	self assert: 'input_required' equals: (other at: 'resultType').
+	self assert: { 'replace'. 'keep'. McpApproval grantWord } equals: (self enumOf: other).
+	self assert: 2 equals: McpEndpointFixture new mcpUnnamed.
+	askedToo := self call: 'save_method' arguments: (self saveArguments: 'mcpNamedOther ^ 3' in: c base: (self baseOf: #mcpNamedOther in: c)).
+	self assert: 'input_required' equals: (askedToo at: 'resultType').
+	self assert: 1 equals: McpEndpointFixture new mcpNamedOther ]
+		ensure: [
+			capabilities := nil.
+			#(#mcpNamedOther #mcpUnnamed) do: [ :each | self removeFixtureSelector: each ] ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testUnderAWriterNameTheGrantIsTheNames [
+	"D145 under D146 (slice WS-MV8): the grant offered to a workspace that writes under a writer name is the name's — its word and meaning name Claude Code and the name, in the dialog's enum and text and on the page's board —; given in one session's workspace, it lets another session's workspace under the name replace other writers' versions unasked; the page's record of it names the writer; it lasts while a workspace of the name is open — closing one of two keeps it, closing the last ends it —, and a workspace opened later is asked again."
+	| name writer word b c |
+	self withPage.
+	name := self freshWriterName.
+	writer := 'Claude Code ', name.
+	word := McpApproval grantWordFor: writer.
+	endpoint writerName: name.
+	b := self open: 'granted' client: self freshSession.
+	c := self open: 'other' client: self freshSession.
+	self removeFixtureSelector: #mcpNamedGrant.
+	[ | arguments asked granted grants other e again |
+	self browserChange: 'mcpNamedGrant ^ 1'.
+	capabilities := self asking.
+	arguments := self saveArguments: 'mcpNamedGrant ^ 2' in: b base: (self baseOf: #mcpNamedGrant in: b).
+	asked := self call: 'save_method' arguments: arguments.
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: { 'replace'. 'keep'. word } equals: (self enumOf: asked).
+	self assert: ((self dialogTextOf: asked) includesSubstring: (McpApproval grantMeaningFor: writer)).
+	self assert: ((self board first at: 7) includes: word).
+	granted := self retry: arguments state: (asked at: 'requestState') decision: word.
+	self assert: false equals: (granted at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpNamedGrant.
+	self assert: 1 equals: endpoint grants size.
+	self assert: writer equals: (endpoint grants first at: 'writer').
+	grants := (listener reference request: #standingGrants) value.
+	self assert: 1 equals: grants size.
+	self assert: writer equals: (grants first at: 7).
+	self browserChange: 'mcpNamedGrant ^ 3'.
+	other := self save: 'mcpNamedGrant ^ 4' in: c base: (self baseOf: #mcpNamedGrant in: c).
+	self assert: false equals: (other at: 'isError').
+	self assert: 4 equals: McpEndpointFixture new mcpNamedGrant.
+	self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: b; yourself).
+	self assert: 1 equals: endpoint grants size.
+	self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: c; yourself).
+	self assert: endpoint grants isEmpty.
+	e := self open: 'later' client: self freshSession.
+	self browserChange: 'mcpNamedGrant ^ 5'.
+	again := self call: 'save_method' arguments: (self saveArguments: 'mcpNamedGrant ^ 6' in: e base: (self baseOf: #mcpNamedGrant in: e)).
+	self assert: 'input_required' equals: (again at: 'resultType').
+	self assert: 5 equals: McpEndpointFixture new mcpNamedGrant ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpNamedGrant ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testAWriterNameIsTheSameWriterAfterARestart [
+	"D146 and WS-MV7's restore (slice WS-MV8): a change journal entry written under a writer name — its client the name — is the name's after a restart, whatever name the new endpoint was given: a new workspace of another Claude Code session under the same name replaces it with no dialog, its evaluation too, and one under another name is asked."
+	| name old selectors |
+	name := self freshWriterName.
+	old := 'w', (Hex encode: (SystemEntropy bytes: 8)).
+	selectors := #(#mcpRestartNamed #mcpRestartNamedToo).
+	selectors do: [ :each | self removeFixtureSelector: each ].
+	[ | entry b c asked own evaluated |
+	endpoint stop.
+	selectors do: [ :each |
+		McpEndpointFixture addSelector: each withMethod: (Compiler compile: each asString, ' ^ 1' in: McpEndpointFixture classified: nil) ].
+	SystemChangeNotifier flush.
+	endpoint := McpEndpoint on: transport.
+	endpoint start.
+	entry := [ :selector | Dictionary new
+		at: 'key' put: 'method McpEndpointFixture instance ', selector;
+		at: 'writer' put: 'workspace ', old;
+		at: 'client' put: name;
+		at: 'seq' put: 1;
+		at: 'time' put: nil;
+		at: 'kind' put: 'methodChanged';
+		yourself ].
+	endpoint restoreWriters: { entry value: 'mcpRestartNamed'. entry value: 'mcpRestartNamedToo' }.
+	endpoint writerName: self freshWriterName.
+	c := self open: 'another name' client: self freshSession.
+	endpoint writerName: name.
+	b := self open: 'the name' client: self freshSession.
+	capabilities := self asking.
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpRestartNamed ^ 2' in: c base: (self baseOf: #mcpRestartNamed in: c)).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: 1 equals: McpEndpointFixture new mcpRestartNamed.
+	own := self save: 'mcpRestartNamed ^ 3' in: b base: (self baseOf: #mcpRestartNamed in: b).
+	self assert: false equals: (own at: 'isError').
+	self assert: 3 equals: McpEndpointFixture new mcpRestartNamed.
+	evaluated := self change: 'mcpRestartNamedToo ^ 2' by: b.
+	self assert: false equals: (evaluated at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpRestartNamedToo ]
+		ensure: [
+			capabilities := nil.
+			selectors do: [ :each | self removeFixtureSelector: each ] ]
 ]
 
 { #category : #'tests - writers' }

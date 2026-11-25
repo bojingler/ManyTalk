@@ -144,6 +144,24 @@ SourcesWriterTest >> testAddsReplacesAndRemovesOneMethodsChunk [
 ]
 
 { #category : #tests }
+SourcesWriterTest >> testAFileWithAByteOrderMarkIsEditedAndKeepsIt [
+	"Slice WS-MC4, its review's m1: a class file an editor saved with UTF-8's byte-order mark reads as without it (the build reads past it), so a method's sync edits it in place, as any file, and a header's sync too; the mark stays the file's first character, every other byte kept."
+	| mark original |
+	mark := String with: (Character value: 16rFEFF).
+	original := mark, self fixtureFile.
+	files at: self classFile put: original.
+	[ self install: 'toolWriterProbe
+	^ ''[probe]''' in: ToolSessionEditFixture classified: #checks.
+	writer syncMethod: #toolWriterProbe side: #instance className: 'ToolSessionEditFixture' categories: #().
+	self assert: (files textAt: self classFile) equals: original, (String with: Character lf), (self rendering: #toolWriterProbe).
+	writer syncClass: 'ToolSessionEditFixture' categories: #().
+	self assert: ((files textAt: self classFile) beginsWith: mark).
+	self assert: ((files textAt: self classFile) includesSubstring: 'toolWriterProbe').
+	self deny: ((files textAt: self classFile) allButFirst includesSubstring: mark) ]
+		ensure: [ self removeSelector: #toolWriterProbe ]
+]
+
+{ #category : #tests }
 SourcesWriterTest >> testMovesAMethodBetweenTheClassFileAndAnExtensionFile [
 	"A method filed under *Web-Server is an extension of that package: its sync writes Web-Server/ToolSessionEditFixture.extension.st, rendered whole when it does not exist; saved again under a protocol of its own, the method leaves the extension file — whose Extension header stays — and joins the class's file, the categories the class's methods had before the change telling the writer which extension file it left."
 	| extensionFile var before var answer |

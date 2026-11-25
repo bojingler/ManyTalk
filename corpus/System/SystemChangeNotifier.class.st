@@ -12,11 +12,14 @@ Since slice WS-C8.1 I also remember, for every method change I publish, the epoc
 
 Since slice WS-MV3b (ADR-035 K.4 item 6, WS-MV3's follow-ups) I also remember the writer of every class-level and global change under { name. nil. nil } — a class defined, changed in place, versioned or removed, a global bound or unbound (nameChangeKinds) —, so that a workspace's evaluation is refused, as at the method install point, when it would change a class or a global another writer changed last, or replace a class one of whose methods another writer changed last (conflictOfEvaluationForName:methods:, lastWritersOfName:methods:).
 
-Since slice WS-MV7 (the administrator's decision D144) the checks compare writers, not workspaces: I keep the Claude Code session of every MCP workspace the endpoint names (client:ofWorkspace:, the first naming standing; writerClients), and a workspace's word stands for its session (SystemChange class >> writerNameOf:clients:, writerNameOf:, isSameWriter:as:), so that an evaluation of one workspace of a session may replace what another workspace of it changed last; every browser tab is one writer, the browser; another session, a workspace that named none, a tab and the image's own code stay other writers."
+Since slice WS-MV7 (the administrator's decision D144) the checks compare writers, not workspaces: I keep the Claude Code session of every MCP workspace the endpoint names (client:ofWorkspace:, the first naming standing; writerClients), and a workspace's word stands for its session (SystemChange class >> writerNameOf:clients:, writerNameOf:, isSameWriter:as:), so that an evaluation of one workspace of a session may replace what another workspace of it changed last; every browser tab is one writer, the browser; another session, a workspace that named none, a tab and the image's own code stay other writers. Since slice WS-MV8 (the administrator's decision D146) the client the endpoint names may be the one writer name it was given for all of one's Claude Code sessions instead (manytalk mcp --writer), every workspace any session opened under it one writer.
+
+Since slice WS-MV6 (the audit of WS-MV3b's second review; the administrator's decision D143) my service takes its protocol alone and plain data alone. Its reference is a class variable, which reflection reads (classVarNamed: 'Service'), so any evaluation may send it a message: my turns take only the selectors my class side sends (serviceProtocol; acceptsActorMessage:, ADR-017's amendment) — no private method of mine, no instVarAt:put: or perform:with: — and each takes its arguments only as plain data told by class without a message to them (SystemChange class >> classOf:, plain:ifNot:; plainDependent:ifNot:, isPlainSubscriber:), so that no object a program made runs a method of its class in my turn, where it could walk thisContext to my state. The application's packages are named once in a run of the image (applicationPackages:, the host's setup first), and restoreWriters: never names a writer of the image's own code; notify: takes a record from a workspace's evaluation only from the kernel's announcing methods (announcingMethods: a forged record of a change nobody made claimed the image's code for the evaluation), and no record of a workspace's evaluation — of any kind — takes the empty entry of the image's code that exists unless the install point found it absent when it checked the change (remember:at:kind:, noteAbsent:, takeAbsent:; the slice's review, M1). Every argument is compared with nil by identity, never asked isNil (M2). What stays: a message of my protocol sent past my class side names whatever its sender writes into it — a record naming another writer —, since a turn does not know its sender (ADR-035's notes of slice WS-MV6)."
+
 Class {
 	#name : #SystemChangeNotifier,
 	#superclass : #IdentityObject,
-	#instVars : [ 'subscribers', 'published', 'methodChanges', 'methodWriters', 'ring', 'ringCapacity', 'registry', 'base', 'covered', 'life', 'checkEpoch', 'lastEpoch', 'gapped', 'applicationPackages', 'writerClients' ],
+	#instVars : [ 'subscribers', 'published', 'methodChanges', 'methodWriters', 'ring', 'ringCapacity', 'registry', 'base', 'covered', 'life', 'checkEpoch', 'lastEpoch', 'gapped', 'applicationPackages', 'writerClients', 'applicationNamed', 'absentKeys' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -51,6 +54,44 @@ SystemChangeNotifier class >> writerClientLimit [
 ]
 
 { #category : #constants }
+SystemChangeNotifier class >> serviceProtocol [
+	"The selectors my service takes a turn of (acceptsActorMessage:; slice WS-MV6): those my class side sends it. Every other — a private method of mine, instVarAt:put:, perform:with: — is refused before it runs, whoever holds the reference."
+	^ #(#changed: #subscribe: #subscribeCountingGaps: #unsubscribe: #flush #latestSeq #changesSince: #subscribeCountingGaps:since: #subscribeCountingGaps:since:life: #life #register:for:base:implicit: #unregister:for: #releaseDependent: #registrationsOf: #registrationOf:for: #aspectsWithOwnersBeginning: #lastWriterOf:side:selector: #isImageMethod:side:selector: #isImageName: #applicationPackages: #lastWritersOfName:methods: #isSameWriter:as: #client:ofSession: #restoreWriters: #writerNameOf: #lastChangeOf:side:selector:)
+]
+
+{ #category : #constants }
+SystemChangeNotifier class >> announcingMethods [
+	"The kernel's methods that build a change record and hand it to notify: from the process that made the change — { class. selector } pairs, a class side named by its metaclass, a class of a later package by its name (slice WS-MV6): the code-modification primitives' own selectors (System's extensions; since slice WS-K44 a method's install and removal announce from Behavior class's in:addSelector:withMethod: and in:removeSelector:, which the instance side's primAddSelector:withMethod: and primRemoveSelector: call), PackageManager's records and the sources writer's records of files on disk (its review's n2: a writer a workspace's test run makes announces from that run). notify: takes a record from a workspace's evaluation only from one of them, compared by identity with the method installed there (isAnnouncingCaller:)."
+	^ {
+		{ Behavior class. #in:addSelector:withMethod: }.
+		{ Behavior class. #in:removeSelector: }.
+		{ Behavior class. #primDefine: }.
+		{ Class. #primBind }.
+		{ Class. #primUpdate: }.
+		{ ValueClass class. #primNamed:fields:equalityKey:constraints: }.
+		{ ValueClass class. #primNamed:fields:equalityKey:constraints:exportProjection: }.
+		{ SystemDictionary. #primAt:put: }.
+		{ SystemDictionary. #primRemoveKey: }.
+		{ PackageManager. #abandoned:by:since:advances: }.
+		{ PackageManager. #publish:for: }.
+		{ PackageManager. #publishClass:of:replacing:since:advances: }.
+		{ #SourcesWriter. #announce:in: } }
+]
+
+{ #category : #notifying }
+SystemChangeNotifier class >> isAnnouncingCaller: aContextOrNil [
+	"Whether aContextOrNil, the sender of notify:, runs one of announcingMethods — its method, a block's home method, the one installed in that class under that selector, by identity (slice WS-MV6)."
+	| var code |
+	aContextOrNil isNil ifTrue: [ ^ false ].
+	code := aContextOrNil method.
+	(code isKindOf: CompiledMethod) ifFalse: [ code := [ code method ] on: Error do: [ :error | error return: nil ] ].
+	(code isKindOf: CompiledMethod) ifFalse: [ ^ false ].
+	^ self announcingMethods anySatisfy: [ :pair | | class |
+		class := (pair at: 1) isSymbol ifTrue: [ Smalltalk at: (pair at: 1) ifAbsent: [ nil ] ] ifFalse: [ pair at: 1 ].
+		class ~~ nil and: [ (class compiledMethodAt: (pair at: 2) ifAbsent: [ nil ]) == code ] ]
+]
+
+{ #category : #constants }
 SystemChangeNotifier class >> ringCapacity [
 	"How many of the latest records the stream keeps for replay (ADR-035 K.3)."
 	^ 1024
@@ -82,6 +123,12 @@ SystemChangeNotifier class >> notify: aSystemChange [
 	run with that process's authority."
 	| record |
 	self isActive ifFalse: [ ^ aSystemChange ].
+	"Since slice WS-MV6 a workspace's evaluation hands over only what the kernel's announcing
+	methods built for a change they made: a record it built itself — a #methodChanged of the
+	image's own method, which nobody changed — made it that method's latest writer, after which
+	it replaced the method unasked (the re-check of D143, phase J)."
+	(ChangeJournal isWorkspaceEvaluation and: [ (self isAnnouncingCaller: thisContext sender) not ]) ifTrue: [
+		^ CodeChangeConflict signal: 'an evaluation or a test run in an MCP workspace does not announce a change itself: the code-modification methods announce what they change (addSelector:withMethod:, removeSelector:, Smalltalk at:put:, PackageManager apply:)' ].
 	record := SystemChange
 		plainRecordOf: aSystemChange
 		writer: (((SystemChange classOf: aSystemChange) == SystemChange and: [ aSystemChange isOnDisk ])
@@ -261,10 +308,11 @@ SystemChangeNotifier class >> isImageName: aName [
 
 { #category : #'image code' }
 SystemChangeNotifier class >> applicationPackages: someNamesOrNil [
-	"Name the application's packages (manytalk serve --project, manytalk mcp --project; ADR-035 B.4): the packages the build loaded that are not the image's own code (D143), nil without a project. The host's setup sends it, in its own process; a workspace's evaluation is refused with CodeChangeConflict."
+	"Name the application's packages (manytalk serve --project, manytalk mcp --project; ADR-035 B.4): the packages the build loaded that are not the image's own code (D143), nil without a project. The host's setup sends it, in its own process; a workspace's evaluation is refused with CodeChangeConflict. Since slice WS-MV6 the first naming in a run of the image stands — the host's setup comes before any workspace —, so that a request sent to the service another way, past this check, names the kernel's packages the application's no more (the re-check of D143, phase J's service route): a later naming is refused with CodeChangeConflict."
 	ChangeJournal isWorkspaceEvaluation ifTrue: [ ^ CodeChangeConflict signal: 'an evaluation does not name the application''s packages' ].
 	self isActive ifFalse: [ ^ someNamesOrNil ].
-	(Service request: #applicationPackages: with: (someNamesOrNil isNil ifTrue: [ nil ] ifFalse: [ (someNamesOrNil collect: [ :each | each asSymbol ]) asArray asReadOnlyCopy ])) value.
+	((Service request: #applicationPackages: with: (someNamesOrNil isNil ifTrue: [ nil ] ifFalse: [ (someNamesOrNil collect: [ :each | each asSymbol ]) asArray asReadOnlyCopy ])) value) == true
+		ifFalse: [ ^ CodeChangeConflict signal: 'the application''s packages are named once in a run of the image, by the host''s setup: they are named already' ].
 	^ someNamesOrNil
 ]
 
@@ -378,6 +426,7 @@ SystemChangeNotifier >> initialize [
 	ringCapacity := self class ringCapacity.
 	registry := CodeRegistry new.
 	writerClients := Dictionary new.
+	absentKeys := OrderedCollection new.
 	self rebase
 ]
 
@@ -386,6 +435,55 @@ SystemChangeNotifier >> ringCapacity: anInteger [
 	"Keep anInteger records for replay (the tests make a notifier of their own, used as a plain object, with a small ring)."
 	ringCapacity := anInteger.
 	[ ring size > ringCapacity ] whileTrue: [ ring removeFirst ]
+]
+
+{ #category : #'actor behaviour' }
+SystemChangeNotifier >> acceptsActorMessage: aSelector [
+	"As my service's behaviour, a turn of my protocol alone (serviceProtocol; ADR-017's amendment, slice WS-MV6)."
+	^ self class serviceProtocol includes: aSelector
+]
+
+{ #category : #'plain data' }
+SystemChangeNotifier >> isPlainSymbol: anObject [
+	"Whether anObject is nil or a Symbol, told by its class without a message to it (slice WS-MV6): what my turns take as a class's name, a side or a selector."
+	anObject == nil ifTrue: [ ^ true ].
+	^ (SystemChange classOf: anObject) == Symbol
+]
+
+{ #category : #'plain data' }
+SystemChangeNotifier >> isPlainText: anObject [
+	"Whether anObject is nil, a Symbol or a String, told by its class (slice WS-MV6): a writer word, a client, a prefix."
+	^ SystemChange isPlainName: anObject
+]
+
+{ #category : #'plain data' }
+SystemChangeNotifier >> isPlainInteger: anObject [
+	"Whether anObject is nil or an Integer, told by its class (slice WS-MV6): a seq, a base, a life."
+	| class |
+	anObject == nil ifTrue: [ ^ true ].
+	class := SystemChange classOf: anObject.
+	^ class == SmallInteger or: [ class == LargeInteger ]
+]
+
+{ #category : #'plain data' }
+SystemChangeNotifier >> isPlainSubscriber: anObject [
+	"Whether anObject is an ActorReference or a SharedReference, told by its class (slice WS-MV6; ServiceSubscribers class >> isSubscriber: asks the rest)."
+	| class |
+	class := SystemChange classOf: anObject.
+	^ class == ActorReference or: [ class == SharedReference ]
+]
+
+{ #category : #'plain data' }
+SystemChangeNotifier >> plainDependent: anObject ifNot: aBlock [
+	"anObject as a dependent or an owner my registry takes — a CodeDependent of plain fields (its owner a String, its target an ActorReference or a SharedReference, its limit an Integer, its view nil or text), an owner word, or a target standing for itself — each told by its class without a message to it; aBlock's value otherwise (slice WS-MV6)."
+	| class |
+	class := SystemChange classOf: anObject.
+	(class == String or: [ class == Symbol ]) ifTrue: [ ^ SystemChange freshText: anObject ].
+	(self isPlainSubscriber: anObject) ifTrue: [ ^ anObject ].
+	class == CodeDependent ifFalse: [ ^ aBlock value ].
+	((SystemChange isPlainName: anObject owner) and: [ anObject owner ~~ nil and: [ (self isPlainSubscriber: anObject target) and: [ (self isPlainInteger: anObject limit) and: [ SystemChange isPlainName: anObject view ] ] ] ])
+		ifFalse: [ ^ aBlock value ].
+	^ anObject
 ]
 
 { #category : #notifying }
@@ -410,13 +508,13 @@ SystemChangeNotifier >> changed: aSystemChange [
 		methodChanges
 			at: { change className. change side. change selector }
 			put: change epoch.
-		self remember: change writer at: { change className. change side. change selector } ].
+		self remember: change writer at: { change className. change side. change selector } kind: change kind ].
 	(self class replacesMethods: change) ifTrue: [
 		methodChanges
 			at: { change className. nil. nil }
 			put: change epoch ].
 	(self class nameChangeKinds includes: change kind) ifTrue: [
-		self remember: change writer at: { change className. nil. nil } ].
+		self remember: change writer at: { change className. nil. nil } kind: change kind ].
 	registry notePackagesOf: change.
 	subscribers publish: change.
 	registry deliver: change light: light
@@ -424,35 +522,80 @@ SystemChangeNotifier >> changed: aSystemChange [
 
 { #category : #stream }
 SystemChangeNotifier >> remember: aWriterOrNil at: aKey [
-	"Remember aWriterOrNil as the latest writer of the method or the name aKey names — unless it is a workspace's evaluation's and the latest is another writer's: the install point refuses such a change before it is made (conflictOfEvaluationIn:selector:, conflictOfEvaluationForName:methods:), so a record that claims one was not made by the kernel, and a workspace may not become another writer's version's latest writer by notifying one (the second review of slice WS-MV3b)."
+	"remember:at:kind: for a record whose kind adds what it names."
+	^ self remember: aWriterOrNil at: aKey kind: nil
+]
+
+{ #category : #stream }
+SystemChangeNotifier >> remember: aWriterOrNil at: aKey kind: aKindOrNil [
+	"Remember aWriterOrNil as the latest writer of the method or the name aKey names — unless it is a workspace's evaluation's and the latest is another writer's: the install point refuses such a change before it is made (conflictOfEvaluationIn:selector:, conflictOfEvaluationForName:methods:), so a record that claims one was not made by the kernel, and a workspace may not become another writer's version's latest writer by notifying one (the second review of slice WS-MV3b). Since slice WS-MV6 (its review's M1) the image's own code's empty entry is the image's, another writer's (D143): a workspace's evaluation's record — of any kind, through any announcing method or sent to me directly — takes no empty entry of a method or a name that is the image's own now (isImageKey:) unless the install point found it absent when it checked the change (takeAbsent:, noted by isImageMethod:side:selector: and isImageName:), so that only what the evaluation itself added — a new method, a class or a global under a new name — is its own, and no record makes it the writer of image code that exists."
 	| session |
 	session := SystemChange workspaceEvaluationSessionOf: aWriterOrNil.
-	(session notNil and: [ self isAnotherWriter: (methodWriters at: aKey ifAbsent: [ nil ]) than: session ]) ifTrue: [ ^ self ].
+	session == nil ifTrue: [ ^ methodWriters at: aKey put: aWriterOrNil ].
+	(self isAnotherWriter: (methodWriters at: aKey ifAbsent: [ nil ]) than: session) ifTrue: [ ^ self ].
+	((methodWriters includesKey: aKey) not and: [ (self isImageKey: aKey) and: [ (self takeAbsent: aKey) not ] ]) ifTrue: [ ^ self ].
 	methodWriters at: aKey put: aWriterOrNil
+]
+
+{ #category : #'image code' }
+SystemChangeNotifier class >> absentLimit [
+	"How many keys the install point found absent I remember until their record comes (noteAbsent:; slice WS-MV6): one per change being made, the oldest going first."
+	^ 1024
+]
+
+{ #category : #'image code' }
+SystemChangeNotifier >> noteAbsent: aKey [
+	"The install point asked of aKey — a method's { className. side. selector }, a name's { name. nil. nil } — while it did not exist (isImageMethod:side:selector:, isImageName:; slice WS-MV6): the change it checked may add it, and its record may then make its maker the writer (remember:at:kind:)."
+	(absentKeys includes: aKey) ifTrue: [ ^ self ].
+	absentKeys addLast: aKey.
+	absentKeys size > self class absentLimit ifTrue: [ absentKeys removeFirst ]
+]
+
+{ #category : #'image code' }
+SystemChangeNotifier >> takeAbsent: aKey [
+	"Whether the install point found aKey absent before its record came — the change added it —, the note taken (slice WS-MV6)."
+	(absentKeys includes: aKey) ifFalse: [ ^ false ].
+	absentKeys remove: aKey.
+	^ true
+]
+
+{ #category : #'image code' }
+SystemChangeNotifier >> isImageKey: aKey [
+	"Whether aKey — { className. side. selector } of a method, { name. nil. nil } of a name — names the image's own code now (isImageMethod:side:selector:, isImageName:; slice WS-MV6)."
+	(aKey at: 2) == nil ifTrue: [ ^ self isImageName: (aKey at: 1) ].
+	^ self isImageMethod: (aKey at: 1) side: (aKey at: 2) selector: (aKey at: 3)
 ]
 
 { #category : #writers }
 SystemChangeNotifier >> client: aClientOrNil ofSession: aSessionWord [
 	"A request (the class side's client:ofWorkspace:): remember the Claude Code session of the workspace aSessionWord names, unless it was named before — the first naming stands (D144; slice WS-MV7). Answers true."
-	((aSessionWord isKindOf: String) and: [ aSessionWord beginsWith: 'workspace ' ]) ifFalse: [ ^ true ].
+	"Since slice WS-MV6 the arguments are plain text, told by class, or nothing is noted."
+	((self isPlainText: aClientOrNil) and: [ aSessionWord ~~ nil and: [ self isPlainText: aSessionWord ] ]) ifFalse: [ ^ true ].
+	(aSessionWord beginsWith: 'workspace ') ifFalse: [ ^ true ].
 	(writerClients includesKey: aSessionWord) ifTrue: [ ^ true ].
 	writerClients size >= self class writerClientLimit ifTrue: [ ^ true ].
-	writerClients at: aSessionWord asString copy put: ((aClientOrNil isKindOf: String) ifTrue: [ aClientOrNil asString copy ] ifFalse: [ nil ]).
+	writerClients at: (SystemChange freshText: aSessionWord) put: (SystemChange freshText: aClientOrNil).
 	^ true
 ]
 
 { #category : #writers }
 SystemChangeNotifier >> restoreWriters: somePairs [
-	"A request (the class side's): each { key. writer } kept where no writer of key is known — none recorded, or nil. Answers true."
-	somePairs do: [ :each |
-		(methodWriters at: (each at: 1) ifAbsent: [ nil ]) isNil ifTrue: [
+	"A request (the class side's): each { key. writer } kept where no writer of key is known — none recorded, or nil. Since slice WS-MV6 only plain data is taken — a read-only Array of { { Symbol. Symbol or nil. Symbol or nil }. writer text } pairs, told by class, anything else answering false —, and no pair names a writer of the image's own code (isImageKey:): the journal of a session never holds one — under a project the kernel's code is refused the tools (B.5) —, and a request sent another way would have claimed it. Answers true."
+	| plain |
+	plain := SystemChange plain: somePairs ifNot: [ ^ false ].
+	(plain == nil or: [ (SystemChange classOf: plain) ~~ Array ]) ifTrue: [ ^ false ].
+	(plain allSatisfy: [ :each | (SystemChange classOf: each) == Array and: [ each size = 2 and: [ (SystemChange classOf: (each at: 1)) == Array and: [ (each at: 1) size = 3 and: [ ((each at: 1) allSatisfy: [ :part | self isPlainSymbol: part ]) and: [ (each at: 1) first notNil and: [ (each at: 2) notNil and: [ self isPlainText: (each at: 2) ] ] ] ] ] ] ] ])
+		ifFalse: [ ^ false ].
+	plain do: [ :each |
+		((methodWriters at: (each at: 1) ifAbsent: [ nil ]) isNil and: [ (self isImageKey: (each at: 1)) not ]) ifTrue: [
 			methodWriters at: (each at: 1) put: (each at: 2) ] ].
 	^ true
 ]
 
 { #category : #writers }
 SystemChangeNotifier >> writerNameOf: aWriterOrNil [
-	"A request (the class side's): the writer aWriterOrNil names, over my clients (D144)."
+	"A request (the class side's): the writer aWriterOrNil names, over my clients (D144); nil for anything that is no text (slice WS-MV6)."
+	(self isPlainText: aWriterOrNil) ifFalse: [ ^ nil ].
 	^ SystemChange writerNameOf: aWriterOrNil clients: writerClients
 ]
 
@@ -460,6 +603,7 @@ SystemChangeNotifier >> writerNameOf: aWriterOrNil [
 SystemChangeNotifier >> isSameWriter: aWriterOrNil as: aSession [
 	"A request (the class side's isAnotherWriter:than:): whether the two words name one writer over my clients — two workspaces of one Claude Code session (D144)."
 	| name |
+	((self isPlainText: aWriterOrNil) and: [ self isPlainText: aSession ]) ifFalse: [ ^ false ].
 	name := SystemChange writerNameOf: aWriterOrNil clients: writerClients.
 	^ name notNil and: [ name = (SystemChange writerNameOf: aSession clients: writerClients) ]
 ]
@@ -556,7 +700,7 @@ SystemChangeNotifier >> latestSeq [
 SystemChangeNotifier >> changesSince: aSeq [
 	"A request (the class side's): { latest. records } or { latest. nil. missed }."
 	| since oldest |
-	since := aSeq isInteger ifTrue: [ aSeq max: 0 ] ifFalse: [ 0 ].
+	since := (aSeq ~~ nil and: [ self isPlainInteger: aSeq ]) ifTrue: [ aSeq max: 0 ] ifFalse: [ 0 ].
 	since >= published ifTrue: [ ^ { published. #() } asReadOnlyCopy ].
 	oldest := ring isEmpty ifTrue: [ published + 1 ] ifFalse: [ ring first seq ].
 	since < (oldest - 1) ifTrue: [ ^ { published. nil. oldest - 1 - since } asReadOnlyCopy ].
@@ -567,8 +711,9 @@ SystemChangeNotifier >> changesSince: aSeq [
 SystemChangeNotifier >> subscribeCountingGaps: aQueueReference since: aSeqOrNil life: aLifeOrNil [
 	"A request (the class side's): subscribe and replay in one turn — a since of another life than this one (n3) replays the whole ring after a gap mark of at least one, so that the page reads its views again —; answers { latest seq. life }."
 	| latest |
+	((self isPlainSubscriber: aQueueReference) and: [ (self isPlainInteger: aSeqOrNil) and: [ self isPlainInteger: aLifeOrNil ] ]) ifFalse: [ ^ { published. self life } asReadOnlyCopy ].
 	self isListened ifFalse: [ self rebase ].
-	(aSeqOrNil isInteger and: [ aLifeOrNil notNil and: [ aLifeOrNil ~= self life ] ])
+	(aSeqOrNil ~~ nil and: [ aLifeOrNil ~~ nil and: [ aLifeOrNil ~= self life ] ])
 		ifTrue: [
 			subscribers
 				addCounting: aQueueReference
@@ -583,8 +728,9 @@ SystemChangeNotifier >> subscribeCountingGaps: aQueueReference since: aSeqOrNil 
 SystemChangeNotifier >> subscribeCountingGaps: aQueueReference since: aSeqOrNil [
 	"A request (the class side's): subscribe and replay in one turn; answers the latest seq."
 	| answer |
+	((self isPlainSubscriber: aQueueReference) and: [ self isPlainInteger: aSeqOrNil ]) ifFalse: [ ^ published ].
 	self isListened ifFalse: [ self rebase ].
-	aSeqOrNil isInteger ifFalse: [
+	aSeqOrNil == nil ifTrue: [
 		subscribers addCounting: aQueueReference.
 		^ published ].
 	answer := self changesSince: aSeqOrNil.
@@ -596,37 +742,51 @@ SystemChangeNotifier >> subscribeCountingGaps: aQueueReference since: aSeqOrNil 
 
 { #category : #registry }
 SystemChangeNotifier >> register: aCodeAspect for: aDependent base: aSeqOrNil implicit: aBoolean [
-	"A turn: the registration (CodeRegistry), from now on counted by the backstop if nothing listened before."
+	"A turn: the registration (CodeRegistry), from now on counted by the backstop if nothing listened before. Since slice WS-MV6 of plain data alone: a CodeAspect of plain fields, a plain dependent (plainDependent:ifNot:), an Integer or nil, a Boolean."
+	| aspect dependent |
+	aspect := SystemChange plain: aCodeAspect ifNot: [ ^ self ].
+	(SystemChange classOf: aspect) == CodeAspect ifFalse: [ ^ self ].
+	dependent := self plainDependent: aDependent ifNot: [ ^ self ].
+	(self isPlainInteger: aSeqOrNil) ifFalse: [ ^ self ].
 	self isListened ifFalse: [ self rebase ].
-	registry register: aCodeAspect for: aDependent base: aSeqOrNil implicit: aBoolean ring: ring latest: published
+	registry register: aspect for: dependent base: aSeqOrNil implicit: aBoolean == true ring: ring latest: published
 ]
 
 { #category : #registry }
 SystemChangeNotifier >> unregister: aCodeAspect for: aDependentOrOwner [
-	registry unregister: aCodeAspect for: aDependentOrOwner
+	"A one-way turn: drop a registration — of plain data alone (slice WS-MV6)."
+	| aspect |
+	aspect := SystemChange plain: aCodeAspect ifNot: [ ^ self ].
+	(SystemChange classOf: aspect) == CodeAspect ifFalse: [ ^ self ].
+	registry unregister: aspect for: (self plainDependent: aDependentOrOwner ifNot: [ ^ self ])
 ]
 
 { #category : #registry }
 SystemChangeNotifier >> releaseDependent: aDependentOrOwner [
-	registry release: aDependentOrOwner
+	"A one-way turn: drop every registration of the owner — of plain data alone (slice WS-MV6)."
+	registry release: (self plainDependent: aDependentOrOwner ifNot: [ ^ self ])
 ]
 
 { #category : #registry }
 SystemChangeNotifier >> registrationsOf: aDependentOrOwner [
-	"A request: the owner's registrations counted by kind."
-	^ registry registrationsOf: aDependentOrOwner
+	"A request: the owner's registrations counted by kind; none for anything that is no plain dependent or owner (slice WS-MV6)."
+	^ registry registrationsOf: (self plainDependent: aDependentOrOwner ifNot: [ ^ #() ])
 ]
 
 { #category : #registry }
 SystemChangeNotifier >> registrationOf: aCodeAspect for: aDependentOrOwner [
-	"A request: { base. implicit } of a registration, or nil."
-	^ registry registrationOf: aCodeAspect for: aDependentOrOwner
+	"A request: { base. implicit } of a registration, or nil — nil too for anything that is no plain data (slice WS-MV6)."
+	| aspect |
+	aspect := SystemChange plain: aCodeAspect ifNot: [ ^ nil ].
+	(SystemChange classOf: aspect) == CodeAspect ifFalse: [ ^ nil ].
+	^ registry registrationOf: aspect for: (self plainDependent: aDependentOrOwner ifNot: [ ^ nil ])
 ]
 
 { #category : #registry }
 SystemChangeNotifier >> aspectsWithOwnersBeginning: aPrefix [
-	"A request (the class side's)."
-	^ registry aspectsWithOwnersBeginning: aPrefix
+	"A request (the class side's); none for a prefix that is no text (slice WS-MV6)."
+	(aPrefix ~~ nil and: [ self isPlainText: aPrefix ]) ifFalse: [ ^ #() ].
+	^ registry aspectsWithOwnersBeginning: (SystemChange freshText: aPrefix)
 ]
 
 { #category : #accessing }
@@ -643,21 +803,31 @@ SystemChangeNotifier >> ring [
 
 { #category : #querying }
 SystemChangeNotifier >> lastWriterOf: aClassName side: aSide selector: aSelector [
-	"A request: the writer word of the last change published for the method, or nil (none, or no writer named)."
+	"A request: the writer word of the last change published for the method, or nil (none, or no writer named; anything that is no Symbol, slice WS-MV6)."
+	((self isPlainSymbol: aClassName) and: [ (self isPlainSymbol: aSide) and: [ self isPlainSymbol: aSelector ] ]) ifFalse: [ ^ nil ].
 	^ methodWriters at: { aClassName. aSide. aSelector } ifAbsent: [ nil ]
 ]
 
 { #category : #'image code' }
 SystemChangeNotifier >> applicationPackages: someSymbolsOrNil [
-	"A request (the class side's): remember the application's package names, nil for none."
-	applicationPackages := someSymbolsOrNil
+	"A request (the class side's): remember the application's package names, nil for none — once in a run of the image (slice WS-MV6): the host's setup names them before any workspace exists, and a later naming, sent another way, is refused (false), so that no request names the kernel's packages the application's. A naming is a read-only Array of Symbols or nil, told by class. Answers whether it was taken."
+	| names |
+	"A run is told by the stream's life (life), which needs the host's clock: where it serves
+	none (life 0) the naming stays open, so that a saved image restarted is named again."
+	(applicationNamed ~~ nil and: [ applicationNamed ~= 0 and: [ applicationNamed = self life ] ]) ifTrue: [ ^ false ].
+	names := SystemChange plain: someSymbolsOrNil ifNot: [ ^ false ].
+	(names == nil or: [ (SystemChange classOf: names) == Array and: [ names allSatisfy: [ :each | each ~~ nil and: [ self isPlainSymbol: each ] ] ] ]) ifFalse: [ ^ false ].
+	applicationPackages := names.
+	applicationNamed := self life.
+	^ true
 ]
 
 { #category : #'image code' }
 SystemChangeNotifier >> isImagePackage: aPackageName [
 	"Whether aPackageName names a package the image was built with (Smalltalk packages, the records of the manifests) that is not one of the application's (ADR-035 B.5's kernel test; D143). A package defined at run time is the application's."
 	| name |
-	aPackageName isNil ifTrue: [ ^ false ].
+	aPackageName == nil ifTrue: [ ^ false ].
+	(SystemChange isPlainName: aPackageName) ifFalse: [ ^ false ].
 	name := aPackageName asSymbol.
 	(applicationPackages notNil and: [ applicationPackages includes: name ]) ifTrue: [ ^ false ].
 	^ Smalltalk packages anySatisfy: [ :each | each name asSymbol == name ]
@@ -665,24 +835,26 @@ SystemChangeNotifier >> isImagePackage: aPackageName [
 
 { #category : #'image code' }
 SystemChangeNotifier >> isImageMethod: aClassName side: aSide selector: aSelector [
-	"A request (the class side's): whether the method exists, no writer of it or of its class is recorded, and its package — the one its extension category names, else its class's — is an image package."
+	"A request (the class side's): whether the method exists, no writer of it or of its class is recorded, and its package — the one its extension category names, else its class's — is an image package. Since slice WS-MV6 a method that does not exist is noted absent (noteAbsent:): the install point asks before an evaluation adds it."
 	| class behavior method |
+	((self isPlainSymbol: aClassName) and: [ (self isPlainSymbol: aSide) and: [ self isPlainSymbol: aSelector ] ]) ifFalse: [ ^ false ].
 	(methodWriters includesKey: { aClassName. aSide. aSelector }) ifTrue: [ ^ false ].
 	(methodWriters includesKey: { aClassName. nil. nil }) ifTrue: [ ^ false ].
 	class := Smalltalk at: aClassName ifAbsent: [ nil ].
-	(class notNil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ false ].
+	(class ~~ nil and: [ (Behavior isClass: class) ]) ifFalse: [ self noteAbsent: { aClassName. aSide. aSelector }. ^ false ].
 	behavior := aSide == #class ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].
-	method := behavior compiledMethodAt: aSelector ifAbsent: [ nil ].
-	method isNil ifTrue: [ ^ false ].
+	method := Behavior methodOf: behavior at: aSelector.
+	method == nil ifTrue: [ self noteAbsent: { aClassName. aSide. aSelector }. ^ false ].
 	^ self isImagePackage: ((registry packageOfCategory: method category) ifNil: [ (Behavior packageOf: class) ])
 ]
 
 { #category : #'image code' }
 SystemChangeNotifier >> isImageName: aName [
-	"A request (the class side's): whether the name is bound, no class-level or global writer of it is recorded, and it names a class of an image package or a global that is no class."
+	"A request (the class side's): whether the name is bound, no class-level or global writer of it is recorded, and it names a class of an image package or a global that is no class. Since slice WS-MV6 a name that is not bound is noted absent (noteAbsent:)."
 	| bound |
+	(aName ~~ nil and: [ self isPlainSymbol: aName ]) ifFalse: [ ^ false ].
 	(methodWriters includesKey: { aName. nil. nil }) ifTrue: [ ^ false ].
-	(Smalltalk includesKey: aName) ifFalse: [ ^ false ].
+	(Smalltalk includesKey: aName) ifFalse: [ self noteAbsent: { aName. nil. nil }. ^ false ].
 	bound := Smalltalk at: aName.
 	(Behavior isClass: bound) ifFalse: [ ^ true ].
 	^ self isImagePackage: (Behavior packageOf: bound)
@@ -692,9 +864,10 @@ SystemChangeNotifier >> isImageName: aName [
 SystemChangeNotifier >> lastWritersOfName: aName methods: aBoolean [
 	"A request (the class side's): { name. side. selector. writer } — side and selector nil for the name's own — for the name's latest class-level or global change, then, with aBoolean, for each method of the class it names whose latest change named a writer; read-only, of values alone."
 	| out |
+	(aName ~~ nil and: [ self isPlainSymbol: aName ]) ifFalse: [ ^ #() ].
 	out := OrderedCollection new.
 	(methodWriters at: { aName. nil. nil } ifAbsent: [ nil ]) ifNotNil: [ :writer | out add: { aName. nil. nil. writer } asReadOnlyCopy ].
-	aBoolean ifTrue: [
+	aBoolean == true ifTrue: [
 		methodWriters keysAndValuesDo: [ :key :writer |
 			((key at: 1) = aName and: [ (key at: 2) notNil and: [ writer notNil ] ]) ifTrue: [
 				out add: { aName. key at: 2. key at: 3. writer } asReadOnlyCopy ] ] ].
@@ -705,10 +878,11 @@ SystemChangeNotifier >> lastWritersOfName: aName methods: aBoolean [
 SystemChangeNotifier >> lastChangeOf: aClassName side: aSide selector: aSelector [
 	"A request: the epoch of the last change published for the method, or nil — the method's own record's, or since slice WS-MV2 a later record that replaced every method of its class (replacesMethods:), whichever is later."
 	| method class |
+	((self isPlainSymbol: aClassName) and: [ (self isPlainSymbol: aSide) and: [ self isPlainSymbol: aSelector ] ]) ifFalse: [ ^ nil ].
 	method := methodChanges at: { aClassName. aSide. aSelector } ifAbsent: [ nil ].
 	class := methodChanges at: { aClassName. nil. nil } ifAbsent: [ nil ].
 	method isNil ifTrue: [ ^ class ].
-	class isNil ifTrue: [ ^ method ].
+	class == nil ifTrue: [ ^ method ].
 	^ method max: class
 ]
 
@@ -723,18 +897,21 @@ SystemChangeNotifier >> flush [
 
 { #category : #subscribing }
 SystemChangeNotifier >> subscribe: aSubscriber [
+	(self isPlainSubscriber: aSubscriber) ifFalse: [ ^ self ].
 	self isListened ifFalse: [ self rebase ].
 	subscribers add: aSubscriber
 ]
 
 { #category : #subscribing }
 SystemChangeNotifier >> subscribeCountingGaps: aQueueReference [
+	(self isPlainSubscriber: aQueueReference) ifFalse: [ ^ self ].
 	self isListened ifFalse: [ self rebase ].
 	subscribers addCounting: aQueueReference
 ]
 
 { #category : #subscribing }
 SystemChangeNotifier >> unsubscribe: aSubscriber [
+	(self isPlainSubscriber: aSubscriber) ifFalse: [ ^ self ].
 	subscribers remove: aSubscriber
 ]
 

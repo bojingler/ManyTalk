@@ -258,7 +258,7 @@ SystemChangeNotifierTest >> testAWorkspacesEvaluationDoesNotReplaceAnotherWriter
 
 { #category : #tests }
 SystemChangeNotifierTest >> testOnlyARecordOfTheNotifiersOwnIsTaken [
-	"The second review of slice WS-MV3b (ADR-035 K.3): notify: takes only a SystemChange itself, of plain data, copied in the notifying process — an instance of a subclass, whose methods would run in the service's or a subscriber's process, and a record holding anything else or a kind not of the vocabulary are refused with InvalidArgument, before anything reaches the service, and are told by their class, never asked —; what the notifier publishes is a SystemChange, never a subclass's (published:package:), named after the notifying process's writer, not the one the record carries; and a record a workspace's evaluation notifies does not make it the latest writer of another writer's method."
+	"The second review of slice WS-MV3b (ADR-035 K.3): notify: takes only a SystemChange itself, of plain data, copied in the notifying process — an instance of a subclass, whose methods would run in the service's or a subscriber's process, and a record holding anything else or a kind not of the vocabulary are refused with InvalidArgument, before anything reaches the service, and are told by their class, never asked —; what the notifier publishes is a SystemChange, never a subclass's (published:package:), named after the notifying process's writer, not the one the record carries; and a record a workspace's evaluation notifies does not make it the latest writer of another writer's method — since slice WS-MV6 such a record is refused (CodeChangeConflict)."
 	| subclass odd changes forged |
 	subclass := Behavior primDefine: { #name -> (self freshName: 'MV3bRecord'). #superclass -> #SystemChange. #kind -> #value }.
 	subclass privateSealDefined.
@@ -280,11 +280,95 @@ SystemChangeNotifierTest >> testOnlyARecordOfTheNotifiersOwnIsTaken [
 	self assert: ChangeJournal writer equals: changes first writer.
 	[ ChangeJournal writer: 'browser session 7' during: [
 		SystemChangeFixture addSelector: #claimed withMethod: (Compiler compile: 'claimed ^ 1' in: SystemChangeFixture classified: #probes) ].
-	  ChangeJournal writer: 'evaluation in workspace w00000000000000ac' during: [
-		SystemChangeNotifier notify: (SystemChange installed: SystemChangeFixture >> #claimed in: SystemChangeFixture selector: #claimed replacing: SystemChangeFixture >> #claimed since: RuntimeDiagnostics codeModificationEpoch) ].
+	  "Since slice WS-MV6 a workspace's evaluation notifies nothing itself: only the kernel's
+	  announcing methods hand over its records."
+	  self
+		should: [ ChangeJournal writer: 'evaluation in workspace w00000000000000ac' during: [
+			SystemChangeNotifier notify: (SystemChange installed: SystemChangeFixture >> #claimed in: SystemChangeFixture selector: #claimed replacing: SystemChangeFixture >> #claimed since: RuntimeDiagnostics codeModificationEpoch) ] ]
+		raise: CodeChangeConflict.
 	  SystemChangeNotifier flush.
 	  self assert: 'browser session 7' equals: (SystemChangeNotifier lastWriterOf: #SystemChangeFixture side: #instance selector: #claimed) ]
 		ensure: [ (SystemChangeFixture includesSelector: #claimed) ifTrue: [ SystemChangeFixture removeSelector: #claimed ] ]
+]
+
+{ #category : #'tests - plain data' }
+SystemChangeNotifierTest >> testAnEvaluationClaimsNoImageCodeByARecord [
+	"Slice WS-MV6, group 1 (the re-check of D143, phases J and K): a workspace's evaluation hands notify: no record of its own — a plain #methodChanged of an image method, the route that made it the method's latest writer — (CodeChangeConflict), and the method stays the image's own; in the service's turn a workspace's evaluation's record of a change the install point refuses for the image's code takes no empty entry of it (remember:at:kind:), while a method it adds is its own; the application's packages are named once in a run of the image, a later naming refused; restoreWriters: names no writer of the image's code. The control: a record of the kernel's announcing methods is taken."
+	| var plain key added |
+	self
+		should: [ ChangeJournal writer: 'evaluation in workspace w00000000000000mv' during: [
+			SystemChangeNotifier notify: (SystemChange kind: #methodChanged className: #SystemChangeNotifier side: #instance selector: #changed: epoch: RuntimeDiagnostics codeModificationEpoch) ] ]
+		raise: CodeChangeConflict.
+	SystemChangeNotifier flush.
+	self assert: (SystemChangeNotifier lastWriterOf: #SystemChangeNotifier side: #instance selector: #changed:) isNil.
+	self assert: (SystemChangeNotifier isImageMethod: #SystemChangeNotifier side: #instance selector: #changed:).
+	self deny: (SystemChangeNotifier isAnnouncingCaller: thisContext).
+	self deny: (SystemChangeNotifier isAnnouncingCaller: nil).
+	self assert: (SystemChangeNotifier announcingMethods allSatisfy: [ :pair | | class |
+		class := (pair at: 1) isSymbol ifTrue: [ Smalltalk at: (pair at: 1) ifAbsent: [ nil ] ] ifFalse: [ pair at: 1 ].
+		class isNil or: [ class includesSelector: (pair at: 2) ] ]).
+	plain := SystemChangeNotifier new.
+	key := #(#SystemChangeNotifier #instance #changed:).
+	plain remember: 'evaluation in workspace w00000000000000mv' at: key kind: #methodChanged.
+	self assert: (plain lastWriterOf: #SystemChangeNotifier side: #instance selector: #changed:) isNil.
+	self assert: (plain isImageMethod: #SystemChangeNotifier side: #instance selector: #changed:).
+	plain remember: 'evaluation in workspace w00000000000000mv' at: #(#SystemChangeNotifier nil nil) kind: #classChanged.
+	self assert: (plain isImageName: #SystemChangeNotifier).
+	"The review's M1: no kind claims what exists — a #classDefined of the image's class (as
+	PackageManager >> publishClass:of:… announces it), a #methodAdded of its method sent to the
+	service directly."
+	plain remember: 'evaluation in workspace w00000000000000mv' at: #(#SystemChangeNotifier nil nil) kind: #classDefined.
+	self assert: (plain isImageName: #SystemChangeNotifier).
+	self assert: (plain isImageMethod: #SystemChangeNotifier side: #instance selector: #changed:).
+	plain remember: 'evaluation in workspace w00000000000000mv' at: key kind: #methodAdded.
+	self assert: (plain lastWriterOf: #SystemChangeNotifier side: #instance selector: #changed:) isNil.
+	plain changed: (ChangeJournal writer: 'evaluation in workspace w00000000000000mv' during: [ SystemChange kind: #methodAdded className: #SystemChangeNotifier side: #instance selector: #changed: epoch: RuntimeDiagnostics codeModificationEpoch ]).
+	self assert: (plain isImageMethod: #SystemChangeNotifier side: #instance selector: #changed:).
+	"What the install point found absent is the evaluation's once its record comes."
+	self deny: (plain isImageMethod: #SystemChangeNotifier side: #instance selector: #mv6Absent).
+	self assert: (plain takeAbsent: #(#SystemChangeNotifier #instance #mv6Absent)).
+	self deny: (plain takeAbsent: #(#SystemChangeNotifier #instance #mv6Absent)).
+	added := #(#SystemChangeNotifier #instance #mv6Added).
+	plain remember: 'evaluation in workspace w00000000000000mv' at: added kind: #methodAdded.
+	self assert: 'evaluation in workspace w00000000000000mv' equals: (plain lastWriterOf: #SystemChangeNotifier side: #instance selector: #mv6Added).
+	self assert: true equals: (plain applicationPackages: #(#'Kernel-Tests') asReadOnlyCopy).
+	self assert: false equals: (plain applicationPackages: #(#System) asReadOnlyCopy).
+	self assert: (plain isImageName: #SystemChangeNotifier).
+	plain := SystemChangeNotifier new.
+	self assert: true equals: (plain restoreWriters: { { #(#SystemChangeNotifier #instance #changed:). 'workspace w00000000000000mv' } asReadOnlyCopy. { #(#MV6NoSuchClass #instance #foo). 'workspace w00000000000000mv' } asReadOnlyCopy } asReadOnlyCopy).
+	self assert: (plain lastWriterOf: #SystemChangeNotifier side: #instance selector: #changed:) isNil.
+	self assert: 'workspace w00000000000000mv' equals: (plain lastWriterOf: #MV6NoSuchClass side: #instance selector: #foo).
+	"The class side: the first naming of this run stands (none of the tests' names one), a second is refused."
+	[ SystemChangeNotifier applicationPackages: nil ] on: CodeChangeConflict do: [ :error | error return: nil ].
+	self should: [ SystemChangeNotifier applicationPackages: #(#System) ] raise: CodeChangeConflict.
+	self assert: (SystemChangeNotifier isImageName: #SystemChangeNotifier)
+]
+
+{ #category : #'tests - plain data' }
+SystemChangeNotifierTest >> testTheServiceTakesItsProtocolAndPlainDataAlone [
+	"Slice WS-MV6, groups 2 and 3: the service's reference is a class variable any evaluation reads (classVarNamed: 'Service'); a turn of anything outside the class side's protocol — a private method that writes the writers' table, instVarAt:put:, perform:with: — fails before it runs (ActorMessage >> runOn:, acceptsActorMessage:), and a request's argument of a program's own class runs none of its methods in the service's turn, told by class and refused; the class side's own requests go on (the control)."
+	| service odd |
+	service := SystemChangeNotifier classVarNamed: 'Service'.
+	self assert: service == SystemChangeNotifier service.
+	self should: [ (service request: #remember:at: with: 'workspace w00000000000000mv' with: #(#SystemChangeNotifier #instance #changed:) asReadOnlyCopy) value ] raise: Error.
+	self should: [ (service request: #instVarAt: with: 1) value ] raise: Error.
+	self should: [ (service request: #perform:with: with: #isImageName: with: #SystemChangeNotifier) value ] raise: Error.
+	self should: [ (service request: #initialize) value ] raise: Error.
+	self assert: (SystemChangeNotifier lastWriterOf: #SystemChangeNotifier side: #instance selector: #changed:) isNil.
+	odd := Behavior primDefine: { #name -> (self freshName: 'MV6Odd'). #superclass -> #ValueObject. #kind -> #value }.
+	odd privateSealDefined.
+	"Each method fails where it runs: run in the service's turn, it would fail the request."
+	#('isInteger' 'isKindOf: aClass' 'asSymbol' 'isReadWrite' 'size' 'isNil' 'notNil') do: [ :pattern |
+		odd addSelector: (Parser parseMethod: pattern, ' ^ 1') selector withMethod: (Compiler compile: pattern, ' ^ self error: ''ran in the service''' in: odd classified: #probes) ].
+	self assert: ((service request: #changesSince: with: odd basicNew complete) value isKindOf: Array).
+	self assert: false equals: (service request: #isImageName: with: odd basicNew complete) value.
+	self assert: nil equals: (service request: #lastWriterOf:side:selector: withArguments: { odd basicNew complete. #instance. #changed: }) value.
+	self assert: #() equals: (service request: #aspectsWithOwnersBeginning: with: odd basicNew complete) value.
+	self assert: false equals: (service request: #isSameWriter:as: with: odd basicNew complete with: 'workspace w1') value.
+	self deny: (ServiceSubscribers isSubscriber: odd basicNew complete).
+	"The control: the class side's requests."
+	self assert: SystemChangeNotifier latestSeq isInteger.
+	self assert: (SystemChangeNotifier isImageName: #SystemChangeNotifier)
 ]
 
 { #category : #'tests - primitives' }
@@ -473,18 +557,18 @@ SystemChangeNotifierTest >> testTheStreamHoldsNoCodeObject [
 
 { #category : #tests }
 SystemChangeNotifierTest >> testTheWriterIsTheClaudeCodeSessionAndEveryTabIsOne [
-	"The administrator's decision D144 (slice WS-MV7): the conflict check compares writers (SystemChange class >> writerNameOf:clients:) — every MCP workspace of one Claude Code session one writer, its session named by client:ofWorkspace:, the first naming standing; every browser tab one writer, the browser —: an evaluation in workspace 2 of session S replaces the method workspace 1 of S changed last; one in a workspace of another session, or of one that named no session, is refused; a tab stays another writer to a workspace; and a workspace's evaluation may not name a workspace's session."
+	"The administrator's decision D144 (slice WS-MV7): the conflict check compares writers (SystemChange class >> writerNameOf:clients:) — every MCP workspace of one Claude Code session one writer, its session named by client:ofWorkspace:, the first naming standing (a session id, a UUID, since slice WS-MV8: another client is a writer name, D146); every browser tab one writer, the browser —: an evaluation in workspace 2 of session S replaces the method workspace 1 of S changed last; one in a workspace of another session, or of one that named no session, is refused; a tab stays another writer to a workspace; and a workspace's evaluation may not name a workspace's session."
 	| one two other plain |
 	one := 'w00000000007a0001'.
 	two := 'w00000000007a0002'.
 	other := 'w00000000007a0003'.
 	plain := 'w00000000007a0004'.
-	SystemChangeNotifier client: 'mv7-notifier-session' ofWorkspace: one.
-	SystemChangeNotifier client: 'mv7-notifier-session' ofWorkspace: two.
-	SystemChangeNotifier client: 'mv7-notifier-other' ofWorkspace: other.
+	SystemChangeNotifier client: '7a000000-0000-4000-8000-000000000001' ofWorkspace: one.
+	SystemChangeNotifier client: '7a000000-0000-4000-8000-000000000001' ofWorkspace: two.
+	SystemChangeNotifier client: '7a000000-0000-4000-8000-000000000002' ofWorkspace: other.
 	SystemChangeNotifier client: nil ofWorkspace: plain.
-	SystemChangeNotifier client: 'mv7-notifier-session' ofWorkspace: plain.
-	self assert: 'Claude Code session mv7-notifier-session' equals: (SystemChangeNotifier writerNameOf: 'evaluation in workspace ', two).
+	SystemChangeNotifier client: '7a000000-0000-4000-8000-000000000001' ofWorkspace: plain.
+	self assert: 'Claude Code session 7a000000-0000-4000-8000-000000000001' equals: (SystemChangeNotifier writerNameOf: 'evaluation in workspace ', two).
 	self assert: 'workspace ', plain equals: (SystemChangeNotifier writerNameOf: 'workspace ', plain).
 	self assert: 'browser' equals: (SystemChangeNotifier writerNameOf: 'browser session 3').
 	self assert: 'browser' equals: (SystemChange writerNameOf: 'evaluation in browser session 8' clients: nil).
@@ -512,7 +596,39 @@ SystemChangeNotifierTest >> testTheWriterIsTheClaudeCodeSessionAndEveryTabIsOne 
 	SystemChangeNotifier flush.
 	self should: [ ChangeJournal writer: 'evaluation in workspace ', two during: [
 			SystemChangeFixture addSelector: #oneWriter withMethod: (Compiler compile: 'oneWriter ^ 5' in: SystemChangeFixture classified: #probes) ] ] raise: CodeChangeConflict.
-	self should: [ ChangeJournal writer: 'evaluation in workspace ', two during: [ SystemChangeNotifier client: 'mv7-notifier-other' ofWorkspace: 'w00000000007a0005' ] ] raise: CodeChangeConflict.
+	self should: [ ChangeJournal writer: 'evaluation in workspace ', two during: [ SystemChangeNotifier client: '7a000000-0000-4000-8000-000000000002' ofWorkspace: 'w00000000007a0005' ] ] raise: CodeChangeConflict.
 	self assert: 4 equals: SystemChangeFixture new oneWriter ]
 		ensure: [ (SystemChangeFixture includesSelector: #oneWriter) ifTrue: [ SystemChangeFixture removeSelector: #oneWriter ] ]
+]
+
+{ #category : #tests }
+SystemChangeNotifierTest >> testAWriterNameIsOneWriterForEverySession [
+	"The administrator's decision D146 (slice WS-MV8): a client that is no Claude Code session id is the one writer name the endpoint was given for all of one's sessions (manytalk mcp --writer) — 'Claude Code' and the name, SystemChange class >> writerNameOf:clients: —: an evaluation in a workspace one session opened under the name replaces what a workspace another session opened under it changed last; one in a workspace under another name, or of a session named by its id, is refused."
+	| one two other session |
+	one := 'w00000000008a0001'.
+	two := 'w00000000008a0002'.
+	other := 'w00000000008a0003'.
+	session := 'w00000000008a0004'.
+	SystemChangeNotifier client: 'mv8-notifier-name' ofWorkspace: one.
+	SystemChangeNotifier client: 'mv8-notifier-name' ofWorkspace: two.
+	SystemChangeNotifier client: 'mv8-notifier-other' ofWorkspace: other.
+	SystemChangeNotifier client: '8a000000-0000-4000-8000-000000000001' ofWorkspace: session.
+	self assert: 'Claude Code mv8-notifier-name' equals: (SystemChangeNotifier writerNameOf: 'evaluation in workspace ', two).
+	self assert: 'Claude Code session 8a000000-0000-4000-8000-000000000001' equals: (SystemChangeNotifier writerNameOf: 'workspace ', session).
+	self assert: 'Claude Code mv8-other' equals: (SystemChange writerNameOf: 'workspace w1' clients: (Dictionary new at: 'workspace w1' put: 'mv8-other'; yourself)).
+	self deny: (SystemChangeNotifier isAnotherWriter: 'workspace ', one than: 'workspace ', two).
+	self assert: (SystemChangeNotifier isAnotherWriter: 'workspace ', one than: 'workspace ', other).
+	self assert: (SystemChangeNotifier isAnotherWriter: 'workspace ', one than: 'workspace ', session).
+	[ ChangeJournal writer: 'workspace ', one during: [
+		SystemChangeFixture addSelector: #namedWriter withMethod: (Compiler compile: 'namedWriter ^ 1' in: SystemChangeFixture classified: #probes) ].
+	SystemChangeNotifier flush.
+	ChangeJournal writer: 'evaluation in workspace ', two during: [
+		SystemChangeFixture addSelector: #namedWriter withMethod: (Compiler compile: 'namedWriter ^ 2' in: SystemChangeFixture classified: #probes) ].
+	self assert: 2 equals: SystemChangeFixture new namedWriter.
+	SystemChangeNotifier flush.
+	{ other. session } do: [ :each |
+		self should: [ ChangeJournal writer: 'evaluation in workspace ', each during: [
+				SystemChangeFixture addSelector: #namedWriter withMethod: (Compiler compile: 'namedWriter ^ 3' in: SystemChangeFixture classified: #probes) ] ] raise: CodeChangeConflict ].
+	self assert: 2 equals: SystemChangeFixture new namedWriter ]
+		ensure: [ (SystemChangeFixture includesSelector: #namedWriter) ifTrue: [ SystemChangeFixture removeSelector: #namedWriter ] ]
 ]

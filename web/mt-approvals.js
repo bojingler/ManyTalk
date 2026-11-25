@@ -21,7 +21,9 @@
 // session to replace other writers' versions without asking while it works in this image — not the
 // image's own code, which still asks. The view lists the grants in force under Standing grants,
 // each with Revoke, which ends it; a grant also ends with the session's last workspace and with a
-// restart of the image. Operations (docs/web-tools.md):
+// restart of the image. Since slice WS-MV8 (D146), where the image was given one writer name for
+// all of one's Claude Code sessions, the grant is that writer's, every session under the name, and
+// its words and the grant's line name it ("Claude Code ClaudeMCP"). Operations (docs/web-tools.md):
 //   approvals.subscribe {}                       → { approvals, grants }; events approval { kind:
 //                                                  asked, approval } | { kind: answered, approval,
 //                                                  decision, session } | { kind: settled, approval,
@@ -57,11 +59,15 @@ export function bannerText(count) {
     : `Claude asks your approval: ${count} changes wait for your answer`;
 }
 
-/** What a standing grant says (slice WS-MV7; D145): its session, who gave it and when. Pure. */
+/**
+ * What a standing grant says (slice WS-MV7; D145): its writer — the Claude Code session, or since
+ * slice WS-MV8 the one writer name of all of one's sessions (D146) —, who gave it and when. Pure.
+ */
 export function grantText(grant) {
   const session = typeof grant?.client === 'string' ? grant.client : '?';
+  const writer = typeof grant?.writer === 'string' ? grant.writer : `Claude Code session ${session}`;
   const by = typeof grant?.by === 'string' ? ` · given ${grant.by === 'the dialog' ? "in Claude Code's dialog" : `in ${grant.by}`}` : '';
-  return `Claude Code session ${session} replaces other writers' versions without asking (not the image's own code)${by}`;
+  return `${writer} replaces other writers' versions without asking (not the image's own code)${by}`;
 }
 
 /** The button label of a choice word: replace → Replace, accept → Accept the files, keep → Keep. Pure. */
@@ -325,7 +331,7 @@ class MtApprovals extends HTMLElement {
       revoke.className = 'mt-button';
       revoke.dataset.revoke = String(each.grant);
       revoke.textContent = 'Revoke';
-      revoke.title = 'End the grant: this session\'s next write over another writer\'s version asks again';
+      revoke.title = 'End the grant: its writer\'s next write over another writer\'s version asks again';
       revoke.addEventListener('click', () => this.revoke(each.grant));
       const parts = [text, revoke];
       const error = this.#errors.get(`grant ${each.grant}`);

@@ -232,8 +232,8 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-threads N` | 1 to 4 096 (0 in the build `copier-oracle`) | the count-up | `MANYTALK_GC_THREADS` | all four | use | The threads each collection copies with; skips the count-up; changeable while the session runs ([at run time](#the-copy-threads)) | ADR-032 B, D.4, D.6; D107, D109 |
 | `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
 | `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
-| `--gc-frozen-code on\|off` | `on` or `off` | `off` (until slice WS-FC4) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)); on Windows accepted with no effect until slice WS-FC2 | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
-| `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once, and the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
+| `--gc-frozen-code on\|off` | `on` or `off` | `on` (since slice WS-FC4; D136) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)) | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
+| `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once; the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling, and the frozen code region's words, about 16 MiB, above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
 
 ### Executors, seeds and the clock
 
@@ -359,7 +359,10 @@ review, m4). The compaction's side tables are zeroed allocations under it
 too, about 22.5 MiB at its 2 GiB ceiling, committed whole at the first compaction and freed when
 given back (ADR-034 C.4; slice WS-RC3): **once the heap has compacted they are committed above
 the ceiling**, about 1.1 % of it, since the semispaces stay exactly half the ceiling each (the
-administrator's decision D126, "Keep half, document it").
+administrator's decision D126, "Keep half, document it"). **So are the frozen code region's
+words** (ADR-033 H.5; slice WS-FC2), with the region formed (`--gc-frozen-code on`): the region is
+a reservation of its own, committed as the load and each re-form fill it — about 16 MiB for the
+kernel image —, above the semispaces' halves of the ceiling, as the side tables are.
 
 ### The copy threads
 
@@ -520,7 +523,7 @@ count); a session started under `always` compacts with the count it found.
 **`--gc-frozen-code on|off`** ([ADR-033 stage C, G.1 to G.5, H](adr/ADR-033-zoning.md); the
 administrator's decisions D133, D135 and D136; slice WS-FC1) says whether the session's load lays
 the image's code out in a region of its own (`HeapConfig::frozen`). Without it
-`MANYTALK_GC_FROZEN_CODE=on|off`, then `off`; another word is a usage error, exit status 2, and
+`MANYTALK_GC_FROZEN_CODE=on|off`, then `on`; another word is a usage error, exit status 2, and
 `build` refuses it (its heap is the one a save writes). `run`, `test`, `serve`, `verify
 --fixpoint` and `mcp` take it, before the command or after it.
 
@@ -533,10 +536,11 @@ the image's code out in a region of its own (`HeapConfig::frozen`). Without it
   collection. Code compiled after the load lives in the ordinary heap, as before, until a
   re-form folds it in (below). The heap rule's floor counts the region's words, so that
   collections fall where they fall at `off`; a ceiling and a fixed heap count them once (G.2).
-  WS-Z5r read the load about 5 ms longer (the rule's walk and the layout).
-- **`off`**, the default until slice WS-FC4 switches it on (D136; ADR-033 H.4: once Windows' arm
-  is built, so that the gates check both settings first): the heap's two semispaces alone, as
-  before slice WS-FC1.
+  WS-Z5r read the load about 5 ms longer (the rule's walk and the layout). The default since slice
+  WS-FC4 (the administrator's decision D136; H.4).
+- **`off`**, the opt-out (the default from slice WS-FC1 until slice WS-FC4): the heap's two
+  semispaces alone, as before slice WS-FC1 — the way back for a workload of rung 10's shape at
+  many workers (ADR-033 H.6, question 1).
 
 What it changes for a program: nothing it may observe but the collector's work and
 `RuntimeDiagnostics frozenCode` (`{ setting. words. objects. outwardSlots. formMillis.
@@ -565,8 +569,15 @@ counted, and the collection runs as it would have. The region is reserved beyond
 would pass it folds what fits. No option and no variable of the shipped binary: the measuring
 build `frozen-knobs`' `MANYTALK_FROZEN_REFORM=<n>` re-forms every n-th collection for the checks.
 **A session's heap with the region does not save**: `mt_heap::ImageError::FrozenRegion` names
-G.5 (only `build` saves, from a heap no load gave a region). On Windows the option is accepted and
-changes nothing until slice WS-FC2 builds the region there; `frozenCode` answers `#off`.
+G.5 (only `build` saves, from a heap no load gave a region). **On Windows** (since slice WS-FC2;
+ADR-024 B.6 as amended) the region is a reservation of its own, committed up to its words as the
+load and each re-form's fold fill it — about 16 MiB for the kernel image — and given back above a
+re-form's new top; the heap's commit charge counts it once, so that `--heap-limit` holds the
+semispaces, the compaction's side tables and the region together (D124, D125). **A known limit**
+(the review of slice WS-FC2, n1): a re-form's fold commits the words it adds inside the stop,
+after the copy's commit ahead was capped at the room the ceiling left, so during that stop the
+charge may pass the ceiling by the words folded — the region's growth, which the semispace's copy
+then no longer carries —; the rule step at the stop's end holds it within the ceiling again.
 
 ## 3. Each command's own options
 
@@ -730,6 +741,7 @@ not on the terminal.
 | `--watch on\|off` | With `--mcp`: as `manytalk mcp --watch` ([below](#mcp)). Without `--mcp` a usage error |
 | `--approval call\|task` | With `--mcp`: as `manytalk mcp --approval` ([below](#mcp)). Without `--mcp` a usage error |
 | `--approve-in any\|browser` | With `--mcp`: as `manytalk mcp --approve-in` ([below](#mcp)); the page is this server's own. Without `--mcp` a usage error |
+| `--writer <name>` | With `--mcp`: as `manytalk mcp --writer` ([below](#mcp)): every workspace a Claude Code session opens on this server with its `client` is the one writer `Claude Code <name>` (D146). Without `--mcp` a usage error |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 Both directories must exist and be directories (else exit 1). Under `--sources-dir` the image may
@@ -752,13 +764,33 @@ and still holds, and the process then ends as the signal ended it before, its st
 minimal container without it), the process exits at once with 130, 143 or 129 as an exit code,
 which a parent's `waitpid` tells from a signal —; a signal the process started ignoring — `SIGINT`
 in a script's background job, `SIGHUP` under `nohup` — stays ignored, so such a job keeps serving
-through it, as before. `SIGKILL` and a crash leave the files; so do Ctrl-C in a Windows console and
-the console's window closed, which end the process with status `0xC000013A` and are not caught
-there (catching them needs `SetConsoleCtrlHandler`, approved by the administrator's decision D139
-and to be built in slice WS-MC4's Windows visit; ADR-035's notes of slice WS-K38). A standard
+through it, as before. On Windows (the administrator's decision D139; slice WS-MC4) a console's
+Ctrl-C and Ctrl-Break and its window closed remove the files too, through `SetConsoleCtrlHandler`,
+and the process then ends with status `0xC000013A`, as the console's default handler ended it
+before; a server started with Ctrl-C ignored (its parent ignored it) keeps serving through one,
+and Ctrl-Break, which nothing ignores, still stops it. `SIGKILL` and a crash leave the files. A standard
 output or standard error whose reader went away ends the server quietly with status 141 (slice
 WS-K7) at whichever write meets it — the serving line, the MCP token's note, the `stopped` line —,
 since slice WS-K38 only after it has removed its token files and released the project's lock.
+
+**Connections that send no request** ([ADR-035 C.5, D.3](adr/ADR-035-claude-code-mcp.md); slice
+WS-RJ3) never reach the image. The port answers a connection only once it has sent its request's
+whole head (16 KiB at most; a longer one is passed on, for the image to refuse), or a line of it
+that presents the page's token (`?token=` on the request line) or the MCP token (`Authorization:
+Bearer`). The others wait without a task of the image's: at most a quarter of what the descriptor
+limit leaves once 64 descriptors are set aside — between 8 (an eighth of a limit below 64) and 64;
+48 at macOS's default of 256, read when the server starts (`ulimit -n`; on Windows, which counts no
+socket against such a limit, 64) —, each for ten seconds, the image's own wait for a head; when more
+come, the oldest is closed unanswered, once it has waited 20 ms. A tab's WebSocket, an MCP
+exchange and its event stream have sent their heads and are never closed by this. When no
+descriptor is free all the same, the accept closes a waiting connection for the next one or waits
+(up to 250 ms, doubling while descriptors stay short) and the server goes on serving: before the
+slice a hundred silent connections a second took a server's descriptors, or its accept, within
+seconds. Under `--project --mcp` the supervisor does the same on the port it holds, before it
+connects to its child, and says on standard error, at most every ten seconds, `manytalk serve: no
+file descriptor was free for a connection on the held port (the limit is <n>); the oldest
+connection that sent no request is closed and the accept waits`. `manytalk mcp --web-port`'s
+listener is held the same way.
 
 #### Serving a project
 
@@ -843,7 +875,9 @@ is in <file>`. A project's `.mcp.json` entry for Claude Code, with `manytalk mcp
   greeting, without which the command forwards nothing — no process that connects to the private
   port learns the greeting, and none that takes a dead child's port receives a request; a
   connection that sends nothing waits among at most 64 pending handshakes for a second, off the
-  serial accept, and delays no genuine one. Standard
+  serial accept, and delays no genuine one. The command forwards only a connection that has sent
+  its request (slice WS-RJ3; [above](#serve)): one that has not costs it one descriptor and its
+  child nothing. Standard
   error names the private port (`the image's process <pid> serves on its private port <n>`). The
   serving line comes once the first child serves. A child that crashes or hangs (as
   [`mcp`](#mcp) tells it: the health lines, a request's deadline and the endpoint's ping, here a
@@ -876,7 +910,8 @@ is in <file>`. A project's `.mcp.json` entry for Claude Code, with `manytalk mcp
 
 `manytalk mcp [--project <dir> [--kernel <dir>] | --image <image>] [--web-port <n>] [--token-file
 <file>] [--open] [--browser on|off] [--trace-file <file>] [--mcp-tools all|read] [--watch on|off]
-[--approval call|task] [--approve-in any|browser] [runtime options]`, or `manytalk mcp --list-tools
+[--approval call|task] [--approve-in any|browser] [--writer <name>] [runtime options]`, or `manytalk
+mcp --list-tools
 [--project <dir> [--kernel <dir>] | --image <image>]`,
 serves the image's MCP endpoint (`corpus/Mcp-Server`, [ADR-035 C.3](adr/ADR-035-claude-code-mcp.md);
 slice WS-MC1b) over standard input and standard output: the client — Claude Code, or any MCP
@@ -886,13 +921,14 @@ carries the endpoint's messages alone**, and everything else — the build's mes
 Transcript, the command's own notes — goes to standard error. No port is bound and no token is made
 unless `--web-port` or `--browser on` asks, and no token is ever printed (D.2). The Claude Code
 plugin `manytalk` starts it for the session's project ([Developing applications with Claude
-Code](claude-code.md)), with `--browser` its `browser` option.
+Code](claude-code.md)), with `--browser` its `browser` option and, since slice WS-MV8, `--writer`
+its `writer` option.
 
 | Option | What it does |
 |---|---|
 | `--project <dir>`, `--kernel <dir>` | With a `project.st` in the directory: takes the project's lock, `<dir>/build/mcp.lock` — since slice WS-MV5 a marker that refuses no start (ADR-035 K.7, K6 (b)): while another `manytalk mcp` or a `manytalk serve --project` holds it, this one serves the project read-only, naming that process on standard error, in `image_info`'s `readOnly` and in the refusal of every write, keeps no change journal and builds and loads an image of its own (`<dir>/build/<name>.readonly-<pid>.mtimage`, the pid the supervised child's, which removes it at its stop; a dead child's is removed at the restart); the supervisor takes the marker and tells its child, whose start line must say explicitly that it writes, else it serves read-only; a lock whose holder is gone is taken over, since the operating system releases it with its process (on Windows the system's lock is held on `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock holds; slice WS-K35) —, removes the temporary files an interrupted write left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone, each named on standard error), builds the project's image afresh from both roots ([application projects](#application-projects)) and grants the endpoint's code tools the project's sources root, confined as `serve --project` confines the browser's ([serving a project](#serving-a-project)). Without a `project.st` there, the kernel image with no write grant and no lock, which `image_info`'s `note` says; never a failure for want of a project. Not with `--image` |
 | `--image <image>` | Without `--project`: the image to serve, found otherwise as `run` finds it ([where the image comes from](#where-the-image-comes-from)) |
-| `--web-port <n>` | Also serves the browser tools on 127.0.0.1 at the port (0 picks a free one) on the same image, sharing its sources writer, so that the developer watches the agent's work; a tab's **Cancel…** of a workspace's evaluation reaches the endpoint. Needs `--token-file` or `--open` (else a usage error, exit 2): standard output carries MCP messages alone, so the URL goes to the file, the browser or both |
+| `--web-port <n>` | Also serves the browser tools on 127.0.0.1 at the port (0 picks a free one) on the same image, sharing its sources writer, so that the developer watches the agent's work; a tab's **Cancel…** of a workspace's evaluation reaches the endpoint. Needs `--token-file` or `--open` (else a usage error, exit 2): standard output carries MCP messages alone, so the URL goes to the file, the browser or both. A connection that sends no request is held as `serve`'s are (slice WS-RJ3; [above](#serve)) |
 | `--token-file <file>` | With `--web-port`: the file the browser tools' URL, with the page's token, is written to — created afresh, readable by its user alone (mode 0600 on POSIX), removed at a clean stop; standard error names the file, never the token ([SECURITY.md](../SECURITY.md)). It replaces only an empty file or one it wrote; a link, a directory or another file at the path is a usage error. Without `--web-port` (or `--browser on`) a usage error. Optional with `--open` (slice WS-CC3): its readers are a script that connects to the page and the person after a restart of the image — a crash's, a hang's or `rewind_image`'s —, whose listener has a new token (with port 0 a new port) while the browser opens once; nothing else reads it, neither the plugin nor the image |
 | `--open` | With `--web-port` (slice WS-CC3; ADR-021 G.4, as `serve --open`): once the browser tools serve, launches the default browser on their URL with `serve`'s launcher — `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows, a URL the image's setup answered in any other shape than `http://127.0.0.1:<port>/?token=<32 hex digits>` refused first — and says so on standard error, naming the port, never the token; a launch that fails is a note there, not an error. **Once per command**: for the first image of the first supervised child alone — a child restarted after a crash or a hang, and the image a `rewind_image` restarts, open nothing, and without `--token-file` standard error says that their new URL is in no file and that reconnecting the server opens the browser again. Off by default: the URL carries the page's token, and the launcher's argument is visible to local processes for a moment ([SECURITY.md](../SECURITY.md)), so opening it is opt-in. Without `--web-port` (or `--browser on`) a usage error |
 | `--browser on\|off` | `on`: the browser tools on a free port and the browser opened on them — `--web-port 0 --open` in one word, a `--web-port` given beside it keeping its port, a `--token-file` optional (slice WS-CC3) —; `off`, the default: neither, and nothing undone that `--web-port` or `--open` asked. `true` and `false` are taken too, and a value that begins with `${` — a placeholder Claude Code left unexpanded, a plugin installed before the option — is `off`, as `--watch` reads it. The plugin's `browser` option ([Claude Code](claude-code.md#2-the-plugin)), a string flag its `.mcp.json` always passes |
@@ -901,6 +937,7 @@ Code](claude-code.md)), with `--browser` its `browser` option.
 | `--watch on\|off` | Whether `watch_changes` answers with an MCP task — the tasks extension, for a request that carries it — that completes once another writer changed code a workspace depends on, or empty after ten minutes ([ADR-035 K.4 item 5](adr/ADR-035-claude-code-mcp.md), the administrator's decision D140; slice WS-MV3): `off` by default, the plugin's `watch` option. `true` and `false` are taken too, and a value that begins with `${` — a placeholder Claude Code left unexpanded — is `off`. `image_info` names it (`watch`). Leave it off where Claude Code is set to wait for its calls ([Claude Code](claude-code.md#12-claude-the-browser-and-other-writers)) |
 | `--approval call\|task` | How a write that would replace a version another writer made asks the user (K.4 item 6): `call`, the default, on the `tools/call` itself — 2026-07-28's `input_required` and its retry, the legacy era's `elicitation/create` request —; `task`, as an MCP task waiting in `input_required` for the dialog's answer (`tasks/update`), for a request that carries the tasks extension, the workspace's other writes refused `awaitingApproval` meanwhile — K.4's fallback, should the plain call show no dialog. Either way the answer reaches the image, never the model, and a client that shows no dialog writes nothing (`approvalUnavailable`). `image_info` names it (`approval`) |
 | `--approve-in any\|browser` | Where the user's approval of such a write is taken (K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b): `any`, the default — Claude Code's dialog or the browser page's **Approvals**, where a page serves the image, the first answer deciding —; `browser`, the page alone: the dialog then offers `continue`, which holds the call up to a minute for the page's answer, and `keep`, and no answer of the dialog's — nor of a hook that answers it — is a yes ([SECURITY.md](../SECURITY.md)). `browser` needs `--web-port` or `--browser on` (else a usage error, exit 2). With a page and a client that shows no dialog, such a write is refused `approvalPending`, the approval waiting in the page for the model's repeated call. `image_info` names it (`approveIn`) |
+| `--writer <name>` | One writer name for all of one's Claude Code sessions (K.4 item 6 as amended; the administrator's decision D146; slice WS-MV8): every workspace a session opens with its `client` is the writer `Claude Code <name>`, whichever session it is, so that a later session — and another working at the same time — replaces the earlier one's code without the user's dialog, and a grant (D145) is the name's, offered as `replace, and don't ask again for Claude Code <name>`; the notices, the base, the prompt hook's counts and the stdio binding of a workspace to its session stay the workspace's and its session's. The change journal's lines name the writer (`client`), so that the record restored at a later start keeps it. Visible ASCII — letters, digits and punctuation, no space —, at most 64 bytes, and not in a Claude Code session id's shape (a UUID, which would be that session's writer): anything else is a usage error (exit 2). The word `session`, an empty value, or none given: a writer per Claude Code session (D144) — the plugin's option says to type `session`, since Claude Code may hand a cleared option's default; `session` is never a name. A value that begins with `${` — a placeholder Claude Code left unexpanded, a plugin installed before the option — is the plugin's default, `ClaudeMCP`, as `--browser` reads its placeholder as `off`. The plugin's `writer` option ([Claude Code](claude-code.md#12-claude-the-browser-and-other-writers)), `ClaudeMCP` by default. `image_info` names it (`writer`, `null` for none) |
 | `--list-tools` | Prints the tool table of a fresh image — the `tools/list` definitions, one JSON object a line, in the table's order — and exits 0, serving nothing (ADR-035 H.5); with `--project` it builds the project's image under the project's lock, as a start does; not with `--web-port`, `--open`, `--browser on` or `--trace-file` |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
@@ -913,9 +950,9 @@ handed to the output written, the lock released, exit 0. After a signal the imag
 its stop (Claude Code sends `SIGTERM` 100 ms after `SIGINT` and `SIGKILL` 400 ms after that), after
 the end of the input 5 s; a stop the image does not finish in time exits 1, the lock released all
 the same. A standard output whose reader went away is a stop too. On Windows Claude Code closes
-standard input and ends the process tree 300 ms later; nothing catches a signal there, and a
-console's Ctrl-C ends the process at once (catching it needs `SetConsoleCtrlHandler`, approved by
-D139 and to be built in slice WS-MC4's Windows visit; ADR-035's notes of slice WS-K38). Lines on
+standard input and ends the process tree 300 ms later; a console's Ctrl-C and Ctrl-Break and its
+window closed are the clean stop there (`SetConsoleCtrlHandler`, D139; slice WS-MC4), exit 0, a
+closed window's within the 4 s the handler holds the system's close for. Lines on
 standard input longer than 1 MiB are dropped and answered as a parse error; blank lines are
 skipped. A signal during the start is acted on between its steps — the build and the image's load
 run to their end first —, and the command then stops before serving, exit 0.
@@ -1053,7 +1090,7 @@ its block is a literal (the receiver, or the first block argument). `manytalk li
 | `plan-selector` | A keyword-per-facet selector such as `futureSnapshotting:`, or the specification's M4 forms `fork:borrowing:`, `fork:snapshotting:borrowing:allocating:`, `parallelCollect:allocatingFrom:named:`, `parallelDo:snapshotting:borrowingDisjoint:` and their kin on the structured operations | rewrites into the `under:` forms (below) |
 | `boundary-capture` | A block literal sent to a boundary operation (`<boundaryBlock:kind:>`) that captures a `var` cell no literal plan names, or `self` of an identity class — the warnings `manytalk build` prints (slice A13) | none |
 | `missing-class-comment`, `missing-package-comment` | A class file or a `package.st` without a comment (ADR-021 F.6; `file:line` of the header); the message cites `CONTRIBUTING.md`, the corpus's rule, except under `--project`, whose application has no such file (slice WS-K41) | none |
-| `code-modification-primitive` | A `<primitive:>` declaration of `behaviorInstallMethod`, `behaviorRemoveSelector`, `bindingsSeal`, `classBind`, `classDefine`, `classSeal`, `classUpdate`, `globalAtPut`, `globalRemove` or `valueClassDeclare` anywhere but the class definitions of `Behavior`, `Class`, `ValueClass` and `SystemDictionary`, an extension method included (C.2, `file:line:column`): the change would be made without its change record | none |
+| `code-modification-primitive` | A `<primitive:>` declaration of `behaviorInstallMethod`, `behaviorModifyOf` (since slice WS-K44: the install, removal, seal, bind and update run on a class passed as an argument), `behaviorRemoveSelector`, `bindingsSeal`, `classBind`, `classDefine`, `classSeal`, `classUpdate`, `globalAtPut`, `globalRemove` or `valueClassDeclare` anywhere but the class definitions of `Behavior`, `Class`, `ValueClass` and `SystemDictionary`, an extension method included (C.2, `file:line:column`): the change would be made without its change record | none |
 
 `--fix`'s rewrites (compatibility row 31): `futureSnapshotting: n transferTo: r` →
 `futureTransferTo: r under: n`; `on: b snapshotting: n capacity: c` → `(on: b under: n) capacity:
@@ -1165,7 +1202,7 @@ and what it measures). The default build compiles none of them.
 | `count-up-knobs` | measuring | `MANYTALK_COUNT_UP_SALT`, `MANYTALK_COUNT_UP_KNEE_TIMES`, `MANYTALK_COUNT_UP_REF_STRIDE`, `MANYTALK_COUNT_UP_NIL`, `MANYTALK_GC_PROBE`; `RuntimeDiagnostics copyThreads` gains a twelfth field | ADR-032 D.4, D.5; D105, D108 |
 | `placement` | measuring | `MT_PLACEMENT`, `MANYTALK_PLACEMENT_REPORT`, `MT_CACHE_SIMS` | ADR-025 H.4, H.5; ADR-026 B.5 |
 | `timer-period` | measuring, Windows | Nothing to give: a 1 ms system timer for the process's life; changes nothing elsewhere | ADR-025 V3 |
-| `zeroed-semispaces` | measuring, Windows | Nothing to give: the zeroed semispaces always (the option `--zeroed-semispaces` asks for them per run); changes nothing elsewhere | ADR-025 V4 |
+| `zeroed-semispaces` | measuring, Windows | Nothing to give: the zeroed semispaces always (the option `--zeroed-semispaces` asks for them per run), and with the region formed the frozen code region's whole reservation as a zeroed allocation, at least 64 MiB committed at once (slice WS-FC2), where the shipped build commits the region's words alone; changes nothing elsewhere | ADR-025 V4 |
 | `worker-groups` | measuring, Windows | `MANYTALK_WORKER_GROUPS`: the workers' processor groups by a rule of the reading's, the only build that sets them (D123); changes nothing elsewhere | ADR-024 (the workers' groups) |
 | `copier-oracle` | test | `--gc-threads 0` and `MANYTALK_GC_THREADS=0`: every collection, the save and the load copied by the serial copy, the collector's oracle | ADR-032 A.2, G.4 |
 | `heap-verify` | test | `MANYTALK_SLIDE_ORACLE=1`; the heap verifier after every collection, a fault a panic naming it | ADR-034 E.4, ADR-033 D.4 |

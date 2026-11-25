@@ -190,7 +190,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   change with the source it replaced, the test runs' selections, and copies of the sources root's
   Tonel files at each unit's close (`store/`). The directory is created owner-only (0700, its files
   0600, on POSIX; on Windows a project outside the user's profile does not inherit its owner-only
-  ACL, which WS-MC4 verifies), a symbolic link where it or the journal is expected is refused, and
+  ACL — unverified: slice WS-MC4's visit read the token files' access, not the journal's, which a
+  later visit reads), a symbolic link where it or the journal is expected is refused, and
   the journal is appended through one handle opened at the start, capped at 256 MiB. No prompt
   text reaches it unless the administrator opts in through the plugin's configuration, and then a
   unit's label is the first line, cut at 80 characters. `build/` is git-ignored; remove
@@ -223,15 +224,28 @@ The baseline protections, as implemented in milestones M1 to M9:
   a project every package the image was built with, under a project every package that is not the
   application's — counts as another writer's: an evaluation that would replace or remove one of its
   methods, or change, rebind or remove one of its classes or globals, is refused with
-  `CodeChangeConflict`, and `save_method`, `define_class` and `remove_class` ask. What stays
-  outside: a new method an evaluation adds to the kernel classes the exemption names (`Behavior`,
-  `Class`, `ValueClass`, `SystemDictionary`, `PackageManager`, and `DynamicBinding` for the
-  binding), a primitive method a program compiles under a name of its own, an actor spawned
-  through the spawn primitive's own method, which carries no writer, an actor or service the
-  evaluation did not start that installs code on its request, and an object an evaluation made
-  that a privileged process sends a message to — a result's print string over MCP, a Transcript
-  text, a request's argument (ADR-035's WS-MV3b notes list them, a follow-up slice) —, whose code
-  then runs with that process's authority. **What this guards against** (D143): the notices, the
+  `CodeChangeConflict`, and `save_method`, `define_class` and `remove_class` ask. Since slice
+  WS-MV6 the privileged processes take **plain data alone** at their boundaries: the services a
+  program can reach — the change notifier, the package manager, the Transcript, the change
+  journal's recorder, the web server's listener, the sources writer — take a turn of their own
+  protocol alone, every request's arguments told by their class without a message to them; what
+  crosses back into the endpoint, a tab's session or the Transcript — a result's print string, an
+  exception's text, an evaluator's reply — is a String, or a text saying what was answered
+  instead; the inspector prints an object as the evaluation that left it; an evaluation claims no
+  image code by a change record of its own or by naming the application's packages, which the
+  host names once in a run; and an actor an evaluation starts, by any spawn, carries its writer.
+  No change record a workspace's evaluation causes — through any announcing method, of any kind —
+  makes it the writer of the image's code that exists: only what the install point found absent
+  when it checked the change becomes its own. What stays outside (the administrator's decision
+  D149): a message of a service's own protocol sent past its class side, which names whatever words
+  its sender writes into it (a change record naming another writer or none, a tools' request to
+  the package manager) — such a record naming the tools, `mcp`, a recovery or no writer makes the
+  image's own code replaceable without an approval; a new method an evaluation adds to the kernel classes trusted by their
+  class (`Behavior`, `Class`, `ValueClass`, `SystemDictionary`, `PackageManager`, `DynamicBinding`
+  for the binding, `Actor` for the spawn); a primitive method a program compiles under a name of
+  its own; an actor or service the evaluation did not start that installs code on its request; and
+  an object a browser tab prints, which runs as that tab (ADR-035's WS-MV6 notes). **What this
+  guards against** (D143): the notices, the
   gate and the approvals protect the user against the model acting on stale knowledge or
   overwriting the user's work by mistake. They are **not a sandbox** against a model that sets out
   to circumvent them — `evaluate` runs any code in the image the checks are written in —; the limit
@@ -320,6 +334,20 @@ The baseline protections, as implemented in milestones M1 to M9:
   listed in the page's Approvals view, where Revoke — taken from a live tab alone, as an answer is —
   ends it, and under `--approve-in browser` is given in the page alone. A hook that answers the
   dialog could choose it, as it could choose `replace`: the dialog's limit above holds for it too.
+  **One writer name** (the administrator's decision D146; slice WS-MV8): the plugin's option
+  `writer`, `ClaudeMCP` by default (`manytalk mcp --writer`, `serve --mcp --writer`), makes every
+  workspace any Claude Code session opens with its `client` the one writer `Claude Code <name>`:
+  a later session, and **another session working at the same time**, replaces the code an earlier
+  or a concurrent one wrote **without the dialog**, and a grant given in one session holds for
+  every session under the name until its last workspace closes. That widens what one writer is
+  from a session to every session the entry serves, by the user's choice of the setting; the
+  notices still tell each workspace of the other's changes, and the gate, the base and the image's
+  own code hold as before. Where people or unrelated tasks share an image, give each its own name,
+  or type the word `session` in the option for a writer per session (D144; a cleared field may
+  come back as the default). The name is no credential either: it
+  is the setting's, not the model's — no tool argument chooses it —, and a session's `client`
+  still binds the hook's count and the stdio binding as above. A change keeps the name it was made
+  under in the change journal, so that a later start under another name, or none, asks about it.
 - **`manytalk mcp`, the stdio host** (ADR-035 C.3, D.2; the administrator's decision D127; slice
   WS-MC1b). Its channel is the pipes of the process that started it: it needs no credential, binds
   no port and makes no token unless `--web-port` (or `--browser on`) asks, and its standard
@@ -370,21 +398,25 @@ The baseline protections, as implemented in milestones M1 to M9:
   which is no secret), and never on standard output or standard error, in the transcript, a reply
   or a log. The file is created afresh, readable by its user alone (mode 0600 on POSIX; the
   directory the command makes for it 0700; on Windows the directory under the user's profile
-  inherits the profile's owner-only ACL, which slice WS-MC4 verifies), holds the MCP token alone
+  inherits the profile's owner-only ACL — the user, `SYSTEM` and the Administrators, as slice
+  WS-MC4 read it; a file named outside the profile takes its directory's access —), holds the MCP
+  token alone
   and is removed at a clean stop — only while it is still the file this server wrote, holding its
   token, so that a second server given the same path keeps its own; one path for both tokens is
   refused. `SIGINT` (Ctrl-C), `SIGTERM` and, since slice WS-K38, `SIGHUP` (the terminal closed)
   remove it too (the administrator's decision D134, slice WS-MC3b): a handler that stores two
   atomics (D127's `signal`), a watcher thread that removes the files the server wrote and still
   holds and then ends the process as the signal would have — by `/bin/kill`, and where that cannot
-  run, by an exit with 130, 143 or 129, an exit code its parent tells from the signal. A server
-  ended otherwise — `SIGKILL`, a crash, Ctrl-C in a Windows console or its window closed, which
-  nothing catches there — leaves the file behind, holding a
+  run, by an exit with 130, 143 or 129, an exit code its parent tells from the signal; on Windows
+  (D139; slice WS-MC4) a console's Ctrl-C and Ctrl-Break and its closed window do the same through
+  `SetConsoleCtrlHandler`, the process ending with `0xC000013A`. A server ended otherwise —
+  `SIGKILL`, a crash, a console host that ends without its close event — leaves the file behind,
+  holding a
   token no server accepts any more, and the next start on that port replaces it; meanwhile a
   client's helper still presents that dead token to whatever listens on the port, which then also
   receives the client's requests (their sources and arguments): another local process that took
-  the port could read them. Stop the server with `stop` or its Stop server button, or on macOS and
-  Linux with Ctrl-C, each of which removes the file; in a Windows console Ctrl-C does not. Under
+  the port could read them. Stop the server with `stop` or its Stop server button, or with Ctrl-C,
+  each of which removes the file. Under
   `--project` the server takes the project's lock (`build/mcp.lock`), as `manytalk mcp --project`
   does, so that one process writes a project's sources (slice WS-MC3b); since slice WS-MV5 a
   browser-only `serve --project` takes it too, as a marker that refuses no start (a second process
@@ -412,7 +444,9 @@ The baseline protections, as implemented in milestones M1 to M9:
   that connects to the private port learns the greeting, and one that took a dead child's private
   port receives at most that dead child's parent secret, which opens nothing, never a request or a
   token; a connection that sends nothing holds one of at most 64 pending handshakes for a second
-  and delays no other; the parent stops routing to a child before it kills or stops it. A request the parent
+  and delays no other; the parent forwards only a connection that has sent its request (the
+  bounded input below: one that has not costs the parent one descriptor and the child nothing); the
+  parent stops routing to a child before it kills or stops it. A request the parent
   answers itself (one a dead child left unanswered, and only one the image would take: the MCP
   token presented, `Host` the held port) carries the restart's text alone, never a token. A crash or a hang is answered by killing the
   child (`SIGKILL`, `TerminateProcess`) and starting another, three times within ten minutes at
@@ -429,8 +463,15 @@ The baseline protections, as implemented in milestones M1 to M9:
   their class sides afterwards. An application's defect is therefore never a defect of the image's
   shared region 0.
 - **Bounded input.** Request heads above 16 KiB, bodies above 1 MiB and WebSocket messages above
-  the frame limit are refused; a connection that sends nothing for ten seconds is dropped by
-  its own task. Only `/mcp` reads a body: every other route refuses a request that declares one
+  the frame limit are refused. A connection that has sent no request never reaches the image
+  (slice WS-RJ3; ADR-035 C.5, D.3): the port answers it only once its whole head has come, or a
+  line of it presenting a token of the server's, and until then it waits without a task, at most a
+  quarter of what the descriptor limit leaves once 64 descriptors are set aside (48 at macOS's
+  default of 256, 8 to 64), for ten seconds each, the oldest closed first, unanswered — so a local
+  process without a token that opens connections and sends nothing takes neither the server's
+  descriptors nor its accept, as a hundred a second did within seconds before. An accept that
+  finds no descriptor free closes a waiting connection for the next one or waits, and the server
+  goes on serving. Only `/mcp` reads a body: every other route refuses a request that declares one
   before a byte of it is read, and a body or a payload is read in time proportional to its length
   (slice WS-MC3b: before, each 4 KiB chunk copied the whole buffer again, and a 1 MiB body —
   without any token, on any route — held its connection's task for about twelve minutes).

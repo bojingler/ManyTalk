@@ -2212,8 +2212,14 @@ fn parse_methods(scanner: &mut Scanner<'_>, class_name: &str) -> Result<Vec<Meth
 
 // ----- directories ------------------------------------------------------------------------
 
+/// A file's text, a leading UTF-8 byte-order mark dropped: an editor on Windows may save one, and
+/// Unicode reads it as the encoding's signature, no character of the text (slice WS-MC4).
 fn read_text(path: &Path) -> Result<String> {
     std::fs::read_to_string(path)
+        .map(|text| match text.strip_prefix('\u{feff}') {
+            Some(rest) => rest.to_string(),
+            None => text,
+        })
         .map_err(|error| TonelError::file(path, format!("cannot read file: {error}")))
 }
 
@@ -3957,6 +3963,35 @@ Registry >> count [ ^ count ]
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// Slice WS-MC4: a file saved with a UTF-8 byte-order mark, and with CRLF line ends, as a
+    /// Windows editor may save it, reads as the same file without them.
+    #[test]
+    fn a_byte_order_mark_is_no_part_of_a_file() {
+        let plain = TempDir::new("bom-plain");
+        write_corpus(&plain);
+        let marked = TempDir::new("bom-marked");
+        write_corpus(&marked);
+        marked.write("Kernel-Values/Point.class.st", &format!("\u{feff}{POINT}"));
+        marked.write(
+            "Kernel-Values/package.st",
+            "\u{feff}Package { #name : #'Kernel-Values', #requires : [ #'Kernel-Objects' ] }\r\n",
+        );
+        let read = |dir: &TempDir| {
+            let package = read_package(&dir.0.join("Kernel-Values")).unwrap();
+            let point = package
+                .classes
+                .iter()
+                .find(|class| class.name == "Point")
+                .unwrap();
+            (
+                package.requires.clone(),
+                point.methods.len(),
+                point.comment.clone(),
+            )
+        };
+        assert_eq!(read(&marked), read(&plain));
     }
 
     fn write_corpus(dir: &TempDir) {

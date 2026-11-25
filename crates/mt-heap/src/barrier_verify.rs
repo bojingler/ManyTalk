@@ -18,16 +18,17 @@
 //!   form over the loaded words (`SharedHeap::loaded_range`) — to the next collection's start.
 //!   A heap made empty (`Heap::new`) has no snapshot before its first collection, which compares
 //!   nothing.
-//! - **The logs** (B.4, B.8): one of 2²⁰ records per worker, in its [`WorkerSlot`], allocated when
-//!   the worker attaches, never grown (a settlement's `NoAllocZone` forbids it); a record equal to
+//! - **The logs** (B.4, B.8): one of [`LOG_RECORDS`] records per worker (2²², 2²⁰ until the review
+//!   of slice WS-FC2), in its [`WorkerSlot`], allocated when the worker attaches, never grown (a
+//!   settlement's `NoAllocZone` forbids it); a record equal to
 //!   the log's last is not appended again (B.4's one-entry filter). The site reaches the log
 //!   through a thread-local that names the heap and the slot, set only in
 //!   `Heap::register_idle_thread`, never in `attach`, and cleared at detach; the slot records the
 //!   thread that registered last, and a store whose thread-local names another heap or none, or
 //!   whose slot's registered thread is another, has no buffer — B.4's case that sets the heap's
-//!   overflow flag. Here such a store is counted and recorded into the heap's own log of 2²⁰
-//!   records, appended lock-free, so that it is still seen (the count-up's scratch heap and the
-//!   tests' handles store before any registration).
+//!   overflow flag. Here such a store is counted and recorded into the heap's own log of
+//!   [`LOG_RECORDS`] records, appended lock-free, so that it is still seen (the count-up's
+//!   scratch heap and the tests' handles store before any registration).
 //! - **An overflowed interval fails and names itself**: a record past a log's end is counted, and
 //!   the next collection fails before it compares, so that a log too small is found, not hidden.
 //! - **A failure** names the interval, every changed slot without a record (up to
@@ -49,8 +50,16 @@ use mt_core::{Format, Header0, Oop};
 use crate::space::{HEADER_WORDS, Space};
 use crate::{SharedHeap, WorkerSlot};
 
-/// The records of a worker's log, and of the heap's own (B.8: 2²⁰ a worker).
-pub const LOG_RECORDS: usize = 1 << 20;
+/// The records of a worker's log, and of the heap's own: 2²² since the review of slice WS-FC2
+/// (m1; B.8 had 2²⁰ a worker). The image suite's largest interval under the reference executor and
+/// `MANYTALK_GC_STRESS=10000` had grown to 940 891 to 1 014 334 records of 2²⁰ (90 to 97 %), and
+/// one run on the administrator's Windows machine to 1 216 319, which aborted the run for no
+/// fault; an interval's stores follow a test's progress against the clock (the MCP tests poll).
+/// Each log is 32 MiB, allocated zeroed at a worker's attach (and the heap's own at its
+/// creation): on macOS and Linux its pages are backed as the records touch them, so a run's
+/// resident size grows by what it records alone; on Windows the process heap commits each log
+/// whole, about 2 GiB at 63 workers where 2²⁰ committed 512 MiB.
+pub const LOG_RECORDS: usize = 1 << 22;
 
 /// The changed slots without a record a failure lists; the rest are counted.
 pub const SHOWN_SLOTS: usize = 20;

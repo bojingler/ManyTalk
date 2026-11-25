@@ -33,26 +33,16 @@
 //!    reservation's pages above the new top given back, and in the test build the region
 //!    verifier's snapshot taken again.
 
-#![cfg_attr(windows, allow(dead_code))]
-
-#[cfg(not(windows))]
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-#[cfg(not(windows))]
 use std::time::Instant;
 
-#[cfg(not(windows))]
 use mt_core::Header0;
 use mt_core::Oop;
 
-#[cfg(not(windows))]
 use crate::gc::{Roots, SymbolTable, Visit};
-#[cfg(not(windows))]
 use crate::handshake::WorkerSlot;
-#[cfg(not(windows))]
 use crate::ids::IdTable;
-#[cfg(not(windows))]
 use crate::space::{Chunk, Space};
-#[cfg(not(windows))]
 use crate::{SharedHeap, lock};
 
 /// One bit a word.
@@ -198,7 +188,6 @@ impl RegionMap {
     }
 }
 
-#[cfg(not(windows))]
 /// What a re-form's mark found (phase 1), carried to the phases inside the copy's branch.
 pub(crate) struct Marked {
     /// The region's live objects' first words (by old word).
@@ -216,7 +205,6 @@ pub(crate) struct Marked {
     pub(crate) started: Instant,
 }
 
-#[cfg(not(windows))]
 /// A re-form between its fold and the end of the stop's copy (phases 2 to 5).
 pub(crate) struct Reform {
     marked: Marked,
@@ -240,13 +228,11 @@ pub(crate) struct Reform {
     phases: [u64; 4],
 }
 
-#[cfg(not(windows))]
 /// The nanoseconds since `t`.
 fn ns_since(t: Instant) -> u64 {
     u64::try_from(t.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
-#[cfg(not(windows))]
 /// The sorted `(start, top)` ranges of the chunks that `keep` picks.
 fn ranges(chunks: &[Chunk], keep: impl Fn(&Chunk) -> bool) -> Vec<(usize, usize)> {
     let mut out: Vec<(usize, usize)> = chunks
@@ -258,14 +244,12 @@ fn ranges(chunks: &[Chunk], keep: impl Fn(&Chunk) -> bool) -> Vec<(usize, usize)
     out
 }
 
-#[cfg(not(windows))]
 /// Whether word `i` lies in one of the sorted `ranges`.
 fn within(ranges: &[(usize, usize)], i: usize) -> bool {
     let k = ranges.partition_point(|&(start, _)| start <= i);
     k > 0 && i < ranges[k - 1].1
 }
 
-#[cfg(not(windows))]
 /// A region object's or a semispace object's oop slots, `from..to` in its space.
 fn oop_slots(space: &Space, i: usize) -> std::ops::Range<usize> {
     let shape = space.shape_at(i).expect("heap invariant: a valid header");
@@ -298,11 +282,9 @@ fn delay_here() {
 }
 
 /// A word index of the mark's work, the region's with the top bit.
-#[cfg(not(windows))]
 const IN_REGION: usize = 1 << (usize::BITS - 1);
 
 /// The work a thread hands to the pool at a time.
-#[cfg(not(windows))]
 const BATCH: usize = 256;
 
 /// **The re-form's mark at several threads** (phase 1; ADR-033 G.7): the leader and the helpers
@@ -314,7 +296,6 @@ const BATCH: usize = 256;
 /// then holds work, and one that joins later brings none. Which objects it marks is the reachable
 /// set whatever the interleaving, so that the re-form's layout is the same at any thread count
 /// (ADR-034 A.8's property; the test build checks it against one thread).
-#[cfg(not(windows))]
 struct MarkJob<'a> {
     from: &'a Space,
     region: &'a Space,
@@ -336,7 +317,6 @@ struct MarkJob<'a> {
     finished: AtomicBool,
 }
 
-#[cfg(not(windows))]
 impl MarkJob<'_> {
     /// Sets bit `i` of `bits` and answers whether this thread set it: a load first, so that the
     /// bits every object's slots name — `nil`'s, a Symbol's — stay shared among the threads'
@@ -436,7 +416,6 @@ impl MarkJob<'_> {
     }
 }
 
-#[cfg(not(windows))]
 impl crate::gc_par::Helpable for MarkJob<'_> {
     fn participate(&self) -> bool {
         if self.finished.load(Ordering::Acquire) {
@@ -447,7 +426,6 @@ impl crate::gc_par::Helpable for MarkJob<'_> {
     }
 }
 
-#[cfg(not(windows))]
 impl SharedHeap {
     /// The mark from the roots `handed` at `threads` threads (see [`MarkJob`]): each space's
     /// marked first words.
@@ -533,7 +511,7 @@ impl SharedHeap {
         let from = self.active_space();
         let region = self.region_space();
         let discarded = ranges(&lock(&self.chunks).chunks, |c| c.discarded);
-        let symbol_array = SymbolTable::find(from, self.image_root()).map(|t| t.array);
+        let symbol_array = SymbolTable::find(from.view(), self.image_root()).map(|t| t.array);
         // The roots, handed on the leader alone: a holder need not be shareable.
         let mut handed: Vec<Oop> = vec![self.nil(), self.image_root()];
         self.classes.trace(&mut |o| handed.push(*o));
@@ -603,7 +581,7 @@ impl SharedHeap {
             .max_words()
             .saturating_sub(marked.live_words)
             .min(crate::frozen::region::room_cap());
-        let fold = match state.rule.get() {
+        let mut fold = match state.rule.get() {
             Some(rc) => crate::frozen::fold_select(
                 from,
                 from.top(),
@@ -718,6 +696,17 @@ impl SharedHeap {
         let t = Instant::now();
         #[cfg(test)]
         delay_here();
+        // On Windows' reservation arm the words the fold adds are committed first (slice WS-FC2;
+        // ADR-024 B.6 as amended): a commit the system refuses folds nothing, every selected
+        // object counted as cut and left in the semispace behind outward slots — a fold never
+        // fails a re-form (H.9). Off the arm nothing to commit.
+        if fold.words > 0 && !region.commit_region(slid_top + fold.words) {
+            fold.cut_words += fold.words;
+            fold.cut_objects += fold.starts.len();
+            fold.words = 0;
+            fold.code_objects = 0;
+            fold.starts.clear();
+        }
         let new_top = slid_top + fold.words;
         if new_top > old_top {
             region.take_back(old_top, new_top);
@@ -742,9 +731,11 @@ impl SharedHeap {
         }
         debug_assert_eq!(at, new_top);
         region.reset();
+        // The carve's limit its own end, so that on the reservation's arm it commits no step
+        // beyond the region's words (slice WS-FC2).
         if new_top > 0 {
             region
-                .acquire(new_top, usize::MAX)
+                .acquire(new_top, new_top)
                 .expect("the re-form's region lies within its reservation");
         }
         // The pages the region no longer holds go back to the system (H.3's row), its reservation
@@ -785,7 +776,7 @@ impl SharedHeap {
         // The region verifier's expected count (H.9): the symbol table's region entries the mark
         // left live and its semispace entries folded.
         #[cfg(feature = "frozen-verify")]
-        let table_symbols = match SymbolTable::find(from, self.image_root()) {
+        let table_symbols = match SymbolTable::find(from.view(), self.image_root()) {
             Some(table) => {
                 let array = from.index(table.array);
                 let shape = from.shape_at(array).expect("the symbol array has a header");
@@ -1025,7 +1016,7 @@ impl SharedHeap {
     }
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

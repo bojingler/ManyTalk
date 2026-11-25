@@ -692,8 +692,9 @@ pub(crate) mod census {
 }
 
 /// **The frozen code region** (ADR-033 stage C, G.2 to G.8; in the shipped build since slice
-/// WS-FC1, macOS and Linux, formed where `HeapConfig::frozen` asks; Windows compiles it off until
-/// slice WS-FC2): a space of its own at `base + 2·SPACE_STRIDE`, made at the session's load from
+/// WS-FC1 on macOS and Linux and since WS-FC2 on Windows, formed where `HeapConfig::frozen` asks;
+/// on Windows' reservation arm committed as the load and each re-form's fold fill it, ADR-024 B.6
+/// as amended): a space of its own at `base + 2·SPACE_STRIDE`, made at the session's load from
 /// the rule's selection and never copied, traced, carved or given back; its slots that refer out
 /// of it, the **outward list**, are roots of every collection, the copy forwarding them and the
 /// compaction marking and rewriting them; every other reference into it is left as it is by the
@@ -711,7 +712,7 @@ pub(crate) mod region {
 
     use crate::classes::ClassTable;
     use crate::gc::{Roots, Visit};
-    use crate::space::{Chunk, SPACE_STRIDE, Space, loader_words, words_mut};
+    use crate::space::{Chunk, SPACE_STRIDE, Space};
 
     /// The region's base above a heap's.
     pub(crate) const fn base_of(heap_base: u64) -> u64 {
@@ -871,17 +872,18 @@ pub(crate) mod region {
         region_base: u64,
     ) -> Formed {
         let sel = super::select(from, used, chunks, nil, root, classes);
-        // H.9 (slice WS-FC3): reserved beyond the selected words, for the re-forms' fold-in.
-        let mut words = loader_words(reservation_words(sel.words));
+        // H.9 (slice WS-FC3): reserved beyond the selected words, for the re-forms' fold-in; on
+        // Windows' reservation arm committed up to them alone (slice WS-FC2; ADR-024 B.6).
+        let space = Space::region(region_base, reservation_words(sel.words), sel.words);
         let mut slots = Vec::new();
         let mut starts = Vec::with_capacity(sel.objects);
         {
-            let region = words_mut(&mut words);
+            let region = space.view();
             let mut r = 0usize;
             for i in sel.starts() {
                 let h = super::head(from, i);
                 for k in 0..h.words {
-                    region[r + k] = from.load(i + k);
+                    region.store(r + k, from.load(i + k));
                 }
                 if h.format.holds_oops() {
                     let body = r + (h.body - i);
@@ -894,7 +896,7 @@ pub(crate) mod region {
             debug_assert_eq!(r, sel.words);
         }
         Formed {
-            space: Space::loaded(region_base, words, sel.words),
+            space,
             slots: LoadSlots { slots },
             starts,
             rule: sel.rc,

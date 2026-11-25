@@ -105,8 +105,8 @@ SystemDictionary >> classNamed: aSymbol [
 	(ValueClass named:..., which no global names); nil when there is none."
 	| value |
 	value := self at: aSymbol ifAbsent: [ nil ].
-	(value notNil and: [ (Behavior isClass: value) ]) ifTrue: [ ^ value ].
-	^ Object allSubclasses detect: [ :each | (Behavior nameOf: each) == aSymbol ] ifNone: [ nil ]
+	(value ~~ nil and: [ (Behavior isClass: value) ]) ifTrue: [ ^ value ].
+	^ (Behavior allSubclassesOf: Object) detect: [ :each | (Behavior nameOf: each) == aSymbol ] ifNone: [ nil ]
 ]
 
 { #category : #'accessing packages' }
@@ -136,7 +136,7 @@ SystemDictionary >> allClasses [
 	all its subclasses, including classes declared at run time, which are reachable through
 	their superclass's subclasses although no global names them. A read of protected
 	metadata; the result is a fresh owned Array."
-	^ Object withAllSubclasses sorted: [ :a :b | (Behavior nameOf: a) <= (Behavior nameOf: b) ]
+	^ (Behavior withAllSubclassesOf: Object) sorted: [ :a :b | (Behavior nameOf: a) <= (Behavior nameOf: b) ]
 ]
 
 { #category : #'accessing classes' }
@@ -203,7 +203,7 @@ SystemDictionary >> kernelClassesUnder: aClass except: applicationClasses into: 
 	subclasses — compared by identity before any message is sent to it (bootstrapExcept:)."
 	(applicationClasses anySatisfy: [ :each | each == aClass ]) ifTrue: [ ^ self ].
 	aCollection add: aClass.
-	aClass subclasses do: [ :each | self kernelClassesUnder: each except: applicationClasses into: aCollection ]
+	(Behavior subclassesOf: aClass) do: [ :each | self kernelClassesUnder: each except: applicationClasses into: aCollection ]
 ]
 
 { #category : #bootstrap }
@@ -214,7 +214,7 @@ SystemDictionary >> bootstrapGlobals [
 	#(#Processor #Transcript) do: [ :name |
 		| global |
 		global := self at: name ifAbsent: [ nil ].
-		global isNil ifFalse: [ global initialize ] ]
+		global == nil ifFalse: [ global initialize ] ]
 ]
 
 { #category : #bootstrap }
@@ -224,7 +224,7 @@ SystemDictionary >> bootstrapClasses [
 	the class-side initialize when it defines one: the place for class-side constants and caches,
 	which thereby live in shared storage."
 	self bootstrapClass: Object.
-	Object allSubclasses do: [ :class | self bootstrapClass: class ]
+	(Behavior allSubclassesOf: Object) do: [ :class | self bootstrapClass: class ]
 ]
 
 { #category : #bootstrap }
@@ -234,8 +234,8 @@ SystemDictionary >> bootstrapClass: aClass [
 	or once binding of its own to bind, a class-side instance variable's facility per class of the
 	hierarchy), then the hand-written class-side initialize (ADR-014 §1), each only when the class's
 	own metaclass defines it."
-	((Behavior classOf: aClass) includesSelector: #initializeDeclaredBindings) ifTrue: [ aClass initializeDeclaredBindings ].
-	((Behavior classOf: aClass) includesSelector: #initialize) ifTrue: [ aClass initialize ]
+	(Behavior includesSelector: #initializeDeclaredBindings in: (Behavior classOf: aClass)) ifTrue: [ aClass initializeDeclaredBindings ].
+	(Behavior includesSelector: #initialize in: (Behavior classOf: aClass)) ifTrue: [ aClass initialize ]
 ]
 
 { #category : #bootstrap }
@@ -247,7 +247,7 @@ SystemDictionary >> bootstrapSeal [
 	names — becomes read-only, so rebinding one is code modification through at:put:. Runs after
 	bootstrapClasses, which binds the class-side constants, and before bootstrapCheck; only the
 	boot process may seal."
-	Object withAllSubclasses do: [ :class | class privateSealClassSide ].
+	(Behavior withAllSubclassesOf: Object) do: [ :class | Behavior privateSealClassSideOf: class ].
 	self privateSealGlobals
 ]
 

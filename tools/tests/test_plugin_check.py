@@ -27,7 +27,7 @@ import plugin_check
 WINDOWS = os.name == "nt"
 PREFIX = "mcp__plugin_manytalk_image__"
 ARGS = ["mcp", "--project", "${CLAUDE_PROJECT_DIR}", "--watch", "${user_config.watch}",
-        "--browser", "${user_config.browser}"]
+        "--browser", "${user_config.browser}", "--writer", "${user_config.writer}"]
 
 LISTING = [
     {"name": "image_info", "title": "Image information", "description": "What this image is.",
@@ -134,7 +134,10 @@ class Fixture:
                            "watch": {"type": "string", "title": "Watch",
                                      "description": "on or off.", "default": "off"},
                            "browser": {"type": "string", "title": "Browser",
-                                       "description": "on or off.", "default": "off"}}}))
+                                       "description": "on or off.", "default": "off"},
+                           "writer": {"type": "string", "title": "Writer",
+                                      "description": "A name, or the word session.",
+                                      "default": "ClaudeMCP"}}}))
         self.write("claude-code/plugins/manytalk/.mcp.json", json.dumps({"mcpServers": {"image": {
             "command": "${user_config.manytalk}",
             "args": ARGS, "timeout": 1560000}}}))
@@ -311,6 +314,29 @@ class PluginCheckTest(unittest.TestCase):
                       "timeout": 1560000}}}))
         self.assertFails("args ['mcp', '--project', '${CLAUDE_PROJECT_DIR}', '--watch', "
                          "'${user_config.watch}'], not")
+
+    def test_the_writer_option_and_its_argument(self):
+        # Slice WS-MV8 (D146): the option writer, ClaudeMCP by default, reaches the image as
+        # --writer; a plugin without it, with another default or without the argument fails.
+        self.fixture.generate()
+        path = self.fixture.root / "claude-code/plugins/manytalk/.claude-plugin/plugin.json"
+        plugin = json.loads(path.read_text(encoding="utf-8"))
+        plugin["userConfig"]["writer"]["default"] = ""
+        path.write_text(json.dumps(plugin), encoding="utf-8")
+        self.assertFails("userConfig.writer.default must be 'ClaudeMCP'")
+        # The review's m1: the text names the word for a writer per session.
+        plugin["userConfig"]["writer"]["default"] = "ClaudeMCP"
+        plugin["userConfig"]["writer"]["description"] = "A name; empty for one per session."
+        path.write_text(json.dumps(plugin), encoding="utf-8")
+        self.assertFails("userConfig.writer.description must name 'the word session'")
+        del plugin["userConfig"]["writer"]
+        path.write_text(json.dumps(plugin), encoding="utf-8")
+        self.assertFails("the writer name, D146")
+        self.fixture.generate()
+        self.fixture.write("claude-code/plugins/manytalk/.mcp.json", json.dumps({"mcpServers": {
+            "image": {"command": "${user_config.manytalk}", "args": ARGS[:7],
+                      "timeout": 1560000}}}))
+        self.assertFails("'--browser', '${user_config.browser}'], not")
 
     def test_an_undeclared_user_config_option_fails(self):
         self.fixture.generate()

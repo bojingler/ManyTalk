@@ -57,6 +57,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::admission::{
+    Admission, AdmissionRule, Admitted, descriptor_free, descriptors_exhausted,
+};
 use crate::effect::{PrimitiveEffect, primitive_effect, primitive_may_suspend};
 use crate::error::{NetError, NetErrorKind};
 use crate::handshake::Handshake;
@@ -67,6 +70,11 @@ pub const WAIT_SLICE: Duration = Duration::from_millis(25);
 
 /// Period at which a worker re-tries a non-blocking accept.
 pub const ACCEPT_POLL: Duration = Duration::from_millis(5);
+
+/// The longest an accept waits before it tries again once no descriptor was free for a
+/// connection (slice WS-RJ3): the wait doubles from [`ACCEPT_POLL`] up to this while the accepts
+/// keep failing so, and a connection accepted ends it.
+pub const EXHAUSTED_BACKOFF: Duration = Duration::from_millis(250);
 
 /// The longest a write waits on Windows, where it takes one send timeout instead of slices
 /// (ADR-024 B.12): the corpus's own write timeout, `NetSocket class >> writeTimeoutMillis`, which
@@ -414,14 +422,74 @@ impl CompletionQueue {
 struct ListenerEntry {
     listener: Arc<TcpListener>,
     closed: Arc<AtomicBool>,
+    /// What a connection passes before its accept answers it, if anything.
+    gate: Option<Gate>,
+}
+
+/// What a listener holds a connection to before its accept answers it.
+#[derive(Clone)]
+enum Gate {
     /// An adopted listener's handshake ([`ServicePool::adopt_listener`]; ADR-035 J.6, slice
-    /// WS-RJ2), `None` for a listener `netListen` bound.
-    handshake: Option<Arc<Handshake>>,
+    /// WS-RJ2).
+    Handshake(Arc<Handshake>),
+    /// A listener `netListen` bound under an admission rule
+    /// ([`ServicePool::admit_listens`]; slice WS-RJ3): its connections admitted once they sent a
+    /// request.
+    Admission(Arc<Admission>),
+}
+
+impl Gate {
+    /// A connection just accepted: passed at once, or kept, or closed.
+    fn admit(&self, stream: TcpStream, peer: SocketAddr) -> Option<Admitted> {
+        match self {
+            Gate::Handshake(handshake) => {
+                handshake
+                    .admit(stream, peer)
+                    .map(|(stream, peer)| Admitted {
+                        stream,
+                        peer,
+                        prefix: Vec::new(),
+                    })
+            }
+            Gate::Admission(admission) => admission.admit(stream, peer),
+        }
+    }
+
+    /// The first kept connection that passed by now, if any.
+    fn ready(&self) -> Option<Admitted> {
+        match self {
+            Gate::Handshake(handshake) => handshake.ready().map(|(stream, peer)| Admitted {
+                stream,
+                peer,
+                prefix: Vec::new(),
+            }),
+            Gate::Admission(admission) => admission.ready(),
+        }
+    }
+
+    /// Whether the listener takes another connection now ([`Admission::has_room`]).
+    fn has_room(&self) -> bool {
+        match self {
+            Gate::Handshake(_) => true,
+            Gate::Admission(admission) => admission.has_room(),
+        }
+    }
+
+    /// Closes the oldest kept connection, a descriptor freed: whether there was one.
+    fn shed_oldest(&self) -> bool {
+        match self {
+            Gate::Handshake(handshake) => handshake.shed_oldest(),
+            Gate::Admission(admission) => admission.shed_oldest(),
+        }
+    }
 }
 
 struct ConnectionEntry {
     stream: Arc<TcpStream>,
     closed: Arc<AtomicBool>,
+    /// What an admission read of the connection before its accept answered it, which its first
+    /// reads answer before the stream's bytes (slice WS-RJ3); empty otherwise.
+    prefix: Mutex<Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -437,30 +505,27 @@ impl HandleTable {
         Handle(self.next)
     }
 
-    fn insert_listener(
-        &mut self,
-        listener: TcpListener,
-        handshake: Option<Arc<Handshake>>,
-    ) -> Handle {
+    fn insert_listener(&mut self, listener: TcpListener, gate: Option<Gate>) -> Handle {
         let handle = self.allocate();
         self.listeners.insert(
             handle.0,
             ListenerEntry {
                 listener: Arc::new(listener),
                 closed: Arc::new(AtomicBool::new(false)),
-                handshake,
+                gate,
             },
         );
         handle
     }
 
-    fn insert_connection(&mut self, stream: TcpStream) -> Handle {
+    fn insert_connection(&mut self, stream: TcpStream, prefix: Vec<u8>) -> Handle {
         let handle = self.allocate();
         self.connections.insert(
             handle.0,
             ConnectionEntry {
                 stream: Arc::new(stream),
                 closed: Arc::new(AtomicBool::new(false)),
+                prefix: Mutex::new(prefix),
             },
         );
         handle
@@ -473,10 +538,22 @@ impl HandleTable {
             .ok_or_else(|| NetError::invalid_handle(handle.0))
     }
 
-    fn handshake(&self, handle: Handle) -> Option<Arc<Handshake>> {
+    fn gate(&self, handle: Handle) -> Option<Gate> {
         self.listeners
             .get(&handle.0)
-            .and_then(|entry| entry.handshake.clone())
+            .and_then(|entry| entry.gate.clone())
+    }
+
+    /// Up to `max` bytes of what an admission read of `handle` before its accept, taken: `None`
+    /// once there is nothing left of it (or no such connection).
+    fn take_prefix(&self, handle: Handle, max: usize) -> Option<Vec<u8>> {
+        let entry = self.connections.get(&handle.0)?;
+        let mut prefix = lock(&entry.prefix);
+        if prefix.is_empty() {
+            return None;
+        }
+        let count = max.min(prefix.len());
+        Some(prefix.drain(..count).collect())
     }
 
     fn connection(&self, handle: Handle) -> Result<(Arc<TcpStream>, Arc<AtomicBool>), NetError> {
@@ -524,6 +601,9 @@ struct Shared {
     next_id: AtomicU64,
     in_flight: AtomicUsize,
     max_pending: usize,
+    /// The rule every listener `netListen` binds is held to while one is set
+    /// ([`ServicePool::admit_listens`]; slice WS-RJ3).
+    listen_rule: Mutex<Option<AdmissionRule>>,
 }
 
 /// A bounded set of OS threads executing blocking operations (§27.1 "a separately bounded
@@ -554,6 +634,7 @@ impl ServicePool {
             next_id: AtomicU64::new(0),
             in_flight: AtomicUsize::new(0),
             max_pending,
+            listen_rule: Mutex::new(None),
         });
         let workers = (0..max_threads.max(1))
             .map(|index| {
@@ -635,8 +716,20 @@ impl ServicePool {
             ));
         }
         listener.set_nonblocking(true)?;
-        let handle = lock(&self.shared.handles).insert_listener(listener, handshake.map(Arc::new));
+        let gate = handshake.map(|handshake| Gate::Handshake(Arc::new(handshake)));
+        let handle = lock(&self.shared.handles).insert_listener(listener, gate);
         Ok((handle, addr.port()))
+    }
+
+    /// Holds every listener `netListen` binds from now on to `rule` (slice WS-RJ3; the
+    /// [`crate::admission`] module): its accept answers a connection only once it has sent a
+    /// request, and the connections that have not wait under the rule's bounds; `None` binds
+    /// plain listeners again. A host sets it around the doit that binds a server's port —
+    /// `manytalk serve`'s, `manytalk mcp --web-port`'s — and clears it after, so that a listener
+    /// the image binds later, for a protocol whose server speaks first, is left as it was.
+    /// Listeners already bound keep what they had.
+    pub fn admit_listens(&self, rule: Option<AdmissionRule>) {
+        *lock(&self.shared.listen_rule) = rule;
     }
 
     /// The queue completions are delivered to; the scheduler keeps a clone of the `Arc`.
@@ -893,7 +986,10 @@ impl Shared {
         let listener = TcpListener::bind(addr)?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
-        let handle = lock(&self.handles).insert_listener(listener, None);
+        let gate = lock(&self.listen_rule)
+            .clone()
+            .map(|rule| Gate::Admission(Arc::new(Admission::new(rule))));
+        let handle = lock(&self.handles).insert_listener(listener, gate);
         Ok(Outcome::Listening {
             listener: handle,
             port,
@@ -902,8 +998,9 @@ impl Shared {
 
     fn accept(&self, handle: Handle, timeout: Option<Duration>) -> Result<Outcome, NetError> {
         let (listener, closed) = lock(&self.handles).listener(handle)?;
-        let handshake = lock(&self.handles).handshake(handle);
+        let gate = lock(&self.handles).gate(handle);
         let deadline = timeout.map(|timeout| Instant::now() + timeout);
+        let mut backoff = Duration::ZERO;
         loop {
             if closed.load(Ordering::Acquire) {
                 return Err(NetError::invalid_handle(handle.0));
@@ -911,35 +1008,77 @@ impl Shared {
             if self.stopping.load(Ordering::Acquire) {
                 return Err(pool_shut_down());
             }
-            // An adopted listener's handshake (ADR-035 J.6, slice WS-RJ2) is kept off this loop:
-            // a connection passes at once when its secret is there, else waits among the
-            // pending ones, looked at at every turn (`crate::handshake`).
-            let (accepted, idle) = match listener.accept() {
-                Ok((stream, peer)) => match &handshake {
-                    None => (Some((stream, peer)), false),
-                    Some(handshake) => (
-                        handshake.admit(stream, peer).or_else(|| handshake.ready()),
-                        false,
-                    ),
-                },
-                Err(error) if is_retry(&error) => {
-                    (handshake.as_ref().and_then(|h| h.ready()), true)
+            // A gate keeps its checks off this loop: an adopted listener's handshake (ADR-035
+            // J.6, slice WS-RJ2) and an admission (slice WS-RJ3) pass a connection at once when it
+            // is ready, else keep it among their waiting ones, looked at at every turn. A full
+            // admission whose oldest is young leaves the next connection in the backlog for now.
+            let ready = || gate.as_ref().and_then(Gate::ready);
+            // No descriptor for the next connection (slice WS-RJ3): never an error to the image,
+            // whose serving would end, nor an accept that fails — macOS's drops the connection at
+            // the head of the backlog. The oldest connection that sent no request is closed for
+            // it, and the accept tries again at once; with none to close it waits, longer while
+            // descriptors stay short.
+            let mut exhausted = || {
+                if gate.as_ref().is_some_and(Gate::shed_oldest) {
+                    return (ready(), None);
                 }
-                Err(error) => return Err(error.into()),
+                backoff = (backoff * 2).clamp(ACCEPT_POLL, EXHAUSTED_BACKOFF);
+                (ready(), Some(backoff))
             };
-            if let Some((stream, peer)) = accepted {
+            let (accepted, wait) = if gate.as_ref().is_some_and(|gate| !gate.has_room()) {
+                (ready(), Some(ACCEPT_POLL))
+            } else if !descriptor_free(&listener) {
+                exhausted()
+            } else {
+                match listener.accept() {
+                    Ok((stream, peer)) => {
+                        backoff = Duration::ZERO;
+                        let accepted = match &gate {
+                            None => Some(Admitted {
+                                stream,
+                                peer,
+                                prefix: Vec::new(),
+                            }),
+                            Some(gate) => gate.admit(stream, peer).or_else(ready),
+                        };
+                        (accepted, None)
+                    }
+                    Err(error) if is_retry(&error) => (ready(), Some(ACCEPT_POLL)),
+                    // A peer that went before its accept: the next connection.
+                    Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => {
+                        (ready(), None)
+                    }
+                    // Another thread took the descriptor since the look: the same.
+                    Err(error) if descriptors_exhausted(&error) => exhausted(),
+                    Err(error) => return Err(error.into()),
+                }
+            };
+            if let Some(Admitted {
+                stream,
+                peer,
+                prefix,
+            }) = accepted
+            {
+                // What the image does with a connection takes a descriptor too — its hand-over's
+                // entropy is read from a file on POSIX —, so a connection answered under a gate
+                // leaves one free, a waiting connection closed for it where none is (slice WS-RJ3).
+                if let Some(gate) = &gate
+                    && !descriptor_free(&listener)
+                {
+                    gate.shed_oldest();
+                }
                 // BSD-derived systems hand out accepted sockets that inherit the listener's
                 // non-blocking mode; reads and writes rely on blocking mode with timeouts.
                 stream.set_nonblocking(false)?;
                 let _ = stream.set_nodelay(true);
-                let connection = lock(&self.handles).insert_connection(stream);
+                let connection = lock(&self.handles).insert_connection(stream, prefix);
                 return Ok(Outcome::Accepted { connection, peer });
             }
-            if idle {
+            if let Some(wait) = wait {
                 let Some(left) = remaining(deadline) else {
                     return Ok(Outcome::AcceptTimedOut);
                 };
-                thread::sleep(slice(left, ACCEPT_POLL));
+                thread::sleep(slice(left, wait));
             }
         }
     }
@@ -957,6 +1096,10 @@ impl Shared {
             ));
         }
         let (stream, closed) = lock(&self.handles).connection(handle)?;
+        // What an admission read of the connection comes first (slice WS-RJ3).
+        if let Some(prefix) = lock(&self.handles).take_prefix(handle, max) {
+            return Ok(Outcome::Data(prefix));
+        }
         let deadline = timeout.map(|timeout| Instant::now() + timeout);
         let mut buffer = vec![0u8; max];
         loop {

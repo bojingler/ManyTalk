@@ -160,6 +160,22 @@ ChangeJournalEntry class >> cut: aStringOrNil [
 	^ (aStringOrNil copyFrom: 1 to: self printStringLimit), '…'
 ]
 
+{ #category : #'plain data' }
+ChangeJournalEntry class >> isPlainEntry: anObject [
+	"Whether anObject is an entry of my own class whose every field is plain data, each told by its class without a message to it (slice WS-MV6; the audit's group 9): its change a CodeChange of PackageManager's own classes of plain fields (PackageManager class >> isPlainChange:) or a SystemChange of plain data (SystemChange class >> plainRecordOf:), every other field nil, a Boolean, a number, a Symbol, a String or an Array of such (PackageManager class >> isPlainDeep:depth:) — so that the recorder, whose turns write the journal's file, runs no method of a program's own class."
+	| var change |
+	(SystemChange classOf: anObject) == self ifFalse: [ ^ false ].
+	change := nil.
+	1 to: self instanceVariableNames size do: [ :index | | value |
+		value := anObject instVarAt: index.
+		(self instanceVariableNames at: index) == #change
+			ifTrue: [ change := value ]
+			ifFalse: [ (PackageManager isPlainDeep: value depth: 6) ifFalse: [ ^ false ] ] ].
+	change == nil ifTrue: [ ^ true ].
+	(PackageManager isPlainChange: change) ifTrue: [ ^ true ].
+	^ (SystemChange plainRecordOf: change) ~~ nil
+]
+
 { #category : #initialization }
 ChangeJournalEntry >> setKind: aKind workspace: aHandleOrNil epoch: anEpoch [
 	kind := aKind.

@@ -348,7 +348,10 @@ fn a_live_set_above_half_the_ceiling_runs_under_auto_and_is_out_of_memory_under_
 /// (8 208 250 before) —, where `--gc-compact never` reports it at half the ceiling, 4 194 304 words —, the
 /// request that does not fit the fill's; and the heap's switch is said by `compactions`, read
 /// under a lease that catches the exhaustion. The bound is the machine's: no `--gc-threads` pin is
-/// needed (the re-check's m1).
+/// needed (the re-check's m1). At `--gc-frozen-code on`, the default since slice WS-FC4 (D136),
+/// both bounds are taken over the ceiling less the frozen region's words (ADR-033 G.2; ADR-034's
+/// amendment of slice WS-FC1), which `RuntimeDiagnostics frozenCode` reads (none on Windows until
+/// slice WS-FC2); at `off` they are the base's.
 #[test]
 fn out_of_memory_falls_at_c_prime() {
     let Some(image) = kernel() else { return };
@@ -360,17 +363,33 @@ fn out_of_memory_falls_at_c_prime() {
         16 => assert_eq!(c_prime, 8_148_016, "16 copy threads or more"),
         _ => {}
     }
+    let words = limited(
+        image,
+        ["--heap-limit", "64M"],
+        "RuntimeDiagnostics frozenCode at: 2",
+        &["--gc-frozen-code", "on"],
+    );
+    let region: usize = stdout(&words)
+        .lines()
+        .last()
+        .and_then(|line| line.trim().parse().ok())
+        .expect("the region's words");
     let fill = "| list | list := OrderedCollection new: 100000. \
                 [ true ] whileTrue: [ list add: (Array new: 1000) ]. 1";
-    for executor in EXECUTORS {
-        let output = limited(image, ["--heap-limit", "64M"], fill, executor);
-        assert_fatal_out_of_memory(&output, "auto");
-        assert_eq!(requested_words(&output), 1002);
-        assert_eq!(capacity_words(&output), c_prime, "{executor:?}: at C'");
-        let never = [executor, &["--gc-compact", "never"]].concat();
-        let output = limited(image, ["--heap-limit", "64M"], fill, &never);
-        assert_fatal_out_of_memory(&output, "never");
-        assert_eq!(capacity_words(&output), ceiling / 2, "{executor:?}: at C/2");
+    for (setting, held) in [("off", ceiling), ("on", ceiling - region)] {
+        let c_prime = mt_heap::compact::compacting_bound_words(held, pool);
+        for executor in EXECUTORS {
+            let what = format!("{setting}, {executor:?}");
+            let at = [executor, &["--gc-frozen-code", setting]].concat();
+            let output = limited(image, ["--heap-limit", "64M"], fill, &at);
+            assert_fatal_out_of_memory(&output, "auto");
+            assert_eq!(requested_words(&output), 1002, "{what}");
+            assert_eq!(capacity_words(&output), c_prime, "{what}: at C'");
+            let never = [&at[..], &["--gc-compact", "never"]].concat();
+            let output = limited(image, ["--heap-limit", "64M"], fill, &never);
+            assert_fatal_out_of_memory(&output, "never");
+            assert_eq!(capacity_words(&output), held / 2, "{what}: at C/2");
+        }
     }
 }
 

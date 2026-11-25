@@ -492,7 +492,7 @@ engine plan's rows RZ and RC).*
   B.1 and ADR-032 B, D.4 as amended).
 - *The frozen code region* (ADR-033 stage C, G.1 to G.8, H; the administrator's decisions D133,
   D135, D136; slice WS-FC1; `mt_heap::frozen`). Under `--gc-frozen-code on` (or
-  `MANYTALK_GC_FROZEN_CODE=on`; `off`, the default until slice WS-FC4) a session's load runs G.1's
+  `MANYTALK_GC_FROZEN_CODE=on`; on by default since slice WS-FC4) a session's load runs G.1's
   rule over the saved words — every compiled method and block, their inner objects and read-only
   literals that are no binding, every Symbol, `nil`, `true`, `false` and every completed value:
   about 13 MiB of the kernel image's 13.9, 94.8 % — and lays the selection out at `base +
@@ -542,8 +542,10 @@ engine plan's rows RZ and RC).*
   would thaw it, is M10's. `RuntimeDiagnostics frozenCode` reads the region (`{ setting. words.
   objects. outwardSlots. formMillis. loadMillis. reforms. declined. reclaimedWords. foldedWords.
   lastReform }`: the region's own cost at the load, the whole load's time, the re-forms);
-  `collections`, `heap` and `compactions` count the semispaces alone. Windows compiles the region
-  off until slice WS-FC2 (Windows' reservation arm): the option is accepted there with no effect.
+  `collections`, `heap` and `compactions` count the semispaces alone. On Windows since slice WS-FC2
+  the region is a reservation of its own on the reservation arm, committed up to its words as the
+  load and each re-form's fold fill it and given back above a re-form's new top, its commit counted
+  once in the heap's commit charge under the ceiling (ADR-024 B.6, ADR-034 C.6; D124, D125).
   The measuring build `frozen-knobs` reports the region (`MANYTALK_FROZEN_REPORT`; the floor's
   alternative read on the semispace's own L retired by D138) and re-forms every n-th collection for
   the checks (`MANYTALK_FROZEN_REFORM`), the test build `frozen-verify` its verifier (a write guard in
@@ -2537,7 +2539,12 @@ published to the listener serving the tabs (`ApprovalBoard`), answered from a li
 finding the page's answer, and `--approve-in browser` makes it the only yes. The class-level and
 global changes of a workspace's evaluation are checked as its method installs are (the notifier
 keeps each name's last writer), and an actor it spawns carries its writer into every turn
-(`ChangeJournalCarrier`). The watch task, an `McpTask` too, completes when the workspace has
+(`ChangeJournalCarrier`; since slice WS-MV6 through `Actor privateSpawn:spec:` too, the spawn
+primitive spawning for `Actor`'s own methods alone). Since slice WS-MV6 the services a program can
+reach take their protocol alone (`ActorMessage >> runOn:` asks `acceptsActorMessage:`, the
+primitive `actorMessageSelector`) and plain data alone, told by class (`SystemChange class >>
+isPlainData:`), and what crosses back into the endpoint, a tab or the Transcript is a String
+(ADR-035's WS-MV6 notes). The watch task, an `McpTask` too, completes when the workspace has
 a notice, its result delivering nothing; `notices` counts a client's workspaces' notices for the
 plugin's prompt hook.
 

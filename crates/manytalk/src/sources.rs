@@ -102,6 +102,26 @@ impl Stamp {
     fn trusted(&self) -> bool {
         self.modified.is_some()
     }
+
+    /// Whether the file was last modified long enough ago that a later write within the same tick
+    /// of the file system's clock cannot share this stamp ([`settled`]).
+    fn settled(&self) -> bool {
+        settled(self.modified)
+    }
+}
+
+/// How old a file's modification time must be before equal stamps are taken for equal bytes (slice
+/// WS-MC4): Windows gives a stamp no identity, and NTFS takes its time from a clock that ticks
+/// every few milliseconds, so two writes of the same size within one tick shared a stamp there and
+/// the second was missed. A file modified more recently is read and hashed — git's "racily clean"
+/// rule.
+pub(crate) const SETTLED_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether a file modified at `modified` has been left alone [`SETTLED_AFTER`] by now.
+pub(crate) fn settled(modified: Option<SystemTime>) -> bool {
+    modified
+        .and_then(|time| SystemTime::now().duration_since(time).ok())
+        .is_some_and(|age| age >= SETTLED_AFTER)
 }
 
 /// A file as the image last took it in or wrote it.
@@ -473,10 +493,9 @@ impl Sources {
                 let mut all = Vec::new();
                 for file in &listed {
                     let key = self.key(&state, &file.rel);
-                    let same = state
-                        .bases
-                        .get(&key)
-                        .is_some_and(|base| base.stamp.trusted() && base.stamp == file.stamp);
+                    let same = state.bases.get(&key).is_some_and(|base| {
+                        base.stamp.trusted() && base.stamp == file.stamp && file.stamp.settled()
+                    });
                     if !same {
                         all.push(key.clone());
                     }
@@ -537,9 +556,13 @@ impl Sources {
             if texts {
                 let size = base.as_ref().map_or(0, |base| base.bytes.len())
                     + now.bytes.as_ref().map_or(0, Vec::len);
+                // A leading byte-order mark is no part of the text, as the build reads it (an
+                // editor on Windows may save one; slice WS-MC4): the image compares the texts.
                 let text = |bytes: Option<&[u8]>| match bytes {
                     None => Some(Value::Null),
-                    Some(bytes) => std::str::from_utf8(bytes).ok().map(Value::str),
+                    Some(bytes) => std::str::from_utf8(bytes)
+                        .ok()
+                        .map(|text| Value::str(text.strip_prefix('\u{feff}').unwrap_or(text))),
                 };
                 if handed > 0 && (handed >= POLL_TEXT_FILES || size > budget) {
                     more += 1;
@@ -711,6 +734,39 @@ mod tests {
             .join("Other/Thing.class.st");
         write(&sources, &other, "Class { #name : #Thing }\n").unwrap();
         assert!(other.is_file());
+    }
+
+    /// Slice WS-MC4: a rewrite of the same size right after the base was read — within one tick of
+    /// the file system's clock on Windows, where a stamp has no identity — is noticed: a file
+    /// modified within `SETTLED_AFTER` is hashed whatever its stamp.
+    #[test]
+    fn a_same_size_rewrite_at_once_is_noticed() {
+        let scratch = Scratch::new("racy");
+        let shape = scratch.file("Shapes/Shape.class.st");
+        fs::write(&shape, "one\n").unwrap();
+        let sources = Sources::take(&scratch.0, None).unwrap();
+        fs::write(&shape, "two\n").unwrap();
+        let files = files_of(&parse(&sources.diverged(None, false).unwrap()));
+        assert_eq!(files.len(), 1, "the rewrite is seen");
+        assert!(!settled(Some(SystemTime::now())));
+        assert!(settled(Some(SystemTime::now() - SETTLED_AFTER)));
+        assert!(!settled(None));
+    }
+
+    /// Slice WS-MC4: a file saved again with a UTF-8 byte-order mark differs on disk, and its text
+    /// reaches the image without the mark, as the build reads it, so that the image's compare
+    /// finds the change it holds and nothing more.
+    #[test]
+    fn a_byte_order_mark_is_no_part_of_a_texts_poll() {
+        let scratch = Scratch::new("bom");
+        let shape = scratch.file("Shapes/Shape.class.st");
+        fs::write(&shape, "one\n").unwrap();
+        let sources = Sources::take(&scratch.0, None).unwrap();
+        fs::write(&shape, "\u{feff}one\n").unwrap();
+        let files = files_of(&parse(&sources.diverged(None, true).unwrap()));
+        assert_eq!(files.len(), 1, "the bytes differ");
+        assert_eq!(files[0].get("base").and_then(Value::as_str), Some("one\n"));
+        assert_eq!(files[0].get("disk").and_then(Value::as_str), Some("one\n"));
     }
 
     #[test]

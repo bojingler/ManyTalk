@@ -507,12 +507,23 @@ it for an authenticated server.
   workspace with the server; Claude Code retries five times, then marks the server failed.
   `SIGINT` and `SIGTERM` end the process at once, as before, after removing the token files (the
   administrator's decision D134; as built by WS-MC3b), and so does `SIGHUP` (D139, as built by
-  WS-K38; one ignored at the start, under `nohup`, stays ignored). A restart
+  WS-K38; one ignored at the start, under `nohup`, stays ignored). *On Windows, as built by
+  WS-MC4 (D139):* a console's Ctrl-C and Ctrl-Break and its closed window do the same
+  (`SetConsoleCtrlHandler`), the process ending with `0xC000013A`, as the console's default
+  handler ended it before; a Ctrl-C inherited ignored stays ignored. A restart
   makes both tokens afresh, and the client's helper reads the MCP token's new file (D.3).
 - *A crash* loses the image's state, as for the browser; the files keep every written change. (As
   built by WS-RJ2, J.6, J5 (b): under `--project` the server is a supervisor that binds the port
   once and keeps it and both tokens across its child's restarts — a restart of the server still
   makes them afresh, a restart of its image does not.)
+- *Connections that send no request* (as built by WS-RJ3; its notes). A served port — `serve`'s,
+  `serve --mcp`'s, the supervisor's held port, `mcp --web-port`'s — answers a connection only once
+  it has sent its request's whole head, or a line of it presenting the page's or the MCP token;
+  the others wait outside the image and the hop, at most a quarter of what the process's descriptor
+  limit leaves once 64 are set aside (8 to 64; 48 at 256), ten seconds each, the oldest closed
+  first once it waited 20 ms. A tab's WebSocket and an exchange's event stream have sent their
+  heads and are never closed by this. An accept that finds no descriptor free is no error: a
+  waiting connection is closed for the next one, or the accept waits.
 - *Windows.* As `serve` today (ADR-024).
 
 ### D. Security (item 4; ADR-008's amendment)
@@ -544,7 +555,9 @@ binds no port unless `--web-port` asks.
   outside every project,
   because Claude Code reads files under its working directory without asking: a token in the project
   would be the agent's for the reading. On POSIX the file has mode 0600; on Windows the directory
-  under the user's profile inherits the profile's owner-only ACL, which the slice verifies. The
+  under the user's profile inherits the profile's owner-only ACL, which the slice verifies (*as
+  read by WS-MC4:* the user, `SYSTEM` and the Administrators, full control each, inherited by
+  the directory and the files; a file named outside the profile takes its directory's access). The
   page's token goes to a file only when `--token-file <file>` asks (with the page's URL, under the
   same rules), for a script or for `mcp --web-port`; nothing in the agent's configuration names that
   file.
@@ -555,7 +568,9 @@ binds no port unless `--web-port` asks.
   `{"Authorization": "Bearer …"}`: the token is in no configuration file, and is read again on every
   connection and after a `401`. Whether Claude Code's debug logs record a helper's headers is
   unconfirmed (WS-MC3 reads them, and the guide warns if they do), and so is which shell runs a
-  helper on Windows (WS-MC4). A client without a helper may expand `${MANYTALK_MCP_TOKEN}` in its
+  helper on Windows (WS-MC4; *as read by WS-MC4:* `manytalk mcp header --port <n>` prints the same
+  header from PowerShell and from `cmd`, so either shell serves; which one Claude Code uses is the
+  administrator's to read). A client without a helper may expand `${MANYTALK_MCP_TOKEN}` in its
   configured headers, set by its user from the file — unconfirmed for Claude Code, which reads some
   credential variables as empty in remote headers (WS-MC3).
 - *Rotation*: both tokens are made afresh at every start and die with the server, neither reused nor
@@ -583,7 +598,11 @@ binds no port unless `--web-port` asks.
   must name `127.0.0.1:<port>` or `localhost:<port>`, else `403`; and a `/ws` upgrade carrying
   another `Origin` than the server's is refused as `/mcp`'s is (browsers send `Origin` on every
   upgrade). The token still decides; these make a rebinding page fail before the token is read.
-- *Bounds*: a body of 1 MiB at most (unchanged); results bounded by E.6.
+- *Bounds*: a body of 1 MiB at most (unchanged); results bounded by E.6. *As built by WS-RJ3:*
+  a connection that has sent no request — neither its whole head nor a line presenting a token —
+  never reaches the image: at most a quarter of the descriptor limit less 64 (8 to 64, 48 at
+  macOS's 256) wait, ten seconds each, the oldest closed unanswered, so that a local process
+  without a token takes neither the descriptors nor the accept (C.5; the slice's notes).
 
 **D.4 The authority of a workspace** is a tab's (ADR-021 D.8): evaluation in a turn of its evaluator
 actor with that turn's authority (§28.1), never another process's objects (§28.2); every code change
@@ -1662,7 +1681,12 @@ user's settings. D142's page adds an answer no Claude Code hook can give; it add
 against an evaluation that subverts the image. The image's own code — what the build loaded and
 nobody changed since, every package of the build that is not the application's — counts as
 another writer's (the writer `image`): item 6 asks before the tools replace it, and an evaluation
-is refused it (WS-MV3b's notes, D143).
+is refused it (WS-MV3b's notes, D143). Since slice WS-MV6 the privileged processes take plain data
+alone at their boundaries — the services a program can reach their protocol alone, every request's
+arguments told by class, what crosses back into the endpoint, a tab and the Transcript a String —,
+an evaluation claims no image code by a record or by naming the application's packages, and an
+actor it starts any way carries its writer; what stays is a message of a service's own protocol
+sent past its class side, which names whatever its sender writes into it (WS-MV6's notes).
 
 *Amended 2026-11-25 by the administrator's decisions D144 and D145: the writer, and a grant for one
 session* (slice WS-MV7; its notes below). Item 6's "another writer" is no longer another workspace:
@@ -1681,6 +1705,24 @@ writers' versions without asking while it has a workspace open in this image, gi
 the page (the page alone under `--approve-in browser`) by the one answer path, listed and revocable
 in the page's Approvals view, never covering the image's own code, never opening the gate (item 2),
 never kept across a restart.
+
+*Amended 2026-11-25 by the administrator's decision D146: one writer name for all of one's Claude
+Code sessions* (slice WS-MV8; its notes below). The option D144 left open is built: the plugin's
+`userConfig` option `writer`, `ClaudeMCP` by default, passed as `manytalk mcp --writer
+${user_config.writer}` (`serve --mcp` takes the same flag), names **one writer for every Claude Code
+session the entry serves** — `Claude Code <name>`: every workspace a session opens with its `client`
+is that writer in the endpoint's record, the notifier's and the change journal's lines (`client`,
+the name), so that a later session replaces an earlier one's code without item 6's dialog, the
+restore after a restart keeps the name a change was made under, and D145's grant is the name's
+(**replace, and don't ask again for Claude Code ClaudeMCP**), ending with the name's last open
+workspace. The integrator's reading, for the administrator to confirm or change: the word
+`session` (or an empty value) keeps D144's writer per session — the option's text says to type the
+word, since Claude Code may resolve a cleared option to its default (WS-MV8's review, m1) —, and
+**two sessions working at once under one name are one writer**, replacing each other's code unasked,
+while the notices (item 1), the gate (item 2) and the base
+(item 3) stay the workspace's, so that each still hears of the other's changes. The workspace keeps
+its session for item 7's hook and the stdio binding; a workspace without a `client` stays a writer
+of its own.
 
 *The test: does Claude learn of a change to something it took into account before it acts on it?*
 
@@ -1786,7 +1828,7 @@ earlier unit's snapshot keeps J.7's `rewind_image`.
 | WS-MV3 | Claude Code (K.4): the registrations, `watch`, `unwatch`, the notices and their delivery, the gate over code-changing and code-running calls, `base` and `workspace` required (toolset 2), `client` from `${CLAUDE_SESSION_ID}`, the watch task and the tasks extension's `tasks/get` and `tasks/cancel`, the elicitation in a task and on a plain call, `notices` and the hook, the skills' rules (with WS-CC1, or after it); the opt-in `watch` option; the administrator's Claude Code session confirms `input_required` on a plain call — the approval rests on it, else the task fallback with `awaitingApproval` —, when a task's result reaches the model mid-turn and `${session_id}` in a hook's input | L | WS-MV1 | Release machine; the administrator's Claude Code for one session |
 | WS-MV4 | The read-only lock (K.5), if question K1 takes it | S to M | WS-MV2, WS-MV3 | Release machine |
 | WS-MV5 | Two processes and files on disk (K.7, K.8): the base and the compare before every write, the poll feeding the registry, `adopt_changes` and **Load from disk…**; under K6 (b) the lock as a marker under every `--project` and the read-only second process, under (a) the chunk merge, the mutex and a journal per session | M under (b), L under (a) | WS-MV3; WS-RJ1 | Release machine |
-| WS-MV6 | The audit of WS-MV3b's second review (D143): plain data, told by `SystemChange class >> classOf:`, at the boundaries of the privileged processes — the notifier's other requests, results and failures printed over MCP, a tab's own process, the Transcript, the listener and its board, the sources writer, the journal's recorder, `PackageManager apply:` of a program's change object, the endpoint's workspaces —, and an actor spawned through `privateSpawn:spec:` with no writer; hardened as far as the readings show is worth it | S to M | WS-MV3b | Release machine |
+| WS-MV6 | The audit of WS-MV3b's second review (D143): plain data, told by `SystemChange class >> classOf:`, at the boundaries of the privileged processes — the notifier's other requests, results and failures printed over MCP, a tab's own process, the Transcript, the listener and its board, the sources writer, the journal's recorder, `PackageManager apply:` of a program's change object, the endpoint's workspaces —, and an actor spawned through `privateSpawn:spec:` with no writer; hardened as far as the readings show is worth it. Built 2026-11-25 (its notes): every group closed but a service's own protocol sent past its class side with another writer's words | S to M | WS-MV3b | Release machine |
 | WS-RJ1 | grows by J.7's refusal per target (K.6), and its seam takes the primitives' announced installs from WS-MV1 (J.9) | — | — | Release machine |
 | WS-MC4 | About half an hour more: two `manytalk mcp` on one project, the lock under `LockFileEx`, the poll's times on NTFS, Claude Code's elicitation dialog on Windows | — | — | The administrator's Windows machine, told a day ahead |
 
@@ -6017,10 +6059,11 @@ the last corpus change too); `cargo test -p manytalk` for the unit tests (126), 
 
 **For the administrator.**
 
-- *Not built* (D144's option text): a plugin setting for a fixed writer name for all of one's
-  sessions, so that every Claude Code session of one person would be one writer. It would be a
-  `userConfig` option passed as the `client` (or beside it); it widens what one writer is, and the
-  grant with it. Listed for the administrator's word.
+- *Built by slice WS-MV8* (the administrator's decision D146, 2026-11-25; see its notes below),
+  first listed here as not built (D144's option text): a plugin setting for a fixed writer name for
+  all of one's sessions. It is the `userConfig` option `writer`, `ClaudeMCP` by default, passed as
+  `--writer`; the name is noted as the workspace's writer client in the three holders and the
+  journal's lines, and the grant is the name's.
 - *Not built*: between tabs, rebasing an editor under unsaved text onto another tab's change
   instead of the compare view (departure 2).
 - *D145's defaults*, for the administrator to confirm or change: the image's own code still asks;
@@ -6569,21 +6612,18 @@ before effect. Begun 2026-11-25 08:14 on main 31ed66a5; these notes 08:54.
   `instanceSide`, `package`, `category`, `comment` and `superclass`. Test: `ToolSessionTest >>
   testAClassSideOverrideOfItsOwnStateMisleadsNoTool`, the review's probes over eight overrides,
   without a project and under one.
-- **The known limit, a follow-up** (stated exactly since the re-check's n6). The tools read a
-  class's name, class, kind, sides, package, category and comment without a message to it; *every
-  other message the tools send a class* is still sent to it, so a class-side override of any of
-  them can mislead the tools as `name` did. Two examples the re-check confirmed: a class-side
-  `isValueClass ^ true` makes `define_class` answer `refused` while the class is bound and
-  `describe_class` then raise; a class-side `addSelector:withMethod:` makes `save_method` report
-  success while nothing is installed and no file is written. Others: `superclass` — which the
-  header the tools render, the classifier's comparison and the in-image compiler's chains take
-  —, `withAllSuperclasses` and `allInstanceVariableNames` (which send `superclass` to the class),
+- **The known limit, a follow-up** (stated exactly since the re-check's n6; closed by slice
+  WS-K44, whose notes below say what remains). The tools read a class's name, class, kind, sides,
+  package, category and comment without a message to it; every other message the tools sent a
+  class was still sent to it, so a class-side override of any of them could mislead the tools as
+  `name` did — the re-check confirmed a class-side `isValueClass ^ true` (`define_class` answered
+  `refused` while the class was bound, `describe_class` raised) and a class-side
+  `addSelector:withMethod:` (`save_method` reported success while nothing was installed and no
+  file written), and `superclass`, `withAllSuperclasses`, `allInstanceVariableNames`,
   `subclasses`, `methodDictionary`, `includesSelector:`, `compiledMethodAt:`, `removeSelector:`,
-  `instanceVariableNames`, `classVariableNames`, `classSideDeclarations`, `instanceShape`,
-  `protocolOf:`. Fixing it means a reader per selector or a
-  reflective mirror of the class's slots for the whole protocol, through the compiler and
-  Behavior's own chain walks: a slice of its own. Until then a definition or a save of a
-  class-side `superclass` warns that the tools may follow it; the others warn of nothing.
+  `instanceVariableNames`, `classVariableNames`, `classSideDeclarations`, `instanceShape` and
+  `protocolOf:` were the others listed. Slice WS-K44 reads and changes all of them without a
+  message to the class.
 - **n1, the walk.** The primitive `methodsHoldingBindingsNamed` (`Behavior class >>
   methodsHoldingBindingsNamed: aSymbol`) walks the class table's method dictionaries and literal
   frames, nested blocks included, and answers the methods holding a global binding of a key as
@@ -6632,3 +6672,915 @@ new one about 115 s on the debug binary); clippy for mt-interp, mt-tx and manyta
 mt-interp and mt-tx; `manytalk lint corpus`; the browser legs `--edit` and `--menus`;
 `docs_check.py`, `cli_doc_check.py`, and `plugin_check --write` (the tools reference and the
 evals' table regenerated) and its check.
+
+## Implementation notes of slice WS-K44 (2026-11-25)
+
+Slice WS-K43's known limit: the tools read a class's name, class, kind, sides, package, category
+and comment without a message to it, and sent it every other message, so that a class-side
+override of `isValueClass`, `addSelector:withMethod:`, `superclass` and the rest of the reflective
+protocol could mislead them. No decision of the administrator was needed; overriding stays legal
+(D6). Begun 2026-11-25 20:38 on main 36b353d3; these notes 21:2x.
+
+**The design** (in the slice's `progress.md` before the build, 20:47). The brief offered three
+forms; the slice took the third, named readers and writers over generic primitives:
+
+- *A reader per selector*, as K43 did, would add some fifteen rows, each a copy of an instance-side
+  row's code reading the class from an argument.
+- *A mirror* (`Behavior mirrorOf:` answering an object of the kernel's) would allocate per read,
+  add a kernel class, and its methods would still need primitives that take the class as an
+  argument; K43's readers are class-side messages of `Behavior` already.
+- *Generic rows*: `behaviorReadOf` and `behaviorModifyOf` each run an existing instance-side row's
+  own function, unchanged, on the class the `Behavior class` method passes as its first argument.
+  The method's receiver slot is taken out of the stack — kept in the interpreter's scratch, a
+  root, meanwhile — so that the stack is exactly a direct send's, the class in the receiver's
+  place: the row's checks, its refusals and signals (which truncate to the receiver's slot), its
+  native frames (`methodDictionary`'s snapshot builder) and its world stops are the row's own; on
+  a failure the slot is put back and the method's body runs with its arguments
+  (`mt_interp::primitives::objects::on_argument`). Which row runs is the declaring method's
+  selector's (`READ_OF`, `MODIFY_OF`), as `integerArithmetic` goes by its selector: no Symbol
+  argument, one send less, and the reader is itself the primitive method.
+
+Two rows, not one, since their effects differ: `behaviorReadOf` is an immutable read
+(transactional) and a Level 0 guard as K43's rows are — its rows' own speculative columns are
+their sends', and a column of its own could dispatch to them once a measurement asks for it —;
+`behaviorModifyOf` is a reflective modification (forbidden in a transaction), a code-modification
+primitive of `manytalk lint` declared in Behavior's class definition alone, and its methods are
+private ones, so that `code_change_permitted` applies to them as to the instance side's. Both are
+last in the kernel table, after `methodsHoldingBindingsNamed`, so that no other index moves:
+mt-tx's registry counts 287 (157 transactional, 88 forbidden); WS-MV6 may append one too, and the
+integrator renumbers at the merge — these two rows are this slice's.
+
+**What was built.**
+
+- **The readers** (Kernel-Objects, `Behavior class`): `superclassOf:` (the row
+  `behaviorSuperclass`), `subclassesOf:` (`behaviorSubclasses`), `instanceVariableNamesOf:`
+  (`behaviorInstVarNames`), `instanceShapeOf:` (`behaviorInstanceShape`), `classVariableNamesOf:`
+  (`classVariableNames`), `classSideDeclarationsOf:` (`classSideDeclarations`),
+  `classVariableBindingOf:at:` (`globalBinding`), `valueDescriptorOf:` (`valueDescriptor`),
+  `methodDictionaryOf:` (`behaviorMethodDictionary`, one published version) and `methodOf:at:`
+  (`behaviorMethodAt`, nil when absent); and composites over them: `withAllSuperclassesOf:`,
+  `allInstanceVariableNamesOf:`, `allSubclassesOf:`, `withAllSubclassesOf:`, `selectorsOf:`,
+  `includesSelector:in:`, `lookupSelector:in:`, `isValueClass:` (the chain holds `ValueObject`, as
+  the instance side answers), `protocolOfMethod:`, `protocolsOf:` and `selectorsIn:protocol:`.
+- **The writers.** `privateIn:addSelector:withMethod:` (`behaviorInstallMethod`),
+  `privateIn:removeSelector:` (`behaviorRemoveSelector`), `privateSealDefined:` (`classSeal`),
+  `privateBind:` (`classBind`), `privateIn:update:` (`classUpdate`) and, beyond the brief's list,
+  `privateSealClassSideOf:` (`bindingsSeal`, the boot's seal of every class side), each with the
+  instance side's fallback body. System's `Behavior class >> in:addSelector:withMethod:` and
+  `in:removeSelector:` are the bodies `primAddSelector:withMethod:` and `primRemoveSelector:`
+  had — the conflict check, the replaced method, the epoch, the private install, the
+  announcement — over the readers, and those two instance-side methods now call them: one
+  install point, so a change is checked, announced and recorded exactly once whichever selector
+  reached it.
+- **The sweep**, in commits of its own (a95b7e73, 4e45d6d4), over the places K43 swept: every send
+  of the protocol to a class in PackageManager (the classifier: `kindOf:`, `superclassNameOf:`,
+  `instanceVariablesOf:`, the descriptor's fields, key, constraints and domain, `declaredRulesOf:`,
+  `declarationsOf:`, the class-side state, the shape, `liveSubclassNamesOf:`, `hasSourcesOf:`; the
+  sources; the selector index; the journal's prior states and `stateTextOf:`; a save's and a
+  removal's install; the header change in place; a definition's and a new version's installs,
+  seal and bind), ToolSession with the browser tab's `code.*` operations (the classes' tree, the
+  summary, the header and its type, the class-side entries, `code.protocols`, `code.source`, the
+  kernel's refusals under a project, the export's and the files' methods — `methodsOf:`, one
+  snapshot —, the generated method's checks, the inspector's slots and descriptor, test.run's
+  `TestCase` check), McpEndpoint (the recovery's reinstall and removal, the bases' method state),
+  SystemChangeNotifier (`isImageMethod:side:selector:`), CodeAspect (the methods' lists),
+  SystemDictionary (`classNamed:`, `allClasses`, the boot's class walks and seal), Behavior's own
+  `isCodeModifyingCaller:` (its `instanceSide` send), and the in-image compiler: ScopeAnalyser's
+  chain, its instance and class variables and declarations, BoundaryRules' walks and method reads,
+  the Recompiler's groups (with `packageOf:`), method dictionaries and class-variable bindings
+  (`respondsTo:` no longer asked). McpTools, SourcesWriter, SystemChange, CodeRegistry and the
+  journal send the class none of these.
+- **The warning.** `ToolSession class >> ownStateSelectors` names the 44 selectors the tools no
+  longer send a class — K43's eight, and the chain, subclasses, method dictionary, selectors,
+  methods and protocols, variables, declarations, shape, value kind and descriptor, the installs,
+  the removals and a definition's private steps — and `overrideWarningFor:selector:` says, for
+  every one, that only the application's own code sees the override; the guide, the workflow
+  skill and `docs/web-tools.md` say so.
+- **Tests.** `ToolSessionTest`'s table, `reflectiveOverrides`: 32 class-side overrides, each a lie
+  (`superclass ^ ToolSessionEditFixture`, `subclasses ^ { ToolSessionEditFixture }`,
+  `instanceShape ^ #bytes`, `isValueClass ^ true` …) or a swallowed change
+  (`addSelector: aSymbol withMethod: aMethod ^ self`, `privateBind ^ self`, `privateUpdate:` …),
+  two rows a test without a project and under one (`testAClassSideOverrideOfTheTableMisleadsNoTool1`
+  to `16` and `…UnderAProject1` to `16`, `assertNoToolFollows:underAProject:`): defined, its file
+  written with its own header, described (`code.class`), listed (`code.classes`), browsed
+  (`code.protocols` of both sides, `code.source`), inspected (`inspect.fields` of an instance),
+  saved on both sides into the class and its metaclass and their file, the journal's prior states
+  of the class and of a method read from the class's own state, the method removed as a replay
+  removes it (expecting that prior state), defined again (its comment, in place), given a new
+  version (an instance variable more; the old version's methods recompiled), removed.
+  `testTheMetaclassOfAClassWithOverridesIsReadAndChangedAsItsOwn`, the metaclass's side: a message
+  to a metaclass is Metaclass's, so seven class-side overrides at once mislead none, the readers
+  answer for the metaclass what its own messages answer, class-side saves and removals land in
+  it, and the overrides are removed one by one. `McpEndpointTest`'s two named cases of K43's
+  re-check: `testAClassSideIsValueClassOverrideIsDefinedAndDescribedAsWhatItIs` and
+  `testAClassSideAddSelectorOverrideKeepsNoSaveFromBeingMade`. `tests/journal.rs`'
+  `a_class_whose_class_side_overrides_its_reflective_protocol_is_written_recovered_and_replayed`:
+  one class with eight overrides, defined, described, saved, crashed and recovered to its files,
+  the offered save replayed, a new version, the swallowing `removeSelector:` removed, the class
+  removed, the journal's records naming it.
+
+**What remains** — what still follows a class's own answer, stated exactly:
+
+- the class-side `initialize` and `initializeDeclaredBindings`, which a definition, a new version
+  and the boot send the class: its own code, by design;
+- SUnit's protocol in `test.run`/`run_tests`: a test class's `isAbstract`, and the runner's
+  `TestCase allSubclasses`, `testSelectors` and `suite` — SUnit's override points, followed as
+  SUnit means them;
+- the rest of the object protocol every object answers, sent to classes as to any object:
+  `identityHash` (an IdentityDictionary's key, the manager's `versions`, and the retired versions'
+  handles), `printString` and `printOn:` (the inspector's and an error's text of a class),
+  `respondsTo:` — never warned of. `isNil`, `notNil`, `ifNil:`, `ifNotNil:`, `isKindOf:` and
+  `isMemberOf:` are no longer among them since the re-check (m2): the tools' nil and kind tests of
+  a class are `== nil`, `~~ nil` and `Behavior isClass:`. `=` and `hash` are no longer among them
+  since the review (M1): the tools compare classes by identity
+  (`==`, a special selector no class overrides), so a class-side `= anObject ^ true`, which made
+  `Behavior isValueClass:` answer true — `define_class` answered kind `abstract`, `describe_class`
+  and the written file said `#kind : #abstract` without the `#instVars`, and a rebuild from the
+  files lost the slot — and made `test.run` take any class for a TestCase, misleads none of them;
+  both are rows of the table, and neither is warned of;
+- `primBind`, `primUpdate:` and `primDefine:`, the announcing forms an application's own code
+  calls, which no tool sends;
+- Behavior's instance-side walks (`withAllSuperclasses`, `allInstanceVariableNames`,
+  `inheritsFrom:`, `lookupSelector:` …) stay message-based on purpose: what an application's
+  `withAllSuperclasses` answers its own code is its business (D6); the tools take the class-side
+  readers.
+
+No path of the tools, the classifier, the change records, the journal, the files, the in-image
+compiler or the boot follows an override of a selector of `ownStateSelectors`.
+
+**Departures and readings, each with its reason.**
+
+1. *Two generic rows, not one*: their effect categories, transaction classes, Level 0 classes and
+   the lint's code-modification list differ, and one row would have taken the more permissive.
+2. *The stack rearranged rather than the rows rewritten*: refactoring every instance-side row to
+   read its class from an argument position would have touched each, the install's world-stop
+   loop among them; running them unchanged keeps one implementation of each check.
+3. *Beyond the brief's list*: `privateSealClassSideOf:` (the boot seals every class side by a
+   message to it, so a project's class could have stayed unsealed), `valueDescriptorOf:` and
+   `classVariableBindingOf:at:` (the classifier's and the Recompiler's), the protocols, `selectors`
+   and `lookupSelector:` (code.protocols, the export, the kernel's refusals), and test.run's
+   `inheritsFrom: TestCase`, read along `withAllSuperclassesOf:`.
+4. *The table two rows a test.* One case costs some 0.4 s and a dozen manager round trips, and
+   every case leaves two retired classes linked, which the later walks visit; a test of six rows
+   ran out of the runner's step budget (200 million steps), one of three did late in the package.
+   So the table is 32 tests of two rows, without a project and under one, each well inside the
+   budget and the parallel executor's 10 s whatever the suite defined before it.
+5. *The table's bite.* Run against the tree before the sweep (1c68bdf7's corpus with the new tests
+   and warning), 25 of the 32 rows fail; the other seven — `allSubclasses`, `withAllSubclasses`,
+   `lookupSelector:`, `classVariableBindingAt:`, `valueDescriptor`, `privateRemoveSelector:`,
+   `privateSealClassSide` — reach no path the case exercises on an identity class without
+   subclasses (the boot, a value class, a superclass's lookup), and they guard the sweep's reads
+   there. The two named MCP tests fail before the sweep as the re-check found.
+6. *The warning uniform.* K43's `name` text ("may answer another name than …") and its
+   `superclass` text (the known limit) give way to the one sentence the brief asks for; K43's name
+   test takes the new wording.
+
+**Checks** (targeted, the Mac): Mcp-Server, Web-Tools, Web-Server, Kernel-Tests and
+Kernel-Compiler-Tests under both executors (1614 tests: 1597 passed, 17 skipped, each); the image
+suite once on a fresh image (2119 tests: 1989 passed, 130 skipped); `Conformance-LevelZero` under
+`--level0` (82: 48 passed, 34 skipped) and `--level0=broad` (82 passed), each under both
+executors; `cargo test -p mt-interp` and mt-tx's registry test; `manytalk`'s `tests/journal.rs`
+(10, the new one about 25 s on the debug binary) and `tests/mcp.rs` (18); the primitive table's,
+the contract's and lint's unit tests; clippy for mt-interp, mt-tx and manytalk's targets, rustdoc
+for mt-interp and mt-tx; `manytalk lint corpus`; the browser legs `--edit` and `--menus`;
+`docs_check.py`, `cli_doc_check.py` and `plugin_check` (all ten checks).
+
+### After the review (2026-11-25 23:24)
+
+The integrator's review of 24237585: merge after fixes.
+
+- **M1, a regression.** `Behavior class >> isValueClass:` and `test.run`'s check of a test class
+  took the chain with `includes:`, which sends `=` to each class, where main went by `==`
+  (`includesBehavior:`, `inheritsFrom:`); a class-side `= anObject ^ true` made an identity class
+  an abstract value class to the tools and its file. Both compare by identity now
+  (`anySatisfy: [ :each | each == ValueObject ]`, `== TestCase`), and the sweep's other tests of
+  a class went the same way: the readers' chain walks end at `== nil` (`withAllSuperclassesOf:`,
+  `lookupSelector:in:`; `isNil` is a message), the superclass's nil test in the header, the
+  summary, the classifier and the kernel's refusals (`ToolSession >> superclassOf:then:else:`,
+  `PackageManager class >> superclassNameOf:`), `test.run`'s `class ~~ nil`. `=` and `hash` are
+  the table's rows 33 and 34 (`testAClassSideOverrideOfTheTableMisleadsNoTool17` and its project
+  twin), without a warning, which the case asserts for every row as `ownStateSelectors` says; the
+  `=` row fails on 24237585 ("got … 'abstract'").
+- **n1.** `corpus/PRIMITIVES.md`'s `behaviorModifyOf` row names `privateSealClassSideOf:`
+  `bindingsSeal`.
+- **n2.** A row that is a class's alone — `classVariableNamesOf:`, `classSideDeclarationsOf:`,
+  `classVariableBindingOf:at:`, `valueDescriptorOf:`, and the writers `privateSealDefined:`,
+  `privateBind:`, `privateIn:update:`, `privateSealClassSideOf:` — refuses a metaclass, as a send
+  to it would (`OfRow`'s third field, `Interpreter::is_class_object`); `privateBind:`'s and
+  `privateIn:update:`'s bodies refuse it with InvalidArgument instead of sending it `primBind`.
+- **n3.** `behaviorReadOf` is a managed read, the broadest of its rows' categories
+  (`behaviorSubclasses`, `behaviorMethodDictionary`, `behaviorMethodAt`); the transaction class
+  and the registry's counts are unchanged, and it stays a Level 0 guard.
+- **n4.** The receiver slot is put back whenever the row leaves its operands in place for the send
+  to go on with them: a failure, a park, and now a control step that truncated nothing — broader
+  Level 0's barrier inside a primitive (`fault`), whose chain issues the send again (the stack at
+  its direct height with the class in the receiver's slot); a return, a pushed frame and a signal
+  (which truncated) keep it out.
+
+**Checks after the fixes** (the Mac): Mcp-Server, Web-Tools, Web-Server, Kernel-Tests and
+Kernel-Compiler-Tests under both executors (1616 tests: 1599 passed, 17 skipped, each); the image
+suite on a fresh image (2121 tests: 1991 passed, 130 skipped); `Conformance-LevelZero` under
+`--level0` (48 passed, 34 skipped) and `--level0=broad` (82 passed), each under both executors;
+`cargo test -p mt-interp` with the contract tests and mt-tx's registry test; clippy for
+mt-interp, mt-tx and manytalk's targets and rustdoc for mt-interp and mt-tx; `lint corpus`;
+`docs_check.py`.
+
+### After the re-check (2026-11-25 23:5x)
+
+The re-check passed (merged into the batch branch); its m2, pre-existing before the slice: three
+object-protocol overrides still broke the tools — a class-side `isNil ^ true` wrote no file
+(SourcesWriter's `sync:…`), `notNil ^ false` made a save `notFound` (the manager's and the
+session's `boundClassNamed:`), `isKindOf: aClass ^ false` made a save fail to compile
+(MethodCompiler's argument check). The tools' nil tests of a class or metaclass — a looked-up
+class, a bound global, a behavior, a superclass, an old version — are `== nil` and `~~ nil` now
+(`==` and `~~` are special selectors no class overrides), in ToolSession, SourcesWriter,
+McpEndpoint, McpTools, PackageManager, SystemChangeNotifier, SystemChange, CodeAspect (the bound
+class's package, through a literal block's `value:` instead of `ifNotNil:`), SystemDictionary,
+`Class >> primBind`, ScopeAnalyser and `Behavior class >> isCodeModifyingCaller:`; MethodCompiler
+asks `Behavior isClass:`. Behavior's instance-side walks keep their messages, the application's
+own. The table's rows 35 to 40 are `isNil`, `notNil`, `ifNil:`, `ifNotNil:`, `isKindOf:` and
+`isMemberOf:` (`testAClassSideOverrideOfTheTableMisleadsNoTool18` to `20` and their project
+twins), none warned of; "what remains" says what of the object protocol is left.
+
+**Checks after the re-check** (the Mac): Mcp-Server, Web-Tools, Web-Server, Kernel-Tests and
+Kernel-Compiler-Tests under both executors (1622 tests: 1605 passed, 17 skipped, each); the image
+suite on a fresh image (2127 tests: 1997 passed, 130 skipped); `docs_check.py`.
+
+## Implementation notes of slice WS-MV6 (2026-11-25)
+
+The audit of WS-MV3b's second review (its eleven groups), D143's follow-up list, WS-MV7's point 5
+and WS-K42's "Why no new route", hardened as far as the readings showed it worth it (D143). Begun
+2026-11-25 20:38 on main 36b353d3; these notes 21:36. No decision of the administrator was needed:
+nothing a user sees or may do changed but texts in the place of objects that were no Strings. The
+probes, before and after, ran on throw-away servers (`serve --port 0`) and `manytalk run`, the
+before on main's binary and image; their scripts are outside the repository, and each group's is a
+corpus test too.
+
+**The root, found on the way.** C.5's turn re-dispatches any selector to the behaviour (ADR-017
+C.5), so whoever holds a service's reference — the notifier's, `PackageManager`'s and the
+Transcript's are class variables, which reflection reads, and the journal's recorder is
+`ChangeJournal recorder` — could send it a private method (`remember:at:` made the image's method
+the evaluation's; `applyMethodSave:` installed with no check), `instVarAt:put:`, or an `Object`
+method that sends its argument a message, running a program's code in the service's turn, where it
+walks `thisContext` to the service's state and changes code as nobody (a turn binds no writer, so
+the install point checks nothing). Closed for every service a program can reach, as ADR-017's
+amendment of this slice records: `ActorMessage >> runOn:` asks the target `acceptsActorMessage:`
+with the turn's selector (the new primitive `actorMessageSelector`) and fails the turn before any
+of its methods runs; `Object` answers true, and the notifier, `PackageManager`,
+`TranscriptService`, `McpJournal`, `HttpServer` and `SourcesWriter` answer their protocol alone
+(`serviceProtocol`, `listenerProtocol`, `writerProtocol`). Then each protocol method takes its
+arguments as plain data told by class (`SystemChange class >> isPlainData:`, `plain:ifNot:`,
+`plainText:what:`, `Behavior classOf:`), so that no object of a program's own class runs a method
+of its class there. Arguments are plain read-only or not: a request's argument crosses as a copy.
+
+**By group.**
+
+1. *The routes that claim the image's code* (D143's re-check, phases J and K) — closed. `notify:`
+   takes a record from a workspace's evaluation only from the kernel's announcing methods, compared
+   by identity with the methods installed there (`SystemChangeNotifier class >> announcingMethods`,
+   `isAnnouncingCaller:`), else `CodeChangeConflict`; in the service's turn a workspace's
+   evaluation's record — of any kind, through any announcing method or sent directly — takes no
+   empty entry of image code that exists unless the install point found the target absent when it
+   checked the change (`remember:at:kind:`, `noteAbsent:`, `takeAbsent:`; corrected after the
+   review, M1), so that only what the evaluation added is its own; the application's packages are named once in a run of
+   the image (the host's setups name them first, nil without a project; a later naming is refused,
+   `CodeChangeConflict` on the class side) — and `restoreWriters:`, the same kind of claim, names
+   no writer of the image's code. Tests: `SystemChangeNotifierTest >>
+   testAnEvaluationClaimsNoImageCodeByARecord`. Probes `phase_j` (method, klass, service) and
+   `phase_k`: before, each made `McpEndpoint >> othersOf:for:` the evaluation's and the patch and
+   the repeated save went through; after, `notify:` is refused, the service's naming answers false,
+   the patch is refused as the image's own code and the save asks; the control — the tab's save,
+   the application's method under `--project` — unchanged.
+2. and 3. *Direct requests to the notifier's service* — closed, **the choice (A)**: the protocol
+   and plain data in the service's turn. (B), a service refusing requests from no caller of its
+   own, needs to know a message's sender in the turn, which ADR-017's messages do not carry (a
+   trace pid alone; a sending class would be a runtime layout change) — and a façade's check in the
+   caller's process is the caller's own code. The protocol (`serviceProtocol`) takes the class
+   side's selectors alone; `lastWriterOf:side:selector:`, `lastWritersOfName:methods:`,
+   `lastChangeOf:side:selector:`, `changesSince:`, `isImageMethod:…`, `isImageName:`,
+   `writerNameOf:`, `isSameWriter:as:`, `client:ofSession:`, `restoreWriters:`, the registry's
+   requests (`plainDependent:ifNot:`) and the subscriptions (`isPlainSubscriber:`;
+   `ServiceSubscribers class >> isSubscriber:` tells by class now) take Symbols, texts, Integers,
+   `CodeAspect`s and dependents of plain fields, references told by class, and answer nothing for
+   anything else. `client:ofSession:` and `restoreWriters:` were safe by their first-naming and
+   no-known-writer rules already; now they run nothing of their arguments and name no image code.
+   Test: `testTheServiceTakesItsProtocolAndPlainDataAlone`. Probe `g3_notifier`: before,
+   `instVarAt:` answered the slot, `remember:at:` made `McpEndpoint >> othersOf:for:` 'workspace
+   w1''s, `initialize` wiped the writers, `changesSince:` and `subscribe:` ran the program's
+   `isInteger` and `isKindOf:` in the service's turn ('a SystemChangeNotifier(3 published)' seen
+   there), the second naming of the packages was taken; after, each is refused or runs nothing,
+   the control (`latestSeq`) unchanged.
+4. *Results printed over MCP* — closed. `ToolSession >> describe:printLimit:` answers the print
+   string as a String told by class, or 'the result's printString answered a Foo, not a String';
+   `failureText:` so for `messageText` and `description`; the class names come from `Behavior
+   classOf:`; the evaluator's reply is a String told by class (`ToolEvaluator >> answer:`), and so
+   is what the endpoint takes from a workspace's outbox (`takeReply:from:`) and its transcript and
+   change queues. Test: `McpEndpointTest >>
+   testWhatCrossesBackIsAStringAndTheInspectorRunsAsTheEvaluation`. Probe `g45_text print`: before,
+   the program's `isKindOf:`, run by the JSON writer after the evaluation (no writer bound), patched
+   `McpEndpoint >> othersOf:for:` and the repeated save applied unasked; after, the reply says what
+   printString answered and the save asks.
+5. *A tab's own process* (printing and the inspector) — closed for the printing: what crosses into
+   a front process is a String told by class (`answerTextOf:`), and every request an evaluator
+   takes runs as its session's evaluation (`ToolEvaluator >> answer:` under `asEvaluationDo:`), so
+   that the inspector's `printString`, `hash` and reads of an object an evaluation left run as that
+   evaluation — a workspace's checked at the install point. Before, they ran as nobody: probe
+   `g45_text inspect` — an object whose `printOn:` patched the endpoint, inspected with `inspect`,
+   made the repeated save go through unasked; after, the patch is refused and the save asks.
+   Group 5's sends to classes are WS-K44's.
+6. *The Transcript* — closed. `TranscriptStream >> nextPutAll:` takes `asString`'s answer as a
+   String told by class or a text saying what it was (`plainText:`); the service's `textOf:`,
+   `subscribe:`, `actorFailure:` and its report's line tell by class; its protocol alone. Probe
+   (`g_runs`): before, the program's `isKindOf:` ran in the Transcript's turn and its `write:`
+   failed there; after, the text says 'the transcript text answered a …'.
+7. *The listener's requests* — closed: its protocol alone (`listenerProtocol`), and pids, session
+   numbers, approval numbers, decisions and kinds told by class, queues told by class
+   (`isPlainQueue:`), the board's records (`ApprovalBoard >> isPlainRecord:size:`) and the
+   activity's records plain data; the presented id a String told by class (`sessionPresenting:`),
+   so that an answer and a revocation still come from a live tab alone. The listener's reference
+   is held by the endpoint, the tabs' sessions, the connection tasks and the host's setup, none of
+   which runs an evaluation's code since 4, 5 and 11. Probe: before, the board's `asked:` and the
+   listener's `answerApproval:…presenting:` ran the program's `at:` and `isKindOf:`; after,
+   nothing ran.
+8. *The sources writer's requests* — closed: its protocol alone (`writerProtocol`), names,
+   sources, categories, paths and targets plain data (`isPlain:`), a warning answered otherwise.
+   Probe: before, `syncPackage:` ran the program's `asString` with the file authority; after, it
+   wrote nothing and said so.
+9. *The journal's recorder* — closed: `ChangeJournal record:` takes an entry of its own class whose
+   fields are plain data (`ChangeJournalEntry class >> isPlainEntry:`; its change a
+   `PackageManager` change of plain fields or a `SystemChange` of plain data), the recorder checks
+   again in its turn and takes its protocol alone, and the recorder itself is told by class
+   (`install:`, `record:`, `settle`: an object answering `isKindOf:` ran in every recording
+   process — `PackageManager`'s turn, the endpoint's). Probe: before, an entry of a program's
+   subclass was recorded; after, `InvalidArgument`, nothing recorded.
+10. *`PackageManager apply:` of a program's change object* — closed: only the manager's own seven
+    change classes, every field plain (`PackageManager class >> isPlainChange:`), in the caller's
+    process and again in the turn, which also takes a `classify:` definition of plain parts alone
+    (`isPlainDefinition:`) and plain names for its queries. Probe: before, the program's
+    `applyIn:` ran in the manager's turn ('PackageManager ran applyIn:'), and a direct
+    `applyMethodSave:` installed `Object >> mv6probe` past every check; after, `InvalidArgument`
+    and the protocol's refusal.
+11. *The endpoint's workspaces' bookkeeping* — closed: the replies (as 4), the actors kept
+    (`keepIfActor:`, `takeSharedActors`, `shareActor:` tell `ActorReference` and `ActorControl` by
+    class), and — found on the way — the evaluator's origin, which it read from the control cell's
+    fourth cell at every call, a cell its evaluations can write: read once and kept, so that a
+    later write names no other workspace (`ToolSession >> origin`).
+
+*The residue of `privateSpawn:spec:`* — closed, **the choice (a)**: the actor takes its spawner's
+writer. The `actorSpawn` primitive spawns only for `Actor`'s own methods (and the build's load
+step), and `privateSpawn:spec:`'s body spawns through `spawn:with:` otherwise, whose carrier the
+actor runs under; `spawn:with:` tells the class with `Behavior isClass:` (a class side that
+answered `isClass` false took its actor past the carrier). (b), refusing an install with no writer
+where a writer is expected, would need to tell where one is expected: the load step and a
+recovery's reinstall install with none, PackageManager's and the sessions' turns bind theirs from
+none, and a writerless actor binds any writer it likes, since the binding's guard holds only
+inside a workspace's evaluation. Probe `phase_i`: before, the actor's writer was nil and its
+install replaced the tab's version; after, it carries 'evaluation in workspace w…' and the install
+is refused; McpEndpointTest's actor test asserts it.
+
+**What stays** (D143's reading: guards against mistakes; each needs the sender's identity or a
+language rule, D143's option (b); the administrator kept it a stated limit, D149):
+
+- A message of a service's own protocol sent past its class side, with plain words its sender
+  writes into it: a `changed:` record naming a writer that is not a workspace's evaluation —
+  another writer's word, or none —, which the notifier takes as the record says;
+  `PackageManager`'s tools forms naming a tool's writer, which apply as the tools' (the gate and
+  the install point's evaluation check do not see them); the registry's `releaseDependent:` of
+  another owner. It takes `classVarNamed: 'Service'`, a deliberate reach. A record naming the
+  sender's own workspace's evaluation claims no image code (group 1); one naming `'tools'`, `mcp`,
+  a recovery or no writer, built with `basicNew … complete` and sent to `changed:`, makes the
+  image's own code replaceable without an approval (the re-check's n3, probe `r1_claim`'s tools
+  and none forms: patched).
+- A method an evaluation adds to a class whose methods the kernel trusts by their class: the
+  code-modifying classes, `DynamicBinding`, `Actor class` (WS-MV1's and WS-MV3b's residue).
+  `notify:`'s check is by the listed methods' identity and leaves no such residue.
+- An object a browser tab prints — its inspector, its evaluation — runs as the tab, the user's
+  writer; and a workspace's evaluation may still `ChangeJournal install:` another recorder (a test
+  run's hygiene restores one), which loses journal lines but runs nothing.
+
+**For the administrator**: should the services also take their protocol only from their own class
+side? (A) Leave the residue above as the stated limit — the recommendation, within D143. (B) Give
+each actor message its sending class (a runtime layout change, ADR-005 and ADR-017 amended), so
+that a service refuses a request no method of its class side sent, about S to M. *Decided
+2026-11-25: (A), D149.*
+
+**For the merge.** The new primitive is last in `mt-facilities`' table (its count 67, mt-tx's
+286); WS-K44 and WS-RJ3 may add rows too. `ToolSession`, `PackageManager`, `SourcesWriter`, the
+notifier and `McpEndpoint` are WS-K44's files as well. A new method that hands `notify:` a record
+in a workspace's evaluation must join `SystemChangeNotifier class >> announcingMethods`, and a new
+request to one of the six services its protocol list.
+
+Checks (the Mac, no timed runs; 2026-11-25 21:46; targeted, the integrator's batch runs
+`scripts/check.sh`): `Mcp-Server`, `Web-Server`, `Web-Tools` and `Kernel-Tests` under the reference
+and the parallel executor (1 414 each, 0 failed); the image suite once on a fresh image (2 088
+tests: 1 958 passed, 130 skipped, 0 failed); `Conformance-LevelZero` under `--level0` (48 passed,
+34 broad-only skipped) and `--level0=broad` (82 passed), under both executors; `cargo test` of
+mt-tx, mt-facilities and mt-interp's unit tests; `manytalk`'s unit tests (133), `--test serve`
+(40), `--test mcp` (18) and `--test journal` (9); clippy for mt-interp, mt-facilities and mt-tx on
+macOS and `x86_64-pc-windows-msvc`, rustdoc, rustfmt; `manytalk lint corpus`;
+`tools/docs_check.py`; `cli_doc_check`; `tools/plugin_check.py` (10 of 10); every group's probe
+before (main's binary and image) and after, with its control.
+
+### After the review (2026-11-25 23:30)
+
+The independent review asked for M1 and M2 before the merge and for the rest fixed or stated; its
+probes `r1_claim` and `fuzz_args` were rerun against the fixes.
+
+- **M1: group 1 was open two ways.** `PackageManager basicNew publishClass: #classDefined of:
+  McpEndpoint …`, an announcing method, made the evaluation McpEndpoint's writer — the image rule
+  of `remember:at:kind:` left `#classDefined` out —, and a `#methodAdded` record of an existing
+  image method sent to `changed:` did the same; then `isImageMethod:` answered false and the patch
+  installed unasked. Now the decision is the install point's: its check asks the notifier whether
+  the target is the image's code (`isImageMethod:side:selector:`, `isImageName:`), and a target
+  that does not exist is noted absent there (`noteAbsent:`, at most `absentLimit` notes); a
+  workspace's evaluation's record of any kind takes the empty entry of image code that exists only
+  for a target so noted (`takeAbsent:`), so that a method, a class or a global the evaluation
+  added is its own and nothing that existed is. `testAnEvaluationClaimsNoImageCodeByARecord` has
+  both routes. `r1_claim` control, classdef and added: `#refused`, the image's method still the
+  image's; the control unchanged.
+- **M2: `isNil` and `notNil` are sends.** Some boundaries asked an argument `notNil` or `isNil`
+  before telling its class (the notifier's `client:ofSession:`, `changesSince:`, the prefix, the
+  names; `PackageManager >> isPlainName:`; three of the sources writer's; three of the
+  listener's): a program's `notNil` ran in the service's turn. Each now compares with `== nil` or
+  `~~ nil`; the tests' program classes fail `isNil` and `notNil` too. `fuzz_args` over the
+  notifier (63 requests), the manager (34), the Transcript (8), the listener (53) and the sources
+  writer (33): nothing ran in a turn; `r2_notnil` manager and notifier: nothing ran.
+- **m1**: SECURITY.md, the CHANGELOG and K.4's line say what holds after M1 and M2; the residue is
+  restated above ("What stays").
+- **m2**: ADR-017's amendment states the cost: about two sends more per turn, some 1 % of a short
+  turn, and a service's linear protocol scan of up to 28 selectors.
+- **n1, the naming's run**: a run is told by the stream's `life`, the host's clock less the run's
+  own; where the host serves no clock (`life` 0) the naming now stays open, so that a saved image
+  restarted is named again. Stated: a step of the wall clock over two seconds within a run reopens
+  the naming for that run.
+- **n2**: `SourcesWriter >> announce:in:` joined `announcingMethods` (by its class's name, Web-Tools
+  loading after System), so that a writer a workspace's test run makes announces what it reads
+  from disk.
+- For the merge: WS-K44's announcing pairs (`Behavior class >> in:addSelector:withMethod:`,
+  `in:removeSelector:`) replace the first two of `announcingMethods` (the reviewer's diff).
+
+Checks of the fixes (2026-11-25 23:34): `Mcp-Server`, `Web-Server`, `Web-Tools` and `Kernel-Tests`
+under the reference and the parallel executor (1 414 each, 0 failed); the image suite once on a
+fresh image (2 088 tests: 1 958 passed, 130 skipped, 0 failed); `Conformance-LevelZero` under
+`--level0` (48 passed) and `--level0=broad` (82 passed); `manytalk`'s `--test serve` (40), `--test
+mcp` (18) and `--test journal` (9); `manytalk lint corpus`; `tools/docs_check.py`;
+`tools/plugin_check.py` (10 of 10); the review's `r1_claim`, `r2_notnil` and `fuzz_args`, and every
+group's probe of the slice, rerun.
+
+## Implementation notes of slice WS-MV8 (2026-11-25)
+
+The administrator's decision D146 (2026-11-25 21:22, answering the option D144 left open: "yes,
+please build it as an overridable setting with a default name "e.g. just ClaudeMCP""), K.4 amended
+above; WS-MV7's first item for the administrator. Begun 2026-11-25 21:45 on main 36b353d3; these
+notes 22:07.
+
+**What was built.**
+
+- **The setting.** `plugin.json`'s `userConfig` option `writer` — "One writer name for all your
+  Claude Code sessions", `ClaudeMCP` by default, its description in the style of `browser` and
+  `watch`: what one writer means, the grant, two sessions at once, the empty value —, and
+  `.mcp.json` passes `--writer ${user_config.writer}`. `manytalk mcp --writer <name>` and `serve
+  --mcp --writer <name>` (`NoticeOptions::parse_writer`, its `writer` beside `watch`, `approval` and
+  `approveIn`; the host pair `writer`, absent for none; a supervised child gets the same
+  arguments): the word `session` (`PER_SESSION`, the review's m1) and an empty value are none,
+  D144's writer per session; a value beginning `${` is `ClaudeMCP`
+  (`DEFAULT_WRITER`), as `--browser`'s placeholder is off; anything else is visible ASCII (33 to
+  126) of at most 64 bytes (`WRITER_LIMIT`), not in a session id's shape, or a usage error at the
+  start (exit 2) that says why.
+- **The writer.** `McpEndpoint >> host:` takes `writer` (`writerName`, checked again by `class >>
+  isWriterName:`; `writerName:` for the tests). `openWorkspace:` notes for a workspace, in the
+  three holders of the client table as before (`noteClient:ofHandle:` — the endpoint's
+  `writerClients`, the notifier's service, the journal's recorder), its writer's client
+  (`writerClientOf:`): the name where one is set, else the session (D144), nil for a workspace
+  without a `client`. `SystemChange class >> writerNameOf:clients:` words a client that is a
+  session id (`SystemChange class >> isSessionId:`, which `McpEndpoint class >> isSessionId:` now
+  asks) `Claude Code session <id>`, any other `Claude Code <name>`, so that the endpoint's checks
+  (`othersOf:for:`), the install point's (`isAnotherWriter:than:`) and the record's `name` see one
+  writer. The workspace keeps its own `client`, the session: the hook's count (`notices`), the
+  channel's binding (`boundClientOf:`, `clientRefused`) and `open_workspace`'s answer are the
+  session's still.
+- **The journal and the restore.** A line's `client` is the writer's client, the name under a
+  name; the host's reader takes it as it is (visible ASCII, at most 128 bytes), so
+  `crates/manytalk/src/journal` is unchanged. `restoreWriters:` and the replay's
+  `noteClientOfLine:` read an entry's client as a session id or a writer name
+  (`writerClientOfLine:`), whatever name the endpoint was given now.
+- **The grant.** Keyed by the writer as before (`grantFor:`, `grantOf:`,
+  `endGrantsWithoutWorkspace`): under a name every session's workspaces share it, and it ends when
+  the name's last open workspace closes, at Revoke and at the endpoint's stop. Its words name the
+  writer: `McpApproval class >> grantWordFor:` and `grantMeaningFor:` (nil, D145's "this
+  session"), `beGrantableFor:` keeping it as the approval's `grantee`, `choices`, `dialogMessage`
+  and `decisionIn:` reading the approval's own word, the endpoint's message too (`namedWriterOf:`).
+  The page: `boardRecordOfGrant:` adds the writer as a seventh value, `ToolSession >>
+  describeGrant:` answers it as `writer`, `grantText` (`web/mt-approvals.js`) names it; `WebAssets`
+  regenerated. `image_info` answers `writer` (null for a writer per session).
+- **Tests.** `McpEndpointTest`: `testOneWriterNameMakesEveryClaudeCodeSessionOneWriter` (two
+  sessions' workspaces open at once under one name: a save over the other's unasked, an evaluation
+  over it too; the notices still the workspace's; `open_workspace` answering the session; the hook
+  counting the session's workspaces alone; a workspace without a `client` asked; `image_info`'s
+  `writer`), `testAnotherWriterNameAsksAndNoNameKeepsAWriterPerSession` (the host's `writer` taken
+  or, empty, absent, a UUID or with a space, not; another name asked, its grant worded for it; no
+  name, the same session unasked and another asked, as D144),
+  `testUnderAWriterNameTheGrantIsTheNames` (the grant's word in the enum, the dialog's text and the board; given in one session, another
+  session's write under the name unasked; the board's record naming the writer; closing one of two
+  workspaces keeps it, the last ends it; a later workspace asked) and
+  `testAWriterNameIsTheSameWriterAfterARestart` (a restored entry whose client is the name: another
+  session under the name unasked, its evaluation too; another name asked);
+  `SystemChangeNotifierTest >> testAWriterNameIsOneWriterForEverySession`; `tests/journal.rs`'
+  `one_writer_name_replaces_another_sessions_code_after_a_restart_unasked` (a clean stop, a new
+  start under the name with another session id unasked; the line's `client` the name, the
+  session's id in no line; under another name, and with `--writer ""`, asked; `image_info`'s
+  `writer`); the CLI's flag and its refusals (`cli.rs`' unit test: a name, the placeholder, empty, `serve --mcp`; a
+  space, a control character, a non-ASCII letter, 65 bytes, a UUID, no value, `serve` without
+  `--mcp`); `tools/tests/test_plugin_check.py`'s `test_the_writer_option_and_its_argument`
+  (`plugin_check.py`'s `OPTIONS` and `SERVER_ARGS` take the option and its argument).
+
+**Departures and readings, each with its reason.**
+
+1. *The wording `Claude Code <name>`*, the brief's: beside D144's `Claude Code session <id>` it
+   says that the writer is Claude Code under the user's name for it; the default reads `Claude Code
+   ClaudeMCP`, the grant's choice "replace, and don't ask again for Claude Code ClaudeMCP".
+2. *The name is the client* in the three holders and in the journal's line, no new field: a
+   session's client is a UUID (WS-MV7's n1) and a name never has that shape, so the one value
+   tells them apart (`isSessionId:`) and the host's reader stays as it is. Under a name the
+   journal's `client` no longer names the Claude Code session: the line kept it for the writer's
+   sake alone, and the session is no writer then.
+3. *A name in a session id's shape is refused*, beyond the brief's visible ASCII and 64 bytes: it
+   would be that session's writer. `SystemChangeNotifierTest`'s MV7 test, which named sessions
+   `mv7-notifier-session`, uses UUIDs now: under the new rule such a client is a name.
+4. *A change keeps the writer it was made under*: the restore takes a line's client whatever the
+   setting is now, so that after switching names, or between a name and a writer per session, the
+   first write over the old writer's code asks once — the fail-safe direction; mapping every old
+   line to today's name would hand the name code it never wrote.
+5. *The setting is read at the server's start*, and a workspace's writer is fixed when it opens
+   (the first naming stands); `writerName:` applies to the workspaces opened after it, as the tests
+   use it.
+6. *Two sessions at once under one name are one writer* (the integrator's reading in D146): the
+   notices stay the workspace's (WS-MV7's departure 1), so each session hears of the other's change
+   before its next code call (the gate), and a write on a base the other made stale is refused
+   `stale`; only the dialog goes. With the plugin's stdio entry a second session on a project
+   serves it read-only (WS-MV5), so the case is a shared `serve --mcp`, whose own `--writer` names
+   its sessions. Said in the option's description, the guide, the workflow skill and SECURITY.md.
+7. *A fork keeps its refusal*: a workspace whose `client` the stdio binding refuses
+   (`clientRefused`) names no session and stays a writer of its own under a name too — the safe
+   side; it opens its next workspace with its own id.
+8. *The dialog's "who changed it"* names the workspace by number as before (`wordsOfWriter:`); the
+   grant's words and the page's grant line name the writer.
+
+**Checks** (the Mac, no timed runs; 2026-11-25 22:13). `Mcp-Server`, `Web-Server`, `Web-Tools`
+and `Kernel-Tests`' `SystemChangeNotifierTest` on a fresh image under the reference and the
+parallel executor (397 each, 0 failed); the image suite once under the reference executor (2 089
+tests: 1 959 passed, 130 skipped, 0 failed); `cargo test -p manytalk` for the unit tests (133),
+`--test cli` (4), `--test mcp` (18) and `--test journal` (10); clippy for macOS and
+`x86_64-pc-windows-msvc` with the tests, rustdoc, rustfmt; `tools/plugin_check.py` (10 of 10) and
+`tools/tests/test_plugin_check.py` (32); `manytalk lint corpus`; `web/embed.py --check`;
+`tools/docs_check.py`; `tools/cli_doc_check.py`.
+
+**For the administrator.**
+
+- *D146's reading*, to confirm or change: the word `session` — typed in the option, since a cleared
+  field may come back as `ClaudeMCP` — keeps a writer per session, as an empty `--writer` does; two
+  sessions at once under one name replace each other's code unasked, the notices telling each.
+- *For the administrator's Claude Code session* (no agent ran Claude Code): that `/plugin` shows
+  the option with its default and its text; what a cleared field reaches the server as (the
+  default, an empty argument — a writer per session —, or none, which the server would refuse as
+  `--writer` without a value), and that `session` gives a writer per session; that two
+  sessions one after another under the default replace each other's code without the dialog; and
+  that the dialog's third choice reads "replace, and don't ask again for Claude Code ClaudeMCP".
+
+### After the review (2026-11-25 23:38)
+
+The review asked for m1 before the merge and for n1 to n3.
+
+- **m1: a writer per session needs a word.** Claude Code's plugin reference calls a `userConfig`
+  option's `default` the "value used when the user provides nothing", so a field the user clears
+  may reach the server as `ClaudeMCP`, and the guide's "leave it empty" would not give a writer per
+  session. `--writer session` (`PER_SESSION`) now means a writer per Claude Code session, as an
+  empty value still does, and `session` is never a name (`parse_writer`, `McpEndpoint class >>
+  isWriterName:`). The option's text, the guide, the workflow skill, `docs/cli.md`, SECURITY.md,
+  the CHANGELOG and D146's reading above tell the user to type the word; `plugin_check.py` checks
+  that the option's text names it (`PER_SESSION_WORD`). The flag keeps its two-argument form.
+  Tests: the CLI's (`session` none, `sessions` a name), `test_plugin_check.py`'s writer test, and
+  `McpEndpointTest`'s host `writer` of `session`.
+- **n1**: `docs/web-tools.md`'s Standing grants and the grants' fields name the writer (`writer`).
+- **n2**: WS-MV7's first item for the administrator reads as built.
+- **n3**: `tests/journal.rs`' `a_per_session_change_stays_the_sessions_after_a_start_under_a_name`
+  (`--writer session`, the line naming the session; a start under `ClaudeMCP`: the same session's
+  workspace asked about its per-session code, the name's own code unasked).
+
+Checks of the fixes (2026-11-25 23:43): `Mcp-Server`, `Web-Server`, `Web-Tools` and
+`SystemChangeNotifierTest` on a fresh image under the reference and the parallel executor (397
+each, 0 failed); `cargo test -p manytalk` for the unit tests (133), `--test cli` (4) and `--test
+journal` (11); clippy for macOS with the tests, rustdoc, rustfmt; `tools/plugin_check.py` (10 of
+10) and its tests (32); `manytalk lint corpus`; `web/embed.py --check`; `tools/docs_check.py`;
+`tools/cli_doc_check.py`.
+
+## Implementation notes of slice WS-RJ3 (2026-11-25)
+
+WS-RJ2's re-check found that a local process with no token exhausts the parent's descriptors
+within about six seconds: it connects to the held port and keeps the connections open, sending
+nothing; the unsupervised `serve --mcp` has the same problem ("After the re-check", above). The
+private port's handshake was bounded by WS-RJ2 (`mt_net::handshake`); the held port and the plain
+serve port were not. Begun 2026-11-25 20:38; built and tested by 21:20.
+
+**Reproduced first** (`flood_any.py`, the re-check's probe; release builds; the server's soft
+limit 256, set before its exec; 25 s each; a client with the MCP token asking `image_info` every
+2 s):
+
+| Target | Rate | Before | After (the slice's last build) |
+|---|---|---|---|
+| held port | 50/s | the parent at its limit (259 `lsof` lines) from 6 s; 3 asked, 1 answered after 20.3 s, then resets | parent 58, child 8, flat; 12 of 12 answered, at most 0.38 s |
+| held port | 200/s | the parent at its limit from 6 s; 4 asked, 1 answered after 10.7 s | parent 58, child 8; 12 of 12, at most 0.37 s |
+| unsupervised `--mcp` | 50/s | 30 descriptors but the accept starved — every silent connection a task polling it on one of the pool's four threads —; the second request unanswered for 23 s, 572 connects refused | 55 descriptors, flat; 13 of 13, at most 0.29 s; none refused |
+| unsupervised `--mcp` | 200/s | none answered in 20 s; 2 294 refused | 55; 13 of 13, at most 0.29 s |
+
+**What was built.**
+
+- **`mt_net::admission`** (new): an `Admission` holds a listener's connections that have sent no
+  request. A connection is admitted — answered by the accept, or forwarded — once it has sent its
+  request's whole head, through the blank line (`MAX_HEAD`, 16 KiB, the image's
+  `maxHeadBytes`; a longer one passes, for the image to refuse as before), or a whole line of it
+  that presents one of the server's tokens: the request line's `token=` (the page's), an
+  `Authorization: Bearer` header (the MCP token's), compared in constant time. That is enough: the
+  image refuses every request without a token before it reads a body and answers every other with
+  `Connection: close`, so a connection that sent its head is served and closed at once, or is a
+  client's — a tab's WebSocket, an exchange's event stream —, which nothing here limits. Until
+  then a connection waits among at most `AdmissionRule::pending`, looked at without blocking at
+  every turn of the accept, its bytes read and kept (`Admitted::prefix`, which the image's first
+  reads answer — `ConnectionEntry::prefix` — and the hop sends first); it is closed unanswered once
+  it waited `FIRST_REQUEST` (ten seconds, the image's `headTimeoutMillis`), when it fails, and as
+  the oldest when the set is full, but only once it waited `EVICT_AFTER`: a full set of younger
+  connections, a burst of genuine ones, leaves the next in the backlog for a moment. FreeBSD's
+  `accf_http` accept filter does the same in the kernel; this is std alone.
+- **The limits** (`pending_for`), read from the process's descriptor limit at the start: a quarter
+  of what is left once `RESERVED_DESCRIPTORS` (64) are set aside for the process's own files — the
+  standard streams, the image, the journal, a sources file being written, the child's pipes, the
+  trace, the listeners: a served image held 4 at rest, the supervisor about 10 —, between
+  `PENDING_MIN` (8; below a limit of 64 an eighth of it, at least one) and `PENDING_MAX` (64): 48 at
+  macOS's default of 256, 64 from 320 on and where no limit is known (Windows, which counts no
+  socket against one). Three quarters stay for the connections that sent their requests, which
+  cost the supervisor four descriptors each (the client's socket and the hop's, each cloned for its
+  second thread) and the image one: 36 such connections at 256 under the supervisor, 144 in an
+  unsupervised server. `EVICT_AFTER` is 20 ms — a local client's head arrives within a millisecond
+  of its connect — so that a full set lets the accept take 2 400 connections a second at 48.
+- **The descriptor limit without a foreign function** (`mt_platform::descriptor_limit`, ADR-007's
+  rule): the soft column of `/proc/self/limits` on Linux, a file; `ulimit -n` of `/bin/sh -c` on
+  macOS and the other POSIX systems, a process, whose limits are this one's; none on Windows. An
+  `unlimited` or unreadable limit is `None`, the most waiting connections.
+- **Never an accept that fails to the image, never a spin.** `mt-net`'s accept, every listener's,
+  looks for a free descriptor before it accepts (`descriptor_free`: a copy of the listener's
+  descriptor made and closed) — macOS's `accept` drops the connection it finds no descriptor for,
+  which may be a genuine one (XNU closes it rather than leave it queued) —, and when none is free,
+  or the accept failed for lack of one all the same (`descriptors_exhausted`: `EMFILE`, `ENFILE`,
+  `ENOBUFS`, `ENOMEM`; `WSAEMFILE`, `WSAENOBUFS`), it closes the oldest waiting connection for the
+  next one and tries again at once, or with none to close waits, from `ACCEPT_POLL` doubling up to
+  `EXHAUSTED_BACKOFF` (250 ms) while descriptors stay short: the image sees a timed-out accept,
+  never an error. An accepted connection under a gate leaves one descriptor free behind it, a
+  waiting connection closed for it where none is: what the image does with a connection takes one
+  too (its hand-over's key is entropy, read from `/dev/urandom`), and without it the image closed
+  the connection it had just been handed. `ECONNABORTED` (a peer gone before its accept) is the
+  next connection, no error.
+- **The unsupervised server** (`serve.rs`): the host holds the listeners the setup doit binds to
+  the rule — `ServicePool::admit_listens`, set around the doit and cleared after it, so that a
+  listener a workspace binds later, for a protocol whose server speaks first, stays as it was, and
+  a test run's listeners too —, with both tokens. `manytalk mcp --web-port`'s listener the same
+  (`mcp.rs`), the page's token being the image's there.
+- **The held port** (`supervisor.rs`): the acceptor admits before it hands a connection to a
+  thread of its own, which connects to the child; a waiting connection costs one descriptor and
+  no thread, and its child nothing. The listener blocks while none waits, so an idle server costs
+  nothing, and is looked at every `ACCEPT_POLL` while some do; the descriptor look before each
+  accept, the shed and the backoff as `mt-net`'s, with a line on standard error at most every ten
+  seconds (`manytalk serve: no file descriptor was free for a connection on the held port (the
+  limit is <n>); …`). A connection that sent its request takes the descriptors it needs — the hop,
+  the two clones — before a waiting connection keeps them (`with_descriptor`: on exhaustion the
+  oldest waiting connection closed and the call tried again, 40 times at most, 5 ms apart). The
+  bytes the admission read go to the child first and into the capture of a `POST /mcp`, so the
+  deadlines and the answers at a crash are as before. The m8 hang ("accepted no connection for
+  30 s while one waited") counts admitted connections alone, so a flood is no hang.
+- **The handshake** (`mt_net::handshake`) sheds its oldest pending connection too when an accept
+  finds no descriptor (`shed_oldest`).
+
+**Departures and decisions of the slice, each with its reason.**
+
+1. *A complete request is the whole head, not the head and its body*: the image decides on the
+   head — it refuses a request without a token before it reads a byte of a body (WS-MC3's m8) —, so
+   a body never holds a connection that has no token, and a token-bearing exchange is a client's.
+   A body read to its end would cost the parent a megabyte a connection for nothing.
+2. *A token in a line passes a head not yet whole* (the brief's "a connection with a valid token
+   does not count"): a client whose head comes in pieces is never closed for a flood. Within the
+   ten seconds every genuine local client's head is whole anyway.
+3. *The oldest goes only once it waited 20 ms* (the brief: the oldest closed first): without the
+   floor a burst of genuine connections, each accepted before its head arrived, could close its own
+   members (`many_connections_at_once_are_all_served`, 64 at once, against 48 waiting at 256); with
+   it a full set of younger connections waits in the backlog for a moment instead.
+4. *The listeners the setup binds, not every listener*: a listener the image binds later — a
+   workspace's server that speaks first, a test run's (`NetSocketTest`, `HttpServerTest` under
+   `run_tests`) — would never see its connections under an HTTP rule. The rule is set around the
+   doit and cleared after it.
+5. *Look before the accept* (found while testing): macOS's accept that finds no descriptor drops
+   the connection at the head of the backlog, so the first version, which shed after a failed
+   accept, closed the very genuine request it then had room for. And a connection answered under
+   exhaustion left the image no descriptor for its hand-over's entropy (found the same way): the
+   accept now leaves one free.
+6. *The floor below a limit of 64*: at a limit of 12 the first version's eight waiting
+   connections took every descriptor the image had, and genuine requests waited for the ten
+   seconds to pass; an eighth of the limit leaves the image its own.
+7. *A connection that sent a whole head without a token is a request*: `GET /favicon.ico` and the
+   like are answered and closed by the image as before, so a flood of them costs the image its
+   work, not its descriptors, and is not this slice's bound.
+
+**Not built, recorded.** The image's pool has four threads, and every connection the image holds —
+a tab's session polling its socket every 20 ms, a connection task reading the rest of a head that
+presented a token — takes one for the length of its read, so a few dozen of the server's own
+clients slow its accept (`an_accept_that_finds_no_descriptor_keeps_the_server_serving`'s tabs);
+silent strangers no longer reach the pool, which was the slice's case. Under the supervisor a
+connection that sent its request and waits for a child that serves (a restart) keeps its
+descriptor and its thread up to `ROUTE_WAIT`, as before.
+
+**Tests.** `mt-net`: `admission`'s unit tests — the limits from the descriptor limit, a request as
+a whole head or a token's line, a whole head passing at once with its bytes, a silent connection
+closed unanswered at its wait, a full set closing its oldest only once it waited, a token passing a
+partial head and a long head passing for the image, the exhaustion's error codes —, the handshake's
+shed, and `tests/pool.rs`' `an_admitted_listener_answers_only_connections_that_sent_a_request`
+(six silent connections and a half head beside a genuine one split in two writes, which is accepted
+within half a second and read whole, the prefix first; the oldest two closed for newer ones within
+the wait, the rest at it; a listener bound after the rule was cleared plain). `mt-platform`: the
+descriptor limit's two forms and this process's. `tests/supervisor.rs`:
+`silent_connections_to_the_held_port_leave_its_clients_served` (the limit 256 set before the exec;
+up to a hundred silent connections a second for eight seconds; a genuine `GET /mcp` through the
+held port within two seconds every time; a tab's WebSocket and an evaluation's event stream —
+progress at five and ten seconds, its answer at fourteen — open across the flood and answering
+after it; all but the waiting few closed by the parent; no hang, no restart). `tests/serve.rs`:
+the same over an unsupervised `serve --mcp` (`silent_connections_to_the_served_port_leave_its_clients_served`),
+and `an_accept_that_finds_no_descriptor_keeps_the_server_serving` (the limit 24; two dozen tabs'
+upgrades take what the three waiting connections leave, silent ones keep coming; the server stays
+up — its CPU time printed, 1.8 s in three seconds on the debug build, the tabs' sessions polling —
+and once the tabs close a genuine request is served, 1.3 s after; before the slice, by the probe on
+release builds, 11.9 s, the accepts having failed and dropped what came). The tests set the limit
+through `/bin/sh -c 'ulimit -S -n <n> && exec …'` (`common::manytalk_with_descriptors`): no foreign
+function in the tests either.
+
+**Readings at a tiny limit** (release builds, the scratch probes `exhaust.py`, `exhaust2.py`,
+`exhaust3.py`): the held port at a limit of 16 under a hundred silent connections a second — the
+parent out of descriptors, its line on standard error twice in fifteen seconds — answered seven of
+seven requests within 0.33 s; the unsupervised server at 16 answered every request within 35 ms,
+using 0.23 s of CPU in five seconds; at 12 (one waiting connection) every request was answered,
+the latency growing to 3 s with the backlog, where the first version left two of four unanswered.
+
+**For WS-MC4's Windows visit** (untested there; clippy and rustdoc for `x86_64-pc-windows-msvc`
+pass): Windows counts no socket against a descriptor limit, so `descriptor_limit` answers `None`
+and 64 connections may wait; `WSAEMFILE` and `WSAENOBUFS` are the exhaustion's codes; the
+non-blocking reads of a waiting connection (`WSAEWOULDBLOCK`) and its return to blocking mode
+before the image reads it under ADR-024 B.12's `WSAPoll`; the held port's acceptor switching its
+listener between blocking and non-blocking mode. Run there: `cargo test -p mt-net` and
+`tests/serve.rs`' and `tests/supervisor.rs`' three flood legs (without a limit there: the flood
+alone, whose starvation of the pool Windows shares), and the probe (`flood_any.py`, the limit 0)
+against `serve --project --mcp` and `serve --mcp --image`.
+
+## Implementation notes of slice WS-MC4 (2026-11-25)
+
+The Windows visit (I's row, J8's "an hour longer", K.9's "half an hour more"): the console's
+Ctrl-C (D139, WS-K38's point 3), the supervisor's Windows half (WS-RJ2's "For WS-MC4's Windows
+visit"), WS-RJ3 there, and the rest of the row as far as the window allowed. The administrator's
+Windows machine, ours alone this evening; begun 21:28 on `ws-rj3` (f72559d9), these notes 22:13.
+Every leg over ssh, its servers on `--port 0`, every process stopped by its exact pid; the debug
+build but where a release is named. What needs a person's keyboard, a visible window or Claude Code
+is written as steps for the administrator (kept outside the repository).
+
+**Built.**
+
+- **`SetConsoleCtrlHandler`** (`mt-platform`'s `windows/console.rs`; ADR-007's note), as WS-K38's
+  point 3 designs it: the Windows arms of `on_termination` and `on_termination_unless_ignored`
+  register one handler; Ctrl-C and Ctrl-Break mean `SIGINT` (`TerminationSignal::Interrupt`), the
+  window closed `SIGHUP` (`Hangup`); two atomic stores and TRUE, a closed window answered after up
+  to 4 s (`CLOSE_WAIT`), logging off and shutting down FALSE; `end_by` exits with `0xC000013A`
+  (`CONTROL_C_EXIT`). The callers' POSIX guards went: `manytalk mcp`'s front, the supervised
+  child (a process group of its own, so Ctrl-C does not reach it, but Ctrl-Break and a closed
+  window do, which would end it before its parent decided: a crash the parent restarts) and
+  `serve`'s token-file watcher. Their messages name what is caught on each system
+  (`output::TERMINATIONS`).
+- **A supervised serve child no longer asks what its standard input is** (found first: every
+  supervised `serve --project --mcp` hung on Windows, on main as on the branch, and with it every
+  `serve` leg of `tests/supervisor.rs`). The child built its image and never served: `serve_with`
+  asked `stdin_kind()` of the parent's pipe, whose handle a synchronous read of the child's
+  demultiplexer held, and on Windows the query (`GetFileType`, std's terminal test) waits behind it.
+  The child takes its stop from its parent alone; it no longer asks.
+- **A console whose host ended is a reader gone** (`output::reader_gone`): every write to it
+  answers `ERROR_PIPE_NOT_CONNECTED` (233), which std leaves uncategorised (read by a probe of the
+  slice's own), so `serve`'s stop panicked on its next line (exit 101) and left its token files;
+  233 is now a broken pipe there — the hook removes the files and releases the lock, exit 141.
+- **A byte-order mark is no part of a Tonel file** (the row's "Tonel files saved by an editor with a
+  byte-order mark"): the build refused a class file an editor saved with one (`'Package', 'Class'
+  or 'Extension' expected, found "\u{feff}…"`); `mt_syntax::tonel`'s file reader drops a leading
+  mark. The poll listed such a file whole as one that does not read as Tonel text, its changes not
+  taken in; the host's `sourcesDiverged` now hands both texts to the image without the mark, so a
+  file saved again with one and no other change is its base again, and one with an edit shows its
+  method. CRLF line ends read already.
+- **A stamp is trusted only for a file left alone two seconds** (the row's "the poll's times on
+  NTFS"): on Windows a stamp is the size and the time alone (WS-MV5's n2), and NTFS takes its time
+  from a clock that ticks every few milliseconds, so two writes of the same size within one tick
+  shared a stamp and the second was missed — `journal.rs`' comparison test failed so there, once
+  in two runs. The journal's compare and the sources' poll now read and hash a file modified within
+  `sources::SETTLED_AFTER` (2 s) whatever its stamp, git's "racily clean" rule; the cost is a read
+  of the files written in the last two seconds. *A known limit* (the review's m2): the age is
+  measured against now, not against when the base was taken, so a same-size rewrite within one
+  NTFS tick of the base's own write is still missed for good when no poll or compare runs within
+  those two seconds; recording the base's time and distrusting a stamp within a tick of it would
+  close it, left for a later slice.
+- **Two test fixes**: `mt-platform`'s `nothing_is_installed_elsewhere` held for Windows too;
+  `tests/mcp.rs`' disk leg put a Windows path's backslashes into a JSON string unescaped.
+
+**The legs.** Before: main (36b353d3) built there; after: the branch.
+
+| Leg | Before | After |
+|---|---|---|
+| (a) `serve --mcp --token-file` in a console, Ctrl-C; Ctrl-Break | ended `0xC000013A`, both files left; the same | ended `0xC000013A`, both files removed; the same |
+| (b) its console window closed | not drivable over ssh: the administrator's step; its console host ended instead: exit 101 (a panic writing to the gone console), files left | the host ended: exit 141, both files removed (`reader_gone`); with standard error a file, a clean stop, exit 0 |
+| (c) `mcp --project … --web-port 0 --token-file` in a console, Ctrl-C | `0xC000013A` in 1.1 s, the lock's pid and the file left | a clean stop, exit 0 in 1.2 s (a debug build), the lock's pid cleared, the file removed |
+| (c) its console host ended | exit 0 in 0.4 s (its input ended), lock cleared, file removed | the same |
+| (d) a server started with Ctrl-C ignored, Ctrl-C; then Ctrl-Break | serving on; ended, files left | serving on; ended `0xC000013A`, files removed |
+| (e) Ctrl-C in Git Bash's mintty | — | the administrator's step |
+| (f) Ctrl-C in Claude Code's console | — | the administrator's step |
+| (g) `cargo test -p mt-platform` there, the handler called directly | — | 52 passed, `the_console_handler_sets_the_flag_and_answers_handled` among them |
+
+The events were sent as a person's keyboard sends them to a console's processes:
+`GenerateConsoleCtrlEvent` from a helper process of the slice's own that attached to the
+server's console (a PowerShell script's own declaration; nothing of it in the repository), each
+server in a console of its own whose launcher set whether its children take Ctrl-C — a process
+an ssh session starts inherits Ctrl-C ignored, which is leg (d) by itself.
+
+**The supervisor's Windows half** (WS-RJ2's list).
+
+- `CREATE_NEW_PROCESS_GROUP`: Ctrl-C reaches the parent alone (leg (c), the supervised `mcp`:
+  the parent's clean stop, its child stopped by it); Ctrl-Break and a closed window reach the child
+  too, which now ignores them as on POSIX.
+- `TerminateProcess` as the kill and the restart: `tests/supervisor.rs` there, 18 of 18 (the
+  `SIGSTOP` leg is POSIX's), once the hang above was fixed.
+- A pipe's end reaching the child: the parent ended by `TerminateProcess`, its child ended within
+  moments.
+- Claude Code's stop over two processes (standard input closed, the tree ended 300 ms later): an
+  idle supervised `mcp --project` ended within the 300 ms by itself, twice, its lock cleared and
+  no temporary left, the next start taking the project.
+- The forwarding and the handshake on Windows' loopback: the supervisor's legs above; a socket
+  bound with `SO_REUSEADDR` to the live child's private port beside it is refused (`WSAEACCES`),
+  and ten authorised requests meanwhile were answered, nothing reaching another socket; a dead
+  child's port taken over (`the_hop_greets_no_stranger_and_a_taken_port_receives_no_request`)
+  receives no request. Another user's process: no second account and no elevation here — the
+  administrator's step.
+
+**WS-RJ3 on Windows.** Its legs in `tests/supervisor.rs` and `tests/serve.rs` pass there (no
+descriptor limit: the flood alone). The probe (`flood_any.py`'s Windows copy, the handles counted by
+PowerShell; 200 silent connections a second for 20 s, a debug build): the held port, 1 629 silent
+connections, 7 of 7 genuine requests answered, at most 1.04 s, the parent's handles flat at about
+158 and the child's at 90; the unsupervised `serve --mcp`, 1 689, 7 of 7, at most 0.85 s, flat at
+146. Main's: the held port never served (the hang above); the unsupervised server answered none in
+20 s, 18 connects refused — the pool's starvation of WS-RJ3's notes, which Windows shares.
+
+**The rest of the row.**
+
+- *The token files' access*: a token file and the directory made for it under the profile inherit
+  the profile's: the user, `SYSTEM` and the Administrators, full control each, nobody else; the
+  default directory (`%USERPROFILE%\.manytalk\tokens`) the same, read under a scratch profile.
+- *The helper's shell*: `manytalk mcp header --port <n>` prints the same header from PowerShell and
+  from `cmd`; which shell Claude Code runs it in is the administrator's to read.
+- *The lock under `LockFileEx`* (WS-K35): while `manytalk mcp --project` runs, `build\mcp.held` is
+  locked (another open is refused, a sharing violation), `mcp.lock` holds the pid readable, and the
+  stop empties it; `tests/mcp.rs`' two-process leg passes there (13 of 13).
+- *The guide's section 4*, walked through in a scratch place standing for the profile, from an
+  archive `scripts/package.sh` made there: the hash check, `Unblock-File`, `Expand-Archive`, the
+  junction, `manytalk --version` found as `manytalk.exe` through it, `run --eval`, `test
+  --project` on a copy of the example, the junction removed and the release kept. The `PATH` line
+  changes a user setting, which the visit changes nothing of: for one process only. Whether
+  Claude Code starts the plugin option's default `manytalk` as `manytalk.exe` is the
+  administrator's step (Windows' process creation adds `.exe` to a name without one).
+- *The 300 ms stop* and *`mcp.held`*: above.
+- *The poll's times on NTFS*: no timed runs this round; a file saved again was seen at the next
+  call's poll; a same-size rewrite within a clock tick was not, before the settled rule above.
+
+**After the review** (2026-11-25, 23:49). M1: the two flood legs kept every silent connection open
+in the test process (about 800), so under a Terminal's default limit of 256 the test ran out first;
+the flood now lets go of what the server closed and counts what it opened — both legs, and the
+exhaustion leg, pass under `ulimit -n 256` in a fresh shell. m1: the sources writer refused every
+save into a file that begins with a byte-order mark (`headerEndOf:` answered nil); it reads past
+the mark and keeps it on every edit (`SourcesWriter >> bomSizeOf:`, `SourcesWriterTest >>
+testAFileWithAByteOrderMarkIsEditedAndKeepsIt`, both executors). m2: stated above as a known
+limit. m3: the exhaustion leg's first answer may wait up to 45 s for the image to wind the tabs'
+sessions down under load; the three after it must each come within two seconds. n1: the free
+descriptor look of WS-RJ3 (a copy of the listener's descriptor made and closed before each
+accept, every 5 ms while the pool's accept idles; on Windows a `WSADuplicateSocket`) is left as it
+is. n2: the journal's directory ACL outside the profile was not read by the visit; the documents
+say so, left for a later visit.
+
+**For the administrator** (steps kept outside the repository): (b) the window's X on a serving
+console; (e) Git Bash's mintty; (f) Ctrl-C in Claude Code's console; the plugin from the zip with
+the option's default; Claude Code's elicitation dialog on Windows; which shell runs the helper and
+whether its debug log records the header; two Claude Code sessions on one project; another user's
+process at the private port.
+
+**Checks.** On Windows (the branch at c3266e5b, a debug build): `mt-net` 24, 12 and 8,
+`mt-platform` 52, `mt-syntax` 57, 2 and 1, `manytalk`'s unit tests 136 (five times in a row),
+`tests/supervisor.rs` 18, `tests/serve.rs` 37, `tests/mcp.rs` 13, `tests/journal.rs` 9 and
+`tests/project.rs` 6, every one passing. On the Mac: `mt-net`, `mt-platform` 37 and `mt-syntax`;
+`manytalk`'s unit tests 136, `tests/serve.rs` 42, `tests/supervisor.rs` 19, `tests/mcp.rs` 18,
+`tests/journal.rs` 9 and `tests/project.rs` 6; clippy (`-D warnings`, all targets) of the four
+crates for macOS and `x86_64-pc-windows-msvc`; rustdoc of them for both; rustfmt;
+`tools/docs_check.py`; `cli_doc_check`; `tools/plugin_check.py --static` (6 of 6).
